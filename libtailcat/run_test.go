@@ -165,6 +165,41 @@ func TestRunLifecycle(t *testing.T) {
 	}
 }
 
+// An oversized stdin command is reported and skipped; the sidecar keeps running and serving requests.
+func TestRunSkipsAnOversizedCommand(t *testing.T) {
+	c := startChild(t, shortDir(t), baseConfig(t))
+	if event := c.next(t); event["event"] != "listening" {
+		t.Fatalf("event %v", event)
+	}
+	io.WriteString(c.stdin, strings.Repeat("x", 100<<10)+"\n{\"cmd\":\"audit\"}\n")
+	if event := c.next(t); event["event"] != "error" || event["code"] != "command_too_long" {
+		t.Fatalf("event %v", event)
+	}
+	if event := c.next(t); event["event"] != "audit" {
+		t.Fatalf("event %v", event)
+	}
+	c.stdin.Close()
+	if code := c.wait(t); code != exitStop {
+		t.Fatalf("exit %d", code)
+	}
+}
+
+func TestReadLine(t *testing.T) {
+	reader := bufio.NewReaderSize(strings.NewReader("short\n"+strings.Repeat("y", 50)+"\nlast"), 16)
+	for _, want := range []struct {
+		line    string
+		tooLong bool
+	}{{"short", false}, {"", true}, {"last", false}} {
+		line, tooLong, err := readLine(reader, 20)
+		if err != nil || string(line) != want.line || tooLong != want.tooLong {
+			t.Fatalf("readLine: %q %v %v, want %q %v", line, tooLong, err, want.line, want.tooLong)
+		}
+	}
+	if _, _, err := readLine(reader, 20); err != io.EOF {
+		t.Fatalf("at the end: %v", err)
+	}
+}
+
 func TestRunRejectsBadConfig(t *testing.T) {
 	for _, config := range []map[string]any{
 		{"v": 2, "socket": "tailcat/a.sock", "dns_socket": "tailcat/a.dns.sock"},

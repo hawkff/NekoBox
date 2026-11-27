@@ -4,6 +4,7 @@ package main
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -31,14 +32,15 @@ import (
 )
 
 const (
-	exitStop        = 0
-	exitCrash       = 1 // also the early exit that diag.exit_after_ms asks for
-	exitConfig      = 2 // cannot listen or config unreadable: the supervisor does not restart
-	exitKeyBusy     = 3
-	lockWait        = 3 * time.Second
-	defaultExitDNS  = "1.1.1.1"
-	maxConfigLength = 64 << 10
-	lockDir         = "tailcat-locks" // the app's identity leases
+	exitStop         = 0
+	exitCrash        = 1 // also the early exit that diag.exit_after_ms asks for
+	exitConfig       = 2 // cannot listen or config unreadable: the supervisor does not restart
+	exitKeyBusy      = 3
+	lockWait         = 3 * time.Second
+	defaultExitDNS   = "1.1.1.1"
+	maxConfigLength  = 64 << 10
+	maxCommandLength = 4 << 10
+	lockDir          = "tailcat-locks" // the app's identity leases
 )
 
 type config struct {
@@ -139,12 +141,12 @@ func readConfig(line []byte) (*config, error) {
 
 func run(stdin io.Reader, stdout io.Writer) int {
 	ev := &events{out: stdout}
-	lines := bufio.NewScanner(stdin)
-	lines.Buffer(make([]byte, 0, 4096), maxConfigLength)
-	if !lines.Scan() {
+	lines := bufio.NewReader(stdin)
+	line, tooLong, err := readLine(lines, maxConfigLength)
+	if err != nil || tooLong {
 		return exitConfig
 	}
-	cfg, err := readConfig(lines.Bytes())
+	cfg, err := readConfig(line)
 	if err != nil {
 		return exitConfig
 	}
@@ -229,11 +231,19 @@ func run(stdin io.Reader, stdout io.Writer) int {
 		exit <- exitStop
 	}()
 	go func() {
-		for lines.Scan() {
+		for {
+			line, tooLong, err := readLine(lines, maxCommandLength)
+			if err != nil {
+				break
+			}
+			if tooLong {
+				ev.emit(map[string]any{"event": "error", "code": "command_too_long"})
+				continue
+			}
 			var request struct {
 				Cmd string `json:"cmd"`
 			}
-			if json.Unmarshal(lines.Bytes(), &request) == nil && request.Cmd == "audit" {
+			if json.Unmarshal(line, &request) == nil && request.Cmd == "audit" {
 				if inet, unprotected, err := protect.audit(); err != nil {
 					ev.emit(map[string]any{"event": "audit", "error": "incomplete"})
 				} else {
@@ -246,6 +256,27 @@ func run(stdin io.Reader, stdout io.Writer) int {
 	code := <-exit
 	listener.Close()
 	return code
+}
+
+// readLine returns the next line of r without its newline. A line over limit bytes is read to its end, returned
+// empty with tooLong, and the stream stays usable; err is io.EOF only once the input has ended.
+func readLine(r *bufio.Reader, limit int) (line []byte, tooLong bool, err error) {
+	for {
+		chunk, err := r.ReadSlice('\n')
+		if !tooLong && len(line)+len(chunk) > limit+1 {
+			tooLong, line = true, nil
+		}
+		if !tooLong {
+			line = append(line, chunk...)
+		}
+		if errors.Is(err, bufio.ErrBufferFull) {
+			continue
+		}
+		if err != nil && len(line) == 0 && !tooLong {
+			return nil, false, err
+		}
+		return bytes.TrimSuffix(line, []byte("\n")), tooLong, nil
+	}
 }
 
 var errLockBusy = errors.New("lock held by another process")

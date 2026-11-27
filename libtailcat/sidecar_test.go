@@ -253,6 +253,7 @@ func TestSocksRefusals(t *testing.T) {
 		{"address type", []byte{5, 1, 0, 5, 1, 0, 9}, []byte{5, 0, 5, replyAddressUnsupported}},
 		{"socks4", []byte{4, 1, 0, 22, 192, 0, 2, 1, 0}, nil},
 		{"bad request version", []byte{5, 1, 0, 4, 1, 0, 1, 192, 0, 2, 1, 0, 22}, []byte{5, 0}},
+		{"reserved byte", []byte{5, 1, 0, 5, 1, 1, 1, 192, 0, 2, 1, 0, 22}, []byte{5, 0}},
 		{"login only", []byte{5, 1, 2}, []byte{5, 0xff}},
 	} {
 		t.Run(test.name, func(t *testing.T) {

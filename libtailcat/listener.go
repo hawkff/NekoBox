@@ -206,7 +206,7 @@ func (s *sidecar) handle(conn net.Conn) {
 		return
 	}
 	var request [3]byte
-	if _, err := io.ReadFull(conn, request[:]); err != nil || request[0] != 5 {
+	if _, err := io.ReadFull(conn, request[:]); err != nil || request[0] != 5 || request[2] != 0 {
 		return
 	}
 	if request[1] != 1 {

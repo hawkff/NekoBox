@@ -46,7 +46,8 @@ Config line (`v` 1; `socket` and `dns_socket` required; paths relative to the wo
   socket inode (not descriptor number), and UDP datagrams over 1232 bytes dropped so far (requests and replies).
   The ledger of protected inodes stays locked from the scan to the count; a socket whose protection is still in
   flight counts as unprotected. When `/proc/self/fd` cannot be read completely the answer is
-  `{"event":"audit","error":"incomplete"}`. Other lines are ignored. The sidecar stops when stdin closes or on
+  `{"event":"audit","error":"incomplete"}`. A request line over 4 KiB is skipped with
+  `{"event":"error","code":"command_too_long"}` and the sidecar keeps running; other lines are ignored. The sidecar stops when stdin closes or on
   SIGTERM.
 - `diag.socket_events` (debug builds only, like all of `diag`): `{"event":"socket","inode":N,"state":"protected"}`
   or `"refused"` as each INET socket is handed to the protect server, and `"closed"` when a protected socket is
@@ -73,7 +74,8 @@ or accepts only as a directory (not a link) of its UID with exactly that mode; a
 and left as it was. An existing entry at `socket` is removed only when it is a socket of this UID that refuses
 connections (left by a killed generation); a regular file, a link or a live listener there is refused untouched.
 The socket is removed on a clean stop. Each connection must come from the same UID (`SO_PEERCRED`) or is closed
-before a byte is read. SOCKS5 with "no authentication" only; only CONNECT (BIND and UDP ASSOCIATE get `0x07`).
+before a byte is read. SOCKS5 with "no authentication" only; only CONNECT (BIND and UDP ASSOCIATE get `0x07`); a request whose version or
+reserved byte is wrong is closed.
 CONNECT to `sp.v2.udp-over-tcp.arpa` switches the stream to UDP over TCP v2 (sing's `common/uot`, connect and
 per-datagram modes).
 

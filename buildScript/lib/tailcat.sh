@@ -34,7 +34,8 @@ WORK="$ROOT/.tailcat-build"
 OUT="$ROOT/app/executableSo"
 PATCH="$ROOT/buildScript/lib/tailcat-android.patch"
 
-module_dir="$(cd "$ROOT/libtailcat" && go mod download github.com/tailscale/tailcat && go list -m -f '{{.Dir}}' github.com/tailscale/tailcat)"
+# go mod verify checks the extracted module cache against go.sum, so the copy below is the pinned source.
+module_dir="$(cd "$ROOT/libtailcat" && go mod download github.com/tailscale/tailcat && go mod verify >&2 && go list -m -f '{{.Dir}}' github.com/tailscale/tailcat)"
 if [ -z "$module_dir" ] || [ ! -f "$module_dir/build-tags.txt" ]; then
   echo "Error: tailcat module source not found" >&2
   exit 1
