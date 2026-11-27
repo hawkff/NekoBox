@@ -22,13 +22,14 @@ cd libtailcat
 go mod download github.com/tailscale/tailcat
 TAGS="$(cat "$(go list -m -f '{{.Dir}}' github.com/tailscale/tailcat)/build-tags.txt")"
 
-# One line per linked package outside libtailcat: module path, version, module root, package directory.
+# One line per linked package outside libtailcat, tab-separated (paths may hold spaces): module path, version,
+# module root, package directory.
 for goarch in arm64 arm 386 amd64; do
   GOOS=android GOARCH="$goarch" GOARM=7 CGO_ENABLED=1 go list -deps -tags "$TAGS" \
-    -f '{{with .Module}}{{if not .Main}}{{.Path}} {{.Version}} {{.Dir}} {{$.Dir}}{{end}}{{end}}' . || exit 1
+    -f '{{with .Module}}{{if not .Main}}{{.Path}}{{"\t"}}{{.Version}}{{"\t"}}{{.Dir}}{{"\t"}}{{$.Dir}}{{end}}{{end}}' . || exit 1
 done | LC_ALL=C sort -u > "$tmp/packages"
 
-while read -r path version moddir pkgdir; do
+while IFS=$'\t' read -r path version moddir pkgdir; do
   dir=$pkgdir
   while [[ $dir == "$moddir"* ]]; do
     for f in "$dir"/*; do
@@ -36,7 +37,7 @@ while read -r path version moddir pkgdir; do
       case ${name,,} in
         *.go) ;;
         licen[cs]e | licen[cs]e[.-]* | copying | copying[.-]* | notice | notice[.-]* | patents | patents[.-]*)
-          if [ -f "$f" ] && [ -s "$f" ]; then echo "$path $version $moddir ${f#"$moddir"/}"; fi
+          if [ -f "$f" ] && [ -s "$f" ]; then printf '%s\t%s\t%s\t%s\n' "$path" "$version" "$moddir" "${f#"$moddir"/}"; fi
           ;;
       esac
     done
@@ -45,8 +46,8 @@ while read -r path version moddir pkgdir; do
   done
 done < "$tmp/packages" | LC_ALL=C sort -u > "$tmp/files"
 
-cut -d' ' -f1 "$tmp/packages" | LC_ALL=C sort -u > "$tmp/modules"
-awk '{n = tolower($4); sub(/.*\//, "", n)} n ~ /^(licen[cs]e|copying)/ {print $1}' "$tmp/files" | LC_ALL=C sort -u > "$tmp/licensed"
+cut -f1 "$tmp/packages" | LC_ALL=C sort -u > "$tmp/modules"
+awk -F'\t' '{n = tolower($4); sub(/.*\//, "", n)} n ~ /^(licen[cs]e|copying)/ {print $1}' "$tmp/files" | LC_ALL=C sort -u > "$tmp/licensed"
 missing=$(LC_ALL=C join -v 1 "$tmp/modules" "$tmp/licensed")
 if [ -n "$missing" ]; then
   echo "Error: no non-empty LICENSE or COPYING file found for: $missing" >&2
@@ -62,7 +63,7 @@ goroot=$(go env GOROOT)
     printf '\n%s\n%s (Go standard library and runtime): %s\n%s\n\n' "$rule" "$(go env GOVERSION)" "$f" "$rule"
     cat "$goroot/$f"
   done
-  while read -r path version moddir file; do
+  while IFS=$'\t' read -r path version moddir file; do
     printf '\n%s\n%s %s: %s\n%s\n\n' "$rule" "$path" "$version" "$file" "$rule"
     cat "$moddir/$file"
   done < "$tmp/files"
