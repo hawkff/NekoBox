@@ -221,6 +221,8 @@ func TestRunRejectsBadConfig(t *testing.T) {
 		{"v": 1, "socket": "tailcat/a.sock", "dns_socket": "tailcat/a.dns.sock", "client_key": testClientKey, "lock_file": "tailcat-locks/key"},
 		{"v": 1, "socket": "tailcat/a.sock", "dns_socket": "tailcat/a.dns.sock", "lock_file": "tailcat/b.sock.lock"},
 		{"v": 1, "socket": "tailcat/a.sock", "dns_socket": "tailcat/a.dns.sock", "lock_file": ""},
+		{"v": 1, "socket": "tailcat/a.sock", "dns_socket": "tailcat/a.dns.sock", "lock_file": nil},
+		{"v": 1, "socket": "tailcat/a.sock", "dns_socket": "tailcat/a.dns.sock", "Lock_File": nil},
 	} {
 		c := startChild(t, shortDir(t), config)
 		if code := c.wait(t); code != exitConfig {
@@ -277,6 +279,24 @@ func TestRunRefusesAnEmptyProtectPath(t *testing.T) {
 	}
 	if _, err := os.Lstat(filepath.Join(dir, "tailcat")); !errors.Is(err, os.ErrNotExist) {
 		t.Fatal("a refused start created the socket directory")
+	}
+}
+
+// The Android build refuses a run without any protect path (here through the same switch the build sets) before
+// touching anything.
+func TestRunRequiresAProtectPathOnAndroid(t *testing.T) {
+	protectPathRequired = true
+	defer func() { protectPathRequired = false }()
+	t.Setenv("TAILCAT_PROTECT_PATH", "")
+	os.Unsetenv("TAILCAT_PROTECT_PATH")
+	dir := shortDir(t)
+	t.Chdir(dir)
+	line, _ := json.Marshal(baseConfig(t))
+	if code := run(bytes.NewReader(append(line, '\n')), io.Discard); code != exitConfig {
+		t.Fatalf("exit %d", code)
+	}
+	if entries, _ := os.ReadDir(dir); len(entries) != 0 {
+		t.Fatal("a refused start changed its directory")
 	}
 }
 

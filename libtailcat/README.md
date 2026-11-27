@@ -5,6 +5,12 @@ a private unix socket. Built by `buildScript/lib/tailcat.sh` into `app/executabl
 `buildScript/lib/tailcat-android.patch` applied to the tailcat module (Android keeps `netns` enabled, so every
 socket goes through the protect hook). The core side is the `tailcat` outbound in `libcore/protocol/tailcat`.
 
+The outbound is off unless the process turns it on: `libcore.SetTailcatOutboundEnabled(enabled bool)` (from Kotlin
+`Libcore.setTailcatOutboundEnabled(Boolean)`), process-wide, default false. While it is off any configuration with a
+`tailcat` outbound, generated or custom, fails to build with the fixed error "tailcat outbound is not available in
+this build". The app calls it once at core init, before any configuration is built or checked, with
+`BuildConfig.DEBUG`.
+
 ## Commands
 
 | Command | Input | Output |
@@ -29,7 +35,8 @@ Config line (`v` 1; `socket` and `dns_socket` required; paths relative to the wo
 ```
 
 - `client_key`: `privkey:...`, or empty for one key generated at start and kept for the run. `exit_dns`: an IPv4 or
-  IPv6 literal, default `1.1.1.1`. `cache_dir`: where fetched relay lists are kept (empty: memory only).
+  IPv6 literal, default `1.1.1.1`. `cache_dir`: accepted and unused: no relay list is kept, in memory or on disk; each
+  connection's list is fetched fresh, so its relays named only by host are always resolved again (see below).
 - Identity lock (no config field; a `lock_file` field is refused with exit 2): with a saved `client_key` the
   sidecar locks `tailcat-locks/id-<first 32 hex digits of SHA-256 of the 32-byte node public key>.lock`, so one key
   cannot run under two socket names; a keyless run locks `tailcat/<socket name>.lock`. `tailcat-locks/` is created
@@ -42,8 +49,9 @@ Config line (`v` 1; `socket` and `dns_socket` required; paths relative to the wo
   `{"event":"error","code":"key_busy"}` and exits 3.
 - Environment: every `*_PROXY` and `TS_*` variable is removed before any Tailscale package reads it.
   `TAILCAT_PROTECT_PATH` names libcore's protect server; a service-mode start always sets it. Every INET socket is
-  then handed to it and a protect server that does not answer fails the dial. Protection is off only when the
-  variable is not set at all (a run outside the VPN, host tests); set but empty refuses the start with exit 2.
+  then handed to it and a protect server that does not answer fails the dial. In the Android build every run
+  needs it: absent or empty refuses the start with exit 2. Only the host build keeps a test mode without
+  protection, when the variable is not set at all (empty still exits 2).
 - After the config line, stdin takes requests, one JSON object per line: `{"cmd":"audit"}` prints
   `{"event":"audit","inet":N,"unprotected":M,"oversize":K}`: open INET sockets and those never protected, matched by
   socket inode (not descriptor number), and UDP datagrams over 1232 bytes dropped so far (requests and replies).
@@ -65,12 +73,12 @@ header, since a relay's label comes from the address or the relay list and can b
 answers. Library logging is discarded; stderr stays empty.
 
 Exit codes: 0 stop (stdin closed, SIGTERM); 1 crash, also the early exit `diag.exit_after_ms` asks for; 2 config
-unreadable or cannot listen (do not restart); 3 `key_busy`.
+unreadable or cannot listen (do not restart); 3 `key_busy` or `socket_busy` (retry).
 
 ## Listener
 
 `socket` and `dns_socket` must be two different names directly in `tailcat/` (letters, digits, `.`, `_`, `-`, at
-most 64, not starting with `.`); the libcore outbound enforces the same for its options, so a custom configuration
+most 64, not starting with `.`, not ending in `.lock`, which is reserved for each socket's lock); the libcore outbound enforces the same for its options, so a custom configuration
 cannot point either elsewhere. `socket` is a unix stream socket, 0600, in `tailcat/`, which the sidecar creates 0700
 or accepts only as a directory (not a link) of its UID with exactly that mode; anything else is refused with exit 2
 and left as it was. Every binder of a socket path (the sidecar for `socket`, the libcore outbound for `dns_socket`)

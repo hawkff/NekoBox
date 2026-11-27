@@ -41,6 +41,7 @@ func (failingDNSServer) Exchange(context.Context, *mDNS.Msg) (*mDNS.Msg, error) 
 
 // A failed exchange answers SERVFAIL and logs a fixed reason, not the error text that names the server.
 func TestDNSFailureLogsNoServer(t *testing.T) {
+	enable(t)
 	recorder := &recordingLogger{}
 	created, err := NewOutbound(context.Background(), nil, recorder, "tc", OutboundOptions{Socket: "tailcat/t.sock", DNSSocket: "tailcat/t.dns.sock", DNSServer: "dns-direct"})
 	if err != nil {
@@ -58,9 +59,23 @@ func TestDNSFailureLogsNoServer(t *testing.T) {
 	}
 }
 
+// Off by default: the outbound cannot be created until the switch is on.
+func TestOutboundIsOffByDefault(t *testing.T) {
+	if _, err := NewOutbound(context.Background(), nil, &recordingLogger{}, "tc", OutboundOptions{Socket: "tailcat/t.sock", DNSSocket: "tailcat/t.dns.sock", DNSServer: "dns-direct"}); err != errDisabled {
+		t.Fatalf("created while off: %v", err)
+	}
+}
+
+// enable turns the outbound on for one test.
+func enable(t *testing.T) {
+	SetEnabled(true)
+	t.Cleanup(func() { SetEnabled(false) })
+}
+
 // The outbound's log lines name no destination: the app's log never holds an address a Tailcat app reached.
 func TestOutboundLogsNoDestination(t *testing.T) {
 	t.Chdir(t.TempDir())
+	enable(t)
 	recorder := &recordingLogger{}
 	outbound, err := NewOutbound(context.Background(), nil, recorder, "tc", OutboundOptions{Socket: "tailcat/t.sock", DNSSocket: "tailcat/t.dns.sock", DNSServer: "dns-direct"})
 	if err != nil {
@@ -80,4 +95,24 @@ func TestOutboundLogsNoDestination(t *testing.T) {
 			t.Fatalf("log line %q names the destination", line)
 		}
 	}
+}
+
+// Without open file description locks the DNS endpoint's path lock fails closed; there is no POSIX fallback.
+func TestPathLockNeedsOFDLocks(t *testing.T) {
+	t.Chdir(t.TempDir())
+	previous := ofdSetLock
+	ofdSetLock = 1 << 20 // an fcntl command the kernel rejects with EINVAL, as one without OFD locks rejects F_OFD_SETLK
+	defer func() { ofdSetLock = previous }()
+	if lock, err := lockSocketPath("tailcat/t.dns.sock"); err != errNoOFDLocks {
+		if lock != nil {
+			lock.Close()
+		}
+		t.Fatalf("lock without OFD locks: %v", err)
+	}
+	ofdSetLock = previous
+	lock, err := lockSocketPath("tailcat/t.dns.sock")
+	if err != nil {
+		t.Fatal(err)
+	}
+	lock.Close()
 }

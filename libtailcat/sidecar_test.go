@@ -531,6 +531,12 @@ func TestConfigConfinesSockets(t *testing.T) {
 	if _, err := readConfig([]byte(`{"v":1,"socket":"tailcat/t.sock","dns_socket":"tailcat/t.sock"}`)); err == nil {
 		t.Fatal("accepted one path for both sockets")
 	}
+	// A socket name ending in .lock could be the other socket's lock file: refused in either order.
+	for _, pair := range [][2]string{{"tailcat/t.sock", "tailcat/t.sock.lock"}, {"tailcat/t.sock.lock", "tailcat/t.sock"}, {"tailcat/a.lock", "tailcat/b.sock"}} {
+		if _, err := readConfig([]byte(`{"v":1,"socket":"` + pair[0] + `","dns_socket":"` + pair[1] + `"}`)); err == nil {
+			t.Fatalf("accepted %v", pair)
+		}
+	}
 	if _, err := readConfig([]byte(`{"v":1,"socket":"tailcat/7-k3f9.sock","dns_socket":"tailcat/7-k3f9.dns.sock"}`)); err != nil {
 		t.Fatal(err)
 	}
@@ -642,9 +648,14 @@ func TestExitDNSTruncatedAnswerUsesTCP(t *testing.T) {
 			if err != nil || address != netip.MustParseAddr("192.0.2.53") {
 				t.Fatalf("big.example: %v %v", address, err)
 			}
+			// Both families are asked at once, each over UDP and then over TCP after the truncated answer.
 			destination := netip.AddrPortFrom(netip.MustParseAddr(server), 53).String()
-			if dials := tunnel.recorded(); len(dials) != 2 || dials[0] != "udp:"+destination || dials[1] != "tcp:"+destination {
-				t.Fatalf("dials %v", dials)
+			seen := map[string]int{}
+			for _, dial := range tunnel.recorded() {
+				seen[dial]++
+			}
+			if len(seen) != 2 || seen["udp:"+destination] == 0 || seen["tcp:"+destination] == 0 {
+				t.Fatalf("dials %v", tunnel.recorded())
 			}
 			lookup := func(ctx context.Context, name string) (netip.Addr, error) { return exitLookup(ctx, exchange, name) }
 			s := &sidecar{tunnel: tunnel, exitNode: true, lookup: lookup}
@@ -1050,6 +1061,19 @@ func TestDialOwnSocket(t *testing.T) {
 	conn.Close()
 }
 
+// longChain is asked.example -> c1 -> ... -> cN with an A record at cN, listed from the end of the chain.
+func longChain(a, cname func(owner, value string) dnsmessage.Resource, n int) []dnsmessage.Resource {
+	records := []dnsmessage.Resource{a(fmt.Sprintf("c%d.example.", n), "192.0.2.9")}
+	for i := n; i >= 1; i-- {
+		owner := "asked.example."
+		if i > 1 {
+			owner = fmt.Sprintf("c%d.example.", i-1)
+		}
+		records = append(records, cname(owner, fmt.Sprintf("c%d.example.", i)))
+	}
+	return records
+}
+
 // An answer counts only for the question asked: it must echo the name, type and class, and the address must
 // belong to the name or to its CNAME chain, whatever the transaction ID says.
 func TestFirstAddressChecksTheAnswer(t *testing.T) {
@@ -1080,6 +1104,9 @@ func TestFirstAddressChecksTheAnswer(t *testing.T) {
 		{"unrelated record", question("asked.example.", dnsmessage.TypeA, dnsmessage.ClassINET), []dnsmessage.Resource{a("other.example.", "192.0.2.2")}, "invalid IP", false},
 		{"unrelated cname", question("asked.example.", dnsmessage.TypeA, dnsmessage.ClassINET),
 			[]dnsmessage.Resource{cname("other.example.", "target.example."), a("target.example.", "192.0.2.3")}, "invalid IP", false},
+		{"cname loop", question("asked.example.", dnsmessage.TypeA, dnsmessage.ClassINET),
+			[]dnsmessage.Resource{cname("asked.example.", "loop.example."), cname("loop.example.", "asked.example.")}, "invalid IP", false},
+		{"long chain in reverse order", question("asked.example.", dnsmessage.TypeA, dnsmessage.ClassINET), longChain(a, cname, 200), "192.0.2.9", false},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			exchange := func(_ context.Context, query []byte) ([]byte, error) {
@@ -1166,4 +1193,148 @@ func TestHTTPDialFailsWithoutProtection(t *testing.T) {
 		}
 		t.Fatalf("dial without an answering protect server: %v", err)
 	}
+}
+
+// No relay list is reused: each fetch is fresh and goes through the address fill, so a list cached earlier (by
+// tailcat's own cache or a file) never reaches the library, no revalidation keeps old DNS answers, and with the
+// DNS endpoint unavailable a relay list naming relays only by host is not delivered at all, whatever the hosts
+// file says (checked with a dual-family entry when running as root).
+func TestRelayListIsNeverReused(t *testing.T) {
+	var requests, conditional atomic.Int32
+	list := `{"Regions":{"900":{"RegionID":900,"RegionCode":"x","Nodes":[{"Name":"900a","RegionID":900,"HostName":"dual.example"}]}}}`
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		requests.Add(1)
+		if r.Header.Get("If-None-Match") != "" {
+			conditional.Add(1)
+			w.WriteHeader(http.StatusNotModified)
+			return
+		}
+		w.Header().Set("Etag", `"v1"`)
+		io.WriteString(w, list)
+	}))
+	defer server.Close()
+	base := http.DefaultTransport
+	var flaky atomic.Int32
+	http.DefaultTransport = &relayListTransport{base: base, resolve: testResolve(&flaky)}
+	defer func() { http.DefaultTransport = base }()
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	for range 2 {
+		relays, err := tailcat.FetchDERPMap(ctx, tailcat.DERPMapURL(server.URL), noRelayListCache{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if n := relays.Regions[900].Nodes[0]; n.IPv4 != "192.0.2.10" || n.IPv6 != "2001:db8::10" {
+			t.Fatalf("delivered relay %+v", n)
+		}
+	}
+	if requests.Load() != 2 || conditional.Load() != 0 {
+		t.Fatalf("%d requests, %d revalidations", requests.Load(), conditional.Load())
+	}
+
+	if os.Getuid() == 0 {
+		original, err := os.ReadFile("/etc/hosts")
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { os.WriteFile("/etc/hosts", original, 0o644) })
+		os.WriteFile("/etc/hosts", append(append([]byte{}, original...), "\n192.0.2.77 dual.example\n2001:db8::77 dual.example\n"...), 0o644)
+	}
+	bootstrap := installBootstrap(t, filepath.Join(shortDir(t), "missing.sock"), &events{out: io.Discard})
+	http.DefaultTransport = &relayListTransport{base: base, resolve: func(ctx context.Context, name string) (netip.Addr, netip.Addr, error) {
+		return lookupBoth(ctx, bootstrap, name)
+	}}
+	if relays, err := tailcat.FetchDERPMap(ctx, tailcat.DERPMapURL(server.URL), noRelayListCache{}); err == nil {
+		t.Fatalf("a relay list was delivered without DNS: %+v", relays.Regions[900].Nodes[0])
+	}
+}
+
+// answeringExchange answers A with 192.0.2.1 and AAAA with 2001:db8::1 for any name, except that the families in
+// silent never answer until the caller gives up.
+func answeringExchange(silent ...dnsmessage.Type) dnsExchange {
+	return func(ctx context.Context, query []byte) ([]byte, error) {
+		var request dnsmessage.Message
+		if err := request.Unpack(query); err != nil {
+			return nil, err
+		}
+		question := request.Questions[0]
+		for _, qtype := range silent {
+			if question.Type == qtype {
+				<-ctx.Done()
+				return nil, ctx.Err()
+			}
+		}
+		response := dnsmessage.Message{Header: dnsmessage.Header{ID: request.ID, Response: true, RecursionAvailable: true}, Questions: request.Questions}
+		header := dnsmessage.ResourceHeader{Name: question.Name, Type: question.Type, Class: dnsmessage.ClassINET}
+		if question.Type == dnsmessage.TypeA {
+			response.Answers = []dnsmessage.Resource{{Header: header, Body: &dnsmessage.AResource{A: [4]byte{192, 0, 2, 1}}}}
+		} else {
+			response.Answers = []dnsmessage.Resource{{Header: header, Body: &dnsmessage.AAAAResource{AAAA: netip.MustParseAddr("2001:db8::1").As16()}}}
+		}
+		return response.Pack()
+	}
+}
+
+// A family that never answers costs at most familyGrace once the other family has answered, and the relay keeps
+// the family that did answer; a node that already has a number keeps it when its name does not resolve at all.
+func TestASilentFamilyKeepsTheOther(t *testing.T) {
+	for _, test := range []struct {
+		silent dnsmessage.Type
+		v4, v6 string
+	}{
+		{dnsmessage.TypeAAAA, "192.0.2.1", "none"},
+		{dnsmessage.TypeA, "none", "2001:db8::1"},
+	} {
+		exchange := answeringExchange(test.silent)
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		started := time.Now()
+		regions := []*tailcfg.DERPRegion{{RegionID: 900, Nodes: []*tailcfg.DERPNode{{Name: "a", HostName: "relay.example"}}}}
+		err := fillRelayAddresses(ctx, func(ctx context.Context, name string) (netip.Addr, netip.Addr, error) {
+			return lookupBoth(ctx, exchange, name)
+		}, regions)
+		cancel()
+		if n := regions[0].Nodes[0]; err != nil || n.IPv4 != test.v4 || n.IPv6 != test.v6 || time.Since(started) > 2*time.Second {
+			t.Fatalf("silent %v: %s %s %v after %v", test.silent, n.IPv4, n.IPv6, err, time.Since(started))
+		}
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	silent := answeringExchange(dnsmessage.TypeA, dnsmessage.TypeAAAA)
+	resolve := func(ctx context.Context, name string) (netip.Addr, netip.Addr, error) {
+		return lookupBoth(ctx, silent, name)
+	}
+	regions := []*tailcfg.DERPRegion{{RegionID: 900, Nodes: []*tailcfg.DERPNode{{Name: "a", HostName: "relay.example", IPv4: "203.0.113.1"}}}}
+	if err := fillRelayAddresses(ctx, resolve, regions); err != nil || regions[0].Nodes[0].IPv4 != "203.0.113.1" || regions[0].Nodes[0].IPv6 != "none" {
+		t.Fatalf("a node with a number lost it: %+v %v", regions[0].Nodes[0], err)
+	}
+	if address, err := exitLookup(context.Background(), answeringExchange(dnsmessage.TypeA), "relay.example"); err != nil || address != netip.MustParseAddr("2001:db8::1") {
+		t.Fatalf("exit lookup with a silent A family: %v %v", address, err)
+	}
+}
+
+// Each address of the relay list host gets its share of the dial's time: an IPv4 address that never answers
+// leaves time for the IPv6 one.
+func TestHTTPDialerSharesTheDeadline(t *testing.T) {
+	listener, err := net.Listen("tcp", "[::1]:0")
+	if err != nil {
+		t.Skip("no IPv6 loopback:", err)
+	}
+	defer listener.Close()
+	go func() {
+		if conn, err := listener.Accept(); err == nil {
+			conn.Close()
+		}
+	}()
+	dialer := &httpDialer{resolve: func(context.Context, string) (netip.Addr, netip.Addr, error) {
+		return netip.MustParseAddr("192.0.2.1"), netip.MustParseAddr("::1"), nil // 192.0.2.1 never answers
+	}}
+	_, port, _ := net.SplitHostPort(listener.Addr().String())
+	ctx, cancel := context.WithTimeout(context.Background(), 4*time.Second)
+	defer cancel()
+	conn, err := dialer.dial(ctx, "tcp", net.JoinHostPort("list.example", port))
+	if err != nil {
+		t.Fatalf("the IPv6 address got no time: %v", err)
+	}
+	conn.Close()
 }

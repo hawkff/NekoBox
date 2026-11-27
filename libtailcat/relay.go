@@ -19,8 +19,10 @@ import (
 // resolveFunc resolves a name once for both families (lookupBoth over the sidecar's DNS endpoint).
 type resolveFunc func(ctx context.Context, name string) (v4, v6 netip.Addr, err error)
 
-// maxRelayMap bounds a fetched relay list, as tailcat's own fetch does.
-const maxRelayMap = 8 << 20
+const (
+	maxRelayMap     = 8 << 20          // bounds a fetched relay list, as tailcat's own fetch does
+	httpDialTimeout = 30 * time.Second // for all of one dial of the relay list host
+)
 
 // fillRelayAddresses gives each relay node named only by host the addresses the sidecar resolves for it, once
 // per name and for both families: the first A record and the first AAAA record, "none" for a family without
@@ -28,7 +30,10 @@ const maxRelayMap = 8 << 20
 // for a relay (see installResolvers). A name that cannot be resolved fails the whole fill, so no node is left
 // for the library to resolve.
 func fillRelayAddresses(ctx context.Context, resolve resolveFunc, regions []*tailcfg.DERPRegion) error {
-	type addresses struct{ v4, v6 netip.Addr }
+	type addresses struct {
+		v4, v6 netip.Addr
+		err    error
+	}
 	resolved := map[string]addresses{}
 	for _, region := range regions {
 		if region == nil {
@@ -49,12 +54,14 @@ func fillRelayAddresses(ctx context.Context, resolve resolveFunc, regions []*tai
 					}
 				} else {
 					v4, v6, err := resolve(ctx, name)
-					if err != nil {
-						return fmt.Errorf("relay address: %w", err)
-					}
-					found = addresses{v4, v6}
+					found = addresses{v4, v6, err}
 				}
 				resolved[name] = found
+			}
+			// A node that already has a number for one family keeps it when the name does not resolve; only a node
+			// left with nothing to dial fails the fill.
+			if found.err != nil && !numeric(node.IPv4) && !numeric(node.IPv6) {
+				return fmt.Errorf("relay address: %w", found.err)
 			}
 			if node.IPv4 == "" {
 				node.IPv4 = addressOrNone(found.v4)
@@ -65,6 +72,11 @@ func fillRelayAddresses(ctx context.Context, resolve resolveFunc, regions []*tai
 		}
 	}
 	return nil
+}
+
+func numeric(field string) bool {
+	_, err := netip.ParseAddr(field)
+	return err == nil
 }
 
 func addressOrNone(address netip.Addr) string {
@@ -136,9 +148,16 @@ func (d *httpDialer) dial(ctx context.Context, network, address string) (net.Con
 			}
 		}
 	}
+	// Each attempt gets its share of what is left, so an address that never answers leaves time for the next.
+	deadline, ok := ctx.Deadline()
+	if !ok {
+		deadline = time.Now().Add(httpDialTimeout)
+	}
 	var lastErr error
-	for _, candidate := range candidates {
-		conn, err := d.dialer.DialContext(ctx, network, net.JoinHostPort(candidate.String(), port))
+	for i, candidate := range candidates {
+		attempt, cancel := context.WithTimeout(ctx, time.Until(deadline)/time.Duration(len(candidates)-i))
+		conn, err := d.dialer.DialContext(attempt, network, net.JoinHostPort(candidate.String(), port))
+		cancel()
 		if err == nil {
 			return conn, nil
 		}
@@ -162,7 +181,7 @@ func protectControl(p *protector) func(network, address string, raw syscall.RawC
 // resolved itself, protection when p is set, and relay addresses filled into the fetched list.
 func installHTTP(resolve resolveFunc, p *protector) {
 	base := http.DefaultTransport.(*http.Transport)
-	dialer := &httpDialer{resolve: resolve, dialer: net.Dialer{Timeout: 30 * time.Second, KeepAlive: 30 * time.Second}}
+	dialer := &httpDialer{resolve: resolve, dialer: net.Dialer{KeepAlive: 30 * time.Second}}
 	if p != nil {
 		dialer.dialer.Control = protectControl(p)
 	}

@@ -12,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"syscall"
@@ -69,10 +70,11 @@ const socketDir = "tailcat"
 
 var socketName = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$`)
 
-// inDir reports whether path names an entry directly in dir: no absolute path, no "..", no subdirectory.
+// inDir reports whether path names a socket directly in dir: no absolute path, no "..", no subdirectory, and
+// not a name ending in .lock, which is reserved for the lock every socket has beside it (<socket>.lock).
 func inDir(path, dir string) bool {
 	parent, name := filepath.Split(path)
-	return parent == dir+"/" && socketName.MatchString(name)
+	return parent == dir+"/" && socketName.MatchString(name) && !strings.HasSuffix(name, ".lock")
 }
 
 var errLiveSocket = errors.New("a process listens on the socket path")

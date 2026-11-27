@@ -14,6 +14,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -64,7 +65,20 @@ type Outbound struct {
 	sessions  dnsSessions
 }
 
+// enabled is the process-wide release boundary: off (the default) the outbound cannot be created, whatever the
+// configuration that asks for it. The app turns it on only in debug builds (libcore.SetTailcatOutboundEnabled).
+var enabled atomic.Bool
+
+// errDisabled is the fixed error of a configuration that asks for the outbound while it is off.
+var errDisabled = E.New("tailcat outbound is not available in this build")
+
+// SetEnabled turns the outbound on or off for every core of the process.
+func SetEnabled(on bool) { enabled.Store(on) }
+
 func NewOutbound(ctx context.Context, router adapter.Router, logger log.ContextLogger, tag string, options OutboundOptions) (adapter.Outbound, error) {
+	if !enabled.Load() {
+		return nil, errDisabled
+	}
 	if !inSocketDir(options.Socket) || !inSocketDir(options.DNSSocket) || options.Socket == options.DNSSocket {
 		return nil, E.New("tailcat: socket and dns_socket must be two names in ", socketDir, "/")
 	}
@@ -204,13 +218,23 @@ const socketDir = "tailcat"
 
 var socketName = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$`)
 
+// inSocketDir reports whether path names a socket directly in socketDir; a name ending in .lock is reserved for
+// the lock every socket has beside it (<socket>.lock).
 func inSocketDir(path string) bool {
 	parent, name := filepath.Split(path)
-	return parent == socketDir+"/" && socketName.MatchString(name)
+	return parent == socketDir+"/" && socketName.MatchString(name) && !strings.HasSuffix(name, ".lock")
 }
 
 // pathLockWait is how long a start waits for another binder of the same socket path to finish.
 const pathLockWait = 3 * time.Second
+
+// The path lock must be an open file description lock. A POSIX record lock belongs to the process, so a second
+// core in the same process would get it too, and closing any descriptor of the file would release it: without
+// OFD locks (kernels before 3.15) the DNS endpoint does not start. ofdSetLock is a variable for that test.
+var (
+	ofdSetLock    = unix.F_OFD_SETLK
+	errNoOFDLocks = E.New("tailcat: this kernel has no open file description locks")
+)
 
 // lockSocketPath takes the path lock every binder of a Tailcat socket holds (<path>.lock, an open file description
 // write lock on the whole file, the one the sidecar takes): from before its stale check until its socket is gone,
@@ -230,9 +254,10 @@ func lockSocketPath(path string) (*os.File, error) {
 	whole := unix.Flock_t{Type: unix.F_WRLCK, Whence: io.SeekStart}
 	deadline := time.Now().Add(pathLockWait)
 	for {
-		err = unix.FcntlFlock(file.Fd(), unix.F_OFD_SETLK, &whole)
+		err = unix.FcntlFlock(file.Fd(), ofdSetLock, &whole)
 		if errors.Is(err, unix.EINVAL) {
-			err = unix.FcntlFlock(file.Fd(), unix.F_SETLK, &whole)
+			file.Close()
+			return nil, errNoOFDLocks
 		}
 		if err == nil {
 			return file, nil

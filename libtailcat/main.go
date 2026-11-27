@@ -44,16 +44,15 @@ const (
 )
 
 type config struct {
-	V          int     `json:"v"`
-	Address    string  `json:"address"`
-	ClientKey  string  `json:"client_key"`
-	DERPMapURL string  `json:"derp_map_url"`
-	ExitNode   bool    `json:"exit_node"`
-	ExitDNS    string  `json:"exit_dns"`
-	Socket     string  `json:"socket"`
-	DNSSocket  string  `json:"dns_socket"`
-	LockFile   *string `json:"lock_file"` // refused: the sidecar derives its identity lock itself
-	CacheDir   string  `json:"cache_dir"`
+	V          int    `json:"v"`
+	Address    string `json:"address"`
+	ClientKey  string `json:"client_key"`
+	DERPMapURL string `json:"derp_map_url"`
+	ExitNode   bool   `json:"exit_node"`
+	ExitDNS    string `json:"exit_dns"`
+	Socket     string `json:"socket"`
+	DNSSocket  string `json:"dns_socket"`
+	CacheDir   string `json:"cache_dir"` // accepted and unused: no relay list is kept (noRelayListCache)
 	Diag       struct {
 		RelayOnly      bool `json:"relay_only"`
 		RelayWebsocket bool `json:"relay_websocket"`
@@ -115,14 +114,22 @@ func readConfig(line []byte) (*config, error) {
 	if err := json.Unmarshal(line, &cfg); err != nil {
 		return nil, err
 	}
+	// lock_file is refused whatever its value, null included, and in any letter case (field names match
+	// case-insensitively): the identity lock is derived from the key.
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(line, &fields); err != nil {
+		return nil, err
+	}
+	for name := range fields {
+		if strings.EqualFold(name, "lock_file") {
+			return nil, errors.New("config: lock_file is not accepted; the identity lock is derived from the key")
+		}
+	}
 	if cfg.V != 1 {
 		return nil, errors.New("config: unsupported version")
 	}
 	if !inDir(cfg.Socket, socketDir) || !inDir(cfg.DNSSocket, socketDir) || cfg.Socket == cfg.DNSSocket {
 		return nil, errors.New("config: socket and dns_socket must be two names in " + socketDir + "/")
-	}
-	if cfg.LockFile != nil {
-		return nil, errors.New("config: lock_file is not accepted; the identity lock is derived from the key")
 	}
 	if cfg.ExitDNS == "" {
 		cfg.ExitDNS = defaultExitDNS
@@ -144,11 +151,11 @@ func run(stdin io.Reader, stdout io.Writer) int {
 	if err != nil {
 		return exitConfig
 	}
-	// Protection is off only when no protect path is set at all (a run outside the VPN, or a host test). A path that
-	// is set but empty is a broken launch, not a request to run unprotected; a set path that does not answer
-	// fails every dial.
+	// Protection is off only in the host build's test mode, when no protect path is set at all. An Android run
+	// without one, or any run with an empty one, is a broken launch, not a request to run unprotected; a set path
+	// that does not answer fails every dial.
 	protectPath, protectSet := os.LookupEnv("TAILCAT_PROTECT_PATH")
-	if protectSet && protectPath == "" {
+	if protectSet && protectPath == "" || !protectSet && protectPathRequired {
 		return exitConfig
 	}
 	var clientKey key.NodePrivate
@@ -228,16 +235,13 @@ func run(stdin io.Reader, stdout io.Writer) int {
 			if err := fillRelayAddresses(ctx, resolve, info.Region); err != nil {
 				return nil, err
 			}
-			client := &tailcat.Client{
-				Server:     info.Addr(),
-				Key:        clientKey,
-				Logf:       logger.Discard,
-				DERPMapURL: cfg.DERPMapURL,
-			}
-			if cfg.CacheDir != "" {
-				client.DERPMapCache = derpMapCache{dir: cfg.CacheDir}
-			}
-			return client, nil
+			return &tailcat.Client{
+				Server:       info.Addr(),
+				Key:          clientKey,
+				Logf:         logger.Discard,
+				DERPMapURL:   cfg.DERPMapURL,
+				DERPMapCache: noRelayListCache{},
+			}, nil
 		}
 		s.tunnel = &clientTunnel{newClient: newClient, ev: ev}
 		exchange := exitExchange(s.tunnel, netip.MustParseAddr(cfg.ExitDNS))
@@ -370,40 +374,10 @@ func ensureLockDir(dir string) error {
 	return nil
 }
 
-// derpMapCache keeps fetched relay lists in dir, as the tailcat CLI does in its user cache directory.
-type derpMapCache struct{ dir string }
+// noRelayListCache keeps no relay list: every list the library uses is fetched fresh, through relayListTransport,
+// which resolves its relays named only by host. A cached list (tailcat's process-wide one or a file) would reach
+// the library without that, and a cached rewritten list would keep old DNS answers across revalidation.
+type noRelayListCache struct{}
 
-func (c derpMapCache) path(url string) string {
-	sum := sha256.Sum256([]byte(url))
-	return filepath.Join(c.dir, "derpmap-"+hex.EncodeToString(sum[:16]))
-}
-
-func (c derpMapCache) Get(url string) (data []byte, etag string, storedAt time.Time, ok bool) {
-	path := c.path(url)
-	info, err := os.Stat(path + ".json")
-	if err != nil {
-		return
-	}
-	if data, err = os.ReadFile(path + ".json"); err != nil {
-		return
-	}
-	if value, err := os.ReadFile(path + ".etag"); err == nil {
-		etag = strings.TrimSpace(string(value))
-	}
-	return data, etag, info.ModTime(), true
-}
-
-func (c derpMapCache) Put(url string, data []byte, etag string) error {
-	if err := os.MkdirAll(c.dir, 0o700); err != nil {
-		return err
-	}
-	path := c.path(url)
-	if err := os.WriteFile(path+".json", data, 0o600); err != nil {
-		return err
-	}
-	if etag == "" {
-		os.Remove(path + ".etag")
-		return nil
-	}
-	return os.WriteFile(path+".etag", []byte(etag), 0o600)
-}
+func (noRelayListCache) Get(string) (data []byte, etag string, storedAt time.Time, ok bool) { return }
+func (noRelayListCache) Put(string, []byte, string) error                                   { return nil }
