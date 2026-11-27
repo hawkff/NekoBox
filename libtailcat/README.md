@@ -43,8 +43,15 @@ Config line (`v` 1; `socket` and `dns_socket` required; paths relative to the wo
   `TAILCAT_PROTECT_PATH` names libcore's protect server (VPN running); without it nothing is protected.
 - After the config line, stdin takes requests, one JSON object per line: `{"cmd":"audit"}` prints
   `{"event":"audit","inet":N,"unprotected":M,"oversize":K}`: open INET sockets and those never protected, matched by
-  socket inode (not descriptor number), and UDP datagrams over 1232 bytes dropped so far. Other lines are ignored.
-  The sidecar stops when stdin closes or on SIGTERM.
+  socket inode (not descriptor number), and UDP datagrams over 1232 bytes dropped so far (requests and replies).
+  The ledger of protected inodes stays locked from the scan to the count; a socket whose protection is still in
+  flight counts as unprotected. When `/proc/self/fd` cannot be read completely the answer is
+  `{"event":"audit","error":"incomplete"}`. Other lines are ignored. The sidecar stops when stdin closes or on
+  SIGTERM.
+- `diag.socket_events` (debug builds only, like all of `diag`): `{"event":"socket","inode":N,"state":"protected"}`
+  or `"refused"` as each INET socket is handed to the protect server, and `"closed"` when a protected socket is
+  seen gone (checked every 500 ms), so a test can match every socket's inode, short-lived ones included, with
+  the protect server's answers.
 
 Events (stdout, one JSON object per line, never an address, a key or a peer endpoint): `{"event":"listening"}`,
 `{"event":"up","path":"relay","relay":"<region code>"}` (first answer from the peer),

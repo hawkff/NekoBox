@@ -56,6 +56,7 @@ type config struct {
 		RelayOnly      bool `json:"relay_only"`
 		RelayWebsocket bool `json:"relay_websocket"`
 		ExitAfterMs    int  `json:"exit_after_ms"`
+		SocketEvents   bool `json:"socket_events"`
 	} `json:"diag"`
 }
 
@@ -179,9 +180,12 @@ func run(stdin io.Reader, stdout io.Writer) int {
 		return exitConfig
 	}
 
-	protect := &protector{path: os.Getenv("TAILCAT_PROTECT_PATH"), ev: ev, inodes: map[uint64]bool{}}
+	protect := &protector{path: os.Getenv("TAILCAT_PROTECT_PATH"), ev: ev, trace: cfg.Diag.SocketEvents, inodes: map[uint64]bool{}}
 	if protect.path != "" {
 		installProtect(protect)
+	}
+	if protect.trace {
+		go protect.traceClosed()
 	}
 	installResolvers(cfg.DNSSocket, ev)
 	if cfg.Diag.RelayOnly {
@@ -230,8 +234,11 @@ func run(stdin io.Reader, stdout io.Writer) int {
 				Cmd string `json:"cmd"`
 			}
 			if json.Unmarshal(lines.Bytes(), &request) == nil && request.Cmd == "audit" {
-				inet, unprotected := protect.audit()
-				ev.emit(map[string]any{"event": "audit", "inet": inet, "unprotected": unprotected, "oversize": s.oversize.Load()})
+				if inet, unprotected, err := protect.audit(); err != nil {
+					ev.emit(map[string]any{"event": "audit", "error": "incomplete"})
+				} else {
+					ev.emit(map[string]any{"event": "audit", "inet": inet, "unprotected": unprotected, "oversize": s.oversize.Load()})
+				}
 			}
 		}
 		exit <- exitStop
