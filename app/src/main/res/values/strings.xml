@@ -655,7 +655,6 @@
     <string name="tailcat_app_invalid">An entry in the app list is not a package name.</string>
     <string name="tailcat_unavailable">This build has no Tailcat support, so it cannot create Tailcat profiles.</string>
     <string name="tailcat_check_failed">The Tailcat address could not be checked. Try again.</string>
-    <string name="tailcat_subscription_refused">Tailcat entries not imported (%1$d): %2$s</string>
     <string name="tailcat_subscription_grants_dropped">Tailcat profiles with a new address (%d): their apps and device keys were removed.</string>
 
     <string name="tun_implementation">TUN implementation</string>

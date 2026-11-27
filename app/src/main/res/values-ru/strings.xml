@@ -767,7 +767,6 @@
     <string name="tailcat_app_invalid">Одна из записей в списке приложений не является именем пакета.</string>
     <string name="tailcat_unavailable">В этой сборке нет поддержки Tailcat, поэтому профили Tailcat создать нельзя.</string>
     <string name="tailcat_check_failed">Не удалось проверить адрес Tailcat. Попробуйте ещё раз.</string>
-    <string name="tailcat_subscription_refused">Записи Tailcat не импортированы (%1$d): %2$s</string>
     <string name="tailcat_subscription_grants_dropped">У профилей Tailcat сменился адрес (%d): их приложения и ключи устройства удалены.</string>
     <string name="kill_switch">Kill switch</string>
     <string name="kill_switch_summary">Блокировать трафик, пока VPN подключается, перезапускается или не работает. Со следующего запуска.</string>

@@ -518,24 +518,27 @@ object RawUpdater : GroupUpdater() {
         val updateIntervalMinutes = meta["profile-update-interval"]?.toIntOrNull()?.takeIf { it > 0 }
             ?.coerceAtMost(MAX_UPDATE_INTERVAL_HOURS)?.times(60)
         val parsed = parsedContent ?: parseContent(content.body) ?: error(app.getString(R.string.no_proxies_found_in_subscription))
-        var proxies = parsed.proxies
-        val preview = ImportPreview.of(parsed)
-        Telemetry.importOutcome(parsed.report.format, preview)
-        // Tailcat nodes are checked as any stored Tailcat profile is; a refused one is not imported.
+        // Tailcat nodes are checked as any stored Tailcat profile is; a refused one is an entry that did not import, with
+        // its refusal, which never repeats an address or a key, as the reason.
         var tailcatRefused: TailcatIngest.Refused? = null
-        var tailcatRefusedCount = 0
-        proxies = proxies.filter { bean ->
+        var proxies = parsed.proxies.filter { bean ->
             try {
                 if (bean is TailcatBean) TailcatIngest.normalize(bean)
                 true
             } catch (e: TailcatIngest.Refused) {
                 tailcatRefused = e
-                tailcatRefusedCount++
+                parsed.report.failed += "tailcat"
+                // The reasons line ends the sentence itself.
+                parsed.report.reasons += e.message.orEmpty().removeSuffix(".")
                 false
             }
         }
+        val preview = ImportPreview.of(ParsedContent(proxies, parsed.report))
+        Telemetry.importOutcome(parsed.report.format, preview)
+        // When every node was a refused Tailcat node, the refusal is the reason nothing imported.
+        tailcatRefused?.let { if (proxies.isEmpty()) error(it.message.orEmpty()) }
         // Entries that could not be imported may be the nodes some stored profiles came from.
-        val partial = preview.unparsedCount > 0 || tailcatRefusedCount > 0
+        val partial = preview.unparsedCount > 0
 
         // A provider routing profile arrives as a header, a preamble line or a body line. It is
         // translated now so a rejected one is reported, and stored after the profiles commit.
@@ -751,7 +754,6 @@ object RawUpdater : GroupUpdater() {
         fun buildImportWarning() = listOfNotNull(
             (app.getString(R.string.subscription_import_failed, preview.acceptedCount, preview.unparsedCount, failedEntries) + reasons)
                 .takeIf { preview.unparsedCount > 0 },
-            tailcatRefused?.let { app.getString(R.string.tailcat_subscription_refused, tailcatRefusedCount, it.message) },
             tailcatMerges.values.count { it.dropped }.takeIf { it > 0 }?.let { app.getString(R.string.tailcat_subscription_grants_dropped, it) },
             app.getString(R.string.subscription_import_dropped, dropped.joinToString(", ") { app.getString(it.title) })
                 .takeIf { dropped.isNotEmpty() },

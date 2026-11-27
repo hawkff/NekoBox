@@ -159,8 +159,16 @@ class TailcatSubscriptionTest {
     fun aRefusedNodeIsNotImported() {
         val warning = update(bean("Mac", first).toUniversalLink(), bean("Broken", "tcSHORT").toUniversalLink())
         assertEquals(listOf("Mac"), profiles().map { it.displayName() })
-        val refusal = app.getString(R.string.tailcat_subscription_refused, 1, app.getString(R.string.tailcat_address_invalid))
-        assertTrue(warning, warning.contains(refusal))
+        // Counted and explained as an entry that did not import.
+        assertTrue(warning, warning.contains("tailcat 1"))
+        assertTrue(warning, warning.contains(app.getString(R.string.tailcat_address_invalid)))
         assertFalse(warning.contains("tcSHORT"))
+    }
+
+    @Test
+    fun aSubscriptionOfRefusedTailcatNodesSaysWhy() {
+        val failure = runCatching { update(bean("Broken", "tcSHORT").toUniversalLink()) }.exceptionOrNull()
+        assertEquals(app.getString(R.string.tailcat_address_invalid), failure?.message)
+        assertTrue(profiles().isEmpty())
     }
 }
