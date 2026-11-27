@@ -24,7 +24,8 @@ import (
 	"github.com/sagernet/sing/protocol/socks"
 )
 
-// tailcatTestDir is a temporary directory with a path short enough for unix sockets.
+// tailcatTestDir is a temporary directory with a path short enough for unix sockets, made the working directory
+// as the app's no_backup/ is for the core.
 func tailcatTestDir(t *testing.T) string {
 	t.Helper()
 	dir, err := os.MkdirTemp("/tmp", "tcb")
@@ -32,6 +33,7 @@ func tailcatTestDir(t *testing.T) string {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { os.RemoveAll(dir) })
+	t.Chdir(dir)
 	return dir
 }
 
@@ -131,14 +133,14 @@ func startTailcatBox(t *testing.T, config string) *BoxInstance {
 }
 
 func TestTailcatOutboundDNSEndpoint(t *testing.T) {
-	dir := tailcatTestDir(t)
+	tailcatTestDir(t)
 	port, asked := fakeUDPDNS(t)
-	dnsSocket := filepath.Join(dir, "tailcat", "t.dns.sock")
+	dnsSocket := "tailcat/t.dns.sock"
 	instance := startTailcatBox(t, fmt.Sprintf(`{
   "log": {"disabled": true},
   "dns": {"servers": [{"type": "udp", "tag": "dns-direct", "server": "127.0.0.1", "server_port": %d}]},
   "outbounds": [{"type": "tailcat", "tag": "tc", "socket": %q, "dns_socket": %q, "dns_server": "dns-direct"}]
-}`, port, filepath.Join(dir, "tailcat", "t.sock"), dnsSocket))
+}`, port, "tailcat/t.sock", dnsSocket))
 
 	for path, mode := range map[string]os.FileMode{filepath.Dir(dnsSocket): 0o700 | os.ModeDir, dnsSocket: 0o600 | os.ModeSocket} {
 		info, err := os.Lstat(path)
@@ -176,8 +178,87 @@ func TestTailcatOutboundDNSEndpoint(t *testing.T) {
 	}
 }
 
-func TestTailcatOutboundRefusesMissingOrLoopingDNSServer(t *testing.T) {
+// startTailcatCore builds and starts a core whose tailcat outbound uses socket and dnsSocket, and closes it.
+func startTailcatCore(socket, dnsSocket string) error {
+	port := 53
+	instance, err := NewSingBoxInstance(fmt.Sprintf(`{
+  "log": {"disabled": true},
+  "dns": {"servers": [{"type": "udp", "tag": "dns-direct", "server": "127.0.0.1", "server_port": %d}]},
+  "outbounds": [{"type": "tailcat", "tag": "tc", "socket": %q, "dns_socket": %q, "dns_server": "dns-direct"}]
+}`, port, socket, dnsSocket), nil)
+	if err != nil {
+		return err
+	}
+	defer instance.Close()
+	return instance.Start()
+}
+
+// A configuration, generated or custom, can only put the outbound's sockets directly in tailcat/, and a refused
+// start leaves what it found there as it was.
+func TestTailcatOutboundConfinesSocketPaths(t *testing.T) {
 	dir := tailcatTestDir(t)
+	for _, path := range []string{filepath.Join(dir, "t.sock"), "../t.sock", "tailcat/../t.sock", "tailcat/a/t.sock", "t.sock", "tailcat/.t"} {
+		if startTailcatCore(path, "tailcat/t.dns.sock") == nil || startTailcatCore("tailcat/t.sock", path) == nil {
+			t.Fatalf("accepted %s", path)
+		}
+	}
+	if startTailcatCore("tailcat/same.sock", "tailcat/same.sock") == nil {
+		t.Fatal("accepted one path for both sockets")
+	}
+
+	os.Mkdir("elsewhere", 0o755)
+	os.Chmod("elsewhere", 0o755)
+	os.Symlink(filepath.Join(dir, "elsewhere"), "tailcat")
+	if startTailcatCore("tailcat/t.sock", "tailcat/t.dns.sock") == nil {
+		t.Fatal("started through a linked socket directory")
+	}
+	if info, err := os.Stat("elsewhere"); err != nil || info.Mode().Perm() != 0o755 {
+		t.Fatalf("the link target changed: %v %v", info.Mode(), err)
+	}
+	if entries, _ := os.ReadDir("elsewhere"); len(entries) != 0 {
+		t.Fatal("a socket was created through the link")
+	}
+	os.Remove("tailcat")
+
+	os.Mkdir("tailcat", 0o700)
+	os.WriteFile("tailcat/file.sock", []byte("keep"), 0o600)
+	if startTailcatCore("tailcat/t.sock", "tailcat/file.sock") == nil {
+		t.Fatal("replaced a regular file")
+	}
+	if content, err := os.ReadFile("tailcat/file.sock"); err != nil || string(content) != "keep" {
+		t.Fatalf("regular file after a refused start: %q %v", content, err)
+	}
+	live, err := net.Listen("unix", "tailcat/live.sock")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer live.Close()
+	if startTailcatCore("tailcat/t.sock", "tailcat/live.sock") == nil {
+		t.Fatal("took a live listener's path")
+	}
+	go func() {
+		if conn, err := live.Accept(); err == nil {
+			conn.Close()
+		}
+	}()
+	if conn, err := net.Dial("unix", "tailcat/live.sock"); err != nil {
+		t.Fatalf("the live listener lost its path: %v", err)
+	} else {
+		conn.Close()
+	}
+	stale, err := net.ListenUnix("unix", &net.UnixAddr{Name: "tailcat/stale.sock", Net: "unix"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	stale.SetUnlinkOnClose(false)
+	stale.Close()
+	if err := startTailcatCore("tailcat/t.sock", "tailcat/stale.sock"); err != nil {
+		t.Fatalf("a stale socket was not replaced: %v", err)
+	}
+}
+
+func TestTailcatOutboundRefusesMissingOrLoopingDNSServer(t *testing.T) {
+	tailcatTestDir(t)
 	for _, servers := range []string{
 		`[{"type": "udp", "tag": "other", "server": "127.0.0.1"}]`,
 		`[{"type": "udp", "tag": "dns-direct", "server": "127.0.0.1", "detour": "tc"}]`,
@@ -186,7 +267,7 @@ func TestTailcatOutboundRefusesMissingOrLoopingDNSServer(t *testing.T) {
   "log": {"disabled": true},
   "dns": {"servers": %s},
   "outbounds": [{"type": "tailcat", "tag": "tc", "socket": %q, "dns_socket": %q, "dns_server": "dns-direct"}]
-}`, servers, filepath.Join(dir, "t.sock"), filepath.Join(dir, "t.dns.sock")), nil)
+}`, servers, "tailcat/t.sock", "tailcat/t.dns.sock"), nil)
 		if err == nil {
 			err = instance.Start()
 			instance.Close()
@@ -265,11 +346,11 @@ func TestTailcatSidecarEndToEnd(t *testing.T) {
     {"type": "mixed", "tag": "in-exit", "listen": "127.0.0.1", "listen_port": %d}
   ],
   "outbounds": [
-    {"type": "tailcat", "tag": "ports", "socket": "%[3]s/tailcat/p.sock", "dns_socket": "%[3]s/tailcat/p.dns.sock", "dns_server": "dns-direct"},
-    {"type": "tailcat", "tag": "exit", "socket": "%[3]s/tailcat/e.sock", "dns_socket": "%[3]s/tailcat/e.dns.sock", "dns_server": "dns-direct"}
+    {"type": "tailcat", "tag": "ports", "socket": "tailcat/p.sock", "dns_socket": "tailcat/p.dns.sock", "dns_server": "dns-direct"},
+    {"type": "tailcat", "tag": "exit", "socket": "tailcat/e.sock", "dns_socket": "tailcat/e.dns.sock", "dns_server": "dns-direct"}
   ],
   "route": {"rules": [{"inbound": ["in-ports"], "outbound": "ports"}, {"inbound": ["in-exit"], "outbound": "exit"}]}
-}`, portsPort, exitPort, dir))
+}`, portsPort, exitPort))
 	if response := askTailcatDNS(t, filepath.Join(dir, "tailcat", "p.dns.sock"), "tailcat.dev.", mDNS.TypeA); len(response.Answer) == 0 {
 		t.Fatalf("DNS endpoint through dns-direct: rcode %d, no answer", response.Rcode)
 	}

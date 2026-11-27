@@ -175,6 +175,21 @@ func TestRunRejectsBadConfig(t *testing.T) {
 			t.Fatalf("%v: exit %d", config, code)
 		}
 	}
+	// A path outside the socket directory is refused before anything touches it.
+	dir := shortDir(t)
+	victim := filepath.Join(dir, "victim")
+	os.WriteFile(victim, []byte("keep"), 0o644)
+	config := baseConfig(t)
+	config["socket"] = victim
+	if code := startChild(t, dir, config).wait(t); code != exitConfig {
+		t.Fatalf("exit %d", code)
+	}
+	if content, err := os.ReadFile(victim); err != nil || string(content) != "keep" {
+		t.Fatalf("victim after a refused start: %q %v", content, err)
+	}
+	if _, err := os.Lstat(filepath.Join(dir, "tailcat")); !errors.Is(err, os.ErrNotExist) {
+		t.Fatal("a refused start created the socket directory")
+	}
 }
 
 func TestRunAddressErrorsKeepListening(t *testing.T) {

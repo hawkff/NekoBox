@@ -114,8 +114,11 @@ func readConfig(line []byte) (*config, error) {
 	if err := json.Unmarshal(line, &cfg); err != nil {
 		return nil, err
 	}
-	if cfg.V != 1 || cfg.Socket == "" || cfg.DNSSocket == "" {
-		return nil, errors.New("config: unsupported version or missing socket")
+	if cfg.V != 1 {
+		return nil, errors.New("config: unsupported version")
+	}
+	if !inDir(cfg.Socket, socketDir) || !inDir(cfg.DNSSocket, socketDir) || cfg.Socket == cfg.DNSSocket {
+		return nil, errors.New("config: socket and dns_socket must be two names in " + socketDir + "/")
 	}
 	if cfg.ExitDNS == "" {
 		cfg.ExitDNS = defaultExitDNS
@@ -151,6 +154,9 @@ func run(stdin io.Reader, stdout io.Writer) int {
 	lockPath, ownLockFile := cfg.LockFile, false
 	if lockPath == "" {
 		lockPath, ownLockFile = cfg.Socket+".lock", true
+	}
+	if err := ensurePrivateDir(socketDir); err != nil {
+		return exitConfig
 	}
 	lock, err := lockGeneration(lockPath, lockWait)
 	if errors.Is(err, errLockBusy) {
@@ -243,7 +249,7 @@ func lockGeneration(path string, wait time.Duration) (*os.File, error) {
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		return nil, err
 	}
-	file, err := os.OpenFile(path, os.O_RDWR|os.O_CREATE, 0o600)
+	file, err := os.OpenFile(path, os.O_RDWR|os.O_CREATE|syscall.O_NOFOLLOW, 0o600)
 	if err != nil {
 		return nil, err
 	}

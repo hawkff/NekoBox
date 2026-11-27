@@ -365,9 +365,6 @@ func TestUDPOverTCPPerDatagram(t *testing.T) {
 
 func TestSocketModes(t *testing.T) {
 	dir := shortDir(t)
-	if err := os.Mkdir(filepath.Join(dir, "tailcat"), 0o755); err != nil {
-		t.Fatal(err)
-	}
 	listener, err := listenPrivate(filepath.Join(dir, "tailcat", "t.sock"))
 	if err != nil {
 		t.Fatal(err)
@@ -379,11 +376,100 @@ func TestSocketModes(t *testing.T) {
 	if err := checkOwned(filepath.Join(dir, "tailcat", "t.sock"), false, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	os.Mkdir(filepath.Join(dir, "elsewhere"), 0o700)
+}
+
+// listenPrivate refuses a directory or path it does not own as it expects, and changes nothing while refusing.
+func TestListenPrivateLeavesOthersAlone(t *testing.T) {
+	mode := func(path string) os.FileMode {
+		info, err := os.Lstat(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return info.Mode()
+	}
+	dir := shortDir(t)
+	os.Mkdir(filepath.Join(dir, "wide"), 0o755)
+	os.Chmod(filepath.Join(dir, "wide"), 0o755)
+	os.Mkdir(filepath.Join(dir, "elsewhere"), 0o755)
+	os.Chmod(filepath.Join(dir, "elsewhere"), 0o755)
 	os.Symlink(filepath.Join(dir, "elsewhere"), filepath.Join(dir, "link"))
-	if listener, err := listenPrivate(filepath.Join(dir, "link", "t.sock")); err == nil {
+	for _, path := range []string{filepath.Join(dir, "wide", "t.sock"), filepath.Join(dir, "link", "t.sock")} {
+		if listener, err := listenPrivate(path); err == nil {
+			listener.Close()
+			t.Fatalf("%s accepted", path)
+		}
+	}
+	if mode(filepath.Join(dir, "wide")).Perm() != 0o755 || mode(filepath.Join(dir, "elsewhere")).Perm() != 0o755 {
+		t.Fatal("a refused directory was changed")
+	}
+	if _, err := os.Lstat(filepath.Join(dir, "elsewhere", "t.sock")); !errors.Is(err, os.ErrNotExist) {
+		t.Fatal("a socket was created through a link")
+	}
+
+	private := filepath.Join(dir, "tailcat")
+	if err := ensurePrivateDir(private); err != nil {
+		t.Fatal(err)
+	}
+	os.WriteFile(filepath.Join(private, "file.sock"), []byte("keep"), 0o600)
+	if listener, err := listenPrivate(filepath.Join(private, "file.sock")); err == nil {
 		listener.Close()
-		t.Fatal("a linked socket directory was accepted")
+		t.Fatal("a regular file at the socket path was replaced")
+	}
+	if content, err := os.ReadFile(filepath.Join(private, "file.sock")); err != nil || string(content) != "keep" {
+		t.Fatalf("regular file after a refused start: %q %v", content, err)
+	}
+	live, err := net.Listen("unix", filepath.Join(private, "live.sock"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer live.Close()
+	if listener, err := listenPrivate(filepath.Join(private, "live.sock")); !errors.Is(err, errLiveSocket) {
+		if listener != nil {
+			listener.Close()
+		}
+		t.Fatalf("a live listener's path: %v", err)
+	}
+	go func() {
+		if conn, err := live.Accept(); err == nil {
+			conn.Close()
+		}
+	}()
+	if conn, err := net.Dial("unix", filepath.Join(private, "live.sock")); err != nil {
+		t.Fatalf("the live listener lost its path: %v", err)
+	} else {
+		conn.Close()
+	}
+
+	stale, err := net.ListenUnix("unix", &net.UnixAddr{Name: filepath.Join(private, "stale.sock"), Net: "unix"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	stale.SetUnlinkOnClose(false)
+	stale.Close()
+	listener, err := listenPrivate(filepath.Join(private, "stale.sock"))
+	if err != nil {
+		t.Fatalf("a stale socket was not replaced: %v", err)
+	}
+	listener.Close()
+}
+
+func TestConfigConfinesSockets(t *testing.T) {
+	for _, path := range []string{"/tmp/t.sock", "../t.sock", "tailcat/../t.sock", "tailcat/a/t.sock", "t.sock",
+		"tailcat//t.sock", "./tailcat/t.sock", "tailcat/.t.sock", "tailcat/", "tailcat/" + strings.Repeat("a", 65)} {
+		for _, config := range []string{
+			`{"v":1,"socket":"` + path + `","dns_socket":"tailcat/t.dns.sock"}`,
+			`{"v":1,"socket":"tailcat/t.sock","dns_socket":"` + path + `"}`,
+		} {
+			if _, err := readConfig([]byte(config)); err == nil {
+				t.Fatalf("accepted %s", config)
+			}
+		}
+	}
+	if _, err := readConfig([]byte(`{"v":1,"socket":"tailcat/t.sock","dns_socket":"tailcat/t.sock"}`)); err == nil {
+		t.Fatal("accepted one path for both sockets")
+	}
+	if _, err := readConfig([]byte(`{"v":1,"socket":"tailcat/7-k3f9.sock","dns_socket":"tailcat/7-k3f9.dns.sock"}`)); err != nil {
+		t.Fatal(err)
 	}
 }
 

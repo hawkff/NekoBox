@@ -55,8 +55,13 @@ unreadable or cannot listen (do not restart); 3 `key_busy`.
 
 ## Listener
 
-`socket` is a unix stream socket, 0600, in a directory created or corrected to 0700, owned by the sidecar's UID and
-not a link; it is removed on a clean stop. Each connection must come from the same UID (`SO_PEERCRED`) or is closed
+`socket` and `dns_socket` must be two different names directly in `tailcat/` (letters, digits, `.`, `_`, `-`, at
+most 64, not starting with `.`); the libcore outbound enforces the same for its options, so a custom configuration
+cannot point either elsewhere. `socket` is a unix stream socket, 0600, in `tailcat/`, which the sidecar creates 0700
+or accepts only as a directory (not a link) of its UID with exactly that mode; anything else is refused with exit 2
+and left as it was. An existing entry at `socket` is removed only when it is a socket of this UID that refuses
+connections (left by a killed generation); a regular file, a link or a live listener there is refused untouched.
+The socket is removed on a clean stop. Each connection must come from the same UID (`SO_PEERCRED`) or is closed
 before a byte is read. SOCKS5 with "no authentication" only; only CONNECT (BIND and UDP ASSOCIATE get `0x07`).
 CONNECT to `sp.v2.udp-over-tcp.arpa` switches the stream to UDP over TCP v2 (sing's `common/uot`, connect and
 per-datagram modes).

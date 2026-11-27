@@ -5,10 +5,12 @@ package tailcat
 import (
 	"context"
 	"encoding/binary"
+	"errors"
 	"io"
 	"net"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"syscall"
@@ -57,8 +59,11 @@ type Outbound struct {
 }
 
 func NewOutbound(ctx context.Context, router adapter.Router, logger log.ContextLogger, tag string, options OutboundOptions) (adapter.Outbound, error) {
-	if options.Socket == "" || options.DNSSocket == "" || options.DNSServer == "" {
-		return nil, E.New("tailcat: socket, dns_socket and dns_server are required")
+	if !inSocketDir(options.Socket) || !inSocketDir(options.DNSSocket) || options.Socket == options.DNSSocket {
+		return nil, E.New("tailcat: socket and dns_socket must be two names in ", socketDir, "/")
+	}
+	if options.DNSServer == "" {
+		return nil, E.New("tailcat: dns_server is required")
 	}
 	// The address is a placeholder: the dialer always opens the sidecar's socket.
 	client := socks.NewClient(unixDialer(options.Socket), M.ParseSocksaddrHostPort("localhost", 1080), socks.Version5, "", "")
@@ -111,24 +116,88 @@ func (o *Outbound) Start(stage adapter.StartStage, scope *adapter.Scope) error {
 	return nil
 }
 
-// listenPrivate binds path inside a 0700 directory and makes it 0600. The mode is set after bind rather than
-// through umask, which is process-wide; until then the directory already keeps others out.
+// socketDir holds every Tailcat socket, relative to the core's working directory (the app's no_backup/). A
+// configuration, generated or custom, can only name entries directly in it.
+const socketDir = "tailcat"
+
+var socketName = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$`)
+
+func inSocketDir(path string) bool {
+	parent, name := filepath.Split(path)
+	return parent == socketDir+"/" && socketName.MatchString(name)
+}
+
+// listenPrivate binds path in the socket directory, which it creates 0700 or accepts only as a directory (not a
+// link) of this UID with that mode. It changes nothing it refuses: the only file it removes is a socket of this
+// UID that refuses connections, left by a core that was killed. The socket is made 0600 after bind rather than
+// through umask, which is process-wide; it is a socket this call just created in a directory only this UID can
+// enter, checked again without following links.
 func listenPrivate(path string) (*net.UnixListener, error) {
-	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+	if err := os.Mkdir(socketDir, 0o700); err != nil && !os.IsExist(err) {
 		return nil, err
 	}
-	if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
+	if err := checkOwned(socketDir, true, 0o700); err != nil {
+		return nil, err
+	}
+	if _, err := os.Lstat(path); err == nil {
+		if !ownSocket(path) {
+			return nil, E.New(path, ": not a socket of this UID")
+		}
+		conn, err := net.Dial("unix", path)
+		if err == nil {
+			conn.Close()
+			return nil, E.New(path, ": a process listens on it")
+		}
+		if !errors.Is(err, syscall.ECONNREFUSED) {
+			return nil, err
+		}
+		if err := os.Remove(path); err != nil {
+			return nil, err
+		}
+	} else if !os.IsNotExist(err) {
 		return nil, err
 	}
 	listener, err := net.ListenUnix("unix", &net.UnixAddr{Name: path, Net: "unix"})
 	if err != nil {
 		return nil, err
 	}
+	if !ownSocket(path) {
+		listener.Close()
+		return nil, E.New(path, ": replaced after bind")
+	}
 	if err := os.Chmod(path, 0o600); err != nil {
 		listener.Close()
 		return nil, err
 	}
+	if err := checkOwned(path, false, 0o600); err != nil {
+		listener.Close()
+		return nil, err
+	}
 	return listener, nil
+}
+
+// ownSocket reports whether path, not followed, is a socket owned by this UID.
+func ownSocket(path string) bool {
+	info, err := os.Lstat(path)
+	if err != nil {
+		return false
+	}
+	stat, _ := info.Sys().(*syscall.Stat_t)
+	return info.Mode()&os.ModeSocket != 0 && stat != nil && int(stat.Uid) == os.Getuid()
+}
+
+// checkOwned fails unless path, not followed, is a directory or a socket of this UID with exactly perm.
+func checkOwned(path string, directory bool, perm os.FileMode) error {
+	info, err := os.Lstat(path)
+	if err != nil {
+		return err
+	}
+	stat, _ := info.Sys().(*syscall.Stat_t)
+	kindOK := info.IsDir() == directory && (directory || info.Mode()&os.ModeSocket != 0)
+	if !kindOK || stat == nil || int(stat.Uid) != os.Getuid() || info.Mode().Perm() != perm {
+		return E.New(path, ": want ", perm.String(), " owned by uid ", os.Getuid(), ", have ", info.Mode().String())
+	}
+	return nil
 }
 
 func (o *Outbound) DialContext(ctx context.Context, network string, destination M.Socksaddr) (net.Conn, error) {

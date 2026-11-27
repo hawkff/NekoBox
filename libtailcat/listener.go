@@ -11,6 +11,7 @@ import (
 	"net/netip"
 	"os"
 	"path/filepath"
+	"regexp"
 	"sync"
 	"sync/atomic"
 	"syscall"
@@ -47,22 +48,29 @@ type sidecar struct {
 	oversize atomic.Int64
 }
 
-// listenPrivate creates the socket directory (0700, owned by this UID, not a link), then the socket in it (0600).
-// The caller holds the generation lock, so a file left at path belongs to a dead process.
+// socketDir is the directory, relative to the working directory (the app's no_backup/), that holds every
+// Tailcat socket. Paths from the config must name an entry directly in it.
+const socketDir = "tailcat"
+
+var socketName = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$`)
+
+// inDir reports whether path names an entry directly in dir: no absolute path, no "..", no subdirectory.
+func inDir(path, dir string) bool {
+	parent, name := filepath.Split(path)
+	return parent == dir+"/" && socketName.MatchString(name)
+}
+
+var errLiveSocket = errors.New("a process listens on the socket path")
+
+// listenPrivate creates the socket directory (0700, owned by this UID, not a link) or finds it so, then the
+// socket in it (0600). Anything else at either path is refused untouched; the only file it removes is a
+// socket of this UID that nobody listens on. The caller holds the generation lock, so no other sidecar of
+// this generation is about to bind the path.
 func listenPrivate(path string) (*net.UnixListener, error) {
-	dir := filepath.Dir(path)
-	if err := os.Mkdir(dir, socketDirMode); err != nil && !errors.Is(err, os.ErrExist) {
+	if err := ensurePrivateDir(filepath.Dir(path)); err != nil {
 		return nil, err
 	}
-	if err := checkOwned(dir, true, socketDirMode); err != nil {
-		if err := os.Chmod(dir, socketDirMode); err != nil {
-			return nil, err
-		}
-		if err := checkOwned(dir, true, socketDirMode); err != nil {
-			return nil, err
-		}
-	}
-	if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
+	if err := removeStaleSocket(path); err != nil {
 		return nil, err
 	}
 	previous := syscall.Umask(int(0o777 &^ socketMode))
@@ -76,6 +84,39 @@ func listenPrivate(path string) (*net.UnixListener, error) {
 		return nil, err
 	}
 	return listener, nil
+}
+
+// ensurePrivateDir creates dir with socketDirMode, or accepts it only as a directory (not a link) of this UID
+// with exactly that mode. It never changes an existing entry.
+func ensurePrivateDir(dir string) error {
+	if err := os.Mkdir(dir, socketDirMode); err != nil && !errors.Is(err, os.ErrExist) {
+		return err
+	}
+	return checkOwned(dir, true, socketDirMode)
+}
+
+// removeStaleSocket removes path only when it is a socket of this UID that refuses connections (a SIGKILLed
+// generation leaves one); a missing path is fine, anything else is an error.
+func removeStaleSocket(path string) error {
+	info, err := os.Lstat(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if stat, _ := info.Sys().(*syscall.Stat_t); info.Mode()&os.ModeSocket == 0 || stat == nil || int(stat.Uid) != os.Getuid() {
+		return fmt.Errorf("%s: not a socket of this UID", path)
+	}
+	conn, err := net.Dial("unix", path)
+	if err == nil {
+		conn.Close()
+		return errLiveSocket
+	}
+	if !errors.Is(err, syscall.ECONNREFUSED) {
+		return err
+	}
+	return os.Remove(path)
 }
 
 // checkOwned fails unless path (not followed) is a directory or a socket owned by this UID with exactly mode.
