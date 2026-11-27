@@ -60,6 +60,7 @@ class GuardedProcessPool(
         private val onStdout: (String) -> Unit,
         private val onGiveUp: (IOException) -> Unit,
     ) {
+        private val stdinLock = Any()
         private lateinit var process: Process
 
         // Completed by the generation's waitFor thread: the only proof that it exited.
@@ -73,33 +74,39 @@ class GuardedProcessPool(
 
         fun start() {
             beforeStart()
-            exited = CompletableDeferred()
-            process = ProcessBuilder(cmd).directory(NekoBox.application.noBackupFilesDir).apply {
+            val proc = ProcessBuilder(cmd).directory(NekoBox.application.noBackupFilesDir).apply {
                 if (clearEnvironment) environment().clear()
                 environment().putAll(env)
             }.start()
-            // The pipe stays open: the child reads commands from it and exits when it closes.
-            if (stdin != null) {
-                try {
-                    process.outputStream.apply {
-                        write("$stdin\n".toByteArray())
-                        flush()
+            // A generation is published only after its config line: a command written first would be read as the config.
+            synchronized(stdinLock) {
+                // The pipe stays open: the child reads commands from it and exits when it closes.
+                if (stdin != null) {
+                    try {
+                        proc.outputStream.apply {
+                            write("$stdin\n".toByteArray())
+                            flush()
+                        }
+                    } catch (_: IOException) {
+                        // The child is already gone; its exit code says why.
                     }
-                } catch (_: IOException) {
-                    // The child is already gone; its exit code says why.
                 }
+                exited = CompletableDeferred()
+                process = proc
             }
         }
 
         /** Writes one line to the running child's stdin; false when it is not running. */
-        fun writeLine(line: String) = try {
-            process.outputStream.apply {
-                write("$line\n".toByteArray())
-                flush()
+        fun writeLine(line: String) = synchronized(stdinLock) {
+            try {
+                process.outputStream.apply {
+                    write("$line\n".toByteArray())
+                    flush()
+                }
+                true
+            } catch (_: IOException) {
+                false
             }
-            true
-        } catch (_: IOException) {
-            false
         }
 
         private fun watchProcess(cmdName: String, exitChannel: Channel<Int>) {
