@@ -38,6 +38,7 @@ const (
 	lockWait        = 3 * time.Second
 	defaultExitDNS  = "1.1.1.1"
 	maxConfigLength = 64 << 10
+	lockDir         = "tailcat-locks" // the app's identity leases
 )
 
 type config struct {
@@ -120,6 +121,12 @@ func readConfig(line []byte) (*config, error) {
 	if !inDir(cfg.Socket, socketDir) || !inDir(cfg.DNSSocket, socketDir) || cfg.Socket == cfg.DNSSocket {
 		return nil, errors.New("config: socket and dns_socket must be two names in " + socketDir + "/")
 	}
+	if cfg.LockFile != "" && !inDir(cfg.LockFile, lockDir) {
+		return nil, errors.New("config: lock_file must be a name in " + lockDir + "/")
+	}
+	if cfg.ClientKey != "" && cfg.LockFile == "" {
+		return nil, errors.New("config: a saved client_key needs its lock_file")
+	}
 	if cfg.ExitDNS == "" {
 		cfg.ExitDNS = defaultExitDNS
 	}
@@ -150,15 +157,16 @@ func run(stdin io.Reader, stdout io.Writer) int {
 		clientKey = key.NewNode()
 	}
 
-	// The generation lock proves the previous child is gone; only then is its socket path safe to reuse.
-	lockPath, ownLockFile := cfg.LockFile, false
+	// The generation lock proves the previous child is gone; only then is its socket path safe to reuse. A saved
+	// key is locked by its lease (readConfig requires lock_file), so two socket names cannot run one key.
+	lockPath := cfg.LockFile
 	if lockPath == "" {
-		lockPath, ownLockFile = cfg.Socket+".lock", true
+		lockPath = cfg.Socket + ".lock"
 	}
 	if err := ensurePrivateDir(socketDir); err != nil {
 		return exitConfig
 	}
-	lock, err := lockGeneration(lockPath, lockWait)
+	generationLock, err = lockGeneration(lockPath, lockWait)
 	if errors.Is(err, errLockBusy) {
 		ev.fail("key_busy")
 		return exitKeyBusy
@@ -169,13 +177,6 @@ func run(stdin io.Reader, stdout io.Writer) int {
 	listener, err := listenPrivate(cfg.Socket)
 	if err != nil {
 		return exitConfig
-	}
-	stop := func() {
-		listener.Close()
-		if ownLockFile {
-			os.Remove(lockPath)
-		}
-		lock.Close()
 	}
 
 	protect := &protector{path: os.Getenv("TAILCAT_PROTECT_PATH"), ev: ev, inodes: map[uint64]bool{}}
@@ -236,17 +237,22 @@ func run(stdin io.Reader, stdout io.Writer) int {
 		exit <- exitStop
 	}()
 	code := <-exit
-	stop()
+	listener.Close()
 	return code
 }
 
 var errLockBusy = errors.New("lock held by another process")
 
+// generationLock stays open until the process exits, which is the only thing that releases the lock: tunnel
+// streams may still run while run returns, and the file's finalizer must not close it earlier. The lock file
+// itself is never removed, so every generation locks the same inode.
+var generationLock *os.File
+
 // lockGeneration takes a write record lock on the whole file at path. An open file description lock conflicts
 // with the POSIX locks Java's FileChannel.tryLock takes, so the app sees a live child; kernels before 3.15 lack
 // OFD locks and get a POSIX lock instead. The lock lasts until the process exits, however it exits.
 func lockGeneration(path string, wait time.Duration) (*os.File, error) {
-	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+	if err := ensureLockDir(filepath.Dir(path)); err != nil {
 		return nil, err
 	}
 	file, err := os.OpenFile(path, os.O_RDWR|os.O_CREATE|syscall.O_NOFOLLOW, 0o600)
@@ -273,6 +279,22 @@ func lockGeneration(path string, wait time.Duration) (*os.File, error) {
 		}
 		time.Sleep(100 * time.Millisecond)
 	}
+}
+
+// ensureLockDir creates dir, or accepts it only as a directory (not a link) of this UID. The app creates
+// tailcat-locks/ for its leases; lock files hold no secret, so its mode is the app's.
+func ensureLockDir(dir string) error {
+	if err := os.Mkdir(dir, 0o700); err != nil && !errors.Is(err, os.ErrExist) {
+		return err
+	}
+	info, err := os.Lstat(dir)
+	if err != nil {
+		return err
+	}
+	if stat, _ := info.Sys().(*syscall.Stat_t); !info.IsDir() || stat == nil || int(stat.Uid) != os.Getuid() {
+		return errors.New(dir + ": not a directory of this UID")
+	}
+	return nil
 }
 
 // derpMapCache keeps fetched relay lists in dir, as the tailcat CLI does in its user cache directory.

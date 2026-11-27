@@ -30,13 +30,15 @@ Config line (`v` 1; `socket` and `dns_socket` required; paths relative to the wo
 
 - `client_key`: `privkey:...`, or empty for one key generated at start and kept for the run. `exit_dns`: an IPv4 or
   IPv6 literal, default `1.1.1.1`. `cache_dir`: where fetched relay lists are kept (empty: memory only).
-- `lock_file` (optional): the identity lease. Before anything else the sidecar takes a write record lock on the
-  whole file, an open file description lock (`F_OFD_SETLK`; `F_SETLK` on kernels without it). It conflicts with the
-  POSIX locks of Java's `FileChannel.tryLock` in other processes, so the app sees a live child, and it ends with the
-  process however it ends. Without `lock_file` the same lock is taken on `<socket>.lock` (a generation lock only,
-  removed on a clean stop). While the lock is held elsewhere the sidecar retries for 3 s, then prints
-  `{"event":"error","code":"key_busy"}` and exits 3. Holding the lock proves the previous generation is gone, and
-  only then is a socket left at `socket` (after a SIGKILL) removed before binding.
+- `lock_file`: the identity lease, a name in `tailcat-locks/`; required with a saved `client_key`, so one key
+  cannot run under two socket names. Before anything else the sidecar takes a write record lock on the whole file,
+  an open file description lock (`F_OFD_SETLK`; `F_SETLK` on kernels without it). It conflicts with the POSIX locks
+  of Java's `FileChannel.tryLock` in other processes, so the app sees a live child, and only the end of the process
+  releases it, however it ends (the descriptor is never closed earlier). Without `lock_file` the same lock is taken
+  on `tailcat/<socket name>.lock` (a generation lock only). Lock files are never removed, so every generation locks
+  the same inode. While the lock is held elsewhere the sidecar retries for 3 s, then prints
+  `{"event":"error","code":"key_busy"}` and exits 3. Holding the lock proves the previous generation is gone; only
+  then may a socket it left at `socket` (after a SIGKILL) be removed before binding.
 - Environment: every `*_PROXY` and `TS_*` variable is removed before any Tailscale package reads it.
   `TAILCAT_PROTECT_PATH` names libcore's protect server (VPN running); without it nothing is protected.
 - After the config line, stdin takes requests, one JSON object per line: `{"cmd":"audit"}` prints
