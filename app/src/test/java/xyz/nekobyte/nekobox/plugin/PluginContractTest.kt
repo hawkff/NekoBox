@@ -14,6 +14,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Rule
@@ -116,6 +117,34 @@ class PluginContractTest {
         assertNotNull(Plugins.getPluginExternal("hysteria-plugin"))
         val binary = folder.newFile("libhysteria.so").apply { setExecutable(true) }
         assertEquals(binary.path, PluginManager.init("hysteria-plugin")?.path)
+    }
+
+    @Test
+    fun tailcatNeverResolvesToAnApprovedProvider() {
+        val provider = provider().apply {
+            metaData = Bundle().apply {
+                putString(Plugins.METADATA_KEY_ID, "tailcat-plugin")
+                putString(Plugins.METADATA_KEY_EXECUTABLE_PATH, "libtailcat.so")
+            }
+        }
+        val signer = "fixture signer".toByteArray()
+        val pkg = PackageInfo().apply {
+            packageName = provider.packageName
+            applicationInfo = provider.applicationInfo
+            providers = arrayOf(provider)
+            signatures = arrayOf(Signature(signer))
+        }
+        shadowOf(NekoBox.application.packageManager).installPackage(pkg)
+        PackageCache.reload()
+        runBlocking {
+            DataStore.approvePluginSigner(
+                checkNotNull(PluginTrust.approvalIdentity(pkg.packageName, setOf(PluginTrust.sha256Hex(signer)))),
+            )
+        }
+        folder.newFile("libtailcat.so").setExecutable(true)
+        assertNotNull(Plugins.getPluginExternal("tailcat-plugin"))
+        // The provider's binary exists and is approved; without a bundled one, nothing runs.
+        assertThrows(PluginManager.PluginNotFoundException::class.java) { PluginManager.init("tailcat-plugin") }
     }
 
     @Test
