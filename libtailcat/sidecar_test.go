@@ -1167,3 +1167,57 @@ func TestHTTPDialFailsWithoutProtection(t *testing.T) {
 		t.Fatalf("dial without an answering protect server: %v", err)
 	}
 }
+
+// No relay list is reused: each fetch is fresh and goes through the address fill, so a list cached earlier (by
+// tailcat's own cache or a file) never reaches the library, no revalidation keeps old DNS answers, and with the
+// DNS endpoint unavailable a relay list naming relays only by host is not delivered at all, whatever the hosts
+// file says (checked with a dual-family entry when running as root).
+func TestRelayListIsNeverReused(t *testing.T) {
+	var requests, conditional atomic.Int32
+	list := `{"Regions":{"900":{"RegionID":900,"RegionCode":"x","Nodes":[{"Name":"900a","RegionID":900,"HostName":"dual.example"}]}}}`
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		requests.Add(1)
+		if r.Header.Get("If-None-Match") != "" {
+			conditional.Add(1)
+			w.WriteHeader(http.StatusNotModified)
+			return
+		}
+		w.Header().Set("Etag", `"v1"`)
+		io.WriteString(w, list)
+	}))
+	defer server.Close()
+	base := http.DefaultTransport
+	var flaky atomic.Int32
+	http.DefaultTransport = &relayListTransport{base: base, resolve: testResolve(&flaky)}
+	defer func() { http.DefaultTransport = base }()
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	for range 2 {
+		relays, err := tailcat.FetchDERPMap(ctx, tailcat.DERPMapURL(server.URL), noRelayListCache{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if n := relays.Regions[900].Nodes[0]; n.IPv4 != "192.0.2.10" || n.IPv6 != "2001:db8::10" {
+			t.Fatalf("delivered relay %+v", n)
+		}
+	}
+	if requests.Load() != 2 || conditional.Load() != 0 {
+		t.Fatalf("%d requests, %d revalidations", requests.Load(), conditional.Load())
+	}
+
+	if os.Getuid() == 0 {
+		original, err := os.ReadFile("/etc/hosts")
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { os.WriteFile("/etc/hosts", original, 0o644) })
+		os.WriteFile("/etc/hosts", append(append([]byte{}, original...), "\n192.0.2.77 dual.example\n2001:db8::77 dual.example\n"...), 0o644)
+	}
+	bootstrap := installBootstrap(t, filepath.Join(shortDir(t), "missing.sock"), &events{out: io.Discard})
+	http.DefaultTransport = &relayListTransport{base: base, resolve: func(ctx context.Context, name string) (netip.Addr, netip.Addr, error) {
+		return lookupBoth(ctx, bootstrap, name)
+	}}
+	if relays, err := tailcat.FetchDERPMap(ctx, tailcat.DERPMapURL(server.URL), noRelayListCache{}); err == nil {
+		t.Fatalf("a relay list was delivered without DNS: %+v", relays.Regions[900].Nodes[0])
+	}
+}

@@ -29,7 +29,8 @@ Config line (`v` 1; `socket` and `dns_socket` required; paths relative to the wo
 ```
 
 - `client_key`: `privkey:...`, or empty for one key generated at start and kept for the run. `exit_dns`: an IPv4 or
-  IPv6 literal, default `1.1.1.1`. `cache_dir`: where fetched relay lists are kept (empty: memory only).
+  IPv6 literal, default `1.1.1.1`. `cache_dir`: accepted and unused: no relay list is kept, in memory or on disk; each
+  connection's list is fetched fresh, so its relays named only by host are always resolved again (see below).
 - Identity lock (no config field; a `lock_file` field is refused with exit 2): with a saved `client_key` the
   sidecar locks `tailcat-locks/id-<first 32 hex digits of SHA-256 of the 32-byte node public key>.lock`, so one key
   cannot run under two socket names; a keyless run locks `tailcat/<socket name>.lock`. `tailcat-locks/` is created

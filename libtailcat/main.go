@@ -17,7 +17,6 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
-	"strings"
 	"sync"
 	"syscall"
 	"time"
@@ -53,7 +52,7 @@ type config struct {
 	Socket     string  `json:"socket"`
 	DNSSocket  string  `json:"dns_socket"`
 	LockFile   *string `json:"lock_file"` // refused: the sidecar derives its identity lock itself
-	CacheDir   string  `json:"cache_dir"`
+	CacheDir   string  `json:"cache_dir"` // accepted and unused: no relay list is kept (noRelayListCache)
 	Diag       struct {
 		RelayOnly      bool `json:"relay_only"`
 		RelayWebsocket bool `json:"relay_websocket"`
@@ -228,16 +227,13 @@ func run(stdin io.Reader, stdout io.Writer) int {
 			if err := fillRelayAddresses(ctx, resolve, info.Region); err != nil {
 				return nil, err
 			}
-			client := &tailcat.Client{
-				Server:     info.Addr(),
-				Key:        clientKey,
-				Logf:       logger.Discard,
-				DERPMapURL: cfg.DERPMapURL,
-			}
-			if cfg.CacheDir != "" {
-				client.DERPMapCache = derpMapCache{dir: cfg.CacheDir}
-			}
-			return client, nil
+			return &tailcat.Client{
+				Server:       info.Addr(),
+				Key:          clientKey,
+				Logf:         logger.Discard,
+				DERPMapURL:   cfg.DERPMapURL,
+				DERPMapCache: noRelayListCache{},
+			}, nil
 		}
 		s.tunnel = &clientTunnel{newClient: newClient, ev: ev}
 		exchange := exitExchange(s.tunnel, netip.MustParseAddr(cfg.ExitDNS))
@@ -370,40 +366,10 @@ func ensureLockDir(dir string) error {
 	return nil
 }
 
-// derpMapCache keeps fetched relay lists in dir, as the tailcat CLI does in its user cache directory.
-type derpMapCache struct{ dir string }
+// noRelayListCache keeps no relay list: every list the library uses is fetched fresh, through relayListTransport,
+// which resolves its relays named only by host. A cached list (tailcat's process-wide one or a file) would reach
+// the library without that, and a cached rewritten list would keep old DNS answers across revalidation.
+type noRelayListCache struct{}
 
-func (c derpMapCache) path(url string) string {
-	sum := sha256.Sum256([]byte(url))
-	return filepath.Join(c.dir, "derpmap-"+hex.EncodeToString(sum[:16]))
-}
-
-func (c derpMapCache) Get(url string) (data []byte, etag string, storedAt time.Time, ok bool) {
-	path := c.path(url)
-	info, err := os.Stat(path + ".json")
-	if err != nil {
-		return
-	}
-	if data, err = os.ReadFile(path + ".json"); err != nil {
-		return
-	}
-	if value, err := os.ReadFile(path + ".etag"); err == nil {
-		etag = strings.TrimSpace(string(value))
-	}
-	return data, etag, info.ModTime(), true
-}
-
-func (c derpMapCache) Put(url string, data []byte, etag string) error {
-	if err := os.MkdirAll(c.dir, 0o700); err != nil {
-		return err
-	}
-	path := c.path(url)
-	if err := os.WriteFile(path+".json", data, 0o600); err != nil {
-		return err
-	}
-	if etag == "" {
-		os.Remove(path + ".etag")
-		return nil
-	}
-	return os.WriteFile(path+".etag", []byte(etag), 0o600)
-}
+func (noRelayListCache) Get(string) (data []byte, etag string, storedAt time.Time, ok bool) { return }
+func (noRelayListCache) Put(string, []byte, string) error                                   { return nil }
