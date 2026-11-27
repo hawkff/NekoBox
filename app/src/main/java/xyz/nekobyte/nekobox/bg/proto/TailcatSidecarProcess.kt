@@ -71,7 +71,7 @@ class TailcatSidecarProcess(private val sidecar: TailcatSidecar) {
                 restart = GuardedProcessPool.Restart.Backoff,
                 clearEnvironment = true,
                 stdin = sidecar.stdinConfig,
-                // Not listening from the moment the exit is seen, through the backoff delay, until the next generation says so.
+                // Not listening from the moment the exit is confirmed until the next generation says so.
                 onExit = { mutableState.compareAndSet(State.Listening, State.Starting) },
                 onStdout = ::onEvent,
                 onGiveUp = { mutableState.value = State.Inert },
@@ -84,14 +84,16 @@ class TailcatSidecarProcess(private val sidecar: TailcatSidecar) {
         }
     }
 
-    private fun onEvent(line: String) {
+    // Readiness only from a live generation; an error is kept whenever it arrives, since the child prints its exit
+    // reason (key_busy, socket_busy) just before it exits.
+    private fun onEvent(line: String, live: Boolean) {
         val event = try {
             JSONObject(line)
         } catch (_: JSONException) {
             return
         }
         when (event.optString("event")) {
-            "listening" -> mutableState.compareAndSet(State.Starting, State.Listening)
+            "listening" -> if (live) mutableState.compareAndSet(State.Starting, State.Listening)
             "error" -> lastError = event.optString("code")
         }
     }
