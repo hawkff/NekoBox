@@ -1145,3 +1145,25 @@ func TestStatusHeaderLimitIsExact(t *testing.T) {
 		}
 	}
 }
+
+// With a protect path set, a protect server that does not answer fails the relay list dial: protection is never
+// silently off.
+func TestHTTPDialFailsWithoutProtection(t *testing.T) {
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer listener.Close()
+	p := &protector{path: filepath.Join(shortDir(t), "missing.sock"), ev: &events{out: io.Discard}, inodes: map[uint64]bool{}}
+	dialer := &httpDialer{resolve: func(context.Context, string) (netip.Addr, netip.Addr, error) {
+		return netip.MustParseAddr("127.0.0.1"), netip.Addr{}, nil
+	}}
+	dialer.dialer.Control = protectControl(p)
+	_, port, _ := net.SplitHostPort(listener.Addr().String())
+	if conn, err := dialer.dial(context.Background(), "tcp", net.JoinHostPort("list.example", port)); err == nil || !errors.Is(err, errProtectRefused) {
+		if conn != nil {
+			conn.Close()
+		}
+		t.Fatalf("dial without an answering protect server: %v", err)
+	}
+}

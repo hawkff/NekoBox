@@ -263,6 +263,23 @@ func TestRunAddressErrorsKeepListening(t *testing.T) {
 	}
 }
 
+// A protect path that is set but empty refuses the start: protection is off only without any protect path.
+func TestRunRefusesAnEmptyProtectPath(t *testing.T) {
+	dir := shortDir(t)
+	c := &child{cmd: exec.Command(os.Args[0], "run"), exited: make(chan error, 1)}
+	c.cmd.Dir = dir
+	c.cmd.Env = append(os.Environ(), "LIBTAILCAT_TEST_MODE=main", "TAILCAT_PROTECT_PATH=")
+	line, _ := json.Marshal(baseConfig(t))
+	c.cmd.Stdin = bytes.NewReader(append(line, '\n'))
+	err := c.cmd.Run()
+	if code := c.cmd.ProcessState.ExitCode(); code != exitConfig {
+		t.Fatalf("exit %d %v", code, err)
+	}
+	if _, err := os.Lstat(filepath.Join(dir, "tailcat")); !errors.Is(err, os.ErrNotExist) {
+		t.Fatal("a refused start created the socket directory")
+	}
+}
+
 func TestRunExitAfter(t *testing.T) {
 	config := baseConfig(t)
 	config["diag"] = map[string]any{"exit_after_ms": 300}

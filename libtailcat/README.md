@@ -41,7 +41,9 @@ Config line (`v` 1; `socket` and `dns_socket` required; paths relative to the wo
   generation locks the same inode. While the lock is held elsewhere the sidecar retries for 3 s, then prints
   `{"event":"error","code":"key_busy"}` and exits 3.
 - Environment: every `*_PROXY` and `TS_*` variable is removed before any Tailscale package reads it.
-  `TAILCAT_PROTECT_PATH` names libcore's protect server (VPN running); without it nothing is protected.
+  `TAILCAT_PROTECT_PATH` names libcore's protect server; a service-mode start always sets it. Every INET socket is
+  then handed to it and a protect server that does not answer fails the dial. Protection is off only when the
+  variable is not set at all (a run outside the VPN, host tests); set but empty refuses the start with exit 2.
 - After the config line, stdin takes requests, one JSON object per line: `{"cmd":"audit"}` prints
   `{"event":"audit","inet":N,"unprotected":M,"oversize":K}`: open INET sockets and those never protected, matched by
   socket inode (not descriptor number), and UDP datagrams over 1232 bytes dropped so far (requests and replies).

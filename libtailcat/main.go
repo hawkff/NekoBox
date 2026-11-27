@@ -144,6 +144,13 @@ func run(stdin io.Reader, stdout io.Writer) int {
 	if err != nil {
 		return exitConfig
 	}
+	// Protection is off only when no protect path is set at all (a run outside the VPN, or a host test). A path that
+	// is set but empty is a broken launch, not a request to run unprotected; a set path that does not answer
+	// fails every dial.
+	protectPath, protectSet := os.LookupEnv("TAILCAT_PROTECT_PATH")
+	if protectSet && protectPath == "" {
+		return exitConfig
+	}
 	var clientKey key.NodePrivate
 	if cfg.ClientKey != "" {
 		if err := clientKey.UnmarshalText([]byte(cfg.ClientKey)); err != nil {
@@ -189,7 +196,7 @@ func run(stdin io.Reader, stdout io.Writer) int {
 		return exitConfig
 	}
 
-	protect := &protector{path: os.Getenv("TAILCAT_PROTECT_PATH"), ev: ev, trace: cfg.Diag.SocketEvents, inodes: map[uint64]bool{}}
+	protect := &protector{path: protectPath, ev: ev, trace: cfg.Diag.SocketEvents, inodes: map[uint64]bool{}}
 	bootstrap := installResolvers(cfg.DNSSocket, ev)
 	resolve := func(ctx context.Context, name string) (netip.Addr, netip.Addr, error) {
 		return lookupBoth(ctx, bootstrap, name)

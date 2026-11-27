@@ -147,19 +147,24 @@ func (d *httpDialer) dial(ctx context.Context, network, address string) (net.Con
 	return nil, lastErr
 }
 
+// protectControl hands each socket of a dial to p before it connects; a refusal fails the dial.
+func protectControl(p *protector) func(network, address string, raw syscall.RawConn) error {
+	return func(_, _ string, raw syscall.RawConn) error {
+		var protectErr error
+		if err := raw.Control(func(fd uintptr) { protectErr = p.protect(int(fd)) }); err != nil {
+			return err
+		}
+		return protectErr
+	}
+}
+
 // installHTTP sets up http.DefaultTransport, which only the relay list fetch uses: no proxy, numbers the sidecar
 // resolved itself, protection when p is set, and relay addresses filled into the fetched list.
 func installHTTP(resolve resolveFunc, p *protector) {
 	base := http.DefaultTransport.(*http.Transport)
 	dialer := &httpDialer{resolve: resolve, dialer: net.Dialer{Timeout: 30 * time.Second, KeepAlive: 30 * time.Second}}
 	if p != nil {
-		dialer.dialer.Control = func(_, _ string, raw syscall.RawConn) error {
-			var protectErr error
-			if err := raw.Control(func(fd uintptr) { protectErr = p.protect(int(fd)) }); err != nil {
-				return err
-			}
-			return protectErr
-		}
+		dialer.dialer.Control = protectControl(p)
 	}
 	base.Proxy = nil
 	base.DialContext = dialer.dial
