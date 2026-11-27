@@ -7,6 +7,7 @@ import android.net.LocalServerSocket
 import android.net.LocalSocket
 import android.net.LocalSocketAddress
 import android.os.ParcelFileDescriptor
+import android.os.SystemClock
 import android.system.Os
 import android.system.OsConstants
 import kotlinx.coroutines.sync.Mutex
@@ -25,6 +26,21 @@ import java.io.IOException
 import kotlin.concurrent.thread
 
 /**
+ * G5's positive control: Android caches the environment a ProcessBuilder copies, so setenv may not reach a child.
+ * Refuses unless a child inheriting [environment] would get every one of [names].
+ */
+internal fun requireInherited(names: Set<String>, environment: Map<String, String>) {
+    val inherited = names.count { it in environment }
+    check(inherited == names.size) { "parent_env control failed: $inherited of ${names.size} variables reach an inheriting child" }
+}
+
+internal fun protectOutcome(relay: Boolean, fds: Int, protect: () -> Boolean) = when {
+    !relay -> "silent"
+    fds == 1 && protect() -> "protected"
+    else -> "refused"
+}
+
+/**
  * Debug-only trigger for the sidecar gate: starts and stops one Tailcat sidecar in the service process. Not exported,
  * so only root reaches it:
  *
@@ -35,9 +51,14 @@ import kotlin.concurrent.thread
  *
  * The spec is a JSON object: `socket` (required, relative to no_backup), `config_file` (required, its single line is
  * the child's stdin config), `executable` (default: the bundled libtailcat.so), `protect` (`service`, the default:
- * the core's server, refused unless the VPN runs; `fake`: a server of this receiver that starts silent; `missing`: a path
- * nothing listens on), `parent_env` (object: set in this process's own environment before the start, removed at stop).
+ * the core's server, refused unless the VPN runs; `relay`: a server of this receiver that protects through the VPN;
+ * `fake`: the same server, starting silent; `missing`: a path nothing listens on), `parent_env` (object: set in this
+ * process's own environment before the start, removed at stop; the start is refused unless a child that inherits the
+ * environment would get every one of them, so the cleared child's environment proves something).
  * The broadcast's result data is the state after the readiness wait.
+ *
+ * The receiver's own server appends one line per request to cache/tailcat-gate-protect.log: the received socket's
+ * device and inode (as /proc/net lists them) and the outcome, `protected`, `refused` or `silent`.
  */
 class TailcatGateReceiver : BroadcastReceiver() {
     private object Gate {
@@ -67,14 +88,11 @@ class TailcatGateReceiver : BroadcastReceiver() {
 
     private suspend fun handle(command: String?, spec: String?, mode: String?): String = when (command) {
         "start" -> {
-            stop()
+            check(stop()) { "the previous sidecar has not exited yet" }
             start(JSONObject(File(requireNotNull(spec) { "spec missing" }).readText()))
         }
 
-        "stop" -> {
-            stop()
-            "stopped"
-        }
+        "stop" -> if (stop()) "stopped" else "stop not confirmed: the child has not exited yet"
 
         "state" -> describe()
 
@@ -100,8 +118,8 @@ class TailcatGateReceiver : BroadcastReceiver() {
         val protectPath = when (val protect = spec.optString("protect", "service")) {
             "service" -> checkNotNull(vpnProtectPath()) { "service mode refused: the VPN is not running" }
 
-            "fake" -> {
-                Gate.fakeProtect = FakeProtectServer(File(noBackup, "tailcat-gate-protect"))
+            "relay", "fake" -> {
+                Gate.fakeProtect = FakeProtectServer(File(noBackup, "tailcat-gate-protect")).apply { relay = protect == "relay" }
                 "tailcat-gate-protect"
             }
 
@@ -116,8 +134,12 @@ class TailcatGateReceiver : BroadcastReceiver() {
         if (parentEnv != null) {
             for (name in parentEnv.keys()) Os.setenv(name, parentEnv.getString(name), true)
             Gate.parentEnv = parentEnv.keys().asSequence().toSet()
-            val inherited = ProcessBuilder().environment().keys.count { it in Gate.parentEnv }
-            Logs.i("Tailcat gate: $inherited of ${Gate.parentEnv.size} parent variables would be inherited")
+            try {
+                requireInherited(Gate.parentEnv, ProcessBuilder().environment())
+            } catch (e: IllegalStateException) {
+                stop()
+                throw e
+            }
         }
         val sidecar = TailcatSidecarProcess(TailcatSidecar("gate", spec.getString("socket"), config, null))
         Gate.sidecar = sidecar
@@ -127,13 +149,14 @@ class TailcatGateReceiver : BroadcastReceiver() {
         return describe()
     }
 
-    private suspend fun stop() {
-        Gate.sidecar?.stop()
+    private suspend fun stop(): Boolean {
+        val confirmed = Gate.sidecar?.stop() != false
         Gate.sidecar = null
         Gate.fakeProtect?.close()
         Gate.fakeProtect = null
         for (name in Gate.parentEnv) Os.unsetenv(name)
         Gate.parentEnv = emptySet()
+        return confirmed
     }
 
     private fun describe() = Gate.sidecar?.let { "state=${it.state.value} lastError=${it.lastError}" } ?: "not running"
@@ -161,16 +184,22 @@ class TailcatGateReceiver : BroadcastReceiver() {
             }
         }
 
+        private val record = File(NekoBox.application.cacheDir, "tailcat-gate-protect.log")
+
         private fun serve(client: LocalSocket) = client.use {
             try {
                 if (it.inputStream.read() < 0) return@use
                 val fds = it.ancillaryFileDescriptors.orEmpty()
                 try {
-                    val vpn = DataStore.vpnService
-                    if (relay && fds.size == 1 && vpn != null) {
-                        if (ParcelFileDescriptor.dup(fds[0]).use { fd -> vpn.protect(fd.fd) }) it.outputStream.write(1)
-                    } else if (!relay) {
-                        it.inputStream.read() // hold the descriptor unanswered until the client gives up
+                    val identity = fds.joinToString(",") { fd -> Os.fstat(fd).let { stat -> "dev=${stat.st_dev} ino=${stat.st_ino}" } }
+                    val outcome = protectOutcome(relay, fds.size) {
+                        val vpn = DataStore.vpnService
+                        vpn != null && ParcelFileDescriptor.dup(fds[0]).use { fd -> vpn.protect(fd.fd) }
+                    }
+                    synchronized(record) { record.appendText("${SystemClock.elapsedRealtime()} fds=${fds.size} $identity outcome=$outcome\n") }
+                    when (outcome) {
+                        "protected" -> it.outputStream.write(1)
+                        "silent" -> it.inputStream.read() // hold the descriptor unanswered until the client gives up
                     }
                 } finally {
                     fds.forEach(Os::close)
