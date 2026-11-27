@@ -2,6 +2,7 @@ package xyz.nekobyte.nekobox.fmt
 
 import android.app.Application
 import com.google.gson.JsonParser
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Before
@@ -87,16 +88,44 @@ class TailcatReleaseBoundaryTest {
     }
 
     @Test
-    fun theTypeIsFoundUnderAnyKeyCaseAndDepth() {
+    fun fullCustomConfigTheAppCannotRead() {
+        // Trailing data: what the app cannot read it refuses instead of forwarding unchecked, in every build.
+        val profile = custom(0, """{"outbounds":[$tailcat]} trailing""")
+        val refused = assertThrows(IllegalArgumentException::class.java) { ConfigBuilderTestEnv.io { buildConfig(profile) } }
+        assertTrue(refused.message!!.contains("not valid JSON"))
+    }
+
+    @Test
+    fun theCoreSwitchFollowsTheBuildType() {
+        val native = TailcatOutboundSwitch.native
+        val set = mutableListOf<Boolean>()
+        TailcatOutboundSwitch.native = { set.add(it) }
+        try {
+            TailcatOutboundSwitch.apply()
+        } finally {
+            TailcatOutboundSwitch.native = native
+        }
+        assertEquals(listOf(BuildConfig.DEBUG), set)
+    }
+
+    @Test
+    fun onlyOutboundAndEndpointTypesCount() {
         for (config in listOf(
             """{"outbounds":[{"type":"direct"},{"TYPE":"tailcat"}]}""",
             """{"Outbounds":[{"Type":"Tailcat"}]}""",
-            """{"route":{"rule_set":[{"rules":[{"type":"tailcat"}]}]}}""",
+            """{"endpoints":[{"type":"tailcat"}]}""",
         )) {
             val tree = JsonParser.parseString(config)
             assertThrows(IllegalArgumentException::class.java) { requireNoTailcatOutside(debug = false, tree) }
             requireNoTailcatOutside(debug = true, tree)
         }
-        requireNoTailcatOutside(debug = false, JsonParser.parseString("""{"outbounds":[{"type":"direct","tag":"tailcat"}]}"""))
+        // Data that happens to say tailcat: a tag, a rule set's own type field, a nested object.
+        for (config in listOf(
+            """{"outbounds":[{"type":"direct","tag":"tailcat"}]}""",
+            """{"route":{"rule_set":[{"type":"tailcat"}]}}""",
+            """{"outbounds":[{"type":"direct","transport":{"type":"tailcat"}}]}""",
+        )) {
+            requireNoTailcatOutside(debug = false, JsonParser.parseString(config))
+        }
     }
 }

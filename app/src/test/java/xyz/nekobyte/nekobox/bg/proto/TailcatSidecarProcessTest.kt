@@ -31,6 +31,8 @@ import java.nio.channels.ServerSocketChannel
 import java.nio.channels.SocketChannel
 import java.nio.file.Files
 import java.nio.file.attribute.PosixFilePermissions
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.atomic.AtomicInteger
 import kotlin.concurrent.thread
 
 @RunWith(RobolectricTestRunner::class)
@@ -151,6 +153,32 @@ class TailcatSidecarProcessTest {
     }
 
     @Test
+    fun aListeningLineDeliveredAfterItsGenerationExitedIsDiscarded() = runBlocking {
+        val (script, out) = folder.fakeChild(
+            """
+            read -r line
+            echo '{"event":"listening"}'
+            if [ ! -e "${'$'}OUT/crashed" ]; then : > "${'$'}OUT/crashed"; exit 1; fi
+            while read -r line; do :; done
+            """.trimIndent(),
+        )
+        val process = TailcatSidecarProcess(sidecar)
+        val release = CountDownLatch(1)
+        val events = AtomicInteger()
+        // Generation 1's listening line is held on its stdout thread until its exit has been seen.
+        process.pool.beforeStdoutEvent = { if (events.getAndIncrement() == 0) release.await() }
+        process.start(script.path, "protect_path")
+        out.awaitFile("crashed")
+        Thread.sleep(300L) // the exit is seen; the one-second backoff runs
+        release.countDown()
+        Thread.sleep(200L)
+        assertEquals(TailcatSidecarProcess.State.Starting, process.state.value)
+        // Generation 2 says it listens, and only that counts.
+        assertTrue(process.awaitListening(timeoutMillis = 5_000L))
+        assertTrue(process.stop())
+    }
+
+    @Test
     fun failuresAreLoggedWithoutTheProfileNameOrExceptionText() {
         val logs = mutableListOf<String>()
         Logs.sink = { synchronized(logs) { logs.add(it) } }
@@ -175,7 +203,7 @@ class TailcatSidecarProcessTest {
 
         val (script, _) = folder.fakeChild("exit 2")
         val refused = TailcatSidecarProcess(sidecar)
-        refused.start(script.path, protectPath = null, requireProtection = false)
+        refused.start(script.path, "protect_path")
         assertFalse(refused.awaitListening())
         withTimeout(5_000L) { refused.state.first { it == TailcatSidecarProcess.State.Inert } }
         assertTrue(refused.stop())
@@ -204,7 +232,7 @@ class TailcatSidecarProcessTest {
             val (script, _) = folder.fakeChild("exit 2")
             for (path in listOf(live, regular)) {
                 val competing = TailcatSidecarProcess(TailcatSidecar("Mac", "tailcat/${path.name}", "{}", null))
-                competing.start(script.path, protectPath = null, requireProtection = false)
+                competing.start(script.path, "protect_path")
                 withTimeout(5_000L) { competing.state.first { it == TailcatSidecarProcess.State.Inert } }
                 competing.stop()
             }
@@ -236,6 +264,10 @@ class TailcatSidecarProcessTest {
             assertEquals(TailcatSidecarProcess.State.Inert, refused.state.value)
         }
         assertFalse(File(out, "starts").exists())
+        // No switch turns protection off: no start takes a flag beside its paths.
+        val starts = TailcatSidecarProcess::class.java.declaredMethods.filter { it.name.startsWith("start") }
+        assertTrue(starts.isNotEmpty())
+        assertTrue(starts.none { java.lang.Boolean.TYPE in it.parameterTypes })
 
         val process = TailcatSidecarProcess(sidecar)
         process.start(script.path, "protect_path")
