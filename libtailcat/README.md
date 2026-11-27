@@ -78,7 +78,7 @@ unreadable or cannot listen (do not restart); 3 `key_busy`.
 ## Listener
 
 `socket` and `dns_socket` must be two different names directly in `tailcat/` (letters, digits, `.`, `_`, `-`, at
-most 64, not starting with `.`); the libcore outbound enforces the same for its options, so a custom configuration
+most 64, not starting with `.`, not ending in `.lock`, which is reserved for each socket's lock); the libcore outbound enforces the same for its options, so a custom configuration
 cannot point either elsewhere. `socket` is a unix stream socket, 0600, in `tailcat/`, which the sidecar creates 0700
 or accepts only as a directory (not a link) of its UID with exactly that mode; anything else is refused with exit 2
 and left as it was. Every binder of a socket path (the sidecar for `socket`, the libcore outbound for `dns_socket`)

@@ -531,6 +531,12 @@ func TestConfigConfinesSockets(t *testing.T) {
 	if _, err := readConfig([]byte(`{"v":1,"socket":"tailcat/t.sock","dns_socket":"tailcat/t.sock"}`)); err == nil {
 		t.Fatal("accepted one path for both sockets")
 	}
+	// A socket name ending in .lock could be the other socket's lock file: refused in either order.
+	for _, pair := range [][2]string{{"tailcat/t.sock", "tailcat/t.sock.lock"}, {"tailcat/t.sock.lock", "tailcat/t.sock"}, {"tailcat/a.lock", "tailcat/b.sock"}} {
+		if _, err := readConfig([]byte(`{"v":1,"socket":"` + pair[0] + `","dns_socket":"` + pair[1] + `"}`)); err == nil {
+			t.Fatalf("accepted %v", pair)
+		}
+	}
 	if _, err := readConfig([]byte(`{"v":1,"socket":"tailcat/7-k3f9.sock","dns_socket":"tailcat/7-k3f9.dns.sock"}`)); err != nil {
 		t.Fatal(err)
 	}

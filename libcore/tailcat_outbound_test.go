@@ -233,6 +233,12 @@ func TestTailcatOutboundConfinesSocketPaths(t *testing.T) {
 	if startTailcatCore("tailcat/same.sock", "tailcat/same.sock") == nil {
 		t.Fatal("accepted one path for both sockets")
 	}
+	// A socket name ending in .lock could be the other socket's lock file: refused in either order.
+	for _, pair := range [][2]string{{"tailcat/t.sock", "tailcat/t.sock.lock"}, {"tailcat/t.sock.lock", "tailcat/t.sock"}, {"tailcat/a.sock", "tailcat/b.lock"}} {
+		if startTailcatCore(pair[0], pair[1]) == nil {
+			t.Fatalf("accepted %v", pair)
+		}
+	}
 
 	os.Mkdir("elsewhere", 0o755)
 	os.Chmod("elsewhere", 0o755)

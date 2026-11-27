@@ -218,9 +218,11 @@ const socketDir = "tailcat"
 
 var socketName = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$`)
 
+// inSocketDir reports whether path names a socket directly in socketDir; a name ending in .lock is reserved for
+// the lock every socket has beside it (<socket>.lock).
 func inSocketDir(path string) bool {
 	parent, name := filepath.Split(path)
-	return parent == socketDir+"/" && socketName.MatchString(name)
+	return parent == socketDir+"/" && socketName.MatchString(name) && !strings.HasSuffix(name, ".lock")
 }
 
 // pathLockWait is how long a start waits for another binder of the same socket path to finish.
