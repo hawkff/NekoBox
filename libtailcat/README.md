@@ -24,23 +24,26 @@ Config line (`v` 1; `socket` and `dns_socket` required; paths relative to the wo
 ```json
 {"v":1,"address":"tcEXAMPLEonlyNOTaREALaddress","client_key":"","derp_map_url":"","exit_node":false,
  "exit_dns":"1.1.1.1","socket":"tailcat/7-k3f9.sock","dns_socket":"tailcat/7-k3f9.dns.sock",
- "lock_file":"tailcat-locks/0123456789abcdef0123456789abcdef","cache_dir":"../cache/tailcat",
+ "cache_dir":"../cache/tailcat",
  "diag":{"relay_only":false,"relay_websocket":false,"exit_after_ms":0}}
 ```
 
 - `client_key`: `privkey:...`, or empty for one key generated at start and kept for the run. `exit_dns`: an IPv4 or
   IPv6 literal, default `1.1.1.1`. `cache_dir`: where fetched relay lists are kept (empty: memory only).
-- `lock_file`: the identity lease, a name in `tailcat-locks/`; required with a saved `client_key`, so one key
-  cannot run under two socket names. Before anything else the sidecar takes a write record lock on the whole file,
-  an open file description lock (`F_OFD_SETLK`; `F_SETLK` on kernels without it). It conflicts with the POSIX locks
-  of Java's `FileChannel.tryLock` in other processes, so the app sees a live child, and only the end of the process
-  releases it, however it ends (the descriptor is never closed earlier). Without `lock_file` the same lock is taken
-  on `tailcat/<socket name>.lock` (a generation lock only). Lock files are never removed, so every generation locks
-  the same inode. While the lock is held elsewhere the sidecar retries for 3 s, then prints
-  `{"event":"error","code":"key_busy"}` and exits 3. Holding the lock proves the previous generation is gone; only
-  then may a socket it left at `socket` (after a SIGKILL) be removed before binding.
+- Identity lock (no config field; a `lock_file` field is refused with exit 2): with a saved `client_key` the
+  sidecar locks `tailcat-locks/id-<first 32 hex digits of SHA-256 of the 32-byte node public key>.lock`, so one key
+  cannot run under two socket names; a keyless run locks `tailcat/<socket name>.lock`. `tailcat-locks/` is created
+  0700 or accepted only as a directory (not a link) of the sidecar's UID that group and others cannot write;
+  anything else is refused with exit 2 and left as it was. The lock is a write record lock on the whole file, an
+  open file description lock (`F_OFD_SETLK`; `F_SETLK` on kernels without it). It conflicts with the POSIX locks of
+  Java's `FileChannel.tryLock` in other processes, so the app sees a live child, and only the end of the process
+  releases it, however it ends (the descriptor is never closed earlier). Lock files are never removed, so every
+  generation locks the same inode. While the lock is held elsewhere the sidecar retries for 3 s, then prints
+  `{"event":"error","code":"key_busy"}` and exits 3.
 - Environment: every `*_PROXY` and `TS_*` variable is removed before any Tailscale package reads it.
-  `TAILCAT_PROTECT_PATH` names libcore's protect server (VPN running); without it nothing is protected.
+  `TAILCAT_PROTECT_PATH` names libcore's protect server; a service-mode start always sets it. Every INET socket is
+  then handed to it and a protect server that does not answer fails the dial. Protection is off only when the
+  variable is not set at all (a run outside the VPN, host tests); set but empty refuses the start with exit 2.
 - After the config line, stdin takes requests, one JSON object per line: `{"cmd":"audit"}` prints
   `{"event":"audit","inet":N,"unprotected":M,"oversize":K}`: open INET sockets and those never protected, matched by
   socket inode (not descriptor number), and UDP datagrams over 1232 bytes dropped so far (requests and replies).
@@ -55,11 +58,10 @@ Config line (`v` 1; `socket` and `dns_socket` required; paths relative to the wo
   the protect server's answers.
 
 Events (stdout, one JSON object per line, never an address, a key or a peer endpoint): `{"event":"listening"}`,
-`{"event":"up","path":"relay","relay":"<region code>"}` (first answer from the peer; `relay` and the status header
-`X-Tailcat-Relay` carry the region code only when it is 2 to 8 lowercase letters, as in the default relay list, and
-are left out otherwise, since a custom list or an embedded relay can put a host name or an address there),
+`{"event":"up","path":"relay"}` (first answer from the peer; no relay is ever named, in events or in the status
+header, since a relay's label comes from the address or the relay list and can be a host name),
 `{"event":"error","code":"..."}` with `address_invalid`, `address_legacy`, `no_answer`, `protect_refused`,
-`dns_unavailable`, `map_unavailable` or `key_busy`, each printed once until another error or `up`, and audit
+`dns_unavailable`, `map_unavailable`, `lookup_refused`, `key_busy` or `socket_busy`, each printed once until another error or `up`, and audit
 answers. Library logging is discarded; stderr stays empty.
 
 Exit codes: 0 stop (stdin closed, SIGTERM); 1 crash, also the early exit `diag.exit_after_ms` asks for; 2 config
@@ -71,9 +73,14 @@ unreadable or cannot listen (do not restart); 3 `key_busy`.
 most 64, not starting with `.`); the libcore outbound enforces the same for its options, so a custom configuration
 cannot point either elsewhere. `socket` is a unix stream socket, 0600, in `tailcat/`, which the sidecar creates 0700
 or accepts only as a directory (not a link) of its UID with exactly that mode; anything else is refused with exit 2
-and left as it was. An existing entry at `socket` is removed only when it is a socket of this UID that refuses
-connections (left by a killed generation); a regular file, a link or a live listener there is refused untouched.
-The socket is removed on a clean stop. Each connection must come from the same UID (`SO_PEERCRED`) or is closed
+and left as it was. Every binder of a socket path (the sidecar for `socket`, the libcore outbound for `dns_socket`)
+first takes that path's lock, `tailcat/<socket name>.lock` (the keyless identity lock is the same lock), and holds
+it until the socket is gone: two starts naming one path are serialized whatever their identities. A start that
+cannot get it within 3 s prints `{"event":"error","code":"socket_busy"}` and exits 3. Under the lock, an existing
+entry at `socket` is removed only when it is a socket of this UID that refuses connections (left by a killed
+generation); a regular file, a link or a live listener there is refused untouched. The socket is removed on a
+clean stop. Clients of the other sockets (the DNS endpoint, the protect server) connect only when the path, not
+followed, is a socket of the sidecar's UID. Each connection must come from the same UID (`SO_PEERCRED`) or is closed
 before a byte is read. SOCKS5 with "no authentication" only; only CONNECT (BIND and UDP ASSOCIATE get `0x07`); a request whose version or
 reserved byte is wrong is closed.
 CONNECT to `sp.v2.udp-over-tcp.arpa` switches the stream to UDP over TCP v2 (sing's `common/uot`, connect and
@@ -82,7 +89,7 @@ per-datagram modes).
 | Destination | Action |
 | --- | --- |
 | `server.tailcat:<port>` | the peer itself (`DialTCPPort`, `DialUDPPort`) |
-| `status.tailcat:80` (TCP) | the status responder: for each bodyless GET or HEAD, once its headers (at most 8 KiB, within 10 s) arrived, one fresh discovery ping, then `204` with `X-Tailcat-Path: direct` or `relay` (and `X-Tailcat-Relay`); no answer, a body, an `Expect` header or another method closes the connection without a response |
+| `status.tailcat:80` (TCP) | the status responder: for each bodyless GET or HEAD, once its headers (at most 8 KiB, within 10 s) arrived, one fresh discovery ping, then `204` with `X-Tailcat-Path: direct` or `relay`; no answer, a body, an `Expect` header or another method closes the connection without a response |
 | an IP, `exit_node` true | through the exit node (`DialTCP`, `DialUDP`) |
 | another name, `exit_node` true | resolved by `exit_dns` through the exit node (UDP, TCP after a truncated answer), IPv4 preferred |
 | any other `.tailcat` name, or anything with `exit_node` false | SOCKS reply `0x02` at once; dropped in a UDP stream |
@@ -94,20 +101,26 @@ first byte, and a frame written to the stream must be taken within 10 s, or the 
 
 ## Lookups of the sidecar itself
 
-`net.DefaultResolver` and `dnscache.Get().Forward` are replaced by a Go resolver that sends length-prefixed queries
-to `dns_socket` (served by the core's `tailcat` outbound) over a connection that exposes only `net.Conn`, so the
-Go resolver keeps stream framing. Queries for `.tailcat` names are refused before they are sent.
+The sidecar resolves every name it dials itself and dials numbers only. Go's resolver is never used for a name:
+with two or more addresses it sorts them by RFC 6724 (`net/addrselect.go`), opening a plain UDP socket per
+candidate that no protect hook sees, and it reads the hosts file before asking any DNS server.
 
-Every lookup yields at most one address: an A answer keeps its first record, an AAAA question is answered empty
-when the name has an A record. With two or more addresses Go's resolver sorts them by RFC 6724
-(`net/addrselect.go`), which opens a plain UDP socket per candidate that no protect hook sees. Names behind the
-exit node are resolved without `net.Resolver` (first A record, else first AAAA). A consequence: a relay named only
-by host is reached over IPv4 when it has an IPv4 address. Names in the hosts file (`/system/etc/hosts`: only
-`localhost`, one address) still go through the Go resolver's own path.
+- Its own resolution sends length-prefixed A and AAAA queries for a name, once, to `dns_socket` (served by the
+  core's `tailcat` outbound, answered by Direct DNS) and keeps the first A and the first AAAA record. It never reads
+  the hosts file. `.tailcat` names are refused before anything is sent.
+- The relay list host (`http.DefaultTransport`, which only the relay list fetch uses) is dialed at those numbers,
+  IPv4 first, without a proxy.
+- Relays named only by host, in a fetched relay list and in an address that embeds its relay, get both families'
+  addresses filled in before the library sees them (`"none"` for a family without one, the library's "do not use
+  this family"), so the library dials numbers; IPv6 dials of a dual-stack relay keep its AAAA. A relay name that
+  does not resolve fails the fetch (or the first connection) instead of being left to the library.
+- `net.DefaultResolver` and dnscache's resolver refuse every DNS question; a library path that still asked them
+  fails and prints `{"event":"error","code":"lookup_refused"}`.
 
 `tailscale.com/net/dnsfallback` and `tailscale.com/control/controlclient` are linked into the binary (plan 5.5
 assumed they were not): tailcat imports packages that import them. Neither can run here. dnsfallback's bootstrap
 lookups through Tailscale's relays are installed only as a `dnscache.Resolver.LookupIPFallback` by the control
 client (`control/controlclient/direct.go`, `control/controlhttp`) and by logtail (`logpolicy`, omitted by the
 build tags); tailcat never creates a control client. The sidecar also clears `dnscache.Get().LookupIPFallback` at
-start, so a relay named only by host with failed DNS fails instead of falling back.
+start, and relays named only by host never reach dnscache: with failed DNS such a relay fails instead of falling
+back.

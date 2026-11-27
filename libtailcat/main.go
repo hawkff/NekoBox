@@ -44,16 +44,16 @@ const (
 )
 
 type config struct {
-	V          int    `json:"v"`
-	Address    string `json:"address"`
-	ClientKey  string `json:"client_key"`
-	DERPMapURL string `json:"derp_map_url"`
-	ExitNode   bool   `json:"exit_node"`
-	ExitDNS    string `json:"exit_dns"`
-	Socket     string `json:"socket"`
-	DNSSocket  string `json:"dns_socket"`
-	LockFile   string `json:"lock_file"`
-	CacheDir   string `json:"cache_dir"`
+	V          int     `json:"v"`
+	Address    string  `json:"address"`
+	ClientKey  string  `json:"client_key"`
+	DERPMapURL string  `json:"derp_map_url"`
+	ExitNode   bool    `json:"exit_node"`
+	ExitDNS    string  `json:"exit_dns"`
+	Socket     string  `json:"socket"`
+	DNSSocket  string  `json:"dns_socket"`
+	LockFile   *string `json:"lock_file"` // refused: the sidecar derives its identity lock itself
+	CacheDir   string  `json:"cache_dir"`
 	Diag       struct {
 		RelayOnly      bool `json:"relay_only"`
 		RelayWebsocket bool `json:"relay_websocket"`
@@ -102,15 +102,12 @@ func (e *events) fail(code string) {
 	}
 }
 
-func (e *events) up(path, relay string) {
+// up names no relay: a relay's label comes from the address or the relay list and can be a host name.
+func (e *events) up(path string) {
 	e.mu.Lock()
 	e.lastError = ""
 	e.mu.Unlock()
-	event := map[string]any{"event": "up", "path": path}
-	if relay != "" {
-		event["relay"] = relay
-	}
-	e.emit(event)
+	e.emit(map[string]any{"event": "up", "path": path})
 }
 
 func readConfig(line []byte) (*config, error) {
@@ -124,11 +121,8 @@ func readConfig(line []byte) (*config, error) {
 	if !inDir(cfg.Socket, socketDir) || !inDir(cfg.DNSSocket, socketDir) || cfg.Socket == cfg.DNSSocket {
 		return nil, errors.New("config: socket and dns_socket must be two names in " + socketDir + "/")
 	}
-	if cfg.LockFile != "" && !inDir(cfg.LockFile, lockDir) {
-		return nil, errors.New("config: lock_file must be a name in " + lockDir + "/")
-	}
-	if cfg.ClientKey != "" && cfg.LockFile == "" {
-		return nil, errors.New("config: a saved client_key needs its lock_file")
+	if cfg.LockFile != nil {
+		return nil, errors.New("config: lock_file is not accepted; the identity lock is derived from the key")
 	}
 	if cfg.ExitDNS == "" {
 		cfg.ExitDNS = defaultExitDNS
@@ -150,6 +144,13 @@ func run(stdin io.Reader, stdout io.Writer) int {
 	if err != nil {
 		return exitConfig
 	}
+	// Protection is off only when no protect path is set at all (a run outside the VPN, or a host test). A path that
+	// is set but empty is a broken launch, not a request to run unprotected; a set path that does not answer
+	// fails every dial.
+	protectPath, protectSet := os.LookupEnv("TAILCAT_PROTECT_PATH")
+	if protectSet && protectPath == "" {
+		return exitConfig
+	}
 	var clientKey key.NodePrivate
 	if cfg.ClientKey != "" {
 		if err := clientKey.UnmarshalText([]byte(cfg.ClientKey)); err != nil {
@@ -160,16 +161,16 @@ func run(stdin io.Reader, stdout io.Writer) int {
 		clientKey = key.NewNode()
 	}
 
-	// The generation lock proves the previous child is gone; only then is its socket path safe to reuse. A saved
-	// key is locked by its lease (readConfig requires lock_file), so two socket names cannot run one key.
-	lockPath := cfg.LockFile
-	if lockPath == "" {
-		lockPath = cfg.Socket + ".lock"
+	// The identity lock proves no other process runs this identity: a saved key's lock is named after its public
+	// key, so two socket names cannot run one key; a keyless run's is its socket's generation lock.
+	lockPath := cfg.Socket + ".lock"
+	if cfg.ClientKey != "" {
+		lockPath = identityLockPath(clientKey.Public())
 	}
 	if err := ensurePrivateDir(socketDir); err != nil {
 		return exitConfig
 	}
-	generationLock, err = lockGeneration(lockPath, lockWait)
+	identityLock, err = lockGeneration(lockPath, lockWait)
 	if errors.Is(err, errLockBusy) {
 		ev.fail("key_busy")
 		return exitKeyBusy
@@ -177,19 +178,38 @@ func run(stdin io.Reader, stdout io.Writer) int {
 	if err != nil {
 		return exitConfig
 	}
+	// Every binder of a socket path holds its path lock from before the stale check until it exits, so two
+	// starts naming one path are serialized whatever their identities. A keyless run's identity lock is it.
+	socketLock = identityLock
+	if cfg.ClientKey != "" {
+		socketLock, err = lockGeneration(cfg.Socket+".lock", lockWait)
+		if errors.Is(err, errLockBusy) {
+			ev.fail("socket_busy")
+			return exitKeyBusy
+		}
+		if err != nil {
+			return exitConfig
+		}
+	}
 	listener, err := listenPrivate(cfg.Socket)
 	if err != nil {
 		return exitConfig
 	}
 
-	protect := &protector{path: os.Getenv("TAILCAT_PROTECT_PATH"), ev: ev, trace: cfg.Diag.SocketEvents, inodes: map[uint64]bool{}}
+	protect := &protector{path: protectPath, ev: ev, trace: cfg.Diag.SocketEvents, inodes: map[uint64]bool{}}
+	bootstrap := installResolvers(cfg.DNSSocket, ev)
+	resolve := func(ctx context.Context, name string) (netip.Addr, netip.Addr, error) {
+		return lookupBoth(ctx, bootstrap, name)
+	}
 	if protect.path != "" {
 		installProtect(protect)
+		installHTTP(resolve, protect)
+	} else {
+		installHTTP(resolve, nil)
 	}
 	if protect.trace {
 		go protect.traceClosed()
 	}
-	installResolvers(cfg.DNSSocket, ev)
 	if cfg.Diag.RelayOnly {
 		envknob.Setenv("TS_DEBUG_ALWAYS_USE_DERP", "true")
 	}
@@ -203,16 +223,23 @@ func run(stdin io.Reader, stdout io.Writer) int {
 	} else if info.ServerDiscoPublic.IsZero() {
 		ev.fail("address_legacy")
 	} else {
-		client := &tailcat.Client{
-			Server:     tailcat.Addr(cfg.Address),
-			Key:        clientKey,
-			Logf:       logger.Discard,
-			DERPMapURL: cfg.DERPMapURL,
+		// The client is made on first use: relays the address names only by host get their addresses then.
+		newClient := func(ctx context.Context) (*tailcat.Client, error) {
+			if err := fillRelayAddresses(ctx, resolve, info.Region); err != nil {
+				return nil, err
+			}
+			client := &tailcat.Client{
+				Server:     info.Addr(),
+				Key:        clientKey,
+				Logf:       logger.Discard,
+				DERPMapURL: cfg.DERPMapURL,
+			}
+			if cfg.CacheDir != "" {
+				client.DERPMapCache = derpMapCache{dir: cfg.CacheDir}
+			}
+			return client, nil
 		}
-		if cfg.CacheDir != "" {
-			client.DERPMapCache = derpMapCache{dir: cfg.CacheDir}
-		}
-		s.tunnel = &clientTunnel{client: client, ev: ev}
+		s.tunnel = &clientTunnel{newClient: newClient, ev: ev}
 		exchange := exitExchange(s.tunnel, netip.MustParseAddr(cfg.ExitDNS))
 		s.lookup = func(ctx context.Context, name string) (netip.Addr, error) { return exitLookup(ctx, exchange, name) }
 	}
@@ -263,11 +290,11 @@ func run(stdin io.Reader, stdout io.Writer) int {
 func readLine(r *bufio.Reader, limit int) (line []byte, tooLong bool, err error) {
 	for {
 		chunk, err := r.ReadSlice('\n')
-		if !tooLong && len(line)+len(chunk) > limit+1 {
-			tooLong, line = true, nil
-		}
 		if !tooLong {
-			line = append(line, chunk...)
+			// The limit counts the line's bytes, not its newline, whether or not one ends it.
+			if line = append(line, chunk...); len(bytes.TrimSuffix(line, []byte("\n"))) > limit {
+				tooLong, line = true, nil
+			}
 		}
 		if errors.Is(err, bufio.ErrBufferFull) {
 			continue
@@ -281,10 +308,18 @@ func readLine(r *bufio.Reader, limit int) (line []byte, tooLong bool, err error)
 
 var errLockBusy = errors.New("lock held by another process")
 
-// generationLock stays open until the process exits, which is the only thing that releases the lock: tunnel
-// streams may still run while run returns, and the file's finalizer must not close it earlier. The lock file
-// itself is never removed, so every generation locks the same inode.
-var generationLock *os.File
+// identityLock stays open until the process exits, which is the only thing that releases the lock: tunnel
+// streams may still run while run returns, and the file's finalizer must not close it earlier. Lock files are
+// never removed, so every generation locks the same inode.
+var identityLock, socketLock *os.File
+
+// identityLockPath names a saved key's lock: tailcat-locks/id-<first 32 hex digits of SHA-256 of the 32 bytes of
+// the node public key>.lock. The app computes the same name for its own check.
+func identityLockPath(public key.NodePublic) string {
+	raw := public.Raw32()
+	sum := sha256.Sum256(raw[:])
+	return lockDir + "/id-" + hex.EncodeToString(sum[:])[:32] + ".lock"
+}
 
 // lockGeneration takes a write record lock on the whole file at path. An open file description lock conflicts
 // with the POSIX locks Java's FileChannel.tryLock takes, so the app sees a live child; kernels before 3.15 lack
@@ -319,8 +354,8 @@ func lockGeneration(path string, wait time.Duration) (*os.File, error) {
 	}
 }
 
-// ensureLockDir creates dir, or accepts it only as a directory (not a link) of this UID. The app creates
-// tailcat-locks/ for its leases; lock files hold no secret, so its mode is the app's.
+// ensureLockDir creates dir 0700, or accepts it only as a directory (not a link) of this UID that neither group
+// nor others can write, so nobody else can replace a lock file. A refused directory is left as it is.
 func ensureLockDir(dir string) error {
 	if err := os.Mkdir(dir, 0o700); err != nil && !errors.Is(err, os.ErrExist) {
 		return err
@@ -329,8 +364,8 @@ func ensureLockDir(dir string) error {
 	if err != nil {
 		return err
 	}
-	if stat, _ := info.Sys().(*syscall.Stat_t); !info.IsDir() || stat == nil || int(stat.Uid) != os.Getuid() {
-		return errors.New(dir + ": not a directory of this UID")
+	if stat, _ := info.Sys().(*syscall.Stat_t); !info.IsDir() || stat == nil || int(stat.Uid) != os.Getuid() || info.Mode().Perm()&0o022 != 0 {
+		return errors.New(dir + ": not a directory of this UID closed to others' writes")
 	}
 	return nil
 }

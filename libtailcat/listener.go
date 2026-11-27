@@ -77,10 +77,23 @@ func inDir(path, dir string) bool {
 
 var errLiveSocket = errors.New("a process listens on the socket path")
 
+// dialOwnSocket connects to the unix socket at path only when path, not followed, is a socket of this UID.
+func dialOwnSocket(ctx context.Context, path string) (net.Conn, error) {
+	info, err := os.Lstat(path)
+	if err != nil {
+		return nil, err
+	}
+	if stat, _ := info.Sys().(*syscall.Stat_t); info.Mode()&os.ModeSocket == 0 || stat == nil || int(stat.Uid) != os.Getuid() {
+		return nil, fmt.Errorf("%s: not a socket of this UID", path)
+	}
+	var dialer net.Dialer
+	return dialer.DialContext(ctx, "unix", path)
+}
+
 // listenPrivate creates the socket directory (0700, owned by this UID, not a link) or finds it so, then the
 // socket in it (0600). Anything else at either path is refused untouched; the only file it removes is a
-// socket of this UID that nobody listens on. The caller holds the generation lock, so no other sidecar of
-// this generation is about to bind the path.
+// socket of this UID that nobody listens on. The caller holds the path's lock (<path>.lock), so no other
+// binder is between its own stale check and bind.
 func listenPrivate(path string) (*net.UnixListener, error) {
 	if err := ensurePrivateDir(filepath.Dir(path)); err != nil {
 		return nil, err

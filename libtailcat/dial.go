@@ -5,8 +5,8 @@ import (
 	"errors"
 	"net"
 	"net/netip"
-	"regexp"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -34,17 +34,30 @@ type tunnel interface {
 	DiscoPing(ctx context.Context) (*ipnstate.PingResult, error)
 }
 
-// clientTunnel brings the client up on first use and reports the outcome as events.
+// clientTunnel makes the client and brings it up on first use and reports the outcome as events.
 type clientTunnel struct {
-	client *tailcat.Client
-	ev     *events
-	isUp   atomic.Bool
+	newClient func(ctx context.Context) (*tailcat.Client, error)
+	ev        *events
+	mu        sync.Mutex
+	client    *tailcat.Client // set once up has made it
+	isUp      atomic.Bool
 }
 
 func (t *clientTunnel) up(ctx context.Context) error {
 	if t.isUp.Load() {
 		return nil
 	}
+	t.mu.Lock()
+	if t.client == nil {
+		client, err := t.newClient(ctx)
+		if err != nil {
+			t.mu.Unlock()
+			t.ev.fail("map_unavailable")
+			return err
+		}
+		t.client = client
+	}
+	t.mu.Unlock()
 	if _, err := t.client.Ping(ctx); err != nil {
 		if strings.Contains(err.Error(), "fetching DERPMap") {
 			t.ev.fail("map_unavailable")
@@ -54,11 +67,7 @@ func (t *clientTunnel) up(ctx context.Context) error {
 		return err
 	}
 	if t.isUp.CompareAndSwap(false, true) {
-		relay := ""
-		if region := t.client.DERPRegion(); region != nil {
-			relay = relayLabel(region.RegionCode)
-		}
-		t.ev.up("relay", relay) // the first answer always comes through the relay
+		t.ev.up("relay") // the first answer always comes through the relay
 	}
 	return nil
 }
@@ -96,18 +105,6 @@ func (t *clientTunnel) DiscoPing(ctx context.Context) (*ipnstate.PingResult, err
 		return nil, err
 	}
 	return t.client.DiscoPing(ctx)
-}
-
-var regionCode = regexp.MustCompile(`^[a-z]{2,8}$`)
-
-// relayLabel returns a relay's region code when it is fit to print: a short lowercase word, as the default relay
-// list uses. Anything else is not printed: a custom list or an embedded relay can put a host name or an address
-// there.
-func relayLabel(code string) string {
-	if regionCode.MatchString(code) {
-		return code
-	}
-	return ""
 }
 
 func normalizeName(host string) string {

@@ -22,6 +22,7 @@ import (
 	M "github.com/sagernet/sing/common/metadata"
 	N "github.com/sagernet/sing/common/network"
 	"github.com/sagernet/sing/protocol/socks"
+	"golang.org/x/sys/unix"
 )
 
 // tailcatTestDir is a temporary directory with a path short enough for unix sockets, made the working directory
@@ -142,11 +143,12 @@ func TestTailcatOutboundDNSEndpoint(t *testing.T) {
   "outbounds": [{"type": "tailcat", "tag": "tc", "socket": %q, "dns_socket": %q, "dns_server": "dns-direct"}]
 }`, port, "tailcat/t.sock", dnsSocket))
 
-	for path, mode := range map[string]os.FileMode{filepath.Dir(dnsSocket): 0o700 | os.ModeDir, dnsSocket: 0o600 | os.ModeSocket} {
-		info, err := os.Lstat(path)
-		if err != nil || info.Mode() != mode {
-			t.Fatalf("%s: %v %v, want %v", path, info.Mode(), err, mode)
-		}
+	// The directory keeps others out; the socket's own mode is left as bind makes it.
+	if info, err := os.Lstat(filepath.Dir(dnsSocket)); err != nil || info.Mode() != 0o700|os.ModeDir {
+		t.Fatalf("socket directory: %v %v", info.Mode(), err)
+	}
+	if info, err := os.Lstat(dnsSocket); err != nil || info.Mode()&os.ModeSocket == 0 {
+		t.Fatalf("DNS socket: %v %v", info.Mode(), err)
 	}
 	response := askTailcatDNS(t, dnsSocket, "example.test.", mDNS.TypeA)
 	if len(response.Answer) != 1 || response.Answer[0].(*mDNS.A).A.String() != "192.0.2.80" {
@@ -259,6 +261,48 @@ func TestTailcatOutboundConfinesSocketPaths(t *testing.T) {
 
 // The sidecar's lookups must leave directly: a DNS server that is missing, is not a network server, or leaves
 // (itself or through the server that resolves its name) through anything but a plain direct outbound is refused.
+// Binders of one DNS socket path are serialized by its path lock: a start that finds the lock held neither
+// removes the socket left there nor binds, and a second core cannot take a live core's path.
+func TestTailcatOutboundSerializesBindersOfOnePath(t *testing.T) {
+	tailcatTestDir(t)
+	os.Mkdir("tailcat", 0o700)
+	stale, err := net.ListenUnix("unix", &net.UnixAddr{Name: "tailcat/t.dns.sock", Net: "unix"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	stale.SetUnlinkOnClose(false)
+	stale.Close()
+	lock, err := os.OpenFile("tailcat/t.dns.sock.lock", os.O_RDWR|os.O_CREATE, 0o600)
+	if err != nil {
+		t.Fatal(err)
+	}
+	whole := unix.Flock_t{Type: unix.F_WRLCK, Whence: io.SeekStart}
+	if err := unix.FcntlFlock(lock.Fd(), unix.F_OFD_SETLK, &whole); err != nil {
+		t.Fatal(err)
+	}
+	if startTailcatCore("tailcat/t.sock", "tailcat/t.dns.sock") == nil {
+		t.Fatal("started while another binder holds the path lock")
+	}
+	if info, err := os.Lstat("tailcat/t.dns.sock"); err != nil || info.Mode()&os.ModeSocket == 0 {
+		t.Fatalf("the stale socket was touched without the path lock: %v", err)
+	}
+	lock.Close()
+
+	port, _ := fakeUDPDNS(t)
+	config := fmt.Sprintf(`{
+  "log": {"disabled": true},
+  "dns": {"servers": [{"type": "udp", "tag": "dns-direct", "server": "127.0.0.1", "server_port": %d}]},
+  "outbounds": [{"type": "tailcat", "tag": "tc", "socket": "tailcat/t.sock", "dns_socket": "tailcat/t.dns.sock", "dns_server": "dns-direct"}]
+}`, port)
+	startTailcatBox(t, config)
+	if startTailcatCore("tailcat/t.sock", "tailcat/t.dns.sock") == nil {
+		t.Fatal("a second core took a live core's DNS socket path")
+	}
+	if response := askTailcatDNS(t, "tailcat/t.dns.sock", "example.test.", mDNS.TypeA); len(response.Answer) != 1 {
+		t.Fatal("the first core lost its DNS socket")
+	}
+}
+
 func TestTailcatOutboundRequiresADirectDNSServer(t *testing.T) {
 	tailcatTestDir(t)
 	start := func(servers string) error {

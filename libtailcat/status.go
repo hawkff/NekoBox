@@ -23,7 +23,7 @@ func (s *sidecar) serveStatus(conn net.Conn) {
 	limited := &io.LimitedReader{R: conn}
 	reader := bufio.NewReader(limited)
 	for {
-		limited.N = maxStatusHeader
+		limited.N = int64(maxStatusHeader - reader.Buffered()) // bytes of the next request already read count too
 		conn.SetReadDeadline(time.Now().Add(headerLimit))
 		request, err := http.ReadRequest(reader)
 		if err != nil || !bodylessProbe(request) {
@@ -40,10 +40,7 @@ func (s *sidecar) serveStatus(conn net.Conn) {
 		}
 		response := "HTTP/1.1 204 No Content\r\nX-Tailcat-Path: direct\r\n"
 		if result.Endpoint == "" {
-			response = "HTTP/1.1 204 No Content\r\nX-Tailcat-Path: relay\r\n"
-			if relay := relayLabel(result.DERPRegionCode); relay != "" {
-				response += "X-Tailcat-Relay: " + relay + "\r\n"
-			}
+			response = "HTTP/1.1 204 No Content\r\nX-Tailcat-Path: relay\r\n" // no relay label: it can be a host name
 		}
 		if request.Close {
 			response += "Connection: close\r\n"
