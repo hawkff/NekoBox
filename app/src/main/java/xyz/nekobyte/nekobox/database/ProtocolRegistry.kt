@@ -24,6 +24,7 @@ import xyz.nekobyte.nekobox.fmt.snell.toUri
 import xyz.nekobyte.nekobox.fmt.socks.SOCKSBean
 import xyz.nekobyte.nekobox.fmt.socks.toUri
 import xyz.nekobyte.nekobox.fmt.ssh.SSHBean
+import xyz.nekobyte.nekobox.fmt.tailcat.TailcatBean
 import xyz.nekobyte.nekobox.fmt.tailscale.TailscaleBean
 import xyz.nekobyte.nekobox.fmt.trojan.TrojanBean
 import xyz.nekobyte.nekobox.fmt.tuic.TuicBean
@@ -82,6 +83,8 @@ class ProtocolDescriptor(
     val hasStandardLink: Boolean = true,
     /** Conventional share-link encoder; null preserves the universal-link fallback. */
     val toStandardLink: ((AbstractBean) -> String)? = null,
+    /** Whether the profile may be the selected one, the server the service connects to. */
+    val selectable: Boolean = true,
 )
 
 object ProtocolRegistry {
@@ -287,6 +290,19 @@ object ProtocolRegistry {
             displayType = { "Tailscale" },
             settingsActivityClass = TailscaleSettingsActivity::class.java,
             hasStandardLink = false,
+        ),
+        ProtocolDescriptor(
+            type = ProxyEntity.TYPE_TAILCAT,
+            deserialize = { KryoConverters.tailcatDeserialize(it) },
+            beanClass = TailcatBean::class.java,
+            getBean = { it.tailcatBean },
+            setBean = { e, b -> e.tailcatBean = b as TailcatBean? },
+            displayType = { "Tailcat" },
+            settingsActivityClass = null,
+            // The address itself is the link tailcat prints; never the device key or the app list.
+            toStandardLink = { (it as TailcatBean).address!! },
+            // It runs beside the selected profile for its own apps only.
+            selectable = false,
         ),
     )
 

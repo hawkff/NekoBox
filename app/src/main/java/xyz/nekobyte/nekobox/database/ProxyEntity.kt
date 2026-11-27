@@ -23,6 +23,7 @@ import xyz.nekobyte.nekobox.fmt.shadowsocksr.ShadowsocksRBean
 import xyz.nekobyte.nekobox.fmt.snell.SnellBean
 import xyz.nekobyte.nekobox.fmt.socks.SOCKSBean
 import xyz.nekobyte.nekobox.fmt.ssh.SSHBean
+import xyz.nekobyte.nekobox.fmt.tailcat.TailcatBean
 import xyz.nekobyte.nekobox.fmt.tailscale.TailscaleBean
 import xyz.nekobyte.nekobox.fmt.trojan.TrojanBean
 import xyz.nekobyte.nekobox.fmt.tuic.TuicBean
@@ -86,6 +87,7 @@ data class ProxyEntity(
     var snellBean: SnellBean? = null,
     var awgBean: AmneziaWGBean? = null,
     var tailscaleBean: TailscaleBean? = null,
+    var tailcatBean: TailcatBean? = null,
     var archivedData: ByteArray? = null,
 ) : Serializable() {
 
@@ -110,6 +112,7 @@ data class ProxyEntity(
         const val TYPE_SNELL = 24
         const val TYPE_AWG = 26
         const val TYPE_TAILSCALE = 28
+        const val TYPE_TAILCAT = 29
 
         const val TYPE_CONFIG = 998
 
@@ -210,6 +213,8 @@ data class ProxyEntity(
     }
 
     fun canBuild() = ProtocolRegistry.forType(type)?.canBuild == true && !isHysteria1()
+
+    fun isSelectable() = ProtocolRegistry.forType(type)?.selectable != false
 
     fun haveStandardLink(): Boolean {
         requireBean()

@@ -77,7 +77,7 @@ private val PROTOCOL_NAMES = mapOf(
     ProxyEntity.TYPE_SSH to "ssh", ProxyEntity.TYPE_WG to "wireguard", ProxyEntity.TYPE_TUIC to "tuic",
     ProxyEntity.TYPE_JUICITY to "juicity", ProxyEntity.TYPE_SHADOWTLS to "shadowtls", ProxyEntity.TYPE_ANYTLS to "anytls",
     ProxyEntity.TYPE_CHAIN to "chain", ProxyEntity.TYPE_CONFIG to "custom", ProxyEntity.TYPE_SNELL to "snell",
-    ProxyEntity.TYPE_AWG to "amneziawg", ProxyEntity.TYPE_TAILSCALE to "tailscale",
+    ProxyEntity.TYPE_AWG to "amneziawg", ProxyEntity.TYPE_TAILSCALE to "tailscale", ProxyEntity.TYPE_TAILCAT to "tailcat",
 )
 internal val REPORTED_PROTOCOLS = PROTOCOL_NAMES.values.toSet() + setOf("vless", "other")
 

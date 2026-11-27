@@ -32,6 +32,7 @@ import xyz.nekobyte.nekobox.fmt.snell.SnellBean
 import xyz.nekobyte.nekobox.fmt.socks.SOCKSBean
 import xyz.nekobyte.nekobox.fmt.socks.toUri
 import xyz.nekobyte.nekobox.fmt.ssh.SSHBean
+import xyz.nekobyte.nekobox.fmt.tailcat.TailcatBean
 import xyz.nekobyte.nekobox.fmt.tailscale.TailscaleBean
 import xyz.nekobyte.nekobox.fmt.trojan.TrojanBean
 import xyz.nekobyte.nekobox.fmt.tuic.TuicBean
@@ -173,6 +174,13 @@ class ProtocolRegistryDispatchTest {
         exitNode = "100.64.0.1"
         onlyTcp443 = true
     }
+    private fun tailcat() = TailcatBean().apply {
+        address = "tcEXAMPLEonlyNOTaREALaddress" + "Fictional0123456789_-".repeat(3)
+        clientPrivateKey = "privkey:" + "1".repeat(64)
+        clientPublicKey = "nodekey:" + "2".repeat(64)
+        exitNode = true
+        apps = mutableListOf("com.termux")
+    }
     private fun tuic() = TuicBean().apply {
         serverAddress = "192.0.2.14"
         serverPort = 443
@@ -216,6 +224,7 @@ class ProtocolRegistryDispatchTest {
         wg() to ProxyEntity.TYPE_WG,
         awg() to ProxyEntity.TYPE_AWG,
         tailscale() to ProxyEntity.TYPE_TAILSCALE,
+        tailcat() to ProxyEntity.TYPE_TAILCAT,
         tuic() to ProxyEntity.TYPE_TUIC,
         juicity() to ProxyEntity.TYPE_JUICITY,
         shadowTls() to ProxyEntity.TYPE_SHADOWTLS,
@@ -230,7 +239,8 @@ class ProtocolRegistryDispatchTest {
         ConfigBuilderTestEnv.reset()
         val directory = File("build/generated-core-configs/protocols").apply { mkdirs() }
         val key = Base64.getEncoder().encodeToString(ByteArray(32) { 1 })
-        val beans = allBeans.map { it.first }.filterNot { it is ChainBean || it is ConfigBean }.toMutableList()
+        // The configuration builder does not build Tailcat profiles yet.
+        val beans = allBeans.map { it.first }.filterNot { it is ChainBean || it is ConfigBean || it is TailcatBean }.toMutableList()
         beans += (1..5).map { version -> snell().apply { this.version = version } }
         beans += snell().apply {
             version = 5
@@ -425,7 +435,7 @@ class ProtocolRegistryDispatchTest {
 
     @Test
     fun registryMetadata_matchesEveryPersistableType() {
-        val settingsActivities = mapOf(
+        val settingsActivities = mapOf<Int, Class<*>?>(
             ProxyEntity.TYPE_SOCKS to SocksSettingsActivity::class.java,
             ProxyEntity.TYPE_HTTP to HttpSettingsActivity::class.java,
             ProxyEntity.TYPE_SS to ShadowsocksSettingsActivity::class.java,
@@ -439,6 +449,7 @@ class ProtocolRegistryDispatchTest {
             ProxyEntity.TYPE_WG to WireGuardSettingsActivity::class.java,
             ProxyEntity.TYPE_AWG to AmneziaWGSettingsActivity::class.java,
             ProxyEntity.TYPE_TAILSCALE to TailscaleSettingsActivity::class.java,
+            ProxyEntity.TYPE_TAILCAT to null,
             ProxyEntity.TYPE_TUIC to TuicSettingsActivity::class.java,
             ProxyEntity.TYPE_JUICITY to JuicitySettingsActivity::class.java,
             ProxyEntity.TYPE_SHADOWTLS to ShadowTLSSettingsActivity::class.java,
@@ -468,15 +479,18 @@ class ProtocolRegistryDispatchTest {
             ProxyEntity.TYPE_JUICITY,
             ProxyEntity.TYPE_ANYTLS,
             ProxyEntity.TYPE_SNELL,
+            ProxyEntity.TYPE_TAILCAT,
         )
 
-        assertEquals(20, allBeans.size)
+        assertEquals(21, allBeans.size)
         assertEquals(allBeans.map { it.second }.toSet(), settingsActivities.keys)
         for ((_, type) in allBeans) {
             val descriptor = ProtocolRegistry.forType(type)!!
             assertEquals(settingsActivities.getValue(type), descriptor.settingsActivityClass)
             assertEquals(type !in nonStandardLinkTypes, descriptor.hasStandardLink)
             assertEquals(type in dedicatedStandardLinkTypes, descriptor.toStandardLink != null)
+            assertEquals(type != ProxyEntity.TYPE_TAILCAT, descriptor.selectable)
         }
+        assertEquals(ProxyEntity.TYPE_TAILCAT, TypeMap["tailcat"])
     }
 }
