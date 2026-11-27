@@ -2,11 +2,13 @@ package xyz.nekobyte.nekobox.fmt
 
 import android.os.Build
 import android.widget.Toast
+import androidx.annotation.VisibleForTesting
 import com.google.gson.JsonArray
 import com.google.gson.JsonElement
 import com.google.gson.JsonObject
 import com.google.gson.JsonParser
 import com.google.gson.JsonPrimitive
+import libcore.Libcore
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import xyz.nekobyte.nekobox.*
 import xyz.nekobyte.nekobox.GroupType
@@ -190,22 +192,31 @@ private val coreOutboundTypes = setOf(
 ) + if (BuildConfig.DEBUG) setOf("tailcat") else emptySet()
 
 /**
- * Refuses a `tailcat` type anywhere in a finished config outside debug builds: release builds of this version have no
- * Tailcat profile, and full custom configs and custom JSON merges bypass the per-hop type check. Keys match as the
- * core's decoder matches them, ignoring case.
+ * The core builds a `tailcat` outbound only while this switch is on, and [apply] turns it on only in debug builds:
+ * release builds of this version have no Tailcat profile. Applied once at core init, before any config is built.
+ */
+internal object TailcatOutboundSwitch {
+    // JVM tests have no core.
+    @VisibleForTesting
+    internal var native: (Boolean) -> Unit = { Libcore.setTailcatOutboundEnabled(it) }
+
+    fun apply() = native(BuildConfig.DEBUG)
+}
+
+/**
+ * A readable message for what the core refuses anyway outside debug builds ([TailcatOutboundSwitch]): a `tailcat`
+ * type among the root outbounds or endpoints, which full custom configs and custom JSON merges can bring past the
+ * per-hop type check. Keys match ignoring case, as the core's decoder matches them; other fields are data.
  */
 internal fun requireNoTailcatOutside(debug: Boolean, config: JsonElement) {
-    fun JsonElement.namesTailcat(): Boolean = when {
-        isJsonObject -> asJsonObject.entrySet().any { (key, value) ->
-            (key.equals("type", ignoreCase = true) && value.isJsonPrimitive && value.asString.equals("tailcat", ignoreCase = true)) ||
-                value.namesTailcat()
-        }
-
-        isJsonArray -> asJsonArray.any { it.namesTailcat() }
-
-        else -> false
+    if (debug || !config.isJsonObject) return
+    fun JsonObject.member(name: String) = entrySet().filter { (key, _) -> key.equals(name, ignoreCase = true) }.map { it.value }
+    val typed = config.asJsonObject.let { it.member("outbounds") + it.member("endpoints") }
+        .filter { it.isJsonArray }.flatMap { it.asJsonArray }.filter { it.isJsonObject }
+    val tailcat = typed.any { item ->
+        item.asJsonObject.member("type").any { it.isJsonPrimitive && it.asString.equals("tailcat", ignoreCase = true) }
     }
-    require(debug || !config.namesTailcat()) { "Outbounds of type tailcat run only in debug builds" }
+    require(!tailcat) { "Outbounds of type tailcat run only in debug builds" }
 }
 
 // IANA STUN/TURN ports (plain and TLS) plus Google's 19302-19309 STUN/TURN range. Only
@@ -341,8 +352,9 @@ fun buildConfig(proxy: ProxyEntity, forTest: Boolean = false, forExport: Boolean
     if (proxy.type == TYPE_CONFIG) {
         val bean = proxy.requireBean() as ConfigBean
         if (bean.type == 0) {
-            // Gson's lenient parser accepts all the core's JSON accepts, so what it cannot parse the core refuses too.
-            runCatching { JsonParser.parseString(bean.config) }.getOrNull()?.let { requireNoTailcatOutside(BuildConfig.DEBUG, it) }
+            // What the app cannot read it refuses rather than forward unchecked; the core would refuse it too.
+            val tree = requireNotNull(runCatching { JsonParser.parseString(bean.config) }.getOrNull()) { "Custom configuration is not valid JSON" }
+            requireNoTailcatOutside(BuildConfig.DEBUG, tree)
             val tagProxy = proxy.displayName()
             return ConfigBuildResult(
                 bean.config!!,
@@ -354,7 +366,7 @@ fun buildConfig(proxy: ProxyEntity, forTest: Boolean = false, forExport: Boolean
                 // A full config runs as written. One that kept the inbound's tag and asks for no login, as an
                 // exported config has it, still takes the app's own requests.
                 localProxy = try {
-                    localProxyOf(JsonParser.parseString(bean.config).asJsonObject, null)
+                    localProxyOf(tree.asJsonObject, null)
                 } catch (_: RuntimeException) {
                     null
                 },

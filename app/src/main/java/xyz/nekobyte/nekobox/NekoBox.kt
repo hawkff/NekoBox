@@ -30,6 +30,7 @@ import xyz.nekobyte.nekobox.database.DataStore
 import xyz.nekobyte.nekobox.database.GroupManager
 import xyz.nekobyte.nekobox.database.ProfileDatabase
 import xyz.nekobyte.nekobox.database.ProfileManager
+import xyz.nekobyte.nekobox.fmt.TailcatOutboundSwitch
 import xyz.nekobyte.nekobox.ktx.Logs
 import xyz.nekobyte.nekobox.ktx.isOss
 import xyz.nekobyte.nekobox.ktx.isPreview
@@ -116,6 +117,7 @@ class NekoBox :
                 DataStore.logLevel > 0,
                 nativeInterface, nativeInterface, LocalResolverImpl,
             )
+            TailcatOutboundSwitch.apply()
             Thread {
                 val der = runCatching { AndroidTrustStore.trustedDer(AndroidTrustStore.read(), DataStore.trustUserCertificates) }
                     .onFailure { Logs.w("trusted roots", it) }.getOrDefault(ByteArray(0))
