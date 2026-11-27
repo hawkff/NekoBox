@@ -132,6 +132,25 @@ class TailcatSidecarProcessTest {
     }
 
     @Test
+    fun readinessEndsWhenTheExitIsSeenNotAfterTheBackoffDelay() = runBlocking {
+        val (script, _) = folder.fakeChild(
+            """
+            read -r line
+            echo '{"event":"listening"}'
+            read -r line
+            exit 1
+            """.trimIndent(),
+        )
+        val process = TailcatSidecarProcess(sidecar)
+        process.start(script.path, "protect_path")
+        assertTrue(process.awaitListening())
+        assertTrue(process.audit()) // any command line ends this child
+        // The restart waits a second; readiness must already be gone well before it.
+        withTimeout(600L) { process.state.first { it == TailcatSidecarProcess.State.Starting } }
+        assertTrue(process.stop())
+    }
+
+    @Test
     fun failuresAreLoggedWithoutTheProfileNameOrExceptionText() {
         val logs = mutableListOf<String>()
         Logs.sink = { synchronized(logs) { logs.add(it) } }

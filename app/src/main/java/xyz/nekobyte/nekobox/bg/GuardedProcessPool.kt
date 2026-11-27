@@ -56,11 +56,12 @@ class GuardedProcessPool(
         private val restart: Restart,
         private val clearEnvironment: Boolean,
         private val stdin: String?,
-        private val beforeStart: () -> Unit,
+        private val onExit: (Int) -> Unit,
         private val onStdout: (String) -> Unit,
         private val onGiveUp: (IOException) -> Unit,
     ) {
         private val stdinLock = Any()
+        private var startedAt = 0L
         private lateinit var process: Process
 
         // Completed by the generation's waitFor thread: the only proof that it exited.
@@ -73,11 +74,11 @@ class GuardedProcessPool(
         }
 
         fun start() {
-            beforeStart()
             val proc = ProcessBuilder(cmd).directory(NekoBox.application.noBackupFilesDir).apply {
                 if (clearEnvironment) environment().clear()
                 environment().putAll(env)
             }.start()
+            startedAt = SystemClock.elapsedRealtime()
             // A generation is published only after its config line: a command written first would be read as the config.
             synchronized(stdinLock) {
                 // The pipe stays open: the child reads commands from it and exits when it closes.
@@ -177,12 +178,12 @@ class GuardedProcessPool(
                     val exitChannel = Channel<Int>(capacity = 1)
                     currentExitChannel = exitChannel
                     watchProcess(cmdName, exitChannel)
-                    val startTime = SystemClock.elapsedRealtime()
                     val exitCode = exitChannel.receive()
                     running = false
                     currentExitChannel = null
                     exitChannel.close()
-                    val uptime = SystemClock.elapsedRealtime() - startTime
+                    onExit(exitCode)
+                    val uptime = SystemClock.elapsedRealtime() - startedAt
                     if (backoff == null && shouldFailAfterProcessExit(uptime)) {
                         throw IOException("$cmdName exited (exit code: $exitCode)")
                     }
@@ -221,7 +222,7 @@ class GuardedProcessPool(
 
     /**
      * Starts and supervises one child. [stdin] is written as one line at every start. [clearEnvironment] gives the
-     * child only [env] instead of this process's environment. [beforeStart] runs before every start; [onGiveUp]
+     * child only [env] instead of this process's environment. [onExit] runs as soon as a generation's exit is seen; [onGiveUp]
      * replaces onFatal for [Restart.Backoff] when supervision ends.
      */
     @MainThread
@@ -231,12 +232,12 @@ class GuardedProcessPool(
         restart: Restart = Restart.Fatal,
         clearEnvironment: Boolean = false,
         stdin: String? = null,
-        beforeStart: () -> Unit = {},
+        onExit: (Int) -> Unit = {},
         onStdout: (String) -> Unit = {},
         onGiveUp: (IOException) -> Unit = {},
     ): Guard {
         Logs.i("start process: ${Commandline.toRedactedString(cmd)}")
-        val guard = Guard(cmd, env, restart, clearEnvironment, stdin, beforeStart, onStdout, onGiveUp).apply {
+        val guard = Guard(cmd, env, restart, clearEnvironment, stdin, onExit, onStdout, onGiveUp).apply {
             start()
             // Atomic: a close that comes before a dispatched looper runs must still reach its finally and stop the child.
             launch(start = CoroutineStart.ATOMIC) { looper() }
