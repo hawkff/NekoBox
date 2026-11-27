@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Checks the LOAD segment alignment of native libraries: 16 KB on 64-bit ABIs (16 KB page devices), 4 KB on 32-bit.
+# Checks native libraries: ELF class and machine must match the ABI directory, LOAD segments must be aligned to
+# 16 KB on 64-bit ABIs (16 KB page devices) and 4 KB on 32-bit.
 # An AAR must hold jni/<abi>/libgojni.so for arm64-v8a and x86_64. APKs, given together (one per ABI split or a
 # universal one), must cover the four ABIs; each lib/<abi>/ must hold the core and the bundled executables, and
 # every lib/<abi>/*.so in it is checked.
@@ -23,19 +24,27 @@ apk_libs="libgojni.so libmieru.so libnaive.so libtailcat.so"
 tmp=$(mktemp -d)
 trap 'rm -rf -- "$tmp"' EXIT
 
-# check_so FILE ABI LABEL: prints the minimum LOAD alignment, fails below the ABI's page size.
+# check_so FILE ABI LABEL: the ELF class and machine must be the ABI's; prints the minimum LOAD alignment, fails below
+# the ABI's page size.
 check_so() {
-    local so=$1 abi=$2 label=$3 need min="" alignment decimal readelf_output
+    local so=$1 abi=$2 label=$3 need class machine header min="" alignment decimal readelf_output
     case $abi in
-        arm64-v8a | x86_64) need=16384 ;;
-        armeabi-v7a | x86) need=4096 ;;
+        arm64-v8a) need=16384 class=ELF64 machine=AArch64 ;;
+        x86_64) need=16384 class=ELF64 machine="Advanced Micro Devices X86-64" ;;
+        armeabi-v7a) need=4096 class=ELF32 machine=ARM ;;
+        x86) need=4096 class=ELF32 machine="Intel 80386" ;;
         *)
             echo "::error::$label: unknown ABI $abi" >&2
             return 1
             ;;
     esac
-    if ! readelf_output=$(readelf -lW "$so" 2>&1); then
+    if ! readelf_output=$(readelf -hlW "$so" 2>&1); then
         echo "::error::$label is not a readable ELF file" >&2
+        return 1
+    fi
+    header=$(awk -F': +' '$1 ~ /^ *Class$/ {c = $2} $1 ~ /^ *Machine$/ {m = $2} END {print c "/" m}' <<< "$readelf_output")
+    if [ "$header" != "$class/$machine" ]; then
+        echo "::error::$label is $header, not $class/$machine" >&2
         return 1
     fi
     for alignment in $(awk '$1 == "LOAD" {print $NF}' <<< "$readelf_output"); do
