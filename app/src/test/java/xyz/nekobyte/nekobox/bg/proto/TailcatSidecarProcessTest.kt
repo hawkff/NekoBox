@@ -198,6 +198,38 @@ class TailcatSidecarProcessTest {
     }
 
     @Test
+    fun anExitReasonDeliveredAfterTheExitIsStillKept() = runBlocking {
+        val (script, _) = folder.fakeChild("read -r line\necho '{\"event\":\"error\",\"code\":\"socket_busy\"}'\nexit 3")
+        val process = TailcatSidecarProcess(sidecar)
+        val exitConfirmed = CountDownLatch(1)
+        val lineDelivered = CountDownLatch(1)
+        val releaseLooper = CountDownLatch(1)
+        val events = AtomicInteger()
+        // The exit reason arrives only after the exit is confirmed, and no next generation runs meanwhile.
+        process.pool.stdoutEventHook = { deliver ->
+            if (events.getAndIncrement() == 0) {
+                exitConfirmed.await()
+                deliver()
+                lineDelivered.countDown()
+            } else {
+                deliver()
+            }
+        }
+        process.pool.afterExitConfirmed = { exitConfirmed.countDown() }
+        process.pool.beforeExitHandled = { releaseLooper.await() }
+        try {
+            process.start(script.path, "protect_path")
+            assertTrue(lineDelivered.await(5, TimeUnit.SECONDS))
+            assertEquals("socket_busy", process.lastError)
+            assertEquals(TailcatSidecarProcess.State.Starting, process.state.value)
+        } finally {
+            exitConfirmed.countDown()
+            releaseLooper.countDown()
+        }
+        assertTrue(process.stop())
+    }
+
+    @Test
     fun failuresAreLoggedWithoutTheProfileNameOrExceptionText() {
         val logs = mutableListOf<String>()
         Logs.sink = { synchronized(logs) { logs.add(it) } }

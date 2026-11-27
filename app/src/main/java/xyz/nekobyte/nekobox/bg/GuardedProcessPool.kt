@@ -58,7 +58,7 @@ class GuardedProcessPool(
         private val clearEnvironment: Boolean,
         private val stdin: String?,
         private val onExit: (Int) -> Unit,
-        private val onStdout: (String) -> Unit,
+        private val onStdout: (line: String, live: Boolean) -> Unit,
         private val onGiveUp: (IOException) -> Unit,
     ) {
         private val stdinLock = Any()
@@ -135,7 +135,7 @@ class GuardedProcessPool(
                 streamLogger(proc.inputStream) {
                     Logs.sink("[$cmdName] ${Commandline.redactProcessOutput(it)}")
                     val line = it
-                    val deliver = { synchronized(eventLock) { if (exitedGeneration < current) onStdout(line) } }
+                    val deliver = { synchronized(eventLock) { onStdout(line, exitedGeneration < current) } }
                     stdoutEventHook?.invoke(deliver) ?: deliver()
                 }
             }
@@ -261,8 +261,8 @@ class GuardedProcessPool(
 
     /**
      * Starts and supervises one child. [stdin] is written as one line at every start. [clearEnvironment] gives the
-     * child only [env] instead of this process's environment. [onExit] runs when a generation's exit is confirmed,
-     * after which that generation's events are dropped. [onGiveUp] replaces onFatal for [Restart.Backoff] when
+     * child only [env] instead of this process's environment. [onExit] runs when a generation's exit is confirmed;
+     * [onStdout] gets each line with live false once that is so, for diagnostics only. [onGiveUp] replaces onFatal for [Restart.Backoff] when
      * supervision ends.
      */
     @MainThread
@@ -273,7 +273,7 @@ class GuardedProcessPool(
         clearEnvironment: Boolean = false,
         stdin: String? = null,
         onExit: (Int) -> Unit = {},
-        onStdout: (String) -> Unit = {},
+        onStdout: (line: String, live: Boolean) -> Unit = { _, _ -> },
         onGiveUp: (IOException) -> Unit = {},
     ): Guard {
         Logs.i("start process: ${Commandline.toRedactedString(cmd)}")

@@ -84,14 +84,16 @@ class TailcatSidecarProcess(private val sidecar: TailcatSidecar) {
         }
     }
 
-    private fun onEvent(line: String) {
+    // Readiness only from a live generation; an error is kept whenever it arrives, since the child prints its exit
+    // reason (key_busy, socket_busy) just before it exits.
+    private fun onEvent(line: String, live: Boolean) {
         val event = try {
             JSONObject(line)
         } catch (_: JSONException) {
             return
         }
         when (event.optString("event")) {
-            "listening" -> mutableState.compareAndSet(State.Starting, State.Listening)
+            "listening" -> if (live) mutableState.compareAndSet(State.Starting, State.Listening)
             "error" -> lastError = event.optString("code")
         }
     }
