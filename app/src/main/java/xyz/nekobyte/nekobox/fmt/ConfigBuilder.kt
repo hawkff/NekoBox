@@ -1632,6 +1632,8 @@ fun buildConfig(proxy: ProxyEntity, forTest: Boolean = false, forExport: Boolean
             return "dns-direct"
         }
         outboundHosts.forEach { (outbound, host) ->
+            // A tailcat outbound dials only its sidecar's unix socket; the core refuses dial options on it.
+            if (outbound is CustomSingBoxOption && outbound.getBasicMap()["type"] == "tailcat") return@forEach
             val strategy = if (forTest) null else SingBoxOptionsUtil.domainStrategy("server")
             // A chain with as-is resolution must still pass hostnames to its next hop.
             val detour = outbound._hack_config_map["detour"]
