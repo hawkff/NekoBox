@@ -220,8 +220,15 @@ class ConfigBuildResult(
     // The local mixed inbound the config runs, for the app's own requests, or null without one: VPN mode leaves it
     // out unless a setting asks for it, and custom JSON can remove it.
     val localProxy: LocalProxy? = null,
+    // Tailcat profile id -> what the service must start for it. stdinConfig holds the address and key: memory only.
+    val tailcatSidecars: Map<Long, TailcatSidecar> = emptyMap(),
+    // Networks the VPN must route besides its usual ones (the IPv6 FakeIP range in IPv6-only mode).
+    val vpnRoutes: List<String> = emptyList(),
 ) {
     data class IndexEntity(var chain: LinkedHashMap<Int, ProxyEntity>)
+
+    // socket: the sidecar's listener, relative to noBackupFilesDir. identity: the lease name, null without a saved key.
+    class TailcatSidecar(val tag: String, val socket: String, val stdinConfig: String, val identity: String?)
 
     data class TailscaleEndpoint(val tag: String, val waitForExitNode: Boolean)
 

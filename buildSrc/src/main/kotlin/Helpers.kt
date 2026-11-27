@@ -184,7 +184,7 @@ fun Project.setupApp() {
 
     val bundledExecutables = tasks.register<PrepareBundledExecutablesTask>("prepareBundledExecutables") {
         from(layout.projectDirectory.dir("executableSo")) {
-            include("*/libmieru.so", "*/libnaive.so")
+            include("*/libmieru.so", "*/libnaive.so", "*/libtailcat.so")
         }
         outputDirectory.set(layout.buildDirectory.dir("generated/bundledExecutables"))
     }
