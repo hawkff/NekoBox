@@ -80,8 +80,11 @@ internal object BackupFormatV2 {
         put("uuid", profile.uuid)
         putNullable("error", profile.error)
         put("dirty", profile.dirty)
-        put("archived", profile.requireBean() is ArchivedBean)
-        put("bean", encodeBytes(KryoConverters.serialize(profile.requireBean())))
+        val bean = profile.requireBean()
+        put("archived", bean is ArchivedBean)
+        // An older app restores an archive as it is and shares it whole: one that is a Tailcat profile goes without its
+        // device key and apps, as its share link does. The stored row keeps them.
+        put("bean", encodeBytes(KryoConverters.serialize(if (bean is ArchivedBean) bean.forSharing() else bean)))
     }
 
     fun decodeProfile(json: JSONObject): ProxyEntity = ProxyEntity(

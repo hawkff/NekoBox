@@ -20,6 +20,7 @@ import xyz.nekobyte.nekobox.fmt.KryoConverters
 import xyz.nekobyte.nekobox.fmt.parseUniversal
 import xyz.nekobyte.nekobox.fmt.socks.SOCKSBean
 import xyz.nekobyte.nekobox.fmt.tailcat.TailcatBean
+import xyz.nekobyte.nekobox.utils.Util
 import java.util.Base64
 
 /** A backup with a Tailcat profile, restored by an app without Tailcat, never lets a later share carry the grants. */
@@ -85,6 +86,21 @@ class TailcatBackupDowngradeTest {
         assertEquals("", sharedTailcat.clientPublicKey)
         val text = String(shared, Charsets.ISO_8859_1)
         assertFalse(text.contains(key.removePrefix("privkey:")) || text.contains(publicKey.removePrefix("nodekey:")) || text.contains("com.termux"))
+        // Read without this app's import, which would remove them again: the link and a backup of the archive, a
+        // version 2 one that older apps restore, carry neither the key nor the apps.
+        val link = kept.toStdLink()
+        assertTrue(link, link.startsWith("sn://archive-29?"))
+        val linkBytes = Util.zlibDecompress(Util.b64Decode(link.substringAfter("?")))
+        assertEquals(BackupFormatV2.VERSION, BackupFormatV2.versionFor(listOf(kept)))
+        val backupBytes = Base64.getUrlDecoder().decode(BackupFormatV2.encodeProfile(kept).getString("bean"))
+        for (outgoing in listOf(linkBytes, backupBytes)) {
+            val decoded = KryoConverters.deserialize(TailcatBean(), outgoing)
+            assertEquals(address, decoded.address)
+            assertFalse(decoded.hasGrants())
+            assertEquals("", decoded.clientPublicKey)
+            val raw = String(outgoing, Charsets.ISO_8859_1)
+            assertFalse(raw.contains(key.removePrefix("privkey:")) || raw.contains(publicKey.removePrefix("nodekey:")) || raw.contains("com.termux"))
+        }
         // The kept archive itself is not changed.
         assertArrayEquals(bytes, KryoConverters.serialize(kept.requireBean()))
         assertTrue(kept.requireBean() is ArchivedBean)
