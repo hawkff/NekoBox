@@ -55,6 +55,10 @@ jobs:
             buildScript/lib/mieru.sh \
             buildScript/lib/mieru-protect.patch \
             buildScript/lib/naive.sh \
+            buildScript/lib/tailcat.sh \
+            buildScript/lib/tailcat-source.sh \
+            buildScript/lib/tailcat-android.patch \
+            libtailcat \
             buildScript/init/env.sh \
             buildScript/init/env_ndk.sh \
             libcore/go.mod \
@@ -77,6 +81,9 @@ jobs:
       - name: Naive Download
         if: steps.cache.outputs.cache-hit != 'true'
         run: buildScript/lib/naive.sh
+      - name: Tailcat Build
+        if: steps.cache.outputs.cache-hit != 'true'
+        run: buildScript/lib/tailcat.sh
       - name: Upload Sidecars
         uses: namespace-actions/upload-artifact@f6ccaacc655aec41b93af180d1d7eef21af862d2 # v1
         with:
@@ -106,13 +113,17 @@ jobs:
       - name: Verify Sidecar Artifacts
         run: |
           for abi in arm64-v8a armeabi-v7a x86 x86_64; do
-            for so in libmieru.so libnaive.so; do
+            for so in libmieru.so libnaive.so libtailcat.so; do
               if [ ! -f "app/executableSo/$abi/$so" ]; then
                 echo "Error: missing app/executableSo/$abi/$so (sidecar artifact missing)" >&2
                 exit 1
               fi
             done
           done
+          if [ ! -f app/src/main/assets/licenses/libtailcat.txt ]; then
+            echo "Error: missing app/src/main/assets/licenses/libtailcat.txt (run buildScript/lib/tailcat-notices.sh)" >&2
+            exit 1
+          fi
       - name: Gradle cache
         uses: actions/cache@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
         with:
@@ -137,6 +148,8 @@ jobs:
           fi
           APK=$(dirname "$APK")
           echo "APK=$APK" >> $GITHUB_ENV
+      - name: Verify packaged native libraries
+        run: bash ./scripts/verify-elf-alignment.sh "$APK"/*.apk
       - name: Upload Artifacts
         uses: namespace-actions/upload-artifact@f6ccaacc655aec41b93af180d1d7eef21af862d2 # v1
         with:
