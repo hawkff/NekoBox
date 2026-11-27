@@ -5,6 +5,12 @@ a private unix socket. Built by `buildScript/lib/tailcat.sh` into `app/executabl
 `buildScript/lib/tailcat-android.patch` applied to the tailcat module (Android keeps `netns` enabled, so every
 socket goes through the protect hook). The core side is the `tailcat` outbound in `libcore/protocol/tailcat`.
 
+The outbound is off unless the process turns it on: `libcore.SetTailcatOutboundEnabled(enabled bool)` (from Kotlin
+`Libcore.setTailcatOutboundEnabled(Boolean)`), process-wide, default false. While it is off any configuration with a
+`tailcat` outbound, generated or custom, fails to build with the fixed error "tailcat outbound is not available in
+this build". The app calls it once at core init, before any configuration is built or checked, with
+`BuildConfig.DEBUG`.
+
 ## Commands
 
 | Command | Input | Output |

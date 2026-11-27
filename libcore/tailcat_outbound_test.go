@@ -35,7 +35,33 @@ func tailcatTestDir(t *testing.T) string {
 	}
 	t.Cleanup(func() { os.RemoveAll(dir) })
 	t.Chdir(dir)
+	SetTailcatOutboundEnabled(true)
+	t.Cleanup(func() { SetTailcatOutboundEnabled(false) })
 	return dir
+}
+
+// Off by default, the release boundary refuses every configuration with a tailcat outbound, a full custom one
+// included, with a fixed error; on, the same configuration builds.
+func TestTailcatOutboundIsOffByDefault(t *testing.T) {
+	tailcatTestDir(t)
+	SetTailcatOutboundEnabled(false)
+	config := `{"log": {"disabled": true},
+  "dns": {"servers": [{"type": "udp", "tag": "dns-direct", "server": "127.0.0.1"}]},
+  "outbounds": [{"type": "direct", "tag": "direct"},
+    {"type": "tailcat", "tag": "tc", "socket": "tailcat/t.sock", "dns_socket": "tailcat/t.dns.sock", "dns_server": "dns-direct"}],
+  "route": {"final": "direct"}}`
+	if instance, err := NewSingBoxInstance(config, nil); err == nil {
+		instance.Close()
+		t.Fatal("a tailcat outbound was built while the switch is off")
+	} else if !strings.Contains(err.Error(), "tailcat outbound is not available in this build") {
+		t.Fatalf("error %v", err)
+	}
+	SetTailcatOutboundEnabled(true)
+	instance, err := NewSingBoxInstance(config, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	instance.Close()
 }
 
 func freePort(t *testing.T) int {

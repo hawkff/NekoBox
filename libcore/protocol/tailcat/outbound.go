@@ -14,6 +14,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -64,7 +65,20 @@ type Outbound struct {
 	sessions  dnsSessions
 }
 
+// enabled is the process-wide release boundary: off (the default) the outbound cannot be created, whatever the
+// configuration that asks for it. The app turns it on only in debug builds (libcore.SetTailcatOutboundEnabled).
+var enabled atomic.Bool
+
+// errDisabled is the fixed error of a configuration that asks for the outbound while it is off.
+var errDisabled = E.New("tailcat outbound is not available in this build")
+
+// SetEnabled turns the outbound on or off for every core of the process.
+func SetEnabled(on bool) { enabled.Store(on) }
+
 func NewOutbound(ctx context.Context, router adapter.Router, logger log.ContextLogger, tag string, options OutboundOptions) (adapter.Outbound, error) {
+	if !enabled.Load() {
+		return nil, errDisabled
+	}
 	if !inSocketDir(options.Socket) || !inSocketDir(options.DNSSocket) || options.Socket == options.DNSSocket {
 		return nil, E.New("tailcat: socket and dns_socket must be two names in ", socketDir, "/")
 	}
