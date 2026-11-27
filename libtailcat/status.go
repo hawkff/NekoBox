@@ -6,9 +6,7 @@ import (
 	"io"
 	"net"
 	"net/http"
-	"strings"
 	"time"
-	"unicode"
 )
 
 var statusPingTimeout = 10 * time.Second
@@ -36,7 +34,10 @@ func (s *sidecar) serveStatus(conn net.Conn) {
 		}
 		response := "HTTP/1.1 204 No Content\r\nX-Tailcat-Path: direct\r\n"
 		if result.Endpoint == "" {
-			response = "HTTP/1.1 204 No Content\r\nX-Tailcat-Path: relay\r\nX-Tailcat-Relay: " + headerToken(result.DERPRegionCode) + "\r\n"
+			response = "HTTP/1.1 204 No Content\r\nX-Tailcat-Path: relay\r\n"
+			if relay := relayLabel(result.DERPRegionCode); relay != "" {
+				response += "X-Tailcat-Relay: " + relay + "\r\n"
+			}
 		}
 		if request.Close {
 			response += "Connection: close\r\n"
@@ -45,14 +46,4 @@ func (s *sidecar) serveStatus(conn net.Conn) {
 			return
 		}
 	}
-}
-
-// headerToken keeps the letters, digits, dots, dashes and underscores of a relay code that comes from the address.
-func headerToken(value string) string {
-	return strings.Map(func(r rune) rune {
-		if r < 0x80 && (r == '.' || r == '-' || r == '_' || unicode.IsLetter(r) || unicode.IsDigit(r)) {
-			return r
-		}
-		return -1
-	}, value)
 }

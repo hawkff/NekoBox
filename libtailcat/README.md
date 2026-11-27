@@ -54,7 +54,9 @@ Config line (`v` 1; `socket` and `dns_socket` required; paths relative to the wo
   the protect server's answers.
 
 Events (stdout, one JSON object per line, never an address, a key or a peer endpoint): `{"event":"listening"}`,
-`{"event":"up","path":"relay","relay":"<region code>"}` (first answer from the peer),
+`{"event":"up","path":"relay","relay":"<region code>"}` (first answer from the peer; `relay` and the status header
+`X-Tailcat-Relay` carry the region code only when it is 2 to 8 lowercase letters, as in the default relay list, and
+are left out otherwise, since a custom list or an embedded relay can put a host name or an address there),
 `{"event":"error","code":"..."}` with `address_invalid`, `address_legacy`, `no_answer`, `protect_refused`,
 `dns_unavailable`, `map_unavailable` or `key_busy`, each printed once until another error or `up`, and audit
 answers. Library logging is discarded; stderr stays empty.

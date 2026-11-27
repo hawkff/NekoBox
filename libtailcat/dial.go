@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net"
 	"net/netip"
+	"regexp"
 	"strings"
 	"sync/atomic"
 	"time"
@@ -55,7 +56,7 @@ func (t *clientTunnel) up(ctx context.Context) error {
 	if t.isUp.CompareAndSwap(false, true) {
 		relay := ""
 		if region := t.client.DERPRegion(); region != nil {
-			relay = region.RegionCode
+			relay = relayLabel(region.RegionCode)
 		}
 		t.ev.up("relay", relay) // the first answer always comes through the relay
 	}
@@ -95,6 +96,18 @@ func (t *clientTunnel) DiscoPing(ctx context.Context) (*ipnstate.PingResult, err
 		return nil, err
 	}
 	return t.client.DiscoPing(ctx)
+}
+
+var regionCode = regexp.MustCompile(`^[a-z]{2,8}$`)
+
+// relayLabel returns a relay's region code when it is fit to print: a short lowercase word, as the default relay
+// list uses. Anything else is not printed: a custom list or an embedded relay can put a host name or an address
+// there.
+func relayLabel(code string) string {
+	if regionCode.MatchString(code) {
+		return code
+	}
+	return ""
 }
 
 func normalizeName(host string) string {

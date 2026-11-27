@@ -277,10 +277,10 @@ func (o *Outbound) DialContext(ctx context.Context, network string, destination 
 	metadata.Destination = destination
 	switch N.NetworkName(network) {
 	case N.NetworkTCP:
-		o.logger.InfoContext(ctx, "outbound connection to ", destination)
+		o.logger.InfoContext(ctx, "outbound connection")
 		return o.client.DialContext(ctx, network, destination)
 	case N.NetworkUDP:
-		o.logger.InfoContext(ctx, "outbound UoT connect packet connection to ", destination)
+		o.logger.InfoContext(ctx, "outbound UoT connect packet connection")
 		return o.uotClient.DialContext(ctx, network, destination)
 	}
 	return nil, E.Extend(N.ErrUnknownNetwork, network)
@@ -290,7 +290,7 @@ func (o *Outbound) ListenPacket(ctx context.Context, destination M.Socksaddr) (n
 	ctx, metadata := adapter.ExtendContext(ctx)
 	metadata.Outbound = o.Tag()
 	metadata.Destination = destination
-	o.logger.InfoContext(ctx, "outbound UoT packet connection to ", destination)
+	o.logger.InfoContext(ctx, "outbound UoT packet connection")
 	return o.uotClient.ListenPacket(ctx, destination)
 }
 

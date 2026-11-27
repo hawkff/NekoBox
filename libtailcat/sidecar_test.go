@@ -727,7 +727,9 @@ func TestStatusResponder(t *testing.T) {
 		t.Fatalf("reply %d", reply)
 	}
 	reader := bufio.NewReader(conn)
-	for _, want := range []string{"relay nyc", "direct "} {
+	// A relay label that is not a short region code (a custom list can put an address there) is not printed.
+	next := []*ipnstate.PingResult{{DERPRegionCode: "203.0.113.9"}, {Endpoint: "192.0.2.1:41641"}}
+	for _, want := range []string{"relay nyc", "relay ", "direct "} {
 		started := time.Now()
 		io.WriteString(conn, "GET / HTTP/1.1\r\nHost: status.tailcat\r\n\r\n")
 		response, err := http.ReadResponse(reader, nil)
@@ -738,11 +740,23 @@ func TestStatusResponder(t *testing.T) {
 		if response.StatusCode != http.StatusNoContent || got != want || time.Since(started) < 200*time.Millisecond {
 			t.Fatalf("status %d %q after %v", response.StatusCode, got, time.Since(started))
 		}
-		set(&ipnstate.PingResult{Endpoint: "192.0.2.1:41641"}, nil)
+		if len(next) > 0 {
+			set(next[0], nil)
+			next = next[1:]
+		}
 	}
 	set(nil, errors.New("no answer"))
 	io.WriteString(conn, "GET / HTTP/1.1\r\nHost: status.tailcat\r\n\r\n")
 	if rest, err := io.ReadAll(reader); err != nil || len(rest) != 0 {
 		t.Fatalf("a failed ping answered %q %v", rest, err)
+	}
+}
+
+func TestRelayLabel(t *testing.T) {
+	for code, want := range map[string]string{"nyc": "nyc", "fra": "fra", "203.0.113.9": "", "relay.example.com": "",
+		"NYC": "", "2001:db8::1": "", "abcdefghi": "", "": "", "n y": ""} {
+		if got := relayLabel(code); got != want {
+			t.Fatalf("relayLabel(%q) = %q, want %q", code, got, want)
+		}
 	}
 }
