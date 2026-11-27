@@ -17,7 +17,6 @@ import (
 const (
 	dnsTimeout       = 10 * time.Second
 	udpAnswerTimeout = 3 * time.Second
-	familyGrace      = 300 * time.Millisecond // how long one family's answer waits for the other's
 	maxDNSMessage    = 65535
 )
 
@@ -134,11 +133,18 @@ func firstAddress(ctx context.Context, exchange dnsExchange, name string, qtype 
 	return netip.Addr{}, nil
 }
 
-// exitLookup resolves name with the exit node's DNS server: its first IPv4 address, else its first IPv6 one.
+// exitLookup resolves name with the exit node's DNS server: its first IPv4 address, else its first IPv6 one,
+// within the DNS share of ctx (dnsBudget) so the dial keeps the rest.
 func exitLookup(ctx context.Context, exchange dnsExchange, name string) (netip.Addr, error) {
-	v4, v6, err := lookupBoth(ctx, exchange, name)
-	if v4.IsValid() {
+	budget, cancel := context.WithTimeout(ctx, dnsBudget(ctx))
+	defer cancel()
+	lookup := lookupFamilies(budget, exchange, name)
+	if v4, err := lookup.get(budget, familyV4); err == nil && v4.IsValid() {
 		return v4, nil
+	}
+	v6, err := lookup.get(budget, familyV6)
+	if err == nil && !v6.IsValid() {
+		err = errors.New("no addresses")
 	}
 	return v6, err
 }
@@ -174,48 +180,72 @@ func udpExchange(ctx context.Context, t tunnel, destination netip.AddrPort, quer
 	return answer[:n], err
 }
 
-// lookupBoth resolves name once for both families through exchange: its first A record and its first AAAA
-// record (each zero when there is none). It fails only when neither family has an address.
-func lookupBoth(ctx context.Context, exchange dnsExchange, name string) (v4, v6 netip.Addr, err error) {
-	type result struct {
-		qtype   dnsmessage.Type
-		address netip.Addr
-		err     error
-	}
-	ctx, cancel := context.WithCancel(ctx)
-	defer cancel()
-	results := make(chan result, 2)
-	for _, qtype := range []dnsmessage.Type{dnsmessage.TypeA, dnsmessage.TypeAAAA} {
+const (
+	familyV4 = 0
+	familyV6 = 1
+)
+
+// familyLookup is one name's A and AAAA queries, asked at once. Until a family answers it is pending, which is
+// not the same as having no address: a caller can use the family that answered and still wait for the other.
+type familyLookup struct{ families [2]familyAnswer }
+
+type familyAnswer struct {
+	done    chan struct{} // closed once address and err are set
+	address netip.Addr
+	err     error
+}
+
+// lookupFamilies starts both queries for name through exchange; they end when ctx does.
+func lookupFamilies(ctx context.Context, exchange dnsExchange, name string) *familyLookup {
+	lookup := &familyLookup{}
+	for family, qtype := range [2]dnsmessage.Type{dnsmessage.TypeA, dnsmessage.TypeAAAA} {
+		answer := &lookup.families[family]
+		answer.done = make(chan struct{})
 		go func() {
-			address, err := firstAddress(ctx, exchange, name, qtype)
-			results <- result{qtype, address, err}
+			answer.address, answer.err = firstAddress(ctx, exchange, name, qtype)
+			close(answer.done)
 		}()
 	}
-	// Both families are asked at once; once one has an address the other gets familyGrace more, so a family
-	// that never answers cannot eat the caller's budget.
-	var errs []error
-	var grace <-chan time.Time
-	for pending := 2; pending > 0; {
-		select {
-		case r := <-results:
-			pending--
-			switch {
-			case r.err != nil:
-				errs = append(errs, r.err)
-			case r.qtype == dnsmessage.TypeA:
-				v4 = r.address
-			default:
-				v6 = r.address
-			}
-			if grace == nil && (v4.IsValid() || v6.IsValid()) {
-				grace = time.After(familyGrace)
-			}
-		case <-grace:
-			pending = 0
-		}
+	return lookup
+}
+
+// get waits for family's answer until ctx ends; a family still pending then is an error, not "no address". An
+// answer that has arrived wins even when ctx has ended too.
+func (l *familyLookup) get(ctx context.Context, family int) (netip.Addr, error) {
+	answer := &l.families[family]
+	select {
+	case <-answer.done:
+		return answer.address, answer.err
+	default:
 	}
+	select {
+	case <-answer.done:
+		return answer.address, answer.err
+	case <-ctx.Done():
+		return netip.Addr{}, ctx.Err()
+	}
+}
+
+// knownEmpty reports whether family has answered and has no address.
+func (l *familyLookup) knownEmpty(family int) bool {
+	answer := &l.families[family]
+	select {
+	case <-answer.done:
+		return !answer.address.IsValid()
+	default:
+		return false
+	}
+}
+
+// lookupBoth resolves name once for both families through exchange: its first A record and its first AAAA
+// record, each zero when there is none or when it has not answered by the end of ctx. It fails only when
+// neither family has an address.
+func lookupBoth(ctx context.Context, exchange dnsExchange, name string) (v4, v6 netip.Addr, err error) {
+	lookup := lookupFamilies(ctx, exchange, name)
+	v4, err4 := lookup.get(ctx, familyV4)
+	v6, err6 := lookup.get(ctx, familyV6)
 	if !v4.IsValid() && !v6.IsValid() {
-		if err = errors.Join(errs...); err == nil {
+		if err = errors.Join(err4, err6); err == nil {
 			err = errors.New("no addresses")
 		}
 	}

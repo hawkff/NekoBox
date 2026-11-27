@@ -205,14 +205,15 @@ func run(stdin io.Reader, stdout io.Writer) int {
 
 	protect := &protector{path: protectPath, ev: ev, trace: cfg.Diag.SocketEvents, inodes: map[uint64]bool{}}
 	bootstrap := installResolvers(cfg.DNSSocket, ev)
+	lookup := func(ctx context.Context, name string) *familyLookup { return lookupFamilies(ctx, bootstrap, name) }
 	resolve := func(ctx context.Context, name string) (netip.Addr, netip.Addr, error) {
 		return lookupBoth(ctx, bootstrap, name)
 	}
 	if protect.path != "" {
 		installProtect(protect)
-		installHTTP(resolve, protect)
+		installHTTP(lookup, resolve, protect)
 	} else {
-		installHTTP(resolve, nil)
+		installHTTP(lookup, resolve, nil)
 	}
 	if protect.trace {
 		go protect.traceClosed()

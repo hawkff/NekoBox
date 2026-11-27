@@ -888,12 +888,13 @@ func TestHTTPDialerDialsNumbers(t *testing.T) {
 		}
 	}()
 	var asked []string
-	dialer := &httpDialer{resolve: func(_ context.Context, name string) (netip.Addr, netip.Addr, error) {
+	settled := settledLookup("127.0.0.1", "")
+	dialer := &httpDialer{lookup: func(ctx context.Context, name string) *familyLookup {
 		asked = append(asked, name)
-		return netip.MustParseAddr("127.0.0.1"), netip.Addr{}, nil
-	}}
+		return settled(ctx, name)
+	}, dial: (&net.Dialer{}).DialContext}
 	_, port, _ := net.SplitHostPort(listener.Addr().String())
-	conn, err := dialer.dial(context.Background(), "tcp", net.JoinHostPort("list.example", port))
+	conn, err := dialer.dialHost(context.Background(), "tcp", net.JoinHostPort("list.example", port))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1182,12 +1183,9 @@ func TestHTTPDialFailsWithoutProtection(t *testing.T) {
 	}
 	defer listener.Close()
 	p := &protector{path: filepath.Join(shortDir(t), "missing.sock"), ev: &events{out: io.Discard}, inodes: map[uint64]bool{}}
-	dialer := &httpDialer{resolve: func(context.Context, string) (netip.Addr, netip.Addr, error) {
-		return netip.MustParseAddr("127.0.0.1"), netip.Addr{}, nil
-	}}
-	dialer.dialer.Control = protectControl(p)
+	dialer := &httpDialer{lookup: settledLookup("127.0.0.1", ""), dial: (&net.Dialer{Control: protectControl(p)}).DialContext}
 	_, port, _ := net.SplitHostPort(listener.Addr().String())
-	if conn, err := dialer.dial(context.Background(), "tcp", net.JoinHostPort("list.example", port)); err == nil || !errors.Is(err, errProtectRefused) {
+	if conn, err := dialer.dialHost(context.Background(), "tcp", net.JoinHostPort("list.example", port)); err == nil || !errors.Is(err, errProtectRefused) {
 		if conn != nil {
 			conn.Close()
 		}
@@ -1286,13 +1284,14 @@ func TestASilentFamilyKeepsTheOther(t *testing.T) {
 		{dnsmessage.TypeA, "none", "2001:db8::1"},
 	} {
 		exchange := answeringExchange(test.silent)
-		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 		started := time.Now()
 		regions := []*tailcfg.DERPRegion{{RegionID: 900, Nodes: []*tailcfg.DERPNode{{Name: "a", HostName: "relay.example"}}}}
 		err := fillRelayAddresses(ctx, func(ctx context.Context, name string) (netip.Addr, netip.Addr, error) {
 			return lookupBoth(ctx, exchange, name)
 		}, regions)
 		cancel()
+		// The silent family is waited for within the lookup's half of the time, then counted as having none.
 		if n := regions[0].Nodes[0]; err != nil || n.IPv4 != test.v4 || n.IPv6 != test.v6 || time.Since(started) > 2*time.Second {
 			t.Fatalf("silent %v: %s %s %v after %v", test.silent, n.IPv4, n.IPv6, err, time.Since(started))
 		}
@@ -1308,8 +1307,82 @@ func TestASilentFamilyKeepsTheOther(t *testing.T) {
 	if err := fillRelayAddresses(ctx, resolve, regions); err != nil || regions[0].Nodes[0].IPv4 != "203.0.113.1" || regions[0].Nodes[0].IPv6 != "none" {
 		t.Fatalf("a node with a number lost it: %+v %v", regions[0].Nodes[0], err)
 	}
-	if address, err := exitLookup(context.Background(), answeringExchange(dnsmessage.TypeA), "relay.example"); err != nil || address != netip.MustParseAddr("2001:db8::1") {
-		t.Fatalf("exit lookup with a silent A family: %v %v", address, err)
+	exitCtx, exitCancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer exitCancel()
+	started := time.Now()
+	if address, err := exitLookup(exitCtx, answeringExchange(dnsmessage.TypeA), "relay.example"); err != nil || address != netip.MustParseAddr("2001:db8::1") || time.Since(started) > 1500*time.Millisecond {
+		t.Fatalf("exit lookup with a silent A family: %v %v after %v", address, err, time.Since(started))
+	}
+}
+
+// settledLookup is a lookup whose families have already answered with v4 and v6 ("" for none).
+func settledLookup(v4, v6 string) lookupFunc {
+	return func(context.Context, string) *familyLookup {
+		lookup := &familyLookup{}
+		for family, text := range []string{v4, v6} {
+			lookup.families[family].done = make(chan struct{})
+			lookup.families[family].address, _ = netip.ParseAddr(text)
+			close(lookup.families[family].done)
+		}
+		return lookup
+	}
+}
+
+// delayedExchange answers like answeringExchange, the AAAA question only after delay.
+func delayedExchange(delay time.Duration) dnsExchange {
+	answer := answeringExchange()
+	return func(ctx context.Context, query []byte) ([]byte, error) {
+		var request dnsmessage.Message
+		if err := request.Unpack(query); err != nil {
+			return nil, err
+		}
+		if request.Questions[0].Type == dnsmessage.TypeAAAA {
+			select {
+			case <-time.After(delay):
+			case <-ctx.Done():
+				return nil, ctx.Err()
+			}
+		}
+		return answer(ctx, query)
+	}
+}
+
+// A family that answers late is pending, not absent: with A prompt and a valid AAAA after 600 ms, a relay keeps
+// both, and when only IPv6 is reachable the relay list host is dialed at the late IPv6 address once IPv4 fails.
+func TestALateFamilyIsStillUsed(t *testing.T) {
+	exchange := delayedExchange(600 * time.Millisecond)
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	regions := []*tailcfg.DERPRegion{{RegionID: 900, Nodes: []*tailcfg.DERPNode{{Name: "a", HostName: "relay.example"}}}}
+	if err := fillRelayAddresses(ctx, func(ctx context.Context, name string) (netip.Addr, netip.Addr, error) {
+		return lookupBoth(ctx, exchange, name)
+	}, regions); err != nil || regions[0].Nodes[0].IPv4 != "192.0.2.1" || regions[0].Nodes[0].IPv6 != "2001:db8::1" {
+		t.Fatalf("relay with a late AAAA: %+v %v", regions[0].Nodes[0], err)
+	}
+
+	var dialed []string
+	var mu sync.Mutex
+	dialer := &httpDialer{
+		lookup: func(ctx context.Context, name string) *familyLookup { return lookupFamilies(ctx, exchange, name) },
+		dial: func(_ context.Context, _, address string) (net.Conn, error) {
+			mu.Lock()
+			dialed = append(dialed, address)
+			mu.Unlock()
+			if strings.HasPrefix(address, "192.0.2.1:") {
+				return nil, errors.New("network is unreachable")
+			}
+			client, server := net.Pipe()
+			server.Close()
+			return client, nil
+		},
+	}
+	conn, err := dialer.dialHost(ctx, "tcp", "list.example:443")
+	if err != nil {
+		t.Fatalf("only IPv6 reachable, its answer late: %v", err)
+	}
+	conn.Close()
+	if fmt.Sprint(dialed) != "[192.0.2.1:443 [2001:db8::1]:443]" {
+		t.Fatalf("dialed %v", dialed)
 	}
 }
 
@@ -1326,13 +1399,11 @@ func TestHTTPDialerSharesTheDeadline(t *testing.T) {
 			conn.Close()
 		}
 	}()
-	dialer := &httpDialer{resolve: func(context.Context, string) (netip.Addr, netip.Addr, error) {
-		return netip.MustParseAddr("192.0.2.1"), netip.MustParseAddr("::1"), nil // 192.0.2.1 never answers
-	}}
+	dialer := &httpDialer{lookup: settledLookup("192.0.2.1", "::1"), dial: (&net.Dialer{}).DialContext} // 192.0.2.1 never answers
 	_, port, _ := net.SplitHostPort(listener.Addr().String())
 	ctx, cancel := context.WithTimeout(context.Background(), 4*time.Second)
 	defer cancel()
-	conn, err := dialer.dial(ctx, "tcp", net.JoinHostPort("list.example", port))
+	conn, err := dialer.dialHost(ctx, "tcp", net.JoinHostPort("list.example", port))
 	if err != nil {
 		t.Fatalf("the IPv6 address got no time: %v", err)
 	}
@@ -1358,5 +1429,17 @@ func TestKnownRelayAddressKeepsTheDialBudget(t *testing.T) {
 	}
 	if n := regions[0].Nodes[0]; n.IPv4 != "203.0.113.1" || n.IPv6 != "none" {
 		t.Fatalf("relay %+v", n)
+	}
+}
+
+// An answer that arrived counts even when the lookup's time has run out by the time it is read.
+func TestAnArrivedAnswerWinsOverTheDeadline(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	lookup := settledLookup("192.0.2.1", "2001:db8::1")(ctx, "relay.example")
+	cancel()
+	for range 100 {
+		if address, err := lookup.get(ctx, familyV6); err != nil || address != netip.MustParseAddr("2001:db8::1") {
+			t.Fatalf("%v %v", address, err)
+		}
 	}
 }
