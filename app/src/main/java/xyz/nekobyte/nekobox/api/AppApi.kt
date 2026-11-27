@@ -243,7 +243,7 @@ internal class AppApi(
             it.confirm()
             requireStopped()
             val content = it.objectValue("content")
-            requireApi(content.integer("version") == BackupFormatV2.VERSION.toLong(), "Only version-2 backups are supported")
+            requireApi(BackupFormatV2.readable(content.integer("version").toInt()), "Only version-2 and version-3 backups are supported")
             val profiles = it.flag("profiles")
             val rules = it.flag("rules")
             val settings = it.flag("settings")
@@ -300,7 +300,7 @@ internal class AppApi(
         }
         command("backup.inspect", "Decode and validate backup sections without restoring or replacing data", "content") {
             val content = it.objectValue("content")
-            requireApi(content.integer("version") == BackupFormatV2.VERSION.toLong(), "Only version-2 backups are supported")
+            requireApi(BackupFormatV2.readable(content.integer("version").toInt()), "Only version-2 and version-3 backups are supported")
             JSONObject().put("profiles", content.optJSONArray("profiles")?.let(BackupFormatV2::decodeProfiles)?.size ?: 0)
                 .put("groups", content.optJSONArray("groups")?.let(BackupFormatV2::decodeGroups)?.size ?: 0)
                 .put("rules", content.optJSONArray("rules")?.let(BackupFormatV2::decodeRules)?.size ?: 0)
@@ -956,8 +956,9 @@ internal class AppApi(
     }
     private suspend fun backup(): JSONObject {
         DataStore.configurationStore.awaitWrites()
-        return JSONObject().put("version", BackupFormatV2.VERSION)
-            .put("profiles", BackupFormatV2.encodeProfiles(profilesForBackup()))
+        val profiles = profilesForBackup()
+        return JSONObject().put("version", BackupFormatV2.versionFor(profiles))
+            .put("profiles", BackupFormatV2.encodeProfiles(profiles))
             .put("groups", BackupFormatV2.encodeGroups(ProfileDatabase.groupDao.allGroups()))
             .put("rules", BackupFormatV2.encodeRules(ProfileDatabase.rulesDao.allRules()))
             .put("settings", BackupFormatV2.encodeSettings(PublicDatabase.kvPairDao.all()))

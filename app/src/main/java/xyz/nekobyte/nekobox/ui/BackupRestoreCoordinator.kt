@@ -118,14 +118,14 @@ internal suspend fun restoreBackup(
 ) {
     // Validate-then-commit: decode every selected section before the first destructive write.
     val version = content.optInt("version", 1)
-    if (version != 1 && version != BackupFormatV2.VERSION) {
+    if (version != 1 && !BackupFormatV2.readable(version)) {
         error("Unsupported backup version: $version")
     }
 
     val importConfigs = profile && content.has("profiles")
     val profiles = if (importConfigs) {
         when (version) {
-            BackupFormatV2.VERSION -> BackupFormatV2.decodeProfiles(content.getJSONArray("profiles"))
+            BackupFormatV2.VERSION, BackupFormatV2.TAILCAT_VERSION -> BackupFormatV2.decodeProfiles(content.getJSONArray("profiles"))
             else -> decodeArray(content.getJSONArray("profiles")) { ProxyEntity.CREATOR.createFromParcel(it) }
         }
     } else {
@@ -133,7 +133,7 @@ internal suspend fun restoreBackup(
     }
     val groups = if (importConfigs) {
         when (version) {
-            BackupFormatV2.VERSION -> BackupFormatV2.decodeGroups(content.getJSONArray("groups"))
+            BackupFormatV2.VERSION, BackupFormatV2.TAILCAT_VERSION -> BackupFormatV2.decodeGroups(content.getJSONArray("groups"))
             else -> decodeArray(content.getJSONArray("groups")) { ProxyGroup.CREATOR.createFromParcel(it) }
         }
     } else {
@@ -141,7 +141,7 @@ internal suspend fun restoreBackup(
     }
     val rules = if (rule && content.has("rules")) {
         when (version) {
-            BackupFormatV2.VERSION -> BackupFormatV2.decodeRules(content.getJSONArray("rules"))
+            BackupFormatV2.VERSION, BackupFormatV2.TAILCAT_VERSION -> BackupFormatV2.decodeRules(content.getJSONArray("rules"))
             else -> decodeArray(content.getJSONArray("rules")) { parcelableCreator<RuleEntity>().createFromParcel(it) }
         }
     } else {
@@ -151,7 +151,7 @@ internal suspend fun restoreBackup(
         // Local plugin signer approvals are never accepted from imported material.
         BackupFormatV2.sanitizeSettings(
             when (version) {
-                BackupFormatV2.VERSION -> BackupFormatV2.decodeSettings(content.getJSONArray("settings"))
+                BackupFormatV2.VERSION, BackupFormatV2.TAILCAT_VERSION -> BackupFormatV2.decodeSettings(content.getJSONArray("settings"))
 
                 else -> decodeArray(content.getJSONArray("settings")) {
                     KeyValuePair.CREATOR.createFromParcel(it)

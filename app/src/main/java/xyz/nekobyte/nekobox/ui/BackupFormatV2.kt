@@ -10,10 +10,22 @@ import xyz.nekobyte.nekobox.database.RuleEntity
 import xyz.nekobyte.nekobox.database.preference.KeyValuePair
 import xyz.nekobyte.nekobox.fmt.ArchivedBean
 import xyz.nekobyte.nekobox.fmt.KryoConverters
+import xyz.nekobyte.nekobox.fmt.tailcat.TailcatBean
 import java.util.Base64
 
 internal object BackupFormatV2 {
     const val VERSION = 2
+
+    /**
+     * A backup that holds an active Tailcat profile: VERSION's format under a version that apps without Tailcat refuse
+     * before they restore anything. They would keep the profile, its device key and apps included, as an archive
+     * whose link a later version shares whole. Every other backup keeps VERSION and stays restorable there.
+     */
+    const val TAILCAT_VERSION = 3
+
+    fun versionFor(profiles: List<ProxyEntity>) = if (profiles.any { it.requireBean() is TailcatBean }) TAILCAT_VERSION else VERSION
+
+    fun readable(version: Int) = version == VERSION || version == TAILCAT_VERSION
 
     // What this device approved, measured or did: plugin signers, the addresses server names resolved to, where proxies left
     // from, what was picked lately, the release it found and the one its banner was dismissed for.
