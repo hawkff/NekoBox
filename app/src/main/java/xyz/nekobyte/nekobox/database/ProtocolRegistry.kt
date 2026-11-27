@@ -323,6 +323,12 @@ object ProtocolRegistry {
     /** Descriptor for a persisted type id, or null for an unknown/dead id (matches old else-branch). */
     fun forType(type: Int): ProtocolDescriptor? = byType[type]
 
+    /**
+     * Descriptor for a record that does not say whether it is an archive: a v1 backup, an older v2 backup record, an
+     * archive link. Before Tailcat, its type id could only name an archive of a type unknown to the app.
+     */
+    fun forLegacyRecord(type: Int): ProtocolDescriptor? = forType(type)?.takeIf { type != ProxyEntity.TYPE_TAILCAT }
+
     /** Descriptor for a bean instance's concrete class, or null if unregistered. */
     fun forBean(bean: AbstractBean): ProtocolDescriptor? = byBeanClass[bean.javaClass]
 

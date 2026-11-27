@@ -96,6 +96,38 @@ class BackupFormatV2Test {
     }
 
     @Test
+    fun anOlderRecordOfTailcatsTypeIdStaysTheArchiveItWas() {
+        // A record written before Tailcat existed: type 29 could only be an archive, and the record does not say so.
+        val payload = byteArrayOf(9, 0, -1, 42, 7)
+        val bean = java.util.Base64.getUrlEncoder().withoutPadding().encodeToString(payload)
+        val older = org.json.JSONObject(
+            """{"id":5,"groupId":1,"type":29,"userOrder":1,"tx":0,"rx":0,"status":0,"ping":0,"uuid":"","error":null,"dirty":false,"bean":"$bean"}""",
+        )
+        val restored = BackupFormatV2.decodeProfile(older)
+        val archive = restored.requireBean() as ArchivedBean
+        assertEquals(ProxyEntity.TYPE_TAILCAT, archive.originalType)
+        assertArrayEquals(payload, KryoConverters.serialize(archive))
+        org.junit.Assert.assertFalse(restored.canBuild())
+
+        // Written again, byte for byte, and now marked.
+        val encoded = BackupFormatV2.encodeProfile(restored)
+        assertEquals(bean, encoded.getString("bean"))
+        org.junit.Assert.assertTrue(encoded.getBoolean("archived"))
+        assertArrayEquals(payload, KryoConverters.serialize(BackupFormatV2.decodeProfile(encoded).requireBean()))
+
+        // A Tailcat profile's own record stays a Tailcat profile.
+        val tailcat = ProxyEntity(id = 6, groupId = 1).putBean(
+            xyz.nekobyte.nekobox.fmt.tailcat.TailcatBean().apply {
+                initializeDefaultValues()
+                address = "tcEXAMPLEonlyNOTaREALaddress" + "Fictional0123456789_-".repeat(3)
+            },
+        )
+        val record = BackupFormatV2.encodeProfile(tailcat)
+        org.junit.Assert.assertFalse(record.getBoolean("archived"))
+        assertEquals(tailcat.tailcatBean, BackupFormatV2.decodeProfile(record).tailcatBean)
+    }
+
+    @Test
     fun profileRoundTrip_trojanBeanPreservesFields() {
         val profile = ProxyEntity(id = 11L, groupId = 22L).apply {
             putBean(

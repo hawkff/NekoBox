@@ -411,7 +411,8 @@ class ProtocolRegistryDispatchTest {
     @Test
     fun dataOnlyEntriesKeepTheirBytesWithoutAnExecutionPath() {
         ConfigBuilderTestEnv.reset()
-        for (type in listOf(7, 25, 27, 9997)) {
+        // 29 is Tailcat's id now; an archive stored under it before Tailcat existed stays an archive.
+        for (type in listOf(7, 25, 27, ProxyEntity.TYPE_TAILCAT, 9997)) {
             val bean = ArchivedBean(type, byteArrayOf(1, 0, -1, 42))
             bean.initializeDefaultValues()
             val profile = ProxyEntity().putBean(bean)
@@ -431,6 +432,34 @@ class ProtocolRegistryDispatchTest {
                 ConfigBuilderTestEnv.io { buildConfig(restored, forTest = true) }
             }
         }
+    }
+
+    @Test
+    fun aProfileParcelWrittenBeforeTheArchiveFlagKeepsTailcatsIdAnArchive() {
+        val payload = byteArrayOf(3, 1, 4, 1, 5)
+        fun legacy(type: Int, data: ByteArray) = java.io.ByteArrayOutputStream().also { bytes ->
+            com.esotericsoftware.kryo.io.ByteBufferOutput(bytes).use { output ->
+                output.writeInt(0)
+                output.writeLong(4)
+                output.writeLong(1)
+                output.writeInt(type)
+                output.writeLong(2)
+                output.writeLong(0)
+                output.writeLong(0)
+                output.writeInt(0)
+                output.writeInt(0)
+                output.writeString("")
+                output.writeString(null)
+                output.writeVarInt(data.size, true)
+                output.writeBytes(data)
+                output.writeBoolean(false)
+            }
+        }.toByteArray()
+        val archived = KryoConverters.deserialize(ProxyEntity(), legacy(ProxyEntity.TYPE_TAILCAT, payload))
+        assertArrayEquals(payload, KryoConverters.serialize(archived.requireBean() as ArchivedBean))
+        val socks = socks().apply { initializeDefaultValues() }
+        val active = KryoConverters.deserialize(ProxyEntity(), legacy(ProxyEntity.TYPE_SOCKS, KryoConverters.serialize(socks)))
+        assertEquals(socks, active.requireBean())
     }
 
     @Test

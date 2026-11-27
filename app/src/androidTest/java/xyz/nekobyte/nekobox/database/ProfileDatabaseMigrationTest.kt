@@ -196,4 +196,35 @@ class ProfileDatabaseMigrationTest {
             database.close()
         }
     }
+
+    @Test
+    fun migrate17To18_keepsAnArchiveStoredUnderTailcatsTypeId() {
+        // Before schema 18, type 29 was unknown: the app could keep such a row only as archive bytes.
+        val payload = byteArrayOf(9, 0, -1, 42, 7)
+        helper.createDatabase(TEST_DB, 17).use { db ->
+            db.execSQL(
+                "INSERT INTO proxy_entities (id, groupId, type, userOrder, tx, rx, status, ping, uuid, archivedData) " +
+                    "VALUES (4, 1, 29, 1, 0, 0, 0, 0, '', ?)",
+                arrayOf<Any>(payload),
+            )
+        }
+        helper.runMigrationsAndValidate(TEST_DB, 18, true).use { db ->
+            db.query("SELECT archivedData, tailcatBean FROM proxy_entities WHERE id = 4").use { cursor ->
+                assertTrue(cursor.moveToFirst())
+                assertArrayEquals(payload, cursor.getBlob(0))
+                assertTrue(cursor.isNull(1))
+            }
+        }
+        val database = Room.databaseBuilder(InstrumentationRegistry.getInstrumentation().targetContext, ProfileDatabase::class.java, TEST_DB)
+            .allowMainThreadQueries().build()
+        try {
+            val profile = database.proxyDao().getById(4)!!
+            val archive = profile.requireBean() as xyz.nekobyte.nekobox.fmt.ArchivedBean
+            assertEquals(ProxyEntity.TYPE_TAILCAT, archive.originalType)
+            assertArrayEquals(payload, KryoConverters.serialize(archive))
+            assertTrue(!profile.canBuild())
+        } finally {
+            database.close()
+        }
+    }
 }

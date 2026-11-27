@@ -95,7 +95,7 @@ internal val COUNT_BUCKETS = listOf("0", "1-9", "10-99", "100+")
 
 internal fun profileKind(profile: ProxyEntity): ProfileKind {
     val v2ray = runCatching { profile.requireBean() }.getOrNull() as? StandardV2RayBean
-    val protocol = if (v2ray?.isVLESS == true) "vless" else PROTOCOL_NAMES[profile.type] ?: "other"
+    val protocol = if (v2ray?.isVLESS == true) "vless" else PROTOCOL_NAMES[profile.type]?.takeIf { profile.archivedData == null } ?: "other"
     // A REALITY profile stores security "tls" together with the REALITY public key.
     val security = if (v2ray?.security == "tls" && !v2ray.realityPubKey.isNullOrBlank()) "reality" else v2ray?.security?.ifBlank { "none" }
     return ProfileKind(

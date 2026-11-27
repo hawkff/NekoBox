@@ -3,10 +3,12 @@ package xyz.nekobyte.nekobox.ui
 import org.json.JSONArray
 import org.json.JSONObject
 import xyz.nekobyte.nekobox.Key
+import xyz.nekobyte.nekobox.database.ProtocolRegistry
 import xyz.nekobyte.nekobox.database.ProxyEntity
 import xyz.nekobyte.nekobox.database.ProxyGroup
 import xyz.nekobyte.nekobox.database.RuleEntity
 import xyz.nekobyte.nekobox.database.preference.KeyValuePair
+import xyz.nekobyte.nekobox.fmt.ArchivedBean
 import xyz.nekobyte.nekobox.fmt.KryoConverters
 import java.util.Base64
 
@@ -66,6 +68,7 @@ internal object BackupFormatV2 {
         put("uuid", profile.uuid)
         putNullable("error", profile.error)
         put("dirty", profile.dirty)
+        put("archived", profile.requireBean() is ArchivedBean)
         put("bean", encodeBytes(KryoConverters.serialize(profile.requireBean())))
     }
 
@@ -84,7 +87,9 @@ internal object BackupFormatV2 {
         error = json.optNullableString("error"),
     ).apply {
         dirty = json.optBoolean("dirty", false)
-        putByteArray(decodeBytes(json.getString("bean")))
+        // Records written before Tailcat existed do not say; for them its type id named only an archive.
+        val archived = if (json.has("archived")) json.getBoolean("archived") else ProtocolRegistry.forLegacyRecord(type) == null
+        putByteArray(decodeBytes(json.getString("bean")), archived)
     }
 
     fun encodeGroup(group: ProxyGroup): JSONObject = JSONObject().apply {
