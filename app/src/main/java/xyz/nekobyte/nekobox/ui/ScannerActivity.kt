@@ -296,13 +296,10 @@ class ScannerActivity : ThemedActivity() {
             if (DataStore.selectedGroup != currentGroupId) {
                 DataStore.selectedGroup = currentGroupId
             }
-            var n = 0
-            for (profile in results) {
-                ProfileManager.createProfile(currentGroupId, profile)
-                n++
-            }
-            importedN.addAndGet(n)
-            n
+            // One payload is one batch: all of it is stored, or none and the reason is shown.
+            ProfileManager.createProfiles(currentGroupId, results)
+            importedN.addAndGet(results.size)
+            results.size
         } else {
             onMainDispatcher {
                 Toast.makeText(app, R.string.action_import_err, Toast.LENGTH_SHORT).show()
