@@ -27,6 +27,7 @@ import org.robolectric.annotation.Config
 import xyz.nekobyte.nekobox.fmt.ConfigBuilderTestEnv
 import xyz.nekobyte.nekobox.ktx.Logs
 import java.io.File
+import java.io.IOException
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
@@ -195,6 +196,25 @@ class GuardedProcessPoolTest {
         }
         assertEquals(List(3) { config }, File(out, "first").readLines())
         pool.coroutineContext.job.cancelAndJoin()
+    }
+
+    @Test
+    fun aGenerationWhoseConfigWriteFailedIsReapedButTakesNoCommands() = runBlocking {
+        val (script, out) = folder.fakeChild(
+            """
+            echo ${'$'}${'$'} > "${'$'}OUT/pid"
+            while read -r line; do printf '%s\n' "${'$'}line" >> "${'$'}OUT/stdin"; done
+            """.trimIndent(),
+        )
+        val pool = GuardedProcessPool(Dispatchers.IO) {}
+        pool.beforeConfigWrite = { throw IOException("simulated failed config write") }
+        val guard = pool.start(listOf(script.path), restart = GuardedProcessPool.Restart.Backoff, stdin = """{"v":1}""")
+        val pid = out.awaitFile("pid").readText().trim()
+        // The child is alive and its pipe is fine, but nothing may follow a config that was not written.
+        assertFalse(guard.writeLine("""{"cmd":"audit"}"""))
+        assertFalse(File(out, "stdin").exists())
+        pool.coroutineContext.job.cancelAndJoin()
+        assertFalse(File("/proc/$pid").exists())
     }
 
     @Test

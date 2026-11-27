@@ -16,6 +16,7 @@ import xyz.nekobyte.nekobox.utils.Commandline
 import java.io.File
 import java.io.IOException
 import java.io.InputStream
+import java.io.OutputStream
 import kotlin.concurrent.thread
 
 internal fun shouldFailAfterProcessExit(processUptimeMillis: Long) = processUptimeMillis < 1_000L
@@ -68,6 +69,7 @@ class GuardedProcessPool(
         private var generation = 0
         private var exitedGeneration = 0
         private lateinit var process: Process
+        private var commands: OutputStream? = null
 
         // Completed by the generation's waitFor thread: the only proof that it exited.
         @Volatile
@@ -87,14 +89,17 @@ class GuardedProcessPool(
             // A generation is published only after its config line: a command written first would be read as the config.
             synchronized(stdinLock) {
                 // The pipe stays open: the child reads commands from it and exits when it closes.
+                commands = proc.outputStream
                 if (stdin != null) {
                     try {
+                        beforeConfigWrite?.invoke()
                         proc.outputStream.apply {
                             write("$stdin\n".toByteArray())
                             flush()
                         }
                     } catch (_: IOException) {
-                        // The child is already gone; its exit code says why.
+                        // Watched and reaped like any generation, but never a command target: its config may be partial.
+                        commands = null
                     }
                 }
                 exited = CompletableDeferred()
@@ -105,8 +110,9 @@ class GuardedProcessPool(
 
         /** Writes one line to the running child's stdin; false when it is not running. */
         fun writeLine(line: String) = synchronized(stdinLock) {
+            val target = commands ?: return@synchronized false
             try {
-                process.outputStream.apply {
+                target.apply {
                     write("$line\n".toByteArray())
                     flush()
                 }
@@ -230,6 +236,10 @@ class GuardedProcessPool(
     // Replaces the SIGKILL of a stop, to simulate a kernel that confirms the exit late.
     @VisibleForTesting
     internal var forceKill: ((Process) -> Unit)? = null
+
+    // Runs before each config write, to make one fail.
+    @VisibleForTesting
+    internal var beforeConfigWrite: (() -> Unit)? = null
 
     // Runs on the stdout thread before an event is delivered, to hold one past its generation's exit.
     @VisibleForTesting
