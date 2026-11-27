@@ -201,13 +201,19 @@ class TailcatIngestTest {
             parseOk to """{"ok":false,"code":"legacy"}""",
             parseOk to """{"ok":"false","code":"malformed"}""",
             parseOk to """{"ok":false}""",
+            // Contradicting itself: a success with a refusal code, a key with a refusal code, a refusal with a field
+            // of the success.
+            """{"ok":true,"hybrid":false,"psk":true,"relay":"default","code":"malformed"}""" to "",
+            """{"ok":false,"code":"legacy","relay":"default"}""" to "",
+            parseOk to """{"public":"nodekey:${"2".repeat(64)}","code":"malformed"}""",
+            parseOk to """{"ok":false,"code":"malformed","public":"nodekey:${"2".repeat(64)}"}""",
         )) {
             TailcatTools.runner = TailcatTools.Runner { command, _ -> if (command == "parse") parse else pubkey }
             assertEquals("$parse $pubkey", app.getString(R.string.tailcat_check_failed), refusal(bean()))
         }
         TailcatTools.runner = TailcatTools.Runner { command, _ -> if (command == "parse") parseOk else """{"ok":false,"code":"malformed"}""" }
         assertEquals(app.getString(R.string.tailcat_key_invalid), refusal(bean()))
-        for (genkey in listOf("""{"private":"privkey:${"1".repeat(64)}"}""", """{"ok":true,"private":"privkey:${"1".repeat(64)}","public":"nodekey:${"2".repeat(64)}"}""")) {
+        for (genkey in listOf("""{"private":"privkey:${"1".repeat(64)}"}""", """{"private":"privkey:${"1".repeat(64)}","public":"nodekey:${"2".repeat(64)}","code":"malformed"}""", """{"ok":true,"private":"privkey:${"1".repeat(64)}","public":"nodekey:${"2".repeat(64)}"}""")) {
             TailcatTools.runner = TailcatTools.Runner { _, _ -> genkey }
             assertThrows(TailcatTools.Failed::class.java) { runBlocking { TailcatTools.generateKey() } }
         }

@@ -50,8 +50,7 @@ object TailcatTools {
     class KeyPair(val privateKey: String, val publicKey: String)
 
     suspend fun generateKey(): KeyPair {
-        val answer = answer("genkey", "")
-        if (answer.has("ok")) throw Failed()
+        val answer = answer("genkey", "").fields("private", "public")
         return KeyPair(answer.text("private", PRIVATE_KEY), answer.text("public", PUBLIC_KEY))
     }
 
@@ -59,8 +58,8 @@ object TailcatTools {
     suspend fun publicKey(privateKey: String): String? {
         val answer = answer("pubkey", privateKey)
         return when (answer.okFlag()) {
-            null -> answer.text("public", PUBLIC_KEY)
-            false -> answer.refusal(setOf("malformed")).let { null }
+            null -> answer.fields("public").text("public", PUBLIC_KEY)
+            false -> answer.fields("ok", "code").refusal(setOf("malformed")).let { null }
             true -> throw Failed()
         }
     }
@@ -70,11 +69,12 @@ object TailcatTools {
         val answer = answer("parse", address)
         return when (answer.okFlag()) {
             true -> {
+                answer.fields("ok", "hybrid", "psk", "relay")
                 if (answer.opt("hybrid") !is Boolean || answer.opt("psk") !is Boolean || answer.opt("relay") !in setOf("default", "embedded")) throw Failed()
                 null
             }
 
-            false -> answer.refusal(setOf("not_tailcat", "legacy", "malformed"))
+            false -> answer.fields("ok", "code").refusal(setOf("not_tailcat", "legacy", "malformed"))
 
             null -> throw Failed()
         }
@@ -86,6 +86,10 @@ object TailcatTools {
         is Boolean -> ok
         else -> throw Failed()
     }
+
+    // Exactly the fields of one reply shape: a success that also carries a refusal code, or a refusal that also carries
+    // a key, contradicts itself.
+    private fun JSONObject.fields(vararg names: String) = apply { if (keys().asSequence().toSet() != names.toSet()) throw Failed() }
 
     private fun JSONObject.text(name: String, format: Regex): String = (opt(name) as? String)?.takeIf { format.matches(it) } ?: throw Failed()
 
