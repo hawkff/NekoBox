@@ -78,19 +78,15 @@ func (f *fakeTunnel) DiscoPing(ctx context.Context) (*ipnstate.PingResult, error
 	return f.ping(ctx)
 }
 
-// fakeLookup answers the exit node's DNS from a table.
-type fakeLookup map[string][]netip.Addr
-
-func (f fakeLookup) LookupNetIP(_ context.Context, _, host string) ([]netip.Addr, error) {
-	if addresses, ok := f[host]; ok {
-		return addresses, nil
+// testNames answers names behind the exit node as exitLookup would: the first IPv4 address, else IPv6.
+func testNames(_ context.Context, name string) (netip.Addr, error) {
+	switch name {
+	case "dual.example":
+		return netip.MustParseAddr("192.0.2.7"), nil
+	case "v6only.example":
+		return netip.MustParseAddr("2001:db8::7"), nil
 	}
-	return nil, errors.New("no such host")
-}
-
-var testNames = fakeLookup{
-	"dual.example.":   {netip.MustParseAddr("2001:db8::7"), netip.MustParseAddr("192.0.2.7")},
-	"v6only.example.": {netip.MustParseAddr("2001:db8::7")},
+	return netip.Addr{}, errors.New("no such host")
 }
 
 // shortDir is a temporary directory with a path short enough for unix sockets.
@@ -217,7 +213,7 @@ func TestTCPDestinations(t *testing.T) {
 	} {
 		t.Run(fmt.Sprint(test.exitNode, test.host, test.port), func(t *testing.T) {
 			tunnel := &fakeTunnel{tcpTarget: echoTCP(t)}
-			path := startSidecar(t, &sidecar{tunnel: tunnel, exitNode: test.exitNode, exitDNS: testNames})
+			path := startSidecar(t, &sidecar{tunnel: tunnel, exitNode: test.exitNode, lookup: testNames})
 			conn, reply := socksRequest(t, path, 1, test.host, test.port)
 			if reply != test.reply {
 				t.Fatalf("reply %d, want %d", reply, test.reply)
@@ -324,7 +320,7 @@ func uotFrame(connect bool, host string, port uint16, payload []byte) []byte {
 
 func TestUDPOverTCPConnect(t *testing.T) {
 	tunnel := &fakeTunnel{udpTarget: echoUDP(t)}
-	s := &sidecar{tunnel: tunnel, exitDNS: testNames}
+	s := &sidecar{tunnel: tunnel, lookup: testNames}
 	path := startSidecar(t, s)
 	conn, reader := uotStream(t, path, true, "server.tailcat", 53)
 	conn.Write(uotFrame(true, "", 0, make([]byte, maxDatagram+1)))
@@ -348,7 +344,7 @@ func TestUDPOverTCPConnect(t *testing.T) {
 
 func TestUDPOverTCPPerDatagram(t *testing.T) {
 	tunnel := &fakeTunnel{udpTarget: echoUDP(t)}
-	path := startSidecar(t, &sidecar{tunnel: tunnel, exitNode: true, exitDNS: testNames})
+	path := startSidecar(t, &sidecar{tunnel: tunnel, exitNode: true, lookup: testNames})
 	conn, reader := uotStream(t, path, false, "0.0.0.0", 0)
 	conn.Write(uotFrame(false, "other.tailcat", 9, []byte("dropped")))
 	for _, destination := range []struct {
@@ -451,10 +447,12 @@ func serveDNSStream(listener net.Listener, answers map[string][]netip.Addr, aske
 	}
 }
 
+// The exit node's DNS answers multi-address names over TCP after a truncated UDP answer; exitLookup takes the
+// first IPv4 address without net.Resolver, so no RFC 6724 route probe sockets are opened.
 func TestExitDNSTruncatedAnswerUsesTCP(t *testing.T) {
 	answers := map[string][]netip.Addr{
-		"big.example.":    {netip.MustParseAddr("192.0.2.53")},
-		"v6only.example.": {netip.MustParseAddr("2001:db8::53")},
+		"big.example.":    {netip.MustParseAddr("192.0.2.53"), netip.MustParseAddr("192.0.2.54"), netip.MustParseAddr("2001:db8::53")},
+		"v6only.example.": {netip.MustParseAddr("2001:db8::53"), netip.MustParseAddr("2001:db8::54")},
 	}
 	for _, server := range []string{"1.1.1.1", "2606:4700:4700::1111"} {
 		t.Run(server, func(t *testing.T) {
@@ -488,40 +486,38 @@ func TestExitDNSTruncatedAnswerUsesTCP(t *testing.T) {
 			go serveDNSStream(tcp, answers, asked)
 
 			tunnel := &fakeTunnel{tcpTarget: tcp.Addr().String(), udpTarget: udp.LocalAddr().String()}
-			resolver := exitResolver(tunnel, netip.MustParseAddr(server))
+			exchange := exitExchange(tunnel, netip.MustParseAddr(server))
 			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 			defer cancel()
-			addresses, err := resolver.LookupNetIP(ctx, "ip4", "big.example.")
-			if err != nil || len(addresses) != 1 || addresses[0] != netip.MustParseAddr("192.0.2.53") {
-				t.Fatalf("big.example: %v %v", addresses, err)
+			address, err := exitLookup(ctx, exchange, "big.example")
+			if err != nil || address != netip.MustParseAddr("192.0.2.53") {
+				t.Fatalf("big.example: %v %v", address, err)
 			}
 			destination := netip.AddrPortFrom(netip.MustParseAddr(server), 53).String()
 			if dials := tunnel.recorded(); len(dials) != 2 || dials[0] != "udp:"+destination || dials[1] != "tcp:"+destination {
 				t.Fatalf("dials %v", dials)
 			}
-			s := &sidecar{tunnel: tunnel, exitNode: true, exitDNS: resolver}
+			lookup := func(ctx context.Context, name string) (netip.Addr, error) { return exitLookup(ctx, exchange, name) }
+			s := &sidecar{tunnel: tunnel, exitNode: true, lookup: lookup}
 			if _, address, err := s.target(ctx, "v6only.example"); err != nil || address != netip.MustParseAddr("2001:db8::53") {
 				t.Fatalf("v6only.example: %v %v", address, err)
+			}
+			if _, _, err := s.target(ctx, "missing.example"); err == nil {
+				t.Fatal("a name without addresses resolved")
 			}
 		})
 	}
 }
 
-func dnscacheLookup(ctx context.Context, host string) (netip.Addr, error) {
-	ip, _, _, err := dnscache.Get().LookupIP(ctx, host)
-	return ip, err
-}
-
 func installBootstrap(t *testing.T, dnsSocket string, ev *events) {
 	t.Helper()
 	preferGo, dial := net.DefaultResolver.PreferGo, net.DefaultResolver.Dial
-	t.Cleanup(func() { net.DefaultResolver.PreferGo, net.DefaultResolver.Dial = preferGo, dial })
-	bootstrap := bootstrapResolver(dnsSocket, ev)
-	net.DefaultResolver.PreferGo = true
-	net.DefaultResolver.Dial = bootstrap.Dial
-	forward := dnscache.Get().Forward
-	t.Cleanup(func() { dnscache.Get().Forward = forward })
-	dnscache.Get().Forward = bootstrap
+	forward, fallback := dnscache.Get().Forward, dnscache.Get().LookupIPFallback
+	t.Cleanup(func() {
+		net.DefaultResolver.PreferGo, net.DefaultResolver.Dial = preferGo, dial
+		dnscache.Get().Forward, dnscache.Get().LookupIPFallback = forward, fallback
+	})
+	installResolvers(dnsSocket, ev)
 }
 
 func TestBootstrapResolver(t *testing.T) {
@@ -532,19 +528,34 @@ func TestBootstrapResolver(t *testing.T) {
 	}
 	defer listener.Close()
 	asked := make(chan string, 64)
-	go serveDNSStream(listener, map[string][]netip.Addr{"relay.example.": {netip.MustParseAddr("192.0.2.44")}}, asked)
+	go serveDNSStream(listener, map[string][]netip.Addr{
+		"relay.example.":   {netip.MustParseAddr("192.0.2.44"), netip.MustParseAddr("192.0.2.45"), netip.MustParseAddr("2001:db8::44")},
+		"v6relay.example.": {netip.MustParseAddr("2001:db8::46"), netip.MustParseAddr("2001:db8::47")},
+	}, asked)
 	var out bytes.Buffer
 	ev := &events{out: &out}
+	dnscache.Get().LookupIPFallback = func(context.Context, string) ([]netip.Addr, error) { return nil, errors.New("fallback used") }
 	installBootstrap(t, dnsSocket, ev)
+	if dnscache.Get().LookupIPFallback != nil {
+		t.Fatal("dnscache keeps a bootstrap fallback")
+	}
 
+	// Each lookup yields one address, so Go's RFC 6724 sort (and its route probe sockets) never runs.
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	addresses, err := net.DefaultResolver.LookupNetIP(ctx, "ip4", "relay.example")
-	if err != nil || len(addresses) != 1 || addresses[0] != netip.MustParseAddr("192.0.2.44") {
-		t.Fatalf("net.DefaultResolver: %v %v", addresses, err)
+	for _, lookup := range []struct{ network, name, want string }{
+		{"ip", "relay.example", "192.0.2.44"},
+		{"ip4", "relay.example", "192.0.2.44"},
+		{"ip6", "v6relay.example", "2001:db8::46"},
+		{"ip", "v6relay.example", "2001:db8::46"},
+	} {
+		addresses, err := net.DefaultResolver.LookupNetIP(ctx, lookup.network, lookup.name)
+		if err != nil || len(addresses) != 1 || addresses[0] != netip.MustParseAddr(lookup.want) {
+			t.Fatalf("net.DefaultResolver %s %s: %v %v", lookup.network, lookup.name, addresses, err)
+		}
 	}
-	if ip, err := dnscacheLookup(ctx, "relay.example"); err != nil || ip != netip.MustParseAddr("192.0.2.44") {
-		t.Fatalf("dnscache: %v %v", ip, err)
+	if ip, _, all, err := dnscache.Get().LookupIP(ctx, "relay.example"); err != nil || ip != netip.MustParseAddr("192.0.2.44") || len(all) != 1 {
+		t.Fatalf("dnscache: %v %v %v", ip, all, err)
 	}
 	if _, err := net.DefaultResolver.LookupNetIP(ctx, "ip", "relay.tailcat"); err == nil {
 		t.Fatal("a .tailcat name was resolved")
@@ -554,7 +565,7 @@ func TestBootstrapResolver(t *testing.T) {
 			t.Fatalf("the DNS endpoint was asked %q", name)
 		}
 	}
-	var conn net.Conn = &bootstrapConn{}
+	var conn net.Conn = &oneAddressConn{}
 	if _, ok := conn.(net.PacketConn); ok {
 		t.Fatal("the bootstrap connection is a PacketConn: the Go resolver would use UDP framing")
 	}
@@ -604,7 +615,7 @@ func TestBootstrapResolverRealName(t *testing.T) {
 	if err != nil || len(addresses) == 0 {
 		t.Fatalf("tailcat.dev: %v %v", addresses, err)
 	}
-	if _, err := dnscacheLookup(ctx, "tailcat.dev"); err != nil {
+	if _, _, _, err := dnscache.Get().LookupIP(ctx, "tailcat.dev"); err != nil {
 		t.Fatalf("dnscache: %v", err)
 	}
 }

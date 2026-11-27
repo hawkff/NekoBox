@@ -42,9 +42,7 @@ const (
 type sidecar struct {
 	tunnel   tunnel // nil when the address cannot be used: every connection fails
 	exitNode bool
-	exitDNS  interface {
-		LookupNetIP(ctx context.Context, network, host string) ([]netip.Addr, error)
-	}
+	lookup   func(ctx context.Context, name string) (netip.Addr, error) // a name behind the exit node
 	ev       *events
 	oversize atomic.Int64
 }

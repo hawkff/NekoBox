@@ -4,6 +4,7 @@ package main
 
 import (
 	"bufio"
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -11,7 +12,6 @@ import (
 	"fmt"
 	"io"
 	"log"
-	"net"
 	"net/netip"
 	"os"
 	"os/signal"
@@ -24,7 +24,6 @@ import (
 	"github.com/tailscale/tailcat"
 	"golang.org/x/sys/unix"
 	"tailscale.com/envknob"
-	"tailscale.com/net/dnscache"
 	"tailscale.com/types/key"
 	"tailscale.com/types/logger"
 
@@ -177,10 +176,7 @@ func run(stdin io.Reader, stdout io.Writer) int {
 	if protect.path != "" {
 		installProtect(protect)
 	}
-	bootstrap := bootstrapResolver(cfg.DNSSocket, ev)
-	net.DefaultResolver.PreferGo = true
-	net.DefaultResolver.Dial = bootstrap.Dial
-	dnscache.Get().Forward = bootstrap
+	installResolvers(cfg.DNSSocket, ev)
 	if cfg.Diag.RelayOnly {
 		envknob.Setenv("TS_DEBUG_ALWAYS_USE_DERP", "true")
 	}
@@ -204,7 +200,8 @@ func run(stdin io.Reader, stdout io.Writer) int {
 			client.DERPMapCache = derpMapCache{dir: cfg.CacheDir}
 		}
 		s.tunnel = &clientTunnel{client: client, ev: ev}
-		s.exitDNS = exitResolver(s.tunnel, netip.MustParseAddr(cfg.ExitDNS))
+		exchange := exitExchange(s.tunnel, netip.MustParseAddr(cfg.ExitDNS))
+		s.lookup = func(ctx context.Context, name string) (netip.Addr, error) { return exitLookup(ctx, exchange, name) }
 	}
 
 	go s.serve(listener)

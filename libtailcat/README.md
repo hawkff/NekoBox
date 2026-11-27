@@ -77,3 +77,17 @@ closes after 2 minutes without datagrams; datagrams over 1232 bytes are dropped 
 `net.DefaultResolver` and `dnscache.Get().Forward` are replaced by a Go resolver that sends length-prefixed queries
 to `dns_socket` (served by the core's `tailcat` outbound) over a connection that exposes only `net.Conn`, so the
 Go resolver keeps stream framing. Queries for `.tailcat` names are refused before they are sent.
+
+Every lookup yields at most one address: an A answer keeps its first record, an AAAA question is answered empty
+when the name has an A record. With two or more addresses Go's resolver sorts them by RFC 6724
+(`net/addrselect.go`), which opens a plain UDP socket per candidate that no protect hook sees. Names behind the
+exit node are resolved without `net.Resolver` (first A record, else first AAAA). A consequence: a relay named only
+by host is reached over IPv4 when it has an IPv4 address. Names in the hosts file (`/system/etc/hosts`: only
+`localhost`, one address) still go through the Go resolver's own path.
+
+`tailscale.com/net/dnsfallback` and `tailscale.com/control/controlclient` are linked into the binary (plan 5.5
+assumed they were not): tailcat imports packages that import them. Neither can run here. dnsfallback's bootstrap
+lookups through Tailscale's relays are installed only as a `dnscache.Resolver.LookupIPFallback` by the control
+client (`control/controlclient/direct.go`, `control/controlhttp`) and by logtail (`logpolicy`, omitted by the
+build tags); tailcat never creates a control client. The sidecar also clears `dnscache.Get().LookupIPFallback` at
+start, so a relay named only by host with failed DNS fails instead of falling back.

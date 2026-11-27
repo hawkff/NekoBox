@@ -120,21 +120,8 @@ func (s *sidecar) target(ctx context.Context, host string) (toServer bool, addre
 	if address, err := netip.ParseAddr(host); err == nil {
 		return false, address.Unmap(), nil
 	}
-	// A trailing dot keeps the system's search domains out of the exit node's DNS.
-	addresses, err := s.exitDNS.LookupNetIP(ctx, "ip", name+".")
-	if err != nil {
-		return false, address, err
-	}
-	if len(addresses) == 0 {
-		return false, address, errors.New("no addresses")
-	}
-	address = addresses[0].Unmap()
-	for _, candidate := range addresses {
-		if candidate.Unmap().Is4() {
-			return false, candidate.Unmap(), nil
-		}
-	}
-	return false, address, nil
+	address, err = s.lookup(ctx, name)
+	return false, address, err
 }
 
 func (s *sidecar) dialTCP(ctx context.Context, host string, port uint16) (net.Conn, error) {
@@ -158,22 +145,3 @@ func (s *sidecar) dialUDP(ctx context.Context, host string, port uint16) (tailca
 	}
 	return s.tunnel.DialUDP(ctx, netip.AddrPortFrom(address, port))
 }
-
-// exitResolver asks server:53 behind the exit node, with the framing the Go resolver asks for: UDP gets the
-// tunnel's datagram socket, TCP (after a truncated UDP answer) a stream.
-func exitResolver(t tunnel, server netip.Addr) *net.Resolver {
-	destination := netip.AddrPortFrom(server, 53)
-	return &net.Resolver{PreferGo: true, Dial: func(ctx context.Context, network, _ string) (net.Conn, error) {
-		if strings.HasPrefix(network, "udp") {
-			return t.DialUDP(ctx, destination)
-		}
-		conn, err := t.DialTCP(ctx, destination)
-		if err != nil {
-			return nil, err
-		}
-		return streamConn{conn}, nil
-	}}
-}
-
-// streamConn shows only net.Conn: the Go resolver picks datagram framing for anything that is a net.PacketConn.
-type streamConn struct{ net.Conn }
