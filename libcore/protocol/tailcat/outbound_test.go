@@ -96,3 +96,23 @@ func TestOutboundLogsNoDestination(t *testing.T) {
 		}
 	}
 }
+
+// Without open file description locks the DNS endpoint's path lock fails closed; there is no POSIX fallback.
+func TestPathLockNeedsOFDLocks(t *testing.T) {
+	t.Chdir(t.TempDir())
+	previous := ofdSetLock
+	ofdSetLock = 1 << 20 // an fcntl command the kernel rejects with EINVAL, as one without OFD locks rejects F_OFD_SETLK
+	defer func() { ofdSetLock = previous }()
+	if lock, err := lockSocketPath("tailcat/t.dns.sock"); err != errNoOFDLocks {
+		if lock != nil {
+			lock.Close()
+		}
+		t.Fatalf("lock without OFD locks: %v", err)
+	}
+	ofdSetLock = previous
+	lock, err := lockSocketPath("tailcat/t.dns.sock")
+	if err != nil {
+		t.Fatal(err)
+	}
+	lock.Close()
+}

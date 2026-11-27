@@ -228,6 +228,14 @@ func inSocketDir(path string) bool {
 // pathLockWait is how long a start waits for another binder of the same socket path to finish.
 const pathLockWait = 3 * time.Second
 
+// The path lock must be an open file description lock. A POSIX record lock belongs to the process, so a second
+// core in the same process would get it too, and closing any descriptor of the file would release it: without
+// OFD locks (kernels before 3.15) the DNS endpoint does not start. ofdSetLock is a variable for that test.
+var (
+	ofdSetLock    = unix.F_OFD_SETLK
+	errNoOFDLocks = E.New("tailcat: this kernel has no open file description locks")
+)
+
 // lockSocketPath takes the path lock every binder of a Tailcat socket holds (<path>.lock, an open file description
 // write lock on the whole file, the one the sidecar takes): from before its stale check until its socket is gone,
 // so two binders of one path, in this process or another, never interleave check, unlink and bind. It creates
@@ -246,9 +254,10 @@ func lockSocketPath(path string) (*os.File, error) {
 	whole := unix.Flock_t{Type: unix.F_WRLCK, Whence: io.SeekStart}
 	deadline := time.Now().Add(pathLockWait)
 	for {
-		err = unix.FcntlFlock(file.Fd(), unix.F_OFD_SETLK, &whole)
+		err = unix.FcntlFlock(file.Fd(), ofdSetLock, &whole)
 		if errors.Is(err, unix.EINVAL) {
-			err = unix.FcntlFlock(file.Fd(), unix.F_SETLK, &whole)
+			file.Close()
+			return nil, errNoOFDLocks
 		}
 		if err == nil {
 			return file, nil
