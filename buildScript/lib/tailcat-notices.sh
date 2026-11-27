@@ -1,7 +1,8 @@
 #!/bin/bash
 # Write app/src/main/assets/licenses/libtailcat.txt, shipped in the APK beside libtailcat.so: the license files of
 # Go and of every module whose packages the Tailcat sidecar links (the four Android ABIs, tailcat's build tags),
-# including license files in a linked package's own directory or a parent below its module root.
+# including license files in a linked package's own directory or a parent below its module root. Every module
+# must have a non-empty LICENSE or COPYING file; NOTICE and PATENTS files are included but do not count.
 # Rerun after every change to libtailcat/go.mod, libtailcat/go.sum or the Go version.
 #
 # Usage: buildScript/lib/tailcat-notices.sh [--check] (from the repository root)
@@ -24,7 +25,7 @@ TAGS="$(cat "$(go list -m -f '{{.Dir}}' github.com/tailscale/tailcat)/build-tags
 # One line per linked package outside libtailcat: module path, version, module root, package directory.
 for goarch in arm64 arm 386 amd64; do
   GOOS=android GOARCH="$goarch" GOARM=7 CGO_ENABLED=1 go list -deps -tags "$TAGS" \
-    -f '{{with .Module}}{{if not .Main}}{{.Path}} {{.Version}} {{.Dir}} {{$.Dir}}{{end}}{{end}}' .
+    -f '{{with .Module}}{{if not .Main}}{{.Path}} {{.Version}} {{.Dir}} {{$.Dir}}{{end}}{{end}}' . || exit 1
 done | LC_ALL=C sort -u > "$tmp/packages"
 
 while read -r path version moddir pkgdir; do
@@ -35,7 +36,7 @@ while read -r path version moddir pkgdir; do
       case ${name,,} in
         *.go) ;;
         licen[cs]e | licen[cs]e[.-]* | copying | copying[.-]* | notice | notice[.-]* | patents | patents[.-]*)
-          if [ -f "$f" ]; then echo "$path $version $moddir ${f#"$moddir"/}"; fi
+          if [ -f "$f" ] && [ -s "$f" ]; then echo "$path $version $moddir ${f#"$moddir"/}"; fi
           ;;
       esac
     done
@@ -44,9 +45,11 @@ while read -r path version moddir pkgdir; do
   done
 done < "$tmp/packages" | LC_ALL=C sort -u > "$tmp/files"
 
-missing=$(LC_ALL=C join -v 1 <(cut -d' ' -f1 "$tmp/packages" | LC_ALL=C sort -u) <(cut -d' ' -f1 "$tmp/files" | LC_ALL=C sort -u) || true)
+cut -d' ' -f1 "$tmp/packages" | LC_ALL=C sort -u > "$tmp/modules"
+awk '{n = tolower($4); sub(/.*\//, "", n)} n ~ /^(licen[cs]e|copying)/ {print $1}' "$tmp/files" | LC_ALL=C sort -u > "$tmp/licensed"
+missing=$(LC_ALL=C join -v 1 "$tmp/modules" "$tmp/licensed")
 if [ -n "$missing" ]; then
-  echo "Error: no license file found for: $missing" >&2
+  echo "Error: no non-empty LICENSE or COPYING file found for: $missing" >&2
   exit 1
 fi
 
