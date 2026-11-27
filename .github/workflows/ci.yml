@@ -178,6 +178,7 @@ jobs:
             buildScript/lib/mieru-protect.patch \
             buildScript/lib/naive.sh \
             buildScript/lib/tailcat.sh \
+            buildScript/lib/tailcat-source.sh \
             buildScript/lib/tailcat-android.patch \
             libtailcat \
             buildScript/init/env.sh \
@@ -227,14 +228,7 @@ jobs:
       - name: Tailcat notices are current
         run: buildScript/lib/tailcat-notices.sh --check
       - name: govulncheck
-        run: |
-          go install golang.org/x/vuln/cmd/govulncheck@v1.10.0
-          source buildScript/init/env.sh
-          cd libtailcat
-          go mod download github.com/tailscale/tailcat
-          TAGS="$(cat "$(go list -m -f '{{.Dir}}' github.com/tailscale/tailcat)/build-tags.txt")"
-          # The package set of the arm64 sidecar build (buildScript/lib/tailcat.sh).
-          GOOS=android GOARCH=arm64 CGO_ENABLED=1 CC="$ANDROID_ARM64_CC" "$(go env GOPATH)/bin/govulncheck" -tags "$TAGS" ./...
+        run: buildScript/lib/tailcat-vulncheck.sh
   build:
     name: Build OSS APK
     runs-on: namespace-profile-glaring

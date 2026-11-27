@@ -60,6 +60,7 @@ jobs:
             buildScript/lib/mieru-protect.patch \
             buildScript/lib/naive.sh \
             buildScript/lib/tailcat.sh \
+            buildScript/lib/tailcat-source.sh \
             buildScript/lib/tailcat-android.patch \
             libtailcat \
             buildScript/init/env.sh \

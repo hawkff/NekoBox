@@ -2,8 +2,8 @@
 # Build the Tailcat sidecar (libtailcat/) for all Android ABIs and install it as a bundled native executable
 # (app/executableSo/<abi>/libtailcat.so).
 #
-# The tailcat module comes from the Go module proxy, checked against libtailcat/go.sum, then
-# tailcat-android.patch is applied to a copy of it; the build fails if the patch does not apply.
+# The patched tailcat source comes from tailcat-source.sh (module proxy, libtailcat/go.sum, tailcat-android.patch;
+# the build fails if the patch does not apply).
 #
 # Usage: buildScript/lib/tailcat.sh (from the repository root)
 set -e
@@ -29,29 +29,8 @@ if [ ! -d "$DEPS" ]; then
   exit 1
 fi
 
-ROOT="$(pwd)"
-WORK="$ROOT/.tailcat-build"
+source "buildScript/lib/tailcat-source.sh"
 OUT="$ROOT/app/executableSo"
-PATCH="$ROOT/buildScript/lib/tailcat-android.patch"
-
-# go mod verify checks the extracted module cache against go.sum, so the copy below is the pinned source.
-module_dir="$(cd "$ROOT/libtailcat" && go mod download github.com/tailscale/tailcat && go mod verify >&2 && go list -m -f '{{.Dir}}' github.com/tailscale/tailcat)"
-if [ -z "$module_dir" ] || [ ! -f "$module_dir/build-tags.txt" ]; then
-  echo "Error: tailcat module source not found" >&2
-  exit 1
-fi
-
-rm -rf "$WORK"
-mkdir -p "$WORK"
-cp -R "$module_dir" "$WORK/tailcat"
-chmod -R u+w "$WORK/tailcat"
-# Its own repository, so git apply resolves the patch's paths against the module, not this checkout.
-git init -q "$WORK/tailcat"
-if ! (cd "$WORK/tailcat" && git apply --check "$PATCH" && git apply "$PATCH"); then
-  echo "Error: tailcat patch does not match the source: $(basename "$PATCH")" >&2
-  exit 1
-fi
-TAGS="$(cat "$WORK/tailcat/build-tags.txt")"
 
 # A copy of libtailcat's go.mod points tailcat at the patched copy; the tracked files stay untouched.
 cp "$ROOT/libtailcat/go.mod" "$ROOT/libtailcat/go.sum" "$WORK/"

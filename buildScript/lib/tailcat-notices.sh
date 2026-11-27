@@ -1,9 +1,10 @@
 #!/bin/bash
 # Write app/src/main/assets/licenses/libtailcat.txt, shipped in the APK beside libtailcat.so: the license files of
-# Go and of every module whose packages the Tailcat sidecar links (the four Android ABIs, tailcat's build tags),
-# including license files in a linked package's own directory or a parent below its module root. Every module
-# must have a non-empty LICENSE or COPYING file; NOTICE and PATENTS files are included but do not count.
-# Rerun after every change to libtailcat/go.mod, libtailcat/go.sum or the Go version.
+# Go and of every module whose packages the Tailcat sidecar links (the four Android ABIs, tailcat's build tags, the
+# patched source from tailcat-source.sh), including license files in a linked package's own directory or a parent
+# below its module root. Every module must have a non-empty LICENSE or COPYING file; NOTICE and PATENTS files are
+# included but do not count.
+# Rerun after every change to libtailcat/go.mod, libtailcat/go.sum, tailcat-android.patch or the Go version.
 #
 # Usage: buildScript/lib/tailcat-notices.sh [--check] (from the repository root)
 #   --check: write nothing, fail when the tracked file differs from a fresh one.
@@ -18,9 +19,10 @@ check=0
 tmp=$(mktemp -d)
 trap 'rm -rf -- "$tmp"' EXIT
 
+# The sidecar's patched source and build tags.
+source "buildScript/lib/tailcat-source.sh"
+use_patched_module_cache
 cd libtailcat
-go mod download github.com/tailscale/tailcat
-TAGS="$(cat "$(go list -m -f '{{.Dir}}' github.com/tailscale/tailcat)/build-tags.txt")"
 
 # One line per linked package outside libtailcat, tab-separated (paths may hold spaces): module path, version,
 # module root, package directory.
