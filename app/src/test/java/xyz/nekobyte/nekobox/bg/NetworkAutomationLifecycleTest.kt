@@ -376,6 +376,45 @@ class NetworkAutomationLifecycleTest {
         }
     }
 
+    private fun addProfile(bean: xyz.nekobyte.nekobox.fmt.AbstractBean) = ConfigBuilderTestEnv.io {
+        xyz.nekobyte.nekobox.database.ProfileDatabase.proxyDao.addProxy(xyz.nekobyte.nekobox.database.ProxyEntity(groupId = 1).putBean(bean))
+    }
+
+    private fun socksProfile() = addProfile(
+        xyz.nekobyte.nekobox.fmt.socks.SOCKSBean().apply {
+            initializeDefaultValues()
+            serverAddress = "192.0.2.10"
+        },
+    )
+
+    private fun reloads() = shadowOf(app).broadcastIntents.filter { it.action == Action.RELOAD }.map { it.getLongExtra(Action.EXTRA_PROFILE_ID, -1L) }
+
+    // A running service is switched only to a profile it can run as the selected one: not to an archive (stored under
+    // Tailcat's id before Tailcat existed) and not to a Tailcat profile, which the builder would refuse after the stop.
+    @Test
+    fun aRunningServiceSwitchesOnlyToAProfileItCanRunAsTheSelectedOne() = withWatcher(Key.MODE_PROXY) { _, callback ->
+        val archive = addProfile(xyz.nekobyte.nekobox.fmt.ArchivedBean(29, byteArrayOf(1, 2, 3)))
+        val tailcat = addProfile(
+            xyz.nekobyte.nekobox.fmt.tailcat.TailcatBean().apply {
+                initializeDefaultValues()
+                address = "tcEXAMPLEonlyNOTaREALaddress" + "Fictional0123456789_-".repeat(3)
+            },
+        )
+        val socks = socksProfile()
+        DataStore.serviceState = BaseService.State.Connected
+        for ((index, target) in listOf(archive, tailcat, socks).withIndex()) {
+            automation(enabled = true, paused = false, connectOnMobile.copy(profileId = target))
+            val network = mobileNetwork(120 + index)
+            try {
+                callback.onAvailable(network)
+                await(500) { reloads().takeIf { it.isNotEmpty() } }
+            } finally {
+                callback.onLost(network)
+            }
+        }
+        assertEquals(listOf(socks), reloads())
+    }
+
     // The VPN cannot run without the permission, and Android 14 and later would not even let the
     // service go to the foreground.
     @Test

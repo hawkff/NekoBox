@@ -276,6 +276,9 @@ class AppApiTest {
 
             error("invalid_parameters", "profiles.select", params("id" to id))
             error("invalid_parameters", "automation.set", params("rules" to JSONArray().put(params("kind" to "WIFI", "action" to "CONNECT", "profileId" to id))))
+            // An archive under Tailcat's type id counts as selectable, and still cannot run.
+            val archive = ConfigBuilderTestEnv.io { ProfileDatabase.proxyDao.addProxy(ProxyEntity(groupId = group).putBean(xyz.nekobyte.nekobox.fmt.ArchivedBean(ProxyEntity.TYPE_TAILCAT, byteArrayOf(1, 2, 3)))) }
+            error("invalid_parameters", "automation.set", params("rules" to JSONArray().put(params("kind" to "WIFI", "action" to "CONNECT", "profileId" to archive))))
             error("invalid_parameters", "service.start", params("id" to id))
             DataStore.serviceState = BaseService.State.Connected
             error("invalid_parameters", "service.reload", params("id" to id))
