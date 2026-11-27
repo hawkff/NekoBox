@@ -34,7 +34,7 @@ object TailcatIngest {
         bean.exitDns = bean.exitDns!!.trim()
         // A literal the sidecar can parse: brackets are a URL's, not an address's.
         if (bean.exitDns!!.isNotEmpty() && (bean.exitDns!!.startsWith("[") || !bean.exitDns!!.isIpAddress())) refuse(R.string.tailcat_exit_dns_invalid)
-        bean.apps = bean.apps!!.map { it.trim() }.distinct().toMutableList()
+        bean.apps = bean.apps!!.map { it.trim() }.filter { it.isNotEmpty() }.distinct().toMutableList()
         bean.apps!!.firstOrNull { !PACKAGE_NAME.matches(it) }?.let { refuse(R.string.tailcat_app_invalid, it) }
         // Custom JSON could replace what the boundary relies on.
         bean.customOutboundJson = ""

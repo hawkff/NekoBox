@@ -82,7 +82,7 @@ class TailcatIngestTest {
             clientPublicKey = "nodekey:" + "f".repeat(64)
             customOutboundJson = """{"type":"direct"}"""
             customConfigJson = """{"route":{}}"""
-            apps = mutableListOf(" com.termux ", "com.termux", "dev.example.herdr")
+            apps = mutableListOf(" com.termux ", "com.termux", "", "dev.example.herdr")
             address = " ${this@TailcatIngestTest.address}\n"
         }
         runBlocking { TailcatIngest.normalize(bean) }
@@ -180,6 +180,14 @@ class TailcatIngestTest {
         val message = refusal(bean())
         assertEquals(app.getString(R.string.tailcat_unavailable), message)
         assertFalse(message.contains(address) || message.contains(privateKey))
+    }
+
+    @Test
+    fun anAnswerOutsideTheContractIsAFailedCheck() {
+        for (answer in listOf("not json", """{"ok":false,"code":"something"}""", """{"public":"nodekey:short"}""")) {
+            TailcatTools.runner = TailcatTools.Runner { command, input -> if (command == "parse" && answer.contains("public")) tools.run(command, input) else answer }
+            assertEquals(answer, app.getString(R.string.tailcat_check_failed), refusal(bean()))
+        }
     }
 
     @Test

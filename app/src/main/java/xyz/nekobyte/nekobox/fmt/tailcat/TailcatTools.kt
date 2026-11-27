@@ -76,7 +76,11 @@ object TailcatTools {
             null
         } ?: throw Unavailable()
         // Nothing of this process's environment, as for the sidecar's run; stderr stays empty by contract.
-        val process = ProcessBuilder(executable, command).apply { environment().clear() }.redirectErrorStream(true).start()
+        val process = try {
+            ProcessBuilder(executable, command).apply { environment().clear() }.redirectErrorStream(true).start()
+        } catch (_: IOException) {
+            throw Failed()
+        }
         coroutineScope {
             val watchdog = launch {
                 delay(TIMEOUT_MILLIS)
