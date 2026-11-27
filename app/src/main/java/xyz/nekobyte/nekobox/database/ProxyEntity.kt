@@ -23,6 +23,7 @@ import xyz.nekobyte.nekobox.fmt.shadowsocksr.ShadowsocksRBean
 import xyz.nekobyte.nekobox.fmt.snell.SnellBean
 import xyz.nekobyte.nekobox.fmt.socks.SOCKSBean
 import xyz.nekobyte.nekobox.fmt.ssh.SSHBean
+import xyz.nekobyte.nekobox.fmt.tailcat.TailcatBean
 import xyz.nekobyte.nekobox.fmt.tailscale.TailscaleBean
 import xyz.nekobyte.nekobox.fmt.trojan.TrojanBean
 import xyz.nekobyte.nekobox.fmt.tuic.TuicBean
@@ -86,6 +87,7 @@ data class ProxyEntity(
     var snellBean: SnellBean? = null,
     var awgBean: AmneziaWGBean? = null,
     var tailscaleBean: TailscaleBean? = null,
+    var tailcatBean: TailcatBean? = null,
     var archivedData: ByteArray? = null,
 ) : Serializable() {
 
@@ -110,6 +112,7 @@ data class ProxyEntity(
         const val TYPE_SNELL = 24
         const val TYPE_AWG = 26
         const val TYPE_TAILSCALE = 28
+        const val TYPE_TAILCAT = 29
 
         const val TYPE_CONFIG = 998
 
@@ -138,7 +141,7 @@ data class ProxyEntity(
     }
 
     override fun serializeToBuffer(output: ByteBufferOutput) {
-        output.writeInt(0)
+        output.writeInt(1)
 
         output.writeLong(id)
         output.writeLong(groupId)
@@ -156,6 +159,7 @@ data class ProxyEntity(
         output.writeBytes(data)
 
         output.writeBoolean(dirty)
+        output.writeBoolean(requireBean() is ArchivedBean)
     }
 
     override fun deserializeFromBuffer(input: ByteBufferInput) {
@@ -171,27 +175,34 @@ data class ProxyEntity(
         ping = input.readInt()
         uuid = input.readString()
         error = input.readString()
-        putByteArray(input.readBytes(input.readVarInt(true)))
+        val data = input.readBytes(input.readVarInt(true))
 
         dirty = input.readBoolean()
+        putByteArray(data, archived = if (version >= 1) input.readBoolean() else ProtocolRegistry.forLegacyRecord(type) == null)
     }
 
-    fun putByteArray(byteArray: ByteArray) {
-        val descriptor = ProtocolRegistry.forType(type)
+    /** Stores [byteArray] as this type's bean, or as an archive when [archived] or when the type is unknown here. */
+    fun putByteArray(byteArray: ByteArray, archived: Boolean = false) {
+        val descriptor = ProtocolRegistry.forType(type)?.takeUnless { archived }
         if (descriptor == null) {
+            ProtocolRegistry.clearAllBeans(this)
             archivedData = byteArray.copyOf()
         } else {
+            archivedData = null
             descriptor.setBean(this, descriptor.deserialize(byteArray))
         }
     }
 
-    fun displayType(): String = if (isHysteria1()) app.getString(R.string.hysteria1_unsupported) else ProtocolRegistry.forType(type)?.displayType?.invoke(this) ?: app.getString(R.string.profile_archived)
+    // An archive of a type id that later became active (Tailcat's 29) stays an archive: archivedData says which it is.
+    private fun descriptor() = if (archivedData != null) null else ProtocolRegistry.forType(type)
+
+    fun displayType(): String = if (isHysteria1()) app.getString(R.string.hysteria1_unsupported) else descriptor()?.displayType?.invoke(this) ?: app.getString(R.string.profile_archived)
 
     fun displayName() = requireBean().displayName()
     fun displayAddress() = requireBean().displayAddress()
 
     fun requireBean(): AbstractBean {
-        val descriptor = ProtocolRegistry.forType(type)
+        val descriptor = descriptor()
             ?: return ArchivedBean(type, archivedData ?: byteArrayOf()).apply { initializeDefaultValues() }
         return descriptor.getBean(this) ?: error("Null ${displayType()} profile")
     }
@@ -201,7 +212,7 @@ data class ProxyEntity(
         else -> true
     }
 
-    fun haveSettings() = canBuild() && ProtocolRegistry.forType(type)?.settingsActivityClass != null
+    fun haveSettings() = canBuild() && descriptor()?.settingsActivityClass != null
 
     fun isHysteria1() = when (type) {
         TYPE_HYSTERIA -> hysteriaBean?.protocolVersion == 1
@@ -209,11 +220,13 @@ data class ProxyEntity(
         else -> false
     }
 
-    fun canBuild() = ProtocolRegistry.forType(type)?.canBuild == true && !isHysteria1()
+    fun canBuild() = descriptor()?.canBuild == true && !isHysteria1()
+
+    fun isSelectable() = descriptor()?.selectable != false
 
     fun haveStandardLink(): Boolean {
         requireBean()
-        return ProtocolRegistry.forType(type)?.hasStandardLink == true
+        return descriptor()?.hasStandardLink == true
     }
 
     fun toStdLink(compact: Boolean = false): String {
@@ -223,7 +236,7 @@ data class ProxyEntity(
         if (bean is StandardV2RayBean && bean !is VMessBean && bean !is TrojanBean && bean.hasCertificateChecks()) {
             return bean.toUniversalLink()
         }
-        return ProtocolRegistry.forType(type)?.toStandardLink?.invoke(bean) ?: bean.toUniversalLink()
+        return descriptor()?.toStandardLink?.invoke(bean) ?: bean.toUniversalLink()
     }
 
     fun exportConfig(): Pair<String, String> {
@@ -257,7 +270,7 @@ data class ProxyEntity(
         } to name
     }
 
-    fun needExternal(): Boolean = ProtocolRegistry.forType(type)?.needExternal?.invoke(this) ?: false
+    fun needExternal(): Boolean = descriptor()?.needExternal?.invoke(this) ?: false
 
     fun singMux(): MultiplexOptions? = when (type) {
         TYPE_VMESS -> MultiplexOptions().apply {
@@ -337,7 +350,7 @@ data class ProxyEntity(
 
     fun putBean(bean: AbstractBean): ProxyEntity {
         if (bean is ArchivedBean) {
-            require(ProtocolRegistry.forType(bean.originalType) == null) { "Cannot archive an active profile type" }
+            require(ProtocolRegistry.forLegacyRecord(bean.originalType) == null) { "Cannot archive an active profile type" }
             ProtocolRegistry.clearAllBeans(this)
             type = bean.originalType
             archivedData = KryoConverters.serialize(bean)
@@ -352,7 +365,7 @@ data class ProxyEntity(
 
     fun settingIntent(ctx: Context): Intent? {
         if (!haveSettings()) return null
-        val activityClass = ProtocolRegistry.forType(type)?.settingsActivityClass ?: return null
+        val activityClass = descriptor()?.settingsActivityClass ?: return null
         return Intent(ctx, activityClass).apply {
             putExtra(ProfileSettingsActivity.EXTRA_PROFILE_ID, id)
         }

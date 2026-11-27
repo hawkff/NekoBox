@@ -14,6 +14,7 @@ import xyz.nekobyte.nekobox.fmt.shadowsocksr.ShadowsocksRBean
 import xyz.nekobyte.nekobox.fmt.snell.SnellBean
 import xyz.nekobyte.nekobox.fmt.socks.SOCKSBean
 import xyz.nekobyte.nekobox.fmt.ssh.SSHBean
+import xyz.nekobyte.nekobox.fmt.tailcat.TailcatBean
 import xyz.nekobyte.nekobox.fmt.tailscale.TailscaleBean
 import xyz.nekobyte.nekobox.fmt.trojan.TrojanBean
 import xyz.nekobyte.nekobox.fmt.tuic.TuicBean
@@ -120,6 +121,10 @@ object KryoConverters {
     @TypeConverter
     @JvmStatic
     fun tailscaleDeserialize(bytes: ByteArray?): TailscaleBean? = if (bytes.isNullOrEmpty()) null else deserialize(TailscaleBean(), bytes)
+
+    @TypeConverter
+    @JvmStatic
+    fun tailcatDeserialize(bytes: ByteArray?): TailcatBean? = if (bytes.isNullOrEmpty()) null else deserialize(TailcatBean(), bytes)
 
     @TypeConverter
     @JvmStatic

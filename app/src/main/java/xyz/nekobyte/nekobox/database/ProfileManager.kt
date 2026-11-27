@@ -8,6 +8,7 @@ import xyz.nekobyte.nekobox.aidl.TrafficData
 import xyz.nekobyte.nekobox.fmt.AbstractBean
 import xyz.nekobyte.nekobox.fmt.KryoConverters
 import xyz.nekobyte.nekobox.fmt.buildConfig
+import xyz.nekobyte.nekobox.fmt.tailcat.TailcatIngest
 import xyz.nekobyte.nekobox.fmt.tailscale.pruneTailscaleState
 import xyz.nekobyte.nekobox.ktx.Logs
 import xyz.nekobyte.nekobox.ktx.app
@@ -147,6 +148,7 @@ object ProfileManager {
 
     suspend fun createProfile(groupId: Long, bean: AbstractBean): ProxyEntity {
         bean.applyDefaultValues()
+        TailcatIngest.normalizeAll(listOf(bean))
 
         val profile = ProxyEntity(groupId = groupId).apply {
             id = 0
@@ -160,6 +162,7 @@ object ProfileManager {
 
     suspend fun createProfiles(groupId: Long, beans: List<AbstractBean>) {
         if (beans.isEmpty()) return
+        TailcatIngest.normalizeAll(beans)
         ProfileDatabase.instance.runInTransaction {
             val firstOrder = ProfileDatabase.proxyDao.nextOrder(groupId) ?: 1L
             ProfileDatabase.proxyDao.insert(
@@ -170,6 +173,15 @@ object ProfileManager {
             )
         }
         GroupManager.postReload(groupId)
+    }
+
+    /**
+     * An editor's save: [bean] becomes the settings of the stored row [id], which keeps its traffic and test result.
+     * Null when the row is gone.
+     */
+    suspend fun updateBean(id: Long, bean: AbstractBean): ProxyEntity? {
+        TailcatIngest.normalizeAll(listOf(bean))
+        return ProfileDatabase.proxyDao.updateBean(id, bean)
     }
 
     // A probe may finish after an edit, subscription refresh or restore.

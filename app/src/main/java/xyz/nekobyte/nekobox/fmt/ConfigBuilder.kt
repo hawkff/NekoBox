@@ -349,6 +349,8 @@ fun buildConfig(proxy: ProxyEntity, forTest: Boolean = false, forExport: Boolean
     require(proxy.canBuild()) {
         NekoBox.application.getString(if (proxy.isHysteria1()) R.string.hysteria1_retired else R.string.profile_unsupported)
     }
+    // Every way of selecting a profile ends here; a test of the profile alone still builds it.
+    require(forTest || proxy.isSelectable()) { NekoBox.application.getString(R.string.tailcat_not_selectable) }
     if (proxy.type == TYPE_CONFIG) {
         val bean = proxy.requireBean() as ConfigBean
         if (bean.type == 0) {

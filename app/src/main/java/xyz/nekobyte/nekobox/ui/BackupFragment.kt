@@ -588,10 +588,11 @@ class BackupFragment : NamedFragment(R.layout.layout_backup) {
             // just-changed setting is present in the backup rather than only in the live snapshot.
             DataStore.configurationStore.awaitWrites()
         }
+        val profiles = if (profile) profilesForBackup() else emptyList()
         val out = JSONObject().apply {
-            put("version", BackupFormatV2.VERSION)
+            put("version", BackupFormatV2.versionFor(profiles))
             if (profile) {
-                put("profiles", BackupFormatV2.encodeProfiles(profilesForBackup()))
+                put("profiles", BackupFormatV2.encodeProfiles(profiles))
                 put("groups", BackupFormatV2.encodeGroups(ProfileDatabase.groupDao.allGroups()))
             }
             if (rule) {

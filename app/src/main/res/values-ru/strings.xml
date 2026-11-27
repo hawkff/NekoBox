@@ -758,6 +758,16 @@
     <string name="tailscale_amnezia_wg_sum">Вставьте JSON, который выводит tailscale awg get на узле этого tailnet. Всем узлам, с которыми связывается этот узел, нужны те же настройки. Если пусто, используется обычный WireGuard.</string>
     <string name="tailscale_amnezia_wg_invalid">Неверные настройки AmneziaWG: %s</string>
     <string name="tailscale_only_tcp_443_sum">Передавать весь трафик между узлами через ретранслятор по TCP 443 без UDP. Нужно для цепочки перед Tailscale, иначе прямые соединения с узлами уходят с этого устройства.</string>
+    <string name="tailcat_not_selectable">Tailcat работает рядом с выбранным профилем. Его приложения подключаются к нему сами.</string>
+    <string name="tailcat_address_invalid">Это не адрес Tailcat.</string>
+    <string name="tailcat_address_legacy">Этот адрес Tailcat создан старой версией tailcat. Используйте адрес, который выводит текущая версия tailcat serve.</string>
+    <string name="tailcat_key_invalid">Ключ этого устройства не подходит для Tailcat.</string>
+    <string name="tailcat_relay_list_invalid">Адрес списка ретрансляторов должен начинаться с https, не содержать имени пользователя и фрагмента и быть не длиннее 2048 символов.</string>
+    <string name="tailcat_exit_dns_invalid">DNS-сервер за выходным узлом должен быть IP-адресом.</string>
+    <string name="tailcat_app_invalid">Одна из записей в списке приложений не является именем пакета.</string>
+    <string name="tailcat_unavailable">В этой сборке нет поддержки Tailcat, поэтому профили Tailcat создать нельзя.</string>
+    <string name="tailcat_check_failed">Не удалось проверить адрес Tailcat. Попробуйте ещё раз.</string>
+    <string name="tailcat_subscription_grants_dropped">У профилей Tailcat сменился адрес (%d): их приложения и ключи устройства удалены.</string>
     <string name="kill_switch">Kill switch</string>
     <string name="kill_switch_summary">Блокировать трафик, пока VPN подключается, перезапускается или не работает. Со следующего запуска.</string>
     <string name="problem_report_title">Проверьте отчёт перед отправкой</string>

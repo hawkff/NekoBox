@@ -353,6 +353,126 @@ class NetworkAutomationLifecycleTest {
         }
     }
 
+    // A rule stored with a Tailcat profile, which runs beside the selected one and is never selected itself.
+    @Test
+    fun aRuleForAProfileThatCannotBeSelectedStartsNothing() = withWatcher(Key.MODE_PROXY) { _, callback ->
+        val tailcat = ConfigBuilderTestEnv.io {
+            xyz.nekobyte.nekobox.database.ProfileDatabase.proxyDao.addProxy(
+                xyz.nekobyte.nekobox.database.ProxyEntity(groupId = 1).putBean(
+                    xyz.nekobyte.nekobox.fmt.tailcat.TailcatBean().apply {
+                        initializeDefaultValues()
+                        address = "tcEXAMPLEonlyNOTaREALaddress" + "Fictional0123456789_-".repeat(3)
+                    },
+                ),
+            )
+        }
+        automation(enabled = true, paused = false, connectOnMobile.copy(profileId = tailcat))
+        val network = mobileNetwork(110)
+        try {
+            callback.onAvailable(network)
+            assertNull(await(500) { shadowOf(app).nextStartedService })
+        } finally {
+            callback.onLost(network)
+        }
+    }
+
+    private fun addProfile(bean: xyz.nekobyte.nekobox.fmt.AbstractBean) = ConfigBuilderTestEnv.io {
+        xyz.nekobyte.nekobox.database.ProfileDatabase.proxyDao.addProxy(xyz.nekobyte.nekobox.database.ProxyEntity(groupId = 1).putBean(bean))
+    }
+
+    private fun socksProfile() = addProfile(
+        xyz.nekobyte.nekobox.fmt.socks.SOCKSBean().apply {
+            initializeDefaultValues()
+            serverAddress = "192.0.2.10"
+        },
+    )
+
+    // A manual start in an earlier test can leave the next network held; one reported and lost takes that hold.
+    private fun takePendingHold(callback: ConnectivityManager.NetworkCallback) {
+        val network = mobileNetwork(199)
+        callback.onAvailable(network)
+        callback.onLost(network)
+        idle()
+    }
+
+    private fun reloads() = shadowOf(app).broadcastIntents.filter { it.action == Action.RELOAD }.map { it.getLongExtra(Action.EXTRA_PROFILE_ID, -1L) }
+
+    // A running service is switched only to a profile it can run as the selected one: not to an archive (stored under
+    // Tailcat's id before Tailcat existed) and not to a Tailcat profile, which the builder would refuse after the stop.
+    @Test
+    fun aRunningServiceSwitchesOnlyToAProfileItCanRunAsTheSelectedOne() = withWatcher(Key.MODE_PROXY) { _, callback ->
+        val archive = addProfile(xyz.nekobyte.nekobox.fmt.ArchivedBean(29, byteArrayOf(1, 2, 3)))
+        val tailcat = addProfile(
+            xyz.nekobyte.nekobox.fmt.tailcat.TailcatBean().apply {
+                initializeDefaultValues()
+                address = "tcEXAMPLEonlyNOTaREALaddress" + "Fictional0123456789_-".repeat(3)
+            },
+        )
+        val socks = socksProfile()
+        // Running another profile than the targets, whose ids depend on the earlier tests.
+        DataStore.serviceState = BaseService.State.Connected
+        DataStore.selectedProxy = 0L
+        takePendingHold(callback)
+        val checked = java.util.concurrent.ConcurrentHashMap<Long, Boolean>()
+        NetworkAutomation.queuedSwitchChecked = { id, connectable -> checked[id] = connectable }
+        try {
+            for ((index, target) in listOf(archive, tailcat, socks).withIndex()) {
+                automation(enabled = true, paused = false, connectOnMobile.copy(profileId = target))
+                val network = mobileNetwork(120 + index)
+                try {
+                    callback.onAvailable(network)
+                    // Decided, then given time to reload if it were going to.
+                    assertNotNull(await { checked[target] })
+                    await(if (target == socks) 5_000 else 300) { reloads().takeIf { it.isNotEmpty() } }
+                } finally {
+                    callback.onLost(network)
+                }
+            }
+        } finally {
+            NetworkAutomation.queuedSwitchChecked = { _, _ -> }
+        }
+        assertEquals(mapOf(archive to false, tailcat to false, socks to true), checked.toMap())
+        assertEquals(listOf(socks), reloads())
+    }
+
+    // Turned off by the app's other process while the switch read its profile: written to the database file over a
+    // connection of its own, as that process writes it, which this process's database does not observe; its settings
+    // still say on. The switch does not run.
+    @Test
+    fun aSwitchQueuedBeforeAutomationIsTurnedOffDoesNotRun() = withWatcher(Key.MODE_PROXY) { _, callback ->
+        val socks = socksProfile()
+        // Running another profile than the targets, whose ids depend on the earlier tests.
+        DataStore.serviceState = BaseService.State.Connected
+        DataStore.selectedProxy = 0L
+        takePendingHold(callback)
+        automation(enabled = true, paused = false, connectOnMobile.copy(profileId = socks))
+        runBlocking { DataStore.configurationStore.awaitWrites() }
+        // Written on the switch's thread, read on this one.
+        val cachedOn = java.util.concurrent.atomic.AtomicReference<Boolean?>()
+        NetworkAutomation.queuedSwitchChecked = { _, connectable ->
+            if (connectable) {
+                val off = KeyValuePair(Key.NETWORK_AUTOMATION).put(false)
+                android.database.sqlite.SQLiteDatabase.openDatabase(
+                    checkNotNull(PublicDatabase.database.openHelper.writableDatabase.path),
+                    null,
+                    android.database.sqlite.SQLiteDatabase.OPEN_READWRITE,
+                ).use { it.execSQL("INSERT OR REPLACE INTO KeyValuePair (`key`, valueType, value) VALUES (?, ?, ?)", arrayOf(off.key, off.valueType, off.value)) }
+                // Time an observer of this process would take; the write did not go through it.
+                Thread.sleep(200)
+                cachedOn.set(DataStore.networkAutomation)
+            }
+        }
+        val network = mobileNetwork(130)
+        try {
+            callback.onAvailable(network)
+            assertEquals(true, await { cachedOn.get() })
+            assertNull(await(500) { reloads().takeIf { it.isNotEmpty() } })
+        } finally {
+            NetworkAutomation.queuedSwitchChecked = { _, _ -> }
+            callback.onLost(network)
+        }
+    }
+
     // The VPN cannot run without the permission, and Android 14 and later would not even let the
     // service go to the foreground.
     @Test

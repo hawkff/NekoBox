@@ -1,15 +1,18 @@
 package xyz.nekobyte.nekobox.database
 
 import android.content.ContentValues
+import androidx.room.Room
 import androidx.room.testing.MigrationTestHelper
 import androidx.sqlite.db.framework.FrameworkSQLiteOpenHelperFactory
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
+import xyz.nekobyte.nekobox.fmt.KryoConverters
 
 /**
  * Instrumented test proving the ProfileDatabase 8 -> 9 migration PRESERVES user data
@@ -148,6 +151,80 @@ class ProfileDatabaseMigrationTest {
                 assertEquals("test-uuid-16to17", cursor.getString(8))
                 assertEquals(0L, cursor.getLong(9))
             }
+        }
+    }
+
+    @Test
+    fun migrate17To18_keepsEveryStoredByteAndTheAppReadsTheOldProfiles() {
+        // KryoFormatCompatTest's frozen SOCKS profile.
+        val socks = "020000003139322e302e322e31b03804000002000000757365f2706173f30101000000676f6c64656e2d736f636bf38181"
+            .chunked(2).map { it.toInt(16).toByte() }.toByteArray()
+        helper.createDatabase(TEST_DB, 17).use { db ->
+            db.execSQL(
+                "INSERT INTO proxy_groups (id, userOrder, ungrouped, name, type, `order`, isSelector, frontProxy, landingProxy, autoSelect) " +
+                    "VALUES (1, 1, 1, 'kept group', 0, 0, 0, -1, -1, 0)",
+            )
+            db.execSQL(
+                "INSERT INTO proxy_entities (id, groupId, type, userOrder, tx, rx, lifetimeRx, lifetimeTx, trafficResets, status, ping, uuid, error, socksBean) " +
+                    "VALUES (3, 1, 0, 2, 10, 20, 30, 40, 5, 1, 42, 'test-uuid-17to18', 'kept result', ?)",
+                arrayOf<Any>(socks),
+            )
+        }
+
+        helper.runMigrationsAndValidate(TEST_DB, 18, true).use { db ->
+            db.query("SELECT id, groupId, type, userOrder, tx, rx, lifetimeRx, lifetimeTx, trafficResets, status, ping, uuid, error, socksBean, tailcatBean FROM proxy_entities").use { cursor ->
+                assertEquals("row count after 17->18 migration", 1, cursor.count)
+                assertTrue(cursor.moveToFirst())
+                assertEquals(listOf(3L, 1L, 0L, 2L, 10L, 20L, 30L, 40L, 5L, 1L, 42L), (0..10).map { cursor.getLong(it) })
+                assertEquals("test-uuid-17to18", cursor.getString(11))
+                assertEquals("kept result", cursor.getString(12))
+                assertArrayEquals(socks, cursor.getBlob(13))
+                assertTrue("tailcatBean is nullable", cursor.isNull(14))
+            }
+        }
+
+        // The app's own database class opens the migrated file and reads the profile as it was stored.
+        val database = Room.databaseBuilder(InstrumentationRegistry.getInstrumentation().targetContext, ProfileDatabase::class.java, TEST_DB)
+            .allowMainThreadQueries().build()
+        try {
+            val profile = database.proxyDao().getById(3)!!
+            assertEquals("golden-socks", profile.displayName())
+            assertEquals(ProxyEntity.TYPE_SOCKS, profile.type)
+            assertArrayEquals(socks, KryoConverters.serialize(profile.requireBean()))
+            assertEquals("kept group", database.groupDao().getById(1)!!.name)
+        } finally {
+            database.close()
+        }
+    }
+
+    @Test
+    fun migrate17To18_keepsAnArchiveStoredUnderTailcatsTypeId() {
+        // Before schema 18, type 29 was unknown: the app could keep such a row only as archive bytes.
+        val payload = byteArrayOf(9, 0, -1, 42, 7)
+        helper.createDatabase(TEST_DB, 17).use { db ->
+            db.execSQL(
+                "INSERT INTO proxy_entities (id, groupId, type, userOrder, tx, rx, status, ping, uuid, archivedData) " +
+                    "VALUES (4, 1, 29, 1, 0, 0, 0, 0, '', ?)",
+                arrayOf<Any>(payload),
+            )
+        }
+        helper.runMigrationsAndValidate(TEST_DB, 18, true).use { db ->
+            db.query("SELECT archivedData, tailcatBean FROM proxy_entities WHERE id = 4").use { cursor ->
+                assertTrue(cursor.moveToFirst())
+                assertArrayEquals(payload, cursor.getBlob(0))
+                assertTrue(cursor.isNull(1))
+            }
+        }
+        val database = Room.databaseBuilder(InstrumentationRegistry.getInstrumentation().targetContext, ProfileDatabase::class.java, TEST_DB)
+            .allowMainThreadQueries().build()
+        try {
+            val profile = database.proxyDao().getById(4)!!
+            val archive = profile.requireBean() as xyz.nekobyte.nekobox.fmt.ArchivedBean
+            assertEquals(ProxyEntity.TYPE_TAILCAT, archive.originalType)
+            assertArrayEquals(payload, KryoConverters.serialize(archive))
+            assertTrue(!profile.canBuild())
+        } finally {
+            database.close()
         }
     }
 }

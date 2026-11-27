@@ -201,7 +201,7 @@ abstract class ProfileSettingsActivity<T : AbstractBean>(
             DataStore.forgetProxyExits(listOf(proxyEntity!!.id))
             // The stored row takes the edited settings and keeps the rest: the editor's copy is as old as the editor.
             val edited = (proxyEntity!!.requireBean() as T).apply { serialize() }
-            ProfileDatabase.proxyDao.updateBean(proxyEntity!!.id, edited)?.let { ProfileManager.postUpdate(it) }
+            ProfileManager.updateBean(proxyEntity!!.id, edited)?.let { ProfileManager.postUpdate(it) }
         }
         finish()
     }

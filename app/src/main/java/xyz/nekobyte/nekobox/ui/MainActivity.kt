@@ -417,7 +417,7 @@ class MainActivity :
     private suspend fun finishImportProfile(profile: AbstractBean) {
         val targetId = DataStore.selectedGroupForImport()
 
-        ProfileManager.createProfile(targetId, profile)
+        storeOrExplain({ onMainDispatcher { alert(it).show() } }) { ProfileManager.createProfile(targetId, profile) } ?: return
         val group = ProfileDatabase.groupDao.getById(targetId)?.displayName().orEmpty()
 
         onMainDispatcher {

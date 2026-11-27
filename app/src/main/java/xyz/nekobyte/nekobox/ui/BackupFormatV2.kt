@@ -3,15 +3,29 @@ package xyz.nekobyte.nekobox.ui
 import org.json.JSONArray
 import org.json.JSONObject
 import xyz.nekobyte.nekobox.Key
+import xyz.nekobyte.nekobox.database.ProtocolRegistry
 import xyz.nekobyte.nekobox.database.ProxyEntity
 import xyz.nekobyte.nekobox.database.ProxyGroup
 import xyz.nekobyte.nekobox.database.RuleEntity
 import xyz.nekobyte.nekobox.database.preference.KeyValuePair
+import xyz.nekobyte.nekobox.fmt.ArchivedBean
 import xyz.nekobyte.nekobox.fmt.KryoConverters
+import xyz.nekobyte.nekobox.fmt.tailcat.TailcatBean
 import java.util.Base64
 
 internal object BackupFormatV2 {
     const val VERSION = 2
+
+    /**
+     * A backup that holds an active Tailcat profile: VERSION's format under a version that apps without Tailcat refuse
+     * before they restore anything. They would keep the profile, its device key and apps included, as an archive
+     * whose link a later version shares whole. Every other backup keeps VERSION and stays restorable there.
+     */
+    const val TAILCAT_VERSION = 3
+
+    fun versionFor(profiles: List<ProxyEntity>) = if (profiles.any { it.requireBean() is TailcatBean }) TAILCAT_VERSION else VERSION
+
+    fun readable(version: Int) = version == VERSION || version == TAILCAT_VERSION
 
     // What this device approved, measured or did: plugin signers, the addresses server names resolved to, where proxies left
     // from, what was picked lately, the release it found and the one its banner was dismissed for.
@@ -66,7 +80,11 @@ internal object BackupFormatV2 {
         put("uuid", profile.uuid)
         putNullable("error", profile.error)
         put("dirty", profile.dirty)
-        put("bean", encodeBytes(KryoConverters.serialize(profile.requireBean())))
+        val bean = profile.requireBean()
+        put("archived", bean is ArchivedBean)
+        // An older app restores an archive as it is and shares it whole: one that is a Tailcat profile goes without its
+        // device key and apps, as its share link does. The stored row keeps them.
+        put("bean", encodeBytes(KryoConverters.serialize(if (bean is ArchivedBean) bean.forSharing() else bean)))
     }
 
     fun decodeProfile(json: JSONObject): ProxyEntity = ProxyEntity(
@@ -84,7 +102,9 @@ internal object BackupFormatV2 {
         error = json.optNullableString("error"),
     ).apply {
         dirty = json.optBoolean("dirty", false)
-        putByteArray(decodeBytes(json.getString("bean")))
+        // Records written before Tailcat existed do not say; for them its type id named only an archive.
+        val archived = if (json.has("archived")) json.getBoolean("archived") else ProtocolRegistry.forLegacyRecord(type) == null
+        putByteArray(decodeBytes(json.getString("bean")), archived)
     }
 
     fun encodeGroup(group: ProxyGroup): JSONObject = JSONObject().apply {

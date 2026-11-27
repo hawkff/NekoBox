@@ -867,7 +867,9 @@ open class ConfigurationFragment @JvmOverloads constructor(
             MaterialAlertDialogBuilder(requireContext())
                 .setTitle(R.string.import_preview_title)
                 .setMessage(describe(preview))
-                .setPositiveButton(R.string.import_preview_confirm) { _, _ -> runOnDefaultDispatcher { import(proxies) } }
+                .setPositiveButton(R.string.import_preview_confirm) { _, _ ->
+                    runOnDefaultDispatcher { storeOrExplain({ onMainDispatcher { snackbar(it).show() } }) { import(proxies) } }
+                }
                 .setNegativeButton(android.R.string.cancel, null)
                 .show()
         }
