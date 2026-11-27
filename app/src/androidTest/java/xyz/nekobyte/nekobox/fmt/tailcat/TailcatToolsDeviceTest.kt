@@ -61,6 +61,20 @@ class TailcatToolsDeviceTest {
         )
         assertEquals(pair.publicKey, bean.clientPublicKey)
 
+        // Exit DNS with the device's own inet_pton: what netip.ParseAddr in the sidecar refuses is refused here too.
+        fun accepted(dns: String) = runCatching {
+            TailcatIngest.checkSyntax(
+                TailcatBean().apply {
+                    address = fictional
+                    exitDns = dns
+                },
+            )
+        }.isSuccess
+        val refusedDns = listOf("01.1.1.1", "1.1.1.01", "001.002.003.004", "::ffff:01.1.1.1", "256.1.1.1", "1.1.1", "1.1.1.1:53", "[2606:4700::1111]", "dns.google")
+        assertEquals(emptyList<String>(), refusedDns.filter(::accepted))
+        val valid = listOf("1.1.1.1", "0.0.0.0", "10.0.0.1", "2606:4700:4700::1111", "::ffff:192.0.2.53", "::01")
+        assertEquals(valid, valid.filter(::accepted))
+
         for (answer in answers) {
             assertFalse(answer.contains(fictional) || answer.contains("example.com"))
             if (!answer.contains("\"private\"")) assertFalse(answer.contains(pair.privateKey))

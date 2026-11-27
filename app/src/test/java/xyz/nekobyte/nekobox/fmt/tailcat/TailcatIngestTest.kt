@@ -158,14 +158,7 @@ class TailcatIngestTest {
         runBlocking { TailcatIngest.normalize(bean { derpMapUrl = "https://relays.example/derp.json" }) }
     }
 
-    @Test
-    fun exitDnsIsAnAddressLiteral() {
-        val invalid = app.getString(R.string.tailcat_exit_dns_invalid)
-        for (dns in listOf("dns.google", "one.one.one.one", "[2606:4700::1111]", "1.1.1.1:53", "256.1.1.1")) {
-            assertEquals(dns, invalid, refusal(bean { exitDns = dns }))
-        }
-        for (dns in listOf("", "1.1.1.1", "2606:4700:4700::1111")) runBlocking { TailcatIngest.normalize(bean { exitDns = dns }) }
-    }
+    // Exit DNS goes through inet_pton, which Robolectric does not provide: TailcatToolsDeviceTest checks it on a device.
 
     @Test
     fun appsArePackageNames() {

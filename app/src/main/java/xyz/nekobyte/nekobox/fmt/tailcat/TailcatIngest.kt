@@ -3,7 +3,7 @@ package xyz.nekobyte.nekobox.fmt.tailcat
 import xyz.nekobyte.nekobox.R
 import xyz.nekobyte.nekobox.fmt.AbstractBean
 import xyz.nekobyte.nekobox.ktx.app
-import xyz.nekobyte.nekobox.ktx.isIpAddress
+import xyz.nekobyte.nekobox.ktx.parseNumericAddress
 import java.net.URI
 import java.net.URISyntaxException
 
@@ -32,8 +32,9 @@ object TailcatIngest {
         bean.derpMapUrl = bean.derpMapUrl!!.trim()
         if (bean.derpMapUrl!!.isNotEmpty() && !isRelayListUrl(bean.derpMapUrl!!)) refuse(R.string.tailcat_relay_list_invalid)
         bean.exitDns = bean.exitDns!!.trim()
-        // A literal the sidecar can parse: brackets are a URL's, not an address's.
-        if (bean.exitDns!!.isNotEmpty() && (bean.exitDns!!.startsWith("[") || !bean.exitDns!!.isIpAddress())) refuse(R.string.tailcat_exit_dns_invalid)
+        // What the sidecar's netip.ParseAddr takes: an address inet_pton reads (no name, brackets or port) whose IPv4
+        // parts, also in an IPv6 address's tail, have no leading zero, which Android's inet_pton accepts.
+        if (bean.exitDns!!.isNotEmpty() && (bean.exitDns.parseNumericAddress() == null || hasLeadingZeroPart(bean.exitDns!!))) refuse(R.string.tailcat_exit_dns_invalid)
         bean.apps = bean.apps!!.map { it.trim() }.filter { it.isNotEmpty() }.distinct().toMutableList()
         // Not named in the refusal: a key or an address pasted into the list would be repeated.
         if (!bean.apps!!.all { PACKAGE_NAME.matches(it) }) refuse(R.string.tailcat_app_invalid)
@@ -64,6 +65,10 @@ object TailcatIngest {
     /** [normalize] for each Tailcat bean among [beans]; the others are left as they are. */
     suspend fun normalizeAll(beans: Iterable<AbstractBean>) {
         for (bean in beans) if (bean is TailcatBean) normalize(bean)
+    }
+
+    private fun hasLeadingZeroPart(address: String) = address.substringAfterLast(':').split('.').let { parts ->
+        parts.size > 1 && parts.any { it.length > 1 && it.startsWith('0') }
     }
 
     private fun isRelayListUrl(url: String): Boolean {
