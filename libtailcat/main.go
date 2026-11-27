@@ -193,13 +193,19 @@ func run(stdin io.Reader, stdout io.Writer) int {
 	}
 
 	protect := &protector{path: os.Getenv("TAILCAT_PROTECT_PATH"), ev: ev, trace: cfg.Diag.SocketEvents, inodes: map[uint64]bool{}}
+	bootstrap := installResolvers(cfg.DNSSocket, ev)
+	resolve := func(ctx context.Context, name string) (netip.Addr, netip.Addr, error) {
+		return lookupBoth(ctx, bootstrap, name)
+	}
 	if protect.path != "" {
 		installProtect(protect)
+		installHTTP(resolve, protect)
+	} else {
+		installHTTP(resolve, nil)
 	}
 	if protect.trace {
 		go protect.traceClosed()
 	}
-	installResolvers(cfg.DNSSocket, ev)
 	if cfg.Diag.RelayOnly {
 		envknob.Setenv("TS_DEBUG_ALWAYS_USE_DERP", "true")
 	}
@@ -213,16 +219,23 @@ func run(stdin io.Reader, stdout io.Writer) int {
 	} else if info.ServerDiscoPublic.IsZero() {
 		ev.fail("address_legacy")
 	} else {
-		client := &tailcat.Client{
-			Server:     tailcat.Addr(cfg.Address),
-			Key:        clientKey,
-			Logf:       logger.Discard,
-			DERPMapURL: cfg.DERPMapURL,
+		// The client is made on first use: relays the address names only by host get their addresses then.
+		newClient := func(ctx context.Context) (*tailcat.Client, error) {
+			if err := fillRelayAddresses(ctx, resolve, info.Region); err != nil {
+				return nil, err
+			}
+			client := &tailcat.Client{
+				Server:     info.Addr(),
+				Key:        clientKey,
+				Logf:       logger.Discard,
+				DERPMapURL: cfg.DERPMapURL,
+			}
+			if cfg.CacheDir != "" {
+				client.DERPMapCache = derpMapCache{dir: cfg.CacheDir}
+			}
+			return client, nil
 		}
-		if cfg.CacheDir != "" {
-			client.DERPMapCache = derpMapCache{dir: cfg.CacheDir}
-		}
-		s.tunnel = &clientTunnel{client: client, ev: ev}
+		s.tunnel = &clientTunnel{newClient: newClient, ev: ev}
 		exchange := exitExchange(s.tunnel, netip.MustParseAddr(cfg.ExitDNS))
 		s.lookup = func(ctx context.Context, name string) (netip.Addr, error) { return exitLookup(ctx, exchange, name) }
 	}

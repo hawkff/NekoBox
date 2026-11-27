@@ -14,11 +14,6 @@ import (
 	"tailscale.com/net/dnscache"
 )
 
-// Every name lookup of the sidecar must yield at most one address. With two or more, Go's resolver sorts them
-// by RFC 6724 (net/addrselect.go), which opens a plain UDP socket per candidate to find its source address:
-// INET sockets that no protect hook ever sees. Both lookup paths therefore avoid that sort: the exit node's DNS
-// is asked without net.Resolver, and the bootstrap resolver answers each query with at most one address.
-
 const (
 	dnsTimeout       = 10 * time.Second
 	udpAnswerTimeout = 3 * time.Second
@@ -26,9 +21,8 @@ const (
 )
 
 var (
-	errReservedName   = errors.New("names under .tailcat are never resolved")
-	errMalformedQuery = errors.New("malformed DNS query")
-	errBadAnswer      = errors.New("unexpected DNS answer")
+	errReservedName = errors.New("names under .tailcat are never resolved")
+	errBadAnswer    = errors.New("unexpected DNS answer")
 )
 
 // dnsExchange sends one DNS message and returns the answer.
@@ -82,6 +76,10 @@ func newQuery(name string, qtype dnsmessage.Type) ([]byte, uint16, error) {
 
 // firstAddress asks for name's records of qtype (A or AAAA) and returns the first one; none is the zero Addr.
 func firstAddress(ctx context.Context, exchange dnsExchange, name string, qtype dnsmessage.Type) (netip.Addr, error) {
+	name = normalizeName(name)
+	if reservedName(name) {
+		return netip.Addr{}, errReservedName
+	}
 	query, id, err := newQuery(name, qtype)
 	if err != nil {
 		return netip.Addr{}, err
@@ -160,122 +158,44 @@ func udpExchange(ctx context.Context, t tunnel, destination netip.AddrPort, quer
 	return answer[:n], err
 }
 
-// installResolvers sends the sidecar's own lookups to the core's DNS endpoint: net.DefaultResolver (the relay
-// list fetch, any dial by name) and the dnscache resolver the relay client uses. dnscache's bootstrap fallback
-// over Tailscale's relays (net/dnsfallback) is installed only by Tailscale's control client, which tailcat
-// never creates; it is cleared here so that a failed lookup can only fail.
-func installResolvers(dnsSocket string, ev *events) {
-	bootstrap := bootstrapResolver(dnsSocket, ev)
-	net.DefaultResolver.PreferGo = true
-	net.DefaultResolver.Dial = bootstrap.Dial
-	dnscache.Get().Forward = bootstrap
-	dnscache.Get().LookupIPFallback = nil
+// lookupBoth resolves name once for both families through exchange: its first A record and its first AAAA
+// record (each zero when there is none). It fails only when neither family has an address.
+func lookupBoth(ctx context.Context, exchange dnsExchange, name string) (v4, v6 netip.Addr, err error) {
+	v4, err4 := firstAddress(ctx, exchange, name, dnsmessage.TypeA)
+	v6, err6 := firstAddress(ctx, exchange, name, dnsmessage.TypeAAAA)
+	if !v4.IsValid() && !v6.IsValid() {
+		if err = errors.Join(err4, err6); err == nil {
+			err = errors.New("no addresses")
+		}
+	}
+	return v4, v6, err
 }
 
-// bootstrapResolver answers through the core's DNS endpoint on dnsSocket, so the system resolver is never asked
-// and nothing enters the VPN, and gives each query at most one address (see the note at the top).
-func bootstrapResolver(dnsSocket string, ev *events) *net.Resolver {
-	exchange := streamExchange(func(ctx context.Context) (net.Conn, error) {
+var errLibraryLookup = errors.New("the sidecar resolves names itself")
+
+// installResolvers takes name resolution away from Go's resolver and returns the sidecar's own: a query to the
+// core's DNS endpoint on dnsSocket, which never asks the system resolver and never enters the VPN. Go's
+// resolver sorts two or more addresses by RFC 6724 (net/addrselect.go), opening a plain UDP socket per
+// candidate that no protect hook sees, and reads the hosts file before any DNS server. So the sidecar dials
+// numbers only: it resolves the relay list host itself (installHTTP) and fills in the addresses of relays named
+// only by host before the library sees them (fillRelayAddresses). net.DefaultResolver and dnscache's resolver
+// then refuse every DNS question, so a path that still asked them fails instead of falling through; dnscache's
+// bootstrap fallback over Tailscale's relays (net/dnsfallback), installed only by Tailscale's control client
+// that tailcat never creates, is cleared too.
+func installResolvers(dnsSocket string, ev *events) dnsExchange {
+	refusing := &net.Resolver{PreferGo: true, Dial: func(context.Context, string, string) (net.Conn, error) {
+		ev.fail("lookup_refused")
+		return nil, errLibraryLookup
+	}}
+	net.DefaultResolver.PreferGo = true
+	net.DefaultResolver.Dial = refusing.Dial
+	dnscache.Get().Forward = refusing
+	dnscache.Get().LookupIPFallback = nil
+	return streamExchange(func(ctx context.Context) (net.Conn, error) {
 		conn, err := dialOwnSocket(ctx, dnsSocket)
 		if err != nil {
 			ev.fail("dns_unavailable")
 		}
 		return conn, err
 	})
-	return &net.Resolver{PreferGo: true, Dial: func(ctx context.Context, _, _ string) (net.Conn, error) {
-		return &oneAddressConn{ctx: ctx, exchange: exchange}, nil
-	}}
-}
-
-// oneAddressConn is what the Go resolver dials: it takes one length-prefixed query per Write and answers it
-// itself. It is only a net.Conn, never a net.PacketConn, so the resolver keeps stream framing.
-type oneAddressConn struct {
-	ctx      context.Context
-	exchange dnsExchange
-	deadline time.Time
-	answer   []byte
-}
-
-func (c *oneAddressConn) Write(b []byte) (int, error) {
-	if len(b) < 2 || int(binary.BigEndian.Uint16(b)) != len(b)-2 {
-		return 0, errMalformedQuery
-	}
-	ctx := c.ctx
-	if !c.deadline.IsZero() {
-		var cancel context.CancelFunc
-		ctx, cancel = context.WithDeadline(ctx, c.deadline)
-		defer cancel()
-	}
-	answer, err := answerOneAddress(ctx, c.exchange, b[2:])
-	if err != nil {
-		return 0, err
-	}
-	c.answer = append(binary.BigEndian.AppendUint16(nil, uint16(len(answer))), answer...)
-	return len(b), nil
-}
-
-func (c *oneAddressConn) Read(b []byte) (int, error) {
-	if len(c.answer) == 0 {
-		return 0, io.EOF
-	}
-	n := copy(b, c.answer)
-	c.answer = c.answer[n:]
-	return n, nil
-}
-
-func (c *oneAddressConn) Close() error                       { return nil }
-func (c *oneAddressConn) LocalAddr() net.Addr                { return &net.UnixAddr{Name: "bootstrap", Net: "unix"} }
-func (c *oneAddressConn) RemoteAddr() net.Addr               { return &net.UnixAddr{Name: "dns", Net: "unix"} }
-func (c *oneAddressConn) SetDeadline(t time.Time) error      { c.deadline = t; return nil }
-func (c *oneAddressConn) SetReadDeadline(t time.Time) error  { return nil }
-func (c *oneAddressConn) SetWriteDeadline(t time.Time) error { return c.SetDeadline(t) }
-
-// answerOneAddress answers query through exchange with at most one address: an A query keeps its first A
-// record, an AAAA query is answered empty when the name has an A record and keeps its first AAAA record
-// otherwise. An "ip" lookup asks both, so it ends with one address. Other types pass unchanged; reserved
-// names are never sent.
-func answerOneAddress(ctx context.Context, exchange dnsExchange, query []byte) ([]byte, error) {
-	var request dnsmessage.Message
-	if err := request.Unpack(query); err != nil || len(request.Questions) != 1 {
-		return nil, errMalformedQuery
-	}
-	question := request.Questions[0]
-	if reservedName(normalizeName(question.Name.String())) {
-		return nil, errReservedName
-	}
-	switch question.Type {
-	case dnsmessage.TypeA, dnsmessage.TypeAAAA:
-	default:
-		return exchange(ctx, query)
-	}
-	if question.Type == dnsmessage.TypeAAAA {
-		if address, err := firstAddress(ctx, exchange, normalizeName(question.Name.String()), dnsmessage.TypeA); err == nil && address.IsValid() {
-			empty := dnsmessage.Message{
-				Header: dnsmessage.Header{ID: request.ID, Response: true, RecursionDesired: request.RecursionDesired,
-					RecursionAvailable: true},
-				Questions: request.Questions,
-			}
-			return empty.Pack()
-		}
-	}
-	raw, err := exchange(ctx, query)
-	if err != nil {
-		return nil, err
-	}
-	var answer dnsmessage.Message
-	if err := answer.Unpack(raw); err != nil {
-		return nil, errBadAnswer
-	}
-	kept, found := answer.Answers[:0], false
-	for _, record := range answer.Answers {
-		if record.Header.Type == dnsmessage.TypeA || record.Header.Type == dnsmessage.TypeAAAA {
-			if record.Header.Type != question.Type || found {
-				continue
-			}
-			found = true
-		}
-		kept = append(kept, record)
-	}
-	answer.Answers, answer.Authorities, answer.Additionals = kept, nil, nil
-	return answer.Pack()
 }

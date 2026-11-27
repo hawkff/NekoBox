@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"net"
-	"net/http"
 	"os"
 	"strconv"
 	"strings"
@@ -70,18 +69,6 @@ func (p *protector) protect(fd int) error {
 		}
 	}
 	return nil
-}
-
-// installHTTPProtect gives the relay list fetch (http.DefaultClient, outside netns) the same protection.
-func installHTTPProtect(p *protector) {
-	dialer := &net.Dialer{Timeout: 30 * time.Second, KeepAlive: 30 * time.Second, Control: func(_, _ string, raw syscall.RawConn) error {
-		var protectErr error
-		if err := raw.Control(func(fd uintptr) { protectErr = p.protect(int(fd)) }); err != nil {
-			return err
-		}
-		return protectErr
-	}}
-	http.DefaultTransport.(*http.Transport).DialContext = dialer.DialContext
 }
 
 func (p *protector) send(fd int) error {

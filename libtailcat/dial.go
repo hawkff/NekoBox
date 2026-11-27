@@ -7,6 +7,7 @@ import (
 	"net/netip"
 	"regexp"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -34,17 +35,30 @@ type tunnel interface {
 	DiscoPing(ctx context.Context) (*ipnstate.PingResult, error)
 }
 
-// clientTunnel brings the client up on first use and reports the outcome as events.
+// clientTunnel makes the client and brings it up on first use and reports the outcome as events.
 type clientTunnel struct {
-	client *tailcat.Client
-	ev     *events
-	isUp   atomic.Bool
+	newClient func(ctx context.Context) (*tailcat.Client, error)
+	ev        *events
+	mu        sync.Mutex
+	client    *tailcat.Client // set once up has made it
+	isUp      atomic.Bool
 }
 
 func (t *clientTunnel) up(ctx context.Context) error {
 	if t.isUp.Load() {
 		return nil
 	}
+	t.mu.Lock()
+	if t.client == nil {
+		client, err := t.newClient(ctx)
+		if err != nil {
+			t.mu.Unlock()
+			t.ev.fail("map_unavailable")
+			return err
+		}
+		t.client = client
+	}
+	t.mu.Unlock()
 	if _, err := t.client.Ping(ctx); err != nil {
 		if strings.Contains(err.Error(), "fetching DERPMap") {
 			t.ev.fail("map_unavailable")

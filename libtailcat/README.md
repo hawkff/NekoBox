@@ -60,7 +60,7 @@ Events (stdout, one JSON object per line, never an address, a key or a peer endp
 `X-Tailcat-Relay` carry the region code only when it is 2 to 8 lowercase letters, as in the default relay list, and
 are left out otherwise, since a custom list or an embedded relay can put a host name or an address there),
 `{"event":"error","code":"..."}` with `address_invalid`, `address_legacy`, `no_answer`, `protect_refused`,
-`dns_unavailable`, `map_unavailable` or `key_busy`, each printed once until another error or `up`, and audit
+`dns_unavailable`, `map_unavailable`, `lookup_refused`, `key_busy` or `socket_busy`, each printed once until another error or `up`, and audit
 answers. Library logging is discarded; stderr stays empty.
 
 Exit codes: 0 stop (stdin closed, SIGTERM); 1 crash, also the early exit `diag.exit_after_ms` asks for; 2 config
@@ -100,20 +100,26 @@ first byte, and a frame written to the stream must be taken within 10 s, or the 
 
 ## Lookups of the sidecar itself
 
-`net.DefaultResolver` and `dnscache.Get().Forward` are replaced by a Go resolver that sends length-prefixed queries
-to `dns_socket` (served by the core's `tailcat` outbound) over a connection that exposes only `net.Conn`, so the
-Go resolver keeps stream framing. Queries for `.tailcat` names are refused before they are sent.
+The sidecar resolves every name it dials itself and dials numbers only. Go's resolver is never used for a name:
+with two or more addresses it sorts them by RFC 6724 (`net/addrselect.go`), opening a plain UDP socket per
+candidate that no protect hook sees, and it reads the hosts file before asking any DNS server.
 
-Every lookup yields at most one address: an A answer keeps its first record, an AAAA question is answered empty
-when the name has an A record. With two or more addresses Go's resolver sorts them by RFC 6724
-(`net/addrselect.go`), which opens a plain UDP socket per candidate that no protect hook sees. Names behind the
-exit node are resolved without `net.Resolver` (first A record, else first AAAA). A consequence: a relay named only
-by host is reached over IPv4 when it has an IPv4 address. Names in the hosts file (`/system/etc/hosts`: only
-`localhost`, one address) still go through the Go resolver's own path.
+- Its own resolution sends length-prefixed A and AAAA queries for a name, once, to `dns_socket` (served by the
+  core's `tailcat` outbound, answered by Direct DNS) and keeps the first A and the first AAAA record. It never reads
+  the hosts file. `.tailcat` names are refused before anything is sent.
+- The relay list host (`http.DefaultTransport`, which only the relay list fetch uses) is dialed at those numbers,
+  IPv4 first, without a proxy.
+- Relays named only by host, in a fetched relay list and in an address that embeds its relay, get both families'
+  addresses filled in before the library sees them (`"none"` for a family without one, the library's "do not use
+  this family"), so the library dials numbers; IPv6 dials of a dual-stack relay keep its AAAA. A relay name that
+  does not resolve fails the fetch (or the first connection) instead of being left to the library.
+- `net.DefaultResolver` and dnscache's resolver refuse every DNS question; a library path that still asked them
+  fails and prints `{"event":"error","code":"lookup_refused"}`.
 
 `tailscale.com/net/dnsfallback` and `tailscale.com/control/controlclient` are linked into the binary (plan 5.5
 assumed they were not): tailcat imports packages that import them. Neither can run here. dnsfallback's bootstrap
 lookups through Tailscale's relays are installed only as a `dnscache.Resolver.LookupIPFallback` by the control
 client (`control/controlclient/direct.go`, `control/controlhttp`) and by logtail (`logpolicy`, omitted by the
 build tags); tailcat never creates a control client. The sidecar also clears `dnscache.Get().LookupIPFallback` at
-start, so a relay named only by host with failed DNS fails instead of falling back.
+start, and relays named only by host never reach dnscache: with failed DNS such a relay fails instead of falling
+back.

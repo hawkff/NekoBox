@@ -5,11 +5,13 @@ import (
 	"bytes"
 	"context"
 	"encoding/binary"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"net"
 	"net/http"
+	"net/http/httptest"
 	"net/netip"
 	"os"
 	"path/filepath"
@@ -24,6 +26,7 @@ import (
 	"golang.org/x/net/dns/dnsmessage"
 	"tailscale.com/ipn/ipnstate"
 	"tailscale.com/net/dnscache"
+	"tailscale.com/tailcfg"
 )
 
 // fakeTunnel records what the sidecar asks of the tunnel and connects every dial to local test servers.
@@ -655,7 +658,7 @@ func TestExitDNSTruncatedAnswerUsesTCP(t *testing.T) {
 	}
 }
 
-func installBootstrap(t *testing.T, dnsSocket string, ev *events) {
+func installBootstrap(t *testing.T, dnsSocket string, ev *events) dnsExchange {
 	t.Helper()
 	preferGo, dial := net.DefaultResolver.PreferGo, net.DefaultResolver.Dial
 	forward, fallback := dnscache.Get().Forward, dnscache.Get().LookupIPFallback
@@ -663,47 +666,49 @@ func installBootstrap(t *testing.T, dnsSocket string, ev *events) {
 		net.DefaultResolver.PreferGo, net.DefaultResolver.Dial = preferGo, dial
 		dnscache.Get().Forward, dnscache.Get().LookupIPFallback = forward, fallback
 	})
-	installResolvers(dnsSocket, ev)
+	return installResolvers(dnsSocket, ev)
 }
 
-func TestBootstrapResolver(t *testing.T) {
+// serveDNSSocket answers length-prefixed queries on a unix socket in a fresh directory and reports each name.
+func serveDNSSocket(t *testing.T, answers map[string][]netip.Addr) (string, chan string) {
+	t.Helper()
 	dnsSocket := filepath.Join(shortDir(t), "dns.sock")
 	listener, err := net.Listen("unix", dnsSocket)
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer listener.Close()
+	t.Cleanup(func() { listener.Close() })
 	asked := make(chan string, 64)
-	go serveDNSStream(listener, map[string][]netip.Addr{
-		"relay.example.":   {netip.MustParseAddr("192.0.2.44"), netip.MustParseAddr("192.0.2.45"), netip.MustParseAddr("2001:db8::44")},
+	go serveDNSStream(listener, answers, asked)
+	return dnsSocket, asked
+}
+
+// The sidecar resolves names itself, once per name for both families, through the core's DNS endpoint; Go's
+// resolver (net.DefaultResolver and dnscache) refuses every DNS question and never reaches the endpoint.
+func TestSidecarResolvesNamesItself(t *testing.T) {
+	dnsSocket, asked := serveDNSSocket(t, map[string][]netip.Addr{
+		"relay.example.":   {netip.MustParseAddr("192.0.2.44"), netip.MustParseAddr("192.0.2.45"), netip.MustParseAddr("2001:db8::44"), netip.MustParseAddr("2001:db8::45")},
 		"v6relay.example.": {netip.MustParseAddr("2001:db8::46"), netip.MustParseAddr("2001:db8::47")},
-	}, asked)
+	})
 	var out bytes.Buffer
 	ev := &events{out: &out}
 	dnscache.Get().LookupIPFallback = func(context.Context, string) ([]netip.Addr, error) { return nil, errors.New("fallback used") }
-	installBootstrap(t, dnsSocket, ev)
+	bootstrap := installBootstrap(t, dnsSocket, ev)
 	if dnscache.Get().LookupIPFallback != nil {
 		t.Fatal("dnscache keeps a bootstrap fallback")
 	}
-
-	// Each lookup yields one address, so Go's RFC 6724 sort (and its route probe sockets) never runs.
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	for _, lookup := range []struct{ network, name, want string }{
-		{"ip", "relay.example", "192.0.2.44"},
-		{"ip4", "relay.example", "192.0.2.44"},
-		{"ip6", "v6relay.example", "2001:db8::46"},
-		{"ip", "v6relay.example", "2001:db8::46"},
+	for _, lookup := range []struct{ name, v4, v6 string }{
+		{"relay.example", "192.0.2.44", "2001:db8::44"},
+		{"v6relay.example", "invalid IP", "2001:db8::46"},
 	} {
-		addresses, err := net.DefaultResolver.LookupNetIP(ctx, lookup.network, lookup.name)
-		if err != nil || len(addresses) != 1 || addresses[0] != netip.MustParseAddr(lookup.want) {
-			t.Fatalf("net.DefaultResolver %s %s: %v %v", lookup.network, lookup.name, addresses, err)
+		v4, v6, err := lookupBoth(ctx, bootstrap, lookup.name)
+		if err != nil || v4.String() != lookup.v4 || v6.String() != lookup.v6 {
+			t.Fatalf("%s: %v %v %v", lookup.name, v4, v6, err)
 		}
 	}
-	if ip, _, all, err := dnscache.Get().LookupIP(ctx, "relay.example"); err != nil || ip != netip.MustParseAddr("192.0.2.44") || len(all) != 1 {
-		t.Fatalf("dnscache: %v %v %v", ip, all, err)
-	}
-	if _, err := net.DefaultResolver.LookupNetIP(ctx, "ip", "relay.tailcat"); err == nil {
+	if _, _, err := lookupBoth(ctx, bootstrap, "relay.tailcat"); err == nil {
 		t.Fatal("a .tailcat name was resolved")
 	}
 	for len(asked) > 0 {
@@ -711,22 +716,185 @@ func TestBootstrapResolver(t *testing.T) {
 			t.Fatalf("the DNS endpoint was asked %q", name)
 		}
 	}
-	var conn net.Conn = &oneAddressConn{}
-	if _, ok := conn.(net.PacketConn); ok {
-		t.Fatal("the bootstrap connection is a PacketConn: the Go resolver would use UDP framing")
+
+	for _, network := range []string{"ip", "ip4", "ip6"} {
+		if addresses, err := net.DefaultResolver.LookupNetIP(ctx, network, "relay.example"); err == nil {
+			t.Fatalf("net.DefaultResolver %s answered %v", network, addresses)
+		}
+	}
+	if _, _, _, err := dnscache.Get().LookupIP(ctx, "relay.example"); err == nil {
+		t.Fatal("dnscache answered")
+	}
+	if len(asked) != 0 {
+		t.Fatal("Go's resolver reached the DNS endpoint")
+	}
+	if !strings.Contains(out.String(), `"code":"lookup_refused"`) {
+		t.Fatalf("events %q", out.String())
 	}
 
-	listener.Close()
 	os.Remove(dnsSocket)
-	net.DefaultResolver.LookupNetIP(ctx, "ip4", "other.example")
+	lookupBoth(ctx, bootstrap, "other.example")
 	if !strings.Contains(out.String(), `"code":"dns_unavailable"`) {
 		t.Fatalf("events %q", out.String())
 	}
 }
 
-// TestBootstrapResolverRealName resolves a real name through a DNS endpoint that forwards to a public resolver
-// over TCP, as the core's endpoint does through Direct DNS. Set TAILCAT_TEST_NETWORK=1 to run it.
-func TestBootstrapResolverRealName(t *testing.T) {
+// testResolve answers like lookupBoth from a table; flaky.example's A query fails every other time.
+func testResolve(flaky *atomic.Int32) resolveFunc {
+	table := map[string][2]string{
+		"dual.example":   {"192.0.2.10", "2001:db8::10"},
+		"v4only.example": {"192.0.2.11", ""},
+		"v6only.example": {"", "2001:db8::12"},
+		"flaky.example":  {"192.0.2.13", "2001:db8::13"},
+	}
+	return func(_ context.Context, name string) (netip.Addr, netip.Addr, error) {
+		entry, ok := table[name]
+		if !ok {
+			return netip.Addr{}, netip.Addr{}, errors.New("no such host")
+		}
+		if name == "flaky.example" && flaky.Add(1)%2 == 0 {
+			entry[0] = ""
+		}
+		v4, _ := netip.ParseAddr(entry[0])
+		v6, _ := netip.ParseAddr(entry[1])
+		return v4, v6, nil
+	}
+}
+
+// Relays named only by host get both families' addresses from one resolution per name, so the library dials
+// numbers: a dual-stack relay keeps its IPv6 address for IPv6 dials, a missing family becomes "none", a name
+// asked twice in one fill gets one consistent answer, and a name that does not resolve fails the fill.
+func TestFillRelayAddresses(t *testing.T) {
+	var flaky atomic.Int32
+	node := func(host, v4, v6 string) *tailcfg.DERPNode {
+		return &tailcfg.DERPNode{Name: host, HostName: host, IPv4: v4, IPv6: v6}
+	}
+	regions := []*tailcfg.DERPRegion{
+		{RegionID: 900, Nodes: []*tailcfg.DERPNode{node("dual.example", "", ""), node("v4only.example", "", ""), node("v6only.example", "", "")}},
+		{RegionID: 901, Nodes: []*tailcfg.DERPNode{node("flaky.example", "", ""), node("flaky.example", "", ""), node("dual.example", "203.0.113.1", ""), node("192.0.2.99", "", "")}},
+		nil,
+	}
+	if err := fillRelayAddresses(context.Background(), testResolve(&flaky), regions); err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	for _, region := range regions[:2] {
+		for _, n := range region.Nodes {
+			got = append(got, n.HostName+" "+n.IPv4+" "+n.IPv6)
+		}
+	}
+	want := []string{
+		"dual.example 192.0.2.10 2001:db8::10", "v4only.example 192.0.2.11 none", "v6only.example none 2001:db8::12",
+		"flaky.example 192.0.2.13 2001:db8::13", "flaky.example 192.0.2.13 2001:db8::13", "dual.example 203.0.113.1 2001:db8::10",
+		"192.0.2.99 192.0.2.99 none",
+	}
+	if fmt.Sprint(got) != fmt.Sprint(want) {
+		t.Fatalf("filled\n%v\nwant\n%v", got, want)
+	}
+	if flaky.Load() != 1 {
+		t.Fatalf("flaky.example resolved %d times in one fill", flaky.Load())
+	}
+	missing := []*tailcfg.DERPRegion{{RegionID: 902, Nodes: []*tailcfg.DERPNode{node("missing.example", "", "")}}}
+	if err := fillRelayAddresses(context.Background(), testResolve(&flaky), missing); err == nil {
+		t.Fatal("an unresolvable relay was left for the library")
+	}
+}
+
+// Names in the hosts file, two families included, never decide what the sidecar dials: its resolution asks only
+// the DNS endpoint. Needs root to edit /etc/hosts for the test.
+func TestOwnResolutionIgnoresTheHostsFile(t *testing.T) {
+	if os.Getuid() != 0 {
+		t.Skip("needs root to edit /etc/hosts")
+	}
+	original, err := os.ReadFile("/etc/hosts")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.WriteFile("/etc/hosts", original, 0o644) })
+	entries := "\n192.0.2.77 hosts.w1ab.test\n2001:db8::77 hosts.w1ab.test\n"
+	if err := os.WriteFile("/etc/hosts", append(append([]byte{}, original...), entries...), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	dnsSocket, _ := serveDNSSocket(t, map[string][]netip.Addr{"hosts.w1ab.test.": {netip.MustParseAddr("192.0.2.88"), netip.MustParseAddr("2001:db8::88")}})
+	bootstrap := installBootstrap(t, dnsSocket, &events{out: io.Discard})
+	resolve := func(ctx context.Context, name string) (netip.Addr, netip.Addr, error) {
+		return lookupBoth(ctx, bootstrap, name)
+	}
+	regions := []*tailcfg.DERPRegion{{RegionID: 900, Nodes: []*tailcfg.DERPNode{{Name: "h", HostName: "hosts.w1ab.test"}}}}
+	if err := fillRelayAddresses(context.Background(), resolve, regions); err != nil {
+		t.Fatal(err)
+	}
+	if n := regions[0].Nodes[0]; n.IPv4 != "192.0.2.88" || n.IPv6 != "2001:db8::88" {
+		t.Fatalf("relay filled from the hosts file: %s %s", n.IPv4, n.IPv6)
+	}
+}
+
+// The relay list the library fetches comes back with its relays' addresses filled in; a relay that cannot be
+// resolved fails the fetch.
+func TestRelayListTransport(t *testing.T) {
+	list := `{"Regions":{"900":{"RegionID":900,"RegionCode":"x","Nodes":[{"Name":"900a","RegionID":900,"HostName":"dual.example"},{"Name":"900b","RegionID":900,"HostName":"other.example","IPv4":"203.0.113.5","IPv6":"2001:db8::5"}]}}}`
+	var listMu sync.Mutex
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		listMu.Lock()
+		defer listMu.Unlock()
+		io.WriteString(w, list)
+	}))
+	defer server.Close()
+	var flaky atomic.Int32
+	client := &http.Client{Transport: &relayListTransport{base: http.DefaultTransport, resolve: testResolve(&flaky)}}
+	response, err := client.Get(server.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var relays tailcfg.DERPMap
+	err = json.NewDecoder(response.Body).Decode(&relays)
+	response.Body.Close()
+	if err != nil {
+		t.Fatal(err)
+	}
+	nodes := relays.Regions[900].Nodes
+	if nodes[0].IPv4 != "192.0.2.10" || nodes[0].IPv6 != "2001:db8::10" || nodes[1].IPv4 != "203.0.113.5" {
+		t.Fatalf("relay list after the fill: %+v %+v", nodes[0], nodes[1])
+	}
+	listMu.Lock()
+	list = strings.ReplaceAll(list, "dual.example", "missing.example")
+	listMu.Unlock()
+	if _, err := client.Get(server.URL); err == nil {
+		t.Fatal("a relay list with an unresolvable relay was accepted")
+	}
+}
+
+// The relay list host is dialed at a number the sidecar resolved, never by name.
+func TestHTTPDialerDialsNumbers(t *testing.T) {
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer listener.Close()
+	go func() {
+		if conn, err := listener.Accept(); err == nil {
+			conn.Close()
+		}
+	}()
+	var asked []string
+	dialer := &httpDialer{resolve: func(_ context.Context, name string) (netip.Addr, netip.Addr, error) {
+		asked = append(asked, name)
+		return netip.MustParseAddr("127.0.0.1"), netip.Addr{}, nil
+	}}
+	_, port, _ := net.SplitHostPort(listener.Addr().String())
+	conn, err := dialer.dial(context.Background(), "tcp", net.JoinHostPort("list.example", port))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if conn.RemoteAddr().String() != listener.Addr().String() || fmt.Sprint(asked) != "[list.example]" {
+		t.Fatalf("dialed %v after resolving %v", conn.RemoteAddr(), asked)
+	}
+	conn.Close()
+}
+
+// TestBootstrapRealName resolves a real name through a DNS endpoint that forwards to a public resolver over TCP,
+// as the core's endpoint does through Direct DNS. Set TAILCAT_TEST_NETWORK=1 to run it.
+func TestBootstrapRealName(t *testing.T) {
 	if os.Getenv("TAILCAT_TEST_NETWORK") == "" {
 		t.Skip("set TAILCAT_TEST_NETWORK=1")
 	}
@@ -754,15 +922,11 @@ func TestBootstrapResolverRealName(t *testing.T) {
 			}()
 		}
 	}()
-	installBootstrap(t, dnsSocket, &events{out: io.Discard})
+	bootstrap := installBootstrap(t, dnsSocket, &events{out: io.Discard})
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	addresses, err := net.DefaultResolver.LookupNetIP(ctx, "ip", "tailcat.dev")
-	if err != nil || len(addresses) == 0 {
-		t.Fatalf("tailcat.dev: %v %v", addresses, err)
-	}
-	if _, _, _, err := dnscache.Get().LookupIP(ctx, "tailcat.dev"); err != nil {
-		t.Fatalf("dnscache: %v", err)
+	if v4, v6, err := lookupBoth(ctx, bootstrap, "tailcat.dev"); err != nil || !v4.IsValid() && !v6.IsValid() {
+		t.Fatalf("tailcat.dev: %v %v %v", v4, v6, err)
 	}
 }
 

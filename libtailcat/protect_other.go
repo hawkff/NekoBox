@@ -2,8 +2,6 @@
 
 package main
 
-// installProtect protects only the relay list fetch off Android, where netns has no protect hook: enough for
-// host tests to trace that fetch's sockets through a protect server.
-func installProtect(p *protector) {
-	installHTTPProtect(p)
-}
+// installProtect does nothing off Android, where netns has no protect hook; the relay list fetch still gets
+// the protect server from installHTTP, so host tests can trace that fetch's sockets.
+func installProtect(*protector) {}
