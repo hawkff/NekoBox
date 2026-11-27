@@ -54,6 +54,7 @@ class TailcatSubscriptionTest {
 
     @After
     fun tearDown() {
+        RawUpdater.beforeCommit = {}
         TailcatTools.runner = originalRunner
         Logs.sink = originalSink
     }
@@ -97,6 +98,60 @@ class TailcatSubscriptionTest {
         assertEquals(second, moved.tailcatBean!!.address)
         assertFalse(moved.tailcatBean!!.hasGrants())
         assertEquals("", moved.tailcatBean!!.clientPublicKey)
+        assertTrue(warning, warning.contains(app.getString(R.string.tailcat_subscription_grants_dropped, 1)))
+    }
+
+    private fun store(address: String, edit: TailcatBean.() -> Unit = {}) = ConfigBuilderTestEnv.io {
+        ProfileDatabase.proxyDao.addProxy(ProxyEntity(groupId = group.id, userOrder = 1).putBean(bean("Mac", address).apply(edit)))
+    }
+
+    private fun stored(id: Long) = ConfigBuilderTestEnv.io { ProfileDatabase.proxyDao.getById(id)!!.tailcatBean!! }
+
+    @Test
+    fun theWrittenRowIsTheMergedBeanCheckedAgain() {
+        // A row stored with a public key that does not belong to its key, and custom JSON.
+        val id = store(first) {
+            clientPrivateKey = key
+            clientPublicKey = "nodekey:" + "f".repeat(64)
+            customOutboundJson = """{"type":"direct"}"""
+            apps = mutableListOf("com.termux")
+        }
+        update(bean("Mac", first).toUniversalLink())
+        val row = stored(id)
+        assertEquals(key, row.clientPrivateKey)
+        assertEquals("nodekey:" + "0123456789abcdef".repeat(4).reversed(), row.clientPublicKey)
+        assertEquals("", row.customOutboundJson)
+        assertEquals(listOf("com.termux"), row.apps)
+    }
+
+    // The row gains an app once, after the update merged it and before it commits.
+    private fun grantOnce(id: Long) {
+        var done = false
+        RawUpdater.beforeCommit = {
+            if (!done) {
+                done = true
+                val row = ProfileDatabase.proxyDao.getById(id)!!
+                ProfileDatabase.proxyDao.updateProxy(row.putBean(row.tailcatBean!!.apply { apps = mutableListOf("com.termux") }))
+            }
+        }
+    }
+
+    @Test
+    fun aGrantAddedBeforeTheCommitStaysForTheSameComputer() {
+        val id = store(first)
+        grantOnce(id)
+        update(bean("Mac", first).apply { exitNode = true }.toUniversalLink())
+        assertEquals(listOf("com.termux"), stored(id).apps)
+        assertTrue(stored(id).exitNode!!)
+    }
+
+    @Test
+    fun aGrantAddedBeforeTheCommitIsCountedWhenANewAddressRemovesIt() {
+        val id = store(first)
+        grantOnce(id)
+        val warning = update(bean("Mac", second).toUniversalLink())
+        assertEquals(second, stored(id).address)
+        assertFalse(stored(id).hasGrants())
         assertTrue(warning, warning.contains(app.getString(R.string.tailcat_subscription_grants_dropped, 1)))
     }
 

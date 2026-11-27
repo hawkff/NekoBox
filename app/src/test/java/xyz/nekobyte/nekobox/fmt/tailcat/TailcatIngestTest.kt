@@ -254,14 +254,14 @@ class TailcatIngestTest {
     }
 
     @Test
-    fun aSubscriptionRefreshKeepsGrantsOnlyForTheSameAddress() {
-        val stored = bean().also { runBlocking { TailcatIngest.normalize(it) } }
+    fun aSubscriptionRefreshKeepsGrantsOnlyForTheSameAddress() = runBlocking {
+        val stored = bean().also { TailcatIngest.normalize(it) }
         val same = bean {
             clientPrivateKey = ""
             apps = mutableListOf()
             name = "renamed"
         }
-        RawUpdater.refreshBean(stored, same)
+        assertFalse(RawUpdater.mergeTailcat(stored, same))
         assertEquals(privateKey, same.clientPrivateKey)
         assertEquals(derivedKey, same.clientPublicKey)
         assertEquals(listOf("com.termux"), same.apps)
@@ -271,7 +271,7 @@ class TailcatIngestTest {
             clientPrivateKey = ""
             apps = mutableListOf()
         }
-        assertTrue(RawUpdater.refreshBean(stored, moved))
+        assertTrue(RawUpdater.mergeTailcat(stored, moved))
         assertFalse(moved.hasGrants())
         assertEquals("", moved.clientPublicKey)
     }

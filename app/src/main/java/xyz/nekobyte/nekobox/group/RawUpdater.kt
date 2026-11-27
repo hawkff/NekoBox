@@ -2,6 +2,7 @@ package xyz.nekobyte.nekobox.group
 
 import android.annotation.SuppressLint
 import android.os.Build
+import androidx.annotation.VisibleForTesting
 import androidx.core.net.toUri
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.currentCoroutineContext
@@ -93,13 +94,36 @@ object RawUpdater : GroupUpdater() {
      * changed, the remark included.
      */
     internal fun refreshBean(stored: AbstractBean, bean: AbstractBean): Boolean {
+        // A Tailcat node comes merged and checked by mergeTailcat, outside the transaction.
+        if (bean is TailcatBean) return stored != bean || stored.name != bean.name
         bean.keepLocalSettings(stored)
-        // Apps and a device key were granted for one computer: a new address takes neither.
-        if (bean is TailcatBean && stored is TailcatBean && bean.address != stored.address) bean.dropGrants()
         bean.customOutboundJson = stored.customOutboundJson
         bean.customConfigJson = stored.customConfigJson
         return stored != bean || stored.name != bean.name
     }
+
+    /**
+     * Gives [incoming], the provider's new version of the Tailcat profile [stored], this device's key and apps while the
+     * address is the same, then checks the result as any stored Tailcat profile is: the public key is derived again and
+     * custom JSON is cleared. Apps and a device key were granted for one computer, so a new address takes neither.
+     * Returns whether grants of [stored] were dropped.
+     */
+    internal suspend fun mergeTailcat(stored: TailcatBean, incoming: TailcatBean): Boolean {
+        val sameComputer = stored.address == incoming.address
+        if (sameComputer) incoming.keepLocalSettings(stored) else incoming.dropGrants()
+        TailcatIngest.normalize(incoming)
+        return !sameComputer && stored.hasGrants()
+    }
+
+    /** A refreshed Tailcat node: the row it was [merged] with as [stored] then, and whether that dropped its grants. */
+    private class TailcatMerge(val stored: TailcatBean, val merged: TailcatBean, val dropped: Boolean)
+
+    /** A Tailcat row changed between its merge and the commit. */
+    private class TailcatRowChanged : RuntimeException()
+
+    /** Runs before each commit attempt of an update. */
+    @VisibleForTesting
+    internal var beforeCommit: () -> Unit = {}
 
     /**
      * Pairs stored profiles with incoming nodes, keyed by the incoming display name. A matched
@@ -711,17 +735,24 @@ object RawUpdater : GroupUpdater() {
         val failedEntries = preview.failed.groupingBy { it ?: app.getString(R.string.subscription_import_unknown_entry) }
             .eachCount().entries.joinToString(", ") { "${it.key} ${it.value}" }
         val reasons = preview.reasons.takeIf { it.isNotEmpty() }?.let { " " + app.getString(R.string.subscription_import_reasons, it.joinToString(", ")) }.orEmpty()
-        // A node whose address changed loses the apps and the device key of the profile it refreshes (refreshBean).
-        val tailcatGrantsDropped = toReplace.count { (name, entity) ->
-            val stored = entity.requireBean() as? TailcatBean
-            val incoming = nameMap[name] as? TailcatBean
-            stored != null && incoming != null && stored.hasGrants() && stored.address != incoming.address
+        // Each refreshed Tailcat node is merged with the row it refreshes and checked now, outside the transaction; the
+        // commit writes it only onto that same row state. The provider's own version is kept for a merge again.
+        val tailcatProvided = HashMap<Long, TailcatBean>()
+        val tailcatMerges = HashMap<Long, TailcatMerge>()
+        suspend fun remergeTailcat(id: Long, stored: TailcatBean) {
+            val merged = tailcatProvided.getValue(id).clone()
+            tailcatMerges[id] = TailcatMerge(stored, merged, mergeTailcat(stored, merged))
         }
-        val importWarning = listOfNotNull(
+        for ((name, entity) in toReplace) {
+            val incoming = nameMap[name] as? TailcatBean ?: continue
+            tailcatProvided[entity.id] = incoming
+            remergeTailcat(entity.id, entity.requireBean() as? TailcatBean ?: continue)
+        }
+        fun buildImportWarning() = listOfNotNull(
             (app.getString(R.string.subscription_import_failed, preview.acceptedCount, preview.unparsedCount, failedEntries) + reasons)
                 .takeIf { preview.unparsedCount > 0 },
             tailcatRefused?.let { app.getString(R.string.tailcat_subscription_refused, tailcatRefusedCount, it.message) },
-            app.getString(R.string.tailcat_subscription_grants_dropped, tailcatGrantsDropped).takeIf { tailcatGrantsDropped > 0 },
+            tailcatMerges.values.count { it.dropped }.takeIf { it > 0 }?.let { app.getString(R.string.tailcat_subscription_grants_dropped, it) },
             app.getString(R.string.subscription_import_dropped, dropped.joinToString(", ") { app.getString(it.title) })
                 .takeIf { dropped.isNotEmpty() },
             app.getString(R.string.subscription_kept_referenced, keptReferenced).takeIf { keptReferenced > 0 },
@@ -730,9 +761,7 @@ object RawUpdater : GroupUpdater() {
             app.getString(R.string.subscription_served_by_backup).takeIf { servedByBackup },
             routingNote,
         ).joinToString("\n")
-        // Sections the app never imports are listed in the settings only; anything that may have
-        // cost a node, kept a stale one or skipped provider data is shown right away.
-        val alertUser = partial || kept.isNotEmpty() || servedByBackup || routingNote != null || tailcatGrantsDropped > 0
+        var importWarning = buildImportWarning()
 
         Logs.d("toDelete profiles: ${toDelete.size}")
         Logs.d("toReplace profiles: ${toReplace.size}")
@@ -749,7 +778,7 @@ object RawUpdater : GroupUpdater() {
             if (toReplace.contains(name)) {
                 val entity = toReplace[name]!!
                 val oldName = entity.displayName()
-                val reconciliation = reconcileExistingProfile(entity, bean, userOrder)
+                val reconciliation = reconcileExistingProfile(entity, tailcatMerges[entity.id]?.merged ?: bean, userOrder)
                 if (reconciliation.contentChanged) {
                     toUpdate.add(entity)
                 } else if (reconciliation.orderChanged) {
@@ -791,7 +820,6 @@ object RawUpdater : GroupUpdater() {
 
         val updatedSubscription = KryoConverters.deserialize(SubscriptionBean(), KryoConverters.serialize(subscription)).apply {
             subscriptionUserinfo = userinfo
-            this.importWarning = importWarning
             this.offeredLink = offeredLink
             this.offeredBackupLink = offeredBackupLink
             // The request the stored profiles now come from; files and custom User-Agents are no format's.
@@ -816,9 +844,9 @@ object RawUpdater : GroupUpdater() {
         var updatedCount = 0
         var deletedIds = emptySet<Long>()
         val retested = ArrayList<Long>()
-        // Nothing is stored for an update that was canceled, for example while it asked the user.
-        currentCoroutineContext().ensureActive()
-        ProfileDatabase.instance.runInTransaction {
+        fun commit() = ProfileDatabase.instance.runInTransaction {
+            updatedCount = 0
+            retested.clear()
             // A group deleted while the update ran takes no profiles: the update fails and stores nothing.
             val stored = checkNotNull(ProfileDatabase.groupDao.getById(proxyGroup.id)) { "Group deleted during the update" }
             // The row as stored now: settings saved while the update ran (exit, order, sorting) stay.
@@ -837,6 +865,7 @@ object RawUpdater : GroupUpdater() {
                     val now = checkNotNull(saved[planned.id]?.takeIf { it.groupId == proxyGroup.id }) { PROFILES_CHANGED }
                     val bean = planned.requireBean()
                     val old = now.requireBean()
+                    if (tailcatMerges[planned.id]?.stored?.let { it != old } == true) throw TailcatRowChanged()
                     refreshBean(old, bean)
                     // A test result and an exit measured with the old connection say nothing now; a new remark, also a
                     // sing-box outbound's tag, keeps them.
@@ -873,6 +902,29 @@ object RawUpdater : GroupUpdater() {
 
             ProfileDatabase.groupDao.updateGroup(updatedGroup)
         }
+        for (attempt in 1..3) {
+            // Nothing is stored for an update that was canceled, for example while it asked the user.
+            currentCoroutineContext().ensureActive()
+            updatedSubscription.importWarning = importWarning
+            beforeCommit()
+            try {
+                commit()
+                break
+            } catch (_: TailcatRowChanged) {
+                check(attempt < 3) { PROFILES_CHANGED }
+                // Merged again from the rows as stored now, so the notice counts what this commit removes.
+                for (planned in toUpdate) {
+                    if (planned.id !in tailcatMerges) continue
+                    val now = checkNotNull(ProfileDatabase.proxyDao.getById(planned.id)) { PROFILES_CHANGED }
+                    remergeTailcat(planned.id, now.requireBean() as? TailcatBean ?: error(PROFILES_CHANGED))
+                    planned.putBean(tailcatMerges.getValue(planned.id).merged)
+                }
+                importWarning = buildImportWarning()
+            }
+        }
+        // Sections the app never imports are listed in the settings only; anything that may have
+        // cost a node, kept a stale one or skipped provider data is shown right away.
+        val alertUser = partial || kept.isNotEmpty() || servedByBackup || routingNote != null || tailcatMerges.values.any { it.dropped }
         if (retested.isNotEmpty()) DataStore.forgetProxyExits(retested)
         val deleted = toDelete.filter { it.id in deletedIds }.map { it.displayName() }
         changed += deleted.size
