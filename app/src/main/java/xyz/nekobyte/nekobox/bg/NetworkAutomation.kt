@@ -19,6 +19,7 @@ import xyz.nekobyte.nekobox.Key
 import xyz.nekobyte.nekobox.NekoBox
 import xyz.nekobyte.nekobox.R
 import xyz.nekobyte.nekobox.database.DataStore
+import xyz.nekobyte.nekobox.database.ProfileDatabase
 import xyz.nekobyte.nekobox.ktx.Logs
 import xyz.nekobyte.nekobox.ktx.onMainDispatcher
 import xyz.nekobyte.nekobox.ktx.runOnDefaultDispatcher
@@ -435,7 +436,15 @@ object NetworkAutomation {
             Command.Stop -> NekoBox.stopService(byUser = false)
 
             // A service started at boot while a manual stop paused connect rules runs as it is.
-            is Command.Switch -> if (!DataStore.automationPaused) NekoBox.reloadService(command.profileId)
+            is Command.Switch -> if (!DataStore.automationPaused) {
+                val generation = tracker.generation
+                runOnDefaultDispatcher {
+                    if (!selectable(command.profileId)) return@runOnDefaultDispatcher
+                    onMainDispatcher {
+                        if (generation == tracker.generation && !DataStore.automationPaused) NekoBox.reloadService(command.profileId)
+                    }
+                }
+            }
 
             is Command.Start -> {
                 val generation = tracker.generation
@@ -456,6 +465,7 @@ object NetworkAutomation {
             return
         }
         val id = profileId.takeIf { it > 0 } ?: DataStore.selectedProxy
+        if (!selectable(id)) return
         // Checked on the main thread, where stops and state changes happen, so none slips in between.
         onMainDispatcher {
             if (generation != tracker.generation || !DataStore.networkAutomation || DataStore.automationPaused) return@onMainDispatcher
@@ -489,6 +499,15 @@ object NetworkAutomation {
                 appOps.checkOpNoThrow(OPSTR_ACTIVATE_VPN, Process.myUid(), context.packageName)
             }
         }.getOrNull() == AppOpsManager.MODE_ALLOWED
+    }
+
+    // A rule that names a profile which cannot be selected (a Tailcat profile) is skipped: a switch would stop the
+    // running service before the builder refuses the profile. Read off the main thread.
+    private fun selectable(profileId: Long): Boolean {
+        val profile = ProfileDatabase.proxyDao.getById(profileId) ?: return true
+        if (profile.isSelectable()) return true
+        Logs.w("network automation: the rule's profile cannot be selected; skipped")
+        return false
     }
 
     // AppOpsManager.OPSTR_ACTIVATE_VPN, which the SDK does not expose.

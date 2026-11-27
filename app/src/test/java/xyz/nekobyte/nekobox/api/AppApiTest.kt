@@ -275,6 +275,7 @@ class AppApiTest {
             assertEquals(address, objectResult("profiles.export", params("id" to id, "includeSecrets" to true)).getString("text"))
 
             error("invalid_parameters", "profiles.select", params("id" to id))
+            error("invalid_parameters", "automation.set", params("rules" to JSONArray().put(params("kind" to "WIFI", "action" to "CONNECT", "profileId" to id))))
             error("invalid_parameters", "service.start", params("id" to id))
             DataStore.serviceState = BaseService.State.Connected
             error("invalid_parameters", "service.reload", params("id" to id))

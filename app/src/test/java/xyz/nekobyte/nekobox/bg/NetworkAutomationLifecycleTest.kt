@@ -353,6 +353,29 @@ class NetworkAutomationLifecycleTest {
         }
     }
 
+    // A rule stored with a Tailcat profile, which runs beside the selected one and is never selected itself.
+    @Test
+    fun aRuleForAProfileThatCannotBeSelectedStartsNothing() = withWatcher(Key.MODE_PROXY) { _, callback ->
+        val tailcat = ConfigBuilderTestEnv.io {
+            xyz.nekobyte.nekobox.database.ProfileDatabase.proxyDao.addProxy(
+                xyz.nekobyte.nekobox.database.ProxyEntity(groupId = 1).putBean(
+                    xyz.nekobyte.nekobox.fmt.tailcat.TailcatBean().apply {
+                        initializeDefaultValues()
+                        address = "tcEXAMPLEonlyNOTaREALaddress" + "Fictional0123456789_-".repeat(3)
+                    },
+                ),
+            )
+        }
+        automation(enabled = true, paused = false, connectOnMobile.copy(profileId = tailcat))
+        val network = mobileNetwork(110)
+        try {
+            callback.onAvailable(network)
+            assertNull(await(500) { shadowOf(app).nextStartedService })
+        } finally {
+            callback.onLost(network)
+        }
+    }
+
     // The VPN cannot run without the permission, and Android 14 and later would not even let the
     // service go to the foreground.
     @Test

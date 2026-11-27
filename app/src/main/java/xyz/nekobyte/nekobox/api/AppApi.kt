@@ -719,7 +719,7 @@ internal class AppApi(
                 val ssid = if (json.has("ssid")) json.text("ssid") else ""
                 requireApi(kind != NetworkAutomation.Kind.SSID || ssid.isNotBlank(), "SSID rules need a name")
                 val id = if (json.has("profileId")) json.integer("profileId") else -1L
-                if (id > 0) profile(id)
+                if (id > 0) requireSelectable(profile(id))
                 requireApi(id == -1L || id > 0, "Invalid automation profileId")
                 NetworkAutomation.Rule(kind, ssid, action, id)
             }
