@@ -7,6 +7,7 @@ import kotlinx.coroutines.withTimeout
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertTrue
 import org.junit.Assume.assumeTrue
 import org.junit.Before
@@ -23,8 +24,14 @@ import xyz.nekobyte.nekobox.fmt.ConfigBuildResult.TailcatSidecar
 import xyz.nekobyte.nekobox.fmt.ConfigBuilderTestEnv
 import xyz.nekobyte.nekobox.ktx.Logs
 import java.io.File
+import java.net.ProtocolFamily
+import java.net.SocketAddress
+import java.net.StandardProtocolFamily
+import java.nio.channels.ServerSocketChannel
+import java.nio.channels.SocketChannel
 import java.nio.file.Files
 import java.nio.file.attribute.PosixFilePermissions
+import kotlin.concurrent.thread
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35], application = Application::class)
@@ -62,15 +69,10 @@ class TailcatSidecarProcessTest {
         )
         // Opening a FIFO nobody writes blocks: past stdin EOF and SIGTERM, only SIGKILL ends the child.
         assertEquals(0, ProcessBuilder("mkfifo", File(out, "fifo").path).start().waitFor())
-        val socket = File(NekoBox.application.noBackupFilesDir, sidecar.socket)
-        socket.parentFile!!.mkdirs()
-        socket.writeText("left by a killed generation")
         val process = TailcatSidecarProcess(sidecar)
-        process.start(script.path, tailcatEnvironment("protect_path"))
+        process.start(script.path, "protect_path")
         assertTrue(process.awaitListening())
         assertEquals("protect_refused", process.lastError)
-        assertFalse(socket.exists())
-        assertEquals("rwx------", PosixFilePermissions.toString(Files.getPosixFilePermissions(socket.parentFile!!.toPath())))
         assertTrue(process.audit())
         assertEquals("""{"cmd":"audit"}""", out.awaitFile("commands").readText().trim())
 
@@ -83,6 +85,87 @@ class TailcatSidecarProcessTest {
         assertEquals(TailcatSidecarProcess.State.Stopped, process.state.value)
     }
 
+    // Past stdin EOF and SIGTERM, only SIGKILL ends it.
+    private fun stubbornChild(): Pair<File, File> {
+        val (script, out) = folder.fakeChild(
+            """
+            read -r line
+            trap '' TERM
+            echo ${'$'}${'$'} > "${'$'}OUT/pid"
+            echo '{"event":"listening"}'
+            while read -r line; do :; done
+            read -r line < "${'$'}OUT/fifo"
+            """.trimIndent(),
+        )
+        assertEquals(0, ProcessBuilder("mkfifo", File(out, "fifo").path).start().waitFor())
+        return script to out
+    }
+
+    @Test
+    fun stopWaitsForALateExitConfirmationAndOtherwiseKeepsOwnership() = runBlocking {
+        for ((killDelay, confirmMillis) in listOf(2_500L to 5_000L, 4_000L to 500L)) {
+            val (script, out) = stubbornChild()
+            val process = TailcatSidecarProcess(sidecar)
+            // The kernel confirms SIGKILL only killDelay later, past the pool's own one-second wait.
+            process.pool.forceKill = { child ->
+                thread {
+                    Thread.sleep(killDelay)
+                    child.destroyForcibly()
+                }
+            }
+            process.start(script.path, "protect_path")
+            assertTrue(process.awaitListening())
+            val pid = File(out, "pid").readText().trim()
+            val confirmed = process.stop(confirmMillis)
+            if (confirmMillis > killDelay) {
+                assertTrue(confirmed)
+                assertFalse(File("/proc/$pid").exists())
+                assertEquals(TailcatSidecarProcess.State.Stopped, process.state.value)
+            } else {
+                assertFalse(confirmed)
+                assertTrue(File("/proc/$pid").exists())
+                assertNotEquals(TailcatSidecarProcess.State.Stopped, process.state.value)
+                withTimeout(10_000L) { process.state.first { it == TailcatSidecarProcess.State.Stopped } }
+                assertFalse(File("/proc/$pid").exists())
+            }
+        }
+    }
+
+    @Test
+    fun readinessEndsWhenTheExitIsSeenNotAfterTheBackoffDelay() = runBlocking {
+        val (script, _) = folder.fakeChild(
+            """
+            read -r line
+            echo '{"event":"listening"}'
+            read -r line
+            exit 1
+            """.trimIndent(),
+        )
+        val process = TailcatSidecarProcess(sidecar)
+        process.start(script.path, "protect_path")
+        assertTrue(process.awaitListening())
+        assertTrue(process.audit()) // any command line ends this child
+        // The restart waits a second; readiness must already be gone well before it.
+        withTimeout(600L) { process.state.first { it == TailcatSidecarProcess.State.Starting } }
+        assertTrue(process.stop())
+    }
+
+    @Test
+    fun failuresAreLoggedWithoutTheProfileNameOrExceptionText() {
+        val logs = mutableListOf<String>()
+        Logs.sink = { synchronized(logs) { logs.add(it) } }
+        val named = TailcatSidecar("Office Mac of Example", "tailcat/7-test.sock", "{}", null)
+        TailcatSidecarProcess(named).start(executable = null, protectPath = "protect_path")
+        val notExecutable = folder.newFile("libtailcat.so")
+        val failed = TailcatSidecarProcess(named)
+        failed.start(notExecutable.path, "protect_path")
+        assertEquals(TailcatSidecarProcess.State.Inert, failed.state.value)
+        val text = synchronized(logs) { logs.joinToString("\n") }
+        assertTrue(text.contains("Tailcat sidecar: start failed"))
+        assertFalse(text.contains("Office Mac"))
+        assertFalse(text.contains("error=") || text.contains("Permission denied") || text.contains("Cannot run program"))
+    }
+
     @Test
     fun missingExecutableAndExitCodeTwoLeaveTheProfileInert() = runBlocking {
         val missing = TailcatSidecarProcess(sidecar)
@@ -92,15 +175,74 @@ class TailcatSidecarProcessTest {
 
         val (script, _) = folder.fakeChild("exit 2")
         val refused = TailcatSidecarProcess(sidecar)
-        refused.start(script.path, emptyMap())
+        refused.start(script.path, protectPath = null, requireProtection = false)
         assertFalse(refused.awaitListening())
         withTimeout(5_000L) { refused.state.first { it == TailcatSidecarProcess.State.Inert } }
-        refused.stop()
+        assertTrue(refused.stop())
+    }
+
+    // The unit tests compile against Android's classes, which lack unix-domain channels; the JVM running them has them.
+    private fun unixAddress(file: File) = Class.forName("java.net.UnixDomainSocketAddress").getMethod("of", String::class.java).invoke(null, file.path) as SocketAddress
+
+    private fun unixListener(file: File): ServerSocketChannel {
+        val open = ServerSocketChannel::class.java.getMethod("open", ProtocolFamily::class.java)
+        return (open.invoke(null, StandardProtocolFamily.valueOf("UNIX")) as ServerSocketChannel).apply { bind(unixAddress(file)) }
     }
 
     @Test
-    fun environmentCarriesOnlyTheProtectPath() {
-        assertEquals(mapOf("TAILCAT_PROTECT_PATH" to "protect_path"), tailcatEnvironment("protect_path"))
-        assertEquals(emptyMap<String, String>(), tailcatEnvironment(null))
+    fun launcherLeavesTheSocketPathAndADifferentListenerAlone() = runBlocking {
+        val directory = File(NekoBox.application.noBackupFilesDir, "tailcat").apply { mkdirs() }
+        Files.setPosixFilePermissions(directory.toPath(), PosixFilePermissions.fromString("rwxr-xr-x"))
+        val live = File(directory, "7-live.sock")
+        // A unix socket path must fit in 108 bytes: bind through a short link to the directory.
+        val short = File("/tmp/tc-${System.nanoTime()}")
+        Files.createSymbolicLink(short.toPath(), directory.toPath())
+        val listener = unixListener(File(short, live.name))
+        val regular = File(directory, "7-file.sock").apply { writeText("not a socket") }
+        try {
+            // A competing launch for the live path, and one for the regular file: the child decides, not the launcher.
+            val (script, _) = folder.fakeChild("exit 2")
+            for (path in listOf(live, regular)) {
+                val competing = TailcatSidecarProcess(TailcatSidecar("Mac", "tailcat/${path.name}", "{}", null))
+                competing.start(script.path, protectPath = null, requireProtection = false)
+                withTimeout(5_000L) { competing.state.first { it == TailcatSidecarProcess.State.Inert } }
+                competing.stop()
+            }
+            assertEquals("not a socket", regular.readText())
+            assertEquals("rwxr-xr-x", PosixFilePermissions.toString(Files.getPosixFilePermissions(directory.toPath())))
+            SocketChannel.open(unixAddress(File(short, live.name))).close()
+        } finally {
+            listener.close()
+            short.delete()
+            live.delete()
+            regular.delete()
+        }
+    }
+
+    @Test
+    fun aStartWithoutAProtectPathIsRefusedAndAStartWithOneHandsItToEveryGeneration() = runBlocking {
+        val (script, out) = folder.fakeChild(
+            """
+            echo started >> "${'$'}OUT/starts"
+            echo ${'$'}${'$'} > "${'$'}OUT/pid"
+            if [ ! -e "${'$'}OUT/crashed" ]; then : > "${'$'}OUT/crashed"; exit 1; fi
+            echo '{"event":"listening"}'
+            while read -r line; do :; done
+            """.trimIndent(),
+        )
+        for (missing in listOf(null, "")) {
+            val refused = TailcatSidecarProcess(sidecar)
+            refused.start(script.path, protectPath = missing)
+            assertEquals(TailcatSidecarProcess.State.Inert, refused.state.value)
+        }
+        assertFalse(File(out, "starts").exists())
+
+        val process = TailcatSidecarProcess(sidecar)
+        process.start(script.path, "protect_path")
+        assertTrue(process.awaitListening(timeoutMillis = 5_000L))
+        assertEquals(2, File(out, "starts").readLines().size)
+        val pid = File(out, "pid").readText().trim()
+        assertEquals("TAILCAT_PROTECT_PATH=protect_path\u0000", File("/proc/$pid/environ").readText())
+        assertTrue(process.stop())
     }
 }

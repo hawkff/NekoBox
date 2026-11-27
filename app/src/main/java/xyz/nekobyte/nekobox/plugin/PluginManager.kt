@@ -46,6 +46,8 @@ object PluginManager {
             Logs.w("initNativeInternal failed", t)
         }
 
+        // Tailcat's stdin carries the device key: only the binary shipped in this APK may receive it.
+        if (pluginId == "tailcat-plugin") return null
         val info = Plugins.getPluginExternal(pluginId) ?: return null
         try {
             initNativeFaster(info)?.let { return InitResult(it) }

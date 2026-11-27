@@ -1,5 +1,6 @@
 package xyz.nekobyte.nekobox.bg.proto
 
+import androidx.annotation.VisibleForTesting
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -10,31 +11,31 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONException
 import org.json.JSONObject
-import xyz.nekobyte.nekobox.NekoBox
 import xyz.nekobyte.nekobox.bg.GuardedProcessPool
 import xyz.nekobyte.nekobox.database.DataStore
 import xyz.nekobyte.nekobox.fmt.ConfigBuildResult.TailcatSidecar
 import xyz.nekobyte.nekobox.ktx.Logs
 import xyz.nekobyte.nekobox.plugin.PluginManager
-import java.io.File
 import java.io.IOException
 
 const val TAILCAT_PLUGIN = "tailcat-plugin"
 
-// The protect server runs in this process while the VPN runs; without the variable the child protects nothing.
-private val vpnProtectPath get() = if (DataStore.vpnService != null) "protect_path" else null
-
-internal fun tailcatEnvironment(protectPath: String? = vpnProtectPath) = protectPath?.let { mapOf("TAILCAT_PROTECT_PATH" to it) }.orEmpty()
+/** The core's protect server, which this process runs while the VPN runs; null without the VPN. */
+internal fun vpnProtectPath() = if (DataStore.vpnService != null) "protect_path" else null
 
 /**
  * One libtailcat.so child (I1 `run`) under [GuardedProcessPool.Restart.Backoff], with its own pool so [stop] can wait
- * for this child's exit alone. [State.Inert] when it cannot start or supervision gave up: its socket stays absent, so
- * connections to the profile are refused.
+ * for this child's exit alone. The socket path and its directory are the child's: it creates the 0700 directory and
+ * removes a stale socket only under its per-path lock, so the launcher never touches them. [State.Inert] when it
+ * cannot start or supervision gave up: its socket stays absent, so connections to the profile are refused.
  */
 class TailcatSidecarProcess(private val sidecar: TailcatSidecar) {
     enum class State { Starting, Listening, Inert, Stopped }
 
-    private val pool = GuardedProcessPool(onFatal = {}, dispatcher = Dispatchers.IO)
+    @VisibleForTesting
+    internal val pool = GuardedProcessPool(onFatal = {}, dispatcher = Dispatchers.IO)
+
+    @Volatile
     private var guard: GuardedProcessPool.Guard? = null
     private val mutableState = MutableStateFlow(State.Starting)
     val state: StateFlow<State> = mutableState
@@ -44,50 +45,45 @@ class TailcatSidecarProcess(private val sidecar: TailcatSidecar) {
     var lastError: String? = null
         private set
 
-    private val socketFile get() = File(NekoBox.application.noBackupFilesDir, sidecar.socket)
-
+    /**
+     * Starts the child with [protectPath] as its only variable, TAILCAT_PROTECT_PATH; every restart reuses it. Without
+     * one the start is refused ([State.Inert]) unless [requireProtection] is false, which only a run outside the VPN
+     * may pass: the child would protect none of its sockets.
+     */
     fun start(
         executable: String? = runCatching { PluginManager.init(TAILCAT_PLUGIN)?.path }.getOrNull(),
-        environment: Map<String, String> = tailcatEnvironment(),
+        protectPath: String? = vpnProtectPath(),
+        requireProtection: Boolean = true,
     ) {
         if (executable == null) {
-            Logs.w("Tailcat ${sidecar.tag}: bundled sidecar missing")
+            Logs.w("Tailcat sidecar: bundled executable missing")
+            mutableState.value = State.Inert
+            return
+        }
+        val protect = protectPath?.takeIf { it.isNotEmpty() }
+        if (protect == null && requireProtection) {
+            Logs.w("Tailcat sidecar: refused without the VPN's protect server")
             mutableState.value = State.Inert
             return
         }
         guard = try {
             pool.start(
                 listOf(executable, "run"),
-                environment,
+                protect?.let { mapOf("TAILCAT_PROTECT_PATH" to it) }.orEmpty(),
                 restart = GuardedProcessPool.Restart.Backoff,
                 clearEnvironment = true,
                 stdin = sidecar.stdinConfig,
-                beforeStart = ::prepareSocket,
+                // Not listening from the moment the exit is seen, through the backoff delay, until the next generation says so.
+                onExit = { mutableState.compareAndSet(State.Listening, State.Starting) },
                 onStdout = ::onEvent,
                 onGiveUp = { mutableState.value = State.Inert },
             )
-        } catch (e: IOException) {
-            Logs.w("Tailcat ${sidecar.tag}: ${e.message}")
+        } catch (_: IOException) {
+            // Fixed text: logs may be shared, and a profile name or an exception's text can identify the computer.
+            Logs.w("Tailcat sidecar: start failed")
             mutableState.value = State.Inert
             null
         }
-    }
-
-    // Runs once the previous generation has exited: a SIGKILLed child leaves its socket, and binding over it fails.
-    private fun prepareSocket() {
-        mutableState.compareAndSet(State.Listening, State.Starting)
-        val socket = socketFile
-        // Owner only, whatever the umask: Android leaves the files directories traversable by others.
-        socket.parentFile?.apply {
-            mkdirs()
-            setReadable(false, false)
-            setWritable(false, false)
-            setExecutable(false, false)
-            setReadable(true, true)
-            setWritable(true, true)
-            setExecutable(true, true)
-        }
-        socket.delete()
     }
 
     private fun onEvent(line: String) {
@@ -111,12 +107,20 @@ class TailcatSidecarProcess(private val sidecar: TailcatSidecar) {
     fun audit() = guard?.writeLine("""{"cmd":"audit"}""") == true
 
     /**
-     * Stops the child and returns only after it exited (SIGTERM, then SIGKILL, each awaited up to a second), so the
-     * caller may release the identity lease the child's lock_file also holds.
+     * Stops the child: SIGTERM, then SIGKILL, then up to [confirmMillis] for waitFor to confirm the exit. True once the
+     * exit is confirmed, so the caller may release the identity lease the child's own lock also holds. False when it
+     * is not: the caller keeps ownership, and [state] becomes [State.Stopped] only when the exit is confirmed.
      */
-    suspend fun stop() {
+    suspend fun stop(confirmMillis: Long = 5_000L): Boolean {
         pool.coroutineContext.job.cancelAndJoin()
+        val guard = guard
+        if (guard != null && !guard.awaitExit(confirmMillis)) {
+            Logs.w("Tailcat sidecar: exit not confirmed after SIGKILL")
+            guard.whenExited { mutableState.value = State.Stopped }
+            return false
+        }
         mutableState.value = State.Stopped
+        return true
     }
 
     fun stopBlocking() = runBlocking { stop() }

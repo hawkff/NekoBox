@@ -30,6 +30,8 @@ import java.io.File
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
+import kotlin.concurrent.thread
 
 /** A /bin/sh child for supervision tests; [body] may use $OUT, a directory for what the child reports. */
 internal fun TemporaryFolder.fakeChild(body: String): Pair<File, File> {
@@ -109,6 +111,12 @@ class GuardedProcessPoolTest {
     }
 
     @Test
+    fun exitCodeThreeIsRetried() {
+        // I1: 3 means the key or the socket path is busy for now (key_busy, socket_busy); only 2 is final.
+        assertEquals(1_000L, RestartBackoff().next(uptimeMillis = 0L, exitCode = 3))
+    }
+
+    @Test
     fun backoffChildThatExitsWithCodeTwoIsNotRestartedAndNeverCallsOnFatal() = runBlocking {
         val (script, out) = folder.fakeChild("echo started >> \"\$OUT/starts\"\nexit 2")
         var fatal = false
@@ -158,6 +166,35 @@ class GuardedProcessPoolTest {
         pool.coroutineContext.job.cancelAndJoin()
         assertFalse(File("/proc/$pid").exists())
         assertFalse(fatal)
+    }
+
+    @Test
+    fun commandsWrittenDuringARestartNeverPrecedeTheConfigLine() = runBlocking {
+        val (script, out) = folder.fakeChild(
+            """
+            read -r line
+            printf '%s\n' "${'$'}line" >> "${'$'}OUT/first"
+            if [ ! -e "${'$'}OUT/two" ]; then
+                if [ -e "${'$'}OUT/one" ]; then : > "${'$'}OUT/two"; else : > "${'$'}OUT/one"; fi
+                exit 1
+            fi
+            echo ${'$'}${'$'} > "${'$'}OUT/pid"
+            while read -r line; do :; done
+            """.trimIndent(),
+        )
+        val config = """{"v":1}"""
+        val pool = GuardedProcessPool(Dispatchers.IO) {}
+        val guard = pool.start(listOf(script.path), restart = GuardedProcessPool.Restart.Backoff, stdin = config)
+        val writing = AtomicBoolean(true)
+        val writer = thread { while (writing.get()) guard.writeLine("""{"cmd":"audit"}""") }
+        try {
+            out.awaitFile("pid", timeoutMillis = 10_000L)
+        } finally {
+            writing.set(false)
+            writer.join()
+        }
+        assertEquals(List(3) { config }, File(out, "first").readLines())
+        pool.coroutineContext.job.cancelAndJoin()
     }
 
     @Test

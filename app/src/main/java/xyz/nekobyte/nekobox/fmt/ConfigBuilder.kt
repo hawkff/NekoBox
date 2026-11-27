@@ -189,6 +189,25 @@ private val coreOutboundTypes = setOf(
     "tuic", "hysteria2", "juicity", "wireguard", "amneziawg",
 ) + if (BuildConfig.DEBUG) setOf("tailcat") else emptySet()
 
+/**
+ * Refuses a `tailcat` type anywhere in a finished config outside debug builds: release builds of this version have no
+ * Tailcat profile, and full custom configs and custom JSON merges bypass the per-hop type check. Keys match as the
+ * core's decoder matches them, ignoring case.
+ */
+internal fun requireNoTailcatOutside(debug: Boolean, config: JsonElement) {
+    fun JsonElement.namesTailcat(): Boolean = when {
+        isJsonObject -> asJsonObject.entrySet().any { (key, value) ->
+            (key.equals("type", ignoreCase = true) && value.isJsonPrimitive && value.asString.equals("tailcat", ignoreCase = true)) ||
+                value.namesTailcat()
+        }
+
+        isJsonArray -> asJsonArray.any { it.namesTailcat() }
+
+        else -> false
+    }
+    require(debug || !config.namesTailcat()) { "Outbounds of type tailcat run only in debug builds" }
+}
+
 // IANA STUN/TURN ports (plain and TLS) plus Google's 19302-19309 STUN/TURN range. Only
 // the fallback for what the STUN sniffer cannot see: TURN over TCP or TLS.
 val WEBRTC_STUN_PORTS = listOf(3478, 3479, 5349, 5350)
@@ -322,6 +341,8 @@ fun buildConfig(proxy: ProxyEntity, forTest: Boolean = false, forExport: Boolean
     if (proxy.type == TYPE_CONFIG) {
         val bean = proxy.requireBean() as ConfigBean
         if (bean.type == 0) {
+            // Gson's lenient parser accepts all the core's JSON accepts, so what it cannot parse the core refuses too.
+            runCatching { JsonParser.parseString(bean.config) }.getOrNull()?.let { requireNoTailcatOutside(BuildConfig.DEBUG, it) }
             val tagProxy = proxy.displayName()
             return ConfigBuildResult(
                 bean.config!!,
@@ -1640,6 +1661,7 @@ fun buildConfig(proxy: ProxyEntity, forTest: Boolean = false, forExport: Boolean
         // Merged into the finished tree: on the root option it would shift arrays before their items' own settings apply.
         if (!forTest) Util.mergeJsonElement(configTree, DataStore.globalCustomConfig)
         Util.mergeJsonElement(configTree, proxy.requireBean().customConfigJson!!)
+        requireNoTailcatOutside(BuildConfig.DEBUG, configTree)
         ConfigBuildResult(
             SingBoxOptions.treeToJson(configTree),
             externalIndexMap,

@@ -6,6 +6,7 @@ import android.system.ErrnoException
 import android.system.Os
 import android.system.OsConstants
 import androidx.annotation.MainThread
+import androidx.annotation.VisibleForTesting
 import kotlinx.coroutines.*
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.channels.trySendBlocking
@@ -55,11 +56,17 @@ class GuardedProcessPool(
         private val restart: Restart,
         private val clearEnvironment: Boolean,
         private val stdin: String?,
-        private val beforeStart: () -> Unit,
+        private val onExit: (Int) -> Unit,
         private val onStdout: (String) -> Unit,
         private val onGiveUp: (IOException) -> Unit,
     ) {
+        private val stdinLock = Any()
+        private var startedAt = 0L
         private lateinit var process: Process
+
+        // Completed by the generation's waitFor thread: the only proof that it exited.
+        @Volatile
+        private var exited = CompletableDeferred<Int>()
 
         private fun streamLogger(input: InputStream, logger: (String) -> Unit) = try {
             input.bufferedReader().forEachLine(logger)
@@ -67,37 +74,45 @@ class GuardedProcessPool(
         }
 
         fun start() {
-            beforeStart()
-            process = ProcessBuilder(cmd).directory(NekoBox.application.noBackupFilesDir).apply {
+            val proc = ProcessBuilder(cmd).directory(NekoBox.application.noBackupFilesDir).apply {
                 if (clearEnvironment) environment().clear()
                 environment().putAll(env)
             }.start()
-            // The pipe stays open: the child reads commands from it and exits when it closes.
-            if (stdin != null) {
-                try {
-                    process.outputStream.apply {
-                        write("$stdin\n".toByteArray())
-                        flush()
+            startedAt = SystemClock.elapsedRealtime()
+            // A generation is published only after its config line: a command written first would be read as the config.
+            synchronized(stdinLock) {
+                // The pipe stays open: the child reads commands from it and exits when it closes.
+                if (stdin != null) {
+                    try {
+                        proc.outputStream.apply {
+                            write("$stdin\n".toByteArray())
+                            flush()
+                        }
+                    } catch (_: IOException) {
+                        // The child is already gone; its exit code says why.
                     }
-                } catch (_: IOException) {
-                    // The child is already gone; its exit code says why.
                 }
+                exited = CompletableDeferred()
+                process = proc
             }
         }
 
         /** Writes one line to the running child's stdin; false when it is not running. */
-        fun writeLine(line: String) = try {
-            process.outputStream.apply {
-                write("$line\n".toByteArray())
-                flush()
+        fun writeLine(line: String) = synchronized(stdinLock) {
+            try {
+                process.outputStream.apply {
+                    write("$line\n".toByteArray())
+                    flush()
+                }
+                true
+            } catch (_: IOException) {
+                false
             }
-            true
-        } catch (_: IOException) {
-            false
         }
 
         private fun watchProcess(cmdName: String, exitChannel: Channel<Int>) {
             val proc = process
+            val exit = exited
             thread(name = "stderr-$cmdName") {
                 streamLogger(proc.errorStream) {
                     Logs.sink("[$cmdName] ${Commandline.redactProcessOutput(it)}")
@@ -112,6 +127,7 @@ class GuardedProcessPool(
             // Each process owns a buffered channel so teardown cannot wait on a later generation.
             thread(name = "waitFor-$cmdName") {
                 val code = proc.waitFor()
+                exit.complete(code)
                 try {
                     proc.outputStream.close()
                 } catch (_: IOException) {
@@ -136,12 +152,20 @@ class GuardedProcessPool(
             exitChannel.tryReceive().getOrNull()?.let { return@withContext it }
             process.destroy()
             withTimeoutOrNull(1000) { exitChannel.receive() }?.let { return@withContext it }
-            if (Build.VERSION.SDK_INT >= 26) {
-                process.destroyForcibly()
-            } else {
-                signalProcess(OsConstants.SIGKILL)
+            when {
+                forceKill != null -> forceKill!!(process)
+                Build.VERSION.SDK_INT >= 26 -> process.destroyForcibly()
+                else -> signalProcess(OsConstants.SIGKILL)
             }
             withTimeoutOrNull(1000) { exitChannel.receive() }
+        }
+
+        /** Waits for the current generation's exit as waitFor reports it; false when it is not confirmed in time. */
+        suspend fun awaitExit(timeoutMillis: Long) = withTimeoutOrNull(timeoutMillis) { exited.await() } != null
+
+        /** Runs [action] once the current generation's exit is confirmed, at once when it already is. */
+        fun whenExited(action: () -> Unit) {
+            exited.invokeOnCompletion { action() }
         }
 
         suspend fun looper() {
@@ -154,12 +178,12 @@ class GuardedProcessPool(
                     val exitChannel = Channel<Int>(capacity = 1)
                     currentExitChannel = exitChannel
                     watchProcess(cmdName, exitChannel)
-                    val startTime = SystemClock.elapsedRealtime()
                     val exitCode = exitChannel.receive()
                     running = false
                     currentExitChannel = null
                     exitChannel.close()
-                    val uptime = SystemClock.elapsedRealtime() - startTime
+                    onExit(exitCode)
+                    val uptime = SystemClock.elapsedRealtime() - startedAt
                     if (backoff == null && shouldFailAfterProcessExit(uptime)) {
                         throw IOException("$cmdName exited (exit code: $exitCode)")
                     }
@@ -192,9 +216,13 @@ class GuardedProcessPool(
     override val coroutineContext = dispatcher + Job()
     var processCount = 0
 
+    // Replaces the SIGKILL of a stop, to simulate a kernel that confirms the exit late.
+    @VisibleForTesting
+    internal var forceKill: ((Process) -> Unit)? = null
+
     /**
      * Starts and supervises one child. [stdin] is written as one line at every start. [clearEnvironment] gives the
-     * child only [env] instead of this process's environment. [beforeStart] runs before every start; [onGiveUp]
+     * child only [env] instead of this process's environment. [onExit] runs as soon as a generation's exit is seen; [onGiveUp]
      * replaces onFatal for [Restart.Backoff] when supervision ends.
      */
     @MainThread
@@ -204,12 +232,12 @@ class GuardedProcessPool(
         restart: Restart = Restart.Fatal,
         clearEnvironment: Boolean = false,
         stdin: String? = null,
-        beforeStart: () -> Unit = {},
+        onExit: (Int) -> Unit = {},
         onStdout: (String) -> Unit = {},
         onGiveUp: (IOException) -> Unit = {},
     ): Guard {
         Logs.i("start process: ${Commandline.toRedactedString(cmd)}")
-        val guard = Guard(cmd, env, restart, clearEnvironment, stdin, beforeStart, onStdout, onGiveUp).apply {
+        val guard = Guard(cmd, env, restart, clearEnvironment, stdin, onExit, onStdout, onGiveUp).apply {
             start()
             // Atomic: a close that comes before a dispatched looper runs must still reach its finally and stop the child.
             launch(start = CoroutineStart.ATOMIC) { looper() }
