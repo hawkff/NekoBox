@@ -387,6 +387,14 @@ class NetworkAutomationLifecycleTest {
         },
     )
 
+    // A manual start in an earlier test can leave the next network held; one reported and lost takes that hold.
+    private fun takePendingHold(callback: ConnectivityManager.NetworkCallback) {
+        val network = mobileNetwork(199)
+        callback.onAvailable(network)
+        callback.onLost(network)
+        idle()
+    }
+
     private fun reloads() = shadowOf(app).broadcastIntents.filter { it.action == Action.RELOAD }.map { it.getLongExtra(Action.EXTRA_PROFILE_ID, -1L) }
 
     // A running service is switched only to a profile it can run as the selected one: not to an archive (stored under
@@ -401,33 +409,66 @@ class NetworkAutomationLifecycleTest {
             },
         )
         val socks = socksProfile()
+        // Running another profile than the targets, whose ids depend on the earlier tests.
         DataStore.serviceState = BaseService.State.Connected
-        for ((index, target) in listOf(archive, tailcat, socks).withIndex()) {
-            automation(enabled = true, paused = false, connectOnMobile.copy(profileId = target))
-            val network = mobileNetwork(120 + index)
-            try {
-                callback.onAvailable(network)
-                await(500) { reloads().takeIf { it.isNotEmpty() } }
-            } finally {
-                callback.onLost(network)
+        DataStore.selectedProxy = 0L
+        takePendingHold(callback)
+        val checked = java.util.concurrent.ConcurrentHashMap<Long, Boolean>()
+        NetworkAutomation.queuedSwitchChecked = { id, connectable -> checked[id] = connectable }
+        try {
+            for ((index, target) in listOf(archive, tailcat, socks).withIndex()) {
+                automation(enabled = true, paused = false, connectOnMobile.copy(profileId = target))
+                val network = mobileNetwork(120 + index)
+                try {
+                    callback.onAvailable(network)
+                    // Decided, then given time to reload if it were going to.
+                    assertNotNull(await { checked[target] })
+                    await(if (target == socks) 5_000 else 300) { reloads().takeIf { it.isNotEmpty() } }
+                } finally {
+                    callback.onLost(network)
+                }
             }
+        } finally {
+            NetworkAutomation.queuedSwitchChecked = { _, _ -> }
         }
+        assertEquals(mapOf(archive to false, tailcat to false, socks to true), checked.toMap())
         assertEquals(listOf(socks), reloads())
     }
 
-    // Turned off while the switch read its profile: the switch does not run.
+    // Turned off by the app's other process while the switch read its profile: written to the database file over a
+    // connection of its own, as that process writes it, which this process's database does not observe; its settings
+    // still say on. The switch does not run.
     @Test
     fun aSwitchQueuedBeforeAutomationIsTurnedOffDoesNotRun() = withWatcher(Key.MODE_PROXY) { _, callback ->
         val socks = socksProfile()
+        // Running another profile than the targets, whose ids depend on the earlier tests.
         DataStore.serviceState = BaseService.State.Connected
+        DataStore.selectedProxy = 0L
+        takePendingHold(callback)
         automation(enabled = true, paused = false, connectOnMobile.copy(profileId = socks))
-        NetworkAutomation.beforeQueuedSwitch = { DataStore.networkAutomation = false }
+        runBlocking { DataStore.configurationStore.awaitWrites() }
+        // Written on the switch's thread, read on this one.
+        val cachedOn = java.util.concurrent.atomic.AtomicReference<Boolean?>()
+        NetworkAutomation.queuedSwitchChecked = { _, connectable ->
+            if (connectable) {
+                val off = KeyValuePair(Key.NETWORK_AUTOMATION).put(false)
+                android.database.sqlite.SQLiteDatabase.openDatabase(
+                    checkNotNull(PublicDatabase.database.openHelper.writableDatabase.path),
+                    null,
+                    android.database.sqlite.SQLiteDatabase.OPEN_READWRITE,
+                ).use { it.execSQL("INSERT OR REPLACE INTO KeyValuePair (`key`, valueType, value) VALUES (?, ?, ?)", arrayOf(off.key, off.valueType, off.value)) }
+                // Time an observer of this process would take; the write did not go through it.
+                Thread.sleep(200)
+                cachedOn.set(DataStore.networkAutomation)
+            }
+        }
         val network = mobileNetwork(130)
         try {
             callback.onAvailable(network)
+            assertEquals(true, await { cachedOn.get() })
             assertNull(await(500) { reloads().takeIf { it.isNotEmpty() } })
         } finally {
-            NetworkAutomation.beforeQueuedSwitch = {}
+            NetworkAutomation.queuedSwitchChecked = { _, _ -> }
             callback.onLost(network)
         }
     }

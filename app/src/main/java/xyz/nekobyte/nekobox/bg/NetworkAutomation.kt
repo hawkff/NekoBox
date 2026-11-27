@@ -440,8 +440,16 @@ object NetworkAutomation {
             is Command.Switch -> if (!DataStore.automationPaused) {
                 val generation = tracker.generation
                 runOnDefaultDispatcher {
-                    if (!connectable(command.profileId, required = true)) return@runOnDefaultDispatcher
-                    beforeQueuedSwitch()
+                    val connectable = connectable(command.profileId, required = true)
+                    queuedSwitchChecked(command.profileId, connectable)
+                    if (!connectable) return@runOnDefaultDispatcher
+                    // As before a start: the app's other process may have turned automation off meanwhile.
+                    try {
+                        DataStore.configurationStore.refreshSuspend()
+                    } catch (e: Exception) {
+                        Logs.w("network automation: settings unreadable", e)
+                        return@runOnDefaultDispatcher
+                    }
                     onMainDispatcher {
                         if (generation == tracker.generation && DataStore.networkAutomation && !DataStore.automationPaused) {
                             NekoBox.reloadService(command.profileId)
@@ -506,9 +514,9 @@ object NetworkAutomation {
         }.getOrNull() == AppOpsManager.MODE_ALLOWED
     }
 
-    /** Runs off the main thread between a switch's profile check and its reload. */
+    /** Runs off the main thread once a queued switch checked its profile, before it reads the settings again. */
     @VisibleForTesting
-    internal var beforeQueuedSwitch: () -> Unit = {}
+    internal var queuedSwitchChecked: (profileId: Long, connectable: Boolean) -> Unit = { _, _ -> }
 
     // A connect target the builder would refuse (missing, an archive, a Tailcat profile) is skipped: a switch would stop
     // the running service before the builder refuses it. Read off the main thread.
