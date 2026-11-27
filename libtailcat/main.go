@@ -143,11 +143,11 @@ func run(stdin io.Reader, stdout io.Writer) int {
 	if err != nil {
 		return exitConfig
 	}
-	// Protection is off only when no protect path is set at all (a run outside the VPN, or a host test). A path that
-	// is set but empty is a broken launch, not a request to run unprotected; a set path that does not answer
-	// fails every dial.
+	// Protection is off only in the host build's test mode, when no protect path is set at all. An Android run
+	// without one, or any run with an empty one, is a broken launch, not a request to run unprotected; a set path
+	// that does not answer fails every dial.
 	protectPath, protectSet := os.LookupEnv("TAILCAT_PROTECT_PATH")
-	if protectSet && protectPath == "" {
+	if protectSet && protectPath == "" || !protectSet && protectPathRequired {
 		return exitConfig
 	}
 	var clientKey key.NodePrivate

@@ -280,6 +280,24 @@ func TestRunRefusesAnEmptyProtectPath(t *testing.T) {
 	}
 }
 
+// The Android build refuses a run without any protect path (here through the same switch the build sets) before
+// touching anything.
+func TestRunRequiresAProtectPathOnAndroid(t *testing.T) {
+	protectPathRequired = true
+	defer func() { protectPathRequired = false }()
+	t.Setenv("TAILCAT_PROTECT_PATH", "")
+	os.Unsetenv("TAILCAT_PROTECT_PATH")
+	dir := shortDir(t)
+	t.Chdir(dir)
+	line, _ := json.Marshal(baseConfig(t))
+	if code := run(bytes.NewReader(append(line, '\n')), io.Discard); code != exitConfig {
+		t.Fatalf("exit %d", code)
+	}
+	if entries, _ := os.ReadDir(dir); len(entries) != 0 {
+		t.Fatal("a refused start changed its directory")
+	}
+}
+
 func TestRunExitAfter(t *testing.T) {
 	config := baseConfig(t)
 	config["diag"] = map[string]any{"exit_after_ms": 300}
