@@ -218,14 +218,18 @@ object RawUpdater : GroupUpdater() {
                 serverAddress = ""
                 serverPort = 0
                 if (this is HysteriaBean) serverPorts = ""
+                if (this is TailcatBean) address = ""
             }
         },
     )
 
-    private fun endpoint(bean: AbstractBean): String = if (bean is ConfigBean) {
-        runCatching { JSONObject(bean.config!!).let { it.optString("server") + ":" + it.optString("server_port") } }.getOrDefault("")
-    } else {
-        bean.displayAddress()
+    private fun endpoint(bean: AbstractBean): String = when (bean) {
+        is ConfigBean -> runCatching { JSONObject(bean.config!!).let { it.optString("server") + ":" + it.optString("server_port") } }.getOrDefault("")
+
+        // Every Tailcat profile shows server.tailcat; the address names its computer.
+        is TailcatBean -> bean.address.orEmpty()
+
+        else -> bean.displayAddress()
     }
 
     /**

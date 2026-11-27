@@ -156,6 +156,16 @@ class TailcatSubscriptionTest {
     }
 
     @Test
+    fun aSameNamedNodeMatchesOnlyWhenTheComputerOrTheRestOfItsSettingsStayed() {
+        val stored = listOf(bean("Mac", first))
+        // Another computer with other settings is a new node, though both show server.tailcat.
+        assertTrue(RawUpdater.matchBeans(stored, listOf(bean("Mac", second).apply { exitNode = true })).isEmpty())
+        // The computer moved, the rest stayed; or the computer stayed and its settings changed.
+        assertEquals(mapOf("Mac" to 0), RawUpdater.matchBeans(stored, listOf(bean("Mac", second))))
+        assertEquals(mapOf("Mac" to 0), RawUpdater.matchBeans(stored, listOf(bean("Mac", first).apply { exitNode = true })))
+    }
+
+    @Test
     fun aRefusedNodeIsNotImported() {
         val warning = update(bean("Mac", first).toUniversalLink(), bean("Broken", "tcSHORT").toUniversalLink())
         assertEquals(listOf("Mac"), profiles().map { it.displayName() })
