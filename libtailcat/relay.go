@@ -20,9 +20,19 @@ import (
 type resolveFunc func(ctx context.Context, name string) (v4, v6 netip.Addr, err error)
 
 const (
-	maxRelayMap     = 8 << 20          // bounds a fetched relay list, as tailcat's own fetch does
-	httpDialTimeout = 30 * time.Second // for all of one dial of the relay list host
+	maxRelayMap         = 8 << 20          // bounds a fetched relay list, as tailcat's own fetch does
+	httpDialTimeout     = 30 * time.Second // for all of one dial of the relay list host
+	optionalLookupBound = time.Second      // for the other family of a relay that already has a number
 )
+
+// dnsBudget is how long a lookup made on behalf of a dial may take: half of what is left of ctx, at most
+// dnsTimeout, so the dial keeps the rest.
+func dnsBudget(ctx context.Context) time.Duration {
+	if deadline, ok := ctx.Deadline(); ok {
+		return min(time.Until(deadline)/2, dnsTimeout)
+	}
+	return dnsTimeout
+}
 
 // fillRelayAddresses gives each relay node named only by host the addresses the sidecar resolves for it, once
 // per name and for both families: the first A record and the first AAAA record, "none" for a family without
@@ -53,7 +63,15 @@ func fillRelayAddresses(ctx context.Context, resolve resolveFunc, regions []*tai
 						found.v6 = literal
 					}
 				} else {
-					v4, v6, err := resolve(ctx, name)
+					// A node that already has a number only looks up the other family as an option: that lookup
+					// gets a short bound of its own, so it never eats the time the dial needs.
+					bound := dnsBudget(ctx)
+					if numeric(node.IPv4) || numeric(node.IPv6) {
+						bound = min(bound, optionalLookupBound)
+					}
+					lookupCtx, cancel := context.WithTimeout(ctx, bound)
+					v4, v6, err := resolve(lookupCtx, name)
+					cancel()
 					found = addresses{v4, v6, err}
 				}
 				resolved[name] = found

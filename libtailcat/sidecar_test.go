@@ -1338,3 +1338,25 @@ func TestHTTPDialerSharesTheDeadline(t *testing.T) {
 	}
 	conn.Close()
 }
+
+// A relay with a known number looks up its other family only within a short bound of its own: with both families
+// silent the fill returns with most of the caller's time left for the dial.
+func TestKnownRelayAddressKeepsTheDialBudget(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 4*time.Second)
+	defer cancel()
+	silent := answeringExchange(dnsmessage.TypeA, dnsmessage.TypeAAAA)
+	resolve := func(ctx context.Context, name string) (netip.Addr, netip.Addr, error) {
+		return lookupBoth(ctx, silent, name)
+	}
+	regions := []*tailcfg.DERPRegion{{RegionID: 900, Nodes: []*tailcfg.DERPNode{{Name: "a", HostName: "relay.example", IPv4: "203.0.113.1"}}}}
+	if err := fillRelayAddresses(ctx, resolve, regions); err != nil {
+		t.Fatal(err)
+	}
+	deadline, _ := ctx.Deadline()
+	if left := time.Until(deadline); ctx.Err() != nil || left < 2500*time.Millisecond {
+		t.Fatalf("the optional lookup left %v of the dial's time", left)
+	}
+	if n := regions[0].Nodes[0]; n.IPv4 != "203.0.113.1" || n.IPv6 != "none" {
+		t.Fatalf("relay %+v", n)
+	}
+}
