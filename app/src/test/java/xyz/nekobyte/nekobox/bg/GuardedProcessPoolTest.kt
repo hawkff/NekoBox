@@ -111,6 +111,12 @@ class GuardedProcessPoolTest {
     }
 
     @Test
+    fun exitCodeThreeIsRetried() {
+        // I1: 3 means the key or the socket path is busy for now (key_busy, socket_busy); only 2 is final.
+        assertEquals(1_000L, RestartBackoff().next(uptimeMillis = 0L, exitCode = 3))
+    }
+
+    @Test
     fun backoffChildThatExitsWithCodeTwoIsNotRestartedAndNeverCallsOnFatal() = runBlocking {
         val (script, out) = folder.fakeChild("echo started >> \"\$OUT/starts\"\nexit 2")
         var fatal = false
