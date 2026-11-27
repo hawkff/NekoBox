@@ -860,3 +860,28 @@ func TestStatusRefusesWhatItDoesNotAnswer(t *testing.T) {
 		t.Fatalf("the URL test's probe: %v", err)
 	}
 }
+
+// The sidecar's clients of other sockets (the DNS endpoint, the protect server) connect only to a socket of its
+// UID, never through a link or to another kind of file.
+func TestDialOwnSocket(t *testing.T) {
+	dir := shortDir(t)
+	listener, err := net.Listen("unix", filepath.Join(dir, "real.sock"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer listener.Close()
+	os.Symlink(filepath.Join(dir, "real.sock"), filepath.Join(dir, "link.sock"))
+	os.WriteFile(filepath.Join(dir, "file.sock"), nil, 0o600)
+	ctx := context.Background()
+	for _, name := range []string{"link.sock", "file.sock", "missing.sock"} {
+		if conn, err := dialOwnSocket(ctx, filepath.Join(dir, name)); err == nil {
+			conn.Close()
+			t.Fatalf("dialed %s", name)
+		}
+	}
+	conn, err := dialOwnSocket(ctx, filepath.Join(dir, "real.sock"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	conn.Close()
+}

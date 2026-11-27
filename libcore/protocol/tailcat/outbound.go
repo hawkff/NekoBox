@@ -30,6 +30,7 @@ import (
 	"github.com/sagernet/sing/service"
 
 	mDNS "github.com/miekg/dns"
+	"golang.org/x/sys/unix"
 )
 
 const TypeTailcat = "tailcat"
@@ -87,6 +88,10 @@ func NewOutbound(ctx context.Context, router adapter.Router, logger log.ContextL
 type unixDialer string
 
 func (d unixDialer) DialContext(ctx context.Context, _ string, _ M.Socksaddr) (net.Conn, error) {
+	// Only the sidecar's own socket: never through a link, never another kind of file.
+	if !ownSocket(string(d)) {
+		return nil, E.New("tailcat: no sidecar socket")
+	}
 	var dialer net.Dialer
 	return dialer.DialContext(ctx, "unix", string(d))
 }
@@ -106,14 +111,20 @@ func (o *Outbound) Start(stage adapter.StartStage, scope *adapter.Scope) error {
 		return err
 	}
 	o.dnsServer = dnsServer
+	pathLock, err := lockSocketPath(o.options.DNSSocket)
+	if err != nil {
+		return E.Cause(err, "tailcat: lock ", o.options.DNSSocket)
+	}
 	listener, err := listenPrivate(o.options.DNSSocket)
 	if err != nil {
+		pathLock.Close()
 		return E.Cause(err, "tailcat: listen ", o.options.DNSSocket)
 	}
 	o.sessions.conns = map[net.Conn]struct{}{}
 	scope.Add(func() error {
 		err := listener.Close()
 		o.sessions.close()
+		pathLock.Close() // only after the socket is gone
 		return err
 	})
 	go o.serveDNS(listener)
@@ -198,15 +209,48 @@ func inSocketDir(path string) bool {
 	return parent == socketDir+"/" && socketName.MatchString(name)
 }
 
-// listenPrivate binds path in the socket directory, which it creates 0700 or accepts only as a directory (not a
-// link) of this UID with that mode. It changes nothing it refuses: the only file it removes is a socket of this
-// UID that refuses connections, left by a core that was killed. The socket is made 0600 after bind rather than
-// through umask, which is process-wide; it is a socket this call just created in a directory only this UID can
-// enter, checked again without following links.
-func listenPrivate(path string) (*net.UnixListener, error) {
+// pathLockWait is how long a start waits for another binder of the same socket path to finish.
+const pathLockWait = 3 * time.Second
+
+// lockSocketPath takes the path lock every binder of a Tailcat socket holds (<path>.lock, an open file description
+// write lock on the whole file, the one the sidecar takes): from before its stale check until its socket is gone,
+// so two binders of one path, in this process or another, never interleave check, unlink and bind. It creates
+// the socket directory first.
+func lockSocketPath(path string) (*os.File, error) {
 	if err := os.Mkdir(socketDir, 0o700); err != nil && !os.IsExist(err) {
 		return nil, err
 	}
+	if err := checkOwned(socketDir, true, 0o700); err != nil {
+		return nil, err
+	}
+	file, err := os.OpenFile(path+".lock", os.O_RDWR|os.O_CREATE|syscall.O_NOFOLLOW, 0o600)
+	if err != nil {
+		return nil, err
+	}
+	whole := unix.Flock_t{Type: unix.F_WRLCK, Whence: io.SeekStart}
+	deadline := time.Now().Add(pathLockWait)
+	for {
+		err = unix.FcntlFlock(file.Fd(), unix.F_OFD_SETLK, &whole)
+		if errors.Is(err, unix.EINVAL) {
+			err = unix.FcntlFlock(file.Fd(), unix.F_SETLK, &whole)
+		}
+		if err == nil {
+			return file, nil
+		}
+		if (!errors.Is(err, unix.EAGAIN) && !errors.Is(err, unix.EACCES)) || time.Now().After(deadline) {
+			file.Close()
+			return nil, E.Cause(err, "socket path busy")
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+}
+
+// listenPrivate binds path in the socket directory, a directory (not a link) of this UID with mode 0700. The
+// caller holds the path lock. It changes nothing it refuses: the only file it removes is a socket of this UID
+// that refuses connections, left by a core that was killed. The socket's mode is left as bind makes it: a
+// change by path could follow a link and an fchmod reaches the socket, not its name; the 0700 directory and the
+// peer UID check are what keep others out.
+func listenPrivate(path string) (*net.UnixListener, error) {
 	if err := checkOwned(socketDir, true, 0o700); err != nil {
 		return nil, err
 	}
@@ -235,14 +279,6 @@ func listenPrivate(path string) (*net.UnixListener, error) {
 	if !ownSocket(path) {
 		listener.Close()
 		return nil, E.New(path, ": replaced after bind")
-	}
-	if err := os.Chmod(path, 0o600); err != nil {
-		listener.Close()
-		return nil, err
-	}
-	if err := checkOwned(path, false, 0o600); err != nil {
-		listener.Close()
-		return nil, err
 	}
 	return listener, nil
 }

@@ -72,9 +72,14 @@ unreadable or cannot listen (do not restart); 3 `key_busy`.
 most 64, not starting with `.`); the libcore outbound enforces the same for its options, so a custom configuration
 cannot point either elsewhere. `socket` is a unix stream socket, 0600, in `tailcat/`, which the sidecar creates 0700
 or accepts only as a directory (not a link) of its UID with exactly that mode; anything else is refused with exit 2
-and left as it was. An existing entry at `socket` is removed only when it is a socket of this UID that refuses
-connections (left by a killed generation); a regular file, a link or a live listener there is refused untouched.
-The socket is removed on a clean stop. Each connection must come from the same UID (`SO_PEERCRED`) or is closed
+and left as it was. Every binder of a socket path (the sidecar for `socket`, the libcore outbound for `dns_socket`)
+first takes that path's lock, `tailcat/<socket name>.lock` (the keyless identity lock is the same lock), and holds
+it until the socket is gone: two starts naming one path are serialized whatever their identities. A start that
+cannot get it within 3 s prints `{"event":"error","code":"socket_busy"}` and exits 3. Under the lock, an existing
+entry at `socket` is removed only when it is a socket of this UID that refuses connections (left by a killed
+generation); a regular file, a link or a live listener there is refused untouched. The socket is removed on a
+clean stop. Clients of the other sockets (the DNS endpoint, the protect server) connect only when the path, not
+followed, is a socket of the sidecar's UID. Each connection must come from the same UID (`SO_PEERCRED`) or is closed
 before a byte is read. SOCKS5 with "no authentication" only; only CONNECT (BIND and UDP ASSOCIATE get `0x07`); a request whose version or
 reserved byte is wrong is closed.
 CONNECT to `sp.v2.udp-over-tcp.arpa` switches the stream to UDP over TCP v2 (sing's `common/uot`, connect and

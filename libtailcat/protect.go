@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"errors"
 	"net"
 	"net/http"
@@ -84,10 +85,13 @@ func installHTTPProtect(p *protector) {
 }
 
 func (p *protector) send(fd int) error {
-	conn, err := net.DialUnix("unix", nil, &net.UnixAddr{Name: p.path, Net: "unix"})
+	ctx, cancel := context.WithTimeout(context.Background(), protectTimeout)
+	defer cancel()
+	dialed, err := dialOwnSocket(ctx, p.path)
 	if err != nil {
 		return err
 	}
+	conn := dialed.(*net.UnixConn)
 	defer conn.Close()
 	conn.SetDeadline(time.Now().Add(protectTimeout))
 	if _, _, err := conn.WriteMsgUnix([]byte{1}, syscall.UnixRights(fd), nil); err != nil {

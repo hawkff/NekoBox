@@ -174,6 +174,19 @@ func run(stdin io.Reader, stdout io.Writer) int {
 	if err != nil {
 		return exitConfig
 	}
+	// Every binder of a socket path holds its path lock from before the stale check until it exits, so two
+	// starts naming one path are serialized whatever their identities. A keyless run's identity lock is it.
+	socketLock = identityLock
+	if cfg.ClientKey != "" {
+		socketLock, err = lockGeneration(cfg.Socket+".lock", lockWait)
+		if errors.Is(err, errLockBusy) {
+			ev.fail("socket_busy")
+			return exitKeyBusy
+		}
+		if err != nil {
+			return exitConfig
+		}
+	}
 	listener, err := listenPrivate(cfg.Socket)
 	if err != nil {
 		return exitConfig
@@ -281,7 +294,7 @@ var errLockBusy = errors.New("lock held by another process")
 // identityLock stays open until the process exits, which is the only thing that releases the lock: tunnel
 // streams may still run while run returns, and the file's finalizer must not close it earlier. Lock files are
 // never removed, so every generation locks the same inode.
-var identityLock *os.File
+var identityLock, socketLock *os.File
 
 // identityLockPath names a saved key's lock: tailcat-locks/id-<first 32 hex digits of SHA-256 of the 32 bytes of
 // the node public key>.lock. The app computes the same name for its own check.

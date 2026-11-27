@@ -379,6 +379,58 @@ func TestRunCleanHandoverKeepsOneGeneration(t *testing.T) {
 	}
 }
 
+// Binders of one socket path are serialized by its path lock whatever their identities: a start that finds the
+// lock held neither removes the socket left there nor binds, and a second identity cannot take a live child's path.
+func TestRunSerializesBindersOfOneSocketPath(t *testing.T) {
+	dir := shortDir(t)
+	if err := ensurePrivateDir(filepath.Join(dir, "tailcat")); err != nil {
+		t.Fatal(err)
+	}
+	socket := filepath.Join(dir, "tailcat", "7-test.sock")
+	stale, err := net.ListenUnix("unix", &net.UnixAddr{Name: socket, Net: "unix"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	stale.SetUnlinkOnClose(false)
+	stale.Close()
+	held, err := posixLock(t, socket+".lock")
+	if err != nil {
+		t.Fatal(err)
+	}
+	config := baseConfig(t)
+	config["client_key"] = testClientKey
+	c := startChild(t, dir, config)
+	if event := c.next(t); event["code"] != "socket_busy" {
+		t.Fatalf("event %v", event)
+	}
+	if code := c.wait(t); code != exitKeyBusy {
+		t.Fatalf("exit %d", code)
+	}
+	if info, err := os.Lstat(socket); err != nil || info.Mode()&os.ModeSocket == 0 {
+		t.Fatalf("the stale socket was touched without the path lock: %v", err)
+	}
+	held.Close()
+
+	winner := startChild(t, dir, config)
+	if event := winner.next(t); event["event"] != "listening" {
+		t.Fatalf("winner: %v", event)
+	}
+	other := baseConfig(t)
+	other["client_key"] = "privkey:" + strings.Repeat("2", 64)
+	loser := startChild(t, dir, other)
+	if event := loser.next(t); event["code"] != "socket_busy" {
+		t.Fatalf("loser: %v", event)
+	}
+	loser.wait(t)
+	conn, err := net.Dial("unix", socket)
+	if err != nil {
+		t.Fatalf("the winner lost its socket: %v", err)
+	}
+	conn.Close()
+	winner.stdin.Close()
+	winner.wait(t)
+}
+
 func TestRunKeyBusy(t *testing.T) {
 	dir := shortDir(t)
 	os.Mkdir(filepath.Join(dir, "tailcat-locks"), 0o700)

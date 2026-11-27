@@ -176,8 +176,7 @@ func installResolvers(dnsSocket string, ev *events) {
 // and nothing enters the VPN, and gives each query at most one address (see the note at the top).
 func bootstrapResolver(dnsSocket string, ev *events) *net.Resolver {
 	exchange := streamExchange(func(ctx context.Context) (net.Conn, error) {
-		var dialer net.Dialer
-		conn, err := dialer.DialContext(ctx, "unix", dnsSocket)
+		conn, err := dialOwnSocket(ctx, dnsSocket)
 		if err != nil {
 			ev.fail("dns_unavailable")
 		}
