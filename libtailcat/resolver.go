@@ -102,19 +102,19 @@ func firstAddress(ctx context.Context, exchange dnsExchange, name string, qtype 
 	if answer.RCode != dnsmessage.RCodeSuccess {
 		return netip.Addr{}, errors.New("DNS answer: " + answer.RCode.String())
 	}
-	chain := map[string]bool{name: true}
-	for range answer.Answers {
-		grown := false
-		for _, record := range answer.Answers {
-			if cname, ok := record.Body.(*dnsmessage.CNAMEResource); ok && record.Header.Class == dnsmessage.ClassINET && chain[normalizeName(record.Header.Name.String())] {
-				if target := normalizeName(cname.CNAME.String()); !chain[target] {
-					chain[target], grown = true, true
-				}
+	// The IN-class aliases, indexed once (the first per owner), are walked from the question's name with a visited
+	// set: linear in the answer's size, and a loop ends.
+	aliases := map[string]string{}
+	for _, record := range answer.Answers {
+		if cname, ok := record.Body.(*dnsmessage.CNAMEResource); ok && record.Header.Class == dnsmessage.ClassINET {
+			if owner := normalizeName(record.Header.Name.String()); aliases[owner] == "" {
+				aliases[owner] = normalizeName(cname.CNAME.String())
 			}
 		}
-		if !grown {
-			break
-		}
+	}
+	chain := map[string]bool{name: true}
+	for at := name; aliases[at] != "" && !chain[aliases[at]]; at = aliases[at] {
+		chain[aliases[at]] = true
 	}
 	for _, record := range answer.Answers {
 		if record.Header.Class != dnsmessage.ClassINET || !chain[normalizeName(record.Header.Name.String())] {

@@ -1061,6 +1061,19 @@ func TestDialOwnSocket(t *testing.T) {
 	conn.Close()
 }
 
+// longChain is asked.example -> c1 -> ... -> cN with an A record at cN, listed from the end of the chain.
+func longChain(a, cname func(owner, value string) dnsmessage.Resource, n int) []dnsmessage.Resource {
+	records := []dnsmessage.Resource{a(fmt.Sprintf("c%d.example.", n), "192.0.2.9")}
+	for i := n; i >= 1; i-- {
+		owner := "asked.example."
+		if i > 1 {
+			owner = fmt.Sprintf("c%d.example.", i-1)
+		}
+		records = append(records, cname(owner, fmt.Sprintf("c%d.example.", i)))
+	}
+	return records
+}
+
 // An answer counts only for the question asked: it must echo the name, type and class, and the address must
 // belong to the name or to its CNAME chain, whatever the transaction ID says.
 func TestFirstAddressChecksTheAnswer(t *testing.T) {
@@ -1091,6 +1104,9 @@ func TestFirstAddressChecksTheAnswer(t *testing.T) {
 		{"unrelated record", question("asked.example.", dnsmessage.TypeA, dnsmessage.ClassINET), []dnsmessage.Resource{a("other.example.", "192.0.2.2")}, "invalid IP", false},
 		{"unrelated cname", question("asked.example.", dnsmessage.TypeA, dnsmessage.ClassINET),
 			[]dnsmessage.Resource{cname("other.example.", "target.example."), a("target.example.", "192.0.2.3")}, "invalid IP", false},
+		{"cname loop", question("asked.example.", dnsmessage.TypeA, dnsmessage.ClassINET),
+			[]dnsmessage.Resource{cname("asked.example.", "loop.example."), cname("loop.example.", "asked.example.")}, "invalid IP", false},
+		{"long chain in reverse order", question("asked.example.", dnsmessage.TypeA, dnsmessage.ClassINET), longChain(a, cname, 200), "192.0.2.9", false},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			exchange := func(_ context.Context, query []byte) ([]byte, error) {
