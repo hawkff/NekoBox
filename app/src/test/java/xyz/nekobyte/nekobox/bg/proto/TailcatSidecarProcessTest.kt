@@ -203,7 +203,7 @@ class TailcatSidecarProcessTest {
 
         val (script, _) = folder.fakeChild("exit 2")
         val refused = TailcatSidecarProcess(sidecar)
-        refused.start(script.path, protectPath = null, requireProtection = false)
+        refused.start(script.path, "protect_path")
         assertFalse(refused.awaitListening())
         withTimeout(5_000L) { refused.state.first { it == TailcatSidecarProcess.State.Inert } }
         assertTrue(refused.stop())
@@ -232,7 +232,7 @@ class TailcatSidecarProcessTest {
             val (script, _) = folder.fakeChild("exit 2")
             for (path in listOf(live, regular)) {
                 val competing = TailcatSidecarProcess(TailcatSidecar("Mac", "tailcat/${path.name}", "{}", null))
-                competing.start(script.path, protectPath = null, requireProtection = false)
+                competing.start(script.path, "protect_path")
                 withTimeout(5_000L) { competing.state.first { it == TailcatSidecarProcess.State.Inert } }
                 competing.stop()
             }
@@ -264,6 +264,10 @@ class TailcatSidecarProcessTest {
             assertEquals(TailcatSidecarProcess.State.Inert, refused.state.value)
         }
         assertFalse(File(out, "starts").exists())
+        // No switch turns protection off: no start takes a flag beside its paths.
+        val starts = TailcatSidecarProcess::class.java.declaredMethods.filter { it.name.startsWith("start") }
+        assertTrue(starts.isNotEmpty())
+        assertTrue(starts.none { java.lang.Boolean.TYPE in it.parameterTypes })
 
         val process = TailcatSidecarProcess(sidecar)
         process.start(script.path, "protect_path")

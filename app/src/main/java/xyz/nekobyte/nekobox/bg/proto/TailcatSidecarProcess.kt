@@ -47,13 +47,11 @@ class TailcatSidecarProcess(private val sidecar: TailcatSidecar) {
 
     /**
      * Starts the child with [protectPath] as its only variable, TAILCAT_PROTECT_PATH; every restart reuses it. Without
-     * one the start is refused ([State.Inert]) unless [requireProtection] is false, which only a run outside the VPN
-     * may pass: the child would protect none of its sockets.
+     * one the start is refused ([State.Inert]): the Android sidecar runs only with protection.
      */
     fun start(
         executable: String? = runCatching { PluginManager.init(TAILCAT_PLUGIN)?.path }.getOrNull(),
         protectPath: String? = vpnProtectPath(),
-        requireProtection: Boolean = true,
     ) {
         if (executable == null) {
             Logs.w("Tailcat sidecar: bundled executable missing")
@@ -61,7 +59,7 @@ class TailcatSidecarProcess(private val sidecar: TailcatSidecar) {
             return
         }
         val protect = protectPath?.takeIf { it.isNotEmpty() }
-        if (protect == null && requireProtection) {
+        if (protect == null) {
             Logs.w("Tailcat sidecar: refused without the VPN's protect server")
             mutableState.value = State.Inert
             return
@@ -69,7 +67,7 @@ class TailcatSidecarProcess(private val sidecar: TailcatSidecar) {
         guard = try {
             pool.start(
                 listOf(executable, "run"),
-                protect?.let { mapOf("TAILCAT_PROTECT_PATH" to it) }.orEmpty(),
+                mapOf("TAILCAT_PROTECT_PATH" to protect),
                 restart = GuardedProcessPool.Restart.Backoff,
                 clearEnvironment = true,
                 stdin = sidecar.stdinConfig,
