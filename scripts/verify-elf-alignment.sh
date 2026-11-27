@@ -3,7 +3,7 @@
 # 16 KB on 64-bit ABIs (16 KB page devices) and 4 KB on 32-bit.
 # An AAR must hold jni/<abi>/libgojni.so for arm64-v8a and x86_64. APKs, given together (one per ABI split or a
 # universal one), must cover the four ABIs; each lib/<abi>/ must hold the core and the bundled executables, and
-# every lib/<abi>/*.so in it is checked.
+# every lib/<abi>/*.so in it is checked. Each APK must carry assets/licenses/libtailcat.txt equal to the tracked file.
 set -euo pipefail
 
 if [ "$#" -lt 1 ]; then
@@ -20,6 +20,8 @@ done
 
 apk_abis="arm64-v8a armeabi-v7a x86 x86_64"
 apk_libs="libgojni.so libmieru.so libnaive.so libtailcat.so"
+apk_notices=assets/licenses/libtailcat.txt
+tracked_notices="$(cd "$(dirname "$0")/.." && pwd)/app/src/main/$apk_notices"
 
 tmp=$(mktemp -d)
 trap 'rm -rf -- "$tmp"' EXIT
@@ -89,9 +91,16 @@ for archive in "$@"; do
             done
             ;;
         *.apk)
-            # unzip exits 11 when nothing matches; the missing lib/ directory is reported below.
-            unzip -o -q "$archive" 'lib/*' -d "$dir" || [ "$?" -eq 11 ]
+            # unzip exits 11 when a pattern matches nothing; what is missing is reported below.
+            unzip -o -q "$archive" 'lib/*' "$apk_notices" -d "$dir" || [ "$?" -eq 11 ]
             name=$(basename "$archive")
+            if [ ! -f "$dir/$apk_notices" ]; then
+                echo "::error::$name: missing $apk_notices" >&2
+                failed=1
+            elif ! cmp -s "$dir/$apk_notices" "$tracked_notices"; then
+                echo "::error::$name: $apk_notices differs from app/src/main/$apk_notices" >&2
+                failed=1
+            fi
             found=0
             for abi_dir in "$dir"/lib/*/; do
                 [ -d "$abi_dir" ] || continue
