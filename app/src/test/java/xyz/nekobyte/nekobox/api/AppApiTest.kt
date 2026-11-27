@@ -24,10 +24,14 @@ import xyz.nekobyte.nekobox.Key
 import xyz.nekobyte.nekobox.bg.BaseService
 import xyz.nekobyte.nekobox.database.*
 import xyz.nekobyte.nekobox.fmt.ConfigBuilderTestEnv
+import xyz.nekobyte.nekobox.fmt.KryoConverters
 import xyz.nekobyte.nekobox.fmt.hysteria.HysteriaBean
 import xyz.nekobyte.nekobox.fmt.internal.ChainBean
 import xyz.nekobyte.nekobox.fmt.socks.SOCKSBean
+import xyz.nekobyte.nekobox.fmt.tailcat.FakeTailcatTools
+import xyz.nekobyte.nekobox.fmt.tailcat.TailcatTools
 import xyz.nekobyte.nekobox.ktx.Logs
+import xyz.nekobyte.nekobox.utils.Util
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35], application = Application::class)
@@ -222,6 +226,63 @@ class AppApiTest {
         error("invalid_parameters", "profiles.list", params("limit" to 1001))
         objectResult("profiles.import", params("groupId" to group, "text" to "socks5://192.0.2.2:1080#Imported"))
         assertEquals(3, objectResult("profiles.list", params("groupId" to group)).getInt("total"))
+    }
+
+    @Test
+    fun tailcatProfilesAreCheckedClonedWithoutGrantsAndNeverSelected() {
+        val tools = FakeTailcatTools()
+        val original = TailcatTools.runner
+        TailcatTools.runner = tools
+        try {
+            val group = group()
+            val address = "tcEXAMPLEonlyNOTaREALaddress" + "Fictional0123456789_-".repeat(3)
+            val key = "privkey:" + "0123456789abcdef".repeat(4)
+            fun configuration(vararg extra: Pair<String, Any>) = params(
+                "address" to address,
+                "clientPrivateKey" to key,
+                "clientPublicKey" to "nodekey:" + "f".repeat(64),
+                "apps" to JSONArray(listOf("com.termux")),
+                *extra,
+            )
+            fun secrets(id: Long) = objectResult("profiles.get", params("id" to id, "includeSecrets" to true)).getJSONObject("configuration")
+            val id = objectResult("profiles.create", params("groupId" to group, "type" to ProxyEntity.TYPE_TAILCAT, "configuration" to configuration())).getLong("id")
+            assertEquals("nodekey:" + "0123456789abcdef".repeat(4).reversed(), secrets(id).getString("clientPublicKey"))
+            val listed = objectResult("profiles.list").toString()
+            assertFalse(listed.contains(address) || listed.contains(key))
+
+            error("invalid_parameters", "profiles.create", params("groupId" to group, "type" to ProxyEntity.TYPE_TAILCAT, "configuration" to configuration("address" to "tc")))
+            error("invalid_parameters", "profiles.update", params("id" to id, "configuration" to params("exitDns" to "dns.google")))
+            tools.parseCode = "legacy"
+            val legacy = response("profiles.create", params("groupId" to group, "type" to ProxyEntity.TYPE_TAILCAT, "configuration" to configuration())).getJSONObject("error")
+            assertEquals("invalid_parameters", legacy.getString("code"))
+            assertFalse(legacy.getString("message").contains(address))
+            tools.parseCode = null
+
+            val clone = objectResult("profiles.clone", params("id" to id, "groupId" to group)).getLong("id")
+            assertEquals("", secrets(clone).getString("clientPrivateKey"))
+            assertEquals("", secrets(clone).getString("clientPublicKey"))
+            assertEquals(0, secrets(clone).getJSONArray("apps").length())
+            assertEquals(address, secrets(clone).getString("address"))
+            assertEquals(key, secrets(id).getString("clientPrivateKey"))
+
+            // An imported link never brings a key or apps, even one made to carry them.
+            val full = ConfigBuilderTestEnv.io { ProfileDatabase.proxyDao.getById(id)!!.tailcatBean!! }
+            val crafted = "sn://tailcat?" + Util.b64EncodeUrlSafe(Util.zlibCompress(KryoConverters.serialize(full), 9))
+            objectResult("profiles.import", params("groupId" to group, "text" to crafted))
+            val imported = ConfigBuilderTestEnv.io { ProfileDatabase.proxyDao.getByGroup(group).last().tailcatBean!! }
+            assertFalse(imported.hasGrants())
+            assertEquals(address, imported.address)
+            assertEquals(address, objectResult("profiles.export", params("id" to id, "includeSecrets" to true)).getString("text"))
+
+            error("invalid_parameters", "profiles.select", params("id" to id))
+            error("invalid_parameters", "service.start", params("id" to id))
+            DataStore.serviceState = BaseService.State.Connected
+            error("invalid_parameters", "service.reload", params("id" to id))
+            DataStore.serviceState = BaseService.State.Stopped
+            assertNotEquals(id, DataStore.selectedProxy)
+        } finally {
+            TailcatTools.runner = original
+        }
     }
 
     @Test

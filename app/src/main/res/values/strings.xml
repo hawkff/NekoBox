@@ -646,6 +646,17 @@
     <string name="tailscale_amnezia_wg_sum">Paste the JSON that tailscale awg get prints on a node of this tailnet. Every node this one reaches needs the same settings. Empty keeps plain WireGuard.</string>
     <string name="tailscale_amnezia_wg_invalid">Invalid AmneziaWG settings: %s</string>
     <string name="tailscale_only_tcp_443_sum">Relay all peer traffic over TCP 443 and send no UDP. Required for a chain in front of Tailscale, otherwise direct peer connections leave from this device.</string>
+    <string name="tailcat_not_selectable">Tailcat works beside the selected profile. Its apps reach it by themselves.</string>
+    <string name="tailcat_address_invalid">This is not a Tailcat address.</string>
+    <string name="tailcat_address_legacy">This Tailcat address comes from an older tailcat. Use the address a current tailcat serve prints.</string>
+    <string name="tailcat_key_invalid">This device\'s key is not a valid Tailcat key.</string>
+    <string name="tailcat_relay_list_invalid">The relay list URL must be an https address without a user name or a fragment, at most 2048 characters long.</string>
+    <string name="tailcat_exit_dns_invalid">The DNS server behind the exit node must be an IP address.</string>
+    <string name="tailcat_app_invalid">%s is not a package name.</string>
+    <string name="tailcat_unavailable">This build has no Tailcat support, so it cannot create Tailcat profiles.</string>
+    <string name="tailcat_check_failed">The Tailcat address could not be checked. Try again.</string>
+    <string name="tailcat_subscription_refused">Tailcat entries not imported (%1$d): %2$s</string>
+    <string name="tailcat_subscription_grants_dropped">Tailcat profiles with a new address (%d): their apps and device keys were removed.</string>
 
     <string name="tun_implementation">TUN implementation</string>
     <string name="resolve_destination">Resolve destination</string>

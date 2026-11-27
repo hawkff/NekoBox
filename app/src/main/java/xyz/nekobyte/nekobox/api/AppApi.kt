@@ -25,6 +25,8 @@ import xyz.nekobyte.nekobox.fmt.KryoConverters
 import xyz.nekobyte.nekobox.fmt.hysteria.isHysteria1
 import xyz.nekobyte.nekobox.fmt.internal.ChainBean
 import xyz.nekobyte.nekobox.fmt.internal.isUsableChainHop
+import xyz.nekobyte.nekobox.fmt.tailcat.TailcatBean
+import xyz.nekobyte.nekobox.fmt.tailcat.TailcatIngest
 import xyz.nekobyte.nekobox.fmt.tailscale.profilesForBackup
 import xyz.nekobyte.nekobox.fmt.validateDnsRouting
 import xyz.nekobyte.nekobox.fmt.wireguard.checkWireGuardLimits
@@ -413,13 +415,14 @@ internal class AppApi(
             val bean = descriptor.beanClass.getDeclaredConstructor().newInstance().apply { initializeDefaultValues() }
             ApiBean.patch(bean, it.objectValue("configuration"))
             validateBean(bean)
-            profileJson(ProfileManager.createProfile(target.id, bean), false)
+            profileJson(ingesting { ProfileManager.createProfile(target.id, bean) }, false)
         }
         command("profiles.update", "Patch protocol fields without replacing identity or traffic counters", "id configuration") {
             val profile = profile(it.positiveId())
             requireApi(profile.canBuild(), "Archived profiles are read-only")
             val bean = ApiBean.patch(profile.requireBean().clone(), it.objectValue("configuration"))
             validateBean(bean, profile.id)
+            ingesting { TailcatIngest.normalizeAll(listOf(bean)) }
             if (bean is xyz.nekobyte.nekobox.fmt.tailscale.TailscaleBean) {
                 if (bean != profile.requireBean()) requireStopped()
                 requireApi(bean.exitNode == profile.tailscaleBean?.exitNode, "Use tailscale.exit to change the saved exit node")
@@ -441,9 +444,9 @@ internal class AppApi(
             requireApi(source.canBuild(), "Archived profiles cannot be cloned")
             val target = group(it.positiveId("groupId"))
             requireApi(target.type == GroupType.BASIC, "Copy into a basic group")
-            val bean = source.requireBean().clone()
+            val bean = source.requireBean().cloneForNewProfile()
             if (it.has("name")) bean.name = it.text("name")
-            profileJson(ProfileManager.createProfile(target.id, bean), false)
+            profileJson(ingesting { ProfileManager.createProfile(target.id, bean) }, false)
         }
         command("profiles.import", "Parse share links and import their profiles as one batch", "groupId text") {
             val target = group(it.positiveId("groupId"))
@@ -451,7 +454,7 @@ internal class AppApi(
             val beans = parseProxies(it.text("text"))
             requireApi(beans.isNotEmpty() && beans.size <= 1000, "Import must contain 1..1000 profiles")
             beans.forEach { bean -> validateBean(bean) }
-            ProfileManager.createProfiles(target.id, beans)
+            ingesting { ProfileManager.createProfiles(target.id, beans) }
             JSONObject().put("created", beans.size).put("groupId", target.id)
         }
         command("profiles.export", "Export a profile share link or generated configuration", "id includeSecrets", "format") {
@@ -471,6 +474,7 @@ internal class AppApi(
         command("profiles.select", "Select a profile, optionally switching the running service", "id", "apply") {
             val profile = profile(it.positiveId())
             requireApi(profile.canBuild(), "Archived profiles cannot run")
+            requireSelectable(profile)
             val old = DataStore.selectedProxy
             DataStore.selectedProxy = profile.id
             DataStore.configurationStore.awaitWrites()
@@ -658,6 +662,7 @@ internal class AppApi(
             requireStopped()
             val profile = profile(if (it.has("id")) it.positiveId() else DataStore.selectedProxy)
             requireApi(profile.canBuild(), "Archived profiles cannot run")
+            requireSelectable(profile)
             NetworkAutomation.unattendedStartBlocked()?.let { blocked -> reject("permission_required", blocked.name) }
             DataStore.selectedProxy = profile.id
             DataStore.configurationStore.awaitWrites()
@@ -673,7 +678,10 @@ internal class AppApi(
             if (state == BaseService.State.Idle) reject("service_unavailable", "The service connection is not ready")
             if (!state.canStop) reject("service_stopped", "Start the service before reloading it")
             val id = if (it.has("id")) {
-                profile(it.positiveId()).also { target -> requireApi(target.canBuild(), "Unsupported profiles cannot run") }.id
+                profile(it.positiveId()).also { target ->
+                    requireApi(target.canBuild(), "Unsupported profiles cannot run")
+                    requireSelectable(target)
+                }.id
             } else {
                 -1L
             }
@@ -856,6 +864,15 @@ internal class AppApi(
         put("landingProxy", group.landingProxy)
         if (secrets) group.subscription?.let { put("subscription", ApiBean.encode(it)) }
     }
+    private fun requireSelectable(profile: ProxyEntity) = requireApi(profile.isSelectable(), context.getString(R.string.tailcat_not_selectable))
+
+    // Ingestion refusals have fixed texts without the address or the key, so the caller may see them.
+    private inline fun <T> ingesting(store: () -> T): T = try {
+        store()
+    } catch (e: TailcatIngest.Refused) {
+        reject("invalid_parameters", e.message.orEmpty())
+    }
+
     internal fun validateBean(bean: AbstractBean, editingId: Long = 0L, lookup: (Long) -> ProxyEntity = ::profile) {
         requireApi(!bean.isHysteria1(), context.getString(R.string.hysteria1_retired))
         requireApi(bean.serverPort in 1..65535, "serverPort must be 1..65535")
@@ -880,6 +897,8 @@ internal class AppApi(
         }
         // The WireGuard and AmneziaWG bounds that imports and the editor apply, so the API stores nothing they refuse.
         runCatching { bean.checkWireGuardLimits() }.exceptionOrNull()?.let { reject("invalid_parameters", it.readableMessage) }
+        // What needs no sidecar; storing the profile runs the rest of the Tailcat checks.
+        if (bean is TailcatBean) ingesting { TailcatIngest.checkSyntax(bean) }
         // Exercise the persisted format before accepting a bean, without starting a core.
         KryoConverters.serialize(bean)
     }

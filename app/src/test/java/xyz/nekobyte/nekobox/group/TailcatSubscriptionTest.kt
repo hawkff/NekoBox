@@ -1,0 +1,111 @@
+package xyz.nekobyte.nekobox.group
+
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.runBlocking
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+import xyz.nekobyte.nekobox.GroupType
+import xyz.nekobyte.nekobox.R
+import xyz.nekobyte.nekobox.database.ProfileDatabase
+import xyz.nekobyte.nekobox.database.ProxyEntity
+import xyz.nekobyte.nekobox.database.ProxyGroup
+import xyz.nekobyte.nekobox.database.SubscriptionBean
+import xyz.nekobyte.nekobox.fmt.ConfigBuilderTestEnv
+import xyz.nekobyte.nekobox.fmt.tailcat.FakeTailcatTools
+import xyz.nekobyte.nekobox.fmt.tailcat.TailcatBean
+import xyz.nekobyte.nekobox.fmt.tailcat.TailcatTools
+import xyz.nekobyte.nekobox.fmt.toUniversalLink
+import xyz.nekobyte.nekobox.ktx.Logs
+import xyz.nekobyte.nekobox.ktx.app
+import xyz.nekobyte.nekobox.ktx.applyDefaultValues
+
+/** A subscription never brings apps or a device key, and keeps a local grant only for the same computer. */
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [35], application = android.app.Application::class)
+class TailcatSubscriptionTest {
+    // Fictional, from the address alphabet.
+    private val first = "tcEXAMPLEonlyNOTaREALaddress" + "Fictional0123456789_-".repeat(3)
+    private val second = "tcANOTHERfictionalADDRESS" + "Fictional0123456789_-".repeat(3)
+    private val key = "privkey:" + "0123456789abcdef".repeat(4)
+    private val originalRunner = TailcatTools.runner
+    private val originalSink = Logs.sink
+    private lateinit var group: ProxyGroup
+
+    @Before
+    fun setUp() {
+        ConfigBuilderTestEnv.reset()
+        TailcatTools.runner = FakeTailcatTools()
+        Logs.sink = {}
+        group = ConfigBuilderTestEnv.io {
+            ProxyGroup(
+                name = "Subscription #1",
+                type = GroupType.SUBSCRIPTION,
+                subscription = SubscriptionBean().applyDefaultValues().apply { link = "https://subscription.example/list" },
+            ).also { it.id = ProfileDatabase.groupDao.createGroup(it) }
+        }
+    }
+
+    @After
+    fun tearDown() {
+        TailcatTools.runner = originalRunner
+        Logs.sink = originalSink
+    }
+
+    private fun bean(name: String, address: String) = TailcatBean().applyDefaultValues().apply {
+        this.name = name
+        this.address = address
+    }
+
+    private fun update(vararg links: String) = runBlocking(Dispatchers.IO) {
+        val stored = ProfileDatabase.groupDao.getById(group.id)!!
+        RawUpdater.updateFromContent(stored, stored.subscription!!, links.joinToString("\n"))
+        ProfileDatabase.groupDao.getById(group.id)!!.subscription!!.importWarning.orEmpty()
+    }
+
+    private fun profiles() = ConfigBuilderTestEnv.io { ProfileDatabase.proxyDao.getByGroup(group.id) }
+
+    @Test
+    fun aRefreshKeepsGrantsForTheSameAddressAndDropsThemForANewOne() {
+        val id = ConfigBuilderTestEnv.io {
+            ProfileDatabase.proxyDao.addProxy(
+                ProxyEntity(groupId = group.id, userOrder = 1).putBean(
+                    bean("Mac", first).apply {
+                        clientPrivateKey = key
+                        clientPublicKey = "nodekey:" + "0123456789abcdef".repeat(4).reversed()
+                        apps = mutableListOf("com.termux")
+                    },
+                ),
+            )
+        }
+
+        update(bean("Mac", first).toUniversalLink())
+        val kept = profiles().single()
+        assertEquals(id, kept.id)
+        assertEquals(key, kept.tailcatBean!!.clientPrivateKey)
+        assertEquals(listOf("com.termux"), kept.tailcatBean!!.apps)
+
+        val warning = update(bean("Mac", second).toUniversalLink())
+        val moved = profiles().single()
+        assertEquals(id, moved.id)
+        assertEquals(second, moved.tailcatBean!!.address)
+        assertFalse(moved.tailcatBean!!.hasGrants())
+        assertEquals("", moved.tailcatBean!!.clientPublicKey)
+        assertTrue(warning, warning.contains(app.getString(R.string.tailcat_subscription_grants_dropped, 1)))
+    }
+
+    @Test
+    fun aRefusedNodeIsNotImported() {
+        val warning = update(bean("Mac", first).toUniversalLink(), bean("Broken", "tcSHORT").toUniversalLink())
+        assertEquals(listOf("Mac"), profiles().map { it.displayName() })
+        val refusal = app.getString(R.string.tailcat_subscription_refused, 1, app.getString(R.string.tailcat_address_invalid))
+        assertTrue(warning, warning.contains(refusal))
+        assertFalse(warning.contains("tcSHORT"))
+    }
+}

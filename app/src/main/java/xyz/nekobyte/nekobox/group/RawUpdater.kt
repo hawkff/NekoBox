@@ -33,6 +33,8 @@ import xyz.nekobyte.nekobox.fmt.shadowsocksr.ShadowsocksRBean
 import xyz.nekobyte.nekobox.fmt.shadowsocksr.parseShadowsocksR
 import xyz.nekobyte.nekobox.fmt.snell.parseClashSnell
 import xyz.nekobyte.nekobox.fmt.socks.SOCKSBean
+import xyz.nekobyte.nekobox.fmt.tailcat.TailcatBean
+import xyz.nekobyte.nekobox.fmt.tailcat.TailcatIngest
 import xyz.nekobyte.nekobox.fmt.trojan.TrojanBean
 import xyz.nekobyte.nekobox.fmt.tuic.TuicBean
 import xyz.nekobyte.nekobox.fmt.v2ray.StandardV2RayBean
@@ -92,6 +94,8 @@ object RawUpdater : GroupUpdater() {
      */
     internal fun refreshBean(stored: AbstractBean, bean: AbstractBean): Boolean {
         bean.keepLocalSettings(stored)
+        // Apps and a device key were granted for one computer: a new address takes neither.
+        if (bean is TailcatBean && stored is TailcatBean && bean.address != stored.address) bean.dropGrants()
         bean.customOutboundJson = stored.customOutboundJson
         bean.customConfigJson = stored.customConfigJson
         return stored != bean || stored.name != bean.name
@@ -493,8 +497,21 @@ object RawUpdater : GroupUpdater() {
         var proxies = parsed.proxies
         val preview = ImportPreview.of(parsed)
         Telemetry.importOutcome(parsed.report.format, preview)
+        // Tailcat nodes are checked as any stored Tailcat profile is; a refused one is not imported.
+        var tailcatRefused: TailcatIngest.Refused? = null
+        var tailcatRefusedCount = 0
+        proxies = proxies.filter { bean ->
+            try {
+                if (bean is TailcatBean) TailcatIngest.normalize(bean)
+                true
+            } catch (e: TailcatIngest.Refused) {
+                tailcatRefused = e
+                tailcatRefusedCount++
+                false
+            }
+        }
         // Entries that could not be imported may be the nodes some stored profiles came from.
-        val partial = preview.unparsedCount > 0
+        val partial = preview.unparsedCount > 0 || tailcatRefusedCount > 0
 
         // A provider routing profile arrives as a header, a preamble line or a body line. It is
         // translated now so a rejected one is reported, and stored after the profiles commit.
@@ -694,9 +711,17 @@ object RawUpdater : GroupUpdater() {
         val failedEntries = preview.failed.groupingBy { it ?: app.getString(R.string.subscription_import_unknown_entry) }
             .eachCount().entries.joinToString(", ") { "${it.key} ${it.value}" }
         val reasons = preview.reasons.takeIf { it.isNotEmpty() }?.let { " " + app.getString(R.string.subscription_import_reasons, it.joinToString(", ")) }.orEmpty()
+        // A node whose address changed loses the apps and the device key of the profile it refreshes (refreshBean).
+        val tailcatGrantsDropped = toReplace.count { (name, entity) ->
+            val stored = entity.requireBean() as? TailcatBean
+            val incoming = nameMap[name] as? TailcatBean
+            stored != null && incoming != null && stored.hasGrants() && stored.address != incoming.address
+        }
         val importWarning = listOfNotNull(
             (app.getString(R.string.subscription_import_failed, preview.acceptedCount, preview.unparsedCount, failedEntries) + reasons)
-                .takeIf { partial },
+                .takeIf { preview.unparsedCount > 0 },
+            tailcatRefused?.let { app.getString(R.string.tailcat_subscription_refused, tailcatRefusedCount, it.message) },
+            app.getString(R.string.tailcat_subscription_grants_dropped, tailcatGrantsDropped).takeIf { tailcatGrantsDropped > 0 },
             app.getString(R.string.subscription_import_dropped, dropped.joinToString(", ") { app.getString(it.title) })
                 .takeIf { dropped.isNotEmpty() },
             app.getString(R.string.subscription_kept_referenced, keptReferenced).takeIf { keptReferenced > 0 },
@@ -707,7 +732,7 @@ object RawUpdater : GroupUpdater() {
         ).joinToString("\n")
         // Sections the app never imports are listed in the settings only; anything that may have
         // cost a node, kept a stale one or skipped provider data is shown right away.
-        val alertUser = partial || kept.isNotEmpty() || servedByBackup || routingNote != null
+        val alertUser = partial || kept.isNotEmpty() || servedByBackup || routingNote != null || tailcatGrantsDropped > 0
 
         Logs.d("toDelete profiles: ${toDelete.size}")
         Logs.d("toReplace profiles: ${toReplace.size}")
