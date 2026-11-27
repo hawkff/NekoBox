@@ -15,6 +15,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"testing"
 	"time"
@@ -816,5 +817,45 @@ func TestRelayLabel(t *testing.T) {
 		if got := relayLabel(code); got != want {
 			t.Fatalf("relayLabel(%q) = %q, want %q", code, got, want)
 		}
+	}
+}
+
+// The status responder answers only a bodyless probe: a body, Expect: 100-continue, an oversized header or one
+// that never ends closes the connection without a response and without a ping.
+func TestStatusRefusesWhatItDoesNotAnswer(t *testing.T) {
+	var pings atomic.Int32
+	tunnel := &fakeTunnel{ping: func(context.Context) (*ipnstate.PingResult, error) {
+		pings.Add(1)
+		return &ipnstate.PingResult{Endpoint: "192.0.2.1:41641"}, nil
+	}}
+	path := startSidecar(t, &sidecar{tunnel: tunnel, limits: limits{handshake: time.Second, frame: time.Second, statusHeader: 300 * time.Millisecond}})
+	for name, request := range map[string]string{
+		"body":     "POST / HTTP/1.1\r\nHost: status.tailcat\r\nContent-Length: 5\r\n\r\nhello",
+		"chunked":  "GET / HTTP/1.1\r\nHost: status.tailcat\r\nTransfer-Encoding: chunked\r\n\r\n0\r\n\r\n",
+		"expect":   "GET / HTTP/1.1\r\nHost: status.tailcat\r\nContent-Length: 0\r\nExpect: 100-continue\r\n\r\n",
+		"big":      "GET / HTTP/1.1\r\nHost: status.tailcat\r\nX-Pad: " + strings.Repeat("a", 9000) + "\r\n\r\n",
+		"unending": "GET / HTTP/1.1\r\nHost: status.tailcat\r\n",
+	} {
+		conn, reply := socksRequest(t, path, 1, statusName, 80)
+		if reply != replySucceeded {
+			t.Fatalf("%s: reply %d", name, reply)
+		}
+		io.WriteString(conn, request)
+		conn.SetReadDeadline(time.Now().Add(3 * time.Second))
+		answer, err := io.ReadAll(conn)
+		if errors.Is(err, syscall.ECONNRESET) {
+			err = nil
+		}
+		if err != nil || len(answer) != 0 {
+			t.Fatalf("%s: answered %q %v", name, answer, err)
+		}
+	}
+	if pings.Load() != 0 {
+		t.Fatalf("%d pings for refused requests", pings.Load())
+	}
+	conn, _ := socksRequest(t, path, 1, statusName, 80)
+	io.WriteString(conn, "GET / HTTP/1.1\r\nHost: status.tailcat\r\nUser-Agent: Go-http-client/1.1\r\nAccept-Encoding: gzip\r\n\r\n")
+	if response, err := http.ReadResponse(bufio.NewReader(conn), nil); err != nil || response.StatusCode != http.StatusNoContent {
+		t.Fatalf("the URL test's probe: %v", err)
 	}
 }

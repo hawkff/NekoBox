@@ -80,7 +80,7 @@ per-datagram modes).
 | Destination | Action |
 | --- | --- |
 | `server.tailcat:<port>` | the peer itself (`DialTCPPort`, `DialUDPPort`) |
-| `status.tailcat:80` (TCP) | the status responder: for each HTTP request one fresh discovery ping, then `204` with `X-Tailcat-Path: direct` or `relay` (and `X-Tailcat-Relay`); no answer closes the connection without a response |
+| `status.tailcat:80` (TCP) | the status responder: for each bodyless GET or HEAD, once its headers (at most 8 KiB, within 10 s) arrived, one fresh discovery ping, then `204` with `X-Tailcat-Path: direct` or `relay` (and `X-Tailcat-Relay`); no answer, a body, an `Expect` header or another method closes the connection without a response |
 | an IP, `exit_node` true | through the exit node (`DialTCP`, `DialUDP`) |
 | another name, `exit_node` true | resolved by `exit_dns` through the exit node (UDP, TCP after a truncated answer), IPv4 preferred |
 | any other `.tailcat` name, or anything with `exit_node` false | SOCKS reply `0x02` at once; dropped in a UDP stream |
