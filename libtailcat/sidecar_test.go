@@ -363,6 +363,64 @@ func TestUDPOverTCPPerDatagram(t *testing.T) {
 	}
 }
 
+// bigThenSmallUDP answers every datagram with one over the payload limit, then "small".
+func bigThenSmallUDP(t *testing.T) string {
+	t.Helper()
+	conn, err := net.ListenPacket("udp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { conn.Close() })
+	go func() {
+		buffer := make([]byte, 2048)
+		for {
+			_, from, err := conn.ReadFrom(buffer)
+			if err != nil {
+				return
+			}
+			conn.WriteTo(make([]byte, maxDatagram+68), from)
+			conn.WriteTo([]byte("small"), from)
+		}
+	}()
+	return conn.LocalAddr().String()
+}
+
+// A reply over the payload limit is counted and dropped, and the next reply still arrives, in both modes.
+func TestUDPOverTCPDropsOversizedReplies(t *testing.T) {
+	for _, connect := range []bool{true, false} {
+		t.Run(fmt.Sprint("connect=", connect), func(t *testing.T) {
+			s := &sidecar{tunnel: &fakeTunnel{udpTarget: bigThenSmallUDP(t)}, exitNode: true, lookup: testNames}
+			path := startSidecar(t, s)
+			conn, reader := uotStream(t, path, connect, "192.0.2.1", 7)
+			conn.Write(uotFrame(connect, "192.0.2.1", 7, []byte("go")))
+			if _, _, payload := readUoT(t, reader, connect); string(payload) != "small" {
+				t.Fatalf("first reply %d bytes", len(payload))
+			}
+			if s.oversize.Load() != 1 {
+				t.Fatalf("oversize %d", s.oversize.Load())
+			}
+		})
+	}
+}
+
+// A peer that stops in the middle of the UDP over TCP request or of a frame loses the stream.
+func TestUDPOverTCPBoundsStalledPeers(t *testing.T) {
+	path := startSidecar(t, &sidecar{tunnel: &fakeTunnel{udpTarget: echoUDP(t)}, exitNode: true, lookup: testNames,
+		limits: limits{handshake: 300 * time.Millisecond, frame: 300 * time.Millisecond, statusHeader: time.Second}})
+	for _, partial := range [][]byte{nil, {0}, append(appendSocksAddr([]byte{0}, "0.0.0.0", 0), 0, 192)} {
+		conn, reply := socksRequest(t, path, 1, uotMagicAddress, 0)
+		if reply != replySucceeded {
+			t.Fatalf("reply %d", reply)
+		}
+		conn.Write(partial)
+		started := time.Now()
+		conn.SetReadDeadline(time.Now().Add(5 * time.Second))
+		if _, err := conn.Read(make([]byte, 1)); err == nil || isTimeout(err) || time.Since(started) > 3*time.Second {
+			t.Fatalf("after %d bytes the stream stayed open: %v", len(partial), err)
+		}
+	}
+}
+
 func TestSocketModes(t *testing.T) {
 	dir := shortDir(t)
 	listener, err := listenPrivate(filepath.Join(dir, "tailcat", "t.sock"))

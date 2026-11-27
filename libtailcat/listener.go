@@ -26,11 +26,25 @@ var (
 	socketMode    os.FileMode = 0o600
 )
 
+// limits bound a peer of the socket that stops halfway: the SOCKS handshake and the UDP over TCP request, the
+// rest of a frame once its first byte arrived and a frame write the peer does not take, and a status request's
+// headers and answer.
+type limits struct{ handshake, frame, statusHeader time.Duration }
+
+var defaultLimits = limits{handshake: 10 * time.Second, frame: 10 * time.Second, statusHeader: 10 * time.Second}
+
+// limit returns the sidecar's limits: the defaults unless a test set shorter ones.
+func (s *sidecar) limit() limits {
+	if s.limits == (limits{}) {
+		return defaultLimits
+	}
+	return s.limits
+}
+
 const (
-	handshakeTimeout = 10 * time.Second
-	uotMagicAddress  = "sp.v2.udp-over-tcp.arpa"
-	maxDatagram      = tailcat.MaxUDPPayload
-	udpIdleTimeout   = tailcat.DefaultUDPIdleTimeout
+	uotMagicAddress = "sp.v2.udp-over-tcp.arpa"
+	maxDatagram     = tailcat.MaxUDPPayload
+	udpIdleTimeout  = tailcat.DefaultUDPIdleTimeout
 
 	replySucceeded          = 0x00
 	replyGeneralFailure     = 0x01
@@ -46,6 +60,7 @@ type sidecar struct {
 	lookup   func(ctx context.Context, name string) (netip.Addr, error) // a name behind the exit node
 	ev       *events
 	oversize atomic.Int64
+	limits   limits
 }
 
 // socketDir is the directory, relative to the working directory (the app's no_backup/), that holds every
@@ -174,7 +189,7 @@ func socksReply(conn net.Conn, code byte) error {
 // switches the stream to datagrams.
 func (s *sidecar) handle(conn net.Conn) {
 	defer conn.Close()
-	conn.SetDeadline(time.Now().Add(handshakeTimeout))
+	conn.SetDeadline(time.Now().Add(s.limit().handshake))
 	var header [2]byte
 	if _, err := io.ReadFull(conn, header[:]); err != nil || header[0] != 5 {
 		return
@@ -206,17 +221,19 @@ func (s *sidecar) handle(conn net.Conn) {
 	if err != nil {
 		return
 	}
-	conn.SetDeadline(time.Time{})
 	switch {
 	case host == uotMagicAddress:
+		// The UDP over TCP request must still arrive within the handshake deadline.
 		if socksReply(conn, replySucceeded) == nil {
 			s.serveUDP(conn)
 		}
 	case normalizeName(host) == statusName && port == 80:
+		conn.SetDeadline(time.Time{})
 		if socksReply(conn, replySucceeded) == nil {
 			s.serveStatus(conn)
 		}
 	default:
+		conn.SetDeadline(time.Time{})
 		ctx, cancel := context.WithTimeout(context.Background(), dialTimeout)
 		remote, err := s.dialTCP(ctx, host, port)
 		cancel()
@@ -316,10 +333,43 @@ type udpFlow struct {
 
 func (f *udpFlow) touch() { f.lastActive.Store(time.Now().UnixNano()) }
 
+func isTimeout(err error) bool {
+	var timeout net.Error
+	return errors.As(err, &timeout) && timeout.Timeout()
+}
+
+// udpStream is one UDP over TCP stream; its writes, from every flow's reply copier, are serialized.
+type udpStream struct {
+	conn       net.Conn
+	frame      time.Duration // the frame limit
+	writeMu    sync.Mutex
+	lastActive atomic.Int64
+}
+
+func (u *udpStream) touch() { u.lastActive.Store(time.Now().UnixNano()) }
+
+func (u *udpStream) idle() bool {
+	return time.Since(time.Unix(0, u.lastActive.Load())) >= udpIdleTimeout
+}
+
+// write sends one frame, or closes the stream when the peer has not taken it within the frame limit.
+func (u *udpStream) write(frame []byte) error {
+	u.writeMu.Lock()
+	defer u.writeMu.Unlock()
+	u.conn.SetWriteDeadline(time.Now().Add(u.frame))
+	if _, err := u.conn.Write(frame); err != nil {
+		u.conn.Close()
+		return err
+	}
+	return nil
+}
+
 // serveUDP runs the UDP over TCP v2 protocol of sing (common/uot): a request (connect flag, SOCKS5 address),
-// then length-prefixed datagrams, each with its own destination unless the request was a connect.
-func (s *sidecar) serveUDP(stream net.Conn) {
-	reader := bufio.NewReader(stream)
+// then length-prefixed datagrams, each with its own destination unless the request was a connect. The request
+// comes under the handshake deadline; the stream then waits for frames while it has had traffic either way
+// within udpIdleTimeout, and the rest of a frame must follow its first byte within the frame limit.
+func (s *sidecar) serveUDP(conn net.Conn) {
+	reader := bufio.NewReader(conn)
 	connect, err := reader.ReadByte()
 	if err != nil {
 		return
@@ -328,7 +378,8 @@ func (s *sidecar) serveUDP(stream net.Conn) {
 	if err != nil {
 		return
 	}
-	var writeMu sync.Mutex
+	stream := &udpStream{conn: conn, frame: s.limit().frame}
+	stream.touch()
 	var flowsMu sync.Mutex
 	flows := map[string]*udpFlow{}
 	defer func() {
@@ -347,23 +398,23 @@ func (s *sidecar) serveUDP(stream net.Conn) {
 			return flow
 		}
 		ctx, cancel := context.WithTimeout(context.Background(), dialTimeout)
-		conn, err := s.dialUDP(ctx, host, port)
+		flowConn, err := s.dialUDP(ctx, host, port)
 		cancel()
 		if err != nil {
 			return nil
 		}
-		flow = &udpFlow{conn: conn, host: host, port: port}
+		flow = &udpFlow{conn: flowConn, host: host, port: port}
 		flow.touch()
 		flowsMu.Lock()
 		flows[key] = flow
 		flowsMu.Unlock()
 		go func() {
-			s.copyReplies(stream, &writeMu, flow, connect != 0)
+			s.copyReplies(stream, flow, connect != 0)
 			flowsMu.Lock()
 			delete(flows, key)
 			flowsMu.Unlock()
 			if connect != 0 {
-				stream.Close()
+				conn.Close()
 			}
 		}()
 		return flow
@@ -373,6 +424,14 @@ func (s *sidecar) serveUDP(stream net.Conn) {
 	}
 	datagram := make([]byte, 65535)
 	for {
+		conn.SetReadDeadline(time.Now().Add(udpIdleTimeout))
+		if _, err := reader.Peek(1); err != nil {
+			if isTimeout(err) && !stream.idle() {
+				continue
+			}
+			return
+		}
+		conn.SetReadDeadline(time.Now().Add(stream.frame))
 		host, port := requestHost, requestPort
 		if connect == 0 {
 			if host, port, err = readAddr(reader, 0, 2, 1); err != nil {
@@ -386,6 +445,7 @@ func (s *sidecar) serveUDP(stream net.Conn) {
 		if _, err := io.ReadFull(reader, datagram[:length]); err != nil {
 			return
 		}
+		stream.touch()
 		if int(length) > maxDatagram {
 			s.oversize.Add(1)
 			continue
@@ -403,31 +463,31 @@ func (s *sidecar) serveUDP(stream net.Conn) {
 }
 
 // copyReplies frames the flow's incoming datagrams onto the stream until the flow has been idle for
-// udpIdleTimeout in both directions or fails.
-func (s *sidecar) copyReplies(stream net.Conn, writeMu *sync.Mutex, flow *udpFlow, connect bool) {
+// udpIdleTimeout in both directions or fails. A reply over maxDatagram is counted and dropped, like a request.
+func (s *sidecar) copyReplies(stream *udpStream, flow *udpFlow, connect bool) {
 	defer flow.conn.Close()
-	datagram := make([]byte, 65535)
+	datagram := make([]byte, maxDatagram+1)
 	for {
 		flow.conn.SetReadDeadline(time.Now().Add(udpIdleTimeout))
 		n, err := flow.conn.Read(datagram)
 		if err != nil {
-			var timeout net.Error
-			if errors.As(err, &timeout) && timeout.Timeout() && time.Since(time.Unix(0, flow.lastActive.Load())) < udpIdleTimeout {
+			if isTimeout(err) && time.Since(time.Unix(0, flow.lastActive.Load())) < udpIdleTimeout {
 				continue
 			}
 			return
 		}
 		flow.touch()
+		stream.touch()
+		if n > maxDatagram {
+			s.oversize.Add(1)
+			continue
+		}
 		var frame []byte
 		if !connect {
 			frame = appendUDPAddr(frame, flow.host, flow.port)
 		}
 		frame = binary.BigEndian.AppendUint16(frame, uint16(n))
-		frame = append(frame, datagram[:n]...)
-		writeMu.Lock()
-		_, err = stream.Write(frame)
-		writeMu.Unlock()
-		if err != nil {
+		if stream.write(append(frame, datagram[:n]...)) != nil {
 			return
 		}
 	}

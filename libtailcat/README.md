@@ -86,7 +86,9 @@ per-datagram modes).
 | any other `.tailcat` name, or anything with `exit_node` false | SOCKS reply `0x02` at once; dropped in a UDP stream |
 
 Tunnel dials time out after 10 s (reply `0x04`); without a usable address every connection gets `0x01`. A UDP flow
-closes after 2 minutes without datagrams; datagrams over 1232 bytes are dropped and counted.
+closes after 2 minutes without datagrams; datagrams over 1232 bytes are dropped and counted, in both directions.
+The UDP over TCP request must arrive within the 10 s handshake deadline, the rest of a frame within 10 s of its
+first byte, and a frame written to the stream must be taken within 10 s, or the stream is closed.
 
 ## Lookups of the sidecar itself
 
