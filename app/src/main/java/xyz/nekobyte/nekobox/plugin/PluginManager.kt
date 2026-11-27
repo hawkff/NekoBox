@@ -68,6 +68,7 @@ object PluginManager {
         return when (pluginId) {
             "mieru-plugin" -> soIfExist("libmieru.so")
             "naive-plugin" -> soIfExist("libnaive.so")
+            "tailcat-plugin" -> soIfExist("libtailcat.so")
             else -> null
         }
     }

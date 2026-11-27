@@ -137,7 +137,8 @@ class PluginContractTest {
         val original = NekoBox.application.applicationInfo.nativeLibraryDir
         NekoBox.application.applicationInfo.nativeLibraryDir = folder.root.path
         try {
-            for ((id, filename) in mapOf("mieru-plugin" to "libmieru.so", "naive-plugin" to "libnaive.so")) {
+            val bundled = mapOf("mieru-plugin" to "libmieru.so", "naive-plugin" to "libnaive.so", "tailcat-plugin" to "libtailcat.so")
+            for ((id, filename) in bundled) {
                 val binary = folder.newFile(filename).apply { setExecutable(true) }
                 assertEquals(binary.path, PluginManager.init(id)?.path)
             }

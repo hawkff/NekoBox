@@ -181,12 +181,13 @@ const val LOCALHOST = "127.0.0.1"
 // Outbounds whose TLS handshake the core cannot split: QUIC carries its own, and naive refuses the option.
 private val UNFRAGMENTED_TLS_TYPES = setOf("hysteria", "hysteria2", "tuic", "juicity", "naive")
 
-// Mirrors libcore/box_include.go, except the legacy DNS type rejected by the core decoder.
+// Mirrors libcore/box_include.go, except the legacy DNS type rejected by the core decoder. Debug builds also accept
+// a hand-written "tailcat" outbound for the sidecar gate, before the Tailcat profile type exists.
 private val coreOutboundTypes = setOf(
     "direct", "block", "selector", "urltest", "socks", "http", "shadowsocks", "shadowsocksr",
     "vmess", "trojan", "tor", "ssh", "shadowtls", "vless", "anytls", "snell",
     "tuic", "hysteria2", "juicity", "wireguard", "amneziawg",
-) + if (BuildConfig.DEBUG) setOf("tailcat") else emptySet() // custom Tailcat outbounds only for the sidecar gate tests
+) + if (BuildConfig.DEBUG) setOf("tailcat") else emptySet()
 
 // IANA STUN/TURN ports (plain and TLS) plus Google's 19302-19309 STUN/TURN range. Only
 // the fallback for what the STUN sniffer cannot see: TURN over TCP or TLS.
@@ -220,8 +221,15 @@ class ConfigBuildResult(
     // The local mixed inbound the config runs, for the app's own requests, or null without one: VPN mode leaves it
     // out unless a setting asks for it, and custom JSON can remove it.
     val localProxy: LocalProxy? = null,
+    // Tailcat profile id -> what the service must start for it. stdinConfig holds the address and key: memory only.
+    val tailcatSidecars: Map<Long, TailcatSidecar> = emptyMap(),
+    // Networks the VPN must route besides its usual ones (the IPv6 FakeIP range in IPv6-only mode).
+    val vpnRoutes: List<String> = emptyList(),
 ) {
     data class IndexEntity(var chain: LinkedHashMap<Int, ProxyEntity>)
+
+    // socket: the sidecar's listener, relative to noBackupFilesDir. identity: the lease name, null without a saved key.
+    class TailcatSidecar(val tag: String, val socket: String, val stdinConfig: String, val identity: String?)
 
     data class TailscaleEndpoint(val tag: String, val waitForExitNode: Boolean)
 
