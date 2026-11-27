@@ -1,16 +1,13 @@
 #!/usr/bin/env bash
+# Checks the LOAD segment alignment of native libraries: 16 KB on 64-bit ABIs (16 KB page devices), 4 KB on 32-bit.
+# An AAR must hold jni/<abi>/libgojni.so for arm64-v8a and x86_64. APKs, given together (one per ABI split or a
+# universal one), must cover the four ABIs; each lib/<abi>/ must hold the core and the bundled executables, and
+# every lib/<abi>/*.so in it is checked.
 set -euo pipefail
 
-if [ "$#" -ne 1 ]; then
-    echo "Usage: $0 <libcore.aar>" >&2
+if [ "$#" -lt 1 ]; then
+    echo "Usage: $0 <libcore.aar> | <app.apk>..." >&2
     exit 2
-fi
-
-aar=$1
-
-if [ ! -f "$aar" ]; then
-    echo "Error: AAR not found: $aar" >&2
-    exit 1
 fi
 
 for command in unzip readelf; do
@@ -20,41 +17,109 @@ for command in unzip readelf; do
     fi
 done
 
+apk_abis="arm64-v8a armeabi-v7a x86 x86_64"
+apk_libs="libgojni.so libmieru.so libnaive.so libtailcat.so"
+
 tmp=$(mktemp -d)
 trap 'rm -rf -- "$tmp"' EXIT
-unzip -o "$aar" -d "$tmp" >/dev/null
 
-failed=0
-for abi in arm64-v8a x86_64; do
-    so="$tmp/jni/$abi/libgojni.so"
-    if [ ! -f "$so" ]; then
-        echo "::error::missing required native lib jni/$abi/libgojni.so" >&2
-        failed=1
-        continue
+# check_so FILE ABI LABEL: prints the minimum LOAD alignment, fails below the ABI's page size.
+check_so() {
+    local so=$1 abi=$2 label=$3 need min="" alignment decimal readelf_output
+    case $abi in
+        arm64-v8a | x86_64) need=16384 ;;
+        armeabi-v7a | x86) need=4096 ;;
+        *)
+            echo "::error::$label: unknown ABI $abi" >&2
+            return 1
+            ;;
+    esac
+    if ! readelf_output=$(readelf -lW "$so" 2>&1); then
+        echo "::error::$label is not a readable ELF file" >&2
+        return 1
     fi
-
-    readelf_output=$(readelf -lW "$so")
-    min=""
-    for alignment in $(awk '/LOAD/{print $NF}' <<< "$readelf_output"); do
+    for alignment in $(awk '$1 == "LOAD" {print $NF}' <<< "$readelf_output"); do
         decimal=$(printf '%d' "$alignment")
         if [ -z "$min" ] || [ "$decimal" -lt "$min" ]; then
             min=$decimal
         fi
     done
-
     if [ -z "$min" ]; then
-        echo "::error::$abi libgojni.so has no LOAD segments" >&2
+        echo "::error::$label has no LOAD segments" >&2
+        return 1
+    fi
+    if [ "$min" -lt "$need" ]; then
+        echo "::error::$label is NOT $((need / 1024)) KB aligned ($min)" >&2
+        return 1
+    fi
+    printf '%s min LOAD align = %d (0x%x)\n' "$label" "$min" "$min"
+}
+
+failed=0
+seen_abis=" "
+n=0
+for archive in "$@"; do
+    n=$((n + 1))
+    if [ ! -f "$archive" ]; then
+        echo "Error: file not found: $archive" >&2
         failed=1
         continue
     fi
-
-    if [ "$min" -lt 16384 ]; then
-        echo "::error::$abi libgojni.so is NOT 16 KB aligned ($min)" >&2
-        failed=1
-        continue
-    fi
-
-    printf '%s libgojni.so min LOAD align = %d (0x%x)\n' "$abi" "$min" "$min"
+    dir="$tmp/$n"
+    case $archive in
+        *.aar)
+            unzip -o -q "$archive" -d "$dir"
+            for abi in arm64-v8a x86_64; do
+                so="$dir/jni/$abi/libgojni.so"
+                if [ ! -f "$so" ]; then
+                    echo "::error::missing required native lib jni/$abi/libgojni.so" >&2
+                    failed=1
+                    continue
+                fi
+                check_so "$so" "$abi" "$abi libgojni.so" || failed=1
+            done
+            ;;
+        *.apk)
+            # unzip exits 11 when nothing matches; the missing lib/ directory is reported below.
+            unzip -o -q "$archive" 'lib/*' -d "$dir" || [ "$?" -eq 11 ]
+            name=$(basename "$archive")
+            found=0
+            for abi_dir in "$dir"/lib/*/; do
+                [ -d "$abi_dir" ] || continue
+                found=1
+                abi=$(basename "$abi_dir")
+                seen_abis="$seen_abis$abi "
+                for lib in $apk_libs; do
+                    if [ ! -f "$abi_dir/$lib" ]; then
+                        echo "::error::$name: missing lib/$abi/$lib" >&2
+                        failed=1
+                    fi
+                done
+                for so in "$abi_dir"*.so; do
+                    [ -f "$so" ] || continue
+                    check_so "$so" "$abi" "$name lib/$abi/$(basename "$so")" || failed=1
+                done
+            done
+            if [ "$found" -eq 0 ]; then
+                echo "::error::$name has no native libraries under lib/" >&2
+                failed=1
+            fi
+            apk_given=1
+            ;;
+        *)
+            echo "Error: not an .aar or .apk: $archive" >&2
+            failed=1
+            ;;
+    esac
 done
+
+if [ -n "${apk_given:-}" ]; then
+    for abi in $apk_abis; do
+        if [[ $seen_abis != *" $abi "* ]]; then
+            echo "::error::no APK carries lib/$abi/" >&2
+            failed=1
+        fi
+    done
+fi
 
 exit "$failed"
