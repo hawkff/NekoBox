@@ -181,12 +181,13 @@ const val LOCALHOST = "127.0.0.1"
 // Outbounds whose TLS handshake the core cannot split: QUIC carries its own, and naive refuses the option.
 private val UNFRAGMENTED_TLS_TYPES = setOf("hysteria", "hysteria2", "tuic", "juicity", "naive")
 
-// Mirrors libcore/box_include.go, except the legacy DNS type rejected by the core decoder.
+// Mirrors libcore/box_include.go, except the legacy DNS type rejected by the core decoder. Debug builds also accept
+// a hand-written "tailcat" outbound for the sidecar gate, before the Tailcat profile type exists.
 private val coreOutboundTypes = setOf(
     "direct", "block", "selector", "urltest", "socks", "http", "shadowsocks", "shadowsocksr",
     "vmess", "trojan", "tor", "ssh", "shadowtls", "vless", "anytls", "snell",
     "tuic", "hysteria2", "juicity", "wireguard", "amneziawg",
-)
+) + if (BuildConfig.DEBUG) setOf("tailcat") else emptySet()
 
 // IANA STUN/TURN ports (plain and TLS) plus Google's 19302-19309 STUN/TURN range. Only
 // the fallback for what the STUN sniffer cannot see: TURN over TCP or TLS.
