@@ -28,11 +28,13 @@ import kotlin.concurrent.thread
 
 /**
  * G5's positive control: Android caches the environment a ProcessBuilder copies, so setenv may not reach a child.
- * Refuses unless a child inheriting [environment] would get every one of [names].
+ * Refuses unless [expected] is not empty and a child inheriting [environment] would get each of its variables with
+ * its value. The message gives counts only, never values.
  */
-internal fun requireInherited(names: Set<String>, environment: Map<String, String>) {
-    val inherited = names.count { it in environment }
-    check(inherited == names.size) { "parent_env control failed: $inherited of ${names.size} variables reach an inheriting child" }
+internal fun requireInherited(expected: Map<String, String>, environment: Map<String, String>) {
+    check(expected.isNotEmpty()) { "parent_env control failed: no variables to check" }
+    val inherited = expected.count { (name, value) -> environment[name] == value }
+    check(inherited == expected.size) { "parent_env control failed: $inherited of ${expected.size} variables reach an inheriting child" }
 }
 
 internal fun protectOutcome(relay: Boolean, fds: Int, protect: () -> Boolean) = when {
@@ -137,10 +139,11 @@ internal object TailcatGate {
         }
         val extraEnv = spec.optJSONObject("parent_env")
         if (extraEnv != null) {
-            for (name in extraEnv.keys()) Os.setenv(name, extraEnv.getString(name), true)
-            parentEnv = extraEnv.keys().asSequence().toSet()
+            val expected = extraEnv.keys().asSequence().associateWith { extraEnv.getString(it) }
+            for ((name, value) in expected) Os.setenv(name, value, true)
+            parentEnv = expected.keys
             try {
-                requireInherited(parentEnv, ProcessBuilder().environment())
+                requireInherited(expected, ProcessBuilder().environment())
             } catch (e: IllegalStateException) {
                 stop()
                 throw e
