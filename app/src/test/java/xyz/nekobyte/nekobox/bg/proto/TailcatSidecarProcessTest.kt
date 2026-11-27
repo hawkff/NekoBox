@@ -7,6 +7,7 @@ import kotlinx.coroutines.withTimeout
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertTrue
 import org.junit.Assume.assumeTrue
 import org.junit.Before
@@ -30,6 +31,7 @@ import java.nio.channels.ServerSocketChannel
 import java.nio.channels.SocketChannel
 import java.nio.file.Files
 import java.nio.file.attribute.PosixFilePermissions
+import kotlin.concurrent.thread
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35], application = Application::class)
@@ -83,6 +85,52 @@ class TailcatSidecarProcessTest {
         assertEquals(TailcatSidecarProcess.State.Stopped, process.state.value)
     }
 
+    // Past stdin EOF and SIGTERM, only SIGKILL ends it.
+    private fun stubbornChild(): Pair<File, File> {
+        val (script, out) = folder.fakeChild(
+            """
+            read -r line
+            trap '' TERM
+            echo ${'$'}${'$'} > "${'$'}OUT/pid"
+            echo '{"event":"listening"}'
+            while read -r line; do :; done
+            read -r line < "${'$'}OUT/fifo"
+            """.trimIndent(),
+        )
+        assertEquals(0, ProcessBuilder("mkfifo", File(out, "fifo").path).start().waitFor())
+        return script to out
+    }
+
+    @Test
+    fun stopWaitsForALateExitConfirmationAndOtherwiseKeepsOwnership() = runBlocking {
+        for ((killDelay, confirmMillis) in listOf(2_500L to 5_000L, 4_000L to 500L)) {
+            val (script, out) = stubbornChild()
+            val process = TailcatSidecarProcess(sidecar)
+            // The kernel confirms SIGKILL only killDelay later, past the pool's own one-second wait.
+            process.pool.forceKill = { child ->
+                thread {
+                    Thread.sleep(killDelay)
+                    child.destroyForcibly()
+                }
+            }
+            process.start(script.path, tailcatEnvironment("protect_path"))
+            assertTrue(process.awaitListening())
+            val pid = File(out, "pid").readText().trim()
+            val confirmed = process.stop(confirmMillis)
+            if (confirmMillis > killDelay) {
+                assertTrue(confirmed)
+                assertFalse(File("/proc/$pid").exists())
+                assertEquals(TailcatSidecarProcess.State.Stopped, process.state.value)
+            } else {
+                assertFalse(confirmed)
+                assertTrue(File("/proc/$pid").exists())
+                assertNotEquals(TailcatSidecarProcess.State.Stopped, process.state.value)
+                withTimeout(10_000L) { process.state.first { it == TailcatSidecarProcess.State.Stopped } }
+                assertFalse(File("/proc/$pid").exists())
+            }
+        }
+    }
+
     @Test
     fun missingExecutableAndExitCodeTwoLeaveTheProfileInert() = runBlocking {
         val missing = TailcatSidecarProcess(sidecar)
@@ -95,7 +143,7 @@ class TailcatSidecarProcessTest {
         refused.start(script.path, emptyMap())
         assertFalse(refused.awaitListening())
         withTimeout(5_000L) { refused.state.first { it == TailcatSidecarProcess.State.Inert } }
-        refused.stop()
+        assertTrue(refused.stop())
     }
 
     // The unit tests compile against Android's classes, which lack unix-domain channels; the JVM running them has them.

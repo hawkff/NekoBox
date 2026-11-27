@@ -6,6 +6,7 @@ import android.system.ErrnoException
 import android.system.Os
 import android.system.OsConstants
 import androidx.annotation.MainThread
+import androidx.annotation.VisibleForTesting
 import kotlinx.coroutines.*
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.channels.trySendBlocking
@@ -61,6 +62,10 @@ class GuardedProcessPool(
     ) {
         private lateinit var process: Process
 
+        // Completed by the generation's waitFor thread: the only proof that it exited.
+        @Volatile
+        private var exited = CompletableDeferred<Int>()
+
         private fun streamLogger(input: InputStream, logger: (String) -> Unit) = try {
             input.bufferedReader().forEachLine(logger)
         } catch (_: IOException) {
@@ -68,6 +73,7 @@ class GuardedProcessPool(
 
         fun start() {
             beforeStart()
+            exited = CompletableDeferred()
             process = ProcessBuilder(cmd).directory(NekoBox.application.noBackupFilesDir).apply {
                 if (clearEnvironment) environment().clear()
                 environment().putAll(env)
@@ -98,6 +104,7 @@ class GuardedProcessPool(
 
         private fun watchProcess(cmdName: String, exitChannel: Channel<Int>) {
             val proc = process
+            val exit = exited
             thread(name = "stderr-$cmdName") {
                 streamLogger(proc.errorStream) {
                     Logs.sink("[$cmdName] ${Commandline.redactProcessOutput(it)}")
@@ -112,6 +119,7 @@ class GuardedProcessPool(
             // Each process owns a buffered channel so teardown cannot wait on a later generation.
             thread(name = "waitFor-$cmdName") {
                 val code = proc.waitFor()
+                exit.complete(code)
                 try {
                     proc.outputStream.close()
                 } catch (_: IOException) {
@@ -136,12 +144,20 @@ class GuardedProcessPool(
             exitChannel.tryReceive().getOrNull()?.let { return@withContext it }
             process.destroy()
             withTimeoutOrNull(1000) { exitChannel.receive() }?.let { return@withContext it }
-            if (Build.VERSION.SDK_INT >= 26) {
-                process.destroyForcibly()
-            } else {
-                signalProcess(OsConstants.SIGKILL)
+            when {
+                forceKill != null -> forceKill!!(process)
+                Build.VERSION.SDK_INT >= 26 -> process.destroyForcibly()
+                else -> signalProcess(OsConstants.SIGKILL)
             }
             withTimeoutOrNull(1000) { exitChannel.receive() }
+        }
+
+        /** Waits for the current generation's exit as waitFor reports it; false when it is not confirmed in time. */
+        suspend fun awaitExit(timeoutMillis: Long) = withTimeoutOrNull(timeoutMillis) { exited.await() } != null
+
+        /** Runs [action] once the current generation's exit is confirmed, at once when it already is. */
+        fun whenExited(action: () -> Unit) {
+            exited.invokeOnCompletion { action() }
         }
 
         suspend fun looper() {
@@ -191,6 +207,10 @@ class GuardedProcessPool(
 
     override val coroutineContext = dispatcher + Job()
     var processCount = 0
+
+    // Replaces the SIGKILL of a stop, to simulate a kernel that confirms the exit late.
+    @VisibleForTesting
+    internal var forceKill: ((Process) -> Unit)? = null
 
     /**
      * Starts and supervises one child. [stdin] is written as one line at every start. [clearEnvironment] gives the

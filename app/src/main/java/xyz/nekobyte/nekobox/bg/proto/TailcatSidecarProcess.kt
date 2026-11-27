@@ -1,5 +1,6 @@
 package xyz.nekobyte.nekobox.bg.proto
 
+import androidx.annotation.VisibleForTesting
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -33,7 +34,10 @@ internal fun tailcatEnvironment(protectPath: String? = vpnProtectPath) = protect
 class TailcatSidecarProcess(private val sidecar: TailcatSidecar) {
     enum class State { Starting, Listening, Inert, Stopped }
 
-    private val pool = GuardedProcessPool(onFatal = {}, dispatcher = Dispatchers.IO)
+    @VisibleForTesting
+    internal val pool = GuardedProcessPool(onFatal = {}, dispatcher = Dispatchers.IO)
+
+    @Volatile
     private var guard: GuardedProcessPool.Guard? = null
     private val mutableState = MutableStateFlow(State.Starting)
     val state: StateFlow<State> = mutableState
@@ -91,12 +95,20 @@ class TailcatSidecarProcess(private val sidecar: TailcatSidecar) {
     fun audit() = guard?.writeLine("""{"cmd":"audit"}""") == true
 
     /**
-     * Stops the child and returns only after it exited (SIGTERM, then SIGKILL, each awaited up to a second), so the
-     * caller may release the identity lease the child's lock_file also holds.
+     * Stops the child: SIGTERM, then SIGKILL, then up to [confirmMillis] for waitFor to confirm the exit. True once the
+     * exit is confirmed, so the caller may release the identity lease the child's own lock also holds. False when it
+     * is not: the caller keeps ownership, and [state] becomes [State.Stopped] only when the exit is confirmed.
      */
-    suspend fun stop() {
+    suspend fun stop(confirmMillis: Long = 5_000L): Boolean {
         pool.coroutineContext.job.cancelAndJoin()
+        val guard = guard
+        if (guard != null && !guard.awaitExit(confirmMillis)) {
+            Logs.w("Tailcat sidecar: exit not confirmed after SIGKILL")
+            guard.whenExited { mutableState.value = State.Stopped }
+            return false
+        }
         mutableState.value = State.Stopped
+        return true
     }
 
     fun stopBlocking() = runBlocking { stop() }
