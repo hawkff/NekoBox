@@ -764,7 +764,7 @@
     <string name="tailcat_key_invalid">Ключ этого устройства не подходит для Tailcat.</string>
     <string name="tailcat_relay_list_invalid">Адрес списка ретрансляторов должен начинаться с https, не содержать имени пользователя и фрагмента и быть не длиннее 2048 символов.</string>
     <string name="tailcat_exit_dns_invalid">DNS-сервер за выходным узлом должен быть IP-адресом.</string>
-    <string name="tailcat_app_invalid">%s не является именем пакета.</string>
+    <string name="tailcat_app_invalid">Одна из записей в списке приложений не является именем пакета.</string>
     <string name="tailcat_unavailable">В этой сборке нет поддержки Tailcat, поэтому профили Tailcat создать нельзя.</string>
     <string name="tailcat_check_failed">Не удалось проверить адрес Tailcat. Попробуйте ещё раз.</string>
     <string name="tailcat_subscription_refused">Записи Tailcat не импортированы (%1$d): %2$s</string>

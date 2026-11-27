@@ -20,7 +20,7 @@ object TailcatIngest {
     private val PACKAGE_NAME = Regex("[A-Za-z][A-Za-z0-9_]*(\\.[A-Za-z][A-Za-z0-9_]*)+")
     private const val MAX_URL_LENGTH = 2048
 
-    private fun refuse(message: Int, vararg args: Any): Nothing = throw Refused(app.getString(message, *args))
+    private fun refuse(message: Int): Nothing = throw Refused(app.getString(message))
 
     /** The checks that need no sidecar; [normalize] runs them too. */
     fun checkSyntax(bean: TailcatBean) {
@@ -35,7 +35,8 @@ object TailcatIngest {
         // A literal the sidecar can parse: brackets are a URL's, not an address's.
         if (bean.exitDns!!.isNotEmpty() && (bean.exitDns!!.startsWith("[") || !bean.exitDns!!.isIpAddress())) refuse(R.string.tailcat_exit_dns_invalid)
         bean.apps = bean.apps!!.map { it.trim() }.filter { it.isNotEmpty() }.distinct().toMutableList()
-        bean.apps!!.firstOrNull { !PACKAGE_NAME.matches(it) }?.let { refuse(R.string.tailcat_app_invalid, it) }
+        // Not named in the refusal: a key or an address pasted into the list would be repeated.
+        if (!bean.apps!!.all { PACKAGE_NAME.matches(it) }) refuse(R.string.tailcat_app_invalid)
         // Custom JSON could replace what the boundary relies on.
         bean.customOutboundJson = ""
         bean.customConfigJson = ""

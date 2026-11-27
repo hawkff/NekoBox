@@ -169,8 +169,14 @@ class TailcatIngestTest {
 
     @Test
     fun appsArePackageNames() {
-        for (name in listOf("termux", "com..termux", "1com.termux", "com.termux/", "com.ter mux")) {
-            assertEquals(name, app.getString(R.string.tailcat_app_invalid, name), refusal(bean { apps = mutableListOf("com.termux", name) }))
+        for (name in listOf("termux", "com..termux", "1com.termux", "com.termux/", "com.ter mux", privateKey, address)) {
+            val message = refusal(bean { apps = mutableListOf("com.termux", name) })
+            assertEquals(name, app.getString(R.string.tailcat_app_invalid), message)
+            assertFalse(name, message.contains(name))
+        }
+        for (locale in listOf("en", "ru")) {
+            val text = app.createConfigurationContext(android.content.res.Configuration().apply { setLocale(java.util.Locale(locale)) }).getString(R.string.tailcat_app_invalid)
+            assertFalse(locale, text.contains("%"))
         }
     }
 

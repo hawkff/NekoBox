@@ -652,7 +652,7 @@
     <string name="tailcat_key_invalid">This device\'s key is not a valid Tailcat key.</string>
     <string name="tailcat_relay_list_invalid">The relay list URL must be an https address without a user name or a fragment, at most 2048 characters long.</string>
     <string name="tailcat_exit_dns_invalid">The DNS server behind the exit node must be an IP address.</string>
-    <string name="tailcat_app_invalid">%s is not a package name.</string>
+    <string name="tailcat_app_invalid">An entry in the app list is not a package name.</string>
     <string name="tailcat_unavailable">This build has no Tailcat support, so it cannot create Tailcat profiles.</string>
     <string name="tailcat_check_failed">The Tailcat address could not be checked. Try again.</string>
     <string name="tailcat_subscription_refused">Tailcat entries not imported (%1$d): %2$s</string>
