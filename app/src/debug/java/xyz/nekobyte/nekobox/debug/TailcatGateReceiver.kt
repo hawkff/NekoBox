@@ -55,10 +55,11 @@ internal fun protectOutcome(relay: Boolean, fds: Int, protect: () -> Boolean) = 
  * The spec is a JSON object: `socket` (required, relative to no_backup), `config_file` (required, its single line is
  * the child's stdin config), `executable` (default: the bundled libtailcat.so), `protect` (`service`, the default:
  * the core's server, refused unless the VPN runs; `relay`: a server of this receiver that protects through the VPN;
- * `fake`: the same server, starting silent; `missing`: a path nothing listens on), `parent_env` (object: set in this
- * process's own environment before the start, removed at stop; the start is refused unless a child that inherits the
- * environment would get every one of them, so the cleared child's environment proves something).
- * The broadcast's result data is the state after the readiness wait.
+ * `fake`: the same server, starting silent; `missing`: a path nothing listens on), `parent_env` (optional; when present
+ * a non-empty object: set in this process's own environment before the start, removed at stop; the start is refused
+ * unless a child that inherits the environment would get every one of them with its value, so the cleared child's
+ * environment proves something). The broadcast's result data is the state after the readiness wait, followed by the
+ * counts-only marker `parent_env control passed: N of N variables reach an inheriting child` when the control ran.
  *
  * The receiver's own server appends one line per request to cache/tailcat-gate-protect.log: the received socket's
  * device and inode (as /proc/net lists them) and the outcome, `protected`, `refused` or `silent`.
@@ -89,6 +90,13 @@ internal object TailcatGate {
     var sidecar: TailcatSidecarProcess? = null
     private var fakeProtect: FakeProtectServer? = null
     private var parentEnv: Set<String> = emptySet()
+
+    // This process's environment, and what a child inheriting it would get; JVM tests have neither.
+    @VisibleForTesting
+    var setenv: (String, String?) -> Unit = { name, value -> if (value == null) Os.unsetenv(name) else Os.setenv(name, value, true) }
+
+    @VisibleForTesting
+    var inheritedEnvironment: () -> Map<String, String> = { ProcessBuilder().environment() }
 
     @VisibleForTesting
     var stopConfirmMillis = 5_000L
@@ -121,6 +129,13 @@ internal object TailcatGate {
     private suspend fun start(spec: JSONObject): String {
         val config = File(spec.getString("config_file")).readText().trimEnd('\n')
         require('\n' !in config) { "config_file must hold one line" }
+        // Present means a control: null or anything but an object is refused, not skipped.
+        val expected = if (spec.has("parent_env")) {
+            val control = spec.getJSONObject("parent_env")
+            control.keys().asSequence().associateWith { control.getString(it) }
+        } else {
+            null
+        }
         val noBackup = NekoBox.application.noBackupFilesDir
         val protectPath = when (val protect = spec.optString("protect", "service")) {
             "service" -> checkNotNull(vpnProtectPath()) { "service mode refused: the VPN is not running" }
@@ -137,24 +152,25 @@ internal object TailcatGate {
 
             else -> error("unknown protect $protect")
         }
-        val extraEnv = spec.optJSONObject("parent_env")
-        if (extraEnv != null) {
-            val expected = extraEnv.keys().asSequence().associateWith { extraEnv.getString(it) }
-            for ((name, value) in expected) Os.setenv(name, value, true)
+        var marker = ""
+        if (expected != null) {
+            for ((name, value) in expected) setenv(name, value)
             parentEnv = expected.keys
             try {
-                requireInherited(expected, ProcessBuilder().environment())
+                requireInherited(expected, inheritedEnvironment())
             } catch (e: IllegalStateException) {
                 stop()
                 throw e
             }
+            marker = "parent_env control passed: ${expected.size} of ${expected.size} variables reach an inheriting child"
+            Logs.i("Tailcat gate: $marker")
         }
         val started = TailcatSidecarProcess(TailcatSidecar("gate", spec.getString("socket"), config, null))
         sidecar = started
         val executable = spec.optString("executable").ifEmpty { null }
         if (executable == null) started.start(protectPath = protectPath) else started.start(executable, protectPath)
         started.awaitListening()
-        return describe()
+        return if (marker.isEmpty()) describe() else "${describe()}; $marker"
     }
 
     // An unconfirmed stop keeps everything: the child may still run, under its protect server and environment.
@@ -163,7 +179,7 @@ internal object TailcatGate {
         sidecar = null
         fakeProtect?.close()
         fakeProtect = null
-        for (name in parentEnv) Os.unsetenv(name)
+        for (name in parentEnv) setenv(name, null)
         parentEnv = emptySet()
         return true
     }
