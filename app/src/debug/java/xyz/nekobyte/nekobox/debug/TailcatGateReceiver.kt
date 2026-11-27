@@ -14,7 +14,7 @@ import kotlinx.coroutines.sync.withLock
 import org.json.JSONObject
 import xyz.nekobyte.nekobox.NekoBox
 import xyz.nekobyte.nekobox.bg.proto.TailcatSidecarProcess
-import xyz.nekobyte.nekobox.bg.proto.tailcatEnvironment
+import xyz.nekobyte.nekobox.bg.proto.vpnProtectPath
 import xyz.nekobyte.nekobox.database.DataStore
 import xyz.nekobyte.nekobox.fmt.ConfigBuildResult.TailcatSidecar
 import xyz.nekobyte.nekobox.ktx.Logs
@@ -35,7 +35,7 @@ import kotlin.concurrent.thread
  *
  * The spec is a JSON object: `socket` (required, relative to no_backup), `config_file` (required, its single line is
  * the child's stdin config), `executable` (default: the bundled libtailcat.so), `protect` (`service`, the default:
- * the core's server while the VPN runs; `fake`: a server of this receiver that starts silent; `missing`: a path
+ * the core's server, refused unless the VPN runs; `fake`: a server of this receiver that starts silent; `missing`: a path
  * nothing listens on), `parent_env` (object: set in this process's own environment before the start, removed at stop).
  * The broadcast's result data is the state after the readiness wait.
  */
@@ -97,17 +97,17 @@ class TailcatGateReceiver : BroadcastReceiver() {
         val config = File(spec.getString("config_file")).readText().trimEnd('\n')
         require('\n' !in config) { "config_file must hold one line" }
         val noBackup = NekoBox.application.noBackupFilesDir
-        val environment = when (val protect = spec.optString("protect", "service")) {
-            "service" -> tailcatEnvironment()
+        val protectPath = when (val protect = spec.optString("protect", "service")) {
+            "service" -> checkNotNull(vpnProtectPath()) { "service mode refused: the VPN is not running" }
 
             "fake" -> {
                 Gate.fakeProtect = FakeProtectServer(File(noBackup, "tailcat-gate-protect"))
-                mapOf("TAILCAT_PROTECT_PATH" to "tailcat-gate-protect")
+                "tailcat-gate-protect"
             }
 
             "missing" -> {
                 File(noBackup, "tailcat-gate-missing").delete()
-                mapOf("TAILCAT_PROTECT_PATH" to "tailcat-gate-missing")
+                "tailcat-gate-missing"
             }
 
             else -> error("unknown protect $protect")
@@ -122,7 +122,7 @@ class TailcatGateReceiver : BroadcastReceiver() {
         val sidecar = TailcatSidecarProcess(TailcatSidecar("gate", spec.getString("socket"), config, null))
         Gate.sidecar = sidecar
         val executable = spec.optString("executable").ifEmpty { null }
-        if (executable == null) sidecar.start(environment = environment) else sidecar.start(executable, environment)
+        if (executable == null) sidecar.start(protectPath = protectPath) else sidecar.start(executable, protectPath)
         sidecar.awaitListening()
         return describe()
     }

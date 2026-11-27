@@ -20,16 +20,14 @@ import java.io.IOException
 
 const val TAILCAT_PLUGIN = "tailcat-plugin"
 
-// The protect server runs in this process while the VPN runs; without the variable the child protects nothing.
-private val vpnProtectPath get() = if (DataStore.vpnService != null) "protect_path" else null
-
-internal fun tailcatEnvironment(protectPath: String? = vpnProtectPath) = protectPath?.let { mapOf("TAILCAT_PROTECT_PATH" to it) }.orEmpty()
+/** The core's protect server, which this process runs while the VPN runs; null without the VPN. */
+internal fun vpnProtectPath() = if (DataStore.vpnService != null) "protect_path" else null
 
 /**
  * One libtailcat.so child (I1 `run`) under [GuardedProcessPool.Restart.Backoff], with its own pool so [stop] can wait
  * for this child's exit alone. The socket path and its directory are the child's: it creates the 0700 directory and
- * removes a stale socket only under its per-path lock, so the launcher never touches them. [State.Inert] when it cannot start or supervision gave up: its socket stays absent, so
- * connections to the profile are refused.
+ * removes a stale socket only under its per-path lock, so the launcher never touches them. [State.Inert] when it
+ * cannot start or supervision gave up: its socket stays absent, so connections to the profile are refused.
  */
 class TailcatSidecarProcess(private val sidecar: TailcatSidecar) {
     enum class State { Starting, Listening, Inert, Stopped }
@@ -47,19 +45,31 @@ class TailcatSidecarProcess(private val sidecar: TailcatSidecar) {
     var lastError: String? = null
         private set
 
+    /**
+     * Starts the child with [protectPath] as its only variable, TAILCAT_PROTECT_PATH; every restart reuses it. Without
+     * one the start is refused ([State.Inert]) unless [requireProtection] is false, which only a run outside the VPN
+     * may pass: the child would protect none of its sockets.
+     */
     fun start(
         executable: String? = runCatching { PluginManager.init(TAILCAT_PLUGIN)?.path }.getOrNull(),
-        environment: Map<String, String> = tailcatEnvironment(),
+        protectPath: String? = vpnProtectPath(),
+        requireProtection: Boolean = true,
     ) {
         if (executable == null) {
             Logs.w("Tailcat ${sidecar.tag}: bundled sidecar missing")
             mutableState.value = State.Inert
             return
         }
+        val protect = protectPath?.takeIf { it.isNotEmpty() }
+        if (protect == null && requireProtection) {
+            Logs.w("Tailcat sidecar: refused without the VPN's protect server")
+            mutableState.value = State.Inert
+            return
+        }
         guard = try {
             pool.start(
                 listOf(executable, "run"),
-                environment,
+                protect?.let { mapOf("TAILCAT_PROTECT_PATH" to it) }.orEmpty(),
                 restart = GuardedProcessPool.Restart.Backoff,
                 clearEnvironment = true,
                 stdin = sidecar.stdinConfig,

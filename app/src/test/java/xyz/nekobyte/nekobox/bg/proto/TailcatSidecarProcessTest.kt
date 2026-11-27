@@ -70,7 +70,7 @@ class TailcatSidecarProcessTest {
         // Opening a FIFO nobody writes blocks: past stdin EOF and SIGTERM, only SIGKILL ends the child.
         assertEquals(0, ProcessBuilder("mkfifo", File(out, "fifo").path).start().waitFor())
         val process = TailcatSidecarProcess(sidecar)
-        process.start(script.path, tailcatEnvironment("protect_path"))
+        process.start(script.path, "protect_path")
         assertTrue(process.awaitListening())
         assertEquals("protect_refused", process.lastError)
         assertTrue(process.audit())
@@ -113,7 +113,7 @@ class TailcatSidecarProcessTest {
                     child.destroyForcibly()
                 }
             }
-            process.start(script.path, tailcatEnvironment("protect_path"))
+            process.start(script.path, "protect_path")
             assertTrue(process.awaitListening())
             val pid = File(out, "pid").readText().trim()
             val confirmed = process.stop(confirmMillis)
@@ -140,7 +140,7 @@ class TailcatSidecarProcessTest {
 
         val (script, _) = folder.fakeChild("exit 2")
         val refused = TailcatSidecarProcess(sidecar)
-        refused.start(script.path, emptyMap())
+        refused.start(script.path, protectPath = null, requireProtection = false)
         assertFalse(refused.awaitListening())
         withTimeout(5_000L) { refused.state.first { it == TailcatSidecarProcess.State.Inert } }
         assertTrue(refused.stop())
@@ -169,7 +169,7 @@ class TailcatSidecarProcessTest {
             val (script, _) = folder.fakeChild("exit 2")
             for (path in listOf(live, regular)) {
                 val competing = TailcatSidecarProcess(TailcatSidecar("Mac", "tailcat/${path.name}", "{}", null))
-                competing.start(script.path, emptyMap())
+                competing.start(script.path, protectPath = null, requireProtection = false)
                 withTimeout(5_000L) { competing.state.first { it == TailcatSidecarProcess.State.Inert } }
                 competing.stop()
             }
@@ -185,8 +185,29 @@ class TailcatSidecarProcessTest {
     }
 
     @Test
-    fun environmentCarriesOnlyTheProtectPath() {
-        assertEquals(mapOf("TAILCAT_PROTECT_PATH" to "protect_path"), tailcatEnvironment("protect_path"))
-        assertEquals(emptyMap<String, String>(), tailcatEnvironment(null))
+    fun aStartWithoutAProtectPathIsRefusedAndAStartWithOneHandsItToEveryGeneration() = runBlocking {
+        val (script, out) = folder.fakeChild(
+            """
+            echo started >> "${'$'}OUT/starts"
+            echo ${'$'}${'$'} > "${'$'}OUT/pid"
+            if [ ! -e "${'$'}OUT/crashed" ]; then : > "${'$'}OUT/crashed"; exit 1; fi
+            echo '{"event":"listening"}'
+            while read -r line; do :; done
+            """.trimIndent(),
+        )
+        for (missing in listOf(null, "")) {
+            val refused = TailcatSidecarProcess(sidecar)
+            refused.start(script.path, protectPath = missing)
+            assertEquals(TailcatSidecarProcess.State.Inert, refused.state.value)
+        }
+        assertFalse(File(out, "starts").exists())
+
+        val process = TailcatSidecarProcess(sidecar)
+        process.start(script.path, "protect_path")
+        assertTrue(process.awaitListening(timeoutMillis = 5_000L))
+        assertEquals(2, File(out, "starts").readLines().size)
+        val pid = File(out, "pid").readText().trim()
+        assertEquals("TAILCAT_PROTECT_PATH=protect_path\u0000", File("/proc/$pid/environ").readText())
+        assertTrue(process.stop())
     }
 }
