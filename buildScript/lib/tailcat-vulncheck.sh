@@ -13,7 +13,9 @@ go install "golang.org/x/vuln/cmd/govulncheck@$GOVULNCHECK_VERSION"
 bin="$(go env GOBIN)"
 govulncheck="${bin:-$(go env GOPATH)/bin}/govulncheck"
 
-source "buildScript/lib/tailcat-source.sh"
+tmp=$(mktemp -d)
+trap 'rm -rf -- "$tmp"' EXIT
+TAILCAT_WORK="$tmp/work" source "buildScript/lib/tailcat-source.sh"
 use_patched_module_cache
 cd libtailcat
 echo ">> tailcat source: $(go list -m -f '{{.Path}} {{.Version}} {{.Dir}}' github.com/tailscale/tailcat)"

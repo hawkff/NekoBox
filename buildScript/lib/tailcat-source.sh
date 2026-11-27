@@ -2,10 +2,11 @@
 # Sourced (from the repository root) by tailcat.sh, tailcat-notices.sh and tailcat-vulncheck.sh, so all three use the
 # source the sidecar is built from: the tailcat module from the Go module proxy, checked against libtailcat/go.sum,
 # copied to $WORK/tailcat with tailcat-android.patch applied (fails if the patch does not apply). Sets ROOT, WORK,
-# PATCH and TAGS (tailcat's build-tags.txt).
+# PATCH and TAGS (tailcat's build-tags.txt). WORK is $TAILCAT_WORK when set (the checks use a private temporary
+# directory, so they never replace the .tailcat-build a running build reads), else .tailcat-build.
 
 ROOT="$(pwd)"
-WORK="$ROOT/.tailcat-build"
+WORK="${TAILCAT_WORK:-$ROOT/.tailcat-build}"
 PATCH="$ROOT/buildScript/lib/tailcat-android.patch"
 
 # go mod verify checks the extracted module cache against go.sum, so the copy below is the pinned source.

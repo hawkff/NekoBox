@@ -20,7 +20,7 @@ tmp=$(mktemp -d)
 trap 'rm -rf -- "$tmp"' EXIT
 
 # The sidecar's patched source and build tags.
-source "buildScript/lib/tailcat-source.sh"
+TAILCAT_WORK="$tmp/work" source "buildScript/lib/tailcat-source.sh"
 use_patched_module_cache
 cd libtailcat
 
