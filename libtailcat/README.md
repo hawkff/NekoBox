@@ -73,7 +73,7 @@ header, since a relay's label comes from the address or the relay list and can b
 answers. Library logging is discarded; stderr stays empty.
 
 Exit codes: 0 stop (stdin closed, SIGTERM); 1 crash, also the early exit `diag.exit_after_ms` asks for; 2 config
-unreadable or cannot listen (do not restart); 3 `key_busy`.
+unreadable or cannot listen (do not restart); 3 `key_busy` or `socket_busy` (retry).
 
 ## Listener
 
