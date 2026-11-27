@@ -221,6 +221,8 @@ func TestRunRejectsBadConfig(t *testing.T) {
 		{"v": 1, "socket": "tailcat/a.sock", "dns_socket": "tailcat/a.dns.sock", "client_key": testClientKey, "lock_file": "tailcat-locks/key"},
 		{"v": 1, "socket": "tailcat/a.sock", "dns_socket": "tailcat/a.dns.sock", "lock_file": "tailcat/b.sock.lock"},
 		{"v": 1, "socket": "tailcat/a.sock", "dns_socket": "tailcat/a.dns.sock", "lock_file": ""},
+		{"v": 1, "socket": "tailcat/a.sock", "dns_socket": "tailcat/a.dns.sock", "lock_file": nil},
+		{"v": 1, "socket": "tailcat/a.sock", "dns_socket": "tailcat/a.dns.sock", "Lock_File": nil},
 	} {
 		c := startChild(t, shortDir(t), config)
 		if code := c.wait(t); code != exitConfig {

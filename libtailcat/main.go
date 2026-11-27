@@ -17,6 +17,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"strings"
 	"sync"
 	"syscall"
 	"time"
@@ -43,16 +44,15 @@ const (
 )
 
 type config struct {
-	V          int     `json:"v"`
-	Address    string  `json:"address"`
-	ClientKey  string  `json:"client_key"`
-	DERPMapURL string  `json:"derp_map_url"`
-	ExitNode   bool    `json:"exit_node"`
-	ExitDNS    string  `json:"exit_dns"`
-	Socket     string  `json:"socket"`
-	DNSSocket  string  `json:"dns_socket"`
-	LockFile   *string `json:"lock_file"` // refused: the sidecar derives its identity lock itself
-	CacheDir   string  `json:"cache_dir"` // accepted and unused: no relay list is kept (noRelayListCache)
+	V          int    `json:"v"`
+	Address    string `json:"address"`
+	ClientKey  string `json:"client_key"`
+	DERPMapURL string `json:"derp_map_url"`
+	ExitNode   bool   `json:"exit_node"`
+	ExitDNS    string `json:"exit_dns"`
+	Socket     string `json:"socket"`
+	DNSSocket  string `json:"dns_socket"`
+	CacheDir   string `json:"cache_dir"` // accepted and unused: no relay list is kept (noRelayListCache)
 	Diag       struct {
 		RelayOnly      bool `json:"relay_only"`
 		RelayWebsocket bool `json:"relay_websocket"`
@@ -114,14 +114,22 @@ func readConfig(line []byte) (*config, error) {
 	if err := json.Unmarshal(line, &cfg); err != nil {
 		return nil, err
 	}
+	// lock_file is refused whatever its value, null included, and in any letter case (field names match
+	// case-insensitively): the identity lock is derived from the key.
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(line, &fields); err != nil {
+		return nil, err
+	}
+	for name := range fields {
+		if strings.EqualFold(name, "lock_file") {
+			return nil, errors.New("config: lock_file is not accepted; the identity lock is derived from the key")
+		}
+	}
 	if cfg.V != 1 {
 		return nil, errors.New("config: unsupported version")
 	}
 	if !inDir(cfg.Socket, socketDir) || !inDir(cfg.DNSSocket, socketDir) || cfg.Socket == cfg.DNSSocket {
 		return nil, errors.New("config: socket and dns_socket must be two names in " + socketDir + "/")
-	}
-	if cfg.LockFile != nil {
-		return nil, errors.New("config: lock_file is not accepted; the identity lock is derived from the key")
 	}
 	if cfg.ExitDNS == "" {
 		cfg.ExitDNS = defaultExitDNS
