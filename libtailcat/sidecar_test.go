@@ -813,19 +813,34 @@ func TestFillRelayAddresses(t *testing.T) {
 
 // Names in the hosts file, two families included, never decide what the sidecar dials: its resolution asks only
 // the DNS endpoint. Needs root to edit /etc/hosts for the test.
-func TestOwnResolutionIgnoresTheHostsFile(t *testing.T) {
-	if os.Getuid() != 0 {
-		t.Skip("needs root to edit /etc/hosts")
-	}
+// addHostsEntries appends entries to /etc/hosts for the test and restores the file afterwards; it fails the test
+// when either write fails or the entries are not in the file, so no hosts-file test passes without its fixture.
+func addHostsEntries(t *testing.T, entries string) {
+	t.Helper()
 	original, err := os.ReadFile("/etc/hosts")
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { os.WriteFile("/etc/hosts", original, 0o644) })
-	entries := "\n192.0.2.77 hosts.w1ab.test\n2001:db8::77 hosts.w1ab.test\n"
-	if err := os.WriteFile("/etc/hosts", append(append([]byte{}, original...), entries...), 0o644); err != nil {
+	t.Cleanup(func() {
+		if err := os.WriteFile("/etc/hosts", original, 0o644); err != nil {
+			t.Errorf("restoring /etc/hosts: %v", err)
+		} else if restored, err := os.ReadFile("/etc/hosts"); err != nil || !bytes.Equal(restored, original) {
+			t.Errorf("/etc/hosts not restored: %v", err)
+		}
+	})
+	if err := os.WriteFile("/etc/hosts", append(append([]byte{}, original...), "\n"+entries...), 0o644); err != nil {
 		t.Fatal(err)
 	}
+	if written, err := os.ReadFile("/etc/hosts"); err != nil || !bytes.Contains(written, []byte(entries)) {
+		t.Fatalf("the hosts entries are not in /etc/hosts: %v", err)
+	}
+}
+
+func TestOwnResolutionIgnoresTheHostsFile(t *testing.T) {
+	if os.Getuid() != 0 {
+		t.Skip("needs root to edit /etc/hosts")
+	}
+	addHostsEntries(t, "192.0.2.77 hosts.w1ab.test\n2001:db8::77 hosts.w1ab.test\n")
 	dnsSocket, _ := serveDNSSocket(t, map[string][]netip.Addr{"hosts.w1ab.test.": {netip.MustParseAddr("192.0.2.88"), netip.MustParseAddr("2001:db8::88")}})
 	bootstrap := installBootstrap(t, dnsSocket, &events{out: io.Discard})
 	resolve := func(ctx context.Context, name string) (netip.Addr, netip.Addr, error) {
@@ -1231,12 +1246,7 @@ func TestRelayListIsNeverReused(t *testing.T) {
 	}
 
 	if os.Getuid() == 0 {
-		original, err := os.ReadFile("/etc/hosts")
-		if err != nil {
-			t.Fatal(err)
-		}
-		t.Cleanup(func() { os.WriteFile("/etc/hosts", original, 0o644) })
-		os.WriteFile("/etc/hosts", append(append([]byte{}, original...), "\n192.0.2.77 dual.example\n2001:db8::77 dual.example\n"...), 0o644)
+		addHostsEntries(t, "192.0.2.77 dual.example\n2001:db8::77 dual.example\n")
 	}
 	bootstrap := installBootstrap(t, filepath.Join(shortDir(t), "missing.sock"), &events{out: io.Discard})
 	http.DefaultTransport = &relayListTransport{base: base, resolve: func(ctx context.Context, name string) (netip.Addr, netip.Addr, error) {
@@ -1386,28 +1396,37 @@ func TestALateFamilyIsStillUsed(t *testing.T) {
 	}
 }
 
-// Each address of the relay list host gets its share of the dial's time: an IPv4 address that never answers
-// leaves time for the IPv6 one.
+// Each address of the relay list host gets its share of the dial's time: an IPv4 attempt that hangs is cut off at
+// its own deadline (half of the time, as IPv6 is not known to be absent) and the IPv6 one still gets the rest.
 func TestHTTPDialerSharesTheDeadline(t *testing.T) {
-	listener, err := net.Listen("tcp", "[::1]:0")
-	if err != nil {
-		t.Skip("no IPv6 loopback:", err)
-	}
-	defer listener.Close()
-	go func() {
-		if conn, err := listener.Accept(); err == nil {
-			conn.Close()
-		}
-	}()
-	dialer := &httpDialer{lookup: settledLookup("192.0.2.1", "::1"), dial: (&net.Dialer{}).DialContext} // 192.0.2.1 never answers
-	_, port, _ := net.SplitHostPort(listener.Addr().String())
-	ctx, cancel := context.WithTimeout(context.Background(), 4*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()
-	conn, err := dialer.dialHost(ctx, "tcp", net.JoinHostPort("list.example", port))
+	started := time.Now()
+	var v4Waited time.Duration
+	var v4Err error
+	var dialed []string
+	dialer := &httpDialer{lookup: settledLookup("192.0.2.1", "2001:db8::1"), dial: func(attempt context.Context, _, address string) (net.Conn, error) {
+		dialed = append(dialed, address)
+		if strings.HasPrefix(address, "192.0.2.1:") {
+			<-attempt.Done() // the IPv4 address never answers: this attempt ends only at its deadline
+			v4Waited, v4Err = time.Since(started), attempt.Err()
+			return nil, attempt.Err()
+		}
+		client, server := net.Pipe()
+		server.Close()
+		return client, nil
+	}}
+	conn, err := dialer.dialHost(ctx, "tcp", "list.example:443")
 	if err != nil {
 		t.Fatalf("the IPv6 address got no time: %v", err)
 	}
 	conn.Close()
+	if !errors.Is(v4Err, context.DeadlineExceeded) || v4Waited < 900*time.Millisecond || v4Waited > 1200*time.Millisecond || ctx.Err() != nil {
+		t.Fatalf("IPv4 attempt ended %v after %v; the dial's context: %v", v4Err, v4Waited, ctx.Err())
+	}
+	if fmt.Sprint(dialed) != "[192.0.2.1:443 [2001:db8::1]:443]" {
+		t.Fatalf("dialed %v", dialed)
+	}
 }
 
 // A relay with a known number looks up its other family only within a short bound of its own: with both families
