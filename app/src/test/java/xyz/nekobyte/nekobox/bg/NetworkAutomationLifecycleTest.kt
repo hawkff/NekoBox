@@ -415,6 +415,23 @@ class NetworkAutomationLifecycleTest {
         assertEquals(listOf(socks), reloads())
     }
 
+    // Turned off while the switch read its profile: the switch does not run.
+    @Test
+    fun aSwitchQueuedBeforeAutomationIsTurnedOffDoesNotRun() = withWatcher(Key.MODE_PROXY) { _, callback ->
+        val socks = socksProfile()
+        DataStore.serviceState = BaseService.State.Connected
+        automation(enabled = true, paused = false, connectOnMobile.copy(profileId = socks))
+        NetworkAutomation.beforeQueuedSwitch = { DataStore.networkAutomation = false }
+        val network = mobileNetwork(130)
+        try {
+            callback.onAvailable(network)
+            assertNull(await(500) { reloads().takeIf { it.isNotEmpty() } })
+        } finally {
+            NetworkAutomation.beforeQueuedSwitch = {}
+            callback.onLost(network)
+        }
+    }
+
     // The VPN cannot run without the permission, and Android 14 and later would not even let the
     // service go to the foreground.
     @Test
