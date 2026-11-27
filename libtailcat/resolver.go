@@ -17,6 +17,7 @@ import (
 const (
 	dnsTimeout       = 10 * time.Second
 	udpAnswerTimeout = 3 * time.Second
+	familyGrace      = 300 * time.Millisecond // how long one family's answer waits for the other's
 	maxDNSMessage    = 65535
 )
 
@@ -45,6 +46,7 @@ func streamExchange(dial func(ctx context.Context) (net.Conn, error)) dnsExchang
 			return nil, err
 		}
 		defer conn.Close()
+		defer context.AfterFunc(ctx, func() { conn.Close() })()
 		conn.SetDeadline(exchangeDeadline(ctx, dnsTimeout))
 		if _, err := conn.Write(append(binary.BigEndian.AppendUint16(nil, uint16(len(query))), query...)); err != nil {
 			return nil, err
@@ -134,20 +136,11 @@ func firstAddress(ctx context.Context, exchange dnsExchange, name string, qtype 
 
 // exitLookup resolves name with the exit node's DNS server: its first IPv4 address, else its first IPv6 one.
 func exitLookup(ctx context.Context, exchange dnsExchange, name string) (netip.Addr, error) {
-	var lastErr error
-	for _, qtype := range []dnsmessage.Type{dnsmessage.TypeA, dnsmessage.TypeAAAA} {
-		address, err := firstAddress(ctx, exchange, name, qtype)
-		if err == nil && address.IsValid() {
-			return address, nil
-		}
-		if err != nil {
-			lastErr = err
-		}
+	v4, v6, err := lookupBoth(ctx, exchange, name)
+	if v4.IsValid() {
+		return v4, nil
 	}
-	if lastErr == nil {
-		lastErr = errors.New("no addresses")
-	}
-	return netip.Addr{}, lastErr
+	return v6, err
 }
 
 // exitExchange asks server:53 through the tunnel over UDP, and over TCP when the UDP answer is truncated or lost.
@@ -171,6 +164,7 @@ func udpExchange(ctx context.Context, t tunnel, destination netip.AddrPort, quer
 		return nil, err
 	}
 	defer conn.Close()
+	defer context.AfterFunc(ctx, func() { conn.Close() })()
 	conn.SetDeadline(exchangeDeadline(ctx, udpAnswerTimeout))
 	if _, err := conn.Write(query); err != nil {
 		return nil, err
@@ -183,10 +177,45 @@ func udpExchange(ctx context.Context, t tunnel, destination netip.AddrPort, quer
 // lookupBoth resolves name once for both families through exchange: its first A record and its first AAAA
 // record (each zero when there is none). It fails only when neither family has an address.
 func lookupBoth(ctx context.Context, exchange dnsExchange, name string) (v4, v6 netip.Addr, err error) {
-	v4, err4 := firstAddress(ctx, exchange, name, dnsmessage.TypeA)
-	v6, err6 := firstAddress(ctx, exchange, name, dnsmessage.TypeAAAA)
+	type result struct {
+		qtype   dnsmessage.Type
+		address netip.Addr
+		err     error
+	}
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	results := make(chan result, 2)
+	for _, qtype := range []dnsmessage.Type{dnsmessage.TypeA, dnsmessage.TypeAAAA} {
+		go func() {
+			address, err := firstAddress(ctx, exchange, name, qtype)
+			results <- result{qtype, address, err}
+		}()
+	}
+	// Both families are asked at once; once one has an address the other gets familyGrace more, so a family
+	// that never answers cannot eat the caller's budget.
+	var errs []error
+	var grace <-chan time.Time
+	for pending := 2; pending > 0; {
+		select {
+		case r := <-results:
+			pending--
+			switch {
+			case r.err != nil:
+				errs = append(errs, r.err)
+			case r.qtype == dnsmessage.TypeA:
+				v4 = r.address
+			default:
+				v6 = r.address
+			}
+			if grace == nil && (v4.IsValid() || v6.IsValid()) {
+				grace = time.After(familyGrace)
+			}
+		case <-grace:
+			pending = 0
+		}
+	}
 	if !v4.IsValid() && !v6.IsValid() {
-		if err = errors.Join(err4, err6); err == nil {
+		if err = errors.Join(errs...); err == nil {
 			err = errors.New("no addresses")
 		}
 	}

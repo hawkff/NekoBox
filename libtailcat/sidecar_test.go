@@ -642,9 +642,14 @@ func TestExitDNSTruncatedAnswerUsesTCP(t *testing.T) {
 			if err != nil || address != netip.MustParseAddr("192.0.2.53") {
 				t.Fatalf("big.example: %v %v", address, err)
 			}
+			// Both families are asked at once, each over UDP and then over TCP after the truncated answer.
 			destination := netip.AddrPortFrom(netip.MustParseAddr(server), 53).String()
-			if dials := tunnel.recorded(); len(dials) != 2 || dials[0] != "udp:"+destination || dials[1] != "tcp:"+destination {
-				t.Fatalf("dials %v", dials)
+			seen := map[string]int{}
+			for _, dial := range tunnel.recorded() {
+				seen[dial]++
+			}
+			if len(seen) != 2 || seen["udp:"+destination] == 0 || seen["tcp:"+destination] == 0 {
+				t.Fatalf("dials %v", tunnel.recorded())
 			}
 			lookup := func(ctx context.Context, name string) (netip.Addr, error) { return exitLookup(ctx, exchange, name) }
 			s := &sidecar{tunnel: tunnel, exitNode: true, lookup: lookup}
@@ -1220,4 +1225,94 @@ func TestRelayListIsNeverReused(t *testing.T) {
 	if relays, err := tailcat.FetchDERPMap(ctx, tailcat.DERPMapURL(server.URL), noRelayListCache{}); err == nil {
 		t.Fatalf("a relay list was delivered without DNS: %+v", relays.Regions[900].Nodes[0])
 	}
+}
+
+// answeringExchange answers A with 192.0.2.1 and AAAA with 2001:db8::1 for any name, except that the families in
+// silent never answer until the caller gives up.
+func answeringExchange(silent ...dnsmessage.Type) dnsExchange {
+	return func(ctx context.Context, query []byte) ([]byte, error) {
+		var request dnsmessage.Message
+		if err := request.Unpack(query); err != nil {
+			return nil, err
+		}
+		question := request.Questions[0]
+		for _, qtype := range silent {
+			if question.Type == qtype {
+				<-ctx.Done()
+				return nil, ctx.Err()
+			}
+		}
+		response := dnsmessage.Message{Header: dnsmessage.Header{ID: request.ID, Response: true, RecursionAvailable: true}, Questions: request.Questions}
+		header := dnsmessage.ResourceHeader{Name: question.Name, Type: question.Type, Class: dnsmessage.ClassINET}
+		if question.Type == dnsmessage.TypeA {
+			response.Answers = []dnsmessage.Resource{{Header: header, Body: &dnsmessage.AResource{A: [4]byte{192, 0, 2, 1}}}}
+		} else {
+			response.Answers = []dnsmessage.Resource{{Header: header, Body: &dnsmessage.AAAAResource{AAAA: netip.MustParseAddr("2001:db8::1").As16()}}}
+		}
+		return response.Pack()
+	}
+}
+
+// A family that never answers costs at most familyGrace once the other family has answered, and the relay keeps
+// the family that did answer; a node that already has a number keeps it when its name does not resolve at all.
+func TestASilentFamilyKeepsTheOther(t *testing.T) {
+	for _, test := range []struct {
+		silent dnsmessage.Type
+		v4, v6 string
+	}{
+		{dnsmessage.TypeAAAA, "192.0.2.1", "none"},
+		{dnsmessage.TypeA, "none", "2001:db8::1"},
+	} {
+		exchange := answeringExchange(test.silent)
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		started := time.Now()
+		regions := []*tailcfg.DERPRegion{{RegionID: 900, Nodes: []*tailcfg.DERPNode{{Name: "a", HostName: "relay.example"}}}}
+		err := fillRelayAddresses(ctx, func(ctx context.Context, name string) (netip.Addr, netip.Addr, error) {
+			return lookupBoth(ctx, exchange, name)
+		}, regions)
+		cancel()
+		if n := regions[0].Nodes[0]; err != nil || n.IPv4 != test.v4 || n.IPv6 != test.v6 || time.Since(started) > 2*time.Second {
+			t.Fatalf("silent %v: %s %s %v after %v", test.silent, n.IPv4, n.IPv6, err, time.Since(started))
+		}
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	silent := answeringExchange(dnsmessage.TypeA, dnsmessage.TypeAAAA)
+	resolve := func(ctx context.Context, name string) (netip.Addr, netip.Addr, error) {
+		return lookupBoth(ctx, silent, name)
+	}
+	regions := []*tailcfg.DERPRegion{{RegionID: 900, Nodes: []*tailcfg.DERPNode{{Name: "a", HostName: "relay.example", IPv4: "203.0.113.1"}}}}
+	if err := fillRelayAddresses(ctx, resolve, regions); err != nil || regions[0].Nodes[0].IPv4 != "203.0.113.1" || regions[0].Nodes[0].IPv6 != "none" {
+		t.Fatalf("a node with a number lost it: %+v %v", regions[0].Nodes[0], err)
+	}
+	if address, err := exitLookup(context.Background(), answeringExchange(dnsmessage.TypeA), "relay.example"); err != nil || address != netip.MustParseAddr("2001:db8::1") {
+		t.Fatalf("exit lookup with a silent A family: %v %v", address, err)
+	}
+}
+
+// Each address of the relay list host gets its share of the dial's time: an IPv4 address that never answers
+// leaves time for the IPv6 one.
+func TestHTTPDialerSharesTheDeadline(t *testing.T) {
+	listener, err := net.Listen("tcp", "[::1]:0")
+	if err != nil {
+		t.Skip("no IPv6 loopback:", err)
+	}
+	defer listener.Close()
+	go func() {
+		if conn, err := listener.Accept(); err == nil {
+			conn.Close()
+		}
+	}()
+	dialer := &httpDialer{resolve: func(context.Context, string) (netip.Addr, netip.Addr, error) {
+		return netip.MustParseAddr("192.0.2.1"), netip.MustParseAddr("::1"), nil // 192.0.2.1 never answers
+	}}
+	_, port, _ := net.SplitHostPort(listener.Addr().String())
+	ctx, cancel := context.WithTimeout(context.Background(), 4*time.Second)
+	defer cancel()
+	conn, err := dialer.dial(ctx, "tcp", net.JoinHostPort("list.example", port))
+	if err != nil {
+		t.Fatalf("the IPv6 address got no time: %v", err)
+	}
+	conn.Close()
 }
