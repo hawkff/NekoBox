@@ -132,6 +132,22 @@ class TailcatSidecarProcessTest {
     }
 
     @Test
+    fun failuresAreLoggedWithoutTheProfileNameOrExceptionText() {
+        val logs = mutableListOf<String>()
+        Logs.sink = { synchronized(logs) { logs.add(it) } }
+        val named = TailcatSidecar("Office Mac of Example", "tailcat/7-test.sock", "{}", null)
+        TailcatSidecarProcess(named).start(executable = null, protectPath = "protect_path")
+        val notExecutable = folder.newFile("libtailcat.so")
+        val failed = TailcatSidecarProcess(named)
+        failed.start(notExecutable.path, "protect_path")
+        assertEquals(TailcatSidecarProcess.State.Inert, failed.state.value)
+        val text = synchronized(logs) { logs.joinToString("\n") }
+        assertTrue(text.contains("Tailcat sidecar: start failed"))
+        assertFalse(text.contains("Office Mac"))
+        assertFalse(text.contains("error=") || text.contains("Permission denied") || text.contains("Cannot run program"))
+    }
+
+    @Test
     fun missingExecutableAndExitCodeTwoLeaveTheProfileInert() = runBlocking {
         val missing = TailcatSidecarProcess(sidecar)
         missing.start(executable = null)

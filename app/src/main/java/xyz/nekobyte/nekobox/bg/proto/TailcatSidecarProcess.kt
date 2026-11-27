@@ -56,7 +56,7 @@ class TailcatSidecarProcess(private val sidecar: TailcatSidecar) {
         requireProtection: Boolean = true,
     ) {
         if (executable == null) {
-            Logs.w("Tailcat ${sidecar.tag}: bundled sidecar missing")
+            Logs.w("Tailcat sidecar: bundled executable missing")
             mutableState.value = State.Inert
             return
         }
@@ -77,8 +77,9 @@ class TailcatSidecarProcess(private val sidecar: TailcatSidecar) {
                 onStdout = ::onEvent,
                 onGiveUp = { mutableState.value = State.Inert },
             )
-        } catch (e: IOException) {
-            Logs.w("Tailcat ${sidecar.tag}: ${e.message}")
+        } catch (_: IOException) {
+            // Fixed text: logs may be shared, and a profile name or an exception's text can identify the computer.
+            Logs.w("Tailcat sidecar: start failed")
             mutableState.value = State.Inert
             null
         }
