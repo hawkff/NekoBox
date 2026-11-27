@@ -10,13 +10,11 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONException
 import org.json.JSONObject
-import xyz.nekobyte.nekobox.NekoBox
 import xyz.nekobyte.nekobox.bg.GuardedProcessPool
 import xyz.nekobyte.nekobox.database.DataStore
 import xyz.nekobyte.nekobox.fmt.ConfigBuildResult.TailcatSidecar
 import xyz.nekobyte.nekobox.ktx.Logs
 import xyz.nekobyte.nekobox.plugin.PluginManager
-import java.io.File
 import java.io.IOException
 
 const val TAILCAT_PLUGIN = "tailcat-plugin"
@@ -28,7 +26,8 @@ internal fun tailcatEnvironment(protectPath: String? = vpnProtectPath) = protect
 
 /**
  * One libtailcat.so child (I1 `run`) under [GuardedProcessPool.Restart.Backoff], with its own pool so [stop] can wait
- * for this child's exit alone. [State.Inert] when it cannot start or supervision gave up: its socket stays absent, so
+ * for this child's exit alone. The socket path and its directory are the child's: it creates the 0700 directory and
+ * removes a stale socket only under its per-path lock, so the launcher never touches them. [State.Inert] when it cannot start or supervision gave up: its socket stays absent, so
  * connections to the profile are refused.
  */
 class TailcatSidecarProcess(private val sidecar: TailcatSidecar) {
@@ -43,8 +42,6 @@ class TailcatSidecarProcess(private val sidecar: TailcatSidecar) {
     @Volatile
     var lastError: String? = null
         private set
-
-    private val socketFile get() = File(NekoBox.application.noBackupFilesDir, sidecar.socket)
 
     fun start(
         executable: String? = runCatching { PluginManager.init(TAILCAT_PLUGIN)?.path }.getOrNull(),
@@ -62,7 +59,7 @@ class TailcatSidecarProcess(private val sidecar: TailcatSidecar) {
                 restart = GuardedProcessPool.Restart.Backoff,
                 clearEnvironment = true,
                 stdin = sidecar.stdinConfig,
-                beforeStart = ::prepareSocket,
+                beforeStart = { mutableState.compareAndSet(State.Listening, State.Starting) },
                 onStdout = ::onEvent,
                 onGiveUp = { mutableState.value = State.Inert },
             )
@@ -71,23 +68,6 @@ class TailcatSidecarProcess(private val sidecar: TailcatSidecar) {
             mutableState.value = State.Inert
             null
         }
-    }
-
-    // Runs once the previous generation has exited: a SIGKILLed child leaves its socket, and binding over it fails.
-    private fun prepareSocket() {
-        mutableState.compareAndSet(State.Listening, State.Starting)
-        val socket = socketFile
-        // Owner only, whatever the umask: Android leaves the files directories traversable by others.
-        socket.parentFile?.apply {
-            mkdirs()
-            setReadable(false, false)
-            setWritable(false, false)
-            setExecutable(false, false)
-            setReadable(true, true)
-            setWritable(true, true)
-            setExecutable(true, true)
-        }
-        socket.delete()
     }
 
     private fun onEvent(line: String) {

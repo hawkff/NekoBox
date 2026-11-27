@@ -23,6 +23,11 @@ import xyz.nekobyte.nekobox.fmt.ConfigBuildResult.TailcatSidecar
 import xyz.nekobyte.nekobox.fmt.ConfigBuilderTestEnv
 import xyz.nekobyte.nekobox.ktx.Logs
 import java.io.File
+import java.net.ProtocolFamily
+import java.net.SocketAddress
+import java.net.StandardProtocolFamily
+import java.nio.channels.ServerSocketChannel
+import java.nio.channels.SocketChannel
 import java.nio.file.Files
 import java.nio.file.attribute.PosixFilePermissions
 
@@ -62,15 +67,10 @@ class TailcatSidecarProcessTest {
         )
         // Opening a FIFO nobody writes blocks: past stdin EOF and SIGTERM, only SIGKILL ends the child.
         assertEquals(0, ProcessBuilder("mkfifo", File(out, "fifo").path).start().waitFor())
-        val socket = File(NekoBox.application.noBackupFilesDir, sidecar.socket)
-        socket.parentFile!!.mkdirs()
-        socket.writeText("left by a killed generation")
         val process = TailcatSidecarProcess(sidecar)
         process.start(script.path, tailcatEnvironment("protect_path"))
         assertTrue(process.awaitListening())
         assertEquals("protect_refused", process.lastError)
-        assertFalse(socket.exists())
-        assertEquals("rwx------", PosixFilePermissions.toString(Files.getPosixFilePermissions(socket.parentFile!!.toPath())))
         assertTrue(process.audit())
         assertEquals("""{"cmd":"audit"}""", out.awaitFile("commands").readText().trim())
 
@@ -96,6 +96,44 @@ class TailcatSidecarProcessTest {
         assertFalse(refused.awaitListening())
         withTimeout(5_000L) { refused.state.first { it == TailcatSidecarProcess.State.Inert } }
         refused.stop()
+    }
+
+    // The unit tests compile against Android's classes, which lack unix-domain channels; the JVM running them has them.
+    private fun unixAddress(file: File) = Class.forName("java.net.UnixDomainSocketAddress").getMethod("of", String::class.java).invoke(null, file.path) as SocketAddress
+
+    private fun unixListener(file: File): ServerSocketChannel {
+        val open = ServerSocketChannel::class.java.getMethod("open", ProtocolFamily::class.java)
+        return (open.invoke(null, StandardProtocolFamily.valueOf("UNIX")) as ServerSocketChannel).apply { bind(unixAddress(file)) }
+    }
+
+    @Test
+    fun launcherLeavesTheSocketPathAndADifferentListenerAlone() = runBlocking {
+        val directory = File(NekoBox.application.noBackupFilesDir, "tailcat").apply { mkdirs() }
+        Files.setPosixFilePermissions(directory.toPath(), PosixFilePermissions.fromString("rwxr-xr-x"))
+        val live = File(directory, "7-live.sock")
+        // A unix socket path must fit in 108 bytes: bind through a short link to the directory.
+        val short = File("/tmp/tc-${System.nanoTime()}")
+        Files.createSymbolicLink(short.toPath(), directory.toPath())
+        val listener = unixListener(File(short, live.name))
+        val regular = File(directory, "7-file.sock").apply { writeText("not a socket") }
+        try {
+            // A competing launch for the live path, and one for the regular file: the child decides, not the launcher.
+            val (script, _) = folder.fakeChild("exit 2")
+            for (path in listOf(live, regular)) {
+                val competing = TailcatSidecarProcess(TailcatSidecar("Mac", "tailcat/${path.name}", "{}", null))
+                competing.start(script.path, emptyMap())
+                withTimeout(5_000L) { competing.state.first { it == TailcatSidecarProcess.State.Inert } }
+                competing.stop()
+            }
+            assertEquals("not a socket", regular.readText())
+            assertEquals("rwxr-xr-x", PosixFilePermissions.toString(Files.getPosixFilePermissions(directory.toPath())))
+            SocketChannel.open(unixAddress(File(short, live.name))).close()
+        } finally {
+            listener.close()
+            short.delete()
+            live.delete()
+            regular.delete()
+        }
     }
 
     @Test
