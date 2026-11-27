@@ -31,6 +31,8 @@ import java.nio.channels.ServerSocketChannel
 import java.nio.channels.SocketChannel
 import java.nio.file.Files
 import java.nio.file.attribute.PosixFilePermissions
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.atomic.AtomicInteger
 import kotlin.concurrent.thread
 
 @RunWith(RobolectricTestRunner::class)
@@ -147,6 +149,32 @@ class TailcatSidecarProcessTest {
         assertTrue(process.audit()) // any command line ends this child
         // The restart waits a second; readiness must already be gone well before it.
         withTimeout(600L) { process.state.first { it == TailcatSidecarProcess.State.Starting } }
+        assertTrue(process.stop())
+    }
+
+    @Test
+    fun aListeningLineDeliveredAfterItsGenerationExitedIsDiscarded() = runBlocking {
+        val (script, out) = folder.fakeChild(
+            """
+            read -r line
+            echo '{"event":"listening"}'
+            if [ ! -e "${'$'}OUT/crashed" ]; then : > "${'$'}OUT/crashed"; exit 1; fi
+            while read -r line; do :; done
+            """.trimIndent(),
+        )
+        val process = TailcatSidecarProcess(sidecar)
+        val release = CountDownLatch(1)
+        val events = AtomicInteger()
+        // Generation 1's listening line is held on its stdout thread until its exit has been seen.
+        process.pool.beforeStdoutEvent = { if (events.getAndIncrement() == 0) release.await() }
+        process.start(script.path, "protect_path")
+        out.awaitFile("crashed")
+        Thread.sleep(300L) // the exit is seen; the one-second backoff runs
+        release.countDown()
+        Thread.sleep(200L)
+        assertEquals(TailcatSidecarProcess.State.Starting, process.state.value)
+        // Generation 2 says it listens, and only that counts.
+        assertTrue(process.awaitListening(timeoutMillis = 5_000L))
         assertTrue(process.stop())
     }
 

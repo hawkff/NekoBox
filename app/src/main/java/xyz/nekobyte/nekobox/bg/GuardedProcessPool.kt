@@ -62,6 +62,11 @@ class GuardedProcessPool(
     ) {
         private val stdinLock = Any()
         private var startedAt = 0L
+
+        // Stdout and exit arrive on separate threads: under this lock, a generation's events stop once its exit is seen.
+        private val eventLock = Any()
+        private var generation = 0
+        private var exitedGeneration = 0
         private lateinit var process: Process
 
         // Completed by the generation's waitFor thread: the only proof that it exited.
@@ -94,6 +99,7 @@ class GuardedProcessPool(
                 }
                 exited = CompletableDeferred()
                 process = proc
+                generation += 1
             }
         }
 
@@ -113,6 +119,7 @@ class GuardedProcessPool(
         private fun watchProcess(cmdName: String, exitChannel: Channel<Int>) {
             val proc = process
             val exit = exited
+            val current = generation
             thread(name = "stderr-$cmdName") {
                 streamLogger(proc.errorStream) {
                     Logs.sink("[$cmdName] ${Commandline.redactProcessOutput(it)}")
@@ -121,7 +128,8 @@ class GuardedProcessPool(
             thread(name = "stdout-$cmdName") {
                 streamLogger(proc.inputStream) {
                     Logs.sink("[$cmdName] ${Commandline.redactProcessOutput(it)}")
-                    onStdout(it)
+                    beforeStdoutEvent?.invoke()
+                    synchronized(eventLock) { if (exitedGeneration < current) onStdout(it) }
                 }
             }
             // Each process owns a buffered channel so teardown cannot wait on a later generation.
@@ -182,7 +190,10 @@ class GuardedProcessPool(
                     running = false
                     currentExitChannel = null
                     exitChannel.close()
-                    onExit(exitCode)
+                    synchronized(eventLock) {
+                        exitedGeneration = generation
+                        onExit(exitCode)
+                    }
                     val uptime = SystemClock.elapsedRealtime() - startedAt
                     if (backoff == null && shouldFailAfterProcessExit(uptime)) {
                         throw IOException("$cmdName exited (exit code: $exitCode)")
@@ -219,6 +230,10 @@ class GuardedProcessPool(
     // Replaces the SIGKILL of a stop, to simulate a kernel that confirms the exit late.
     @VisibleForTesting
     internal var forceKill: ((Process) -> Unit)? = null
+
+    // Runs on the stdout thread before an event is delivered, to hold one past its generation's exit.
+    @VisibleForTesting
+    internal var beforeStdoutEvent: (() -> Unit)? = null
 
     /**
      * Starts and supervises one child. [stdin] is written as one line at every start. [clearEnvironment] gives the
