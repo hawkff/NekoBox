@@ -9,7 +9,6 @@ import androidx.annotation.MainThread
 import kotlinx.coroutines.*
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.channels.trySendBlocking
-import libcore.Libcore
 import xyz.nekobyte.nekobox.NekoBox
 import xyz.nekobyte.nekobox.ktx.Logs
 import xyz.nekobyte.nekobox.utils.Commandline
@@ -20,7 +19,26 @@ import kotlin.concurrent.thread
 
 internal fun shouldFailAfterProcessExit(processUptimeMillis: Long) = processUptimeMillis < 1_000L
 
-class GuardedProcessPool(private val onFatal: suspend (IOException) -> Unit) : CoroutineScope {
+/** Restart.Backoff's schedule: the delay before the next start, or null when supervision ends. */
+internal class RestartBackoff {
+    private var delayMillis = 0L
+    private var quickExits = 0
+
+    fun next(uptimeMillis: Long, exitCode: Int): Long? {
+        // The child's own verdict that a restart cannot help (I1: cannot listen, config unreadable).
+        if (exitCode == 2) return null
+        if (uptimeMillis >= 60_000L) delayMillis = 0
+        quickExits = if (uptimeMillis < 10_000L) quickExits + 1 else 0
+        if (quickExits >= 5) return null
+        delayMillis = (delayMillis * 2).coerceIn(1_000L, 60_000L)
+        return delayMillis
+    }
+}
+
+class GuardedProcessPool(
+    dispatcher: CoroutineDispatcher = Dispatchers.Main.immediate,
+    private val onFatal: suspend (IOException) -> Unit,
+) : CoroutineScope {
     companion object {
         private val pid by lazy {
             Class.forName("java.lang.ProcessManager\$ProcessImpl").getDeclaredField("pid")
@@ -28,7 +46,19 @@ class GuardedProcessPool(private val onFatal: suspend (IOException) -> Unit) : C
         }
     }
 
-    private inner class Guard(private val cmd: List<String>, private val env: Map<String, String>) {
+    /** What an exit does. Fatal: an exit within a second calls onFatal. Backoff: see [RestartBackoff]; never onFatal. */
+    enum class Restart { Fatal, Backoff }
+
+    inner class Guard(
+        private val cmd: List<String>,
+        private val env: Map<String, String>,
+        private val restart: Restart,
+        private val clearEnvironment: Boolean,
+        private val stdin: String?,
+        private val beforeStart: () -> Unit,
+        private val onStdout: (String) -> Unit,
+        private val onGiveUp: (IOException) -> Unit,
+    ) {
         private lateinit var process: Process
 
         private fun streamLogger(input: InputStream, logger: (String) -> Unit) = try {
@@ -37,26 +67,55 @@ class GuardedProcessPool(private val onFatal: suspend (IOException) -> Unit) : C
         }
 
         fun start() {
+            beforeStart()
             process = ProcessBuilder(cmd).directory(NekoBox.application.noBackupFilesDir).apply {
+                if (clearEnvironment) environment().clear()
                 environment().putAll(env)
             }.start()
+            // The pipe stays open: the child reads commands from it and exits when it closes.
+            if (stdin != null) {
+                try {
+                    process.outputStream.apply {
+                        write("$stdin\n".toByteArray())
+                        flush()
+                    }
+                } catch (_: IOException) {
+                    // The child is already gone; its exit code says why.
+                }
+            }
+        }
+
+        /** Writes one line to the running child's stdin; false when it is not running. */
+        fun writeLine(line: String) = try {
+            process.outputStream.apply {
+                write("$line\n".toByteArray())
+                flush()
+            }
+            true
+        } catch (_: IOException) {
+            false
         }
 
         private fun watchProcess(cmdName: String, exitChannel: Channel<Int>) {
             val proc = process
             thread(name = "stderr-$cmdName") {
                 streamLogger(proc.errorStream) {
-                    Libcore.nekoLogPrintln("[$cmdName] ${Commandline.redactProcessOutput(it)}")
+                    Logs.sink("[$cmdName] ${Commandline.redactProcessOutput(it)}")
                 }
             }
             thread(name = "stdout-$cmdName") {
                 streamLogger(proc.inputStream) {
-                    Libcore.nekoLogPrintln("[$cmdName] ${Commandline.redactProcessOutput(it)}")
+                    Logs.sink("[$cmdName] ${Commandline.redactProcessOutput(it)}")
+                    onStdout(it)
                 }
             }
             // Each process owns a buffered channel so teardown cannot wait on a later generation.
             thread(name = "waitFor-$cmdName") {
                 val code = proc.waitFor()
+                try {
+                    proc.outputStream.close()
+                } catch (_: IOException) {
+                }
                 if (exitChannel.trySendBlocking(code).isFailure) {
                     Logs.w("$cmdName: could not deliver exit code $code (channel closed)")
                 }
@@ -89,6 +148,7 @@ class GuardedProcessPool(private val onFatal: suspend (IOException) -> Unit) : C
             var running = true
             var currentExitChannel: Channel<Int>? = null
             val cmdName = File(cmd.first()).nameWithoutExtension
+            val backoff = if (restart == Restart.Backoff) RestartBackoff() else null
             try {
                 while (true) {
                     val exitChannel = Channel<Int>(capacity = 1)
@@ -99,12 +159,17 @@ class GuardedProcessPool(private val onFatal: suspend (IOException) -> Unit) : C
                     running = false
                     currentExitChannel = null
                     exitChannel.close()
-                    if (shouldFailAfterProcessExit(SystemClock.elapsedRealtime() - startTime)) {
+                    val uptime = SystemClock.elapsedRealtime() - startTime
+                    if (backoff == null && shouldFailAfterProcessExit(uptime)) {
                         throw IOException("$cmdName exited (exit code: $exitCode)")
                     }
                     when (exitCode) {
                         128 + OsConstants.SIGKILL -> Logs.w("$cmdName was killed")
                         else -> Logs.w(IOException("$cmdName unexpectedly exits with code $exitCode"))
+                    }
+                    if (backoff != null) {
+                        val wait = backoff.next(uptime, exitCode) ?: throw IOException("$cmdName exited (exit code: $exitCode)")
+                        delay(wait)
                     }
                     Logs.i("restart process: ${Commandline.toRedactedString(cmd)} (last exit code: $exitCode)")
                     start()
@@ -112,7 +177,7 @@ class GuardedProcessPool(private val onFatal: suspend (IOException) -> Unit) : C
                 }
             } catch (e: IOException) {
                 Logs.w("error occurred. stop guard: ${Commandline.toRedactedString(cmd)}")
-                this@GuardedProcessPool.launch(Dispatchers.Main.immediate) { onFatal(e) }
+                if (backoff == null) this@GuardedProcessPool.launch(Dispatchers.Main.immediate) { onFatal(e) } else onGiveUp(e)
             } finally {
                 val exitChannel = currentExitChannel
                 if (running && exitChannel != null) {
@@ -124,17 +189,33 @@ class GuardedProcessPool(private val onFatal: suspend (IOException) -> Unit) : C
         }
     }
 
-    override val coroutineContext = Dispatchers.Main.immediate + Job()
+    override val coroutineContext = dispatcher + Job()
     var processCount = 0
 
+    /**
+     * Starts and supervises one child. [stdin] is written as one line at every start. [clearEnvironment] gives the
+     * child only [env] instead of this process's environment. [beforeStart] runs before every start; [onGiveUp]
+     * replaces onFatal for [Restart.Backoff] when supervision ends.
+     */
     @MainThread
-    fun start(cmd: List<String>, env: Map<String, String> = emptyMap()) {
+    fun start(
+        cmd: List<String>,
+        env: Map<String, String> = emptyMap(),
+        restart: Restart = Restart.Fatal,
+        clearEnvironment: Boolean = false,
+        stdin: String? = null,
+        beforeStart: () -> Unit = {},
+        onStdout: (String) -> Unit = {},
+        onGiveUp: (IOException) -> Unit = {},
+    ): Guard {
         Logs.i("start process: ${Commandline.toRedactedString(cmd)}")
-        Guard(cmd, env).apply {
+        val guard = Guard(cmd, env, restart, clearEnvironment, stdin, beforeStart, onStdout, onGiveUp).apply {
             start()
-            launch { looper() }
+            // Atomic: a close that comes before a dispatched looper runs must still reach its finally and stop the child.
+            launch(start = CoroutineStart.ATOMIC) { looper() }
         }
         processCount += 1
+        return guard
     }
 
     @MainThread
