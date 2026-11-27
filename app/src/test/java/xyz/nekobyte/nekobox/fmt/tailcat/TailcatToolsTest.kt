@@ -1,10 +1,13 @@
 package xyz.nekobyte.nekobox.fmt.tailcat
 
 import android.app.Application
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import org.junit.Assert.assertEquals
@@ -17,6 +20,8 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import java.io.File
 import java.util.concurrent.CancellationException
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Executors
 
 /** The process side of TailcatTools, with shell children standing in for the sidecar. */
 @RunWith(RobolectricTestRunner::class)
@@ -61,5 +66,29 @@ class TailcatToolsTest {
         call.cancel()
         withTimeout(3_000) { runCatching { call.await() } }.let { assertTrue(it.exceptionOrNull() is CancellationException) }
         assertFalse(alive(pid))
+    }
+
+    // Cancelled once the child runs, while the caller's own thread is busy and cannot resume it: the child is stopped
+    // anyway, by the block that started it.
+    @Test
+    fun cancellingWhileTheCallerCannotResumeStillStopsTheChild() = runBlocking {
+        val caller = Executors.newSingleThreadExecutor()
+        val release = CountDownLatch(1)
+        try {
+            val call = CoroutineScope(caller.asCoroutineDispatcher()).launch(start = CoroutineStart.UNDISPATCHED) {
+                runCatching { TailcatTools.exchange(silentChild(ignoreTerm = false), "", 60_000) }
+            }
+            caller.execute { release.await() }
+            val pid = childPid()
+            call.cancel()
+            val deadline = System.nanoTime() + 4_000_000_000L
+            while (alive(pid) && System.nanoTime() < deadline) delay(20)
+            assertFalse(alive(pid))
+            release.countDown()
+            call.join()
+        } finally {
+            release.countDown()
+            caller.shutdown()
+        }
     }
 }

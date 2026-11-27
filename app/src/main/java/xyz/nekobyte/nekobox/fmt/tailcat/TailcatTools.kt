@@ -113,25 +113,24 @@ object TailcatTools {
      * not answer within [timeoutMillis] and when the caller is cancelled, also while a read is blocked on it.
      */
     @VisibleForTesting
-    internal suspend fun exchange(commandLine: List<String>, input: String, timeoutMillis: Long): String {
+    internal suspend fun exchange(commandLine: List<String>, input: String, timeoutMillis: Long): String = withContext(Dispatchers.IO) {
+        // Started and owned by its cleanup in one block: a live process never crosses a cancellable dispatcher change.
         // Nothing of this process's environment, as for the sidecar's run; stderr stays empty by contract.
-        val process = withContext(Dispatchers.IO) {
-            try {
-                ProcessBuilder(commandLine).apply { environment().clear() }.redirectErrorStream(true).start()
-            } catch (_: IOException) {
-                throw Failed()
-            }
-        }
-        // Not a child of the caller: blocking pipe I/O ignores cancellation, so the caller stops waiting for it at once
-        // and ends it by stopping the process.
-        val answer = CoroutineScope(Dispatchers.IO).async {
-            process.outputStream.use { it.write(input.toByteArray()) }
-            val output = process.inputStream.use { it.readTextBounded(MAX_ANSWER) }
-            if (process.waitFor() != 0) throw Failed()
-            output.lines().singleOrNull { it.isNotBlank() } ?: throw Failed()
+        val process = try {
+            ProcessBuilder(commandLine).apply { environment().clear() }.redirectErrorStream(true).start()
+        } catch (_: IOException) {
+            throw Failed()
         }
         try {
-            return withTimeout(timeoutMillis) { answer.await() }
+            // Not a child of the caller: blocking pipe I/O ignores cancellation, so the caller stops waiting for it at
+            // once and ends it by stopping the process.
+            val answer = CoroutineScope(Dispatchers.IO).async {
+                process.outputStream.use { it.write(input.toByteArray()) }
+                val output = process.inputStream.use { it.readTextBounded(MAX_ANSWER) }
+                if (process.waitFor() != 0) throw Failed()
+                output.lines().singleOrNull { it.isNotBlank() } ?: throw Failed()
+            }
+            withTimeout(timeoutMillis) { answer.await() }
         } catch (_: TimeoutCancellationException) {
             throw Failed()
         } catch (_: IOException) {
