@@ -1,11 +1,19 @@
 package xyz.nekobyte.nekobox.fmt.tailcat
 
+import android.os.Build
+import android.system.ErrnoException
+import android.system.Os
+import android.system.OsConstants
 import androidx.annotation.VisibleForTesting
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.TimeoutCancellationException
+import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONException
 import org.json.JSONObject
 import xyz.nekobyte.nekobox.bg.proto.TAILCAT_PLUGIN
@@ -69,34 +77,73 @@ object TailcatTools {
         throw Failed()
     }
 
-    private suspend fun runBundled(command: String, input: String): String = withContext(Dispatchers.IO) {
-        val executable = try {
-            PluginManager.init(TAILCAT_PLUGIN)?.path
-        } catch (_: FileNotFoundException) {
-            null
-        } ?: throw Unavailable()
-        // Nothing of this process's environment, as for the sidecar's run; stderr stays empty by contract.
-        val process = try {
-            ProcessBuilder(executable, command).apply { environment().clear() }.redirectErrorStream(true).start()
-        } catch (_: IOException) {
-            throw Failed()
-        }
-        coroutineScope {
-            val watchdog = launch {
-                delay(TIMEOUT_MILLIS)
-                process.destroy()
-            }
+    private suspend fun runBundled(command: String, input: String): String {
+        val executable = withContext(Dispatchers.IO) {
             try {
-                process.outputStream.use { it.write(input.toByteArray()) }
-                val output = process.inputStream.use { it.readTextBounded(MAX_ANSWER) }
-                if (process.waitFor() != 0) throw Failed()
-                output.lines().singleOrNull { it.isNotBlank() } ?: throw Failed()
+                PluginManager.init(TAILCAT_PLUGIN)?.path
+            } catch (_: FileNotFoundException) {
+                null
+            }
+        } ?: throw Unavailable()
+        return exchange(listOf(executable, command), input, TIMEOUT_MILLIS)
+    }
+
+    /**
+     * Runs [commandLine], writes [input] to its stdin and returns its one output line. The child is stopped when it does
+     * not answer within [timeoutMillis] and when the caller is cancelled, also while a read is blocked on it.
+     */
+    @VisibleForTesting
+    internal suspend fun exchange(commandLine: List<String>, input: String, timeoutMillis: Long): String {
+        // Nothing of this process's environment, as for the sidecar's run; stderr stays empty by contract.
+        val process = withContext(Dispatchers.IO) {
+            try {
+                ProcessBuilder(commandLine).apply { environment().clear() }.redirectErrorStream(true).start()
             } catch (_: IOException) {
                 throw Failed()
-            } finally {
-                watchdog.cancel()
-                process.destroy()
             }
         }
+        // Not a child of the caller: blocking pipe I/O ignores cancellation, so the caller stops waiting for it at once
+        // and ends it by stopping the process.
+        val answer = CoroutineScope(Dispatchers.IO).async {
+            process.outputStream.use { it.write(input.toByteArray()) }
+            val output = process.inputStream.use { it.readTextBounded(MAX_ANSWER) }
+            if (process.waitFor() != 0) throw Failed()
+            output.lines().singleOrNull { it.isNotBlank() } ?: throw Failed()
+        }
+        try {
+            return withTimeout(timeoutMillis) { answer.await() }
+        } catch (_: TimeoutCancellationException) {
+            throw Failed()
+        } catch (_: IOException) {
+            throw Failed()
+        } finally {
+            withContext(NonCancellable) { stop(process) }
+        }
+    }
+
+    // SIGTERM, up to a second for the exit, then SIGKILL and up to another second, as GuardedProcessPool stops a child.
+    private suspend fun stop(process: Process) {
+        fun exited() = try {
+            process.exitValue()
+            true
+        } catch (_: IllegalThreadStateException) {
+            false
+        }
+        suspend fun awaitExit() = withTimeoutOrNull(1_000) {
+            while (!exited()) delay(20)
+        } != null
+        if (exited()) return
+        process.destroy()
+        if (awaitExit()) return
+        if (Build.VERSION.SDK_INT >= 26) {
+            process.destroyForcibly()
+        } else {
+            try {
+                Os.kill(process.javaClass.getDeclaredField("pid").apply { isAccessible = true }.getInt(process), OsConstants.SIGKILL)
+            } catch (_: ReflectiveOperationException) {
+            } catch (_: ErrnoException) {
+            }
+        }
+        awaitExit()
     }
 }
