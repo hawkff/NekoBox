@@ -2,15 +2,19 @@ package tailcat
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
+	"github.com/sagernet/sing-box/adapter"
 	"github.com/sagernet/sing/common/logger"
 	M "github.com/sagernet/sing/common/metadata"
 	N "github.com/sagernet/sing/common/network"
+
+	mDNS "github.com/miekg/dns"
 )
 
 // recordingLogger keeps the outbound's connection log lines; nothing else is called on it.
@@ -24,6 +28,34 @@ func (l *recordingLogger) InfoContext(_ context.Context, args ...any) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	l.lines = append(l.lines, fmt.Sprint(args...))
+}
+
+func (l *recordingLogger) Debug(args ...any) { l.InfoContext(context.Background(), args...) }
+
+// failingDNSServer fails every exchange with an error that names its server.
+type failingDNSServer struct{ adapter.DNSTransport }
+
+func (failingDNSServer) Exchange(context.Context, *mDNS.Msg) (*mDNS.Msg, error) {
+	return nil, errors.New("dial udp 203.0.113.53:53: connection refused")
+}
+
+// A failed exchange answers SERVFAIL and logs a fixed reason, not the error text that names the server.
+func TestDNSFailureLogsNoServer(t *testing.T) {
+	recorder := &recordingLogger{}
+	created, err := NewOutbound(context.Background(), nil, recorder, "tc", OutboundOptions{Socket: "tailcat/t.sock", DNSSocket: "tailcat/t.dns.sock", DNSServer: "dns-direct"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	outbound := created.(*Outbound)
+	outbound.dnsServer = failingDNSServer{}
+	query := new(mDNS.Msg)
+	query.SetQuestion("example.test.", mDNS.TypeA)
+	if response := outbound.exchange(query); response.Rcode != mDNS.RcodeServerFailure {
+		t.Fatalf("rcode %d", response.Rcode)
+	}
+	if len(recorder.lines) != 1 || strings.Contains(recorder.lines[0], "203.0.113") {
+		t.Fatalf("log lines %q", recorder.lines)
+	}
 }
 
 // The outbound's log lines name no destination: the app's log never holds an address a Tailcat app reached.

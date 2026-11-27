@@ -382,7 +382,7 @@ func (o *Outbound) exchange(query *mDNS.Msg) *mDNS.Msg {
 	defer cancel()
 	response, err := o.dnsServer.Exchange(ctx, query)
 	if err != nil {
-		o.logger.Debug("tailcat dns: ", err)
+		o.logger.Debug("tailcat dns: exchange failed") // the error text can name the server
 		return reply(query, mDNS.RcodeServerFailure)
 	}
 	response = response.Copy()

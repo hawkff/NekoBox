@@ -102,15 +102,12 @@ func (e *events) fail(code string) {
 	}
 }
 
-func (e *events) up(path, relay string) {
+// up names no relay: a relay's label comes from the address or the relay list and can be a host name.
+func (e *events) up(path string) {
 	e.mu.Lock()
 	e.lastError = ""
 	e.mu.Unlock()
-	event := map[string]any{"event": "up", "path": path}
-	if relay != "" {
-		event["relay"] = relay
-	}
-	e.emit(event)
+	e.emit(map[string]any{"event": "up", "path": path})
 }
 
 func readConfig(line []byte) (*config, error) {

@@ -951,9 +951,9 @@ func TestStatusResponder(t *testing.T) {
 		t.Fatalf("reply %d", reply)
 	}
 	reader := bufio.NewReader(conn)
-	// A relay label that is not a short region code (a custom list can put an address there) is not printed.
-	next := []*ipnstate.PingResult{{DERPRegionCode: "203.0.113.9"}, {Endpoint: "192.0.2.1:41641"}}
-	for _, want := range []string{"relay nyc", "relay ", "direct "} {
+	// No relay label is printed, a region code or a label that is a host name alike.
+	next := []*ipnstate.PingResult{{DERPRegionCode: "relayhost"}, {Endpoint: "192.0.2.1:41641"}}
+	for _, want := range []string{"relay ", "relay ", "direct "} {
 		started := time.Now()
 		io.WriteString(conn, "GET / HTTP/1.1\r\nHost: status.tailcat\r\n\r\n")
 		response, err := http.ReadResponse(reader, nil)
@@ -976,12 +976,12 @@ func TestStatusResponder(t *testing.T) {
 	}
 }
 
-func TestRelayLabel(t *testing.T) {
-	for code, want := range map[string]string{"nyc": "nyc", "fra": "fra", "203.0.113.9": "", "relay.example.com": "",
-		"NYC": "", "2001:db8::1": "", "abcdefghi": "", "": "", "n y": ""} {
-		if got := relayLabel(code); got != want {
-			t.Fatalf("relayLabel(%q) = %q, want %q", code, got, want)
-		}
+// The up event names the path only, never a relay.
+func TestUpEventNamesNoRelay(t *testing.T) {
+	var out bytes.Buffer
+	(&events{out: &out}).up("relay")
+	if out.String() != `{"event":"up","path":"relay"}`+"\n" {
+		t.Fatalf("event %q", out.String())
 	}
 }
 
