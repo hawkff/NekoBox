@@ -186,7 +186,7 @@ private val coreOutboundTypes = setOf(
     "direct", "block", "selector", "urltest", "socks", "http", "shadowsocks", "shadowsocksr",
     "vmess", "trojan", "tor", "ssh", "shadowtls", "vless", "anytls", "snell",
     "tuic", "hysteria2", "juicity", "wireguard", "amneziawg",
-)
+) + if (BuildConfig.DEBUG) setOf("tailcat") else emptySet() // custom Tailcat outbounds only for the sidecar gate tests
 
 // IANA STUN/TURN ports (plain and TLS) plus Google's 19302-19309 STUN/TURN range. Only
 // the fallback for what the STUN sniffer cannot see: TURN over TCP or TLS.

@@ -1,0 +1,862 @@
+package main
+
+import (
+	"bufio"
+	"bytes"
+	"context"
+	"encoding/binary"
+	"errors"
+	"fmt"
+	"io"
+	"net"
+	"net/http"
+	"net/netip"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"syscall"
+	"testing"
+	"time"
+
+	"github.com/tailscale/tailcat"
+	"golang.org/x/net/dns/dnsmessage"
+	"tailscale.com/ipn/ipnstate"
+	"tailscale.com/net/dnscache"
+)
+
+// fakeTunnel records what the sidecar asks of the tunnel and connects every dial to local test servers.
+type fakeTunnel struct {
+	mu        sync.Mutex
+	dials     []string
+	tcpTarget string
+	udpTarget string
+	ping      func(ctx context.Context) (*ipnstate.PingResult, error)
+}
+
+func (f *fakeTunnel) record(dial string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.dials = append(f.dials, dial)
+}
+
+func (f *fakeTunnel) recorded() []string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return append([]string(nil), f.dials...)
+}
+
+func (f *fakeTunnel) dialUDP() (tailcat.ConnPacketConn, error) {
+	conn, err := net.Dial("udp", f.udpTarget)
+	if err != nil {
+		return nil, err
+	}
+	return conn.(*net.UDPConn), nil
+}
+
+func (f *fakeTunnel) DialTCPPort(_ context.Context, port uint16) (net.Conn, error) {
+	f.record(fmt.Sprint("tcpport:", port))
+	return net.Dial("tcp", f.tcpTarget)
+}
+
+func (f *fakeTunnel) DialUDPPort(_ context.Context, port uint16) (tailcat.ConnPacketConn, error) {
+	f.record(fmt.Sprint("udpport:", port))
+	return f.dialUDP()
+}
+
+func (f *fakeTunnel) DialTCP(_ context.Context, destination netip.AddrPort) (net.Conn, error) {
+	f.record("tcp:" + destination.String())
+	return net.Dial("tcp", f.tcpTarget)
+}
+
+func (f *fakeTunnel) DialUDP(_ context.Context, destination netip.AddrPort) (tailcat.ConnPacketConn, error) {
+	f.record("udp:" + destination.String())
+	return f.dialUDP()
+}
+
+func (f *fakeTunnel) DiscoPing(ctx context.Context) (*ipnstate.PingResult, error) {
+	return f.ping(ctx)
+}
+
+// testNames answers names behind the exit node as exitLookup would: the first IPv4 address, else IPv6.
+func testNames(_ context.Context, name string) (netip.Addr, error) {
+	switch name {
+	case "dual.example":
+		return netip.MustParseAddr("192.0.2.7"), nil
+	case "v6only.example":
+		return netip.MustParseAddr("2001:db8::7"), nil
+	}
+	return netip.Addr{}, errors.New("no such host")
+}
+
+// shortDir is a temporary directory with a path short enough for unix sockets.
+func shortDir(t *testing.T) string {
+	t.Helper()
+	dir, err := os.MkdirTemp("/tmp", "tc")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.RemoveAll(dir) })
+	return dir
+}
+
+func startSidecar(t *testing.T, s *sidecar) string {
+	t.Helper()
+	if s.ev == nil {
+		s.ev = &events{out: io.Discard}
+	}
+	path := filepath.Join(shortDir(t), "tailcat", "t.sock")
+	listener, err := listenPrivate(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { listener.Close() })
+	go s.serve(listener)
+	return path
+}
+
+func echoTCP(t *testing.T) string {
+	t.Helper()
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { listener.Close() })
+	go func() {
+		for {
+			conn, err := listener.Accept()
+			if err != nil {
+				return
+			}
+			go func() {
+				defer conn.Close()
+				io.Copy(conn, conn)
+			}()
+		}
+	}()
+	return listener.Addr().String()
+}
+
+func echoUDP(t *testing.T) string {
+	t.Helper()
+	conn, err := net.ListenPacket("udp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { conn.Close() })
+	go func() {
+		buffer := make([]byte, 65535)
+		for {
+			n, from, err := conn.ReadFrom(buffer)
+			if err != nil {
+				return
+			}
+			conn.WriteTo(append([]byte("echo:"), buffer[:n]...), from)
+		}
+	}()
+	return conn.LocalAddr().String()
+}
+
+func appendSocksAddr(b []byte, host string, port uint16) []byte {
+	if address, err := netip.ParseAddr(host); err == nil && address.Is4() {
+		b = append(append(b, 1), address.AsSlice()...)
+	} else if err == nil {
+		b = append(append(b, 4), address.AsSlice()...)
+	} else {
+		b = append(append(b, 3, byte(len(host))), host...)
+	}
+	return binary.BigEndian.AppendUint16(b, port)
+}
+
+// socksRequest opens the sidecar's socket, offers no authentication and sends command for host:port. It returns
+// the connection and the reply code.
+func socksRequest(t *testing.T, path string, command byte, host string, port uint16) (net.Conn, byte) {
+	t.Helper()
+	conn, err := net.Dial("unix", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { conn.Close() })
+	conn.SetDeadline(time.Now().Add(15 * time.Second))
+	conn.Write([]byte{5, 1, 0})
+	var method [2]byte
+	if _, err := io.ReadFull(conn, method[:]); err != nil || method != [2]byte{5, 0} {
+		t.Fatalf("method %v %v", method, err)
+	}
+	conn.Write(appendSocksAddr([]byte{5, command, 0}, host, port))
+	var reply [10]byte
+	if _, err := io.ReadFull(conn, reply[:]); err != nil {
+		t.Fatalf("reply: %v", err)
+	}
+	return conn, reply[1]
+}
+
+func TestTCPDestinations(t *testing.T) {
+	for _, test := range []struct {
+		exitNode bool
+		host     string
+		port     uint16
+		reply    byte
+		dial     string
+	}{
+		{false, "server.tailcat", 22, replySucceeded, "tcpport:22"},
+		{false, "SERVER.tailcat.", 8080, replySucceeded, "tcpport:8080"},
+		{false, "192.0.2.1", 80, replyNotAllowed, ""},
+		{false, "dual.example", 80, replyNotAllowed, ""},
+		{true, "192.0.2.1", 80, replySucceeded, "tcp:192.0.2.1:80"},
+		{true, "2001:db8::1", 443, replySucceeded, "tcp:[2001:db8::1]:443"},
+		{true, "dual.example", 80, replySucceeded, "tcp:192.0.2.7:80"},
+		{true, "v6only.example", 80, replySucceeded, "tcp:[2001:db8::7]:80"},
+		{true, "missing.example", 80, replyHostUnreachable, ""},
+		{true, "other.tailcat", 80, replyNotAllowed, ""},
+		{true, "status.tailcat", 81, replyNotAllowed, ""},
+	} {
+		t.Run(fmt.Sprint(test.exitNode, test.host, test.port), func(t *testing.T) {
+			tunnel := &fakeTunnel{tcpTarget: echoTCP(t)}
+			path := startSidecar(t, &sidecar{tunnel: tunnel, exitNode: test.exitNode, lookup: testNames})
+			conn, reply := socksRequest(t, path, 1, test.host, test.port)
+			if reply != test.reply {
+				t.Fatalf("reply %d, want %d", reply, test.reply)
+			}
+			if dials := tunnel.recorded(); test.dial == "" && len(dials) != 0 || test.dial != "" && (len(dials) != 1 || dials[0] != test.dial) {
+				t.Fatalf("tunnel dials %v, want %q", dials, test.dial)
+			}
+			if test.reply != replySucceeded {
+				return
+			}
+			conn.Write([]byte("ping"))
+			answer := make([]byte, 4)
+			if _, err := io.ReadFull(conn, answer); err != nil || string(answer) != "ping" {
+				t.Fatalf("echo %q %v", answer, err)
+			}
+		})
+	}
+}
+
+func TestNoTunnelFailsConnections(t *testing.T) {
+	path := startSidecar(t, &sidecar{exitNode: true})
+	if _, reply := socksRequest(t, path, 1, "server.tailcat", 22); reply != replyGeneralFailure {
+		t.Fatalf("reply %d", reply)
+	}
+}
+
+func TestSocksRefusals(t *testing.T) {
+	path := startSidecar(t, &sidecar{tunnel: &fakeTunnel{}})
+	for _, test := range []struct {
+		name  string
+		bytes []byte
+		want  []byte
+	}{
+		{"bind", appendSocksAddr([]byte{5, 1, 0, 5, 2, 0}, "server.tailcat", 22), []byte{5, 0, 5, replyCommandUnsupported}},
+		{"udp associate", appendSocksAddr([]byte{5, 1, 0, 5, 3, 0}, "192.0.2.1", 53), []byte{5, 0, 5, replyCommandUnsupported}},
+		{"address type", []byte{5, 1, 0, 5, 1, 0, 9}, []byte{5, 0, 5, replyAddressUnsupported}},
+		{"socks4", []byte{4, 1, 0, 22, 192, 0, 2, 1, 0}, nil},
+		{"bad request version", []byte{5, 1, 0, 4, 1, 0, 1, 192, 0, 2, 1, 0, 22}, []byte{5, 0}},
+		{"reserved byte", []byte{5, 1, 0, 5, 1, 1, 1, 192, 0, 2, 1, 0, 22}, []byte{5, 0}},
+		{"login only", []byte{5, 1, 2}, []byte{5, 0xff}},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			conn, err := net.Dial("unix", path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer conn.Close()
+			conn.SetDeadline(time.Now().Add(5 * time.Second))
+			conn.Write(test.bytes)
+			answer, err := io.ReadAll(conn)
+			if errors.Is(err, syscall.ECONNRESET) {
+				err = nil // a unix socket closed with unread data resets its peer
+			}
+			if err != nil || !bytes.HasPrefix(answer, test.want) || test.want == nil && len(answer) != 0 {
+				t.Fatalf("answer %v %v, want it to start with %v", answer, err, test.want)
+			}
+		})
+	}
+}
+
+// uotStream opens a UDP over TCP v2 stream through the sidecar.
+func uotStream(t *testing.T, path string, connect bool, host string, port uint16) (net.Conn, *bufio.Reader) {
+	t.Helper()
+	conn, reply := socksRequest(t, path, 1, uotMagicAddress, 0)
+	if reply != replySucceeded {
+		t.Fatalf("reply %d", reply)
+	}
+	flag := byte(0)
+	if connect {
+		flag = 1
+	}
+	conn.Write(appendSocksAddr([]byte{flag}, host, port))
+	return conn, bufio.NewReader(conn)
+}
+
+func readUoT(t *testing.T, reader *bufio.Reader, connect bool) (string, uint16, []byte) {
+	t.Helper()
+	var host string
+	var port uint16
+	var err error
+	if !connect {
+		if host, port, err = readAddr(reader, 0, 2, 1); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var length uint16
+	if err := binary.Read(reader, binary.BigEndian, &length); err != nil {
+		t.Fatal(err)
+	}
+	payload := make([]byte, length)
+	if _, err := io.ReadFull(reader, payload); err != nil {
+		t.Fatal(err)
+	}
+	return host, port, payload
+}
+
+func uotFrame(connect bool, host string, port uint16, payload []byte) []byte {
+	var frame []byte
+	if !connect {
+		frame = appendUDPAddr(frame, host, port)
+	}
+	frame = binary.BigEndian.AppendUint16(frame, uint16(len(payload)))
+	return append(frame, payload...)
+}
+
+func TestUDPOverTCPConnect(t *testing.T) {
+	tunnel := &fakeTunnel{udpTarget: echoUDP(t)}
+	s := &sidecar{tunnel: tunnel, lookup: testNames}
+	path := startSidecar(t, s)
+	conn, reader := uotStream(t, path, true, "server.tailcat", 53)
+	conn.Write(uotFrame(true, "", 0, make([]byte, maxDatagram+1)))
+	conn.Write(uotFrame(true, "", 0, bytes.Repeat([]byte{7}, maxDatagram-5)))
+	if _, _, payload := readUoT(t, reader, true); len(payload) != maxDatagram || string(payload[:5]) != "echo:" {
+		t.Fatalf("payload of %d bytes", len(payload))
+	}
+	if s.oversize.Load() != 1 {
+		t.Fatalf("oversize %d", s.oversize.Load())
+	}
+	if dials := tunnel.recorded(); len(dials) != 1 || dials[0] != "udpport:53" {
+		t.Fatalf("dials %v", dials)
+	}
+
+	// Exit node off: a connect flow to anything but the server ends the stream at once.
+	conn, reader = uotStream(t, path, true, "192.0.2.1", 53)
+	if _, err := reader.ReadByte(); err != io.EOF {
+		t.Fatalf("stream to a refused destination: %v", err)
+	}
+}
+
+func TestUDPOverTCPPerDatagram(t *testing.T) {
+	tunnel := &fakeTunnel{udpTarget: echoUDP(t)}
+	path := startSidecar(t, &sidecar{tunnel: tunnel, exitNode: true, lookup: testNames})
+	conn, reader := uotStream(t, path, false, "0.0.0.0", 0)
+	conn.Write(uotFrame(false, "other.tailcat", 9, []byte("dropped")))
+	for _, destination := range []struct {
+		host string
+		port uint16
+	}{{"192.0.2.1", 7}, {"dual.example", 9}, {"server.tailcat", 53}, {"2001:db8::1", 5353}} {
+		conn.Write(uotFrame(false, destination.host, destination.port, []byte(destination.host)))
+		host, port, payload := readUoT(t, reader, false)
+		if host != destination.host || port != destination.port || string(payload) != "echo:"+destination.host {
+			t.Fatalf("reply from %s:%d %q", host, port, payload)
+		}
+	}
+	want := []string{"udp:192.0.2.1:7", "udp:192.0.2.7:9", "udpport:53", "udp:[2001:db8::1]:5353"}
+	if dials := tunnel.recorded(); fmt.Sprint(dials) != fmt.Sprint(want) {
+		t.Fatalf("dials %v, want %v", dials, want)
+	}
+}
+
+// bigThenSmallUDP answers every datagram with one over the payload limit, then "small".
+func bigThenSmallUDP(t *testing.T) string {
+	t.Helper()
+	conn, err := net.ListenPacket("udp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { conn.Close() })
+	go func() {
+		buffer := make([]byte, 2048)
+		for {
+			_, from, err := conn.ReadFrom(buffer)
+			if err != nil {
+				return
+			}
+			conn.WriteTo(make([]byte, maxDatagram+68), from)
+			conn.WriteTo([]byte("small"), from)
+		}
+	}()
+	return conn.LocalAddr().String()
+}
+
+// A reply over the payload limit is counted and dropped, and the next reply still arrives, in both modes.
+func TestUDPOverTCPDropsOversizedReplies(t *testing.T) {
+	for _, connect := range []bool{true, false} {
+		t.Run(fmt.Sprint("connect=", connect), func(t *testing.T) {
+			s := &sidecar{tunnel: &fakeTunnel{udpTarget: bigThenSmallUDP(t)}, exitNode: true, lookup: testNames}
+			path := startSidecar(t, s)
+			conn, reader := uotStream(t, path, connect, "192.0.2.1", 7)
+			conn.Write(uotFrame(connect, "192.0.2.1", 7, []byte("go")))
+			if _, _, payload := readUoT(t, reader, connect); string(payload) != "small" {
+				t.Fatalf("first reply %d bytes", len(payload))
+			}
+			if s.oversize.Load() != 1 {
+				t.Fatalf("oversize %d", s.oversize.Load())
+			}
+		})
+	}
+}
+
+// A peer that stops in the middle of the UDP over TCP request or of a frame loses the stream.
+func TestUDPOverTCPBoundsStalledPeers(t *testing.T) {
+	path := startSidecar(t, &sidecar{tunnel: &fakeTunnel{udpTarget: echoUDP(t)}, exitNode: true, lookup: testNames,
+		limits: limits{handshake: 300 * time.Millisecond, frame: 300 * time.Millisecond, statusHeader: time.Second}})
+	for _, partial := range [][]byte{nil, {0}, append(appendSocksAddr([]byte{0}, "0.0.0.0", 0), 0, 192)} {
+		conn, reply := socksRequest(t, path, 1, uotMagicAddress, 0)
+		if reply != replySucceeded {
+			t.Fatalf("reply %d", reply)
+		}
+		conn.Write(partial)
+		started := time.Now()
+		conn.SetReadDeadline(time.Now().Add(5 * time.Second))
+		if _, err := conn.Read(make([]byte, 1)); err == nil || isTimeout(err) || time.Since(started) > 3*time.Second {
+			t.Fatalf("after %d bytes the stream stayed open: %v", len(partial), err)
+		}
+	}
+}
+
+func TestSocketModes(t *testing.T) {
+	dir := shortDir(t)
+	listener, err := listenPrivate(filepath.Join(dir, "tailcat", "t.sock"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer listener.Close()
+	if err := checkOwned(filepath.Join(dir, "tailcat"), true, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := checkOwned(filepath.Join(dir, "tailcat", "t.sock"), false, 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// listenPrivate refuses a directory or path it does not own as it expects, and changes nothing while refusing.
+func TestListenPrivateLeavesOthersAlone(t *testing.T) {
+	mode := func(path string) os.FileMode {
+		info, err := os.Lstat(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return info.Mode()
+	}
+	dir := shortDir(t)
+	os.Mkdir(filepath.Join(dir, "wide"), 0o755)
+	os.Chmod(filepath.Join(dir, "wide"), 0o755)
+	os.Mkdir(filepath.Join(dir, "elsewhere"), 0o755)
+	os.Chmod(filepath.Join(dir, "elsewhere"), 0o755)
+	os.Symlink(filepath.Join(dir, "elsewhere"), filepath.Join(dir, "link"))
+	for _, path := range []string{filepath.Join(dir, "wide", "t.sock"), filepath.Join(dir, "link", "t.sock")} {
+		if listener, err := listenPrivate(path); err == nil {
+			listener.Close()
+			t.Fatalf("%s accepted", path)
+		}
+	}
+	if mode(filepath.Join(dir, "wide")).Perm() != 0o755 || mode(filepath.Join(dir, "elsewhere")).Perm() != 0o755 {
+		t.Fatal("a refused directory was changed")
+	}
+	if _, err := os.Lstat(filepath.Join(dir, "elsewhere", "t.sock")); !errors.Is(err, os.ErrNotExist) {
+		t.Fatal("a socket was created through a link")
+	}
+
+	private := filepath.Join(dir, "tailcat")
+	if err := ensurePrivateDir(private); err != nil {
+		t.Fatal(err)
+	}
+	os.WriteFile(filepath.Join(private, "file.sock"), []byte("keep"), 0o600)
+	if listener, err := listenPrivate(filepath.Join(private, "file.sock")); err == nil {
+		listener.Close()
+		t.Fatal("a regular file at the socket path was replaced")
+	}
+	if content, err := os.ReadFile(filepath.Join(private, "file.sock")); err != nil || string(content) != "keep" {
+		t.Fatalf("regular file after a refused start: %q %v", content, err)
+	}
+	live, err := net.Listen("unix", filepath.Join(private, "live.sock"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer live.Close()
+	if listener, err := listenPrivate(filepath.Join(private, "live.sock")); !errors.Is(err, errLiveSocket) {
+		if listener != nil {
+			listener.Close()
+		}
+		t.Fatalf("a live listener's path: %v", err)
+	}
+	go func() {
+		if conn, err := live.Accept(); err == nil {
+			conn.Close()
+		}
+	}()
+	if conn, err := net.Dial("unix", filepath.Join(private, "live.sock")); err != nil {
+		t.Fatalf("the live listener lost its path: %v", err)
+	} else {
+		conn.Close()
+	}
+
+	stale, err := net.ListenUnix("unix", &net.UnixAddr{Name: filepath.Join(private, "stale.sock"), Net: "unix"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	stale.SetUnlinkOnClose(false)
+	stale.Close()
+	listener, err := listenPrivate(filepath.Join(private, "stale.sock"))
+	if err != nil {
+		t.Fatalf("a stale socket was not replaced: %v", err)
+	}
+	listener.Close()
+}
+
+func TestConfigConfinesSockets(t *testing.T) {
+	for _, path := range []string{"/tmp/t.sock", "../t.sock", "tailcat/../t.sock", "tailcat/a/t.sock", "t.sock",
+		"tailcat//t.sock", "./tailcat/t.sock", "tailcat/.t.sock", "tailcat/", "tailcat/" + strings.Repeat("a", 65)} {
+		for _, config := range []string{
+			`{"v":1,"socket":"` + path + `","dns_socket":"tailcat/t.dns.sock"}`,
+			`{"v":1,"socket":"tailcat/t.sock","dns_socket":"` + path + `"}`,
+		} {
+			if _, err := readConfig([]byte(config)); err == nil {
+				t.Fatalf("accepted %s", config)
+			}
+		}
+	}
+	if _, err := readConfig([]byte(`{"v":1,"socket":"tailcat/t.sock","dns_socket":"tailcat/t.sock"}`)); err == nil {
+		t.Fatal("accepted one path for both sockets")
+	}
+	if _, err := readConfig([]byte(`{"v":1,"socket":"tailcat/7-k3f9.sock","dns_socket":"tailcat/7-k3f9.dns.sock"}`)); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// dnsAnswer builds the response to query; answers maps a question name and type to records. truncate sets TC
+// and drops the records.
+func dnsAnswer(query []byte, answers map[string][]netip.Addr, truncate bool) ([]byte, string) {
+	var parser dnsmessage.Parser
+	header, err := parser.Start(query)
+	if err != nil {
+		return nil, ""
+	}
+	question, err := parser.Question()
+	if err != nil {
+		return nil, ""
+	}
+	builder := dnsmessage.NewBuilder(nil, dnsmessage.Header{ID: header.ID, Response: true, RecursionAvailable: true, Truncated: truncate})
+	builder.StartQuestions()
+	builder.Question(question)
+	builder.StartAnswers()
+	resource := dnsmessage.ResourceHeader{Name: question.Name, Class: dnsmessage.ClassINET, TTL: 60}
+	for _, address := range answers[question.Name.String()] {
+		if truncate {
+			break
+		}
+		if address.Is4() && question.Type == dnsmessage.TypeA {
+			builder.AResource(resource, dnsmessage.AResource{A: address.As4()})
+		} else if address.Is6() && question.Type == dnsmessage.TypeAAAA {
+			builder.AAAAResource(resource, dnsmessage.AAAAResource{AAAA: address.As16()})
+		}
+	}
+	response, _ := builder.Finish()
+	return response, question.Name.String()
+}
+
+// serveDNSStream answers length-prefixed queries on listener and reports each question name.
+func serveDNSStream(listener net.Listener, answers map[string][]netip.Addr, asked chan<- string) {
+	for {
+		conn, err := listener.Accept()
+		if err != nil {
+			return
+		}
+		go func() {
+			defer conn.Close()
+			for {
+				var length uint16
+				if binary.Read(conn, binary.BigEndian, &length) != nil {
+					return
+				}
+				query := make([]byte, length)
+				if _, err := io.ReadFull(conn, query); err != nil {
+					return
+				}
+				response, name := dnsAnswer(query, answers, false)
+				select {
+				case asked <- "tcp " + name:
+				default:
+				}
+				conn.Write(append(binary.BigEndian.AppendUint16(nil, uint16(len(response))), response...))
+			}
+		}()
+	}
+}
+
+// The exit node's DNS answers multi-address names over TCP after a truncated UDP answer; exitLookup takes the
+// first IPv4 address without net.Resolver, so no RFC 6724 route probe sockets are opened.
+func TestExitDNSTruncatedAnswerUsesTCP(t *testing.T) {
+	answers := map[string][]netip.Addr{
+		"big.example.":    {netip.MustParseAddr("192.0.2.53"), netip.MustParseAddr("192.0.2.54"), netip.MustParseAddr("2001:db8::53")},
+		"v6only.example.": {netip.MustParseAddr("2001:db8::53"), netip.MustParseAddr("2001:db8::54")},
+	}
+	for _, server := range []string{"1.1.1.1", "2606:4700:4700::1111"} {
+		t.Run(server, func(t *testing.T) {
+			asked := make(chan string, 16)
+			udp, err := net.ListenPacket("udp", "127.0.0.1:0")
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer udp.Close()
+			go func() {
+				buffer := make([]byte, 1500)
+				for {
+					n, from, err := udp.ReadFrom(buffer)
+					if err != nil {
+						return
+					}
+					// Every answer that has records is too big for UDP here.
+					response, name := dnsAnswer(buffer[:n], answers, false)
+					if len(answers[name]) > 0 {
+						response, _ = dnsAnswer(buffer[:n], answers, true)
+					}
+					asked <- "udp " + name
+					udp.WriteTo(response, from)
+				}
+			}()
+			tcp, err := net.Listen("tcp", "127.0.0.1:0")
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer tcp.Close()
+			go serveDNSStream(tcp, answers, asked)
+
+			tunnel := &fakeTunnel{tcpTarget: tcp.Addr().String(), udpTarget: udp.LocalAddr().String()}
+			exchange := exitExchange(tunnel, netip.MustParseAddr(server))
+			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+			defer cancel()
+			address, err := exitLookup(ctx, exchange, "big.example")
+			if err != nil || address != netip.MustParseAddr("192.0.2.53") {
+				t.Fatalf("big.example: %v %v", address, err)
+			}
+			destination := netip.AddrPortFrom(netip.MustParseAddr(server), 53).String()
+			if dials := tunnel.recorded(); len(dials) != 2 || dials[0] != "udp:"+destination || dials[1] != "tcp:"+destination {
+				t.Fatalf("dials %v", dials)
+			}
+			lookup := func(ctx context.Context, name string) (netip.Addr, error) { return exitLookup(ctx, exchange, name) }
+			s := &sidecar{tunnel: tunnel, exitNode: true, lookup: lookup}
+			if _, address, err := s.target(ctx, "v6only.example"); err != nil || address != netip.MustParseAddr("2001:db8::53") {
+				t.Fatalf("v6only.example: %v %v", address, err)
+			}
+			if _, _, err := s.target(ctx, "missing.example"); err == nil {
+				t.Fatal("a name without addresses resolved")
+			}
+		})
+	}
+}
+
+func installBootstrap(t *testing.T, dnsSocket string, ev *events) {
+	t.Helper()
+	preferGo, dial := net.DefaultResolver.PreferGo, net.DefaultResolver.Dial
+	forward, fallback := dnscache.Get().Forward, dnscache.Get().LookupIPFallback
+	t.Cleanup(func() {
+		net.DefaultResolver.PreferGo, net.DefaultResolver.Dial = preferGo, dial
+		dnscache.Get().Forward, dnscache.Get().LookupIPFallback = forward, fallback
+	})
+	installResolvers(dnsSocket, ev)
+}
+
+func TestBootstrapResolver(t *testing.T) {
+	dnsSocket := filepath.Join(shortDir(t), "dns.sock")
+	listener, err := net.Listen("unix", dnsSocket)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer listener.Close()
+	asked := make(chan string, 64)
+	go serveDNSStream(listener, map[string][]netip.Addr{
+		"relay.example.":   {netip.MustParseAddr("192.0.2.44"), netip.MustParseAddr("192.0.2.45"), netip.MustParseAddr("2001:db8::44")},
+		"v6relay.example.": {netip.MustParseAddr("2001:db8::46"), netip.MustParseAddr("2001:db8::47")},
+	}, asked)
+	var out bytes.Buffer
+	ev := &events{out: &out}
+	dnscache.Get().LookupIPFallback = func(context.Context, string) ([]netip.Addr, error) { return nil, errors.New("fallback used") }
+	installBootstrap(t, dnsSocket, ev)
+	if dnscache.Get().LookupIPFallback != nil {
+		t.Fatal("dnscache keeps a bootstrap fallback")
+	}
+
+	// Each lookup yields one address, so Go's RFC 6724 sort (and its route probe sockets) never runs.
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	for _, lookup := range []struct{ network, name, want string }{
+		{"ip", "relay.example", "192.0.2.44"},
+		{"ip4", "relay.example", "192.0.2.44"},
+		{"ip6", "v6relay.example", "2001:db8::46"},
+		{"ip", "v6relay.example", "2001:db8::46"},
+	} {
+		addresses, err := net.DefaultResolver.LookupNetIP(ctx, lookup.network, lookup.name)
+		if err != nil || len(addresses) != 1 || addresses[0] != netip.MustParseAddr(lookup.want) {
+			t.Fatalf("net.DefaultResolver %s %s: %v %v", lookup.network, lookup.name, addresses, err)
+		}
+	}
+	if ip, _, all, err := dnscache.Get().LookupIP(ctx, "relay.example"); err != nil || ip != netip.MustParseAddr("192.0.2.44") || len(all) != 1 {
+		t.Fatalf("dnscache: %v %v %v", ip, all, err)
+	}
+	if _, err := net.DefaultResolver.LookupNetIP(ctx, "ip", "relay.tailcat"); err == nil {
+		t.Fatal("a .tailcat name was resolved")
+	}
+	for len(asked) > 0 {
+		if name := <-asked; strings.HasSuffix(name, ".tailcat.") {
+			t.Fatalf("the DNS endpoint was asked %q", name)
+		}
+	}
+	var conn net.Conn = &oneAddressConn{}
+	if _, ok := conn.(net.PacketConn); ok {
+		t.Fatal("the bootstrap connection is a PacketConn: the Go resolver would use UDP framing")
+	}
+
+	listener.Close()
+	os.Remove(dnsSocket)
+	net.DefaultResolver.LookupNetIP(ctx, "ip4", "other.example")
+	if !strings.Contains(out.String(), `"code":"dns_unavailable"`) {
+		t.Fatalf("events %q", out.String())
+	}
+}
+
+// TestBootstrapResolverRealName resolves a real name through a DNS endpoint that forwards to a public resolver
+// over TCP, as the core's endpoint does through Direct DNS. Set TAILCAT_TEST_NETWORK=1 to run it.
+func TestBootstrapResolverRealName(t *testing.T) {
+	if os.Getenv("TAILCAT_TEST_NETWORK") == "" {
+		t.Skip("set TAILCAT_TEST_NETWORK=1")
+	}
+	dnsSocket := filepath.Join(shortDir(t), "dns.sock")
+	listener, err := net.Listen("unix", dnsSocket)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer listener.Close()
+	go func() {
+		for {
+			conn, err := listener.Accept()
+			if err != nil {
+				return
+			}
+			go func() {
+				defer conn.Close()
+				upstream, err := net.Dial("tcp", "1.1.1.1:53")
+				if err != nil {
+					return
+				}
+				defer upstream.Close()
+				go io.Copy(upstream, conn)
+				io.Copy(conn, upstream)
+			}()
+		}
+	}()
+	installBootstrap(t, dnsSocket, &events{out: io.Discard})
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	addresses, err := net.DefaultResolver.LookupNetIP(ctx, "ip", "tailcat.dev")
+	if err != nil || len(addresses) == 0 {
+		t.Fatalf("tailcat.dev: %v %v", addresses, err)
+	}
+	if _, _, _, err := dnscache.Get().LookupIP(ctx, "tailcat.dev"); err != nil {
+		t.Fatalf("dnscache: %v", err)
+	}
+}
+
+func TestStatusResponder(t *testing.T) {
+	var mu sync.Mutex
+	result := &ipnstate.PingResult{DERPRegionCode: "nyc"}
+	var failure error
+	set := func(r *ipnstate.PingResult, err error) {
+		mu.Lock()
+		defer mu.Unlock()
+		result, failure = r, err
+	}
+	tunnel := &fakeTunnel{ping: func(ctx context.Context) (*ipnstate.PingResult, error) {
+		time.Sleep(200 * time.Millisecond)
+		mu.Lock()
+		defer mu.Unlock()
+		return result, failure
+	}}
+	path := startSidecar(t, &sidecar{tunnel: tunnel})
+	conn, reply := socksRequest(t, path, 1, statusName, 80)
+	if reply != replySucceeded {
+		t.Fatalf("reply %d", reply)
+	}
+	reader := bufio.NewReader(conn)
+	// A relay label that is not a short region code (a custom list can put an address there) is not printed.
+	next := []*ipnstate.PingResult{{DERPRegionCode: "203.0.113.9"}, {Endpoint: "192.0.2.1:41641"}}
+	for _, want := range []string{"relay nyc", "relay ", "direct "} {
+		started := time.Now()
+		io.WriteString(conn, "GET / HTTP/1.1\r\nHost: status.tailcat\r\n\r\n")
+		response, err := http.ReadResponse(reader, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got := response.Header.Get("X-Tailcat-Path") + " " + response.Header.Get("X-Tailcat-Relay")
+		if response.StatusCode != http.StatusNoContent || got != want || time.Since(started) < 200*time.Millisecond {
+			t.Fatalf("status %d %q after %v", response.StatusCode, got, time.Since(started))
+		}
+		if len(next) > 0 {
+			set(next[0], nil)
+			next = next[1:]
+		}
+	}
+	set(nil, errors.New("no answer"))
+	io.WriteString(conn, "GET / HTTP/1.1\r\nHost: status.tailcat\r\n\r\n")
+	if rest, err := io.ReadAll(reader); err != nil || len(rest) != 0 {
+		t.Fatalf("a failed ping answered %q %v", rest, err)
+	}
+}
+
+func TestRelayLabel(t *testing.T) {
+	for code, want := range map[string]string{"nyc": "nyc", "fra": "fra", "203.0.113.9": "", "relay.example.com": "",
+		"NYC": "", "2001:db8::1": "", "abcdefghi": "", "": "", "n y": ""} {
+		if got := relayLabel(code); got != want {
+			t.Fatalf("relayLabel(%q) = %q, want %q", code, got, want)
+		}
+	}
+}
+
+// The status responder answers only a bodyless probe: a body, Expect: 100-continue, an oversized header or one
+// that never ends closes the connection without a response and without a ping.
+func TestStatusRefusesWhatItDoesNotAnswer(t *testing.T) {
+	var pings atomic.Int32
+	tunnel := &fakeTunnel{ping: func(context.Context) (*ipnstate.PingResult, error) {
+		pings.Add(1)
+		return &ipnstate.PingResult{Endpoint: "192.0.2.1:41641"}, nil
+	}}
+	path := startSidecar(t, &sidecar{tunnel: tunnel, limits: limits{handshake: time.Second, frame: time.Second, statusHeader: 300 * time.Millisecond}})
+	for name, request := range map[string]string{
+		"body":     "POST / HTTP/1.1\r\nHost: status.tailcat\r\nContent-Length: 5\r\n\r\nhello",
+		"chunked":  "GET / HTTP/1.1\r\nHost: status.tailcat\r\nTransfer-Encoding: chunked\r\n\r\n0\r\n\r\n",
+		"expect":   "GET / HTTP/1.1\r\nHost: status.tailcat\r\nContent-Length: 0\r\nExpect: 100-continue\r\n\r\n",
+		"big":      "GET / HTTP/1.1\r\nHost: status.tailcat\r\nX-Pad: " + strings.Repeat("a", 9000) + "\r\n\r\n",
+		"unending": "GET / HTTP/1.1\r\nHost: status.tailcat\r\n",
+	} {
+		conn, reply := socksRequest(t, path, 1, statusName, 80)
+		if reply != replySucceeded {
+			t.Fatalf("%s: reply %d", name, reply)
+		}
+		io.WriteString(conn, request)
+		conn.SetReadDeadline(time.Now().Add(3 * time.Second))
+		answer, err := io.ReadAll(conn)
+		if errors.Is(err, syscall.ECONNRESET) {
+			err = nil
+		}
+		if err != nil || len(answer) != 0 {
+			t.Fatalf("%s: answered %q %v", name, answer, err)
+		}
+	}
+	if pings.Load() != 0 {
+		t.Fatalf("%d pings for refused requests", pings.Load())
+	}
+	conn, _ := socksRequest(t, path, 1, statusName, 80)
+	io.WriteString(conn, "GET / HTTP/1.1\r\nHost: status.tailcat\r\nUser-Agent: Go-http-client/1.1\r\nAccept-Encoding: gzip\r\n\r\n")
+	if response, err := http.ReadResponse(bufio.NewReader(conn), nil); err != nil || response.StatusCode != http.StatusNoContent {
+		t.Fatalf("the URL test's probe: %v", err)
+	}
+}

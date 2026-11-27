@@ -1,0 +1,374 @@
+// Command libtailcat is NekoBox's Tailcat sidecar: one tailcat client behind a SOCKS5 server on a private unix
+// socket. The contract with the app (commands, stdin config, events, exit codes) is described in README.md.
+package main
+
+import (
+	"bufio"
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"log"
+	"net/netip"
+	"os"
+	"os/signal"
+	"path/filepath"
+	"strings"
+	"sync"
+	"syscall"
+	"time"
+
+	"github.com/tailscale/tailcat"
+	"golang.org/x/sys/unix"
+	"tailscale.com/envknob"
+	"tailscale.com/types/key"
+	"tailscale.com/types/logger"
+
+	_ "libtailcat/cleanenv"
+)
+
+const (
+	exitStop         = 0
+	exitCrash        = 1 // also the early exit that diag.exit_after_ms asks for
+	exitConfig       = 2 // cannot listen or config unreadable: the supervisor does not restart
+	exitKeyBusy      = 3
+	lockWait         = 3 * time.Second
+	defaultExitDNS   = "1.1.1.1"
+	maxConfigLength  = 64 << 10
+	maxCommandLength = 4 << 10
+	lockDir          = "tailcat-locks" // the app's identity leases
+)
+
+type config struct {
+	V          int    `json:"v"`
+	Address    string `json:"address"`
+	ClientKey  string `json:"client_key"`
+	DERPMapURL string `json:"derp_map_url"`
+	ExitNode   bool   `json:"exit_node"`
+	ExitDNS    string `json:"exit_dns"`
+	Socket     string `json:"socket"`
+	DNSSocket  string `json:"dns_socket"`
+	LockFile   string `json:"lock_file"`
+	CacheDir   string `json:"cache_dir"`
+	Diag       struct {
+		RelayOnly      bool `json:"relay_only"`
+		RelayWebsocket bool `json:"relay_websocket"`
+		ExitAfterMs    int  `json:"exit_after_ms"`
+		SocketEvents   bool `json:"socket_events"`
+	} `json:"diag"`
+}
+
+func main() {
+	log.SetOutput(io.Discard)
+	if len(os.Args) != 2 {
+		os.Exit(exitConfig)
+	}
+	switch os.Args[1] {
+	case "run":
+		os.Exit(run(os.Stdin, os.Stdout))
+	case "genkey", "pubkey", "parse":
+		time.AfterFunc(toolDeadline, func() { os.Exit(exitCrash) })
+		os.Exit(runTool(os.Args[1], os.Stdin, os.Stdout))
+	}
+	os.Exit(exitConfig)
+}
+
+// events writes the JSON lines the launcher reads. Nothing else is ever printed.
+type events struct {
+	mu        sync.Mutex
+	out       io.Writer
+	lastError string
+}
+
+func (e *events) emit(event map[string]any) {
+	line, _ := json.Marshal(event)
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	e.out.Write(append(line, '\n'))
+}
+
+// fail prints an error event once per state: again only after another error or after the tunnel came up.
+func (e *events) fail(code string) {
+	e.mu.Lock()
+	repeated := e.lastError == code
+	e.lastError = code
+	e.mu.Unlock()
+	if !repeated {
+		e.emit(map[string]any{"event": "error", "code": code})
+	}
+}
+
+func (e *events) up(path, relay string) {
+	e.mu.Lock()
+	e.lastError = ""
+	e.mu.Unlock()
+	event := map[string]any{"event": "up", "path": path}
+	if relay != "" {
+		event["relay"] = relay
+	}
+	e.emit(event)
+}
+
+func readConfig(line []byte) (*config, error) {
+	var cfg config
+	if err := json.Unmarshal(line, &cfg); err != nil {
+		return nil, err
+	}
+	if cfg.V != 1 {
+		return nil, errors.New("config: unsupported version")
+	}
+	if !inDir(cfg.Socket, socketDir) || !inDir(cfg.DNSSocket, socketDir) || cfg.Socket == cfg.DNSSocket {
+		return nil, errors.New("config: socket and dns_socket must be two names in " + socketDir + "/")
+	}
+	if cfg.LockFile != "" && !inDir(cfg.LockFile, lockDir) {
+		return nil, errors.New("config: lock_file must be a name in " + lockDir + "/")
+	}
+	if cfg.ClientKey != "" && cfg.LockFile == "" {
+		return nil, errors.New("config: a saved client_key needs its lock_file")
+	}
+	if cfg.ExitDNS == "" {
+		cfg.ExitDNS = defaultExitDNS
+	}
+	if _, err := netip.ParseAddr(cfg.ExitDNS); err != nil {
+		return nil, fmt.Errorf("config: exit_dns: %w", err)
+	}
+	return &cfg, nil
+}
+
+func run(stdin io.Reader, stdout io.Writer) int {
+	ev := &events{out: stdout}
+	lines := bufio.NewReader(stdin)
+	line, tooLong, err := readLine(lines, maxConfigLength)
+	if err != nil || tooLong {
+		return exitConfig
+	}
+	cfg, err := readConfig(line)
+	if err != nil {
+		return exitConfig
+	}
+	var clientKey key.NodePrivate
+	if cfg.ClientKey != "" {
+		if err := clientKey.UnmarshalText([]byte(cfg.ClientKey)); err != nil {
+			return exitConfig
+		}
+	} else {
+		// One key for the life of the process, so reconnects inside one run keep the same identity.
+		clientKey = key.NewNode()
+	}
+
+	// The generation lock proves the previous child is gone; only then is its socket path safe to reuse. A saved
+	// key is locked by its lease (readConfig requires lock_file), so two socket names cannot run one key.
+	lockPath := cfg.LockFile
+	if lockPath == "" {
+		lockPath = cfg.Socket + ".lock"
+	}
+	if err := ensurePrivateDir(socketDir); err != nil {
+		return exitConfig
+	}
+	generationLock, err = lockGeneration(lockPath, lockWait)
+	if errors.Is(err, errLockBusy) {
+		ev.fail("key_busy")
+		return exitKeyBusy
+	}
+	if err != nil {
+		return exitConfig
+	}
+	listener, err := listenPrivate(cfg.Socket)
+	if err != nil {
+		return exitConfig
+	}
+
+	protect := &protector{path: os.Getenv("TAILCAT_PROTECT_PATH"), ev: ev, trace: cfg.Diag.SocketEvents, inodes: map[uint64]bool{}}
+	if protect.path != "" {
+		installProtect(protect)
+	}
+	if protect.trace {
+		go protect.traceClosed()
+	}
+	installResolvers(cfg.DNSSocket, ev)
+	if cfg.Diag.RelayOnly {
+		envknob.Setenv("TS_DEBUG_ALWAYS_USE_DERP", "true")
+	}
+	if cfg.Diag.RelayWebsocket {
+		envknob.Setenv("TS_DEBUG_DERP_WS_CLIENT", "true")
+	}
+
+	s := &sidecar{exitNode: cfg.ExitNode, ev: ev}
+	if info, err := tailcat.ParseAddr(tailcat.Addr(cfg.Address)); err != nil {
+		ev.fail("address_invalid")
+	} else if info.ServerDiscoPublic.IsZero() {
+		ev.fail("address_legacy")
+	} else {
+		client := &tailcat.Client{
+			Server:     tailcat.Addr(cfg.Address),
+			Key:        clientKey,
+			Logf:       logger.Discard,
+			DERPMapURL: cfg.DERPMapURL,
+		}
+		if cfg.CacheDir != "" {
+			client.DERPMapCache = derpMapCache{dir: cfg.CacheDir}
+		}
+		s.tunnel = &clientTunnel{client: client, ev: ev}
+		exchange := exitExchange(s.tunnel, netip.MustParseAddr(cfg.ExitDNS))
+		s.lookup = func(ctx context.Context, name string) (netip.Addr, error) { return exitLookup(ctx, exchange, name) }
+	}
+
+	go s.serve(listener)
+	ev.emit(map[string]any{"event": "listening"})
+
+	exit := make(chan int, 1)
+	if cfg.Diag.ExitAfterMs > 0 {
+		time.AfterFunc(time.Duration(cfg.Diag.ExitAfterMs)*time.Millisecond, func() { exit <- exitCrash })
+	}
+	signals := make(chan os.Signal, 1)
+	signal.Notify(signals, syscall.SIGTERM, syscall.SIGINT)
+	go func() {
+		<-signals
+		exit <- exitStop
+	}()
+	go func() {
+		for {
+			line, tooLong, err := readLine(lines, maxCommandLength)
+			if err != nil {
+				break
+			}
+			if tooLong {
+				ev.emit(map[string]any{"event": "error", "code": "command_too_long"})
+				continue
+			}
+			var request struct {
+				Cmd string `json:"cmd"`
+			}
+			if json.Unmarshal(line, &request) == nil && request.Cmd == "audit" {
+				if inet, unprotected, err := protect.audit(); err != nil {
+					ev.emit(map[string]any{"event": "audit", "error": "incomplete"})
+				} else {
+					ev.emit(map[string]any{"event": "audit", "inet": inet, "unprotected": unprotected, "oversize": s.oversize.Load()})
+				}
+			}
+		}
+		exit <- exitStop
+	}()
+	code := <-exit
+	listener.Close()
+	return code
+}
+
+// readLine returns the next line of r without its newline. A line over limit bytes is read to its end, returned
+// empty with tooLong, and the stream stays usable; err is io.EOF only once the input has ended.
+func readLine(r *bufio.Reader, limit int) (line []byte, tooLong bool, err error) {
+	for {
+		chunk, err := r.ReadSlice('\n')
+		if !tooLong && len(line)+len(chunk) > limit+1 {
+			tooLong, line = true, nil
+		}
+		if !tooLong {
+			line = append(line, chunk...)
+		}
+		if errors.Is(err, bufio.ErrBufferFull) {
+			continue
+		}
+		if err != nil && len(line) == 0 && !tooLong {
+			return nil, false, err
+		}
+		return bytes.TrimSuffix(line, []byte("\n")), tooLong, nil
+	}
+}
+
+var errLockBusy = errors.New("lock held by another process")
+
+// generationLock stays open until the process exits, which is the only thing that releases the lock: tunnel
+// streams may still run while run returns, and the file's finalizer must not close it earlier. The lock file
+// itself is never removed, so every generation locks the same inode.
+var generationLock *os.File
+
+// lockGeneration takes a write record lock on the whole file at path. An open file description lock conflicts
+// with the POSIX locks Java's FileChannel.tryLock takes, so the app sees a live child; kernels before 3.15 lack
+// OFD locks and get a POSIX lock instead. The lock lasts until the process exits, however it exits.
+func lockGeneration(path string, wait time.Duration) (*os.File, error) {
+	if err := ensureLockDir(filepath.Dir(path)); err != nil {
+		return nil, err
+	}
+	file, err := os.OpenFile(path, os.O_RDWR|os.O_CREATE|syscall.O_NOFOLLOW, 0o600)
+	if err != nil {
+		return nil, err
+	}
+	whole := unix.Flock_t{Type: unix.F_WRLCK, Whence: io.SeekStart}
+	deadline := time.Now().Add(wait)
+	for {
+		err = unix.FcntlFlock(file.Fd(), unix.F_OFD_SETLK, &whole)
+		if errors.Is(err, unix.EINVAL) {
+			err = unix.FcntlFlock(file.Fd(), unix.F_SETLK, &whole)
+		}
+		if err == nil {
+			return file, nil
+		}
+		if !errors.Is(err, unix.EAGAIN) && !errors.Is(err, unix.EACCES) {
+			file.Close()
+			return nil, err
+		}
+		if time.Now().After(deadline) {
+			file.Close()
+			return nil, errLockBusy
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+}
+
+// ensureLockDir creates dir, or accepts it only as a directory (not a link) of this UID. The app creates
+// tailcat-locks/ for its leases; lock files hold no secret, so its mode is the app's.
+func ensureLockDir(dir string) error {
+	if err := os.Mkdir(dir, 0o700); err != nil && !errors.Is(err, os.ErrExist) {
+		return err
+	}
+	info, err := os.Lstat(dir)
+	if err != nil {
+		return err
+	}
+	if stat, _ := info.Sys().(*syscall.Stat_t); !info.IsDir() || stat == nil || int(stat.Uid) != os.Getuid() {
+		return errors.New(dir + ": not a directory of this UID")
+	}
+	return nil
+}
+
+// derpMapCache keeps fetched relay lists in dir, as the tailcat CLI does in its user cache directory.
+type derpMapCache struct{ dir string }
+
+func (c derpMapCache) path(url string) string {
+	sum := sha256.Sum256([]byte(url))
+	return filepath.Join(c.dir, "derpmap-"+hex.EncodeToString(sum[:16]))
+}
+
+func (c derpMapCache) Get(url string) (data []byte, etag string, storedAt time.Time, ok bool) {
+	path := c.path(url)
+	info, err := os.Stat(path + ".json")
+	if err != nil {
+		return
+	}
+	if data, err = os.ReadFile(path + ".json"); err != nil {
+		return
+	}
+	if value, err := os.ReadFile(path + ".etag"); err == nil {
+		etag = strings.TrimSpace(string(value))
+	}
+	return data, etag, info.ModTime(), true
+}
+
+func (c derpMapCache) Put(url string, data []byte, etag string) error {
+	if err := os.MkdirAll(c.dir, 0o700); err != nil {
+		return err
+	}
+	path := c.path(url)
+	if err := os.WriteFile(path+".json", data, 0o600); err != nil {
+		return err
+	}
+	if etag == "" {
+		os.Remove(path + ".etag")
+		return nil
+	}
+	return os.WriteFile(path+".etag", []byte(etag), 0o600)
+}
