@@ -283,11 +283,11 @@ func run(stdin io.Reader, stdout io.Writer) int {
 func readLine(r *bufio.Reader, limit int) (line []byte, tooLong bool, err error) {
 	for {
 		chunk, err := r.ReadSlice('\n')
-		if !tooLong && len(line)+len(chunk) > limit+1 {
-			tooLong, line = true, nil
-		}
 		if !tooLong {
-			line = append(line, chunk...)
+			// The limit counts the line's bytes, not its newline, whether or not one ends it.
+			if line = append(line, chunk...); len(bytes.TrimSuffix(line, []byte("\n"))) > limit {
+				tooLong, line = true, nil
+			}
 		}
 		if errors.Is(err, bufio.ErrBufferFull) {
 			continue

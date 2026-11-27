@@ -200,6 +200,16 @@ func TestReadLine(t *testing.T) {
 	if _, _, err := readLine(reader, 20); err != io.EOF {
 		t.Fatalf("at the end: %v", err)
 	}
+	// Exactly at the limit with or without a newline is a line; one byte more is too long either way.
+	for input, tooLong := range map[string]bool{
+		strings.Repeat("z", 20) + "\n": false, strings.Repeat("z", 20): false,
+		strings.Repeat("z", 21) + "\n": true, strings.Repeat("z", 21): true,
+	} {
+		line, gotTooLong, err := readLine(bufio.NewReaderSize(strings.NewReader(input), 16), 20)
+		if err != nil || gotTooLong != tooLong || !tooLong && len(line) != 20 {
+			t.Fatalf("%d bytes: %q %v %v", len(input), line, gotTooLong, err)
+		}
+	}
 }
 
 func TestRunRejectsBadConfig(t *testing.T) {

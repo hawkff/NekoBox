@@ -23,7 +23,7 @@ func (s *sidecar) serveStatus(conn net.Conn) {
 	limited := &io.LimitedReader{R: conn}
 	reader := bufio.NewReader(limited)
 	for {
-		limited.N = maxStatusHeader
+		limited.N = int64(maxStatusHeader - reader.Buffered()) // bytes of the next request already read count too
 		conn.SetReadDeadline(time.Now().Add(headerLimit))
 		request, err := http.ReadRequest(reader)
 		if err != nil || !bodylessProbe(request) {

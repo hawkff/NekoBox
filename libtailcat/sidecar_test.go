@@ -1098,3 +1098,50 @@ func TestFirstAddressChecksTheAnswer(t *testing.T) {
 		})
 	}
 }
+
+// The 8 KiB header limit holds per request, counting bytes of a pipelined request that were already read with
+// the one before: a request of exactly the limit is answered, one byte more is refused, pipelined or not.
+func TestStatusHeaderLimitIsExact(t *testing.T) {
+	var pings atomic.Int32
+	tunnel := &fakeTunnel{ping: func(context.Context) (*ipnstate.PingResult, error) {
+		pings.Add(1)
+		return &ipnstate.PingResult{Endpoint: "192.0.2.1:41641"}, nil
+	}}
+	// An idle connection is closed after a second, so each case ends once the responder has had its say.
+	path := startSidecar(t, &sidecar{tunnel: tunnel, limits: limits{handshake: time.Second, frame: time.Second, statusHeader: time.Second}})
+	sized := func(size int) string {
+		head := "GET / HTTP/1.1\r\nHost: status.tailcat\r\nX-Pad: "
+		return head + strings.Repeat("a", size-len(head)-4) + "\r\n\r\n"
+	}
+	short := "GET / HTTP/1.1\r\nHost: status.tailcat\r\n\r\n"
+	for _, test := range []struct {
+		name    string
+		write   string
+		answers int
+	}{
+		{"exact", sized(maxStatusHeader), 1},
+		{"one over", sized(maxStatusHeader + 1), 0},
+		{"pipelined exact", short + sized(maxStatusHeader), 2},
+		{"pipelined over", short + sized(maxStatusHeader+1), 1},
+	} {
+		conn, reply := socksRequest(t, path, 1, statusName, 80)
+		if reply != replySucceeded {
+			t.Fatalf("%s: reply %d", test.name, reply)
+		}
+		io.WriteString(conn, test.write)
+		conn.SetReadDeadline(time.Now().Add(5 * time.Second))
+		reader := bufio.NewReader(conn)
+		answers := 0
+		for {
+			response, err := http.ReadResponse(reader, nil)
+			if err != nil {
+				break
+			}
+			response.Body.Close()
+			answers++
+		}
+		if answers != test.answers {
+			t.Fatalf("%s: %d answers, want %d", test.name, answers, test.answers)
+		}
+	}
+}
