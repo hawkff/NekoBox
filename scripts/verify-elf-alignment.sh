@@ -40,7 +40,7 @@ check_so() {
             return 1
             ;;
     esac
-    if ! readelf_output=$(readelf -hlW "$so" 2>&1); then
+    if ! readelf_output=$(LC_ALL=C readelf -hlW "$so" 2>&1); then
         echo "::error::$label is not a readable ELF file" >&2
         return 1
     fi
