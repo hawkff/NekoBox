@@ -3,6 +3,8 @@ package main
 import (
 	"bufio"
 	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -206,9 +208,9 @@ func TestRunRejectsBadConfig(t *testing.T) {
 		{"v": 1, "dns_socket": "tailcat/a.dns.sock"},
 		{"v": 1, "socket": "tailcat/a.sock", "dns_socket": "tailcat/a.dns.sock", "exit_dns": "dns.example"},
 		{"v": 1, "socket": "tailcat/a.sock", "dns_socket": "tailcat/a.dns.sock", "client_key": "nodekey:00"},
-		{"v": 1, "socket": "tailcat/a.sock", "dns_socket": "tailcat/a.dns.sock", "client_key": testClientKey},
-		{"v": 1, "socket": "tailcat/a.sock", "dns_socket": "tailcat/a.dns.sock", "client_key": testClientKey, "lock_file": "../key"},
-		{"v": 1, "socket": "tailcat/a.sock", "dns_socket": "tailcat/a.dns.sock", "lock_file": "tailcat/key"},
+		{"v": 1, "socket": "tailcat/a.sock", "dns_socket": "tailcat/a.dns.sock", "client_key": testClientKey, "lock_file": "tailcat-locks/key"},
+		{"v": 1, "socket": "tailcat/a.sock", "dns_socket": "tailcat/a.dns.sock", "lock_file": "tailcat/b.sock.lock"},
+		{"v": 1, "socket": "tailcat/a.sock", "dns_socket": "tailcat/a.dns.sock", "lock_file": ""},
 	} {
 		c := startChild(t, shortDir(t), config)
 		if code := c.wait(t); code != exitConfig {
@@ -277,17 +279,55 @@ func posixLock(t *testing.T, path string) (*os.File, error) {
 // testClientKey is a fictional saved device key.
 var testClientKey = "privkey:" + strings.Repeat("1", 64)
 
+// testIdentityLock is the identity lock the sidecar derives for testClientKey, relative to its directory.
+func testIdentityLock(t *testing.T) string {
+	t.Helper()
+	var private key.NodePrivate
+	if err := private.UnmarshalText([]byte(testClientKey)); err != nil {
+		t.Fatal(err)
+	}
+	return identityLockPath(private.Public())
+}
+
+func TestIdentityLockPath(t *testing.T) {
+	var private key.NodePrivate
+	private.UnmarshalText([]byte(testClientKey))
+	raw := private.Public().Raw32()
+	sum := sha256.Sum256(raw[:])
+	if got, want := identityLockPath(private.Public()), "tailcat-locks/id-"+hex.EncodeToString(sum[:16])+".lock"; got != want {
+		t.Fatalf("%s, want %s", got, want)
+	}
+}
+
+// A lock directory others could write is refused and left as it is.
+func TestRunRefusesAWritableLockDirectory(t *testing.T) {
+	dir := shortDir(t)
+	os.Mkdir(filepath.Join(dir, "tailcat-locks"), 0o777)
+	os.Chmod(filepath.Join(dir, "tailcat-locks"), 0o777)
+	config := baseConfig(t)
+	config["client_key"] = testClientKey
+	if code := startChild(t, dir, config).wait(t); code != exitConfig {
+		t.Fatalf("exit %d", code)
+	}
+	if info, err := os.Lstat(filepath.Join(dir, "tailcat-locks")); err != nil || info.Mode().Perm() != 0o777 {
+		t.Fatalf("lock directory after a refused start: %v %v", info.Mode(), err)
+	}
+	if entries, _ := os.ReadDir(filepath.Join(dir, "tailcat-locks")); len(entries) != 0 {
+		t.Fatal("a lock file was created in a writable directory")
+	}
+}
+
 // One saved key under two socket names: the second child finds the key's lease busy.
 func TestRunSameKeyDifferentSocket(t *testing.T) {
 	dir := shortDir(t)
 	config := baseConfig(t)
-	config["client_key"], config["lock_file"] = testClientKey, "tailcat-locks/key"
+	config["client_key"] = testClientKey
 	first := startChild(t, dir, config)
 	if event := first.next(t); event["event"] != "listening" {
 		t.Fatalf("first: %v", event)
 	}
 	second := baseConfig(t)
-	second["client_key"], second["lock_file"], second["socket"], second["dns_socket"] = testClientKey, "tailcat-locks/key", "tailcat/8-test.sock", "tailcat/8-test.dns.sock"
+	second["client_key"], second["socket"], second["dns_socket"] = testClientKey, "tailcat/8-test.sock", "tailcat/8-test.dns.sock"
 	c := startChild(t, dir, second)
 	if event := c.next(t); event["code"] != "key_busy" {
 		t.Fatalf("second: %v", event)
@@ -342,13 +382,13 @@ func TestRunCleanHandoverKeepsOneGeneration(t *testing.T) {
 func TestRunKeyBusy(t *testing.T) {
 	dir := shortDir(t)
 	os.Mkdir(filepath.Join(dir, "tailcat-locks"), 0o700)
-	held, err := posixLock(t, filepath.Join(dir, "tailcat-locks", "key"))
+	held, err := posixLock(t, filepath.Join(dir, testIdentityLock(t)))
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer held.Close()
 	config := baseConfig(t)
-	config["lock_file"] = "tailcat-locks/key"
+	config["client_key"] = testClientKey
 	c := startChild(t, dir, config)
 	if event := c.next(t); event["event"] != "error" || event["code"] != "key_busy" {
 		t.Fatalf("event %v", event)
@@ -364,13 +404,13 @@ func TestRunKeyBusy(t *testing.T) {
 func TestRunLockEndsWithTheChild(t *testing.T) {
 	dir := shortDir(t)
 	config := baseConfig(t)
-	config["lock_file"] = "tailcat-locks/key"
+	config["client_key"] = testClientKey
 	for generation := range 2 {
 		c := startChild(t, dir, config)
 		if event := c.next(t); event["event"] != "listening" {
 			t.Fatalf("generation %d: %v", generation, event)
 		}
-		if _, err := posixLock(t, filepath.Join(dir, "tailcat-locks", "key")); !errors.Is(err, unix.EAGAIN) && !errors.Is(err, unix.EACCES) {
+		if _, err := posixLock(t, filepath.Join(dir, testIdentityLock(t))); !errors.Is(err, unix.EAGAIN) && !errors.Is(err, unix.EACCES) {
 			t.Fatalf("the child's lock is not visible to POSIX locks: %v", err)
 		}
 		c.cmd.Process.Signal(syscall.SIGKILL)
@@ -379,7 +419,7 @@ func TestRunLockEndsWithTheChild(t *testing.T) {
 		if _, err := os.Lstat(filepath.Join(dir, "tailcat", "7-test.sock")); err != nil {
 			t.Fatal(err)
 		}
-		free, err := posixLock(t, filepath.Join(dir, "tailcat-locks", "key"))
+		free, err := posixLock(t, filepath.Join(dir, testIdentityLock(t)))
 		if err != nil {
 			t.Fatalf("lock still held after SIGKILL: %v", err)
 		}

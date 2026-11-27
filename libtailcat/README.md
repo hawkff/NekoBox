@@ -24,21 +24,22 @@ Config line (`v` 1; `socket` and `dns_socket` required; paths relative to the wo
 ```json
 {"v":1,"address":"tcEXAMPLEonlyNOTaREALaddress","client_key":"","derp_map_url":"","exit_node":false,
  "exit_dns":"1.1.1.1","socket":"tailcat/7-k3f9.sock","dns_socket":"tailcat/7-k3f9.dns.sock",
- "lock_file":"tailcat-locks/0123456789abcdef0123456789abcdef","cache_dir":"../cache/tailcat",
+ "cache_dir":"../cache/tailcat",
  "diag":{"relay_only":false,"relay_websocket":false,"exit_after_ms":0}}
 ```
 
 - `client_key`: `privkey:...`, or empty for one key generated at start and kept for the run. `exit_dns`: an IPv4 or
   IPv6 literal, default `1.1.1.1`. `cache_dir`: where fetched relay lists are kept (empty: memory only).
-- `lock_file`: the identity lease, a name in `tailcat-locks/`; required with a saved `client_key`, so one key
-  cannot run under two socket names. Before anything else the sidecar takes a write record lock on the whole file,
-  an open file description lock (`F_OFD_SETLK`; `F_SETLK` on kernels without it). It conflicts with the POSIX locks
-  of Java's `FileChannel.tryLock` in other processes, so the app sees a live child, and only the end of the process
-  releases it, however it ends (the descriptor is never closed earlier). Without `lock_file` the same lock is taken
-  on `tailcat/<socket name>.lock` (a generation lock only). Lock files are never removed, so every generation locks
-  the same inode. While the lock is held elsewhere the sidecar retries for 3 s, then prints
-  `{"event":"error","code":"key_busy"}` and exits 3. Holding the lock proves the previous generation is gone; only
-  then may a socket it left at `socket` (after a SIGKILL) be removed before binding.
+- Identity lock (no config field; a `lock_file` field is refused with exit 2): with a saved `client_key` the
+  sidecar locks `tailcat-locks/id-<first 32 hex digits of SHA-256 of the 32-byte node public key>.lock`, so one key
+  cannot run under two socket names; a keyless run locks `tailcat/<socket name>.lock`. `tailcat-locks/` is created
+  0700 or accepted only as a directory (not a link) of the sidecar's UID that group and others cannot write;
+  anything else is refused with exit 2 and left as it was. The lock is a write record lock on the whole file, an
+  open file description lock (`F_OFD_SETLK`; `F_SETLK` on kernels without it). It conflicts with the POSIX locks of
+  Java's `FileChannel.tryLock` in other processes, so the app sees a live child, and only the end of the process
+  releases it, however it ends (the descriptor is never closed earlier). Lock files are never removed, so every
+  generation locks the same inode. While the lock is held elsewhere the sidecar retries for 3 s, then prints
+  `{"event":"error","code":"key_busy"}` and exits 3.
 - Environment: every `*_PROXY` and `TS_*` variable is removed before any Tailscale package reads it.
   `TAILCAT_PROTECT_PATH` names libcore's protect server (VPN running); without it nothing is protected.
 - After the config line, stdin takes requests, one JSON object per line: `{"cmd":"audit"}` prints
