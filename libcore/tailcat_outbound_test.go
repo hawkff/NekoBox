@@ -257,24 +257,107 @@ func TestTailcatOutboundConfinesSocketPaths(t *testing.T) {
 	}
 }
 
-func TestTailcatOutboundRefusesMissingOrLoopingDNSServer(t *testing.T) {
+// The sidecar's lookups must leave directly: a DNS server that is missing, is not a network server, or leaves
+// (itself or through the server that resolves its name) through anything but a plain direct outbound is refused.
+func TestTailcatOutboundRequiresADirectDNSServer(t *testing.T) {
 	tailcatTestDir(t)
-	for _, servers := range []string{
-		`[{"type": "udp", "tag": "other", "server": "127.0.0.1"}]`,
-		`[{"type": "udp", "tag": "dns-direct", "server": "127.0.0.1", "detour": "tc"}]`,
-	} {
+	start := func(servers string) error {
 		instance, err := NewSingBoxInstance(fmt.Sprintf(`{
   "log": {"disabled": true},
   "dns": {"servers": %s},
-  "outbounds": [{"type": "tailcat", "tag": "tc", "socket": %q, "dns_socket": %q, "dns_server": "dns-direct"}]
-}`, servers, "tailcat/t.sock", "tailcat/t.dns.sock"), nil)
-		if err == nil {
-			err = instance.Start()
-			instance.Close()
+  "outbounds": [
+    {"type": "tailcat", "tag": "tc", "socket": "tailcat/t.sock", "dns_socket": "tailcat/t.dns.sock", "dns_server": "dns-direct"},
+    {"type": "direct", "tag": "direct"},
+    {"type": "direct", "tag": "direct-timed", "connect_timeout": "5s"},
+    {"type": "selector", "tag": "proxy", "outbounds": ["direct", "tc"], "default": "direct"},
+    {"type": "urltest", "tag": "auto", "outbounds": ["direct", "tc"]}
+  ]
+}`, servers), nil)
+		if err != nil {
+			return err
 		}
-		if err == nil {
+		defer instance.Close()
+		return instance.Start()
+	}
+	for _, servers := range []string{
+		`[{"type": "udp", "tag": "other", "server": "127.0.0.1"}]`,
+		`[{"type": "udp", "tag": "dns-direct", "server": "127.0.0.1", "detour": "tc"}]`,
+		`[{"type": "udp", "tag": "dns-direct", "server": "127.0.0.1", "detour": "proxy"}]`,
+		`[{"type": "udp", "tag": "dns-direct", "server": "127.0.0.1", "detour": "auto"}]`,
+		`[{"type": "https", "tag": "dns-direct", "server": "dns.example", "domain_resolver": "boot"},
+		  {"type": "udp", "tag": "boot", "server": "127.0.0.1", "detour": "proxy"}]`,
+		`[{"type": "fakeip", "tag": "dns-direct", "inet4_range": "198.18.0.0/15"}]`,
+	} {
+		if start(servers) == nil {
 			t.Fatalf("started with DNS servers %s", servers)
 		}
+	}
+	for _, servers := range []string{
+		`[{"type": "udp", "tag": "dns-direct", "server": "127.0.0.1"}]`,
+		// sing-box itself refuses a detour to a direct outbound without options.
+		`[{"type": "udp", "tag": "dns-direct", "server": "127.0.0.1", "detour": "direct-timed"}]`,
+		`[{"type": "https", "tag": "dns-direct", "server": "dns.example", "domain_resolver": "boot"},
+		  {"type": "udp", "tag": "boot", "server": "127.0.0.1"}]`,
+	} {
+		if err := start(servers); err != nil {
+			t.Fatalf("DNS servers %s: %v", servers, err)
+		}
+	}
+}
+
+// A session that stops reading answers ends on its own without holding up others, and a session still open when
+// the core closes is closed with it.
+func TestTailcatDNSEndpointSessionsAreBounded(t *testing.T) {
+	tailcatTestDir(t)
+	port, _ := fakeUDPDNS(t)
+	instance := startTailcatBox(t, fmt.Sprintf(`{
+  "log": {"disabled": true},
+  "dns": {"servers": [{"type": "udp", "tag": "dns-direct", "server": "127.0.0.1", "server_port": %d}]},
+  "outbounds": [{"type": "tailcat", "tag": "tc", "socket": "tailcat/t.sock", "dns_socket": "tailcat/t.dns.sock", "dns_server": "dns-direct"}]
+}`, port))
+
+	flood, err := net.Dial("unix", "tailcat/t.dns.sock")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer flood.Close()
+	query := new(mDNS.Msg)
+	query.SetQuestion("example.test.", mDNS.TypeA)
+	packed, _ := query.Pack()
+	framed := append(binary.BigEndian.AppendUint16(nil, uint16(len(packed))), packed...)
+	flooded := make(chan error, 1)
+	go func() {
+		flood.SetWriteDeadline(time.Now().Add(30 * time.Second))
+		for {
+			if _, err := flood.Write(framed); err != nil {
+				flooded <- err
+				return
+			}
+		}
+	}()
+	time.Sleep(time.Second)
+	if response := askTailcatDNS(t, "tailcat/t.dns.sock", "example.test.", mDNS.TypeA); len(response.Answer) != 1 {
+		t.Fatal("another session was not answered during the flood")
+	}
+	select {
+	case err := <-flooded:
+		if os.IsTimeout(err) {
+			t.Fatal("the endpoint kept a session that does not read its answers")
+		}
+	case <-time.After(15 * time.Second):
+		t.Fatal("the endpoint kept a session that does not read its answers")
+	}
+
+	held, err := net.Dial("unix", "tailcat/t.dns.sock")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer held.Close()
+	time.Sleep(200 * time.Millisecond)
+	instance.Close()
+	held.SetReadDeadline(time.Now().Add(3 * time.Second))
+	if _, err := held.Read(make([]byte, 1)); err == nil || os.IsTimeout(err) {
+		t.Fatalf("a session outlived the core: %v", err)
 	}
 }
 

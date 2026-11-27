@@ -13,6 +13,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 
@@ -36,6 +37,9 @@ const TypeTailcat = "tailcat"
 // dnsIdleTimeout ends a lookup connection the sidecar leaves open without asking anything.
 const dnsIdleTimeout = 30 * time.Second
 
+// dnsWriteTimeout ends a session whose client stops reading its answers.
+const dnsWriteTimeout = 5 * time.Second
+
 type OutboundOptions struct {
 	Socket    string `json:"socket"`
 	DNSSocket string `json:"dns_socket"`
@@ -56,6 +60,7 @@ type Outbound struct {
 	uotClient *uot.Client
 	options   OutboundOptions
 	dnsServer adapter.DNSTransport
+	sessions  dnsSessions
 }
 
 func NewOutbound(ctx context.Context, router adapter.Router, logger log.ContextLogger, tag string, options OutboundOptions) (adapter.Outbound, error) {
@@ -90,30 +95,96 @@ func (d unixDialer) ListenPacket(context.Context, M.Socksaddr) (net.PacketConn, 
 	return nil, os.ErrInvalid
 }
 
-// Start opens the DNS endpoint once the DNS servers exist; the outbound manager closes only what it started,
-// so the endpoint's close is scoped here and removes the socket.
+// Start opens the DNS endpoint once the DNS servers exist. The outbound manager closes only what it started, so
+// the endpoint's close is scoped here: it removes the socket and ends every accepted session.
 func (o *Outbound) Start(stage adapter.StartStage, scope *adapter.Scope) error {
 	if stage != adapter.StartStateStart {
 		return nil
 	}
-	dnsServer, found := service.FromContext[adapter.DNSTransportManager](o.ctx).Transport(o.options.DNSServer)
-	if !found {
-		return E.New("tailcat: dns server not found: ", o.options.DNSServer)
-	}
-	// The sidecar's lookups must leave directly, never through a Tailcat profile again.
-	if referrer, ok := dnsServer.(adapter.Referrer); ok {
-		if detours, _ := referrer.References(); slices.Contains(detours, o.Tag()) {
-			return E.New("tailcat: dns server ", o.options.DNSServer, " detours through ", o.Tag())
-		}
+	dnsServer, err := o.directDNSServer(o.options.DNSServer, map[string]bool{})
+	if err != nil {
+		return err
 	}
 	o.dnsServer = dnsServer
 	listener, err := listenPrivate(o.options.DNSSocket)
 	if err != nil {
 		return E.Cause(err, "tailcat: listen ", o.options.DNSSocket)
 	}
-	scope.Add(listener.Close)
+	o.sessions.conns = map[net.Conn]struct{}{}
+	scope.Add(func() error {
+		err := listener.Close()
+		o.sessions.close()
+		return err
+	})
 	go o.serveDNS(listener)
 	return nil
+}
+
+// directDNSTypes are the DNS servers that talk to a resolver over the network themselves.
+var directDNSTypes = []string{C.DNSTypeUDP, C.DNSTypeTCP, C.DNSTypeTLS, C.DNSTypeHTTPS, C.DNSTypeQUIC, C.DNSTypeHTTP3, C.DNSTypeLocal}
+
+// directDNSServer finds the server tagged tag and requires that it, and every server it resolves its own name
+// with, leaves directly: a network type, and no detour other than a direct outbound with no detour of its
+// own. A detour through a selector or an automatic group could reach this outbound again.
+func (o *Outbound) directDNSServer(tag string, seen map[string]bool) (adapter.DNSTransport, error) {
+	seen[tag] = true
+	server, found := service.FromContext[adapter.DNSTransportManager](o.ctx).Transport(tag)
+	if !found {
+		return nil, E.New("tailcat: dns server not found: ", tag)
+	}
+	if !slices.Contains(directDNSTypes, server.Type()) {
+		return nil, E.New("tailcat: dns server ", tag, " is not a direct server (", server.Type(), ")")
+	}
+	if referrer, ok := server.(adapter.Referrer); ok {
+		detours, _ := referrer.References()
+		outbounds := service.FromContext[adapter.OutboundManager](o.ctx)
+		for _, detour := range detours {
+			outbound, found := outbounds.Outbound(detour)
+			if !found || outbound.Type() != C.TypeDirect || len(outbound.Dependencies()) > 0 {
+				return nil, E.New("tailcat: dns server ", tag, " leaves through ", detour, ", not a direct outbound")
+			}
+		}
+	}
+	for _, dependency := range server.Dependencies() {
+		if !seen[dependency] {
+			if _, err := o.directDNSServer(dependency, seen); err != nil {
+				return nil, err
+			}
+		}
+	}
+	return server, nil
+}
+
+// dnsSessions are the accepted connections of the DNS endpoint, closed together with it.
+type dnsSessions struct {
+	mu     sync.Mutex
+	closed bool
+	conns  map[net.Conn]struct{}
+}
+
+func (s *dnsSessions) add(conn net.Conn) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.closed {
+		return false
+	}
+	s.conns[conn] = struct{}{}
+	return true
+}
+
+func (s *dnsSessions) remove(conn net.Conn) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	delete(s.conns, conn)
+}
+
+func (s *dnsSessions) close() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.closed = true
+	for conn := range s.conns {
+		conn.Close()
+	}
 }
 
 // socketDir holds every Tailcat socket, relative to the core's working directory (the app's no_backup/). A
@@ -236,9 +307,10 @@ func (o *Outbound) serveDNS(listener *net.UnixListener) {
 // serveDNSConn answers length-prefixed DNS messages from a process of this app's UID.
 func (o *Outbound) serveDNSConn(conn *net.UnixConn) {
 	defer conn.Close()
-	if !samePeerUID(conn) {
+	if !samePeerUID(conn) || !o.sessions.add(conn) {
 		return
 	}
+	defer o.sessions.remove(conn)
 	for {
 		conn.SetReadDeadline(time.Now().Add(dnsIdleTimeout))
 		var length uint16
@@ -257,6 +329,7 @@ func (o *Outbound) serveDNSConn(conn *net.UnixConn) {
 		if err != nil {
 			return
 		}
+		conn.SetWriteDeadline(time.Now().Add(dnsWriteTimeout))
 		if _, err := conn.Write(append(binary.BigEndian.AppendUint16(nil, uint16(len(response))), response...)); err != nil {
 			return
 		}
