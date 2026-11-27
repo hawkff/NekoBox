@@ -1049,3 +1049,52 @@ func TestDialOwnSocket(t *testing.T) {
 	}
 	conn.Close()
 }
+
+// An answer counts only for the question asked: it must echo the name, type and class, and the address must
+// belong to the name or to its CNAME chain, whatever the transaction ID says.
+func TestFirstAddressChecksTheAnswer(t *testing.T) {
+	a := func(owner, address string) dnsmessage.Resource {
+		return dnsmessage.Resource{Header: dnsmessage.ResourceHeader{Name: dnsmessage.MustNewName(owner), Type: dnsmessage.TypeA, Class: dnsmessage.ClassINET},
+			Body: &dnsmessage.AResource{A: netip.MustParseAddr(address).As4()}}
+	}
+	cname := func(owner, target string) dnsmessage.Resource {
+		return dnsmessage.Resource{Header: dnsmessage.ResourceHeader{Name: dnsmessage.MustNewName(owner), Type: dnsmessage.TypeCNAME, Class: dnsmessage.ClassINET},
+			Body: &dnsmessage.CNAMEResource{CNAME: dnsmessage.MustNewName(target)}}
+	}
+	question := func(name string, qtype dnsmessage.Type, class dnsmessage.Class) dnsmessage.Question {
+		return dnsmessage.Question{Name: dnsmessage.MustNewName(name), Type: qtype, Class: class}
+	}
+	for _, test := range []struct {
+		name      string
+		question  dnsmessage.Question
+		answers   []dnsmessage.Resource
+		want      string
+		wantError bool
+	}{
+		{"direct", question("Asked.example.", dnsmessage.TypeA, dnsmessage.ClassINET), []dnsmessage.Resource{a("asked.example.", "192.0.2.1")}, "192.0.2.1", false},
+		{"cname chain", question("asked.example.", dnsmessage.TypeA, dnsmessage.ClassINET),
+			[]dnsmessage.Resource{a("target.example.", "192.0.2.3"), cname("mid.example.", "target.example."), cname("asked.example.", "mid.example.")}, "192.0.2.3", false},
+		{"other question", question("other.example.", dnsmessage.TypeA, dnsmessage.ClassINET), []dnsmessage.Resource{a("other.example.", "192.0.2.2")}, "", true},
+		{"other type", question("asked.example.", dnsmessage.TypeAAAA, dnsmessage.ClassINET), nil, "", true},
+		{"other class", question("asked.example.", dnsmessage.TypeA, dnsmessage.ClassCHAOS), []dnsmessage.Resource{a("asked.example.", "192.0.2.1")}, "", true},
+		{"unrelated record", question("asked.example.", dnsmessage.TypeA, dnsmessage.ClassINET), []dnsmessage.Resource{a("other.example.", "192.0.2.2")}, "invalid IP", false},
+		{"unrelated cname", question("asked.example.", dnsmessage.TypeA, dnsmessage.ClassINET),
+			[]dnsmessage.Resource{cname("other.example.", "target.example."), a("target.example.", "192.0.2.3")}, "invalid IP", false},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			exchange := func(_ context.Context, query []byte) ([]byte, error) {
+				var request dnsmessage.Message
+				if err := request.Unpack(query); err != nil {
+					return nil, err
+				}
+				response := dnsmessage.Message{Header: dnsmessage.Header{ID: request.ID, Response: true, RecursionAvailable: true},
+					Questions: []dnsmessage.Question{test.question}, Answers: test.answers}
+				return response.Pack()
+			}
+			address, err := firstAddress(context.Background(), exchange, "asked.example", dnsmessage.TypeA)
+			if (err != nil) != test.wantError || !test.wantError && address.String() != test.want {
+				t.Fatalf("%v %v", address, err)
+			}
+		})
+	}
+}

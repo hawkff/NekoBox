@@ -75,6 +75,8 @@ func newQuery(name string, qtype dnsmessage.Type) ([]byte, uint16, error) {
 }
 
 // firstAddress asks for name's records of qtype (A or AAAA) and returns the first one; none is the zero Addr.
+// The answer must echo the question (name, type, class IN) and the record must belong to the name or to a name
+// its CNAME records lead to; anything else is not an answer to this question.
 func firstAddress(ctx context.Context, exchange dnsExchange, name string, qtype dnsmessage.Type) (netip.Addr, error) {
 	name = normalizeName(name)
 	if reservedName(name) {
@@ -89,13 +91,33 @@ func firstAddress(ctx context.Context, exchange dnsExchange, name string, qtype 
 		return netip.Addr{}, err
 	}
 	var answer dnsmessage.Message
-	if err := answer.Unpack(raw); err != nil || answer.ID != id || !answer.Response {
+	if err := answer.Unpack(raw); err != nil || answer.ID != id || !answer.Response || len(answer.Questions) != 1 {
+		return netip.Addr{}, errBadAnswer
+	}
+	if question := answer.Questions[0]; normalizeName(question.Name.String()) != name || question.Type != qtype || question.Class != dnsmessage.ClassINET {
 		return netip.Addr{}, errBadAnswer
 	}
 	if answer.RCode != dnsmessage.RCodeSuccess {
 		return netip.Addr{}, errors.New("DNS answer: " + answer.RCode.String())
 	}
+	chain := map[string]bool{name: true}
+	for range answer.Answers {
+		grown := false
+		for _, record := range answer.Answers {
+			if cname, ok := record.Body.(*dnsmessage.CNAMEResource); ok && record.Header.Class == dnsmessage.ClassINET && chain[normalizeName(record.Header.Name.String())] {
+				if target := normalizeName(cname.CNAME.String()); !chain[target] {
+					chain[target], grown = true, true
+				}
+			}
+		}
+		if !grown {
+			break
+		}
+	}
 	for _, record := range answer.Answers {
+		if record.Header.Class != dnsmessage.ClassINET || !chain[normalizeName(record.Header.Name.String())] {
+			continue
+		}
 		switch body := record.Body.(type) {
 		case *dnsmessage.AResource:
 			if qtype == dnsmessage.TypeA {
