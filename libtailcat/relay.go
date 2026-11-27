@@ -20,9 +20,19 @@ import (
 type resolveFunc func(ctx context.Context, name string) (v4, v6 netip.Addr, err error)
 
 const (
-	maxRelayMap     = 8 << 20          // bounds a fetched relay list, as tailcat's own fetch does
-	httpDialTimeout = 30 * time.Second // for all of one dial of the relay list host
+	maxRelayMap         = 8 << 20          // bounds a fetched relay list, as tailcat's own fetch does
+	httpDialTimeout     = 30 * time.Second // for all of one dial of the relay list host
+	optionalLookupBound = time.Second      // for the other family of a relay that already has a number
 )
+
+// dnsBudget is how long a lookup made on behalf of a dial may take: half of what is left of ctx, at most
+// dnsTimeout, so the dial keeps the rest.
+func dnsBudget(ctx context.Context) time.Duration {
+	if deadline, ok := ctx.Deadline(); ok {
+		return min(time.Until(deadline)/2, dnsTimeout)
+	}
+	return dnsTimeout
+}
 
 // fillRelayAddresses gives each relay node named only by host the addresses the sidecar resolves for it, once
 // per name and for both families: the first A record and the first AAAA record, "none" for a family without
@@ -53,7 +63,15 @@ func fillRelayAddresses(ctx context.Context, resolve resolveFunc, regions []*tai
 						found.v6 = literal
 					}
 				} else {
-					v4, v6, err := resolve(ctx, name)
+					// A node that already has a number only looks up the other family as an option: that lookup
+					// gets a short bound of its own, so it never eats the time the dial needs.
+					bound := dnsBudget(ctx)
+					if numeric(node.IPv4) || numeric(node.IPv6) {
+						bound = min(bound, optionalLookupBound)
+					}
+					lookupCtx, cancel := context.WithTimeout(ctx, bound)
+					v4, v6, err := resolve(lookupCtx, name)
+					cancel()
 					found = addresses{v4, v6, err}
 				}
 				resolved[name] = found
@@ -122,46 +140,60 @@ func (t *relayListTransport) RoundTrip(request *http.Request) (*http.Response, e
 	return response, nil
 }
 
-// httpDialer dials the relay list host at a number the sidecar resolved itself, IPv4 first, with protect's
-// control on every socket when the VPN runs.
+// lookupFunc starts the sidecar's own lookup of a name (lookupFamilies over the DNS endpoint).
+type lookupFunc func(ctx context.Context, name string) *familyLookup
+
+// httpDialer dials the relay list host at numbers the sidecar resolved itself: IPv4 first, then IPv6, with
+// protect's control on every socket when the VPN runs.
 type httpDialer struct {
-	resolve resolveFunc
-	dialer  net.Dialer
+	lookup lookupFunc
+	dial   func(ctx context.Context, network, address string) (net.Conn, error) // one connection attempt
 }
 
-func (d *httpDialer) dial(ctx context.Context, network, address string) (net.Conn, error) {
+// dialHost resolves the host of address and connects to its numbers. Lookups may take two thirds of the time;
+// an IPv4 attempt gets half of what is left while IPv6 may still come, so when it fails the IPv6 answer is
+// still awaited (it is pending, not absent) and tried with the rest.
+func (d *httpDialer) dialHost(ctx context.Context, network, address string) (net.Conn, error) {
 	host, port, err := net.SplitHostPort(address)
 	if err != nil {
 		return nil, err
 	}
-	var candidates []netip.Addr
-	if literal, err := netip.ParseAddr(host); err == nil {
-		candidates = []netip.Addr{literal}
-	} else {
-		v4, v6, err := d.resolve(ctx, host)
-		if err != nil {
-			return nil, err
-		}
-		for _, candidate := range []netip.Addr{v4, v6} {
-			if candidate.IsValid() {
-				candidates = append(candidates, candidate)
-			}
-		}
-	}
-	// Each attempt gets its share of what is left, so an address that never answers leaves time for the next.
 	deadline, ok := ctx.Deadline()
 	if !ok {
 		deadline = time.Now().Add(httpDialTimeout)
 	}
+	ctx, cancel := context.WithDeadline(ctx, deadline)
+	defer cancel()
+	if literal, err := netip.ParseAddr(host); err == nil {
+		return d.dial(ctx, network, net.JoinHostPort(literal.String(), port))
+	}
+	budget, cancelLookup := context.WithTimeout(ctx, time.Until(deadline)*2/3)
+	defer cancelLookup()
+	lookup := d.lookup(budget, host)
 	var lastErr error
-	for i, candidate := range candidates {
-		attempt, cancel := context.WithTimeout(ctx, time.Until(deadline)/time.Duration(len(candidates)-i))
-		conn, err := d.dialer.DialContext(attempt, network, net.JoinHostPort(candidate.String(), port))
-		cancel()
+	for _, family := range []int{familyV4, familyV6} {
+		candidate, err := lookup.get(budget, family)
+		if err != nil {
+			lastErr = err
+			continue
+		}
+		if !candidate.IsValid() {
+			continue
+		}
+		share := time.Until(deadline)
+		if family == familyV4 && !lookup.knownEmpty(familyV6) {
+			share /= 2
+		}
+		attempt, cancelAttempt := context.WithTimeout(ctx, share)
+		conn, err := d.dial(attempt, network, net.JoinHostPort(candidate.String(), port))
+		cancelAttempt()
 		if err == nil {
 			return conn, nil
 		}
 		lastErr = err
+	}
+	if lastErr == nil {
+		lastErr = errors.New("no addresses")
 	}
 	return nil, lastErr
 }
@@ -179,13 +211,14 @@ func protectControl(p *protector) func(network, address string, raw syscall.RawC
 
 // installHTTP sets up http.DefaultTransport, which only the relay list fetch uses: no proxy, numbers the sidecar
 // resolved itself, protection when p is set, and relay addresses filled into the fetched list.
-func installHTTP(resolve resolveFunc, p *protector) {
+func installHTTP(lookup lookupFunc, resolve resolveFunc, p *protector) {
 	base := http.DefaultTransport.(*http.Transport)
-	dialer := &httpDialer{resolve: resolve, dialer: net.Dialer{KeepAlive: 30 * time.Second}}
+	attempt := &net.Dialer{KeepAlive: 30 * time.Second}
 	if p != nil {
-		dialer.dialer.Control = protectControl(p)
+		attempt.Control = protectControl(p)
 	}
+	dialer := &httpDialer{lookup: lookup, dial: attempt.DialContext}
 	base.Proxy = nil
-	base.DialContext = dialer.dial
+	base.DialContext = dialer.dialHost
 	http.DefaultTransport = &relayListTransport{base: base, resolve: resolve}
 }

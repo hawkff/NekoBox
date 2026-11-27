@@ -115,13 +115,16 @@ candidate that no protect hook sees, and it reads the hosts file before asking a
 
 - Its own resolution sends length-prefixed A and AAAA queries for a name, once, to `dns_socket` (served by the
   core's `tailcat` outbound, answered by Direct DNS) and keeps the first A and the first AAAA record. It never reads
-  the hosts file. `.tailcat` names are refused before anything is sent.
+  the hosts file. `.tailcat` names are refused before anything is sent. Both are asked at once, and a family that
+  has not answered yet is pending, not absent: a lookup made for a dial may take at most half of the dial's time
+  (relays) or two thirds (the relay list host), and only a family still silent then counts as having none.
 - The relay list host (`http.DefaultTransport`, which only the relay list fetch uses) is dialed at those numbers,
-  IPv4 first, without a proxy.
+  IPv4 first, without a proxy; when IPv4 fails, a pending IPv6 answer is still awaited and tried.
 - Relays named only by host, in a fetched relay list and in an address that embeds its relay, get both families'
   addresses filled in before the library sees them (`"none"` for a family without one, the library's "do not use
   this family"), so the library dials numbers; IPv6 dials of a dual-stack relay keep its AAAA. A relay name that
-  does not resolve fails the fetch (or the first connection) instead of being left to the library.
+  does not resolve fails the fetch (or the first connection) instead of being left to the library; a relay that
+  already has a number for one family keeps it, and the lookup of its other family is bounded to a second.
 - `net.DefaultResolver` and dnscache's resolver refuse every DNS question; a library path that still asked them
   fails and prints `{"event":"error","code":"lookup_refused"}`.
 
