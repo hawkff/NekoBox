@@ -32,6 +32,7 @@ import java.nio.channels.SocketChannel
 import java.nio.file.Files
 import java.nio.file.attribute.PosixFilePermissions
 import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.concurrent.thread
 
@@ -154,7 +155,7 @@ class TailcatSidecarProcessTest {
 
     @Test
     fun aListeningLineDeliveredAfterItsGenerationExitedIsDiscarded() = runBlocking {
-        val (script, out) = folder.fakeChild(
+        val (script, _) = folder.fakeChild(
             """
             read -r line
             echo '{"event":"listening"}'
@@ -163,16 +164,34 @@ class TailcatSidecarProcessTest {
             """.trimIndent(),
         )
         val process = TailcatSidecarProcess(sidecar)
-        val release = CountDownLatch(1)
+        val exitConfirmed = CountDownLatch(1)
+        val releaseLine = CountDownLatch(1)
+        val lineDelivered = CountDownLatch(1)
+        val releaseLooper = CountDownLatch(1)
         val events = AtomicInteger()
-        // Generation 1's listening line is held on its stdout thread until its exit has been seen.
-        process.pool.beforeStdoutEvent = { if (events.getAndIncrement() == 0) release.await() }
-        process.start(script.path, "protect_path")
-        out.awaitFile("crashed")
-        Thread.sleep(300L) // the exit is seen; the one-second backoff runs
-        release.countDown()
-        Thread.sleep(200L)
-        assertEquals(TailcatSidecarProcess.State.Starting, process.state.value)
+        // Generation 1's listening line waits until its exit is confirmed, and the looper waits, so no
+        // generation 2 exists while the late line is delivered.
+        process.pool.stdoutEventHook = { deliver ->
+            if (events.getAndIncrement() == 0) {
+                releaseLine.await()
+                deliver()
+                lineDelivered.countDown()
+            } else {
+                deliver()
+            }
+        }
+        process.pool.afterExitConfirmed = { exitConfirmed.countDown() }
+        process.pool.beforeExitHandled = { releaseLooper.await() }
+        try {
+            process.start(script.path, "protect_path")
+            assertTrue(exitConfirmed.await(5, TimeUnit.SECONDS))
+            releaseLine.countDown()
+            assertTrue(lineDelivered.await(5, TimeUnit.SECONDS))
+            assertEquals(TailcatSidecarProcess.State.Starting, process.state.value)
+        } finally {
+            releaseLine.countDown()
+            releaseLooper.countDown()
+        }
         // Generation 2 says it listens, and only that counts.
         assertTrue(process.awaitListening(timeoutMillis = 5_000L))
         assertTrue(process.stop())

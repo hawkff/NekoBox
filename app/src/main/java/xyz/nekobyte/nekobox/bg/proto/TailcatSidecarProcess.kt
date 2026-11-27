@@ -71,7 +71,7 @@ class TailcatSidecarProcess(private val sidecar: TailcatSidecar) {
                 restart = GuardedProcessPool.Restart.Backoff,
                 clearEnvironment = true,
                 stdin = sidecar.stdinConfig,
-                // Not listening from the moment the exit is seen, through the backoff delay, until the next generation says so.
+                // Not listening from the moment the exit is confirmed until the next generation says so.
                 onExit = { mutableState.compareAndSet(State.Listening, State.Starting) },
                 onStdout = ::onEvent,
                 onGiveUp = { mutableState.value = State.Inert },

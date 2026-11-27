@@ -134,14 +134,21 @@ class GuardedProcessPool(
             thread(name = "stdout-$cmdName") {
                 streamLogger(proc.inputStream) {
                     Logs.sink("[$cmdName] ${Commandline.redactProcessOutput(it)}")
-                    beforeStdoutEvent?.invoke()
-                    synchronized(eventLock) { if (exitedGeneration < current) onStdout(it) }
+                    val line = it
+                    val deliver = { synchronized(eventLock) { if (exitedGeneration < current) onStdout(line) } }
+                    stdoutEventHook?.invoke(deliver) ?: deliver()
                 }
             }
             // Each process owns a buffered channel so teardown cannot wait on a later generation.
             thread(name = "waitFor-$cmdName") {
                 val code = proc.waitFor()
+                // The fence comes first: once the exit is confirmed to anyone, no event of this generation counts.
+                synchronized(eventLock) {
+                    exitedGeneration = maxOf(exitedGeneration, current)
+                    onExit(code)
+                }
                 exit.complete(code)
+                afterExitConfirmed?.invoke()
                 try {
                     proc.outputStream.close()
                 } catch (_: IOException) {
@@ -196,10 +203,7 @@ class GuardedProcessPool(
                     running = false
                     currentExitChannel = null
                     exitChannel.close()
-                    synchronized(eventLock) {
-                        exitedGeneration = generation
-                        onExit(exitCode)
-                    }
+                    beforeExitHandled?.invoke()
                     val uptime = SystemClock.elapsedRealtime() - startedAt
                     if (backoff == null && shouldFailAfterProcessExit(uptime)) {
                         throw IOException("$cmdName exited (exit code: $exitCode)")
@@ -220,6 +224,8 @@ class GuardedProcessPool(
                 Logs.w("error occurred. stop guard: ${Commandline.toRedactedString(cmd)}")
                 if (backoff == null) this@GuardedProcessPool.launch(Dispatchers.Main.immediate) { onFatal(e) } else onGiveUp(e)
             } finally {
+                // A stop ends this generation's events now, before its exit is confirmed.
+                synchronized(eventLock) { exitedGeneration = generation }
                 val exitChannel = currentExitChannel
                 if (running && exitChannel != null) {
                     terminateProcess(exitChannel)
@@ -241,14 +247,23 @@ class GuardedProcessPool(
     @VisibleForTesting
     internal var beforeConfigWrite: (() -> Unit)? = null
 
-    // Runs on the stdout thread before an event is delivered, to hold one past its generation's exit.
+    // Runs on the stdout thread with each event's delivery, to deliver one late.
     @VisibleForTesting
-    internal var beforeStdoutEvent: (() -> Unit)? = null
+    internal var stdoutEventHook: ((deliver: () -> Unit) -> Unit)? = null
+
+    // Runs on the waiter thread once an exit is fenced and confirmed.
+    @VisibleForTesting
+    internal var afterExitConfirmed: (() -> Unit)? = null
+
+    // Runs on the looper once it has the exit, before the restart policy: holding it holds the next generation.
+    @VisibleForTesting
+    internal var beforeExitHandled: (() -> Unit)? = null
 
     /**
      * Starts and supervises one child. [stdin] is written as one line at every start. [clearEnvironment] gives the
-     * child only [env] instead of this process's environment. [onExit] runs as soon as a generation's exit is seen; [onGiveUp]
-     * replaces onFatal for [Restart.Backoff] when supervision ends.
+     * child only [env] instead of this process's environment. [onExit] runs when a generation's exit is confirmed,
+     * after which that generation's events are dropped. [onGiveUp] replaces onFatal for [Restart.Backoff] when
+     * supervision ends.
      */
     @MainThread
     fun start(
