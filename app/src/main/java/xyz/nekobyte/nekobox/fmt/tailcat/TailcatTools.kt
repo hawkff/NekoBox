@@ -51,25 +51,45 @@ object TailcatTools {
 
     suspend fun generateKey(): KeyPair {
         val answer = answer("genkey", "")
-        val privateKey = answer.optString("private")
-        val publicKey = answer.optString("public")
-        if (!PRIVATE_KEY.matches(privateKey) || !PUBLIC_KEY.matches(publicKey)) throw Failed()
-        return KeyPair(privateKey, publicKey)
+        if (answer.has("ok")) throw Failed()
+        return KeyPair(answer.text("private", PRIVATE_KEY), answer.text("public", PUBLIC_KEY))
     }
 
     /** The public key of [privateKey], or null when the sidecar refuses the key. */
     suspend fun publicKey(privateKey: String): String? {
         val answer = answer("pubkey", privateKey)
-        if (answer.has("ok")) return null
-        return answer.optString("public").takeIf { PUBLIC_KEY.matches(it) } ?: throw Failed()
+        return when (answer.okFlag()) {
+            null -> answer.text("public", PUBLIC_KEY)
+            false -> answer.refusal(setOf("malformed")).let { null }
+            true -> throw Failed()
+        }
     }
 
     /** Null when upstream's parser accepts [address], else its code: not_tailcat, legacy or malformed. */
     suspend fun addressRefusal(address: String): String? {
         val answer = answer("parse", address)
-        if (answer.optBoolean("ok")) return null
-        return answer.optString("code").takeIf { it in setOf("not_tailcat", "legacy", "malformed") } ?: throw Failed()
+        return when (answer.okFlag()) {
+            true -> {
+                if (answer.opt("hybrid") !is Boolean || answer.opt("psk") !is Boolean || answer.opt("relay") !in setOf("default", "embedded")) throw Failed()
+                null
+            }
+
+            false -> answer.refusal(setOf("not_tailcat", "legacy", "malformed"))
+
+            null -> throw Failed()
+        }
     }
+
+    // Each reply is checked against its command's shape; JSONObject's own getters would coerce "true" or 1.
+    private fun JSONObject.okFlag(): Boolean? = when (val ok = opt("ok")) {
+        null -> null
+        is Boolean -> ok
+        else -> throw Failed()
+    }
+
+    private fun JSONObject.text(name: String, format: Regex): String = (opt(name) as? String)?.takeIf { format.matches(it) } ?: throw Failed()
+
+    private fun JSONObject.refusal(codes: Set<String>): String = (opt("code") as? String)?.takeIf { it in codes } ?: throw Failed()
 
     private suspend fun answer(command: String, input: String): JSONObject = try {
         JSONObject(runner.run(command, input))

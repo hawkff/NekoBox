@@ -190,9 +190,33 @@ class TailcatIngestTest {
 
     @Test
     fun anAnswerOutsideTheContractIsAFailedCheck() {
-        for (answer in listOf("not json", """{"ok":false,"code":"something"}""", """{"public":"nodekey:short"}""")) {
-            TailcatTools.runner = TailcatTools.Runner { command, input -> if (command == "parse" && answer.contains("public")) tools.run(command, input) else answer }
-            assertEquals(answer, app.getString(R.string.tailcat_check_failed), refusal(bean()))
+        val parseOk = """{"ok":true,"hybrid":false,"psk":true,"relay":"default"}"""
+        // parse's answer, then pubkey's.
+        for ((parse, pubkey) in listOf(
+            "not json" to "",
+            """{"ok":false,"code":"something"}""" to "",
+            """{"ok":"true","hybrid":false,"psk":true,"relay":"default"}""" to "",
+            """{"ok":1,"hybrid":false,"psk":true,"relay":"default"}""" to "",
+            """{"ok":true}""" to "",
+            """{"ok":true,"hybrid":"no","psk":true,"relay":"default"}""" to "",
+            """{"ok":true,"hybrid":false,"psk":true,"relay":"relay.example"}""" to "",
+            """{"code":"legacy"}""" to "",
+            """{"ok":"false","code":"legacy"}""" to "",
+            parseOk to """{"public":"nodekey:short"}""",
+            parseOk to """{"public":7}""",
+            parseOk to """{"ok":true}""",
+            parseOk to """{"ok":false,"code":"legacy"}""",
+            parseOk to """{"ok":"false","code":"malformed"}""",
+            parseOk to """{"ok":false}""",
+        )) {
+            TailcatTools.runner = TailcatTools.Runner { command, _ -> if (command == "parse") parse else pubkey }
+            assertEquals("$parse $pubkey", app.getString(R.string.tailcat_check_failed), refusal(bean()))
+        }
+        TailcatTools.runner = TailcatTools.Runner { command, _ -> if (command == "parse") parseOk else """{"ok":false,"code":"malformed"}""" }
+        assertEquals(app.getString(R.string.tailcat_key_invalid), refusal(bean()))
+        for (genkey in listOf("""{"private":"privkey:${"1".repeat(64)}"}""", """{"ok":true,"private":"privkey:${"1".repeat(64)}","public":"nodekey:${"2".repeat(64)}"}""")) {
+            TailcatTools.runner = TailcatTools.Runner { _, _ -> genkey }
+            assertThrows(TailcatTools.Failed::class.java) { runBlocking { TailcatTools.generateKey() } }
         }
     }
 
