@@ -123,6 +123,10 @@ jobs:
               fi
             done
           done
+          if [ ! -f app/src/main/assets/licenses/libtailcat.txt ]; then
+            echo "Error: missing app/src/main/assets/licenses/libtailcat.txt (run buildScript/lib/tailcat-notices.sh)" >&2
+            exit 1
+          fi
       - name: Gradle cache
         uses: actions/cache@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
         with:
