@@ -63,7 +63,7 @@ class TailcatServiceDeviceTest {
     private lateinit var address: String
     private var saved: Saved? = null
 
-    private class Saved(val mode: String, val profile: Long, val asking: Boolean, val ipv6: Int, val lan: Boolean)
+    private class Saved(val mode: String, val profile: Long, val asking: Boolean, val ipv6: Int, val lan: Boolean, val log: Int, val fakeIp: Boolean)
 
     // The service's states, each change as it reports it: a reload is a Stopping between two Connected.
     private val states = CopyOnWriteArrayList<BaseService.State>()
@@ -90,10 +90,12 @@ class TailcatServiceDeviceTest {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             instrumentation.uiAutomation.grantRuntimePermission(context.packageName, Manifest.permission.POST_NOTIFICATIONS)
         }
-        saved = Saved(DataStore.serviceMode, DataStore.selectedProxy, DataStore.askForBackgroundUse, DataStore.ipv6Mode, DataStore.bypassLan)
+        saved = Saved(DataStore.serviceMode, DataStore.selectedProxy, DataStore.askForBackgroundUse, DataStore.ipv6Mode, DataStore.bypassLan, DataStore.logLevel, DataStore.enableFakeDns)
         runBlocking(Dispatchers.IO) {
             DataStore.serviceMode = Key.MODE_VPN
             DataStore.askForBackgroundUse = false
+            // The core's log in cache/neko.log, for the harness to keep (scrubbed) when a step fails.
+            DataStore.logLevel = 4
             DataStore.configurationStore.awaitWrites()
         }
         apiBefore = LocalApiAccess.read(context)
@@ -134,6 +136,8 @@ class TailcatServiceDeviceTest {
                         DataStore.askForBackgroundUse = it.asking
                         DataStore.ipv6Mode = it.ipv6
                         DataStore.bypassLan = it.lan
+                        DataStore.logLevel = it.log
+                        DataStore.enableFakeDns = it.fakeIp
                         DataStore.configurationStore.awaitWrites()
                     }
                 }
@@ -165,10 +169,12 @@ class TailcatServiceDeviceTest {
         await("the VPN to stop") { states.lastOrNull() == BaseService.State.Stopped || runCatching { service?.state }.getOrNull() == BaseService.State.Stopped.ordinal }
     }
 
-    private fun await(what: String, timeoutMillis: Long = 40_000, condition: () -> Boolean) {
+    private fun await(what: String, timeoutMillis: Long = 40_000, condition: () -> Boolean) = await({ what }, timeoutMillis, condition)
+
+    private fun await(what: () -> String, timeoutMillis: Long = 40_000, condition: () -> Boolean) {
         val deadline = SystemClock.elapsedRealtime() + timeoutMillis
         while (!condition()) {
-            check(SystemClock.elapsedRealtime() < deadline) { "Timed out waiting for $what" }
+            check(SystemClock.elapsedRealtime() < deadline) { "Timed out waiting for ${what()}" }
             SystemClock.sleep(200)
         }
     }
@@ -179,8 +185,8 @@ class TailcatServiceDeviceTest {
 
     // One HTTP/1.0 request from the shell's UID (2000), by name, as an app in the profile's list makes it.
     private fun shellGet(host: String, port: Int): String {
-        val (output, input) = instrumentation.uiAutomation.executeShellCommandRw("nc -w 20 $host $port")
-        ParcelFileDescriptor.AutoCloseOutputStream(input).use { it.write("GET / HTTP/1.0\r\nHost: $host\r\n\r\n".toByteArray()) }
+        val (output, input) = instrumentation.uiAutomation.executeShellCommandRw("sh")
+        ParcelFileDescriptor.AutoCloseOutputStream(input).use { it.write("printf 'GET / HTTP/1.0\\r\\nHost: $host\\r\\n\\r\\n' | nc -w 20 $host $port 2>&1\n".toByteArray()) }
         return ParcelFileDescriptor.AutoCloseInputStream(output).use { it.readBytes().toString(Charsets.UTF_8) }
     }
 
@@ -188,9 +194,9 @@ class TailcatServiceDeviceTest {
 
     private fun tailcatStates(): JSONObject = JSONObject(checkNotNull(service).tailcatStates())
 
-    private fun notificationText(): String {
-        val notification = context.getSystemService(NotificationManager::class.java).activeNotifications.firstOrNull { it.id == ServiceNotification.notificationId }?.notification ?: return ""
-        return listOfNotNull(notification.extras.getCharSequence(Notification.EXTRA_TEXT), notification.extras.getCharSequence(Notification.EXTRA_BIG_TEXT)).joinToString("\n")
+    // Android may add a group summary under the same id: every one of them is read.
+    private fun notificationText() = context.getSystemService(NotificationManager::class.java).activeNotifications.filter { it.id == ServiceNotification.notificationId }.joinToString("\n") {
+        listOfNotNull(it.notification.extras.getCharSequence(Notification.EXTRA_TEXT), it.notification.extras.getCharSequence(Notification.EXTRA_BIG_TEXT)).joinToString("\n")
     }
 
     @Test
@@ -198,7 +204,8 @@ class TailcatServiceDeviceTest {
         val key = runBlocking { TailcatTools.generateKey() }
         val mac = tailcat("W5 Mac", listOf("com.android.shell"), key = key.privateKey)
         startVpn()
-        await("the shell to reach the computer's port", 60_000) { shellGet("server.tailcat", 8080).contains("tailcat-w5-ok") }
+        var answer = ""
+        await({ "the shell to reach the computer's port, last answer: ${answer.take(300)}" }, 60_000) { shellGet("server.tailcat", 8080).also { answer = it }.contains("tailcat-w5-ok") }
         assertEquals("{}", tailcatStates().toString())
 
         // The row's test goes through the service's sidecar: no second child with the key, ever, while it runs.
@@ -219,7 +226,8 @@ class TailcatServiceDeviceTest {
             testing.set(false)
             sampler.join()
         }
-        assertTrue("latency $latency", latency > 0)
+        // A round trip of the status responder's discovery ping; on one host it can take under a millisecond.
+        assertTrue("latency $latency", latency >= 0)
         assertTrue(seen.isNotEmpty())
         assertTrue(seen.all { it == running })
         // Other traffic of the listed app keeps to the selected profile.
@@ -293,15 +301,20 @@ class TailcatServiceDeviceTest {
 
     @Test
     fun inIpv6OnlyModeTheVpnRoutesServerTailcatsFakeIpRangeBesideLanBypass() {
-        runBlocking(Dispatchers.IO) {
-            DataStore.ipv6Mode = IPv6Mode.ONLY
-            DataStore.bypassLan = true
-            DataStore.configurationStore.awaitWrites()
-        }
         tailcat("W5 Mac", listOf("com.android.shell"))
-        startVpn()
-        val routes = shell("ip -6 route show table all")
-        assertTrue(routes.lines().filter { "tun" in it }.joinToString("\n"), routes.lines().any { it.startsWith("fc00::/126") && "tun" in it })
+        // FakeIP on: the whole IPv6 range; off: the four addresses server.tailcat takes.
+        for ((fakeIp, range) in listOf(true to "fc00::/18", false to "fc00::/126")) {
+            runBlocking(Dispatchers.IO) {
+                DataStore.ipv6Mode = IPv6Mode.ONLY
+                DataStore.bypassLan = true
+                DataStore.enableFakeDns = fakeIp
+                DataStore.configurationStore.awaitWrites()
+            }
+            startVpn()
+            val routes = shell("ip -6 route show table all").lines().filter { "tun" in it }
+            assertTrue(routes.joinToString("\n"), routes.any { it.startsWith("$range dev tun") })
+            stopVpn()
+        }
     }
 
     private fun call(operation: String, parameters: JSONObject = JSONObject()): JSONObject {
