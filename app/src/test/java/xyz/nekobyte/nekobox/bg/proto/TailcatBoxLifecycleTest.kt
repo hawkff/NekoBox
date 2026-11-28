@@ -142,6 +142,26 @@ class TailcatBoxLifecycleTest {
     }
 
     @Test
+    fun aBusyKeyFailsTheTestAtOnceWhileAnotherSidecarIsStillStarting() = runBlocking {
+        val (silent, _) = folder.fakeChild("read -r line\nwhile read -r line; do :; done")
+        val (busy, _) = folder.fakeChild(
+            """
+            read -r line
+            echo '{"event":"error","code":"key_busy"}'
+            exit 3
+            """.trimIndent(),
+        )
+        val probe = Probe(linkedMapOf(12L to other, 9L to keyed), silent, executables = mapOf(9L to busy))
+        val started = System.nanoTime()
+        val failure = runCatching { probe.runProbe { 1 } }.exceptionOrNull()
+        assertEquals("tailcat_key_in_use", (failure as ConnectionTestFailure).code)
+        // At the busy child's exit, not when the silent one's wait ends.
+        assertTrue(System.nanoTime() - started < 3_000_000_000L)
+        free(other)
+        free(keyed)
+    }
+
+    @Test
     fun aTestFailsWhenItsSidecarEndsDuringIt() = runBlocking {
         // As a VPN start's sweep of the app's sidecars ends it.
         val (script, out) = listeningChild()

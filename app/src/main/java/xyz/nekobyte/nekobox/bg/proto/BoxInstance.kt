@@ -153,11 +153,17 @@ abstract class BoxInstance(val profile: ProxyEntity) : Closeable {
     /** What a sidecar's confirmed exit does: a test's fails the probe; the service's children restart on their own. */
     internal val onSidecarExit: (code: Int) -> Unit get() = if (isConnectionTest) ::onTestSidecarExit else { _ -> }
 
-    // Signalled on the exit's confirmation, before the child shows as gone, so a request that sees it gone cannot
-    // pass the test first, whatever the main thread is doing.
-    private fun onTestSidecarExit(@Suppress("UNUSED_PARAMETER") code: Int) {
-        if (tailcatStopping || !tailcatReady) return
-        probeFailure?.completeExceptionally(IOException(app.getString(R.string.connection_test_tailcat_stopped)))
+    // Signalled on the exit's confirmation, before the child shows as gone: during the start a busy key or a child that
+    // did not start fails the test at once, whatever its other sidecars are doing; once the test runs, a request that
+    // sees the child gone cannot pass it first, whatever the main thread is doing.
+    private fun onTestSidecarExit(code: Int) {
+        if (tailcatStopping) return
+        val reason = when {
+            code == 3 -> tailcatKeyInUse()
+            tailcatReady -> IOException(app.getString(R.string.connection_test_tailcat_stopped))
+            else -> IOException(app.getString(R.string.connection_test_tailcat_not_started))
+        }
+        probeFailure?.completeExceptionally(reason)
     }
 
     open suspend fun init() {
@@ -287,6 +293,8 @@ abstract class BoxInstance(val profile: ProxyEntity) : Closeable {
         withTimeoutOrNull(if (isConnectionTest) TAILCAT_TEST_START_MS else TAILCAT_SERVICE_START_MS) {
             for (process in tailcatProcesses.values) process.state.first { it != TailcatSidecarProcess.State.Starting }
         }
+        // A busy key is the reason, also when another sidecar did not start.
+        if (isConnectionTest && tailcatProcesses.values.any { it.lastExitCode == 3 }) throw tailcatKeyInUse()
         for (process in tailcatProcesses.values) {
             if (process.state.value == TailcatSidecarProcess.State.Listening) continue
             if (!isConnectionTest) {
