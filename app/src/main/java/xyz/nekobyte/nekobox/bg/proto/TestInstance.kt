@@ -45,6 +45,9 @@ open class ConnectionTestFailure(val code: String, message: String, cause: Throw
 /** A test's core could not take its config's WireGuard sessions: a core holds one of them, or they cannot be read. */
 class WireGuardSessionsUnavailable(code: String, message: String) : ConnectionTestFailure(code, message)
 
+/** A test's sidecar cannot run: the VPN or another test runs a sidecar with the profile's device key. */
+internal fun tailcatKeyInUse() = ConnectionTestFailure("tailcat_key_in_use", app.getString(R.string.connection_test_tailcat_key_in_use))
+
 /** Why a test cannot tell the WireGuard sessions of [identities]; null when it can. */
 internal fun unreadableWireGuard(identities: WireGuardIdentities): WireGuardSessionsUnavailable? = when {
     identities.malformed -> WireGuardSessionsUnavailable("invalid_config", app.getString(R.string.wireguard_config_unreadable))
