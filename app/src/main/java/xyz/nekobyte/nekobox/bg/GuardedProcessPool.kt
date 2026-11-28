@@ -48,8 +48,11 @@ class GuardedProcessPool(
         }
     }
 
-    /** What an exit does. Fatal: an exit within a second calls onFatal. Backoff: see [RestartBackoff]; never onFatal. */
-    enum class Restart { Fatal, Backoff }
+    /**
+     * What an exit does. Fatal: an exit within a second calls onFatal. Backoff: see [RestartBackoff]; never onFatal.
+     * Once: no restart, onGiveUp at the first exit.
+     */
+    enum class Restart { Fatal, Backoff, Once }
 
     inner class Guard(
         private val cmd: List<String>,
@@ -67,6 +70,9 @@ class GuardedProcessPool(
         // Stdout and exit arrive on separate threads: under this lock, a generation's events stop once its exit is seen.
         private val eventLock = Any()
         private var generation = 0
+
+        /** How many generations started. */
+        val generations get() = synchronized(stdinLock) { generation }
         private var exitedGeneration = 0
         private lateinit var process: Process
         private var commands: OutputStream? = null
@@ -204,6 +210,7 @@ class GuardedProcessPool(
                     currentExitChannel = null
                     exitChannel.close()
                     beforeExitHandled?.invoke()
+                    if (restart == Restart.Once) throw IOException("$cmdName exited (exit code: $exitCode)")
                     val uptime = SystemClock.elapsedRealtime() - startedAt
                     if (backoff == null && shouldFailAfterProcessExit(uptime)) {
                         throw IOException("$cmdName exited (exit code: $exitCode)")
@@ -222,7 +229,7 @@ class GuardedProcessPool(
                 }
             } catch (e: IOException) {
                 Logs.w("error occurred. stop guard: ${Commandline.toRedactedString(cmd)}")
-                if (backoff == null) this@GuardedProcessPool.launch(Dispatchers.Main.immediate) { onFatal(e) } else onGiveUp(e)
+                if (restart == Restart.Fatal) this@GuardedProcessPool.launch(Dispatchers.Main.immediate) { onFatal(e) } else onGiveUp(e)
             } finally {
                 // A stop ends this generation's events now, before its exit is confirmed.
                 synchronized(eventLock) { exitedGeneration = generation }
@@ -262,7 +269,7 @@ class GuardedProcessPool(
     /**
      * Starts and supervises one child. [stdin] is written as one line at every start. [clearEnvironment] gives the
      * child only [env] instead of this process's environment. [onExit] runs when a generation's exit is confirmed;
-     * [onStdout] gets each line with live false once that is so, for diagnostics only. [onGiveUp] replaces onFatal for [Restart.Backoff] when
+     * [onStdout] gets each line with live false once that is so, for diagnostics only. [onGiveUp] replaces onFatal for [Restart.Backoff] and [Restart.Once] when
      * supervision ends.
      */
     @MainThread

@@ -46,12 +46,19 @@ class ProxyInstance(profile: ProxyEntity, var service: BaseService.Interface? = 
         return WireGuardLease.acquire(identities.all, 2L * DataStore.connectionTestTimeout + TAILSCALE_READY_TIMEOUT_MS + 5_000)
     }
 
+    // A busy key does not fail the VPN: a sidecar of another process (a test's) is the child's to find, which waits for
+    // the key's lock, then exits key_busy and is started again later.
+    override val isConnectionTest get() = false
+
+    // The VPN's core serves protect_path from setAsMain on; without the VPN the sidecar is refused.
+    override fun tailcatProtectPath() = vpnProtectPath()
+
     override suspend fun init() {
         super.init()
         Logs.d(safeConfigDiagnostics(config, pluginConfigs.size))
     }
 
-    override fun launch() {
+    override suspend fun launch() {
         box.setAsMain()
         // The core keeps the server a group was last switched to as it ran, and would start with that one again.
         // This start is for the profile it was given, which its config names: what the core kept goes first, so

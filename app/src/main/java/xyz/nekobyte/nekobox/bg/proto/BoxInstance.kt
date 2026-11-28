@@ -2,6 +2,7 @@ package xyz.nekobyte.nekobox.bg.proto
 
 import android.os.SystemClock
 import kotlinx.coroutines.*
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.selects.select
 import libcore.BoxInstance
 import libcore.Libcore
@@ -38,6 +39,11 @@ internal fun mieruEnvironment(configFile: File) = mutableMapOf("MIERU_CONFIG_JSO
     }
 }
 
+// A test's sidecar waits 3 s for a key's lock that another process's sidecar holds, then exits key_busy: a test waits
+// long enough to tell that from a child that did not start. The service waits two seconds for all of its sidecars.
+private const val TAILCAT_TEST_START_MS = 4_000L
+private const val TAILCAT_SERVICE_START_MS = 2_000L
+
 abstract class BoxInstance(val profile: ProxyEntity) : Closeable {
     lateinit var config: ConfigBuildResult
     lateinit var box: BoxInstance
@@ -47,6 +53,31 @@ abstract class BoxInstance(val profile: ProxyEntity) : Closeable {
     private val cacheFiles = ArrayList<File>()
     private var stateLease: Closeable? = null
     private var wireGuardLease: Closeable? = null
+
+    // Each reservation is kept here as it is taken, so close releases it whatever stopped the core's start.
+    private val tailcatReservations = HashMap<String, TailcatLease.Reservation>()
+    private var tailcatClosed = false
+
+    /** The Tailcat sidecars this core started, by Tailcat profile id. */
+    internal val tailcatProcesses = LinkedHashMap<Long, TailcatSidecarProcess>()
+    private var tailcatProtect: TailcatProbeProtect? = null
+
+    // A test's probe in progress, which a sidecar that ends during it fails.
+    private var probeFailure: CompletableDeferred<Nothing>? = null
+
+    // Every sidecar listened: from then on a test's sidecar that exits fails it.
+    @Volatile
+    private var tailcatReady = false
+
+    // The core stops its sidecars: their exits are its own.
+    @Volatile
+    private var tailcatStopping = false
+
+    /**
+     * A connection test's core: its sidecars run once, it needs its keys at once, and it fails when one ends. The
+     * service's ([ProxyInstance]) restart theirs, and it waits a moment for a core of its own that is still stopping.
+     */
+    internal open val isConnectionTest: Boolean get() = true
 
     fun isInitialized() = ::config.isInitialized && ::box.isInitialized
 
@@ -89,6 +120,52 @@ abstract class BoxInstance(val profile: ProxyEntity) : Closeable {
         return WireGuardLease.tryAcquire(identities.all) ?: throw WireGuardSessionsUnavailable("wireguard_in_use", app.getString(R.string.connection_test_wireguard_in_use))
     }
 
+    /**
+     * Reserves the Tailcat identities of the config this core may start a sidecar for, in this process; a sidecar of
+     * another process is the child's own lock to find. A test's core needs each at once and fails when a core of this
+     * process has one. The service waits for each up to three seconds and leaves one still held without a sidecar.
+     */
+    internal open suspend fun reserveTailcat(identities: Set<String>) {
+        for (identity in identities) {
+            val reservation = if (isConnectionTest) {
+                TailcatLease.tryReserve(identity) ?: throw tailcatKeyInUse()
+            } else {
+                TailcatLease.reserve(identity, 3_000L) ?: continue
+            }
+            synchronized(tailcatReservations) {
+                if (tailcatClosed) {
+                    reservation.close()
+                    throw CancellationException("core closed")
+                }
+                tailcatReservations[identity] = reservation
+            }
+        }
+    }
+
+    /** Whether the service says the VPN is stopped with no tunnel held; a test's protect server asks. */
+    internal open fun vpnStopped(): Boolean = false
+
+    /** TAILCAT_PROTECT_PATH of this core's sidecars: a test's own protect server, which [close] closes after them. */
+    internal open fun tailcatProtectPath(): String? = (tailcatProtect ?: TailcatProbeProtect(tailcatTestProtection(::vpnStopped)).also { tailcatProtect = it }).name
+
+    internal open fun startSidecar(process: TailcatSidecarProcess, protectPath: String?) = process.start(protectPath = protectPath, restart = if (isConnectionTest) GuardedProcessPool.Restart.Once else GuardedProcessPool.Restart.Backoff, onExited = onSidecarExit)
+
+    /** What a sidecar's confirmed exit does: a test's fails the probe; the service's children restart on their own. */
+    internal val onSidecarExit: (code: Int) -> Unit get() = if (isConnectionTest) ::onTestSidecarExit else { _ -> }
+
+    // Signalled on the exit's confirmation, before the child shows as gone: during the start a busy key or a child that
+    // did not start fails the test at once, whatever its other sidecars are doing; once the test runs, a request that
+    // sees the child gone cannot pass it first, whatever the main thread is doing.
+    private fun onTestSidecarExit(code: Int) {
+        if (tailcatStopping) return
+        val reason = when {
+            code == 3 -> tailcatKeyInUse()
+            tailcatReady -> IOException(app.getString(R.string.connection_test_tailcat_stopped))
+            else -> IOException(app.getString(R.string.connection_test_tailcat_not_started))
+        }
+        probeFailure?.completeExceptionally(reason)
+    }
+
     open suspend fun init() {
         buildConfig()
         val nodes = config.tailscaleEndpoints.keys
@@ -107,6 +184,9 @@ abstract class BoxInstance(val profile: ProxyEntity) : Closeable {
         }
         currentCoroutineContext().ensureActive()
         wireGuardLease = leaseWireGuard(config.wireGuardIdentities)
+        currentCoroutineContext().ensureActive()
+        // A profile without a saved key has a new identity in each run: nothing to reserve.
+        reserveTailcat(config.tailcatSidecars.values.mapNotNullTo(LinkedHashSet()) { it.identity })
         currentCoroutineContext().ensureActive()
         for ((chain) in config.externalIndex) {
             for ((port, profile) in chain) {
@@ -135,7 +215,8 @@ abstract class BoxInstance(val profile: ProxyEntity) : Closeable {
         return file
     }
 
-    open fun launch() {
+    open suspend fun launch() {
+        startTailcat()
         val cacheDir = File(NekoBox.application.cacheDir, "tmpcfg")
         cacheDir.mkdirs()
         for ((chain) in config.externalIndex) {
@@ -188,6 +269,86 @@ abstract class BoxInstance(val profile: ProxyEntity) : Closeable {
         pending
     }
 
+    /**
+     * Starts the config's sidecars, one per identity, and waits for them to listen against one deadline, before the
+     * core starts. The service starts without one that does not listen in time: that profile stays inert. A test
+     * needs every one, tells a key a sidecar of another process holds from a child that did not start, and fails when
+     * one ends during it (a VPN start sweeps the test's children too).
+     */
+    internal suspend fun startTailcat() {
+        val started = HashSet<String>()
+        for ((id, sidecar) in config.tailcatSidecars) {
+            // One child per identity: a second would only find the key busy.
+            val identity = sidecar.identity
+            val reserved = identity == null || synchronized(tailcatReservations) { identity in tailcatReservations }
+            if (!reserved || (identity != null && !started.add(identity))) {
+                Logs.w("Tailcat sidecar: device key in use, not started")
+                continue
+            }
+            val process = TailcatSidecarProcess(sidecar)
+            tailcatProcesses[id] = process
+            startSidecar(process, tailcatProtectPath())
+        }
+        if (tailcatProcesses.isEmpty()) return
+        withTimeoutOrNull(if (isConnectionTest) TAILCAT_TEST_START_MS else TAILCAT_SERVICE_START_MS) {
+            for (process in tailcatProcesses.values) process.state.first { it != TailcatSidecarProcess.State.Starting }
+        }
+        // A busy key is the reason, also when another sidecar did not start.
+        if (isConnectionTest && tailcatProcesses.values.any { it.lastExitCode == 3 }) throw tailcatKeyInUse()
+        for (process in tailcatProcesses.values) {
+            if (process.state.value == TailcatSidecarProcess.State.Listening) continue
+            if (!isConnectionTest) {
+                Logs.w("Tailcat sidecar: not listening, the profile stays without it")
+                continue
+            }
+            if (process.lastExitCode == 3) throw tailcatKeyInUse()
+            throw IOException(app.getString(R.string.connection_test_tailcat_not_started))
+        }
+        tailcatReady = true
+        // One that ended after it listened and before the line above, whose exit handler did not see the test ready:
+        // its exit code is set before that handler reads the flag, so one of the two sees the other.
+        if (isConnectionTest && tailcatProcesses.values.any { it.lastExitCode != null }) {
+            throw IOException(app.getString(R.string.connection_test_tailcat_stopped))
+        }
+    }
+
+    // Stops every sidecar and releases its identity only once its exit is confirmed: the child's own lock lasts until
+    // then, and a reservation released earlier would let this process start a second child that finds the key busy.
+    // An exit confirmed later releases that sidecar's identity then; the test's protect server is closed after the last.
+    @OptIn(DelicateCoroutinesApi::class)
+    private fun stopTailcat() {
+        tailcatStopping = true
+        val protect = tailcatProtect
+        tailcatProtect = null
+        val reservations = synchronized(tailcatReservations) {
+            tailcatClosed = true
+            HashMap(tailcatReservations).also { tailcatReservations.clear() }
+        }
+        val pending = ArrayList<Job>()
+        for ((id, process) in tailcatProcesses) {
+            val reservation = config.tailcatSidecars[id]?.identity?.let { reservations.remove(it) }
+            if (process.stopBlocking()) {
+                reservation?.close()
+            } else {
+                pending += GlobalScope.launch(Dispatchers.IO) {
+                    process.state.first { it == TailcatSidecarProcess.State.Stopped }
+                    reservation?.close()
+                }
+            }
+        }
+        tailcatProcesses.clear()
+        // Identities whose sidecar was not started.
+        reservations.values.forEach { it.close() }
+        if (pending.isEmpty()) {
+            protect?.close()
+        } else if (protect != null) {
+            GlobalScope.launch(Dispatchers.IO) {
+                pending.joinAll()
+                protect.close()
+            }
+        }
+    }
+
     suspend fun awaitExternalProcessesReady(strict: Boolean = false) {
         if (!::processes.isInitialized || processes.processCount == 0) return
         val ports = config.externalIndex.flatMap { it.chain.keys }.distinct()
@@ -210,6 +371,7 @@ abstract class BoxInstance(val profile: ProxyEntity) : Closeable {
     internal suspend fun <T> runProbe(query: suspend () -> T): T = withContext(Dispatchers.IO) {
         supervisorScope {
             val failure = CompletableDeferred<Nothing>()
+            probeFailure = failure
             processes = GuardedProcessPool { failure.completeExceptionally(it) }
             val worker = async {
                 init()
@@ -251,7 +413,11 @@ abstract class BoxInstance(val profile: ProxyEntity) : Closeable {
     override fun close() {
         try {
             try {
-                if (::processes.isInitialized) processes.close(GlobalScope + Dispatchers.IO)
+                try {
+                    stopTailcat()
+                } finally {
+                    if (::processes.isInitialized) processes.close(GlobalScope + Dispatchers.IO)
+                }
             } finally {
                 if (::box.isInitialized) box.close()
             }

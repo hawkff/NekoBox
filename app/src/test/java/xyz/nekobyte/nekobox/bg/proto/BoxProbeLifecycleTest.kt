@@ -239,7 +239,7 @@ class BoxProbeLifecycleTest {
                 config = prepared(node)
             }
 
-            override fun launch() = Unit
+            override suspend fun launch() = Unit
 
             override fun close() {
                 super.close()
@@ -320,7 +320,7 @@ class BoxProbeLifecycleTest {
             config = preparedConfig
         }
 
-        override fun launch() = Unit
+        override suspend fun launch() = Unit
     }
 
     private fun node() = ProxyEntity(groupId = 1).putBean(TailscaleBean().apply { initializeDefaultValues() }).also {
@@ -367,7 +367,7 @@ class BoxProbeLifecycleTest {
             published.set(true)
         }
 
-        override fun launch() {
+        override suspend fun launch() {
             check(processes.processCount == 0)
             if (external) processes.processCount = 1
             launched.set(true)

@@ -44,9 +44,13 @@ internal const val HANDSHAKE_RETRY_WINDOW_MS = 5_500L
  */
 internal fun testRunningPath(config: ConfigBuildResult, core: RunningCore, profileId: Long, fingerprint: String, answerUrl: String): JSONObject {
     val result = JSONObject()
-    val path = config.paths[profileId] ?: return result.put("result", "not_running")
+
+    // Not running lets the caller start a core of its own: only while this core still runs, so a stop or a
+    // replacement that began meanwhile is not raced.
+    fun notRunning() = result.put("result", if (core.running) "not_running" else "stopping")
+    val path = config.paths[profileId] ?: return notRunning()
     // A full custom config runs as written, on its default route.
-    val tag = if (path.defaultRoute) null else config.profileTagMap[profileId] ?: return result.put("result", "not_running")
+    val tag = if (path.defaultRoute) null else config.profileTagMap[profileId] ?: return notRunning()
     // A result is for the path the caller was asked to test, which an edit since the start does not reach. A path
     // that cannot be compared, on either side, a reconnect would not make comparable.
     if (path.fingerprint == null || fingerprint.isEmpty()) return result.put("result", "unverifiable")
