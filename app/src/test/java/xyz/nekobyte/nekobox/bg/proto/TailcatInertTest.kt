@@ -121,6 +121,19 @@ class TailcatInertTest {
     }
 
     @Test
+    fun aNameThatCouldHoldAnAddressOrAKeyIsShownAsTheProfilesNumber() {
+        // Fictional: shaped like what a paste of the address or the key would leave in the name.
+        val first = tailcat("Mac privkey:" + "1".repeat(16), "test.ssh", key = "1")
+        val twin = tailcat("Twin tcEXAMPLEonlyNOTaREALaddress" + "B".repeat(40), "test.term", key = "1")
+        val config = ConfigBuilderTestEnv.io { buildConfig(main) }
+        val inert = inertTailcatProfiles(config, emptyMap(), emptyList())
+        assertEquals(TailcatInert("#${first.id}", app.getString(R.string.tailcat_key_busy)), inert[first.id])
+        assertEquals(TailcatInert("#${twin.id}", app.getString(R.string.tailcat_key_shared, "#${first.id}")), inert[twin.id])
+        assertEquals("Mac", tailcatLabel(ProxyEntity(id = 3).putBean(TailcatBean().apply { name = "Mac" })))
+        assertEquals("#4", tailcatLabel(ProxyEntity(id = 4).putBean(TailcatBean().apply { name = "a".repeat(40) })))
+    }
+
+    @Test
     fun proxyOnlyModeNamesTheProfilesWithApps() {
         DataStore.serviceMode = Key.MODE_PROXY
         val mac = tailcat("Mac", "test.ssh")

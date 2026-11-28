@@ -32,6 +32,12 @@ internal class TailcatInertBoard(private val broadcast: (String) -> Unit, privat
     }
 }
 
+// A name that could carry an address or a key, as one pasted into it would: a key's prefix, or a long unbroken token.
+private val CREDENTIAL_SHAPED = Regex("""(?:privkey|nodekey|discokey):|[A-Za-z0-9_+/=-]{40,}""", RegexOption.IGNORE_CASE)
+
+/** The name a Tailcat state gives [profile] in the notification and on the screens: its own, or its number. */
+internal fun tailcatLabel(profile: ProxyEntity) = profile.displayName().let { if (CREDENTIAL_SHAPED.containsMatchIn(it)) "#${profile.id}" else it }
+
 /** Why a profile's sidecar is held stopped: a package change that touches its apps is being applied, or packages cannot be read. */
 enum class TailcatHold { Applying, Unavailable }
 
@@ -42,7 +48,7 @@ enum class TailcatHold { Applying, Unavailable }
  */
 internal fun inertTailcatProfiles(config: ConfigBuildResult, processes: Map<Long, TailcatSidecarProcess>, withoutVpn: List<ProxyEntity>, held: Map<Long, TailcatHold> = emptyMap()): Map<Long, TailcatInert> {
     val inert = LinkedHashMap<Long, TailcatInert>()
-    for (profile in withoutVpn) inert[profile.id] = TailcatInert(profile.displayName(), app.getString(R.string.tailcat_needs_vpn))
+    for (profile in withoutVpn) inert[profile.id] = TailcatInert(tailcatLabel(profile), app.getString(R.string.tailcat_needs_vpn))
     fun profileOf(tag: String) = config.trafficMap[tag]?.singleOrNull()?.takeIf { it.requireBean() is TailcatBean }
     for ((id, tag) in config.profileTagMap) {
         val profile = profileOf(tag) ?: continue
@@ -51,7 +57,7 @@ internal fun inertTailcatProfiles(config: ConfigBuildResult, processes: Map<Long
             // Built without a sidecar: an earlier profile of the config runs this device key.
             val identity = TailcatConfig.identity(profile.requireBean() as TailcatBean)
             val first = config.tailcatSidecars.values.firstOrNull { identity != null && it.identity == identity }?.let { profileOf(it.tag) } ?: continue
-            app.getString(R.string.tailcat_key_shared, first.displayName())
+            app.getString(R.string.tailcat_key_shared, tailcatLabel(first))
         } else if (held[id] != null) {
             app.getString(if (held[id] == TailcatHold.Applying) R.string.tailcat_apps_changing else R.string.tailcat_apps_unavailable)
         } else {
@@ -66,7 +72,7 @@ internal fun inertTailcatProfiles(config: ConfigBuildResult, processes: Map<Long
                 TailcatSidecarProcess.Problem.RelayList -> app.getString(R.string.tailcat_relay_list_unavailable)
             }
         }
-        inert[id] = TailcatInert(profile.displayName(), reason)
+        inert[id] = TailcatInert(tailcatLabel(profile), reason)
     }
     return inert
 }
