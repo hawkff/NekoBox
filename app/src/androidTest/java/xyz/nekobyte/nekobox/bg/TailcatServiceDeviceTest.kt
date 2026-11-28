@@ -57,6 +57,10 @@ class TailcatServiceDeviceTest {
     private val upstream = SocksUpstream("w5-upstream-ok")
     private val api = LocalApiAccess.fresh().copy(port = 19093)
     private var apiBefore: LocalApiAccess.Config? = null
+
+    // Set once this test wrote its own API settings: a skipped test leaves the installation's as they are.
+    private var apiInstalled = false
+    private var connected = false
     private var activity: ActivityScenario<MainActivity>? = null
     private var groupId = 0L
     private var main = 0L
@@ -100,6 +104,7 @@ class TailcatServiceDeviceTest {
         }
         apiBefore = LocalApiAccess.read(context)
         LocalApiAccess.write(context, api)
+        apiInstalled = true
         activity = ActivityScenario.launch(MainActivity::class.java)
         await("the local API") { runCatching { call("app.status").has("package") }.getOrDefault(false) }
         groupId = call("groups.create", JSONObject().put("name", "W5 Tailcat")).getLong("id")
@@ -113,6 +118,7 @@ class TailcatServiceDeviceTest {
             DataStore.configurationStore.awaitWrites()
         }
         watching.connect(context, watcher)
+        connected = true
         await("the service binder") { service != null }
     }
 
@@ -121,13 +127,15 @@ class TailcatServiceDeviceTest {
         try {
             stopVpn()
         } finally {
-            watching.disconnect(context)
+            if (connected) watching.disconnect(context)
             upstream.close()
             try {
                 if (groupId != 0L) call("groups.delete", JSONObject().put("id", groupId).put("confirm", true))
             } finally {
-                LocalApiAccess.write(context, apiBefore ?: api.copy(enabled = false))
-                context.stopService(Intent(context, LocalApiService::class.java))
+                if (apiInstalled) {
+                    LocalApiAccess.write(context, apiBefore ?: api.copy(enabled = false))
+                    context.stopService(Intent(context, LocalApiService::class.java))
+                }
                 activity?.close()
                 runBlocking(Dispatchers.IO) {
                     saved?.let {
