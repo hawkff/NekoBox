@@ -533,6 +533,26 @@ class ConfigBuilderTailcatTest {
     }
 
     @Test
+    fun aCaseOnlyChangeToDataInAKeptRefusal_failsTheBuild() {
+        val mac = tailcat("Mac", "test.ssh", exitNode = true)
+        rules(RuleEntity(name = "wifi", domains = "wifi.example", outbound = mac.id, config = """{"interface_address":{"wlan0":["192.168.1.0/24"]}}"""))
+        val rules = routeRules(JSONObject(build().config))
+        val refusal = rules.indexOfFirst { it.has("interface_address") }
+        assertEquals("reject", rules[refusal].getString("action"))
+        fun withRules(list: List<JSONObject>) = JSONObject().put("route", JSONObject().put("rules", JSONArray(list))).toString()
+        // The core matches interface names as written: WLAN0 is another interface, and the refusal would stop matching.
+        DataStore.globalCustomConfig = withRules(
+            rules.toMutableList().apply {
+                set(refusal, JSONObject(get(refusal).toString()).put("interface_address", JSONObject().put("WLAN0", JSONArray(listOf("192.168.1.0/24")))))
+            },
+        )
+        assertEquals(app.getString(R.string.tailcat_custom_reserved), assertThrows(IllegalArgumentException::class.java) { build() }.message)
+        // The same rules as written are what was built.
+        DataStore.globalCustomConfig = withRules(rules)
+        build()
+    }
+
+    @Test
     fun aRuleSetNamedInAnySpellingByARefusal_isKeptAsBuilt() {
         val mac = tailcat("Mac", "test.ssh", exitNode = true)
         rules(RuleEntity(name = "set", ruleset = "rssite:https://rules.example/exit.srs", outbound = -1))

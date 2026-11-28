@@ -126,6 +126,15 @@ object TailcatConfig {
         else -> element
     }
 
+    // A member of a tree as written, by the names the core reads, one level each: the original of what [normalized]
+    // made, which has one spelling for each.
+    private fun JsonElement?.at(vararg names: String): JsonElement? = names.fold(this) { element, name ->
+        (element as? JsonObject)?.entrySet()?.firstOrNull { it.key.lowercase() == name }?.value
+    }
+
+    // The tag of an item as written, as the core reads it.
+    private fun tagOf(item: JsonElement) = normalized(item)?.fields()?.text("tag")
+
     // An object of a [normalized] tree by its names; null for anything else.
     private fun JsonElement?.fields(): Map<String, JsonElement>? = (this as? JsonObject)?.entrySet()?.associate { it.key to it.value }
 
@@ -240,7 +249,9 @@ object TailcatConfig {
 
     /**
      * What custom JSON broke in [finalTree], the finished tree, of the boundary built in [builtTree], the same tree
-     * before custom JSON was merged in, both read [normalized]: null when nothing; the Tailcat tag a broken permit or
+     * before custom JSON was merged in. Options and items are found in copies [normalized], but what must be as built
+     * is compared as written: names of data, such as interface names, are matched by the core as they are. Null
+     * when nothing; the Tailcat tag a broken permit or
      * reference concerns; [RESERVED] otherwise, also when a tree cannot be read so. The first [routeHead] route rules (hijack-dns, B1, B2, sniffing and resolving, B3, and through the
      * last permit or refusal made of a user rule that names a Tailcat profile) and [dnsHead] DNS
      * rules (the D block) must be as built, and so must the rule sets those route rules match by and the tunnel
@@ -260,32 +271,31 @@ object TailcatConfig {
         val route = root["route"].fields() ?: return RESERVED
         val dns = root["dns"].fields() ?: return RESERVED
         val builtRoute = built["route"].asJsonObject
-        val builtDns = built["dns"].asJsonObject
         fun headAsBuilt(final: JsonElement?, asBuilt: JsonElement?, size: Int): Boolean {
             val list = final as? JsonArray ?: return false
             val builtList = asBuilt as JsonArray
             return list.size() >= size && (0 until size).all { list[it] == builtList[it] }
         }
-        if (!headAsBuilt(route["rules"], builtRoute["rules"], routeHead) || !headAsBuilt(dns["rules"], builtDns["rules"], dnsHead)) return RESERVED
+        if (!headAsBuilt(finalTree.at("route", "rules"), builtTree.at("route", "rules"), routeHead) || !headAsBuilt(finalTree.at("dns", "rules"), builtTree.at("dns", "rules"), dnsHead)) return RESERVED
         // The rule sets those rules match by are defined apart from them: a changed definition would change what a
         // permit sends or a refusal refuses. Each is defined once and as built.
-        val builtSets = (builtRoute["rule_set"] as? JsonArray)?.toList().orEmpty()
-        val sets = listable(route["rule_set"]) ?: return RESERVED
+        val builtSets = listable(builtTree.at("route", "rule_set")).orEmpty()
+        val sets = listable(finalTree.at("route", "rule_set")) ?: return RESERVED
         for (tag in (0 until routeHead).flatMap { ruleSetTags(builtRoute["rules"].asJsonArray[it]) }.toSet()) {
-            if (sets.filter { it.fields()?.text("tag") == tag } != builtSets.filter { it.asJsonObject["tag"]?.asString == tag }) return RESERVED
+            if (sets.filter { tagOf(it) == tag } != builtSets.filter { tagOf(it) == tag }) return RESERVED
         }
 
         val inbounds = objects(root["inbounds"]) ?: return RESERVED
         if (inbounds.any { it == null }) return RESERVED
-        val builtTun = built["inbounds"]?.asJsonArray?.filter { it.asJsonObject["tag"]?.asString == TUN_INBOUND }.orEmpty()
-        val tun = config["inbounds"]?.asJsonArray?.filter { it.fields()?.text("tag") == TUN_INBOUND }.orEmpty()
+        val builtTun = listable(builtTree.at("inbounds")).orEmpty().filter { tagOf(it) == TUN_INBOUND }
+        val tun = listable(finalTree.at("inbounds")).orEmpty().filter { tagOf(it) == TUN_INBOUND }
         if (tun != builtTun) return RESERVED
 
         val items = (objects(root["outbounds"]) ?: return RESERVED) + (objects(root["endpoints"]) ?: return RESERVED)
         if (items.any { it == null }) return RESERVED
-        val tailcat = (listable(config["outbounds"]).orEmpty() + listable(config["endpoints"]).orEmpty())
-            .filter { it.fields()?.text("type")?.equals("tailcat", ignoreCase = true) == true }
-        generated.firstOrNull { item -> tailcat.count { it == item } != 1 }?.let { return it["tag"].asString }
+        val tailcat = (listable(finalTree.at("outbounds")).orEmpty() + listable(finalTree.at("endpoints")).orEmpty())
+            .filter { normalized(it)?.fields()?.text("type")?.equals("tailcat", ignoreCase = true) == true }
+        builtOutbounds.firstOrNull { item -> tailcat.count { it == item } != 1 }?.let { return tagOf(it) ?: RESERVED }
         // A hand-written one, which debug builds take, would reach a running sidecar past every permit.
         if (permits.isNotEmpty() && tailcat.size != generated.size) return RESERVED
         permits.keys.firstOrNull { tag -> items.count { it!!.text("tag") == tag } != 1 }?.let { return it }
@@ -300,8 +310,8 @@ object TailcatConfig {
             dnsPermits[dnsFinal]?.let { return it }
             // D1's server, once and as built: another would forward server.tailcat upstream or answer from a range the
             // VPN does not route.
-            val builtFake = (builtDns["servers"] as JsonArray).filter { it.asJsonObject["tag"]?.asString == FAKE_DNS_SERVER }
-            val fake = listable(dns["servers"]).orEmpty().filter { it.fields()?.text("tag") == FAKE_DNS_SERVER }
+            val builtFake = listable(builtTree.at("dns", "servers")).orEmpty().filter { tagOf(it) == FAKE_DNS_SERVER }
+            val fake = listable(finalTree.at("dns", "servers")).orEmpty().filter { tagOf(it) == FAKE_DNS_SERVER }
             if (builtFake.size != 1 || fake != builtFake) return RESERVED
         }
 
