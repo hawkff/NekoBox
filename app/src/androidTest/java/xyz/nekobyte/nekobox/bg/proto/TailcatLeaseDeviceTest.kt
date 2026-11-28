@@ -21,7 +21,6 @@ import org.json.JSONObject
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
-import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -69,14 +68,12 @@ class TailcatLeaseDeviceTest {
         assertTrue(first.awaitListening())
         // The name the app computes is the file the sidecar locks.
         assertTrue(File(noBackup, "tailcat-locks/$identity.lock").isFile)
-        assertNull(TailcatLease.tryReserve(identity, precheck = true))
         // Another socket name does not make it another identity.
         val second = child(key.privateKey, identity, "w3-one-b")
         assertFalse(second.awaitListening(5_000L))
         assertEquals("key_busy", second.lastError)
         assertTrue(second.stop())
         assertTrue(first.stop())
-        TailcatLease.tryReserve(identity, precheck = true)!!.close()
     }
 
     @Test
@@ -96,7 +93,7 @@ class TailcatLeaseDeviceTest {
         }
         val protect = probe.runProbe {
             assertEquals(TailcatSidecarProcess.State.Listening, probe.tailcatProcesses.getValue(31L).state.value)
-            assertNull(TailcatLease.tryReserve(identity, precheck = false))
+            assertNull(TailcatLease.tryReserve(identity))
             val socket = noBackup.list()!!.single { it.startsWith("tailcat-probe-${Os.getpid()}-") }
             val mode = Os.lstat(File(noBackup, socket).path).st_mode
             assertTrue(OsConstants.S_ISSOCK(mode))
@@ -104,7 +101,7 @@ class TailcatLeaseDeviceTest {
             socket
         }
         // After the child's confirmed exit: the key is free and the protect server gone.
-        TailcatLease.tryReserve(identity, precheck = true)!!.close()
+        TailcatLease.tryReserve(identity)!!.close()
         assertFalse(File(noBackup, protect).exists())
         assertTrue(tailcatChildren(Os.getpid()).isEmpty())
     }
@@ -116,8 +113,8 @@ class TailcatLeaseDeviceTest {
         assertTrue(gate("start", spec(key.privateKey, "w3-bg"))!!.startsWith("state=Listening"))
         val bg = serviceProcess()
         val bgChild = tailcatChildren(bg).single()
-        assertNull(TailcatLease.tryReserve(identity, precheck = true))
-        // A test of a profile with that key in this process starts no second child.
+        // A test of a profile with that key in this process: its child finds the key's lock held and exits key_busy;
+        // the test says the key is in use and leaves no child behind.
         val before = tailcatChildren(null)
         val failure = runCatching { TestInstance(ProxyEntity(id = 32, groupId = 1), TailcatAccess.STATUS_URL, 3_000, prepared(32, key.privateKey, identity)).doTest() }.exceptionOrNull()
         assertEquals("tailcat_key_in_use", (failure as ConnectionTestFailure).code)
@@ -138,20 +135,12 @@ class TailcatLeaseDeviceTest {
         assertTrue(gate("start", spec(key.privateKey, "w3-killed"))!!.startsWith("state=Listening"))
         val bg = serviceProcess()
         val bgChild = tailcatChildren(bg).single()
-        assertNull(TailcatLease.tryReserve(identity, precheck = true))
         Os.kill(bg, OsConstants.SIGKILL)
         // The child's stdin closes with its parent: it exits, and its lock goes with it.
         val deadline = System.nanoTime() + 10_000_000_000L
-        var reservation: TailcatLease.Reservation? = null
-        while (reservation == null && System.nanoTime() < deadline) {
-            reservation = TailcatLease.tryReserve(identity, precheck = true)
-            Thread.sleep(20)
-        }
-        assertNotNull(reservation)
-        reservation!!.close()
         while (alive(bgChild) && System.nanoTime() < deadline) Thread.sleep(20)
         assertFalse(alive(bgChild))
-        // The key is this process's now: its own child takes the lock without waiting for anyone.
+        // A child of this process takes the lock within two seconds, so without waiting the three a held lock costs.
         val mine = child(key.privateKey, identity, "w3-after-kill")
         assertTrue(mine.awaitListening())
         // Past the key's lock: its next step refuses the fictional address.

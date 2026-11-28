@@ -41,7 +41,6 @@ class TailcatBoxLifecycleTest {
     val folder = TemporaryFolder()
 
     private val logSink = Logs.sink
-    private val originalDirectory = TailcatLease.directory
     private val keyed = TailcatSidecar("Mac", "tailcat/9-test.sock", """{"v":1}""", "id-0123456789abcdef0123456789abcdef")
     private val keyless = TailcatSidecar("Pi", "tailcat/10-test.sock", """{"v":1}""", null)
 
@@ -51,15 +50,12 @@ class TailcatBoxLifecycleTest {
         ConfigBuilderTestEnv.reset()
         Logs.sink = {}
         Dispatchers.setMain(Dispatchers.Unconfined)
-        val directory = folder.newFolder()
-        TailcatLease.directory = { directory }
     }
 
     @After
     fun tearDown() {
         Dispatchers.resetMain()
         Logs.sink = logSink
-        TailcatLease.directory = originalDirectory
     }
 
     @Test
@@ -67,13 +63,13 @@ class TailcatBoxLifecycleTest {
         val (script, out) = listeningChild()
         val probe = Probe(mapOf(9L to keyed), script)
         val pid = probe.runProbe {
-            assertNull(TailcatLease.tryReserve(keyed.identity!!, precheck = false))
+            assertNull(TailcatLease.tryReserve(keyed.identity!!))
             out.awaitFile("pid").readText().trim()
         }
         assertEquals(listOf(setOf(keyed.identity)), probe.reserved)
         assertEquals("tailcat-test-protect", File(out, "protect").readText().trim())
         assertFalse(File("/proc/$pid").exists())
-        TailcatLease.tryReserve(keyed.identity!!, precheck = false)!!.close()
+        TailcatLease.tryReserve(keyed.identity!!)!!.close()
     }
 
     @Test
@@ -87,12 +83,12 @@ class TailcatBoxLifecycleTest {
     @Test
     fun aKeyThisProcessRunsFailsTheTestBeforeAnySidecarStarts() = runBlocking {
         val (script, out) = listeningChild()
-        TailcatLease.tryReserve(keyed.identity!!, precheck = false)!!.use {
+        TailcatLease.tryReserve(keyed.identity!!)!!.use {
             val failure = runCatching { Probe(mapOf(9L to keyed), script).runProbe { 1 } }.exceptionOrNull()
             assertEquals("tailcat_key_in_use", (failure as ConnectionTestFailure).code)
         }
         assertFalse(File(out, "pid").exists())
-        TailcatLease.tryReserve(keyed.identity!!, precheck = false)!!.close()
+        TailcatLease.tryReserve(keyed.identity!!)!!.close()
     }
 
     @Test
@@ -107,7 +103,7 @@ class TailcatBoxLifecycleTest {
         )
         val failure = runCatching { Probe(mapOf(9L to keyed), script).runProbe { 1 } }.exceptionOrNull()
         assertEquals("tailcat_key_in_use", (failure as ConnectionTestFailure).code)
-        TailcatLease.tryReserve(keyed.identity!!, precheck = false)!!.close()
+        TailcatLease.tryReserve(keyed.identity!!)!!.close()
     }
 
     @Test
@@ -128,12 +124,12 @@ class TailcatBoxLifecycleTest {
         probe.runProbe { out.awaitFile("pid") }
         val pid = File(out, "pid").readText().trim()
         assertTrue(File("/proc/$pid").exists())
-        assertNull(TailcatLease.tryReserve(keyed.identity!!, precheck = false))
+        assertNull(TailcatLease.tryReserve(keyed.identity!!))
         withTimeout(10_000L) { probe.started.single().state.first { it == TailcatSidecarProcess.State.Stopped } }
         assertFalse(File("/proc/$pid").exists())
         withTimeout(5_000L) {
             while (true) {
-                TailcatLease.tryReserve(keyed.identity!!, precheck = false)?.let { return@withTimeout it.close() }
+                TailcatLease.tryReserve(keyed.identity!!)?.let { return@withTimeout it.close() }
                 delay(20)
             }
         }

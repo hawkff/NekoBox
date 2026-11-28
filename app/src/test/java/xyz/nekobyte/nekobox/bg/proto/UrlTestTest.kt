@@ -39,20 +39,17 @@ class UrlTestTest {
     private val answerUrls = mutableListOf<String>()
     private val links = mutableListOf<String>()
     private val originalDirectory = WireGuardLease.directory
-    private val originalTailcatDirectory = TailcatLease.directory
 
     @Before
     fun setUp() {
         ConfigBuilderTestEnv.reset()
         val directory = temporary.newFolder()
         WireGuardLease.directory = { directory }
-        TailcatLease.directory = { directory }
     }
 
     @After
     fun tearDown() {
         WireGuardLease.directory = originalDirectory
-        TailcatLease.directory = originalTailcatDirectory
     }
 
     // A Tailcat profile's test config: its sidecar, with the lease name of its saved key, and its path.
@@ -84,7 +81,7 @@ class UrlTestTest {
         assertEquals("reconnect_required", failure { UrlTest { service }.doTest(profile, tailcat) }.code)
         assertEquals("reconnect_required", failure { UrlTest { service }.check(profile, "https://trace.example/", tailcat) }.code)
         // No sidecar of the test's own: its key was never reserved.
-        TailcatLease.tryReserve("id-0123456789abcdef0123456789abcdef", precheck = true)!!.close()
+        TailcatLease.tryReserve("id-0123456789abcdef0123456789abcdef")!!.close()
     }
 
     @Test
@@ -98,13 +95,13 @@ class UrlTestTest {
             assertEquals("vpn_changing", failure { UrlTest { service }.doTest(profile, tailcat) }.code)
             assertEquals("vpn_changing", failure { UrlTest { service }.check(profile, "https://trace.example/", tailcat) }.code)
         }
-        TailcatLease.tryReserve("id-0123456789abcdef0123456789abcdef", precheck = true)!!.close()
+        TailcatLease.tryReserve("id-0123456789abcdef0123456789abcdef")!!.close()
     }
 
     @Test
     fun aTailcatProfileTheVpnDoesNotRunIsTestedWithASidecarOfItsOwnUnderItsKey() = runTest {
         // Another core of this process runs the key: the test's own sidecar would only find it busy.
-        TailcatLease.tryReserve("id-0123456789abcdef0123456789abcdef", precheck = false)!!.use {
+        TailcatLease.tryReserve("id-0123456789abcdef0123456789abcdef")!!.use {
             for (service in listOf(binder({ BaseService.State.Stopped }) { tested(1) }, binder({ BaseService.State.Connected }) { reply("not_running") })) {
                 assertEquals("tailcat_key_in_use", failure { UrlTest { service }.doTest(profile, tailcat) }.code)
                 assertEquals("tailcat_key_in_use", failure { UrlTest { service }.check(profile, "https://trace.example/", tailcat) }.code)

@@ -99,13 +99,14 @@ abstract class BoxInstance(val profile: ProxyEntity) : Closeable {
     }
 
     /**
-     * The Tailcat identities of the config this core may start a sidecar for. A test's core needs all of them now and
-     * fails when a core of this process or a live sidecar of any process runs one: it does not wait for it.
+     * The Tailcat identities of the config this core may start a sidecar for, in this process; a sidecar of another
+     * process is the child's own lock to find. A test's core needs all of them now and fails when a core of this
+     * process has one: it does not wait for it.
      */
     internal open suspend fun reserveTailcat(identities: Set<String>): Map<String, TailcatLease.Reservation> {
         val taken = HashMap<String, TailcatLease.Reservation>()
         for (identity in identities) {
-            taken[identity] = TailcatLease.tryReserve(identity, precheck = true) ?: run {
+            taken[identity] = TailcatLease.tryReserve(identity) ?: run {
                 taken.values.forEach { it.close() }
                 throw tailcatKeyInUse()
             }
