@@ -574,10 +574,29 @@ abstract class BoxInstance(val profile: ProxyEntity) : Closeable {
         }
     }
 
-    // After the native core closed: this core's holds go, before a successor starts, which may have the same tags.
-    private fun openTailcatAdmission() = synchronized(tailcatProcesses) {
-        tailcatAdmissionHeld.forEach { (tag, owner) -> TailcatAdmission.release(tag, owner) }
-        tailcatAdmissionHeld.clear()
+    // Set once a native close of this core failed: none of its holds is released after that, whatever a later close
+    // returns (libcore answers a repeated close without retrying the cleanup).
+    @Volatile
+    private var nativeCloseFailed = false
+
+    // After the native core closed: this core's holds go, before a successor starts, which may have the same tags. A
+    // close that failed may leave an endpoint running: no hold goes, and the failure goes on. No successor follows in
+    // this process: every service close runs in BaseService.killProcesses() -> data.proxy?.closeAndPersist() inside
+    // runOnMainDispatcher, where the failure is uncaught; CrashHandler (set for every process in NekoBox.kt) restarts the
+    // app with ProcessPhoenix and :bg ends, and with it libcore's holds and DNS listeners. The sidecars exit as their
+    // stdin closes (libtailcat/README.md).
+    private fun closeNativeThenOpenTailcat() {
+        try {
+            closeNative()
+        } catch (e: Throwable) {
+            nativeCloseFailed = true
+            throw e
+        }
+        if (nativeCloseFailed) return
+        synchronized(tailcatProcesses) {
+            tailcatAdmissionHeld.forEach { (tag, owner) -> TailcatAdmission.release(tag, owner) }
+            tailcatAdmissionHeld.clear()
+        }
     }
 
     /** Closes the native core. */
@@ -596,11 +615,7 @@ abstract class BoxInstance(val profile: ProxyEntity) : Closeable {
                     if (::processes.isInitialized) processes.close(GlobalScope + Dispatchers.IO)
                 }
             } finally {
-                try {
-                    closeNative()
-                } finally {
-                    openTailcatAdmission()
-                }
+                closeNativeThenOpenTailcat()
             }
         } finally {
             cacheFiles.removeAll {

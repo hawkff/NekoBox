@@ -78,7 +78,10 @@ class TailcatRevocationTest {
     @After
     fun tearDown() {
         scope.cancel()
-        cores.forEach { it.close() }
+        cores.forEach {
+            it.nativeCloseFails = false
+            it.close()
+        }
         if (::short.isInitialized) short.delete()
         TailcatAdmission.native = admission
         Logs.sink = logSink
@@ -156,9 +159,13 @@ class TailcatRevocationTest {
         var closingNative: CountDownLatch? = null
         val nativeClosing = CountDownLatch(1)
 
+        // Set: the native core's close fails, as a panic in one of its cleanups makes it.
+        var nativeCloseFails = false
+
         override fun closeNative() {
             nativeClosing.countDown()
             closingNative?.await()
+            if (nativeCloseFails) throw IllegalStateException("close: panic in an endpoint's cleanup")
         }
         val reaped = mutableListOf<TailcatSidecarProcess>()
 
@@ -252,6 +259,20 @@ class TailcatRevocationTest {
         assertFalse(admitted(8))
         core.close()
         assertTrue(admitted(7) && admitted(8))
+    }
+
+    @Test
+    fun aNativeCloseThatFailsReleasesNoHoldNotEvenOnALaterClose() {
+        val core = started()
+        await("both sidecars") { dials(7) && dials(8) }
+        core.nativeCloseFails = true
+        assertTrue(runCatching { core.close() }.exceptionOrNull() is IllegalStateException)
+        // The endpoint the failed cleanup may have left keeps both outbounds refused until the process ends.
+        assertFalse(admitted(7) || admitted(8))
+        // A later close whose native close returns normally, as libcore's repeated close does, releases nothing either.
+        core.nativeCloseFails = false
+        core.close()
+        assertFalse(admitted(7) || admitted(8))
     }
 
     @Test
