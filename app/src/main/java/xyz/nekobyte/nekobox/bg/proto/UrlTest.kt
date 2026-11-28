@@ -26,6 +26,7 @@ class UrlTest(private val service: () -> INekoBoxService?) {
      * answer, null when it could not be read. A profile whose Tailscale node the service drives gives no answer.
      */
     suspend fun check(profile: ProxyEntity, answerUrl: String, prepared: ConfigBuildResult = buildConfig(profile, forTest = true)): Pair<Int, String?> {
+        if (profile.id in prepared.tailcatSidecars) return tailcat(profile, prepared, answerUrl)
         if (prepared.tailscaleEndpoints.isNotEmpty()) return doTest(profile, prepared) to null
         val wireGuard = !prepared.wireGuardIdentities.isEmpty
         if (wireGuard) viaRunningCore(profile, prepared, answerUrl)?.let { return it }
@@ -34,6 +35,7 @@ class UrlTest(private val service: () -> INekoBoxService?) {
     }
 
     suspend fun doTest(profile: ProxyEntity, prepared: ConfigBuildResult = buildConfig(profile, forTest = true)): Int {
+        if (profile.id in prepared.tailcatSidecars) return tailcat(profile, prepared, null).first
         val wireGuard = !prepared.wireGuardIdentities.isEmpty
         if (wireGuard) viaRunningCore(profile, prepared)?.let { return it.first }
         val nodes = prepared.tailscaleEndpoints.keys
@@ -45,6 +47,13 @@ class UrlTest(private val service: () -> INekoBoxService?) {
             { it.urlTestProfile(profile.id) }
         }
         return TailscaleAccess.run(service, nodes, viaService) { ownCore(wireGuard) { TestInstance(profile, link, timeout, prepared, vpnChanging = ::serviceChanging).doTest() } }
+    }
+
+    // A Tailcat profile is tested on its status responder: through the VPN's sidecar when the VPN runs it as saved (the
+    // path check that WireGuard tests use), else with a sidecar of the test's own.
+    private suspend fun tailcat(profile: ProxyEntity, prepared: ConfigBuildResult, answerUrl: String?): Pair<Int, String?> = TailcatAccess.run({ viaRunningCore(profile, prepared, answerUrl, TailcatAccess.STATUS_URL) }) {
+        val instance = TestInstance(profile, TailcatAccess.STATUS_URL, timeout, prepared, answerUrl)
+        instance.doTest() to instance.answer
     }
 
     // A test's own core. When the request of one with WireGuard hops times out, and the VPN was already starting or
@@ -72,16 +81,16 @@ class UrlTest(private val service: () -> INekoBoxService?) {
     // reads [answerUrl] through it as [check] does. Null only when the service is stopped or does not run the
     // profile: then the test may have a core of its own, which takes the sessions as it starts or fails with the reason.
     // Sessions that cannot be told fail the test first, whatever the service runs: no reconnect would change them.
-    internal suspend fun viaRunningCore(profile: ProxyEntity, prepared: ConfigBuildResult, answerUrl: String? = null): Pair<Int, String?>? {
+    internal suspend fun viaRunningCore(profile: ProxyEntity, prepared: ConfigBuildResult, answerUrl: String? = null, testUrl: String = link): Pair<Int, String?>? {
         unreadableWireGuard(prepared.wireGuardIdentities)?.let { throw it }
         val running = connectedService() ?: return null
-        return throughService(running, profile, prepared, answerUrl)
+        return throughService(running, profile, prepared, answerUrl, testUrl)
     }
 
-    private fun throughService(running: INekoBoxService, profile: ProxyEntity, prepared: ConfigBuildResult, answerUrl: String?): Pair<Int, String?>? {
+    private fun throughService(running: INekoBoxService, profile: ProxyEntity, prepared: ConfigBuildResult, answerUrl: String?, testUrl: String = link): Pair<Int, String?>? {
         val fingerprint = prepared.paths[profile.id]?.fingerprint.orEmpty()
         val reply = try {
-            JSONObject(running.testWireGuardProfile(profile.id, fingerprint, answerUrl.orEmpty(), link, timeout))
+            JSONObject(running.testWireGuardProfile(profile.id, fingerprint, answerUrl.orEmpty(), testUrl, timeout))
         } catch (_: RemoteException) {
             throw vpnChanging()
         }

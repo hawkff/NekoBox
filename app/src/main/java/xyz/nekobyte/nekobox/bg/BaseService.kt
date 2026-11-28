@@ -26,6 +26,7 @@ import xyz.nekobyte.nekobox.aidl.TrafficData
 import xyz.nekobyte.nekobox.bg.proto.ProxyInstance
 import xyz.nekobyte.nekobox.bg.proto.RunningCore
 import xyz.nekobyte.nekobox.bg.proto.TAILSCALE_READY_TIMEOUT_MS
+import xyz.nekobyte.nekobox.bg.proto.TailcatAccess
 import xyz.nekobyte.nekobox.bg.proto.TestOutcome
 import xyz.nekobyte.nekobox.bg.proto.testRunningPath
 import xyz.nekobyte.nekobox.database.DataStore
@@ -357,9 +358,11 @@ class BaseService {
             val tag = proxy.config.profileTagMap[profileId]
                 ?: proxy.config.tailscaleEndpoints[profileId]?.tag
                 ?: error(PROFILE_NOT_RUNNING)
+            // A Tailcat outbound answers only its status responder and the computer's own ports.
+            val link = if (profileId in proxy.config.tailcatSidecars) TailcatAccess.STATUS_URL else DataStore.connectionTestURL
             return try {
                 awaitTailscaleNodes(proxy, profileId)
-                Libcore.urlTestOutbound(proxy.box, tag, DataStore.connectionTestURL, DataStore.connectionTestTimeout)
+                Libcore.urlTestOutbound(proxy.box, tag, link, DataStore.connectionTestTimeout)
             } catch (e: Exception) {
                 error(Protocols.genFriendlyMsg(e.readableMessage))
             }

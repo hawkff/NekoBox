@@ -49,7 +49,8 @@ interface INekoBoxService {
 
   // Appended: methods keep their transaction numbers.
   // Connection test of a profile with WireGuard or AmneziaWG hops through its running outbound, a server keeping one
-  // session per client key: for the path the caller was asked to test, by its fingerprint (ConfigBuildResult.paths of
+  // session per client key, or of a Tailcat profile, whose device key runs in one sidecar (testUrl its status
+  // responder): for the path the caller was asked to test, by its fingerprint (ConfigBuildResult.paths of
   // the caller's prepared config), with the caller's [testUrl] and [timeoutMs]. JSON {"result": ...}: "tested" with "latencyMs" and "answer" (answerUrl read
   // through that outbound, missing when it could not be read); "not_running" when the config has no path for the
   // profile; "other_settings" when it runs other saved settings of it; "unverifiable" when its path or the caller's

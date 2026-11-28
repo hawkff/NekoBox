@@ -39,17 +39,79 @@ class UrlTestTest {
     private val answerUrls = mutableListOf<String>()
     private val links = mutableListOf<String>()
     private val originalDirectory = WireGuardLease.directory
+    private val originalTailcatDirectory = TailcatLease.directory
 
     @Before
     fun setUp() {
         ConfigBuilderTestEnv.reset()
         val directory = temporary.newFolder()
         WireGuardLease.directory = { directory }
+        TailcatLease.directory = { directory }
     }
 
     @After
     fun tearDown() {
         WireGuardLease.directory = originalDirectory
+        TailcatLease.directory = originalTailcatDirectory
+    }
+
+    // A Tailcat profile's test config: its sidecar, with the lease name of its saved key, and its path.
+    private val tailcat = ConfigBuildResult(
+        "{}",
+        emptyList(),
+        7,
+        emptyMap(),
+        emptyMap(),
+        -1,
+        tailcatSidecars = mapOf(7L to ConfigBuildResult.TailcatSidecar("tailcat-7", "tailcat/7-test.sock", "{}", "id-0123456789abcdef0123456789abcdef")),
+        paths = mapOf(7L to ConfigBuildResult.PathSnapshot("path-7", listOf("tailcat-7"))),
+    )
+
+    @Test
+    fun aTailcatProfileTheVpnRunsIsTestedOnTheStatusResponderOfTheVpnsSidecar() = runTest {
+        val service = binder({ BaseService.State.Connected }) { tested(12) }
+        assertEquals(12, UrlTest { service }.doTest(profile, tailcat))
+        assertEquals(12 to "ip=203.0.113.7", UrlTest { service }.check(profile, "https://trace.example/", tailcat))
+        // As saved: the service compares the path prepared for this test with the one it runs.
+        assertEquals(listOf("path-7", "path-7"), fingerprints)
+        assertEquals(listOf("", "https://trace.example/"), answerUrls)
+        assertEquals(List(2) { "http://status.tailcat/ ${DataStore.connectionTestTimeout}" }, links)
+    }
+
+    @Test
+    fun anEditedTailcatProfileTheVpnRunsIsReconnectedNotStartedAgain() = runTest {
+        val service = binder({ BaseService.State.Connected }) { reply("other_settings") }
+        assertEquals("reconnect_required", failure { UrlTest { service }.doTest(profile, tailcat) }.code)
+        assertEquals("reconnect_required", failure { UrlTest { service }.check(profile, "https://trace.example/", tailcat) }.code)
+        // No sidecar of the test's own: its key was never reserved.
+        TailcatLease.tryReserve("id-0123456789abcdef0123456789abcdef", precheck = true)!!.close()
+    }
+
+    @Test
+    fun aTailcatTestWaitsForAStartingVpnAndNeverRacesAStoppingOne() = runTest {
+        // Started meanwhile: tested through the VPN's sidecar.
+        var states = listOf(BaseService.State.Connecting, BaseService.State.Connecting, BaseService.State.Connected)
+        val starting = binder({ states.first().also { if (states.size > 1) states = states.drop(1) } }) { tested(5) }
+        assertEquals(5, UrlTest { starting }.doTest(profile, tailcat))
+        // Still starting or stopping after the wait, no binder yet, or a stop under the test: no sidecar of its own.
+        for (service in listOf<INekoBoxService?>(null, binder({ BaseService.State.Connecting }) { tested(1) }, binder({ BaseService.State.Stopping }) { tested(1) }, binder({ BaseService.State.Connected }) { reply("stopping") })) {
+            assertEquals("vpn_changing", failure { UrlTest { service }.doTest(profile, tailcat) }.code)
+            assertEquals("vpn_changing", failure { UrlTest { service }.check(profile, "https://trace.example/", tailcat) }.code)
+        }
+        TailcatLease.tryReserve("id-0123456789abcdef0123456789abcdef", precheck = true)!!.close()
+    }
+
+    @Test
+    fun aTailcatProfileTheVpnDoesNotRunIsTestedWithASidecarOfItsOwnUnderItsKey() = runTest {
+        // Another core of this process runs the key: the test's own sidecar would only find it busy.
+        TailcatLease.tryReserve("id-0123456789abcdef0123456789abcdef", precheck = false)!!.use {
+            for (service in listOf(binder({ BaseService.State.Stopped }) { tested(1) }, binder({ BaseService.State.Connected }) { reply("not_running") })) {
+                assertEquals("tailcat_key_in_use", failure { UrlTest { service }.doTest(profile, tailcat) }.code)
+                assertEquals("tailcat_key_in_use", failure { UrlTest { service }.check(profile, "https://trace.example/", tailcat) }.code)
+            }
+        }
+        // A stopped service is not asked; one that runs other profiles is, before and again under the probe lock.
+        assertEquals(List(4) { 7L }, calls)
     }
 
     // The VPN's core holds the profile's session, as it does from before it starts until after it closed.
