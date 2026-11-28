@@ -1,6 +1,7 @@
 package xyz.nekobyte.nekobox.bg.proto
 
 import android.app.Application
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
@@ -326,6 +327,77 @@ class TailcatSidecarProcessTest {
         assertEquals(2, File(out, "starts").readLines().size)
         val pid = File(out, "pid").readText().trim()
         assertEquals("TAILCAT_PROTECT_PATH=protect_path\u0000", File("/proc/$pid/environ").readText())
+        assertTrue(process.stop())
+    }
+
+    private suspend fun TailcatSidecarProcess.awaitProblem(expected: TailcatSidecarProcess.Problem?, timeoutMillis: Long = 5_000L) {
+        val deadline = System.currentTimeMillis() + timeoutMillis
+        while (problem != expected && System.currentTimeMillis() < deadline) delay(20)
+        assertEquals(expected, problem)
+    }
+
+    @Test
+    fun aRelayListThatCouldNotBeFetchedIsTheProblemUntilTheTunnelIsUp() = runBlocking {
+        // The audit command stands in for the next connection, which fetches the list again.
+        val (script, _) = folder.fakeChild(
+            """
+            read -r line
+            echo '{"event":"listening"}'
+            echo '{"event":"error","code":"map_unavailable"}'
+            read -r line
+            echo '{"event":"up","path":"relay"}'
+            while read -r line; do :; done
+            """.trimIndent(),
+        )
+        val changes = AtomicInteger()
+        val process = TailcatSidecarProcess(sidecar) { changes.incrementAndGet() }
+        process.start(script.path, "protect_path")
+        assertTrue(process.awaitListening())
+        process.awaitProblem(TailcatSidecarProcess.Problem.RelayList)
+        assertEquals(TailcatSidecarProcess.State.Listening, process.state.value)
+        assertTrue(process.audit())
+        process.awaitProblem(null)
+        assertEquals(2, changes.get())
+        assertTrue(process.stop())
+    }
+
+    @Test
+    fun aChildThatFindsItsKeyBusyIsKeyBusyAndOneThatCannotStartIsDown() = runBlocking {
+        val (busy, _) = folder.fakeChild(
+            """
+            read -r line
+            echo '{"event":"error","code":"key_busy"}'
+            exit 3
+            """.trimIndent(),
+        )
+        val process = TailcatSidecarProcess(sidecar)
+        process.start(busy.path, "protect_path")
+        process.awaitProblem(TailcatSidecarProcess.Problem.KeyBusy)
+        assertTrue(process.stop())
+
+        // Exit code 2: the child's own verdict that a restart cannot help.
+        val (broken, _) = folder.fakeChild("read -r line\nexit 2")
+        val final = TailcatSidecarProcess(sidecar)
+        final.start(broken.path, "protect_path")
+        withTimeout(5_000L) { final.state.first { it == TailcatSidecarProcess.State.Inert } }
+        assertEquals(TailcatSidecarProcess.Problem.Down, final.problem)
+        assertTrue(final.stop())
+
+        val missing = TailcatSidecarProcess(sidecar)
+        missing.start(executable = null, protectPath = "protect_path")
+        assertEquals(TailcatSidecarProcess.Problem.Missing, missing.problem)
+    }
+
+    @Test
+    fun fiveQuickExitsInARowAreGivenUp() = runBlocking {
+        // Restarts after 1, 2, 4 and 8 s; the fifth quick exit ends supervision.
+        val (script, out) = folder.fakeChild("read -r line\necho started >> \"${'$'}OUT/starts\"\nexit 1")
+        val process = TailcatSidecarProcess(sidecar)
+        process.start(script.path, "protect_path")
+        process.awaitProblem(TailcatSidecarProcess.Problem.Down)
+        withTimeout(30_000L) { process.state.first { it == TailcatSidecarProcess.State.Inert } }
+        assertEquals(TailcatSidecarProcess.Problem.GaveUp, process.problem)
+        assertEquals(5, File(out, "starts").readLines().size)
         assertTrue(process.stop())
     }
 }

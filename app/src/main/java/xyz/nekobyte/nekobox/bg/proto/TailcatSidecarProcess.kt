@@ -28,9 +28,28 @@ internal fun vpnProtectPath() = if (DataStore.vpnService != null) "protect_path"
  * with its own pool so [stop] can wait for this child's exit alone. The socket path and its directory are the child's: it creates the 0700 directory and
  * removes a stale socket only under its per-path lock, so the launcher never touches them. [State.Inert] when it
  * cannot start or supervision gave up: its socket stays absent, so connections to the profile are refused.
+ * [onChange] runs whenever [problem] may have changed.
  */
-class TailcatSidecarProcess(private val sidecar: TailcatSidecar) {
+class TailcatSidecarProcess(private val sidecar: TailcatSidecar, private val onChange: () -> Unit = {}) {
     enum class State { Starting, Listening, Inert, Stopped }
+
+    /** Why the child does not serve the profile's apps now (plan 4.6). */
+    enum class Problem {
+        /** This build has no libtailcat.so. */
+        Missing,
+
+        /** It exited and starts again after a delay, or it cannot start. */
+        Down,
+
+        /** Its device key is locked by a sidecar of another process: a connection test's. */
+        KeyBusy,
+
+        /** It ended five times in a row, each soon after its start, and is not started again. */
+        GaveUp,
+
+        /** It listens, but its tunnel could not fetch the relay list; it tries again with the next connection. */
+        RelayList,
+    }
 
     @VisibleForTesting
     internal val pool = GuardedProcessPool(onFatal = {}, dispatcher = Dispatchers.IO)
@@ -53,6 +72,19 @@ class TailcatSidecarProcess(private val sidecar: TailcatSidecar) {
     var lastError: String? = null
         private set
 
+    /** Null while it listens with a working tunnel, or before its first generation has said how it is. */
+    @Volatile
+    var problem: Problem? = null
+        private set
+
+    // [replacing]: only that problem gives way, any other stays.
+    @Synchronized
+    private fun report(now: Problem?, replacing: Problem? = null) {
+        if (problem == now || (replacing != null && problem != replacing)) return
+        problem = now
+        onChange()
+    }
+
     /**
      * Starts the child with [protectPath] as its only variable, TAILCAT_PROTECT_PATH; every restart reuses it. Without
      * one the start is refused ([State.Inert]): the Android sidecar runs only with protection. [restart] Once: no restart,
@@ -67,12 +99,14 @@ class TailcatSidecarProcess(private val sidecar: TailcatSidecar) {
         if (executable == null) {
             Logs.w("Tailcat sidecar: bundled executable missing")
             mutableState.value = State.Inert
+            report(Problem.Missing)
             return
         }
         val protect = protectPath?.takeIf { it.isNotEmpty() }
         if (protect == null) {
             Logs.w("Tailcat sidecar: refused without the VPN's protect server")
             mutableState.value = State.Inert
+            report(Problem.Down)
             return
         }
         guard = try {
@@ -87,14 +121,26 @@ class TailcatSidecarProcess(private val sidecar: TailcatSidecar) {
                     lastExitCode = code
                     onExited(code)
                     if (restart == GuardedProcessPool.Restart.Once) mutableState.value = State.Inert else mutableState.compareAndSet(State.Listening, State.Starting)
+                    report(if (code == 3) Problem.KeyBusy else Problem.Down)
                 },
                 onStdout = ::onEvent,
-                onGiveUp = { mutableState.value = State.Inert },
+                onGiveUp = {
+                    mutableState.value = State.Inert
+                    // Exit code 2 is the child's own verdict that a restart cannot help; a key held all along is busy.
+                    report(
+                        when (lastExitCode) {
+                            2 -> Problem.Down
+                            3 -> Problem.KeyBusy
+                            else -> Problem.GaveUp
+                        },
+                    )
+                },
             )
         } catch (_: IOException) {
             // Fixed text: logs may be shared, and a profile name or an exception's text can identify the computer.
             Logs.w("Tailcat sidecar: start failed")
             mutableState.value = State.Inert
+            report(Problem.Down)
             null
         }
     }
@@ -108,8 +154,17 @@ class TailcatSidecarProcess(private val sidecar: TailcatSidecar) {
             return
         }
         when (event.optString("event")) {
-            "listening" -> if (live) mutableState.compareAndSet(State.Starting, State.Listening)
-            "error" -> lastError = event.optString("code")
+            "listening" -> if (live) {
+                mutableState.compareAndSet(State.Starting, State.Listening)
+                report(null)
+            }
+
+            "error" -> {
+                lastError = event.optString("code")
+                if (live && lastError == "map_unavailable") report(Problem.RelayList)
+            }
+
+            "up" -> if (live) report(null, replacing = Problem.RelayList)
         }
     }
 
