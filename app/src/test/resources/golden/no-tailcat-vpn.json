@@ -1,0 +1,164 @@
+{
+  "log": {
+    "level": "panic"
+  },
+  "dns": {
+    "servers": [
+      {
+        "type": "local",
+        "tag": "dns-local"
+      },
+      {
+        "type": "https",
+        "tag": "dns-direct",
+        "server": "direct.example",
+        "server_port": 443,
+        "path": "/dns-query",
+        "domain_resolver": {
+          "server": "dns-local"
+        }
+      },
+      {
+        "type": "https",
+        "tag": "dns-remote",
+        "server": "resolver.example",
+        "server_port": 443,
+        "path": "/dns-query",
+        "domain_resolver": {
+          "server": "dns-direct"
+        },
+        "detour": "main"
+      },
+      {
+        "type": "fakeip",
+        "tag": "dns-fake",
+        "inet4_range": "198.18.0.0/15",
+        "inet6_range": "fc00::/18"
+      }
+    ],
+    "rules": [
+      {
+        "domain": [
+          "resolver.example"
+        ],
+        "server": "dns-direct"
+      },
+      {
+        "inbound": [
+          "tun-in"
+        ],
+        "query_type": [
+          "AAAA"
+        ],
+        "action": "predefined",
+        "rcode": "NOERROR"
+      },
+      {
+        "inbound": [
+          "tun-in"
+        ],
+        "query_type": [
+          "A",
+          "AAAA"
+        ],
+        "server": "dns-fake",
+        "disable_cache": true
+      }
+    ],
+    "final": "dns-remote",
+    "strategy": "prefer_ipv4"
+  },
+  "inbounds": [
+    {
+      "interface_name": "tun0",
+      "mtu": 1500,
+      "address": [
+        "172.19.0.1/28",
+        "fdfe:dcba:9876::1/126"
+      ],
+      "auto_route": true,
+      "strict_route": true,
+      "endpoint_independent_nat": true,
+      "stack": "gvisor",
+      "type": "tun",
+      "tag": "tun-in"
+    }
+  ],
+  "outbounds": [
+    {
+      "server": "192.0.2.10",
+      "server_port": 1080,
+      "version": "5",
+      "username": "",
+      "password": "",
+      "type": "socks",
+      "tag": "main",
+      "domain_resolver": {
+        "server": "dns-direct",
+        "strategy": "prefer_ipv4"
+      }
+    },
+    {
+      "type": "direct",
+      "tag": "direct"
+    },
+    {
+      "type": "direct",
+      "tag": "bypass"
+    }
+  ],
+  "route": {
+    "rules": [
+      {
+        "port": [
+          53
+        ],
+        "action": "hijack-dns"
+      },
+      {
+        "inbound": [
+          "tun-in"
+        ],
+        "action": "sniff",
+        "override_destination": true
+      },
+      {
+        "domain_suffix": [
+          "apps.example"
+        ],
+        "user_id": [
+          10001
+        ],
+        "outbound": "bypass"
+      },
+      {
+        "domain_suffix": [
+          "ads.example"
+        ],
+        "action": "reject"
+      },
+      {
+        "ip_cidr": [
+          "224.0.0.0/3",
+          "ff00::/8"
+        ],
+        "action": "reject"
+      }
+    ],
+    "rule_set": [],
+    "final": "main",
+    "auto_detect_interface": true,
+    "override_android_vpn": true,
+    "default_domain_resolver": {
+      "server": "dns-direct",
+      "strategy": "prefer_ipv4"
+    }
+  },
+  "experimental": {
+    "cache_file": {
+      "enabled": true,
+      "store_fakeip": true,
+      "path": "../cache/cache.db"
+    }
+  }
+}
