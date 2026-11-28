@@ -9,7 +9,9 @@ import xyz.nekobyte.nekobox.ktx.Logs
 
 /**
  * Keeps a running config's Tailcat permits on the UIDs they were built with ([uids], package -> UID or null when not
- * installed): Android hands a freed UID to the next app it installs. A package event that touches a profile's apps
+ * installed): Android hands a freed UID to the next app it installs. Every grant counts, also one of a profile that
+ * runs no sidecar because none of its apps was installed: an event on it is checked like any. A package event that
+ * touches a profile's apps
  * (its package or its UID), or whose UID it does not give, holds that profile at once ([hold]: every profile for an
  * event without a UID), so its connections fail closed; the rest of the work waits for [quietMillis] without another
  * event, since events come in bursts (a reinstall is a removal and an addition). Then a fresh read of the installed
@@ -33,7 +35,7 @@ internal class TailcatGrantWatch(
 ) {
     private val held = HashSet<Long>()
 
-    // Counts holds: a read taken before the last one decides nothing.
+    // Counts the events and holds that call for a read: a read taken before the last one decides nothing.
     private var holds = 0
     private var pending: Job? = null
     private var closed = false
@@ -49,8 +51,9 @@ internal class TailcatGrantWatch(
         } else {
             profiles.filterValues { granted -> packageName in granted || granted.any { uids[it] == uid } }.keys
         }
-        if (touched.isEmpty()) return
-        holdNow(touched, TailcatHold.Applying)
+        val granted = uid == null || uids.containsKey(packageName) || uid in uids.values
+        if (!granted) return
+        if (touched.isEmpty()) holds += 1 else holdNow(touched, TailcatHold.Applying)
         schedule(quietMillis)
     }
 

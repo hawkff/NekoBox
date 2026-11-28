@@ -88,6 +88,30 @@ class TailcatGrantWatchTest {
     }
 
     @Test
+    fun installingTheOnlyAppOfAProfileWithoutASidecarRebuilds() = runTest {
+        // Solo (no sidecar: its one app was not installed at the build) is in the grants, not among the running profiles.
+        val watch = TailcatGrantWatch(
+            mapOf("test.ssh" to 10001, "test.solo" to null),
+            mapOf(7L to setOf("test.ssh")),
+            this,
+            {
+                reads += 1
+                packages + ("test.solo" to 10020)
+            },
+            { ids, reason -> holds += ids.toSet() to reason },
+            { releases += it.toSet() },
+            { rebuilds += 1 },
+            quietMillis = 500L,
+        )
+        watch.packageChanged("test.solo", 10020)
+        // Nothing runs for it to hold; the check still comes after the quiet time.
+        assertEquals(emptyList<Any>(), holds)
+        advanceUntilIdle()
+        assertEquals(1, reads)
+        assertEquals(1, rebuilds)
+    }
+
+    @Test
     fun anEventWithoutAUidHoldsEveryProfileWhateverItsPackage() = runTest {
         watch().packageChanged("test.unknown", null)
         assertEquals(listOf(setOf(7L, 8L) to TailcatHold.Applying), holds)
