@@ -313,6 +313,7 @@ abstract class BoxInstance(val profile: ProxyEntity) : Closeable {
             if (process.state.value == TailcatSidecarProcess.State.Listening) continue
             if (!isConnectionTest) {
                 Logs.w("Tailcat sidecar: not listening, the profile stays without it")
+                process.notListening()
                 continue
             }
             if (process.lastExitCode == 3) throw tailcatKeyInUse()

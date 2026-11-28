@@ -121,16 +121,17 @@ class TailcatSidecarProcess(private val sidecar: TailcatSidecar, private val onC
                     lastExitCode = code
                     onExited(code)
                     if (restart == GuardedProcessPool.Restart.Once) mutableState.value = State.Inert else mutableState.compareAndSet(State.Listening, State.Starting)
-                    report(if (code == 3) Problem.KeyBusy else Problem.Down)
+                    report(if (code == 3 && lastError == "key_busy") Problem.KeyBusy else Problem.Down)
                 },
                 onStdout = ::onEvent,
                 onGiveUp = {
                     mutableState.value = State.Inert
-                    // Exit code 2 is the child's own verdict that a restart cannot help; a key held all along is busy.
+                    // Exit code 2 is the child's own verdict that a restart cannot help; a key held all along is busy, a
+                    // socket path held all along (exit 3 as well) leaves it down.
                     report(
-                        when (lastExitCode) {
-                            2 -> Problem.Down
-                            3 -> Problem.KeyBusy
+                        when {
+                            lastExitCode == 2 -> Problem.Down
+                            lastExitCode == 3 -> if (lastError == "key_busy") Problem.KeyBusy else Problem.Down
                             else -> Problem.GaveUp
                         },
                     )
@@ -160,12 +161,26 @@ class TailcatSidecarProcess(private val sidecar: TailcatSidecar, private val onC
             }
 
             "error" -> {
-                lastError = event.optString("code")
-                if (live && lastError == "map_unavailable") report(Problem.RelayList)
+                val code = event.optString("code")
+                lastError = code
+                when {
+                    live && code == "map_unavailable" -> report(Problem.RelayList)
+
+                    // The reason of an exit 3, also when it arrives after the exit was seen.
+                    (live || lastExitCode == 3) && code == "key_busy" -> report(Problem.KeyBusy)
+
+                    !live && lastExitCode == 3 && code == "socket_busy" -> report(Problem.Down)
+                }
             }
 
             "up" -> if (live) report(null, replacing = Problem.RelayList)
         }
+    }
+
+    /** The service's wait for the child ended before it listened: down until it does. */
+    @Synchronized
+    fun notListening() {
+        if (problem == null && state.value == State.Starting) report(Problem.Down)
     }
 
     /** Waits up to two seconds for the child to listen; false when it did not. */

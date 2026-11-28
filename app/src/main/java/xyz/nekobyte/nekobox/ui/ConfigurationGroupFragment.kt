@@ -1651,7 +1651,8 @@ class ConfigurationGroupFragment : Fragment() {
             }
             profileStatus.setOnClickListener {
                 val profile = adapter?.profileById(entity.id) ?: return@setOnClickListener
-                if (profile.status == 3) alert(profile.error ?: "<?>").tryToShow()
+                // An inert reason in its place: the last test's error is not what the line shows.
+                if (profile.status == 3 && TailcatRowStates.reasons[profile.id] == null) alert(profile.error ?: "<?>").tryToShow()
             }
             profileStatus.isFocusable = false
             editButton?.setOnClickListener { openSettings(it, entity.id) }
@@ -1947,7 +1948,7 @@ class ConfigurationGroupFragment : Fragment() {
                 null
             }
             // Only a failed test has more to show, its error; the short line then answers a 48 dp tap.
-            val failed = proxyEntity.status == 3
+            val failed = proxyEntity.status == 3 && TailcatRowStates.reasons[proxyEntity.id] == null
             profileStatus.isClickable = failed
             card.touchDelegate = null
             if (failed) profileStatus.post { card.touchDelegate = statusTarget() }

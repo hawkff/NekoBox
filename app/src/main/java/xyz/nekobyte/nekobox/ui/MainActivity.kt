@@ -899,6 +899,8 @@ class MainActivity :
         GroupManager.userInterface = null
         DataStore.configurationStore.unregisterChangeListener(this)
         connection.disconnect(this)
+        // No callback tells a connection given up: its rows' states end here.
+        TailcatRowStates.update(null)
     }
 
     override fun onKeyDown(keyCode: Int, event: KeyEvent): Boolean {

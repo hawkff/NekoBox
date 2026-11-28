@@ -375,6 +375,15 @@ class TailcatSidecarProcessTest {
         process.awaitProblem(TailcatSidecarProcess.Problem.KeyBusy)
         assertTrue(process.stop())
 
+        // Exit 3 for a socket path another child holds: no key is in contention, the profile is down.
+        val (socketBusy, _) = folder.fakeChild("read -r line\necho '{\"event\":\"error\",\"code\":\"socket_busy\"}'\nexit 3")
+        val blocked = TailcatSidecarProcess(sidecar)
+        blocked.start(socketBusy.path, "protect_path")
+        blocked.awaitProblem(TailcatSidecarProcess.Problem.Down)
+        delay(300)
+        assertEquals(TailcatSidecarProcess.Problem.Down, blocked.problem)
+        assertTrue(blocked.stop())
+
         // Exit code 2: the child's own verdict that a restart cannot help.
         val (broken, _) = folder.fakeChild("read -r line\nexit 2")
         val final = TailcatSidecarProcess(sidecar)
@@ -396,7 +405,8 @@ class TailcatSidecarProcessTest {
         process.start(script.path, "protect_path")
         process.awaitProblem(TailcatSidecarProcess.Problem.Down)
         withTimeout(30_000L) { process.state.first { it == TailcatSidecarProcess.State.Inert } }
-        assertEquals(TailcatSidecarProcess.Problem.GaveUp, process.problem)
+        // The state and the problem are published one after the other on the looper's thread.
+        process.awaitProblem(TailcatSidecarProcess.Problem.GaveUp)
         assertEquals(5, File(out, "starts").readLines().size)
         assertTrue(process.stop())
     }

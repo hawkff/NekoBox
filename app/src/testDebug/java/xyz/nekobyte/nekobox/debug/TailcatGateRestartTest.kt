@@ -87,7 +87,9 @@ class TailcatGateRestartTest {
         assertEquals(300, line.getJSONObject("diag").getInt("exit_after_ms"))
         assertEquals("tailcat/7.sock", line.getString("socket"))
         assertEquals("tailcat-gate-missing", File(replaced, "protect").readText().trim())
-        assertTrue(TailcatGate.handle("state", null, null, profile = 7L).startsWith("state="))
+        assertTrue(TailcatGate.handle("state", null, null, profileExtra = "7").startsWith("state="))
+        // A profile that is no number is refused like any other bad command, inside the receiver's error handling.
+        assertTrue(runCatching { TailcatGate.handle("state", null, null, profileExtra = "seven") }.exceptionOrNull() is IllegalArgumentException)
         assertTrue(restarted.stop())
     }
 

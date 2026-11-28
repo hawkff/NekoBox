@@ -76,7 +76,7 @@ class TailcatGateReceiver : BroadcastReceiver() {
         val command = intent.getStringExtra("command")
         val spec = intent.getStringExtra("spec")
         val mode = intent.getStringExtra("mode")
-        val profile = intent.getStringExtra("profile")?.toLong()
+        val profile = intent.getStringExtra("profile")
         val pending = goAsync()
         runOnIoDispatcher {
             val result = try {
@@ -116,7 +116,12 @@ internal object TailcatGate {
     // The sidecar of a profile the running core runs.
     private fun profileSidecar(id: Long) = checkNotNull(runningCore()?.let { core -> synchronized(core.tailcatProcesses) { core.tailcatProcesses[id] } }) { "the running VPN has no sidecar for profile $id" }
 
-    suspend fun handle(command: String?, spec: String?, mode: String?, profile: Long? = null): String = when (command) {
+    suspend fun handle(command: String?, spec: String?, mode: String?, profileExtra: String? = null): String {
+        val profile = profileExtra?.let { requireNotNull(it.toLongOrNull()) { "profile must be a profile id" } }
+        return handleCommand(command, spec, mode, profile)
+    }
+
+    private suspend fun handleCommand(command: String?, spec: String?, mode: String?, profile: Long?): String = when (command) {
         "start" -> {
             check(stop()) { "the previous sidecar has not exited yet" }
             start(JSONObject(File(requireNotNull(spec) { "spec missing" }).readText()))

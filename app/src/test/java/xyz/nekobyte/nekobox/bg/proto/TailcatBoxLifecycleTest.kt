@@ -210,9 +210,25 @@ class TailcatBoxLifecycleTest {
         assertTrue(waited in 1_900_000_000L..2_900_000_000L)
         assertEquals(TailcatSidecarProcess.State.Listening, service.tailcatProcesses.getValue(10L).state.value)
         assertEquals(TailcatSidecarProcess.State.Starting, service.tailcatProcesses.getValue(9L).state.value)
+        // A silent one is down from the deadline on; the one that listens has no problem.
+        assertEquals(TailcatSidecarProcess.Problem.Down, service.tailcatProcesses.getValue(9L).problem)
+        assertEquals(null, service.tailcatProcesses.getValue(10L).problem)
         service.close()
         free(keyed)
         free(other)
+    }
+
+    @Test
+    fun aSidecarThatListensAfterTheServicesDeadlineIsNoLongerDown() = runBlocking {
+        val (late, _) = folder.fakeChild("read -r line\nsleep 3\necho '{\"event\":\"listening\"}'\nwhile read -r line; do :; done")
+        val service = Probe(linkedMapOf(10L to keyless), late, connectionTest = false)
+        service.init()
+        service.startTailcat()
+        val process = service.tailcatProcesses.getValue(10L)
+        assertEquals(TailcatSidecarProcess.Problem.Down, process.problem)
+        assertTrue(process.awaitListening(timeoutMillis = 5_000L))
+        assertEquals(null, process.problem)
+        service.close()
     }
 
     @Test
