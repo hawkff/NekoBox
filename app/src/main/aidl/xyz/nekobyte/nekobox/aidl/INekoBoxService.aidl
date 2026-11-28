@@ -61,4 +61,8 @@ interface INekoBoxService {
   // Whether the VPN is stopped for good: no tunnel kept by the kill switch and no restart on its way. Only then may a
   // Tailcat connection test's sidecar leave without socket protection.
   boolean stoppedWithoutTunnel();
+
+  // Why each Tailcat profile of the connected service does not serve its apps, as JSON {"<profile id>": "<reason>"},
+  // fixed words without addresses or keys; {} while the service is not connected. cbTailcatStates tells each change.
+  String tailcatStates();
 }

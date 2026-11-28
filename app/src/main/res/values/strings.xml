@@ -663,6 +663,12 @@
     <string name="tailcat_full_config">Tailcat profiles do not run beside a full custom configuration.</string>
     <string name="tailcat_app_conflict">%1$s is already in %2$s\'s apps.</string>
     <string name="tailcat_key_shared">This device\'s key is already used by profile %s.</string>
+    <string name="tailcat_inert_line">Tailcat %1$s: %2$s</string>
+    <string name="tailcat_sidecar_missing">This build has no Tailcat support.</string>
+    <string name="tailcat_sidecar_down">Tailcat is not running, so its apps cannot reach the computer.</string>
+    <string name="tailcat_key_busy">This device\'s key is in use by a test. Reconnect to use the profile.</string>
+    <string name="tailcat_stopped">Stopped after repeated failures. Reconnect to try again.</string>
+    <string name="tailcat_relay_list_unavailable">Relay list unavailable. Tailcat tries again with the next connection.</string>
     <string name="tailcat_rule_refused">Rule %1$s: %2$s only accepts its own apps. The rest of what this rule matches is refused.</string>
     <string name="tailcat_rule_custom_json">Rule %1$s: custom JSON cannot be combined with the Tailcat profile %2$s, so what this rule matches is refused.</string>
     <string name="tailcat_exit_off">%s has Exit node off: only server.tailcat is reachable.</string>

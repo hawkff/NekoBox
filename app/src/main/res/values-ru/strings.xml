@@ -775,6 +775,12 @@
     <string name="tailcat_full_config">Профили Tailcat не работают рядом с полной пользовательской конфигурацией.</string>
     <string name="tailcat_app_conflict">%1$s уже есть в приложениях профиля %2$s.</string>
     <string name="tailcat_key_shared">Ключ этого устройства уже использует профиль %s.</string>
+    <string name="tailcat_inert_line">Tailcat %1$s: %2$s</string>
+    <string name="tailcat_sidecar_missing">В этой сборке нет поддержки Tailcat.</string>
+    <string name="tailcat_sidecar_down">Tailcat не запущен, поэтому его приложения не могут подключиться к компьютеру.</string>
+    <string name="tailcat_key_busy">Ключ этого устройства занят проверкой. Переподключитесь, чтобы использовать профиль.</string>
+    <string name="tailcat_stopped">Остановлен после повторных сбоев. Переподключитесь, чтобы попробовать снова.</string>
+    <string name="tailcat_relay_list_unavailable">Список ретрансляторов недоступен. Tailcat попробует снова при следующем подключении.</string>
     <string name="tailcat_rule_refused">Правило %1$s: %2$s принимает только свои приложения. Остальному, что подходит под правило, отказано.</string>
     <string name="tailcat_rule_custom_json">Правило %1$s: пользовательский JSON нельзя сочетать с профилем Tailcat %2$s, поэтому всему, что подходит под правило, отказано.</string>
     <string name="tailcat_exit_off">В профиле %s выходной узел выключен: доступен только server.tailcat.</string>

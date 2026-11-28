@@ -27,7 +27,9 @@ import xyz.nekobyte.nekobox.bg.proto.ProxyInstance
 import xyz.nekobyte.nekobox.bg.proto.RunningCore
 import xyz.nekobyte.nekobox.bg.proto.TAILSCALE_READY_TIMEOUT_MS
 import xyz.nekobyte.nekobox.bg.proto.TailcatAccess
+import xyz.nekobyte.nekobox.bg.proto.TailcatInert
 import xyz.nekobyte.nekobox.bg.proto.TestOutcome
+import xyz.nekobyte.nekobox.bg.proto.inertTailcatProfiles
 import xyz.nekobyte.nekobox.bg.proto.testRunningPath
 import xyz.nekobyte.nekobox.database.DataStore
 import xyz.nekobyte.nekobox.database.ProfileDatabase
@@ -59,6 +61,9 @@ const val PROFILE_NOT_RUNNING = "profile not in running configuration"
 
 // Binder error while the service has no running core: it is starting, stopping or stopped.
 const val CORE_NOT_STARTED = "core not started"
+
+/** [BaseService.Data.tailcatInert] as the screens get it: {"<profile id>": "<reason>"}. */
+internal fun tailcatStatesJson(inert: Map<Long, TailcatInert>) = JSONObject().apply { for ((id, it) in inert) put(id.toString(), it.reason) }.toString()
 
 /** Whether the VPN is stopped for good: stopped, no tunnel kept by the kill switch, no restart on its way. */
 internal fun vpnStoppedWithoutTunnel(state: BaseService.State, restarting: Boolean, gate: ServiceStopGate) = state == BaseService.State.Stopped && !restarting && !gate.holdTun && !gate.pendingRestart
@@ -198,6 +203,19 @@ class BaseService {
             binder.broadcast { it.cbTrafficUpdateList(now) }
         }
 
+        // Why each Tailcat profile of the connected service does not serve its apps; empty while it is not connected.
+        @Volatile var tailcatInert: Map<Long, TailcatInert> = emptyMap()
+
+        /** Tells the notification and the screens what [tailcatInert] is now, from the main thread. */
+        fun postTailcatInert() = runOnMainDispatcher {
+            val proxy = proxy?.takeIf { state == State.Connected && it.isInitialized() }
+            val now = proxy?.let { inertTailcatProfiles(it.config, it.tailcatProcesses, it.tailcatWithoutVpn) }.orEmpty()
+            if (now == tailcatInert) return@runOnMainDispatcher
+            tailcatInert = now
+            notification?.postNotificationTailcat(now.values.map { app.getString(R.string.tailcat_inert_line, it.name, it.reason) })
+            binder.tailcatStatesChanged(tailcatStatesJson(now))
+        }
+
         fun changeState(s: State, msg: String? = null) {
             if (state == s && msg == null) return
             if (s == State.Stopping || s == State.Stopped) {
@@ -208,6 +226,7 @@ class BaseService {
             if (s == State.Connected || s == State.Stopped) TailscaleSessionController.resumeAllAdmission()
             DataStore.serviceState = s
             binder.stateChanged(s, msg)
+            postTailcatInert()
             ConnectWidgets.requestRefresh()
             // Network automation decides only on a settled service: not during a teardown, nor once
             // stopped while a restart is on its way. A kill switch block ends a teardown in Connecting.
@@ -437,6 +456,10 @@ class BaseService {
             val profileName = profileName
             broadcast { it.stateChanged(s.ordinal, profileName, msg) }
         }
+
+        override fun tailcatStates(): String = tailcatStatesJson(data?.tailcatInert.orEmpty())
+
+        fun tailcatStatesChanged(json: String) = launch { broadcast { it.cbTailcatStates(json) } }
 
         fun missingPlugin(pluginName: String) = launch {
             val profileName = profileName

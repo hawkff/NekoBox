@@ -112,8 +112,7 @@ class ServiceNotification(
                         Formatter.formatFileSize(service, stats.rxRateDirect),
                     ),
                 )
-                it.setStyle(NotificationCompat.BigTextStyle().bigText(speedDetail))
-                it.setContentText(speedDetail)
+                speedText = speedDetail
             } else {
                 val speedSimple = (service as Context).getString(
                     R.string.traffic,
@@ -126,8 +125,9 @@ class ServiceNotification(
                         Formatter.formatFileSize(service, stats.rxRateProxy),
                     ),
                 )
-                it.setContentText(speedSimple)
+                speedText = speedSimple
             }
+            applyText(it)
             it.setSubText(
                 service.getString(
                     R.string.traffic,
@@ -135,6 +135,25 @@ class ServiceNotification(
                     Formatter.formatFileSize(service, stats.rxTotal),
                 ),
             )
+        }
+        update()
+    }
+
+    // Guarded by buildLock: the last speed line, and one line per Tailcat profile that does not serve its apps.
+    private var speedText: String? = null
+    private var tailcatLines: List<String> = emptyList()
+
+    // The Tailcat lines lead: the collapsed notification shows only the first line.
+    private fun applyText(builder: NotificationCompat.Builder) {
+        val lines = tailcatLines + listOfNotNull(speedText)
+        builder.setContentText(lines.firstOrNull())
+        builder.setStyle(if (lines.size > 1 || (showDirectSpeed && speedText != null)) NotificationCompat.BigTextStyle().bigText(lines.joinToString("\n")) else null)
+    }
+
+    suspend fun postNotificationTailcat(lines: List<String>) {
+        useBuilder {
+            tailcatLines = lines
+            applyText(it)
         }
         update()
     }

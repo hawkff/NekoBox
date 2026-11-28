@@ -8,9 +8,12 @@ import kotlinx.coroutines.runBlocking
 import xyz.nekobyte.nekobox.R
 import xyz.nekobyte.nekobox.bg.BaseService
 import xyz.nekobyte.nekobox.bg.ServiceNotification
+import xyz.nekobyte.nekobox.bg.VpnService
 import xyz.nekobyte.nekobox.bg.runRequiredCompletion
 import xyz.nekobyte.nekobox.database.DataStore
+import xyz.nekobyte.nekobox.database.ProfileDatabase
 import xyz.nekobyte.nekobox.database.ProxyEntity
+import xyz.nekobyte.nekobox.fmt.tailcat.TailcatBean
 import xyz.nekobyte.nekobox.fmt.wireguard.WireGuardIdentities
 import xyz.nekobyte.nekobox.ktx.Logs
 import xyz.nekobyte.nekobox.ktx.app
@@ -57,9 +60,20 @@ class ProxyInstance(profile: ProxyEntity, var service: BaseService.Interface? = 
     // The VPN's core serves protect_path from setAsMain on; without the VPN the sidecar is refused.
     override fun tailcatProtectPath() = vpnProtectPath()
 
+    // Proxy-only mode runs no Tailcat profile: those with apps say why.
+    internal var tailcatWithoutVpn: List<ProxyEntity> = emptyList()
+
+    override fun onTailcatChanged() {
+        service?.data?.postTailcatInert()
+    }
+
     override suspend fun init() {
         super.init()
         Logs.d(safeConfigDiagnostics(config, pluginConfigs.size))
+        if (service != null && service !is VpnService) {
+            tailcatWithoutVpn = ProfileDatabase.proxyDao.getEntities(ProfileDatabase.proxyDao.getIdsByType(ProxyEntity.TYPE_TAILCAT))
+                .filter { (it.requireBean() as? TailcatBean)?.apps.isNullOrEmpty() == false }
+        }
     }
 
     override suspend fun launch() {

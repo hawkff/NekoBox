@@ -150,6 +150,9 @@ abstract class BoxInstance(val profile: ProxyEntity) : Closeable {
 
     internal open fun startSidecar(process: TailcatSidecarProcess, protectPath: String?) = process.start(protectPath = protectPath, restart = if (isConnectionTest) GuardedProcessPool.Restart.Once else GuardedProcessPool.Restart.Backoff, onExited = onSidecarExit)
 
+    /** Runs when a sidecar's [TailcatSidecarProcess.problem] may have changed. */
+    internal open fun onTailcatChanged() = Unit
+
     /** What a sidecar's confirmed exit does: a test's fails the probe; the service's children restart on their own. */
     internal val onSidecarExit: (code: Int) -> Unit get() = if (isConnectionTest) ::onTestSidecarExit else { _ -> }
 
@@ -285,7 +288,7 @@ abstract class BoxInstance(val profile: ProxyEntity) : Closeable {
                 Logs.w("Tailcat sidecar: device key in use, not started")
                 continue
             }
-            val process = TailcatSidecarProcess(sidecar)
+            val process = TailcatSidecarProcess(sidecar, ::onTailcatChanged)
             tailcatProcesses[id] = process
             startSidecar(process, tailcatProtectPath())
         }

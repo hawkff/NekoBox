@@ -572,6 +572,7 @@ class ConfigurationGroupFragment : Fragment() {
             rowAddress(profile),
             rowList(profile),
             profile.id in DataStore.favoriteSet,
+            TailcatRowStates.reasons[profile.id],
         )
 
         private fun profileStateStamp(contentStamp: Int, profileId: Long): Int {
@@ -1933,6 +1934,11 @@ class ConfigurationGroupFragment : Fragment() {
                 val err = proxyEntity.error ?: "<?>"
                 val msg = Protocols.genFriendlyMsg(err)
                 profileStatus.text = if (msg != err) msg else getString(R.string.unavailable)
+            }
+            // While the service runs, why a Tailcat profile does not serve its apps outweighs its last test.
+            TailcatRowStates.reasons[proxyEntity.id]?.let {
+                profileStatus.text = it
+                profileStatus.setTextColor(requireContext().getColorAttr(R.attr.testFailColor))
             }
             // A screen reader hears a line's whole name, the country and city it leaves to the headers included.
             card.contentDescription = if (line) {
