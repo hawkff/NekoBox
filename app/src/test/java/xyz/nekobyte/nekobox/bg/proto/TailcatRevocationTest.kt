@@ -237,6 +237,24 @@ class TailcatRevocationTest {
     }
 
     @Test
+    fun aReleaseQueuedBeforeTheRetirementStartsNothingAndOpensNothing() {
+        val core = started()
+        await("both sidecars") { dials(7) && dials(8) }
+        // Mac is held and released while its old child's stop waits: the release waits for that child to exit.
+        core.reaping = CountDownLatch(1)
+        core.holdTailcat(listOf(7L), TailcatHold.Applying)
+        core.releaseTailcat(listOf(7L))
+        // The VPN reloads before the old child is gone; the release then finds the core retiring.
+        core.retireTailcat()
+        core.reaping!!.countDown()
+        await("Mac's old child to exit") { liveChildren("7.sock").isEmpty() }
+        throughout(1_000, "Mac refused and without a child") { !admitted(7) && liveChildren("7.sock").isEmpty() }
+        assertFalse(admitted(8))
+        core.close()
+        assertTrue(admitted(7) && admitted(8))
+    }
+
+    @Test
     fun theDebugReceiversHoldNeverEndsAPackageHoldAndTheCloseEndsIt() {
         val core = started()
         await("both sidecars") { dials(7) && dials(8) }

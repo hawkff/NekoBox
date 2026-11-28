@@ -90,9 +90,11 @@ abstract class BoxInstance(val profile: ProxyEntity) : Closeable {
     internal class TailcatRelease(val old: TailcatSidecarProcess?, val generation: Long)
 
     // The holds this core keeps in libcore (TailcatAdmission), as tag and owner: its own, ended as their profile starts
-    // again, and the debug receiver's; all of them end once the native core has closed. Under tailcatProcesses' lock.
+    // again, the debug receiver's, and its retirement's, which nothing but the native core's close ends; all of them end
+    // once the native core has closed. Under tailcatProcesses' lock.
     private val tailcatOwner = TailcatAdmission.newOwner()
     private val tailcatDebugOwner = "$tailcatOwner/debug"
+    private val tailcatRetireOwner = "$tailcatOwner/retire"
     private val tailcatAdmissionHeld = HashSet<Pair<String, String>>()
 
     private fun holdAdmission(tag: String, owner: String = tailcatOwner) {
@@ -560,12 +562,15 @@ abstract class BoxInstance(val profile: ProxyEntity) : Closeable {
     /**
      * Holds every Tailcat outbound of a service core that retires, before anything of it goes: no connection or lookup
      * of a stale UID route reaches a child from then until the native core has closed ([close] then opens them for a
-     * successor). Called again by [close]. A test's core routes no app to them: nothing to hold.
+     * successor). Called again by [close]. The holds are an owner of their own, and the core is closing from the same
+     * step on: a release queued before installs nothing and ends no hold. A test's core routes no app to them: nothing
+     * to hold.
      */
     internal fun retireTailcat() {
         if (isConnectionTest || !::config.isInitialized) return
         synchronized(tailcatProcesses) {
-            for (tag in tailcatTags.values) holdAdmission(tag)
+            tailcatClosing = true
+            for (tag in tailcatTags.values) holdAdmission(tag, tailcatRetireOwner)
         }
     }
 
