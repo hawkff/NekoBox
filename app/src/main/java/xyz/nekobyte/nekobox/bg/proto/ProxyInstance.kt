@@ -11,6 +11,7 @@ import kotlinx.coroutines.runBlocking
 import xyz.nekobyte.nekobox.R
 import xyz.nekobyte.nekobox.bg.BaseService
 import xyz.nekobyte.nekobox.bg.ServiceNotification
+import xyz.nekobyte.nekobox.bg.ServiceStopGate
 import xyz.nekobyte.nekobox.bg.VpnService
 import xyz.nekobyte.nekobox.bg.runRequiredCompletion
 import xyz.nekobyte.nekobox.database.DataStore
@@ -81,6 +82,7 @@ class ProxyInstance(profile: ProxyEntity, var service: BaseService.Interface? = 
         if (service != null && service !is VpnService) tailcatWithoutVpn = withApps
         val watching = service is VpnService && withApps.isNotEmpty()
         var packagesRead = true
+        val generation = service?.data?.stopGate?.captureGeneration()
         if (watching) {
             // Before the build reads the packages: a change after that read is seen.
             packageReceiver = packageReceiver()
@@ -95,7 +97,7 @@ class ProxyInstance(profile: ProxyEntity, var service: BaseService.Interface? = 
         }
         super.init()
         Logs.d(safeConfigDiagnostics(config, pluginConfigs.size))
-        if (watching && service != null) watchTailcatGrants(service, packagesRead)
+        if (watching && service != null && generation != null) watchTailcatGrants(service, generation, packagesRead)
     }
 
     override suspend fun launch() {
@@ -152,7 +154,7 @@ class ProxyInstance(profile: ProxyEntity, var service: BaseService.Interface? = 
 
     // From before the core starts: a package change that touches a profile's apps stops its sidecar at once, and the
     // service rebuilds once a grant moved. [packagesRead]: the build's read of the packages succeeded.
-    private fun watchTailcatGrants(service: BaseService.Interface, packagesRead: Boolean) {
+    private fun watchTailcatGrants(service: BaseService.Interface, generation: Long, packagesRead: Boolean) {
         val profiles = config.tailcatSidecars.keys.associateWith { id ->
             val bean = config.profileTagMap[id]?.let { config.trafficMap[it] }?.singleOrNull()?.requireBean() as? TailcatBean
             bean?.apps.orEmpty().filterTo(HashSet()) { it in config.tailcatUids }
@@ -167,7 +169,8 @@ class ProxyInstance(profile: ProxyEntity, var service: BaseService.Interface? = 
             },
             ::holdTailcat,
             ::releaseTailcat,
-            { runOnMainDispatcher { service.reload() } },
+            // Decided on the main thread, where a stop changes both: a VPN stopped or restarted since is left as it is.
+            { runOnMainDispatcher { if (runsFor(service.data.proxy, service.data.stopGate, generation)) service.reload() } },
         )
         tailcatGrantWatch = watch
         when {
@@ -175,6 +178,9 @@ class ProxyInstance(profile: ProxyEntity, var service: BaseService.Interface? = 
             packageEventsBeforeWatch -> watch.packageChanged(null, null)
         }
     }
+
+    /** On the main thread: whether this core is still the service's, with no stop since it was made ([generation]). */
+    internal fun runsFor(active: BoxInstance?, gate: ServiceStopGate, generation: Long) = active === this && !gate.isStale(generation)
 
     suspend fun closeAndPersist() = runRequiredCompletion(
         after = {
