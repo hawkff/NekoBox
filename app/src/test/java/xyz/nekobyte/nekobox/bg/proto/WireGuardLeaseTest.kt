@@ -10,8 +10,10 @@ import kotlinx.coroutines.test.runTest
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
+import org.junit.Assume.assumeTrue
 import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
@@ -19,13 +21,21 @@ import org.junit.rules.TemporaryFolder
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import xyz.nekobyte.nekobox.BuildConfig
 import xyz.nekobyte.nekobox.R
+import xyz.nekobyte.nekobox.database.ProfileDatabase
 import xyz.nekobyte.nekobox.database.ProxyEntity
+import xyz.nekobyte.nekobox.database.ProxyGroup
+import xyz.nekobyte.nekobox.fmt.AbstractBean
+import xyz.nekobyte.nekobox.fmt.ConfigBuildResult
 import xyz.nekobyte.nekobox.fmt.ConfigBuilderTestEnv
+import xyz.nekobyte.nekobox.fmt.buildConfig
 import xyz.nekobyte.nekobox.fmt.wireguard.WireGuardBean
 import xyz.nekobyte.nekobox.fmt.wireguard.WireGuardIdentities
 import xyz.nekobyte.nekobox.ktx.app
+import xyz.nekobyte.nekobox.proxy.config.ConfigBean
 import java.io.File
+import java.util.Base64
 
 /** A WireGuard session is held by one core at a time, whichever of a test and the VPN takes it first. */
 @RunWith(RobolectricTestRunner::class)
@@ -127,5 +137,51 @@ class WireGuardLeaseTest {
         // Nothing was taken on the way.
         WireGuardLease.tryAcquire(session)!!.close()
         vpn.leaseWireGuard(WireGuardIdentities(session, false, mapOf("w" to session)))!!.close()
+    }
+
+    @Test
+    fun aConfigWithATailcatOutboundAndAWireGuardHopLeasesOnlyTheWireGuardSession() = runTest {
+        assumeTrue(BuildConfig.DEBUG)
+        fun add(bean: AbstractBean, groupId: Long) = ConfigBuilderTestEnv.io {
+            ProxyEntity(groupId = groupId).putBean(bean.apply { initializeDefaultValues() }).also { it.id = ProfileDatabase.proxyDao.addProxy(it) }
+        }
+        val groupId = ConfigBuilderTestEnv.io { ProfileDatabase.groupDao.createGroup(ProxyGroup(ungrouped = true, isSelector = true)) }
+        val wireGuard = add(
+            WireGuardBean().apply {
+                serverAddress = "192.0.2.20"
+                serverPort = 51820
+                localAddress = "10.7.0.2/32"
+                privateKey = Base64.getEncoder().encodeToString(ByteArray(32) { 1 })
+                peerPublicKey = Base64.getEncoder().encodeToString(ByteArray(32) { 2 })
+            },
+            groupId,
+        )
+        val tailcat = add(
+            ConfigBean().apply {
+                name = "gate"
+                type = 1
+                config = """{"type":"tailcat","socket":"tailcat/7-gate.sock"}"""
+            },
+            groupId,
+        )
+        val vpnConfig = ConfigBuilderTestEnv.io { buildConfig(wireGuard) }
+        assertTrue(vpnConfig.config.contains("\"tailcat\""))
+        val identities = vpnConfig.wireGuardIdentities
+        assertFalse(identities.unknown)
+        assertEquals(ConfigBuilderTestEnv.io { buildConfig(wireGuard, forTest = true) }.wireGuardIdentities.all, identities.all)
+        assertEquals(1, identities.all.size)
+        assertEquals(listOf(vpnConfig.profileTagMap.getValue(wireGuard.id)), identities.byTag.keys.toList())
+        // The Tailcat member keeps a path of its own, with no WireGuard hop on it.
+        val tailcatTest = ConfigBuilderTestEnv.io { buildConfig(tailcat, forTest = true) }
+        assertNotNull(vpnConfig.paths.getValue(tailcat.id).fingerprint)
+        assertEquals(vpnConfig.paths.getValue(tailcat.id).fingerprint, tailcatTest.paths.getValue(tailcat.id).fingerprint)
+        assertEquals(emptyList<ConfigBuildResult.WireGuardInstance>(), vpnConfig.wireGuardPath(tailcat.id))
+
+        ProxyInstance(wireGuard).leaseWireGuard(identities)!!.use {
+            assertEquals(identities.all.map { "$it.lock" }, directory.list()!!.toList())
+            // A test of the Tailcat member alone needs no session the VPN holds.
+            assertTrue(tailcatTest.wireGuardIdentities.isEmpty)
+            assertNull(TestInstance(tailcat, "http://192.0.2.1/", 1_000, tailcatTest).leaseWireGuard(tailcatTest.wireGuardIdentities))
+        }
     }
 }
