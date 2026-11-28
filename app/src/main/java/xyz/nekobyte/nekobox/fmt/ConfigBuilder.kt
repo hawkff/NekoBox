@@ -193,13 +193,13 @@ private const val TAILCAT_FAKEIP6_ONLY = "fc00::/126"
 // Outbounds whose TLS handshake the core cannot split: QUIC carries its own, and naive refuses the option.
 private val UNFRAGMENTED_TLS_TYPES = setOf("hysteria", "hysteria2", "tuic", "juicity", "naive")
 
-// Mirrors libcore/box_include.go, except the legacy DNS type rejected by the core decoder. Debug builds also accept
-// a hand-written "tailcat" outbound for the sidecar gate, before the Tailcat profile type exists.
+// Mirrors libcore/box_include.go, except the legacy DNS type rejected by the core decoder and "tailcat", which only
+// Tailcat profiles build.
 private val coreOutboundTypes = setOf(
     "direct", "block", "selector", "urltest", "socks", "http", "shadowsocks", "shadowsocksr",
     "vmess", "trojan", "tor", "ssh", "shadowtls", "vless", "anytls", "snell",
     "tuic", "hysteria2", "juicity", "wireguard", "amneziawg",
-) + if (BuildConfig.DEBUG) setOf("tailcat") else emptySet()
+)
 
 /**
  * The core builds a `tailcat` outbound only while this switch is on. [apply] turns it on in every build, since Tailcat
@@ -2032,8 +2032,6 @@ fun buildConfig(proxy: ProxyEntity, forTest: Boolean = false, forExport: Boolean
             return "dns-direct"
         }
         outboundHosts.forEach { (outbound, host) ->
-            // A tailcat outbound dials only its sidecar's unix socket; the core refuses dial options on it.
-            if (outbound is CustomSingBoxOption && outbound.getBasicMap()["type"] == "tailcat") return@forEach
             val strategy = if (forTest) null else SingBoxOptionsUtil.domainStrategy("server")
             // A chain with as-is resolution must still pass hostnames to its next hop.
             val detour = outbound._hack_config_map["detour"]
