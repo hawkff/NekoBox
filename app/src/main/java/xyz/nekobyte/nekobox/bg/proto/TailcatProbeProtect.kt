@@ -15,6 +15,16 @@ import java.io.IOException
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.concurrent.thread
 
+private val PROBE_SOCKET = Regex("tailcat-probe-(\\d+)-\\d+\\.protect")
+
+/** Removes the test protect sockets in [directory] whose process is gone; a live owner's stay. */
+internal fun removeStaleProbeSockets(directory: File) {
+    for (file in directory.listFiles().orEmpty()) {
+        val pid = PROBE_SOCKET.matchEntire(file.name)?.groupValues?.get(1) ?: continue
+        if (!File("/proc/$pid").exists()) file.delete()
+    }
+}
+
 /**
  * The protect server of a test's sidecars, which may run in a process without the VPN's: the Android sidecar does not
  * start without one. Serves libcore's protect protocol (one descriptor in, byte 1 out on success, nothing on failure)
@@ -31,7 +41,8 @@ internal class TailcatProbeProtect(private val protect: (Int) -> Unit = NativeIn
     private val server: LocalServerSocket
 
     init {
-        // Left by a killed process that had this process id.
+        // Left by killed processes, also one that had this process id.
+        removeStaleProbeSockets(file.parentFile!!)
         file.delete()
         try {
             socket.bind(LocalSocketAddress(file.path, LocalSocketAddress.Namespace.FILESYSTEM))
