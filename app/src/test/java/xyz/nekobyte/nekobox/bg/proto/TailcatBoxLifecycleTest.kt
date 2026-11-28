@@ -159,6 +159,24 @@ class TailcatBoxLifecycleTest {
     }
 
     @Test
+    fun theServiceWaitsForAllItsSidecarsAgainstOneDeadlineAndStartsWithoutTheSilentOnes() = runBlocking {
+        val (silent, _) = folder.fakeChild("read -r line\nwhile read -r line; do :; done")
+        val (listening, _) = listeningChild()
+        val service = Probe(linkedMapOf(9L to keyed, 12L to other, 10L to keyless), silent, connectionTest = false, executables = mapOf(10L to listening))
+        service.init()
+        val started = System.nanoTime()
+        service.startTailcat()
+        val waited = System.nanoTime() - started
+        // Two seconds for all of them together, not two for each silent one; no failure.
+        assertTrue(waited in 1_900_000_000L..2_900_000_000L)
+        assertEquals(TailcatSidecarProcess.State.Listening, service.tailcatProcesses.getValue(10L).state.value)
+        assertEquals(TailcatSidecarProcess.State.Starting, service.tailcatProcesses.getValue(9L).state.value)
+        service.close()
+        free(keyed)
+        free(other)
+    }
+
+    @Test
     fun aKeyIsReleasedOnlyWhenItsSidecarsExitIsConfirmed() = runBlocking {
         val (script, out) = folder.fakeChild(
             """
@@ -212,6 +230,7 @@ class TailcatBoxLifecycleTest {
         private val executable: File,
         private val killDelay: Long? = null,
         private val connectionTest: Boolean = true,
+        private val executables: Map<Long, File> = emptyMap(),
     ) : BoxInstance(ProxyEntity(id = sidecars.keys.first(), groupId = 1)) {
         val reserved = mutableListOf<Set<String>>()
         val started = mutableListOf<TailcatSidecarProcess>()
@@ -232,8 +251,9 @@ class TailcatBoxLifecycleTest {
         override fun tailcatProtectPath() = "tailcat-test-protect"
 
         override fun startSidecar(process: TailcatSidecarProcess, protectPath: String?) {
+            val id = tailcatProcesses.entries.single { it.value === process }.key
             started += process
-            startedIds += tailcatProcesses.entries.single { it.value === process }.key
+            startedIds += id
             killDelay?.let { ms ->
                 process.pool.forceKill = { child ->
                     thread {
@@ -242,12 +262,12 @@ class TailcatBoxLifecycleTest {
                     }
                 }
             }
-            process.start(executable.path, protectPath, restart = if (isConnectionTest) GuardedProcessPool.Restart.Once else GuardedProcessPool.Restart.Backoff)
+            process.start((executables[id] ?: executable).path, protectPath, restart = if (isConnectionTest) GuardedProcessPool.Restart.Once else GuardedProcessPool.Restart.Backoff)
         }
 
         // No core in JVM tests: only the sidecars.
         override suspend fun loadConfig() = Unit
 
-        override fun launch() = startTailcat()
+        override suspend fun launch() = startTailcat()
     }
 }

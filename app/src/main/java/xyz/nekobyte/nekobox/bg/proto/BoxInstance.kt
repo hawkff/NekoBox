@@ -39,8 +39,10 @@ internal fun mieruEnvironment(configFile: File) = mutableMapOf("MIERU_CONFIG_JSO
     }
 }
 
-// A test's sidecar waits 3 s for a key's lock that another process's sidecar holds before it says key_busy.
+// A test's sidecar waits 3 s for a key's lock that another process's sidecar holds, then exits key_busy: a test waits
+// long enough to tell that from a child that did not start. The service waits two seconds for all of its sidecars.
 private const val TAILCAT_TEST_START_MS = 4_000L
+private const val TAILCAT_SERVICE_START_MS = 2_000L
 
 abstract class BoxInstance(val profile: ProxyEntity) : Closeable {
     lateinit var config: ConfigBuildResult
@@ -187,7 +189,7 @@ abstract class BoxInstance(val profile: ProxyEntity) : Closeable {
         return file
     }
 
-    open fun launch() {
+    open suspend fun launch() {
         startTailcat()
         val cacheDir = File(NekoBox.application.cacheDir, "tmpcfg")
         cacheDir.mkdirs()
@@ -241,7 +243,13 @@ abstract class BoxInstance(val profile: ProxyEntity) : Closeable {
         pending
     }
 
-    internal fun startTailcat() {
+    /**
+     * Starts the config's sidecars, one per identity, and waits for them to listen against one deadline, before the
+     * core starts. The service starts without one that does not listen in time: that profile stays inert. A test
+     * needs every one, tells a key a sidecar of another process holds from a child that did not start, and fails when
+     * one ends during it (a VPN start sweeps the test's children too).
+     */
+    internal suspend fun startTailcat() {
         val started = HashSet<String>()
         for ((id, sidecar) in config.tailcatSidecars) {
             // One child per identity: a second would only find the key busy.
@@ -255,16 +263,14 @@ abstract class BoxInstance(val profile: ProxyEntity) : Closeable {
             tailcatProcesses[id] = process
             startSidecar(process, tailcatProtectPath())
         }
-    }
-
-    // The service starts without a sidecar that does not listen yet. A test needs it, tells a key that another
-    // process's sidecar holds from a child that did not start, and fails when one ends during it (a VPN start sweeps
-    // the test's children too).
-    private suspend fun awaitTailcatListening(strict: Boolean) {
+        if (tailcatProcesses.isEmpty()) return
+        withTimeoutOrNull(if (isConnectionTest) TAILCAT_TEST_START_MS else TAILCAT_SERVICE_START_MS) {
+            for (process in tailcatProcesses.values) process.state.first { it != TailcatSidecarProcess.State.Starting }
+        }
         for (process in tailcatProcesses.values) {
-            if (process.awaitListening(if (strict) TAILCAT_TEST_START_MS else 2_000L)) continue
-            if (!strict) {
-                Logs.w("Tailcat sidecar: not listening yet")
+            if (process.state.value == TailcatSidecarProcess.State.Listening) continue
+            if (!isConnectionTest) {
+                Logs.w("Tailcat sidecar: not listening, the profile stays without it")
                 continue
             }
             if (process.lastExitCode == 3) throw tailcatKeyInUse()
@@ -316,7 +322,6 @@ abstract class BoxInstance(val profile: ProxyEntity) : Closeable {
     }
 
     suspend fun awaitExternalProcessesReady(strict: Boolean = false) {
-        awaitTailcatListening(strict)
         if (!::processes.isInitialized || processes.processCount == 0) return
         val ports = config.externalIndex.flatMap { it.chain.keys }.distinct()
         if (ports.isEmpty()) return

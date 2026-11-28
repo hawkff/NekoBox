@@ -165,6 +165,25 @@ class TailcatLeaseDeviceTest {
     }
 
     @Test
+    fun theServiceWaitsTwoSecondsForAllItsSidecarsAndStartsWithoutOneThatDoesNotListen() = runBlocking {
+        val free = TailcatTools.generateKey()
+        val busy = TailcatTools.generateKey()
+        val busyIdentity = TailcatIdentity.leaseName(busy.publicKey)
+        // Another child holds the second key: the service's child waits three seconds for its lock.
+        val holder = child(busy.privateKey, busyIdentity, "w3-holder")
+        assertTrue(holder.awaitListening())
+        val service = Probe(linkedMapOf(34L to sidecar(34, busy.privateKey, busyIdentity), 35L to sidecar(35, free.privateKey, TailcatIdentity.leaseName(free.publicKey))), connectionTest = false)
+        service.init()
+        val started = System.nanoTime()
+        service.startTailcat()
+        val waited = System.nanoTime() - started
+        assertTrue("waited $waited ns", waited in 1_900_000_000L..2_900_000_000L)
+        assertEquals(TailcatSidecarProcess.State.Listening, service.tailcatProcesses.getValue(35L).state.value)
+        assertEquals(TailcatSidecarProcess.State.Starting, service.tailcatProcesses.getValue(34L).state.value)
+        service.close()
+    }
+
+    @Test
     fun theTestsProtectServerProtectsAsThisProcessDoesWhenTheRequestArrives() {
         // Its protocol: one descriptor in, byte 1 out; nothing out on a failure.
         val calls = AtomicInteger()
@@ -238,13 +257,18 @@ class TailcatLeaseDeviceTest {
 
     private fun sidecar(id: Long, privateKey: String, identity: String) = TailcatSidecar("w3", "tailcat/w3-$id.sock", config(privateKey, "w3-$id"), identity)
 
-    // A test's core with the sidecars only: its reservations, children and protect server.
-    private class Probe(private val sidecars: Map<Long, TailcatSidecar>) : BoxInstance(ProxyEntity(id = sidecars.keys.first(), groupId = 1)) {
+    // A core with the sidecars only, as a test's or as the service's: its reservations, children and protect server.
+    private class Probe(private val sidecars: Map<Long, TailcatSidecar>, private val connectionTest: Boolean = true) : BoxInstance(ProxyEntity(id = sidecars.keys.first(), groupId = 1)) {
         val started = mutableListOf<TailcatSidecarProcess>()
+
+        override val isConnectionTest get() = connectionTest
 
         override fun buildConfig() {
             config = ConfigBuildResult("{}", emptyList(), profile.id, emptyMap(), emptyMap(), -1, tailcatSidecars = sidecars)
         }
+
+        // Nothing listens on the service's protect path, which a child that never dials does not need.
+        override fun tailcatProtectPath() = if (connectionTest) super.tailcatProtectPath() else "tailcat-w3-no-protect"
 
         override fun startSidecar(process: TailcatSidecarProcess, protectPath: String?) {
             started += process
@@ -253,7 +277,7 @@ class TailcatLeaseDeviceTest {
 
         override suspend fun loadConfig() = Unit
 
-        override fun launch() = startTailcat()
+        override suspend fun launch() = startTailcat()
     }
 
     // A child of this process, started as a core's would be; nothing listens on its protect path, which a child that

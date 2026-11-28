@@ -58,7 +58,7 @@ class ProxyInstance(profile: ProxyEntity, var service: BaseService.Interface? = 
         Logs.d(safeConfigDiagnostics(config, pluginConfigs.size))
     }
 
-    override fun launch() {
+    override suspend fun launch() {
         box.setAsMain()
         // The core keeps the server a group was last switched to as it ran, and would start with that one again.
         // This start is for the profile it was given, which its config names: what the core kept goes first, so

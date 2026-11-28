@@ -115,7 +115,7 @@ class TestInstance(
         return runProbe { lookUpServer() }
     }
 
-    override fun launch() {
+    override suspend fun launch() {
         if (lookupOnly) box.start() else super.launch()
     }
 
