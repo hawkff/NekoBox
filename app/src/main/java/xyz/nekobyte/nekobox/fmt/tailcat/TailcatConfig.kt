@@ -6,8 +6,6 @@ import com.google.gson.JsonObject
 import com.google.gson.JsonPrimitive
 import xyz.nekobyte.nekobox.SingBoxOptions.DNSRule_DefaultOptions
 import xyz.nekobyte.nekobox.SingBoxOptions.Rule_DefaultOptions
-import java.security.MessageDigest
-import java.security.SecureRandom
 
 /**
  * The Tailcat parts of a generated configuration: the sidecar's stdin line and socket names (I1, I3), the rules of the
@@ -34,11 +32,9 @@ object TailcatConfig {
     class Sockets(val socket: String, val dnsSocket: String)
 
     // Names directly in tailcat/, as the sidecar and the libcore outbound require (letters, digits, '.', '-', at most
-    // 64, not ending in .lock), new for every build.
-    fun sockets(profileId: Long): Sockets {
-        val random = ByteArray(4).also(SecureRandom()::nextBytes).joinToString("") { "%02x".format(it) }
-        return Sockets("tailcat/$profileId-$random.sock", "tailcat/$profileId-$random.dns.sock")
-    }
+    // 64, not ending in .lock). The same for every build of a profile: a test's path fingerprint must match the VPN's,
+    // and each socket's path lock keeps two binders of one name apart.
+    fun sockets(profileId: Long) = Sockets("tailcat/$profileId.sock", "tailcat/$profileId.dns.sock")
 
     /** The sidecar's config line (I1 `run`). It holds the address and the device key: memory only. */
     fun stdinConfig(bean: TailcatBean, sockets: Sockets): String = JsonObject().apply {
@@ -57,16 +53,8 @@ object TailcatConfig {
     /** Whether the saved key can run: none, or one whose public key ingestion derived. */
     fun keyUsable(bean: TailcatBean) = bean.clientPrivateKey.isNullOrEmpty() || PUBLIC_KEY.matches(bean.clientPublicKey.orEmpty())
 
-    /**
-     * The identity lock the sidecar takes for a saved key, `tailcat-locks/<identity>.lock`: "id-" and the first 32 hex
-     * digits of SHA-256 of the 32 bytes of the node public key. Null without a saved key or a derived public key.
-     */
-    fun identity(bean: TailcatBean): String? {
-        if (bean.clientPrivateKey.isNullOrEmpty()) return null
-        val hex = PUBLIC_KEY.matchEntire(bean.clientPublicKey.orEmpty())?.groupValues?.get(1) ?: return null
-        val bytes = hex.chunked(2).map { it.toInt(16).toByte() }.toByteArray()
-        return "id-" + MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) }.take(32)
-    }
+    /** The lease name of the saved key ([TailcatIdentity.leaseName]), null without one; only for a [keyUsable] key. */
+    fun identity(bean: TailcatBean) = if (bean.clientPrivateKey.isNullOrEmpty()) null else TailcatIdentity.leaseName(bean.clientPublicKey.orEmpty())
 
     /** The UID a package runs under, as the route rules take it: none below 1000, which no app has. */
     fun appUid(packageMap: Map<String, Int>, packageName: String) = packageMap[packageName]?.takeIf { it >= 1000 }

@@ -7,6 +7,7 @@ import org.json.JSONObject
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertThrows
@@ -30,6 +31,7 @@ import xyz.nekobyte.nekobox.database.RuleEntity
 import xyz.nekobyte.nekobox.fmt.internal.ChainBean
 import xyz.nekobyte.nekobox.fmt.socks.SOCKSBean
 import xyz.nekobyte.nekobox.fmt.tailcat.TailcatBean
+import xyz.nekobyte.nekobox.fmt.tailcat.TailcatIdentity
 import xyz.nekobyte.nekobox.ktx.Logs
 import xyz.nekobyte.nekobox.ktx.app
 import xyz.nekobyte.nekobox.proxy.config.ConfigBean
@@ -87,8 +89,8 @@ class ConfigBuilderTailcatTest {
         val outbound = outbounds(root).single { it.getString("type") == "tailcat" }
         assertEquals(setOf("type", "tag", "socket", "dns_socket", "dns_server"), outbound.keys().asSequence().toSet())
         assertEquals("Mac", outbound.getString("tag"))
-        assertTrue(Regex("tailcat/${mac.id}-[0-9a-f]{8}\\.sock").matches(outbound.getString("socket")))
-        assertEquals(outbound.getString("socket").removeSuffix(".sock") + ".dns.sock", outbound.getString("dns_socket"))
+        assertEquals("tailcat/${mac.id}.sock", outbound.getString("socket"))
+        assertEquals("tailcat/${mac.id}.dns.sock", outbound.getString("dns_socket"))
         assertEquals("dns-direct", outbound.getString("dns_server"))
         val sidecar = result.tailcatSidecars.getValue(mac.id)
         assertEquals("Mac", sidecar.tag)
@@ -348,6 +350,23 @@ class ConfigBuilderTailcatTest {
         assertEquals(app.getString(R.string.tailcat_not_selectable), refused.message)
         // A test of another profile has nothing of Tailcat.
         assertFalse(ConfigBuilderTestEnv.io { buildConfig(main, forTest = true) }.config.contains("tailcat"))
+    }
+
+    @Test
+    fun aTestsPathIsTheVpnsPath_soTheRunningCoreCanAnswerIt() {
+        val mac = tailcat("Mac", "test.ssh", key = true)
+        val vpn = build()
+        val test = ConfigBuilderTestEnv.io { buildConfig(mac, forTest = true) }
+        assertEquals("Mac", vpn.profileTagMap[mac.id])
+        val path = vpn.paths.getValue(mac.id)
+        assertNotNull(path.fingerprint)
+        assertEquals(listOf("Mac"), path.tags)
+        assertEquals(path.fingerprint, test.paths.getValue(mac.id).fingerprint)
+        assertEquals(vpn.tailcatSidecars.getValue(mac.id).socket, test.tailcatSidecars.getValue(mac.id).socket)
+        assertEquals(TailcatIdentity.leaseName("nodekey:" + "2".repeat(64)), vpn.tailcatSidecars.getValue(mac.id).identity)
+        // A saved change is another path.
+        ConfigBuilderTestEnv.io { ProfileDatabase.proxyDao.updateProxy(mac.apply { (requireBean() as TailcatBean).exitNode = true }) }
+        assertNotEquals(path.fingerprint, ConfigBuilderTestEnv.io { buildConfig(mac, forTest = true) }.paths.getValue(mac.id).fingerprint)
     }
 
     @Test

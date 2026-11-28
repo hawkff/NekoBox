@@ -45,7 +45,7 @@ class TailcatConfigTest {
     }
 
     @Test
-    fun sockets_areNamesInTheSocketDirectoryAndNewEachTime() {
+    fun sockets_areNamesInTheSocketDirectoryAndTheSameForEveryBuild() {
         val first = TailcatConfig.sockets(7)
         val name = Regex("tailcat/[A-Za-z0-9_][A-Za-z0-9._-]{0,63}")
         for (path in listOf(first.socket, first.dnsSocket)) {
@@ -53,17 +53,18 @@ class TailcatConfigTest {
             assertFalse(path.endsWith(".lock"))
         }
         assertNotEquals(first.socket, first.dnsSocket)
-        assertNotEquals(first.socket, TailcatConfig.sockets(7).socket)
+        assertEquals(first.socket, TailcatConfig.sockets(7).socket)
+        assertEquals(first.dnsSocket, TailcatConfig.sockets(7).dnsSocket)
+        assertNotEquals(first.socket, TailcatConfig.sockets(8).socket)
     }
 
     @Test
     fun identity_isTheSidecarsLockNameForASavedKey() {
         // tailcat-locks/id-<first 32 hex digits of SHA-256 of the 32 public key bytes>.lock, as libtailcat names it.
         assertEquals("id-9f72ea0cf49536e3c66c787f705186df", TailcatConfig.identity(bean(key = true)))
+        assertEquals(TailcatIdentity.leaseName("nodekey:" + "2".repeat(64)), TailcatConfig.identity(bean(key = true)))
         assertNull(TailcatConfig.identity(bean(key = false)))
-        val underived = bean(key = true).apply { clientPublicKey = "" }
-        assertNull(TailcatConfig.identity(underived))
-        assertFalse(TailcatConfig.keyUsable(underived))
+        assertFalse(TailcatConfig.keyUsable(bean(key = true).apply { clientPublicKey = "" }))
         assertTrue(TailcatConfig.keyUsable(bean(key = false)))
     }
 

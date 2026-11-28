@@ -1360,6 +1360,8 @@ fun buildConfig(proxy: ProxyEntity, forTest: Boolean = false, forExport: Boolean
             trafficMap[tag] = listOf(entity)
             tagMap[entity.id] = tag
             tailcatTags[entity.id] = tag
+            // A test of the profile while the VPN runs it goes through the VPN's core when the paths match.
+            pathParts[entity.id] = PathParts(entity, listOf(entity), listOf(tag))
             if (sidecar) tailcatSidecars[entity.id] = ConfigBuildResult.TailcatSidecar(tag, sockets.socket, TailcatConfig.stdinConfig(bean, sockets), TailcatConfig.identity(bean))
             return tag
         }
