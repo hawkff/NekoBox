@@ -46,12 +46,9 @@ class ProxyInstance(profile: ProxyEntity, var service: BaseService.Interface? = 
         return WireGuardLease.acquire(identities.all, 2L * DataStore.connectionTestTimeout + TAILSCALE_READY_TIMEOUT_MS + 5_000)
     }
 
-    // A busy key does not fail the VPN. The service only waits for a core of its own that is still stopping; a sidecar
-    // of another process (a test's) is the child's to find: it waits for the key's lock, then exits key_busy and is
-    // started again later. A key still reserved here after the wait is left without a sidecar.
-    override suspend fun reserveTailcat(identities: Set<String>): Map<String, TailcatLease.Reservation> = identities.mapNotNull { identity ->
-        TailcatLease.reserve(identity, 3_000L)?.let { identity to it }
-    }.toMap()
+    // A busy key does not fail the VPN: a sidecar of another process (a test's) is the child's to find, which waits for
+    // the key's lock, then exits key_busy and is started again later.
+    override val isConnectionTest get() = false
 
     // The VPN's core serves protect_path from setAsMain on; without the VPN the sidecar is refused.
     override fun tailcatProtectPath() = vpnProtectPath()

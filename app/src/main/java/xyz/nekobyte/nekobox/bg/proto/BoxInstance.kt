@@ -51,11 +51,20 @@ abstract class BoxInstance(val profile: ProxyEntity) : Closeable {
     private val cacheFiles = ArrayList<File>()
     private var stateLease: Closeable? = null
     private var wireGuardLease: Closeable? = null
+
+    // Each reservation is kept here as it is taken, so close releases it whatever stopped the core's start.
     private val tailcatReservations = HashMap<String, TailcatLease.Reservation>()
+    private var tailcatClosed = false
 
     /** The Tailcat sidecars this core started, by Tailcat profile id. */
     internal val tailcatProcesses = LinkedHashMap<Long, TailcatSidecarProcess>()
     private var tailcatProtect: TailcatProbeProtect? = null
+
+    /**
+     * A connection test's core: it needs its keys at once. The service's ([ProxyInstance]) waits a moment for a core
+     * of its own that is still stopping.
+     */
+    internal open val isConnectionTest: Boolean get() = true
 
     fun isInitialized() = ::config.isInitialized && ::box.isInitialized
 
@@ -99,19 +108,25 @@ abstract class BoxInstance(val profile: ProxyEntity) : Closeable {
     }
 
     /**
-     * The Tailcat identities of the config this core may start a sidecar for, in this process; a sidecar of another
-     * process is the child's own lock to find. A test's core needs all of them now and fails when a core of this
-     * process has one: it does not wait for it.
+     * Reserves the Tailcat identities of the config this core may start a sidecar for, in this process; a sidecar of
+     * another process is the child's own lock to find. A test's core needs each at once and fails when a core of this
+     * process has one. The service waits for each up to three seconds and leaves one still held without a sidecar.
      */
-    internal open suspend fun reserveTailcat(identities: Set<String>): Map<String, TailcatLease.Reservation> {
-        val taken = HashMap<String, TailcatLease.Reservation>()
+    internal open suspend fun reserveTailcat(identities: Set<String>) {
         for (identity in identities) {
-            taken[identity] = TailcatLease.tryReserve(identity) ?: run {
-                taken.values.forEach { it.close() }
-                throw tailcatKeyInUse()
+            val reservation = if (isConnectionTest) {
+                TailcatLease.tryReserve(identity) ?: throw tailcatKeyInUse()
+            } else {
+                TailcatLease.reserve(identity, 3_000L) ?: continue
+            }
+            synchronized(tailcatReservations) {
+                if (tailcatClosed) {
+                    reservation.close()
+                    throw CancellationException("core closed")
+                }
+                tailcatReservations[identity] = reservation
             }
         }
-        return taken
     }
 
     /** TAILCAT_PROTECT_PATH of this core's sidecars: a test's own protect server, which [close] closes after them. */
@@ -139,7 +154,7 @@ abstract class BoxInstance(val profile: ProxyEntity) : Closeable {
         wireGuardLease = leaseWireGuard(config.wireGuardIdentities)
         currentCoroutineContext().ensureActive()
         // A profile without a saved key has a new identity in each run: nothing to reserve.
-        tailcatReservations += reserveTailcat(config.tailcatSidecars.values.mapNotNullTo(LinkedHashSet()) { it.identity })
+        reserveTailcat(config.tailcatSidecars.values.mapNotNullTo(LinkedHashSet()) { it.identity })
         currentCoroutineContext().ensureActive()
         for ((chain) in config.externalIndex) {
             for ((port, profile) in chain) {
@@ -227,7 +242,8 @@ abstract class BoxInstance(val profile: ProxyEntity) : Closeable {
         for ((id, sidecar) in config.tailcatSidecars) {
             // One child per identity: a second would only find the key busy.
             val identity = sidecar.identity
-            if (identity != null && (identity !in tailcatReservations || !started.add(identity))) {
+            val reserved = identity == null || synchronized(tailcatReservations) { identity in tailcatReservations }
+            if (!reserved || (identity != null && !started.add(identity))) {
                 Logs.w("Tailcat sidecar: device key in use, not started")
                 continue
             }
@@ -258,15 +274,18 @@ abstract class BoxInstance(val profile: ProxyEntity) : Closeable {
     private fun stopTailcat() {
         val protect = tailcatProtect
         tailcatProtect = null
+        val reservations = synchronized(tailcatReservations) {
+            tailcatClosed = true
+            HashMap(tailcatReservations).also { tailcatReservations.clear() }
+        }
         val pending = ArrayList<Pair<TailcatSidecarProcess, TailcatLease.Reservation?>>()
         for ((id, process) in tailcatProcesses) {
-            val reservation = config.tailcatSidecars[id]?.identity?.let { tailcatReservations.remove(it) }
+            val reservation = config.tailcatSidecars[id]?.identity?.let { reservations.remove(it) }
             if (process.stopBlocking()) reservation?.close() else pending += process to reservation
         }
         tailcatProcesses.clear()
         // Identities whose sidecar was not started.
-        tailcatReservations.values.forEach { it.close() }
-        tailcatReservations.clear()
+        reservations.values.forEach { it.close() }
         if (pending.isEmpty()) {
             protect?.close()
             return

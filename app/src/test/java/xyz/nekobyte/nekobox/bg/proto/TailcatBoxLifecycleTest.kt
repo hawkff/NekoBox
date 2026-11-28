@@ -3,6 +3,8 @@ package xyz.nekobyte.nekobox.bg.proto
 import android.app.Application
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.async
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
@@ -42,6 +44,7 @@ class TailcatBoxLifecycleTest {
 
     private val logSink = Logs.sink
     private val keyed = TailcatSidecar("Mac", "tailcat/9-test.sock", """{"v":1}""", "id-0123456789abcdef0123456789abcdef")
+    private val other = TailcatSidecar("Pi", "tailcat/12-test.sock", """{"v":1}""", "id-fedcba9876543210fedcba9876543210")
     private val keyless = TailcatSidecar("Pi", "tailcat/10-test.sock", """{"v":1}""", null)
 
     @Before
@@ -81,14 +84,32 @@ class TailcatBoxLifecycleTest {
     }
 
     @Test
-    fun aKeyThisProcessRunsFailsTheTestBeforeAnySidecarStarts() = runBlocking {
+    fun aKeyThisProcessRunsFailsTheTestBeforeAnySidecarStartsAndReleasesTheKeysTakenBefore() = runBlocking {
         val (script, out) = listeningChild()
         TailcatLease.tryReserve(keyed.identity!!)!!.use {
-            val failure = runCatching { Probe(mapOf(9L to keyed), script).runProbe { 1 } }.exceptionOrNull()
+            // The first key is taken, the second is held: the test fails, and the first is free again at once.
+            val failure = runCatching { Probe(linkedMapOf(12L to other, 9L to keyed), script).runProbe { 1 } }.exceptionOrNull()
             assertEquals("tailcat_key_in_use", (failure as ConnectionTestFailure).code)
+            free(other)
         }
         assertFalse(File(out, "pid").exists())
-        TailcatLease.tryReserve(keyed.identity!!)!!.close()
+        free(keyed)
+    }
+
+    @Test
+    fun aServiceStartStoppedWhileItWaitsForASecondKeyReleasesTheFirstOnClose() = runBlocking {
+        val (script, _) = listeningChild()
+        val service = Probe(linkedMapOf(12L to other, 9L to keyed), script, connectionTest = false)
+        TailcatLease.tryReserve(keyed.identity!!)!!.use {
+            // A core of this process still stopping holds the second key: the start waits for it, and is stopped.
+            val starting = async(Dispatchers.Default) { service.init() }
+            delay(500)
+            assertNull(TailcatLease.tryReserve(other.identity!!))
+            starting.cancelAndJoin()
+            assertTrue(starting.isCancelled)
+            service.close()
+            free(other)
+        }
     }
 
     @Test
@@ -143,6 +164,8 @@ class TailcatBoxLifecycleTest {
         assertEquals(listOf(9L), probe.startedIds)
     }
 
+    private fun free(sidecar: TailcatSidecar) = TailcatLease.tryReserve(sidecar.identity!!)!!.close()
+
     private fun listeningChild() = folder.fakeChild(
         """
         read -r line
@@ -157,18 +180,21 @@ class TailcatBoxLifecycleTest {
         private val sidecars: Map<Long, TailcatSidecar>,
         private val executable: File,
         private val killDelay: Long? = null,
+        private val connectionTest: Boolean = true,
     ) : BoxInstance(ProxyEntity(id = sidecars.keys.first(), groupId = 1)) {
         val reserved = mutableListOf<Set<String>>()
         val started = mutableListOf<TailcatSidecarProcess>()
         val startedIds = mutableListOf<Long>()
 
+        override val isConnectionTest get() = connectionTest
+
         override fun buildConfig() {
             config = ConfigBuildResult("{}", emptyList(), profile.id, emptyMap(), emptyMap(), -1, tailcatSidecars = sidecars)
         }
 
-        override suspend fun reserveTailcat(identities: Set<String>): Map<String, TailcatLease.Reservation> {
+        override suspend fun reserveTailcat(identities: Set<String>) {
             reserved += identities
-            return super.reserveTailcat(identities)
+            super.reserveTailcat(identities)
         }
 
         // JVM tests have no LocalSocket; the device test covers the test's own protect server.
