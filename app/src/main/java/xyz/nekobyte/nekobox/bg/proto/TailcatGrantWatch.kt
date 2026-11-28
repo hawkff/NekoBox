@@ -68,11 +68,11 @@ internal class TailcatGrantWatch(
         pending?.cancel()
         pending = scope.launch {
             delay(delayMillis)
-            check()
+            decide()
         }
     }
 
-    private fun check() {
+    private fun decide() {
         val before = synchronized(this) { holds }
         val packages = try {
             packageMap()
