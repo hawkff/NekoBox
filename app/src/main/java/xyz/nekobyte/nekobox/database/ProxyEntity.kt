@@ -240,6 +240,8 @@ data class ProxyEntity(
     }
 
     fun exportConfig(): Pair<String, String> {
+        // Its config would carry the device key, and nowhere else are its apps told apart.
+        require(type != TYPE_TAILCAT) { app.getString(R.string.tailcat_export_refused) }
         var name = "${requireBean().displayName()}.json"
 
         return with(requireBean()) {

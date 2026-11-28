@@ -1,0 +1,219 @@
+package xyz.nekobyte.nekobox.fmt.tailcat
+
+import com.google.gson.JsonArray
+import com.google.gson.JsonElement
+import com.google.gson.JsonObject
+import com.google.gson.JsonPrimitive
+import xyz.nekobyte.nekobox.SingBoxOptions.DNSRule_DefaultOptions
+import xyz.nekobyte.nekobox.SingBoxOptions.Rule_DefaultOptions
+import java.security.MessageDigest
+import java.security.SecureRandom
+
+/**
+ * The Tailcat parts of a generated configuration: the sidecar's stdin line and socket names (I1, I3), the rules of the
+ * app boundary (I7), and the check that custom JSON left that boundary as built.
+ *
+ * The boundary is connection authorization by UID. Every app gets the same answer for [TailcatBean.SERVER_NAME]: the
+ * reserved FakeIP address for one family ([serverDnsRules]), an empty answer for every other query type, and REFUSED
+ * for every other name under [RESERVED_SUFFIX] ([reservedDnsRule]); Android's resolver cache is shared by all apps, so
+ * an answer for one app is an answer for all. A connection reaches a Tailcat outbound only from the tunnel inbound and
+ * only from a UID of the profile's apps ([serverRule], or a rewritten route rule), and every permit names at least one
+ * UID: the core matches everyone on an empty user_id. Everything else under the suffix is rejected
+ * ([reservedRouteRule]) before and after sniffing, so no user rule sees such a name.
+ */
+object TailcatConfig {
+    const val TUN_INBOUND = "tun-in"
+    const val RESERVED_SUFFIX = ".tailcat"
+
+    // The core's DNS endpoint for the sidecar's own lookups: a direct server that never goes through the DNS rules.
+    const val DNS_SERVER = "dns-direct"
+
+    /** Returned by [boundaryBreak] when what custom JSON changed is not one profile's: the reserved rules or the tunnel. */
+    const val RESERVED = ""
+
+    class Sockets(val socket: String, val dnsSocket: String)
+
+    // Names directly in tailcat/, as the sidecar and the libcore outbound require (letters, digits, '.', '-', at most
+    // 64, not ending in .lock), new for every build.
+    fun sockets(profileId: Long): Sockets {
+        val random = ByteArray(4).also(SecureRandom()::nextBytes).joinToString("") { "%02x".format(it) }
+        return Sockets("tailcat/$profileId-$random.sock", "tailcat/$profileId-$random.dns.sock")
+    }
+
+    /** The sidecar's config line (I1 `run`). It holds the address and the device key: memory only. */
+    fun stdinConfig(bean: TailcatBean, sockets: Sockets): String = JsonObject().apply {
+        addProperty("v", 1)
+        addProperty("address", bean.address.orEmpty())
+        addProperty("client_key", bean.clientPrivateKey.orEmpty())
+        addProperty("derp_map_url", bean.derpMapUrl.orEmpty())
+        addProperty("exit_node", bean.exitNode == true)
+        addProperty("exit_dns", bean.exitDns.orEmpty())
+        addProperty("socket", sockets.socket)
+        addProperty("dns_socket", sockets.dnsSocket)
+    }.toString()
+
+    private val PUBLIC_KEY = Regex("nodekey:([0-9a-f]{64})")
+
+    /** Whether the saved key can run: none, or one whose public key ingestion derived. */
+    fun keyUsable(bean: TailcatBean) = bean.clientPrivateKey.isNullOrEmpty() || PUBLIC_KEY.matches(bean.clientPublicKey.orEmpty())
+
+    /**
+     * The identity lock the sidecar takes for a saved key, `tailcat-locks/<identity>.lock`: "id-" and the first 32 hex
+     * digits of SHA-256 of the 32 bytes of the node public key. Null without a saved key or a derived public key.
+     */
+    fun identity(bean: TailcatBean): String? {
+        if (bean.clientPrivateKey.isNullOrEmpty()) return null
+        val hex = PUBLIC_KEY.matchEntire(bean.clientPublicKey.orEmpty())?.groupValues?.get(1) ?: return null
+        val bytes = hex.chunked(2).map { it.toInt(16).toByte() }.toByteArray()
+        return "id-" + MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) }.take(32)
+    }
+
+    /** The UID a package runs under, as the route rules take it: none below 1000, which no app has. */
+    fun appUid(packageMap: Map<String, Int>, packageName: String) = packageMap[packageName]?.takeIf { it >= 1000 }
+
+    /**
+     * Whether a config built with [uids] (package -> UID, null when it was not installed) grants anything else now:
+     * Android gives a freed UID to the next app it installs, so a running config must be rebuilt when one changed.
+     */
+    fun grantsStale(uids: Map<String, Int?>, packageMap: Map<String, Int>) = uids.any { (packageName, uid) -> appUid(packageMap, packageName) != uid }
+
+    /** B1: the profile's own name, for its apps, from the tunnel. */
+    fun serverRule(tag: String, uids: List<Int>) = Rule_DefaultOptions().apply {
+        inbound = listOf(TUN_INBOUND)
+        user_id = uids
+        domain = listOf(TailcatBean.SERVER_NAME)
+        outbound = tag
+    }
+
+    /** B2 (right after hijack-dns) and B3 (after sniffing and resolving): the rest of the reserved suffix. */
+    fun reservedRouteRule() = Rule_DefaultOptions().apply {
+        domain_suffix = listOf(RESERVED_SUFFIX)
+        action = "reject"
+    }
+
+    /** D1 and D2: the reserved FakeIP address in [queryType] (A, or AAAA in IPv6-only mode), every other type empty. */
+    fun serverDnsRules(queryType: String) = listOf(
+        DNSRule_DefaultOptions().apply {
+            inbound = listOf(TUN_INBOUND)
+            domain = listOf(TailcatBean.SERVER_NAME)
+            query_type = listOf(queryType)
+            server = "dns-fake"
+            disable_cache = true
+        },
+        DNSRule_DefaultOptions().apply {
+            domain = listOf(TailcatBean.SERVER_NAME)
+            action = "predefined"
+            rcode = "NOERROR"
+        },
+    )
+
+    /** D3: no other name under the reserved suffix reaches a resolver. */
+    fun reservedDnsRule() = DNSRule_DefaultOptions().apply {
+        domain_suffix = listOf(RESERVED_SUFFIX)
+        action = "predefined"
+        rcode = "REFUSED"
+    }
+
+    // An object as the core reads it, by names without regard to case; null when two names fold together or one is
+    // outside ASCII, which the core folds by Unicode's rules.
+    private fun JsonElement?.fields(): Map<String, JsonElement>? {
+        val obj = this as? JsonObject ?: return null
+        val folded = obj.entrySet().associate { it.key.lowercase() to it.value }
+        return folded.takeIf { it.size == obj.size() && it.keys.all { name -> name.all { char -> char.code < 128 } } }
+    }
+
+    private fun Map<String, JsonElement>.text(name: String) = (get(name) as? JsonPrimitive)?.takeIf { it.isString }?.asString
+
+    // A list option, which the core also takes as a single value; null when it is neither.
+    private fun listable(element: JsonElement?): List<JsonElement>? = when (element) {
+        null, is com.google.gson.JsonNull -> emptyList()
+        is JsonArray -> element.toList()
+        is JsonPrimitive -> listOf(element)
+        else -> null
+    }
+
+    private fun objects(element: JsonElement?) = listable(element)?.map { it.fields() }
+
+    // A permit as the boundary allows it: a plain rule, not inverted, from the tunnel alone, for some of [uids].
+    private fun permits(rule: Map<String, JsonElement>, uids: Set<Int>): Boolean {
+        val users = listable(rule["user_id"]) ?: return false
+        return (rule["type"] == null || rule.text("type") == "default") &&
+            (rule["invert"] == null || rule["invert"] == JsonPrimitive(false)) &&
+            (rule["action"] == null || rule.text("action") == "route") &&
+            listable(rule["inbound"]) == listOf(JsonPrimitive(TUN_INBOUND)) &&
+            users.isNotEmpty() &&
+            users.all { (it as? JsonPrimitive)?.takeIf { value -> value.isNumber }?.asDouble?.let { value -> value % 1.0 == 0.0 && value.toInt() in uids } == true }
+    }
+
+    private fun occurrences(element: JsonElement?, text: String): Int = when (element) {
+        is JsonObject -> element.entrySet().sumOf { occurrences(it.value, text) }
+        is JsonArray -> element.sumOf { occurrences(it, text) }
+        is JsonPrimitive -> if (element.isString && element.asString == text) 1 else 0
+        else -> 0
+    }
+
+    /**
+     * What custom JSON broke in [config], the finished tree, of the boundary built in [built], the same tree before
+     * custom JSON was merged in: null when nothing; the Tailcat tag a broken permit or reference concerns; [RESERVED]
+     * otherwise. The first [routeHead] route rules (hijack-dns, B1, B2, sniffing and resolving, B3) and [dnsHead] DNS
+     * rules (the D block) must be as built, and so must the tunnel inbound and the outbounds of type tailcat. Every
+     * route rule to a Tailcat tag of [permits] (tag -> its UIDs), and every DNS rule to a DNS server of [dnsPermits]
+     * (server tag -> the Tailcat tag it is dialed through), must be a permit for some of those UIDs; nothing else may
+     * name such a server, and no outbound, endpoint, DNS server or route.final may name a Tailcat tag.
+     */
+    fun boundaryBreak(config: JsonObject, built: JsonObject, routeHead: Int, dnsHead: Int, permits: Map<String, Set<Int>>, dnsPermits: Map<String, String>): String? {
+        val root = config.fields() ?: return RESERVED
+        val route = root["route"].fields() ?: return RESERVED
+        val dns = root["dns"].fields() ?: return RESERVED
+        val builtRoute = built["route"].asJsonObject
+        val builtDns = built["dns"].asJsonObject
+        fun headAsBuilt(final: JsonElement?, asBuilt: JsonElement?, size: Int): Boolean {
+            val list = final as? JsonArray ?: return false
+            val builtList = asBuilt as JsonArray
+            return list.size() >= size && (0 until size).all { list[it] == builtList[it] }
+        }
+        if (!headAsBuilt(route["rules"], builtRoute["rules"], routeHead) || !headAsBuilt(dns["rules"], builtDns["rules"], dnsHead)) return RESERVED
+
+        val inbounds = objects(root["inbounds"]) ?: return RESERVED
+        if (inbounds.any { it == null }) return RESERVED
+        val builtTun = built["inbounds"]?.asJsonArray?.filter { it.asJsonObject["tag"]?.asString == TUN_INBOUND }.orEmpty()
+        val tun = config["inbounds"]?.asJsonArray?.filter { it.fields()?.text("tag") == TUN_INBOUND }.orEmpty()
+        if (tun != builtTun) return RESERVED
+
+        val items = (objects(root["outbounds"]) ?: return RESERVED) + (objects(root["endpoints"]) ?: return RESERVED)
+        if (items.any { it == null }) return RESERVED
+        val generated = (built["outbounds"] as JsonArray).map { it.asJsonObject }.filter { it["type"]?.asString == "tailcat" }
+        val tailcat = (listable(config["outbounds"]).orEmpty() + listable(config["endpoints"]).orEmpty())
+            .filter { it.fields()?.text("type")?.equals("tailcat", ignoreCase = true) == true }
+        generated.firstOrNull { item -> tailcat.count { it == item } != 1 }?.let { return it["tag"].asString }
+        if (tailcat.size != generated.size) return RESERVED
+        for (item in items.filterNotNull()) {
+            val references = listOfNotNull(item.text("detour"), item.text("default")) + listable(item["outbounds"]).orEmpty().mapNotNull { (it as? JsonPrimitive)?.takeIf { value -> value.isString }?.asString }
+            references.firstOrNull { it in permits }?.let { return it }
+        }
+        permits.keys.firstOrNull { tag -> items.count { it!!.text("tag") == tag } != 1 }?.let { return it }
+        route.text("final")?.takeIf { it in permits }?.let { return it }
+
+        val routeRules = objects(route["rules"]) ?: return RESERVED
+        for (rule in routeRules) {
+            rule ?: return RESERVED
+            val tag = rule.text("outbound")?.takeIf { it in permits } ?: continue
+            if (!permits(rule, permits.getValue(tag))) return tag
+        }
+
+        val servers = objects(dns["servers"]) ?: return RESERVED
+        for (server in servers) {
+            server ?: return RESERVED
+            val detour = server.text("detour")?.takeIf { it in permits } ?: continue
+            if (dnsPermits[server.text("tag")] != detour) return detour
+        }
+        val dnsRules = objects(dns["rules"]) ?: return RESERVED
+        for ((serverTag, tag) in dnsPermits) {
+            val uses = dnsRules.filter { it?.text("server") == serverTag }
+            if (uses.any { !permits(it!!, permits[tag].orEmpty()) }) return tag
+            // Its own tag and those rules: dns.final, a resolver or another rule naming it would use it for anyone.
+            if (occurrences(config, serverTag) != 1 + uses.size) return tag
+        }
+        return null
+    }
+}
