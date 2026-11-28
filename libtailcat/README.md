@@ -8,8 +8,8 @@ socket goes through the protect hook). The core side is the `tailcat` outbound i
 The outbound is off unless the process turns it on: `libcore.SetTailcatOutboundEnabled(enabled bool)` (from Kotlin
 `Libcore.setTailcatOutboundEnabled(Boolean)`), process-wide, default false. While it is off any configuration with a
 `tailcat` outbound, generated or custom, fails to build with the fixed error "tailcat outbound is not available in
-this build". The app calls it once at core init, before any configuration is built or checked, with
-`BuildConfig.DEBUG`.
+this build". The app turns it on once at core init, before any configuration is built or checked, in every build:
+Tailcat profiles build their outbound; outside debug builds the app refuses any other `tailcat` outbound itself.
 
 ## Commands
 

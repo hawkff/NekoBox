@@ -11,14 +11,16 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import xyz.nekobyte.nekobox.BuildConfig
+import xyz.nekobyte.nekobox.R
 import xyz.nekobyte.nekobox.database.DataStore
 import xyz.nekobyte.nekobox.database.ProfileDatabase
 import xyz.nekobyte.nekobox.database.ProxyEntity
 import xyz.nekobyte.nekobox.database.ProxyGroup
 import xyz.nekobyte.nekobox.fmt.socks.SOCKSBean
+import xyz.nekobyte.nekobox.ktx.app
 import xyz.nekobyte.nekobox.proxy.config.ConfigBean
 
-/** Run in both the debug and a release unit-test variant: only debug builds may hand the core a tailcat outbound. */
+/** Run in both the debug and a release unit-test variant: only debug builds may hand the core a hand-written tailcat outbound. */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35], application = Application::class)
 class TailcatReleaseBoundaryTest {
@@ -61,7 +63,7 @@ class TailcatReleaseBoundaryTest {
         if (BuildConfig.DEBUG) {
             assertTrue(build().config.contains("tailcat"))
         } else {
-            assertTrue(assertThrows(IllegalArgumentException::class.java) { build() }.message!!.contains("tailcat"))
+            assertEquals(app.getString(R.string.tailcat_outbound_hand_written), assertThrows(IllegalArgumentException::class.java) { build() }.message)
         }
     }
 
@@ -95,8 +97,9 @@ class TailcatReleaseBoundaryTest {
         assertTrue(refused.message!!.contains("not valid JSON"))
     }
 
+    // Tailcat profiles build their outbound in every build; the check above keeps every other one out of release builds.
     @Test
-    fun theCoreSwitchFollowsTheBuildType() {
+    fun theCoreSwitchIsOnInEveryBuild() {
         val native = TailcatOutboundSwitch.native
         val set = mutableListOf<Boolean>()
         TailcatOutboundSwitch.native = { set.add(it) }
@@ -105,7 +108,7 @@ class TailcatReleaseBoundaryTest {
         } finally {
             TailcatOutboundSwitch.native = native
         }
-        assertEquals(listOf(BuildConfig.DEBUG), set)
+        assertEquals(listOf(true), set)
     }
 
     @Test

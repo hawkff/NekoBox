@@ -65,8 +65,8 @@ type Outbound struct {
 	sessions  dnsSessions
 }
 
-// enabled is the process-wide release boundary: off (the default) the outbound cannot be created, whatever the
-// configuration that asks for it. The app turns it on only in debug builds (libcore.SetTailcatOutboundEnabled).
+// enabled is process-wide: off (the default) the outbound cannot be created, whatever the
+// configuration that asks for it. The app turns it on at core init (libcore.SetTailcatOutboundEnabled).
 var enabled atomic.Bool
 
 // errDisabled is the fixed error of a configuration that asks for the outbound while it is off.
