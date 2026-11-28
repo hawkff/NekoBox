@@ -36,6 +36,7 @@ import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
+import kotlin.concurrent.thread
 
 /**
  * A package change that touches a profile's apps refuses that profile's connections from the event on: its sidecar's
@@ -103,7 +104,13 @@ class TailcatRevocationTest {
                     except OSError:
                         pass
                     os._exit(0)
-                signal.signal(signal.SIGTERM, bye)
+                # A stubborn child (the test leaves a "stubborn" file) outlives SIGTERM and stdin's end: only SIGKILL ends it.
+                def stubborn():
+                    return os.path.exists(os.path.join(sys.argv[2], "stubborn"))
+                def on_term(*_):
+                    if not stubborn():
+                        bye()
+                signal.signal(signal.SIGTERM, on_term)
                 def serve():
                     while True:
                         conn, _ = server.accept()
@@ -111,6 +118,8 @@ class TailcatRevocationTest {
                 threading.Thread(target=serve, daemon=True).start()
                 print('{"event":"listening"}', flush=True)
                 sys.stdin.read()
+                while stubborn():
+                    signal.pause()
                 bye()
                 """.trimIndent(),
             )
@@ -132,6 +141,15 @@ class TailcatRevocationTest {
 
         // Set: the stop of a held child waits here, as a slow stop worker would.
         var reaping: CountDownLatch? = null
+
+        // Set: the native core's close waits here.
+        var closingNative: CountDownLatch? = null
+        val nativeClosing = CountDownLatch(1)
+
+        override fun closeNative() {
+            nativeClosing.countDown()
+            closingNative?.await()
+        }
         val reaped = mutableListOf<TailcatSidecarProcess>()
 
         override fun reapTailcat(process: TailcatSidecarProcess) {
@@ -164,14 +182,47 @@ class TailcatRevocationTest {
         }
     }
 
-    // The core's dial of a profile: refused while its tag is held, else a stream connection to its sidecar's socket.
-    private fun dials(id: Long) = sidecars.getValue(id).tag !in heldTags && reaches(id)
+    // The core's dial of a profile, and its sidecar's lookups: refused while the tag is held; a dial then reaches the socket.
+    private fun admitted(id: Long) = sidecars.getValue(id).tag !in heldTags
+
+    private fun dials(id: Long) = admitted(id) && reaches(id)
 
     private fun reaches(id: Long) = try {
         SocketChannel.open(unixAddress(File(short, "$id.sock"))).close()
         true
     } catch (_: IOException) {
         false
+    }
+
+    @Test
+    fun aRetiringCoreRefusesEveryProfileUntilItsNativeCoreHasClosed() {
+        val core = started()
+        await("both sidecars") { dials(7) && dials(8) }
+        // Mac was held for a package change; its child's stop has not run when the VPN reloads.
+        core.reaping = CountDownLatch(1)
+        core.holdTailcat(listOf(7L), TailcatHold.Applying)
+        // Term's child outlives SIGTERM, and its kill is confirmed late: the close waits on it.
+        File(childrenDir, "stubborn").createNewFile()
+        val term = core.tailcatProcesses.getValue(8L)
+        term.pool.forceKill = { child ->
+            thread {
+                Thread.sleep(1_500)
+                child.destroyForcibly()
+            }
+        }
+        core.closingNative = CountDownLatch(1)
+        core.retireTailcat()
+        // Every outbound refuses its connections and its sidecar's lookups from the retirement on.
+        assertFalse(admitted(7) || admitted(8))
+        val closing = thread { core.close() }
+        throughout(1_000, "refused while the children stop") { !admitted(7) && !admitted(8) && !dials(7) && !dials(8) }
+        assertTrue(core.nativeClosing.await(10, TimeUnit.SECONDS))
+        throughout(500, "refused while the native core closes") { !admitted(7) && !admitted(8) }
+        core.closingNative!!.countDown()
+        closing.join(10_000)
+        // Closed: the tags are open for a successor that may use them.
+        assertTrue(admitted(7) && admitted(8))
+        core.reaping!!.countDown()
     }
 
     @Test

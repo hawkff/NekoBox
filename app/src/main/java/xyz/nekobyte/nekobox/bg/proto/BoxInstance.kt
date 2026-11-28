@@ -79,7 +79,8 @@ abstract class BoxInstance(val profile: ProxyEntity) : Closeable {
     /** What a release replaces: the child in place when it was asked for, under that hold. */
     internal class TailcatRelease(val old: TailcatSidecarProcess?, val generation: Long)
 
-    // The tags this core asked libcore to refuse (TailcatAdmission), opened again as their profile starts or the core closes.
+    // The tags this core asked libcore to refuse (TailcatAdmission), opened again as their profile starts, or once the
+    // native core has closed.
     private val tailcatAdmissionHeld = HashSet<String>()
     private var tailcatProtect: TailcatProbeProtect? = null
 
@@ -425,9 +426,6 @@ abstract class BoxInstance(val profile: ProxyEntity) : Closeable {
         tailcatStopping = true
         val processes = synchronized(tailcatProcesses) {
             tailcatClosing = true
-            // A tag of this config may be the next core's: it starts open.
-            tailcatAdmissionHeld.forEach { TailcatAdmission.open(it) }
-            tailcatAdmissionHeld.clear()
             LinkedHashMap(tailcatProcesses).also { tailcatProcesses.clear() }
         }
         val protect = tailcatProtect
@@ -520,8 +518,32 @@ abstract class BoxInstance(val profile: ProxyEntity) : Closeable {
         }
     }
 
+    /**
+     * Holds every Tailcat outbound of a service core that retires, before anything of it goes: no connection or lookup
+     * of a stale UID route reaches a child from then until the native core has closed ([close] then opens them for a
+     * successor). Called again by [close]. A test's core routes no app to them: nothing to hold.
+     */
+    internal fun retireTailcat() {
+        if (isConnectionTest || !::config.isInitialized) return
+        synchronized(tailcatProcesses) {
+            for (sidecar in config.tailcatSidecars.values) if (tailcatAdmissionHeld.add(sidecar.tag)) TailcatAdmission.hold(sidecar.tag)
+        }
+    }
+
+    // After the native core closed: this core's holds go, before a successor starts, which may have the same tags.
+    private fun openTailcatAdmission() = synchronized(tailcatProcesses) {
+        tailcatAdmissionHeld.forEach { TailcatAdmission.open(it) }
+        tailcatAdmissionHeld.clear()
+    }
+
+    /** Closes the native core. */
+    internal open fun closeNative() {
+        if (::box.isInitialized) box.close()
+    }
+
     @Suppress("EXPERIMENTAL_API_USAGE")
     override fun close() {
+        retireTailcat()
         try {
             try {
                 try {
@@ -530,7 +552,11 @@ abstract class BoxInstance(val profile: ProxyEntity) : Closeable {
                     if (::processes.isInitialized) processes.close(GlobalScope + Dispatchers.IO)
                 }
             } finally {
-                if (::box.isInitialized) box.close()
+                try {
+                    closeNative()
+                } finally {
+                    openTailcatAdmission()
+                }
             }
         } finally {
             cacheFiles.removeAll {

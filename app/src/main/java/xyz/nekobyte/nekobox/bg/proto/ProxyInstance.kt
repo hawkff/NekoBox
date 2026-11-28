@@ -194,6 +194,8 @@ class ProxyInstance(profile: ProxyEntity, var service: BaseService.Interface? = 
             }
         },
     ) {
+        // Before the watch goes: the holds of the package changes it saw last until the native core is closed.
+        retireTailcat()
         packageEvents.close()
         packageReceiver?.let { app.unregisterReceiver(it) }
         packageReceiver = null

@@ -18,6 +18,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import xyz.nekobyte.nekobox.bg.fakeChild
 import xyz.nekobyte.nekobox.bg.proto.ProxyInstance
+import xyz.nekobyte.nekobox.bg.proto.TailcatAdmission
 import xyz.nekobyte.nekobox.bg.proto.TailcatSidecarProcess
 import xyz.nekobyte.nekobox.database.ProxyEntity
 import xyz.nekobyte.nekobox.fmt.ConfigBuildResult
@@ -37,17 +38,22 @@ class TailcatGateRestartTest {
     private val logSink = Logs.sink
     private val runningCore = TailcatGate.runningCore
 
+    private val admission = TailcatAdmission.native
+
     @Before
     fun setUp() {
         assumeTrue(File("/bin/sh").canExecute() && File("/proc/self/environ").exists())
         ConfigBuilderTestEnv.reset()
         Logs.sink = {}
+        // No core in JVM tests: a closing service core holds its tags in libcore.
+        TailcatAdmission.native = { _, _ -> }
     }
 
     @After
     fun tearDown() {
         runBlocking { TailcatGate.handle("stop", null, null) }
         TailcatGate.runningCore = runningCore
+        TailcatAdmission.native = admission
         Logs.sink = logSink
     }
 
