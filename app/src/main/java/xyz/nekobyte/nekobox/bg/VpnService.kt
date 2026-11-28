@@ -210,6 +210,10 @@ class VpnService :
             }
             // A Nebula network on private addresses would fall outside the routes above.
             nebulaRoutes(ipv6Mode != IPv6Mode.DISABLE).forEach { builder.addRoute(it.address, it.prefixSize) }
+            // server.tailcat's FakeIP range in IPv6-only mode lies outside 2000::/3.
+            data.proxy?.takeIf { it.isInitialized() }?.config?.vpnRoutes?.forEach { route ->
+                Subnet.fromString(route)?.let { builder.addRoute(it.address, it.prefixSize) }
+            }
             builder.addRoute(PRIVATE_VLAN4_ROUTER, 32)
             builder.addRoute(FAKEDNS_VLAN4_CLIENT, 15)
             // https://issuetracker.google.com/issues/149636790
