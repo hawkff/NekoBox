@@ -239,7 +239,11 @@ class TailcatBoxLifecycleTest {
         service.startTailcat()
         releasing.join()
         assertEquals(TailcatSidecarProcess.State.Listening, service.tailcatProcesses.getValue(10L).state.value)
-        withTimeout(5_000L) { service.tailcatProcesses.getValue(8L).state.first { it == TailcatSidecarProcess.State.Listening } }
+        // The thread only asked for the release; its job puts Term's child in the map a moment later.
+        withTimeout(5_000L) {
+            val term = installed(service, 8L)
+            term.state.first { it == TailcatSidecarProcess.State.Listening }
+        }
         service.close()
     }
 
@@ -252,10 +256,7 @@ class TailcatBoxLifecycleTest {
         // Term was held before the start, and its release has started its child before the start gets to it.
         service.holdTailcat(listOf(8L), TailcatHold.Unavailable)
         service.releaseTailcat(listOf(8L))
-        val recovered = withTimeout(5_000L) {
-            while (synchronized(service.tailcatProcesses) { service.tailcatProcesses[8L] } == null) delay(20)
-            synchronized(service.tailcatProcesses) { service.tailcatProcesses.getValue(8L) }
-        }
+        val recovered = withTimeout(5_000L) { installed(service, 8L) }
         service.startTailcat()
         assertTrue(synchronized(service.tailcatProcesses) { service.tailcatProcesses[8L] } === recovered)
         assertEquals(listOf(8L, 10L), service.startedIds.sorted())
@@ -284,10 +285,7 @@ class TailcatBoxLifecycleTest {
         service.holdTailcat(listOf(10L), TailcatHold.Unavailable)
         service.startTailcat()
         service.releaseTailcat(listOf(10L))
-        val process = withTimeout(5_000L) {
-            while (service.tailcatProcesses[10L] == null) delay(20)
-            service.tailcatProcesses.getValue(10L)
-        }
+        val process = withTimeout(5_000L) { installed(service, 10L) }
         assertEquals(null, process.problem)
         withTimeout(5_000L) { while (process.problem != TailcatSidecarProcess.Problem.Down) delay(20) }
         assertEquals(TailcatSidecarProcess.State.Starting, process.state.value)
@@ -332,6 +330,14 @@ class TailcatBoxLifecycleTest {
         val probe = Probe(linkedMapOf(9L to keyed, 11L to TailcatSidecar("Copy", "tailcat/11-test.sock", """{"v":1}""", keyed.identity)), script)
         probe.runProbe { out.awaitFile("pid") }
         assertEquals(listOf(9L), probe.startedIds)
+    }
+
+    // The child a release job put in [id]'s place, read under the map's lock as it is written.
+    private suspend fun installed(core: BoxInstance, id: Long): TailcatSidecarProcess {
+        while (true) {
+            synchronized(core.tailcatProcesses) { core.tailcatProcesses[id] }?.let { return it }
+            delay(20)
+        }
     }
 
     private fun free(sidecar: TailcatSidecar) = TailcatLease.tryReserve(sidecar.identity!!)!!.close()
