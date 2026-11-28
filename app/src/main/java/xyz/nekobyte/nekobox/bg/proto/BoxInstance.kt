@@ -61,10 +61,17 @@ abstract class BoxInstance(val profile: ProxyEntity) : Closeable {
     /** The Tailcat sidecars this core started, by Tailcat profile id. */
     internal val tailcatProcesses = LinkedHashMap<Long, TailcatSidecarProcess>()
     private var tailcatProtect: TailcatProbeProtect? = null
-    private val tailcatWatches = ArrayList<Job>()
 
     // A test's probe in progress, which a sidecar that ends during it fails.
     private var probeFailure: CompletableDeferred<Nothing>? = null
+
+    // Every sidecar listened: from then on a test's sidecar that exits fails it.
+    @Volatile
+    private var tailcatReady = false
+
+    // The core stops its sidecars: their exits are its own.
+    @Volatile
+    private var tailcatStopping = false
 
     /**
      * A connection test's core: its sidecars run once, it needs its keys at once, and it fails when one ends. The
@@ -141,7 +148,17 @@ abstract class BoxInstance(val profile: ProxyEntity) : Closeable {
     /** TAILCAT_PROTECT_PATH of this core's sidecars: a test's own protect server, which [close] closes after them. */
     internal open fun tailcatProtectPath(): String? = (tailcatProtect ?: TailcatProbeProtect(tailcatTestProtection(::vpnStopped)).also { tailcatProtect = it }).name
 
-    internal open fun startSidecar(process: TailcatSidecarProcess, protectPath: String?) = process.start(protectPath = protectPath, restart = if (isConnectionTest) GuardedProcessPool.Restart.Once else GuardedProcessPool.Restart.Backoff)
+    internal open fun startSidecar(process: TailcatSidecarProcess, protectPath: String?) = process.start(protectPath = protectPath, restart = if (isConnectionTest) GuardedProcessPool.Restart.Once else GuardedProcessPool.Restart.Backoff, onExited = onSidecarExit)
+
+    /** What a sidecar's confirmed exit does: a test's fails the probe; the service's children restart on their own. */
+    internal val onSidecarExit: (code: Int) -> Unit get() = if (isConnectionTest) ::onTestSidecarExit else { _ -> }
+
+    // Signalled on the exit's confirmation, before the child shows as gone, so a request that sees it gone cannot
+    // pass the test first, whatever the main thread is doing.
+    private fun onTestSidecarExit(@Suppress("UNUSED_PARAMETER") code: Int) {
+        if (tailcatStopping || !tailcatReady) return
+        probeFailure?.completeExceptionally(IOException(app.getString(R.string.connection_test_tailcat_stopped)))
+    }
 
     open suspend fun init() {
         buildConfig()
@@ -279,12 +296,11 @@ abstract class BoxInstance(val profile: ProxyEntity) : Closeable {
             if (process.lastExitCode == 3) throw tailcatKeyInUse()
             throw IOException(app.getString(R.string.connection_test_tailcat_not_started))
         }
-        val failure = probeFailure ?: return
-        for (process in tailcatProcesses.values) {
-            tailcatWatches += processes.launch {
-                process.state.first { it == TailcatSidecarProcess.State.Inert }
-                failure.completeExceptionally(IOException(app.getString(R.string.connection_test_tailcat_stopped)))
-            }
+        tailcatReady = true
+        // One that ended after it listened and before the line above, whose exit handler did not see the test ready:
+        // its exit code is set before that handler reads the flag, so one of the two sees the other.
+        if (isConnectionTest && tailcatProcesses.values.any { it.lastExitCode != null }) {
+            throw IOException(app.getString(R.string.connection_test_tailcat_stopped))
         }
     }
 
@@ -293,10 +309,7 @@ abstract class BoxInstance(val profile: ProxyEntity) : Closeable {
     // An exit confirmed later releases that sidecar's identity then; the test's protect server is closed after the last.
     @OptIn(DelicateCoroutinesApi::class)
     private fun stopTailcat() {
-        // Job.cancel() is the member; the wildcard import also brings the extension into scope.
-        //noinspection MemberExtensionConflict
-        tailcatWatches.forEach { it.cancel() }
-        tailcatWatches.clear()
+        tailcatStopping = true
         val protect = tailcatProtect
         tailcatProtect = null
         val reservations = synchronized(tailcatReservations) {

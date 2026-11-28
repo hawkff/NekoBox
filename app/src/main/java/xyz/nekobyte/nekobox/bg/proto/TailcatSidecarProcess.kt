@@ -56,12 +56,13 @@ class TailcatSidecarProcess(private val sidecar: TailcatSidecar) {
     /**
      * Starts the child with [protectPath] as its only variable, TAILCAT_PROTECT_PATH; every restart reuses it. Without
      * one the start is refused ([State.Inert]): the Android sidecar runs only with protection. [restart] Once: no restart,
-     * and [State.Inert] from the exit on.
+     * and [State.Inert] from the exit on. [onExited] runs at each confirmed exit, before [state] shows it.
      */
     fun start(
         executable: String? = runCatching { PluginManager.init(TAILCAT_PLUGIN)?.path }.getOrNull(),
         protectPath: String? = vpnProtectPath(),
         restart: GuardedProcessPool.Restart = GuardedProcessPool.Restart.Backoff,
+        onExited: (code: Int) -> Unit = {},
     ) {
         if (executable == null) {
             Logs.w("Tailcat sidecar: bundled executable missing")
@@ -84,6 +85,7 @@ class TailcatSidecarProcess(private val sidecar: TailcatSidecar) {
                 // Not listening from the moment the exit is confirmed until the next generation says so.
                 onExit = { code ->
                     lastExitCode = code
+                    onExited(code)
                     if (restart == GuardedProcessPool.Restart.Once) mutableState.value = State.Inert else mutableState.compareAndSet(State.Listening, State.Starting)
                 },
                 onStdout = ::onEvent,

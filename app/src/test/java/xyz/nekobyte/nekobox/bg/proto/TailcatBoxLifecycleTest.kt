@@ -8,6 +8,7 @@ import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.setMain
 import kotlinx.coroutines.withTimeout
@@ -159,6 +160,24 @@ class TailcatBoxLifecycleTest {
     }
 
     @Test
+    fun aTestWhoseSidecarExitedFailsEvenWhenItsRequestReturnsAtOnceWithTheMainThreadBusy() = runBlocking {
+        // Nothing queued on the main thread runs during this test.
+        Dispatchers.setMain(StandardTestDispatcher())
+        val (script, out) = listeningChild()
+        val probe = Probe(mapOf(9L to keyed), script)
+        val failure = runCatching {
+            probe.runProbe {
+                ProcessBuilder("kill", "-9", out.awaitFile("pid").readText().trim()).start().waitFor()
+                // The request returns as soon as the child shows as gone.
+                probe.started.single().state.first { it == TailcatSidecarProcess.State.Inert }
+                1
+            }
+        }.exceptionOrNull()
+        assertEquals(app.getString(R.string.connection_test_tailcat_stopped), failure?.message)
+        free(keyed)
+    }
+
+    @Test
     fun theServiceWaitsForAllItsSidecarsAgainstOneDeadlineAndStartsWithoutTheSilentOnes() = runBlocking {
         val (silent, _) = folder.fakeChild("read -r line\nwhile read -r line; do :; done")
         val (listening, _) = listeningChild()
@@ -268,7 +287,7 @@ class TailcatBoxLifecycleTest {
                     }
                 }
             }
-            process.start((executables[id] ?: executable).path, protectPath, restart = if (isConnectionTest) GuardedProcessPool.Restart.Once else GuardedProcessPool.Restart.Backoff)
+            process.start((executables[id] ?: executable).path, protectPath, restart = if (isConnectionTest) GuardedProcessPool.Restart.Once else GuardedProcessPool.Restart.Backoff, onExited = onSidecarExit)
         }
 
         // No core in JVM tests: only the sidecars.
