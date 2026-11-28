@@ -423,6 +423,10 @@ class ConfigBuilderTailcatTest {
             """{"route":{"rules+":[{"Outbound":"Mac","domain":["a.example"]}]}}""" to conflict,
             """{"route":{"rules+":[{"inbound":["tun-in"],"user_id":[10001],"action":"bypass","outbound":"Mac"}]}}""" to conflict,
             """{"route":{"final":"Mac"}}""" to conflict,
+            // No default named: the core would take the first outbound or DNS server.
+            """{"route":{"final":""}}""" to reserved,
+            """{"route":{"final":null}}""" to reserved,
+            """{"dns":{"final":""}}""" to reserved,
             """{"+outbounds":[{"type":"selector","tag":"sel","outbounds":["Mac"]}]}""" to conflict,
             """{"+outbounds":[{"type":"socks","tag":"via","server":"192.0.2.1","server_port":1080,"detour":"Mac"}]}""" to conflict,
             """{"dns":{"+servers":[{"type":"udp","tag":"evil","server":"192.0.2.53","detour":"Mac"}]}}""" to conflict,

@@ -172,6 +172,27 @@ func checkTailcatBoundary(t *testing.T, path string, expect boundaryExpectation)
 		t.Fatalf("server.tailcat from the mixed inbound: rcode %d, %v", response.Rcode, response.Answer)
 	}
 
+	// The defaults the core runs with, as it picks them when the config names none: neither is Tailcat's.
+	outbounds := service.FromContext[adapter.OutboundManager](ctx)
+	tailcatTags := map[string]bool{}
+	for _, outbound := range outbounds.Outbounds() {
+		if outbound.Type() == "tailcat" {
+			tailcatTags[outbound.Tag()] = true
+		}
+	}
+	defaultOutbound := outbounds.Default().Tag()
+	if tailcatTags[defaultOutbound] {
+		t.Fatalf("the default outbound is %s", defaultOutbound)
+	}
+	if referrer, ok := service.FromContext[adapter.DNSTransportManager](ctx).Default().(adapter.Referrer); ok {
+		detours, _ := referrer.References()
+		for _, detour := range detours {
+			if tailcatTags[detour] {
+				t.Fatalf("the default DNS server is dialed through %s", detour)
+			}
+		}
+	}
+
 	rules := service.FromContext[adapter.Router](ctx).Rules()
 	store := service.FromContext[adapter.DNSTransportManager](ctx).FakeIP().Store()
 	sniffs := slices.ContainsFunc(rules, func(rule adapter.Rule) bool {
@@ -211,7 +232,7 @@ func checkTailcatBoundary(t *testing.T, path string, expect boundaryExpectation)
 				return "hijack-dns"
 			}
 		}
-		return options.Route.Final
+		return defaultOutbound
 	}
 	toReserved := M.SocksaddrFrom(reserved, 22)
 	for tag, uids := range expect.Servers {

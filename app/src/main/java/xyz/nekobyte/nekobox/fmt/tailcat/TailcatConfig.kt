@@ -148,7 +148,8 @@ object TailcatConfig {
      * [generated], the ones built for Tailcat profiles, each once and as built; while [permits] has any, no other. Every
      * route rule to a Tailcat tag of [permits] (tag -> its UIDs), and every DNS rule to a DNS server of [dnsPermits]
      * (server tag -> the Tailcat tag it is dialed through), must be a permit for some of those UIDs; nothing else may
-     * name such a server, and no outbound, endpoint, DNS server or route.final may name a Tailcat tag.
+     * name such a server, and no outbound, endpoint, DNS server or route.final may name a Tailcat tag. While [permits]
+     * has any, route.final and dns.final are named, and neither is Tailcat's.
      */
     fun boundaryBreak(config: JsonObject, built: JsonObject, routeHead: Int, dnsHead: Int, generated: List<JsonObject>, permits: Map<String, Set<Int>>, dnsPermits: Map<String, String>): String? {
         val root = config.fields() ?: return RESERVED
@@ -181,7 +182,16 @@ object TailcatConfig {
             references.firstOrNull { it in permits }?.let { return it }
         }
         permits.keys.firstOrNull { tag -> items.count { it!!.text("tag") == tag } != 1 }?.let { return it }
-        route.text("final")?.takeIf { it in permits }?.let { return it }
+        // Without a default named the core takes the first outbound and the first DNS server, which can be Tailcat's or
+        // one dialed through it: every app's unmatched traffic or lookups would go there.
+        if (permits.isNotEmpty()) {
+            val routeFinal = route.text("final")
+            if (routeFinal.isNullOrEmpty()) return RESERVED
+            if (routeFinal in permits) return routeFinal
+            val dnsFinal = dns.text("final")
+            if (dnsFinal.isNullOrEmpty()) return RESERVED
+            dnsPermits[dnsFinal]?.let { return it }
+        }
 
         val routeRules = objects(route["rules"]) ?: return RESERVED
         for (rule in routeRules) {
