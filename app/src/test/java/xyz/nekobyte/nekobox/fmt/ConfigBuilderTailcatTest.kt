@@ -307,6 +307,19 @@ class ConfigBuilderTailcatTest {
     }
 
     @Test
+    fun aRuleWhoseDnsCannotBeRouted_isOnlyARefusal() {
+        val mac = tailcat("Mac", "test.ssh", exitNode = true)
+        // DNS through the target cannot follow a port condition, so the rule's target is unavailable.
+        rules(RuleEntity(name = "port", domains = "exit.example", port = "443", outbound = mac.id, dnsThroughOutbound = true))
+        val root = JSONObject(build().config)
+        val rule = routeRules(root).single { it.toString().contains("exit.example") }
+        assertEquals("reject", rule.getString("action"))
+        assertFalse(rule.has("user_id") || rule.has("inbound") || rule.has("outbound"))
+        assertTrue(dnsServers(root).none { it.optString("detour") == "Mac" })
+        assertToast(app.getString(R.string.route_proxy_unavailable, "port"))
+    }
+
+    @Test
     fun appInTwoLists_isDroppedFromBoth() {
         tailcat("Mac", "test.ssh")
         tailcat("Office", "test.shared", "test.term")

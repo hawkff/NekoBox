@@ -1763,7 +1763,8 @@ fun buildConfig(proxy: ProxyEntity, forTest: Boolean = false, forExport: Boolean
                             addProperty("action", "reject")
                         }.toString()
                     }
-                    if (tailcatAllowed != null) {
+                    // A rule its DNS check made unavailable is the plain refusal above, with no permit.
+                    if (tailcatAllowed != null && !unavailable) {
                         if (tailcatAllowed.isNotEmpty()) {
                             val permit = gson.fromJson(SingBoxOptions.toJsonTree(ruleObj), Rule_DefaultOptions::class.java).apply {
                                 inbound = listOf(TailcatConfig.TUN_INBOUND)
