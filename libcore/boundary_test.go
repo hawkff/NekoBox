@@ -28,12 +28,14 @@ type boundaryExpectation struct {
 	Refused []int32 `json:"refused"`
 	// The query type server.tailcat is answered in: A, or AAAA in IPv6-only mode.
 	Family string `json:"family"`
-	// Rules that send a host to a Tailcat profile.
+	// Rules that send a host to a Tailcat profile; a rule for every app also refuses UIDs no package has and
+	// connections whose owner is unknown.
 	Exits []struct {
-		Host    string  `json:"host"`
-		Tag     string  `json:"tag"`
-		Allowed []int32 `json:"allowed"`
-		Refused []int32 `json:"refused"`
+		Host        string  `json:"host"`
+		Tag         string  `json:"tag"`
+		Allowed     []int32 `json:"allowed"`
+		Refused     []int32 `json:"refused"`
+		ForEveryApp bool    `json:"for_every_app"`
 	} `json:"exits"`
 }
 
@@ -265,7 +267,10 @@ func checkTailcatBoundary(t *testing.T, path string, expect boundaryExpectation)
 				t.Fatalf("uid %d to %s from the mixed inbound: %s", uid, exit.Host, outbound)
 			}
 		}
-		refused := []*adapter.ConnectionOwner{owner(12345), nil}
+		var refused []*adapter.ConnectionOwner
+		if exit.ForEveryApp {
+			refused = append(refused, owner(12345), nil)
+		}
 		for _, uid := range exit.Refused {
 			refused = append(refused, owner(uid))
 		}
