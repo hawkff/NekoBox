@@ -79,9 +79,28 @@ abstract class BoxInstance(val profile: ProxyEntity) : Closeable {
     /** What a release replaces: the child in place when it was asked for, under that hold. */
     internal class TailcatRelease(val old: TailcatSidecarProcess?, val generation: Long)
 
-    // The tags this core asked libcore to refuse (TailcatAdmission), opened again as their profile starts, or once the
-    // native core has closed.
-    private val tailcatAdmissionHeld = HashSet<String>()
+    // The holds this core keeps in libcore (TailcatAdmission), as tag and owner: its own, ended as their profile starts
+    // again, and the debug receiver's; all of them end once the native core has closed. Under tailcatProcesses' lock.
+    private val tailcatOwner = TailcatAdmission.newOwner()
+    private val tailcatDebugOwner = "$tailcatOwner/debug"
+    private val tailcatAdmissionHeld = HashSet<Pair<String, String>>()
+
+    private fun holdAdmission(tag: String, owner: String = tailcatOwner) {
+        if (tailcatAdmissionHeld.add(tag to owner)) TailcatAdmission.hold(tag, owner)
+    }
+
+    private fun releaseAdmission(tag: String, owner: String = tailcatOwner) {
+        if (tailcatAdmissionHeld.remove(tag to owner)) TailcatAdmission.release(tag, owner)
+    }
+
+    /** The debug receiver's hold of [tag], an owner of its own that this core's close ends; false once closing. */
+    internal fun holdTailcatForDebug(tag: String) = synchronized(tailcatProcesses) {
+        if (!tailcatClosing) holdAdmission(tag, tailcatDebugOwner)
+        !tailcatClosing
+    }
+
+    /** Ends the debug receiver's hold of [tag]; this core's own holds stay. */
+    internal fun releaseTailcatForDebug(tag: String) = synchronized(tailcatProcesses) { releaseAdmission(tag, tailcatDebugOwner) }
     private var tailcatProtect: TailcatProbeProtect? = null
 
     // A test's probe in progress, which a sidecar that ends during it fails.
@@ -363,7 +382,7 @@ abstract class BoxInstance(val profile: ProxyEntity) : Closeable {
         }
         tailcatHeld.remove(id)
         tailcatProcesses[id] = process
-        config.tailcatSidecars[id]?.tag?.let { if (tailcatAdmissionHeld.remove(it)) TailcatAdmission.open(it) }
+        config.tailcatSidecars[id]?.tag?.let { releaseAdmission(it) }
         start(process)
         true
     }
@@ -377,7 +396,7 @@ abstract class BoxInstance(val profile: ProxyEntity) : Closeable {
             if (tailcatClosing) return
             ids.mapNotNull { id ->
                 val tag = config.tailcatSidecars[id]?.tag ?: return@mapNotNull null
-                if (tailcatAdmissionHeld.add(tag)) TailcatAdmission.hold(tag)
+                holdAdmission(tag)
                 tailcatHeld[id] = reason
                 tailcatHoldGenerations[id] = (tailcatHoldGenerations[id] ?: 0L) + 1
                 tailcatProcesses[id]
@@ -526,13 +545,13 @@ abstract class BoxInstance(val profile: ProxyEntity) : Closeable {
     internal fun retireTailcat() {
         if (isConnectionTest || !::config.isInitialized) return
         synchronized(tailcatProcesses) {
-            for (sidecar in config.tailcatSidecars.values) if (tailcatAdmissionHeld.add(sidecar.tag)) TailcatAdmission.hold(sidecar.tag)
+            for (sidecar in config.tailcatSidecars.values) holdAdmission(sidecar.tag)
         }
     }
 
     // After the native core closed: this core's holds go, before a successor starts, which may have the same tags.
     private fun openTailcatAdmission() = synchronized(tailcatProcesses) {
-        tailcatAdmissionHeld.forEach { TailcatAdmission.open(it) }
+        tailcatAdmissionHeld.forEach { (tag, owner) -> TailcatAdmission.release(tag, owner) }
         tailcatAdmissionHeld.clear()
     }
 

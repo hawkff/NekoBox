@@ -9,6 +9,7 @@ import xyz.nekobyte.nekobox.fmt.ConfigBuildResult
 import xyz.nekobyte.nekobox.fmt.tailcat.TailcatBean
 import xyz.nekobyte.nekobox.fmt.tailcat.TailcatConfig
 import xyz.nekobyte.nekobox.ktx.app
+import java.util.concurrent.atomic.AtomicLong
 
 /** A Tailcat profile of the running service that does not serve its apps now: its name, and why, in fixed words. */
 data class TailcatInert(val name: String, val reason: String)
@@ -40,15 +41,25 @@ private val CREDENTIAL_SHAPED = Regex("""(?:privkey|nodekey|discokey):|[A-Za-z0-
 /** The name a Tailcat state gives [profile] in the notification and on the screens: its own, or its number. */
 internal fun tailcatLabel(profile: ProxyEntity) = profile.displayName().let { if (CREDENTIAL_SHAPED.containsMatchIn(it)) "#${profile.id}" else it }
 
-/** libcore's admission of each Tailcat outbound, by tag: a held one refuses everything at once (Libcore.setTailcatHeld). */
+/**
+ * libcore's admission of each Tailcat outbound, by tag: one that any owner holds refuses everything at once
+ * (Libcore.holdTailcat). Each core is its own owner and ends only its own holds.
+ */
 internal object TailcatAdmission {
     // JVM tests have no core.
     @VisibleForTesting
-    internal var native: (tag: String, held: Boolean) -> Unit = { tag, held -> Libcore.setTailcatHeld(tag, held) }
+    internal var native: (tag: String, owner: String, held: Boolean) -> Unit = { tag, owner, held ->
+        if (held) Libcore.holdTailcat(tag, owner) else Libcore.releaseTailcat(tag, owner)
+    }
 
-    fun hold(tag: String) = native(tag, true)
+    private val owners = AtomicLong()
 
-    fun open(tag: String) = native(tag, false)
+    /** An owner of holds that nothing else in this process shares. */
+    fun newOwner() = "core-${owners.incrementAndGet()}"
+
+    fun hold(tag: String, owner: String) = native(tag, owner, true)
+
+    fun release(tag: String, owner: String) = native(tag, owner, false)
 }
 
 /** Why a profile's sidecar is held stopped: a package change that touches its apps is being applied, or packages cannot be read. */

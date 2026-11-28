@@ -120,7 +120,7 @@ func TestPathLockNeedsOFDLocks(t *testing.T) {
 }
 
 // A held outbound refuses its connections and its sidecar's lookups at once, even while a sidecar listens on its
-// socket; another tag and an opened one are not refused for it.
+// socket; another tag and a released one are not refused for it.
 func TestHeldOutboundRefusesAtOnce(t *testing.T) {
 	t.Chdir(t.TempDir())
 	enable(t)
@@ -149,10 +149,10 @@ func TestHeldOutboundRefusesAtOnce(t *testing.T) {
 	}
 	outbound := created.(*Outbound)
 	outbound.dnsServer = failingDNSServer{}
-	t.Cleanup(func() { SetHeld("held-tc", false) })
-	SetHeld("other-tc", true)
-	defer SetHeld("other-tc", false)
-	SetHeld("held-tc", true)
+	t.Cleanup(func() { Release("held-tc", "core-1") })
+	Hold("other-tc", "core-1")
+	defer Release("other-tc", "core-1")
+	Hold("held-tc", "core-1")
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	destination := M.ParseSocksaddrHostPort("server.tailcat", 22)
@@ -175,19 +175,49 @@ func TestHeldOutboundRefusesAtOnce(t *testing.T) {
 		t.Fatal("a held outbound reached its socket")
 	case <-time.After(100 * time.Millisecond):
 	}
-	// Opened again: the dial goes to the socket (the fake sidecar closes it, which ends the SOCKS handshake).
-	SetHeld("held-tc", false)
+	// Released: the dial goes to the socket (the fake sidecar closes it, which ends the SOCKS handshake).
+	Release("held-tc", "core-1")
 	if _, err := outbound.DialContext(ctx, N.NetworkTCP, destination); err == errHeld {
-		t.Fatal("refused after it was opened")
+		t.Fatal("refused after it was released")
 	}
 	select {
 	case <-accepted:
 	case <-time.After(5 * time.Second):
-		t.Fatal("the opened outbound did not reach its socket")
+		t.Fatal("the released outbound did not reach its socket")
 	}
 	if response := outbound.exchange(query); response.Rcode != mDNS.RcodeServerFailure {
-		t.Fatalf("lookup after it was opened: rcode %d", response.Rcode)
+		t.Fatalf("lookup after it was released: rcode %d", response.Rcode)
 	}
+}
+
+// A tag stays held while any owner holds it: one owner's release, or a release by an owner that never held it,
+// leaves another's hold in force; the same owner holding twice is one hold.
+func TestHoldsByOwner(t *testing.T) {
+	enable(t)
+	created, err := NewOutbound(context.Background(), nil, &recordingLogger{}, "shared-tc", OutboundOptions{Socket: "tailcat/s.sock", DNSSocket: "tailcat/s.dns.sock", DNSServer: "dns-direct"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	outbound := created.(*Outbound)
+	Hold("shared-tc", "core-1")
+	Hold("shared-tc", "core-1/debug")
+	Release("shared-tc", "core-1/debug")
+	Release("shared-tc", "core-2")
+	if !outbound.held() {
+		t.Fatal("a release by another owner opened a package hold")
+	}
+	Hold("shared-tc", "core-1")
+	Release("shared-tc", "core-1")
+	if outbound.held() {
+		t.Fatal("still held after its only owner released it")
+	}
+	// A core that retires late does not open its successor's hold of the same tag.
+	Hold("shared-tc", "core-3")
+	Release("shared-tc", "core-2")
+	if !outbound.held() {
+		t.Fatal("an old core's release opened its successor's hold")
+	}
+	Release("shared-tc", "core-3")
 }
 
 // Holds of many tags from many goroutines while dials read them: for the race detector.
@@ -203,9 +233,15 @@ func TestHeldTagsUnderConcurrency(t *testing.T) {
 		wg.Add(2)
 		go func(i int) {
 			defer wg.Done()
+			owner := fmt.Sprint("core-", i)
 			for j := 0; j < 200; j++ {
-				SetHeld(fmt.Sprint("race-", i), j%2 == 0)
-				SetHeld("race-tc", j%2 == 0)
+				if j%2 == 0 {
+					Hold(fmt.Sprint("race-", i), owner)
+					Hold("race-tc", owner)
+				} else {
+					Release(fmt.Sprint("race-", i), owner)
+					Release("race-tc", owner)
+				}
 			}
 		}(i)
 		go func() {
@@ -216,8 +252,7 @@ func TestHeldTagsUnderConcurrency(t *testing.T) {
 		}()
 	}
 	wg.Wait()
-	SetHeld("race-tc", false)
-	for i := 0; i < 8; i++ {
-		SetHeld(fmt.Sprint("race-", i), false)
+	if outbound.held() {
+		t.Fatal("held after every owner released it")
 	}
 }

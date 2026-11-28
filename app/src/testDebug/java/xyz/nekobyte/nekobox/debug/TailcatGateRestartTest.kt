@@ -46,7 +46,7 @@ class TailcatGateRestartTest {
         ConfigBuilderTestEnv.reset()
         Logs.sink = {}
         // No core in JVM tests: a closing service core holds its tags in libcore.
-        TailcatAdmission.native = { _, _ -> }
+        TailcatAdmission.native = { _, _, _ -> }
     }
 
     @After

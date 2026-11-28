@@ -54,8 +54,9 @@ class TailcatRevocationTest {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val cores = mutableListOf<Core>()
 
-    // libcore's admission as the outbound reads it: a held tag is refused before its socket is dialed.
-    private val heldTags: MutableSet<String> = ConcurrentHashMap.newKeySet()
+    // libcore's admission as the outbound reads it, by tag and owner: a tag any owner holds is refused before its socket
+    // is dialed.
+    private val holders = ConcurrentHashMap<String, MutableSet<String>>()
     private val admission = TailcatAdmission.native
 
     @Before
@@ -63,7 +64,10 @@ class TailcatRevocationTest {
         assumeTrue(File("/bin/sh").canExecute() && File("/usr/bin/python3").canExecute())
         ConfigBuilderTestEnv.reset()
         Logs.sink = {}
-        TailcatAdmission.native = { tag, held -> if (held) heldTags += tag else heldTags -= tag }
+        TailcatAdmission.native = { tag, owner, held ->
+            val owners = holders.computeIfAbsent(tag) { ConcurrentHashMap.newKeySet() }
+            if (held) owners += owner else owners -= owner
+        }
         val directory = File(NekoBox.application.noBackupFilesDir, "tailcat").apply { mkdirs() }
         // A unix socket path must fit in 108 bytes: dial through a short link to the directory.
         short = File("/tmp/tc-${System.nanoTime()}")
@@ -183,7 +187,7 @@ class TailcatRevocationTest {
     }
 
     // The core's dial of a profile, and its sidecar's lookups: refused while the tag is held; a dial then reaches the socket.
-    private fun admitted(id: Long) = sidecars.getValue(id).tag !in heldTags
+    private fun admitted(id: Long) = holders[sidecars.getValue(id).tag].isNullOrEmpty()
 
     private fun dials(id: Long) = admitted(id) && reaches(id)
 
@@ -223,6 +227,44 @@ class TailcatRevocationTest {
         // Closed: the tags are open for a successor that may use them.
         assertTrue(admitted(7) && admitted(8))
         core.reaping!!.countDown()
+    }
+
+    @Test
+    fun theDebugReceiversHoldNeverEndsAPackageHoldAndTheCloseEndsIt() {
+        val core = started()
+        await("both sidecars") { dials(7) && dials(8) }
+        core.reaping = CountDownLatch(1)
+        core.holdTailcat(listOf(7L), TailcatHold.Applying)
+        // The receiver holds both, then ends its own holds: Mac stays held for its package change.
+        assertTrue(core.holdTailcatForDebug("Mac") && core.holdTailcatForDebug("Term"))
+        assertFalse(admitted(8))
+        core.releaseTailcatForDebug("Mac")
+        assertFalse(admitted(7))
+        // A debug hold left in place ends with the core.
+        core.reaping!!.countDown()
+        core.close()
+        assertTrue(admitted(7) && admitted(8))
+        assertFalse(core.holdTailcatForDebug("Term"))
+        assertTrue(admitted(8))
+    }
+
+    @Test
+    fun aSuccessorsHoldOfTheSameTagOutlastsItsPredecessorsLateClose() {
+        val old = started()
+        await("both sidecars") { dials(7) && dials(8) }
+        old.closingNative = CountDownLatch(1)
+        val closing = thread { old.close() }
+        assertTrue(old.nativeClosing.await(10, TimeUnit.SECONDS))
+        // The old core's children are gone and its native close is still under way when its successor starts with the
+        // same tags, and holds Mac for a package change.
+        val successor = started()
+        await("the successor's Term") { reaches(8) }
+        successor.holdTailcat(listOf(7L), TailcatHold.Applying)
+        old.closingNative!!.countDown()
+        closing.join(10_000)
+        // The old core ended only its own holds.
+        assertFalse(admitted(7))
+        assertTrue(dials(8))
     }
 
     @Test

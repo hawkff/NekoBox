@@ -57,7 +57,7 @@ class TailcatBoxLifecycleTest {
     @Before
     fun setUp() {
         // No core in JVM tests: a closing service core holds its tags in libcore.
-        TailcatAdmission.native = { _, _ -> }
+        TailcatAdmission.native = { _, _, _ -> }
         assumeTrue(File("/bin/sh").canExecute() && File("/proc/self/environ").exists())
         ConfigBuilderTestEnv.reset()
         Logs.sink = {}
