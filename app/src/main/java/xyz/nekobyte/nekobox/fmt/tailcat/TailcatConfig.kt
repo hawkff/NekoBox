@@ -2,6 +2,7 @@ package xyz.nekobyte.nekobox.fmt.tailcat
 
 import com.google.gson.JsonArray
 import com.google.gson.JsonElement
+import com.google.gson.JsonNull
 import com.google.gson.JsonObject
 import com.google.gson.JsonPrimitive
 import xyz.nekobyte.nekobox.SingBoxOptions.DNSRule_DefaultOptions
@@ -117,7 +118,7 @@ object TailcatConfig {
 
     // A list option, which the core also takes as a single value; null when it is neither.
     private fun listable(element: JsonElement?): List<JsonElement>? = when (element) {
-        null, is com.google.gson.JsonNull -> emptyList()
+        null, is JsonNull -> emptyList()
         is JsonArray -> element.toList()
         is JsonPrimitive -> listOf(element)
         else -> null
@@ -204,11 +205,25 @@ object TailcatConfig {
         return strings(rest).firstOrNull { it in permits }
     }
 
-    private fun occurrences(element: JsonElement?, text: String): Int = when (element) {
-        is JsonObject -> element.entrySet().sumOf { occurrences(it.value, text) }
-        is JsonArray -> element.sumOf { occurrences(it, text) }
-        is JsonPrimitive -> if (element.isString && element.asString == text) 1 else 0
-        else -> 0
+    // The DNS servers resolvers name anywhere in [element]: a resolver is a server's tag or an object with one, "" for
+    // one that names none, null for one that cannot be read.
+    private fun resolverServers(element: JsonElement?): Sequence<String?> = when (element) {
+        is JsonObject -> element.entrySet().asSequence().flatMap { (key, value) ->
+            if (key.lowercase() in RESOLVERS) {
+                val server = when (value) {
+                    is JsonNull -> JsonPrimitive("")
+                    is JsonObject -> value.fields()?.let { it["server"] ?: JsonPrimitive("") }
+                    else -> value
+                }
+                sequenceOf((server as? JsonPrimitive)?.takeIf { it.isString }?.asString)
+            } else {
+                resolverServers(value)
+            }
+        }
+
+        is JsonArray -> element.asSequence().flatMap { resolverServers(it) }
+
+        else -> emptySequence()
     }
 
     /**
@@ -219,8 +234,8 @@ object TailcatConfig {
      * rules (the D block) must be as built, and so must the tunnel inbound. The outbounds of type tailcat are exactly
      * [generated], the ones built for Tailcat profiles, each once and as built; while [permits] has any, no other. Every
      * route rule to a Tailcat tag of [permits] (tag -> its UIDs), and every DNS rule to a DNS server of [dnsPermits]
-     * (server tag -> the Tailcat tag it is dialed through), must be a permit for some of those UIDs; nothing else may
-     * name such a server, and no outbound, endpoint, DNS server or route.final may name a Tailcat tag. While [permits]
+     * (server tag -> the Tailcat tag it is dialed through), must be a permit for some of those UIDs; no other field that
+     * names DNS servers may name such a server, and nothing else may name a Tailcat tag ([tailcatNamedOutside]). While [permits]
      * has any, route.final and dns.final are named, and neither is Tailcat's, and [FAKE_DNS_SERVER] is as built.
      */
     fun boundaryBreak(config: JsonObject, built: JsonObject, routeHead: Int, dnsHead: Int, generated: List<JsonObject>, permits: Map<String, Set<Int>>, dnsPermits: Map<String, String>): String? {
@@ -268,12 +283,17 @@ object TailcatConfig {
 
         if (objects(route["rules"])?.all { it != null } != true || objects(dns["servers"])?.all { it != null } != true) return RESERVED
         tailcatNamedOutside(config, generated, permits, dnsPermits)?.let { return it }
-        val dnsRules = objects(dns["rules"]) ?: return RESERVED
+        // What uses a DNS server dialed through a profile: DNS rules and resolve actions by their server, dns.final
+        // (checked above) and resolvers anywhere. Only permits for the profile's UIDs may.
+        val dnsRules = objects(dns["rules"])?.takeIf { rules -> rules.all { it != null } } ?: return RESERVED
+        val servers = objects(dns["servers"])!!
+        val routeRules = objects(route["rules"])!!
+        val resolved = resolverServers(config).toSet()
+        if (dnsPermits.isNotEmpty() && null in resolved) return RESERVED
         for ((serverTag, tag) in dnsPermits) {
-            val uses = dnsRules.filter { it?.text("server") == serverTag }
-            if (uses.any { !permits(it!!, permits[tag].orEmpty()) }) return tag
-            // Its own tag and those rules: dns.final, a resolver or another rule naming it would use it for anyone.
-            if (occurrences(config, serverTag) != 1 + uses.size) return tag
+            if (servers.count { it!!.text("tag") == serverTag } != 1) return tag
+            if (dnsRules.any { it!!.text("server") == serverTag && !permits(it, permits[tag].orEmpty()) }) return tag
+            if (routeRules.any { it!!.text("server") == serverTag } || serverTag in resolved) return tag
         }
         return null
     }

@@ -267,6 +267,27 @@ class ConfigBuilderTailcatTest {
     }
 
     @Test
+    fun aProfileNamedLikeItsRulesDnsServer_builds() {
+        val mac = tailcat("Mac", "test.ssh", exitNode = true)
+        rules(RuleEntity(name = "dns", domains = "exit.example", outbound = mac.id, dnsThroughOutbound = true))
+        val name = "dns-rule-" + ConfigBuilderTestEnv.io { ProfileDatabase.rulesDao.allRules().single().id }
+        ConfigBuilderTestEnv.io { ProfileDatabase.proxyDao.updateProxy(mac.apply { requireBean().name = name }) }
+        // Outbounds and DNS servers are names of two kinds: the server and the outbound it is dialed through share one.
+        val root = JSONObject(build().config)
+        assertEquals(name, dnsServers(root).single { it.getString("tag") == name }.getString("detour"))
+        assertTrue(outbounds(root).any { it.getString("tag") == name && it.getString("type") == "tailcat" })
+        // A resolver naming that server would use it for everyone.
+        DataStore.globalCustomConfig = """{"route":{"default_domain_resolver":{"server":"$name"}}}"""
+        assertEquals(app.getString(R.string.tailcat_custom_conflict, name), assertThrows(IllegalArgumentException::class.java) { build() }.message)
+        DataStore.globalCustomConfig = """{"route":{"rules+":[{"action":"resolve","server":"$name"}]}}"""
+        assertEquals(app.getString(R.string.tailcat_custom_conflict, name), assertThrows(IllegalArgumentException::class.java) { build() }.message)
+        // The tunnel inbound's tag is no profile's.
+        DataStore.globalCustomConfig = ""
+        tailcat("tun-in", "test.term")
+        assertTrue(outbounds(JSONObject(build().config)).any { it.getString("tag") == "tun-in-1" })
+    }
+
+    @Test
     fun appInTwoLists_isDroppedFromBoth() {
         tailcat("Mac", "test.ssh")
         tailcat("Office", "test.shared", "test.term")
