@@ -114,7 +114,7 @@ internal object TailcatGate {
     var runningCore: () -> BoxInstance? = { DataStore.baseService?.data?.proxy }
 
     // The sidecar of a profile the running core runs.
-    private fun profileSidecar(id: Long) = checkNotNull(runningCore()?.tailcatProcesses?.get(id)) { "the running VPN has no sidecar for profile $id" }
+    private fun profileSidecar(id: Long) = checkNotNull(runningCore()?.let { core -> synchronized(core.tailcatProcesses) { core.tailcatProcesses[id] } }) { "the running VPN has no sidecar for profile $id" }
 
     suspend fun handle(command: String?, spec: String?, mode: String?, profile: Long? = null): String = when (command) {
         "start" -> {
@@ -196,18 +196,21 @@ internal object TailcatGate {
     }
 
     // The profile's key stays reserved by the core; the old child's own lock goes with its exit, before the new one starts.
+    // The replacement goes in and starts in one step with the core's close: once that began, there is none.
     private suspend fun restart(spec: JSONObject): String {
         val id = spec.getLong("profile")
-        val core = checkNotNull(runningCore()) { "the VPN is not running" }
+        val core = checkNotNull(runningCore()?.takeUnless { it.tailcatClosing }) { "the VPN is not running" }
         val running = profileSidecar(id)
         val sidecar = core.config.tailcatSidecars.getValue(id)
         val config = JSONObject(sidecar.stdinConfig).apply { spec.optJSONObject("diag")?.let { put("diag", it) } }.toString()
         val protectPath = protectPath(spec.optString("protect", "service"))
         check(running.stop(stopConfirmMillis)) { "the profile's sidecar has not exited yet" }
         val restarted = TailcatSidecarProcess(TailcatSidecar(sidecar.tag, sidecar.socket, config, sidecar.identity), core::onTailcatChanged)
-        core.tailcatProcesses[id] = restarted
         val executable = spec.optString("executable").ifEmpty { null }
-        if (executable == null) core.startSidecar(restarted, protectPath) else restarted.start(executable, protectPath, GuardedProcessPool.Restart.Backoff, core.onSidecarExit)
+        val installed = core.installTailcatSidecar(id, restarted) {
+            if (executable == null) core.startSidecar(it, protectPath) else it.start(executable, protectPath, GuardedProcessPool.Restart.Backoff, core.onSidecarExit)
+        }
+        check(installed) { "the VPN is stopping, or the profile is held for a package change" }
         core.onTailcatChanged()
         restarted.awaitListening()
         return describe(restarted)

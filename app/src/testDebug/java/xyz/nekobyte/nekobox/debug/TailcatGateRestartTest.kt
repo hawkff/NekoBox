@@ -5,6 +5,7 @@ import kotlinx.coroutines.runBlocking
 import org.json.JSONObject
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotSame
 import org.junit.Assert.assertTrue
 import org.junit.Assume.assumeTrue
@@ -24,6 +25,7 @@ import xyz.nekobyte.nekobox.fmt.ConfigBuilderTestEnv
 import xyz.nekobyte.nekobox.fmt.socks.SOCKSBean
 import xyz.nekobyte.nekobox.ktx.Logs
 import java.io.File
+import kotlin.concurrent.thread
 
 /** For fault cases the receiver restarts the sidecar of a profile the VPN runs with diag values and another protect path. */
 @RunWith(RobolectricTestRunner::class)
@@ -87,5 +89,49 @@ class TailcatGateRestartTest {
         assertEquals("tailcat-gate-missing", File(replaced, "protect").readText().trim())
         assertTrue(TailcatGate.handle("state", null, null, profile = 7L).startsWith("state="))
         assertTrue(restarted.stop())
+    }
+
+    @Test
+    fun aRestartThatMeetsTheCoresCloseInstallsNoChild() = runBlocking {
+        // The running child ignores SIGTERM and stdin EOF, and the kernel confirms its SIGKILL late: the restart waits.
+        val (stubborn, stubbornOut) = folder.fakeChild(
+            """
+            read -r line
+            trap '' TERM
+            echo '{"event":"listening"}'
+            while read -r line; do :; done
+            read -r line < "${'$'}OUT/fifo"
+            """.trimIndent(),
+        )
+        assertEquals(0, ProcessBuilder("mkfifo", File(stubbornOut, "fifo").path).start().waitFor())
+        val (replacement, replacementOut) = folder.fakeChild("read -r line\n: > \"${'$'}OUT/started\"\necho '{\"event\":\"listening\"}'\nwhile read -r line; do :; done")
+        val sidecar = ConfigBuildResult.TailcatSidecar("Mac", "tailcat/7.sock", """{"v":1,"socket":"tailcat/7.sock"}""", null)
+        val core = ProxyInstance(ProxyEntity().putBean(SOCKSBean().apply { initializeDefaultValues() }))
+        core.config = ConfigBuildResult("{}", emptyList(), 1L, emptyMap(), mapOf(7L to "Mac"), -1L, tailcatSidecars = mapOf(7L to sidecar))
+        val first = TailcatSidecarProcess(sidecar)
+        first.pool.forceKill = { child ->
+            thread {
+                Thread.sleep(1_500)
+                child.destroyForcibly()
+            }
+        }
+        core.installTailcatSidecar(7L, first) { it.start(stubborn.path, "protect_path") }
+        assertTrue(first.awaitListening())
+        TailcatGate.runningCore = { core }
+        val spec = folder.newFile().apply {
+            writeText(JSONObject().put("profile", 7L).put("protect", "missing").put("executable", replacement.path).toString())
+        }
+        // The VPN stops while the restart waits for the old child.
+        val closing = thread {
+            Thread.sleep(500)
+            core.close()
+        }
+        val refused = runCatching { TailcatGate.handle("restart", spec.path, null) }.exceptionOrNull()
+        closing.join()
+        assertTrue(refused.toString(), refused is IllegalStateException)
+        assertFalse(File(replacementOut, "started").exists())
+        assertTrue(core.tailcatProcesses.isEmpty())
+        assertEquals(TailcatSidecarProcess.State.Stopped, first.state.value)
+        assertFalse(core.installTailcatSidecar(7L, TailcatSidecarProcess(sidecar)) { error("must not start") })
     }
 }
