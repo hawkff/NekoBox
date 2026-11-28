@@ -1,6 +1,9 @@
 package xyz.nekobyte.nekobox.bg.proto
 
 import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.GlobalScope
 import kotlinx.coroutines.plus
@@ -17,8 +20,8 @@ import xyz.nekobyte.nekobox.fmt.tailcat.TailcatBean
 import xyz.nekobyte.nekobox.fmt.wireguard.WireGuardIdentities
 import xyz.nekobyte.nekobox.ktx.Logs
 import xyz.nekobyte.nekobox.ktx.app
-import xyz.nekobyte.nekobox.ktx.listenForPackageChanges
 import xyz.nekobyte.nekobox.ktx.runOnDefaultDispatcher
+import xyz.nekobyte.nekobox.ktx.runOnMainDispatcher
 import xyz.nekobyte.nekobox.utils.PackageCache
 import java.io.Closeable
 
@@ -68,12 +71,31 @@ class ProxyInstance(profile: ProxyEntity, var service: BaseService.Interface? = 
     }
 
     override suspend fun init() {
-        super.init()
-        Logs.d(safeConfigDiagnostics(config, pluginConfigs.size))
-        if (service != null && service !is VpnService) {
-            tailcatWithoutVpn = ProfileDatabase.proxyDao.getEntities(ProfileDatabase.proxyDao.getIdsByType(ProxyEntity.TYPE_TAILCAT))
+        val service = service
+        val withApps = if (service == null) {
+            emptyList()
+        } else {
+            ProfileDatabase.proxyDao.getEntities(ProfileDatabase.proxyDao.getIdsByType(ProxyEntity.TYPE_TAILCAT))
                 .filter { (it.requireBean() as? TailcatBean)?.apps.isNullOrEmpty() == false }
         }
+        if (service != null && service !is VpnService) tailcatWithoutVpn = withApps
+        val watching = service is VpnService && withApps.isNotEmpty()
+        var packagesRead = true
+        if (watching) {
+            // Before the build reads the packages: a change after that read is seen.
+            packageReceiver = packageReceiver()
+            packagesRead = try {
+                PackageCache.awaitLoadSync()
+                PackageCache.reload()
+                true
+            } catch (e: Exception) {
+                Logs.w("Tailcat: installed packages unreadable", e)
+                false
+            }
+        }
+        super.init()
+        Logs.d(safeConfigDiagnostics(config, pluginConfigs.size))
+        if (watching && service != null) watchTailcatGrants(service, packagesRead)
     }
 
     override suspend fun launch() {
@@ -96,26 +118,62 @@ class ProxyInstance(profile: ProxyEntity, var service: BaseService.Interface? = 
         // TrafficLooper.start() launches its own loop on this scope.
         looper = service?.let { TrafficLooper(it.data, GlobalScope) }
         looper?.start()
-        watchTailcatGrants()
         // The address the core dials for the selected server, for its row's country on Home; it
         // looks up only the server the connection uses, which the core resolves anyway.
         runOnDefaultDispatcher { lookUpServer() }
     }
 
+    @Volatile
     private var tailcatGrantWatch: TailcatGrantWatch? = null
     private var packageReceiver: BroadcastReceiver? = null
 
-    // From the start on, the service reloads once a package change leaves a Tailcat permit on another UID.
-    private fun watchTailcatGrants() {
-        val service = service ?: return
-        if (config.tailcatUids.isEmpty()) return
-        val watch = TailcatGrantWatch(config.tailcatUids, GlobalScope + Dispatchers.IO, {
-            PackageCache.reload()
-            PackageCache.packageMap
-        }, { service.reload() })
+    // A package event before the watch exists: the config built meanwhile may already be stale.
+    @Volatile
+    private var packageEventsBeforeWatch = false
+
+    private fun packageReceiver() = object : BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent) {
+            val packageName = intent.data?.schemeSpecificPart
+            val uid = intent.getIntExtra(Intent.EXTRA_UID, -1).takeIf { it >= 0 }
+            tailcatGrantWatch?.packageChanged(packageName, uid) ?: run { packageEventsBeforeWatch = true }
+        }
+    }.also {
+        app.registerReceiver(
+            it,
+            IntentFilter().apply {
+                addAction(Intent.ACTION_PACKAGE_ADDED)
+                addAction(Intent.ACTION_PACKAGE_REMOVED)
+                addAction(Intent.ACTION_PACKAGE_REPLACED)
+                addAction(Intent.ACTION_PACKAGE_CHANGED)
+                addDataScheme("package")
+            },
+        )
+    }
+
+    // From before the core starts: a package change that touches a profile's apps stops its sidecar at once, and the
+    // service rebuilds once a grant moved. [packagesRead]: the build's read of the packages succeeded.
+    private fun watchTailcatGrants(service: BaseService.Interface, packagesRead: Boolean) {
+        val profiles = config.tailcatSidecars.keys.associateWith { id ->
+            val bean = config.profileTagMap[id]?.let { config.trafficMap[it] }?.singleOrNull()?.requireBean() as? TailcatBean
+            bean?.apps.orEmpty().filterTo(HashSet()) { it in config.tailcatUids }
+        }
+        val watch = TailcatGrantWatch(
+            config.tailcatUids,
+            profiles,
+            GlobalScope + Dispatchers.IO,
+            {
+                PackageCache.reload()
+                PackageCache.packageMap
+            },
+            ::holdTailcat,
+            ::releaseTailcat,
+            { runOnMainDispatcher { service.reload() } },
+        )
         tailcatGrantWatch = watch
-        packageReceiver = app.listenForPackageChanges(false) { watch.changed() }
-        watch.changed()
+        when {
+            !packagesRead -> watch.unreadable()
+            packageEventsBeforeWatch -> watch.packageChanged(null, null)
+        }
     }
 
     suspend fun closeAndPersist() = runRequiredCompletion(

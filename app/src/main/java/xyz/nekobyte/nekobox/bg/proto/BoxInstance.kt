@@ -31,6 +31,7 @@ import java.io.File
 import java.io.IOException
 import java.net.InetSocketAddress
 import java.net.Socket
+import java.util.concurrent.ConcurrentHashMap
 
 // Standalone probes have no service socket when the VPN is stopped.
 internal fun mieruEnvironment(configFile: File) = mutableMapOf("MIERU_CONFIG_JSON_FILE" to configFile.absolutePath).apply {
@@ -58,8 +59,19 @@ abstract class BoxInstance(val profile: ProxyEntity) : Closeable {
     private val tailcatReservations = HashMap<String, TailcatLease.Reservation>()
     private var tailcatClosed = false
 
-    /** The Tailcat sidecars this core started, by Tailcat profile id. */
+    /** The Tailcat sidecars this core started, by Tailcat profile id. Changed under its own lock, and not once closing. */
     internal val tailcatProcesses = LinkedHashMap<Long, TailcatSidecarProcess>()
+
+    // Set under tailcatProcesses' lock as the core closes: from then on no sidecar is installed in it.
+    @Volatile
+    internal var tailcatClosing = false
+        private set
+
+    /**
+     * Profiles whose sidecar is stopped until their apps' UIDs are known again ([holdTailcat]), and why. A held profile's
+     * socket is gone, so connections to it fail closed.
+     */
+    internal val tailcatHeld = ConcurrentHashMap<Long, TailcatHold>()
     private var tailcatProtect: TailcatProbeProtect? = null
 
     // A test's probe in progress, which a sidecar that ends during it fails.
@@ -288,9 +300,8 @@ abstract class BoxInstance(val profile: ProxyEntity) : Closeable {
                 Logs.w("Tailcat sidecar: device key in use, not started")
                 continue
             }
-            val process = TailcatSidecarProcess(sidecar, ::onTailcatChanged)
-            tailcatProcesses[id] = process
-            startSidecar(process, tailcatProtectPath())
+            if (tailcatHeld.containsKey(id)) continue
+            installTailcatSidecar(id, TailcatSidecarProcess(sidecar, ::onTailcatChanged))
         }
         if (tailcatProcesses.isEmpty()) return
         withTimeoutOrNull(if (isConnectionTest) TAILCAT_TEST_START_MS else TAILCAT_SERVICE_START_MS) {
@@ -315,12 +326,58 @@ abstract class BoxInstance(val profile: ProxyEntity) : Closeable {
         }
     }
 
+    /**
+     * Puts [process] in [id]'s place and starts it, unless the core is closing or the profile is held: whatever is in
+     * place by then the core's close stops. False when it was not installed.
+     */
+    internal fun installTailcatSidecar(id: Long, process: TailcatSidecarProcess, start: (TailcatSidecarProcess) -> Unit = { startSidecar(it, tailcatProtectPath()) }): Boolean = synchronized(tailcatProcesses) {
+        if (tailcatClosing || tailcatHeld.containsKey(id)) return false
+        tailcatProcesses[id] = process
+        start(process)
+        true
+    }
+
+    /** Stops the sidecars of [ids] at once and keeps them stopped, for [reason], until [releaseTailcat]. */
+    @OptIn(DelicateCoroutinesApi::class)
+    internal fun holdTailcat(ids: Collection<Long>, reason: TailcatHold) {
+        val stopping = synchronized(tailcatProcesses) {
+            if (tailcatClosing) return
+            ids.filter { it in config.tailcatSidecars }.mapNotNull { id ->
+                tailcatHeld[id] = reason
+                tailcatProcesses[id]
+            }
+        }
+        // The stop sends SIGTERM as it begins: the child removes its socket as it exits.
+        for (process in stopping) GlobalScope.launch(Dispatchers.IO) { process.stop() }
+        onTailcatChanged()
+    }
+
+    /** Starts the held sidecars of [ids] again, each once its stopped child has exited. */
+    @OptIn(DelicateCoroutinesApi::class)
+    internal fun releaseTailcat(ids: Collection<Long>) {
+        for (id in ids) {
+            if (tailcatHeld.remove(id) == null) continue
+            val old = synchronized(tailcatProcesses) { tailcatProcesses[id] }
+            val sidecar = config.tailcatSidecars[id] ?: continue
+            GlobalScope.launch(Dispatchers.IO) {
+                old?.state?.first { it == TailcatSidecarProcess.State.Stopped }
+                installTailcatSidecar(id, TailcatSidecarProcess(sidecar, ::onTailcatChanged))
+                onTailcatChanged()
+            }
+        }
+        onTailcatChanged()
+    }
+
     // Stops every sidecar and releases its identity only once its exit is confirmed: the child's own lock lasts until
     // then, and a reservation released earlier would let this process start a second child that finds the key busy.
     // An exit confirmed later releases that sidecar's identity then; the test's protect server is closed after the last.
     @OptIn(DelicateCoroutinesApi::class)
     private fun stopTailcat() {
         tailcatStopping = true
+        val processes = synchronized(tailcatProcesses) {
+            tailcatClosing = true
+            LinkedHashMap(tailcatProcesses).also { tailcatProcesses.clear() }
+        }
         val protect = tailcatProtect
         tailcatProtect = null
         val reservations = synchronized(tailcatReservations) {
@@ -328,7 +385,7 @@ abstract class BoxInstance(val profile: ProxyEntity) : Closeable {
             HashMap(tailcatReservations).also { tailcatReservations.clear() }
         }
         val pending = ArrayList<Job>()
-        for ((id, process) in tailcatProcesses) {
+        for ((id, process) in processes) {
             val reservation = config.tailcatSidecars[id]?.identity?.let { reservations.remove(it) }
             if (process.stopBlocking()) {
                 reservation?.close()
@@ -339,7 +396,6 @@ abstract class BoxInstance(val profile: ProxyEntity) : Closeable {
                 }
             }
         }
-        tailcatProcesses.clear()
         // Identities whose sidecar was not started.
         reservations.values.forEach { it.close() }
         if (pending.isEmpty()) {

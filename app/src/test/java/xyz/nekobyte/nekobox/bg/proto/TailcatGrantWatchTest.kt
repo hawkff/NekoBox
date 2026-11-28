@@ -13,10 +13,13 @@ import xyz.nekobyte.nekobox.ktx.Logs
 
 class TailcatGrantWatchTest {
     private val originalSink = Logs.sink
-    private var packages = mapOf("test.ssh" to 10001, "test.other" to 10002)
+    private var packages = mapOf("test.ssh" to 10001, "test.term" to 10003)
     private var reads = 0
-    private var reloads = 0
-    private var unreadable = false
+    private var unreadable = 0
+    private var duringRead: (() -> Unit)? = null
+    private val holds = mutableListOf<Pair<Set<Long>, TailcatHold>>()
+    private val releases = mutableListOf<Set<Long>>()
+    private var rebuilds = 0
 
     @Before
     fun setUp() {
@@ -28,71 +31,145 @@ class TailcatGrantWatchTest {
         Logs.sink = originalSink
     }
 
-    private fun TestScope.watch() = TailcatGrantWatch(mapOf("test.ssh" to 10001, "test.gone" to null), this, {
-        reads += 1
-        check(!unreadable) { "package manager gone" }
-        packages
-    }, { reloads += 1 })
+    // Mac (7) has test.ssh; Term (8) has test.term and test.gone, which was not installed at the build.
+    private fun TestScope.watch() = TailcatGrantWatch(
+        mapOf("test.ssh" to 10001, "test.term" to 10003, "test.gone" to null),
+        mapOf(7L to setOf("test.ssh"), 8L to setOf("test.term", "test.gone")),
+        this,
+        {
+            reads += 1
+            duringRead?.invoke()
+            check(unreadable-- <= 0) { "package manager gone" }
+            packages
+        },
+        { ids, reason -> holds += ids.toSet() to reason },
+        { releases += it.toSet() },
+        { rebuilds += 1 },
+        quietMillis = 500L,
+        retryMillis = 5_000L,
+    )
 
     @Test
-    fun aBurstOfPackageEventsIsCheckedOnceAndReloadsOnceWhenAGrantedUidChanged() = runTest {
+    fun anEventOnAGrantedPackageHoldsItsProfileAtOnceAndOnlyTheRebuildWaits() = runTest {
         val watch = watch()
-        // A reinstall: the removal, then the addition under a UID Android picked anew.
-        watch.changed()
-        advanceTimeBy(200)
-        packages = mapOf("test.other" to 10002)
-        watch.changed()
-        advanceTimeBy(200)
-        packages = mapOf("test.ssh" to 10077, "test.other" to 10002)
-        watch.changed()
+        watch.packageChanged("test.ssh", 10001)
+        // Before any time passes: the sidecar of Mac is stopped, Term's is left alone.
+        assertEquals(listOf(setOf(7L) to TailcatHold.Applying), holds)
+        // A reinstall: the addition comes under a UID Android picked anew, within the quiet time.
+        advanceTimeBy(300)
+        packages = mapOf("test.ssh" to 10077, "test.term" to 10003)
+        watch.packageChanged("test.ssh", 10077)
         runCurrent()
         assertEquals(0, reads)
         advanceUntilIdle()
         assertEquals(1, reads)
-        assertEquals(1, reloads)
-        // The reload is under way: later events change nothing.
-        watch.changed()
+        assertEquals(1, rebuilds)
+        assertEquals(emptyList<Set<Long>>(), releases)
+        // The rebuild is under way: later events change nothing.
+        watch.packageChanged("test.ssh", 10077)
         advanceUntilIdle()
-        assertEquals(1, reloads)
+        assertEquals(1, rebuilds)
+        assertEquals(2, holds.size)
     }
 
     @Test
-    fun anUnrelatedInstallReloadsNothing() = runTest {
+    fun anAppGivenAGrantedUidHoldsThatProfile() = runTest {
+        watch().packageChanged("test.new", 10003)
+        assertEquals(listOf(setOf(8L) to TailcatHold.Applying), holds)
+    }
+
+    @Test
+    fun anEventThatCannotBeToldHoldsEveryProfile() = runTest {
+        watch().packageChanged(null, null)
+        assertEquals(listOf(setOf(7L, 8L) to TailcatHold.Applying), holds)
+    }
+
+    @Test
+    fun anUnrelatedPackageChangesNothing() = runTest {
         val watch = watch()
-        packages = packages + ("test.new" to 10003)
-        watch.changed()
+        watch.packageChanged("test.new", 10099)
         advanceUntilIdle()
-        assertEquals(1, reads)
-        assertEquals(0, reloads)
+        assertEquals(emptyList<Any>(), holds)
+        assertEquals(0, reads)
+        assertEquals(0, rebuilds)
     }
 
     @Test
-    fun aGrantedPackageInstalledSinceTheBuildReloads() = runTest {
+    fun aReplacedAppUnderItsOwnUidStartsAgainWithoutARebuild() = runTest {
+        val watch = watch()
+        watch.packageChanged("test.term", 10003)
+        advanceUntilIdle()
+        assertEquals(listOf(setOf(8L)), releases)
+        assertEquals(0, rebuilds)
+    }
+
+    @Test
+    fun aGrantedPackageInstalledSinceTheBuildRebuilds() = runTest {
         val watch = watch()
         packages = packages + ("test.gone" to 10004)
-        watch.changed()
+        watch.packageChanged("test.gone", 10004)
         advanceUntilIdle()
-        assertEquals(1, reloads)
+        assertEquals(1, rebuilds)
     }
 
     @Test
-    fun aClosedWatchChecksNothing() = runTest {
+    fun failedReadsKeepEveryProfileHeldWithoutRebuildingAndASuccessfulOneStartsThemAgain() = runTest {
         val watch = watch()
-        packages = emptyMap()
-        watch.changed()
+        unreadable = 2
+        watch.packageChanged("test.ssh", 10001)
+        advanceTimeBy(600)
+        assertEquals(setOf(7L, 8L) to TailcatHold.Unavailable, holds.last())
+        // The retry fails as well: still held, nothing rebuilt.
+        advanceTimeBy(5_100)
+        assertEquals(2, reads)
+        assertEquals(0, rebuilds)
+        assertEquals(emptyList<Set<Long>>(), releases)
+        advanceUntilIdle()
+        assertEquals(3, reads)
+        assertEquals(listOf(setOf(7L, 8L)), releases)
+        assertEquals(0, rebuilds)
+    }
+
+    @Test
+    fun aBuildWhosePackagesCouldNotBeReadRunsNoProfileAndDoesNotRebuildOnAnotherFailure() = runTest {
+        // Two cores in a row, each built on a failed read: neither asks for a rebuild, so there is no restart loop.
+        repeat(2) {
+            unreadable = 1
+            val watch = watch()
+            watch.unreadable()
+            assertEquals(setOf(7L, 8L) to TailcatHold.Unavailable, holds.last())
+            advanceTimeBy(5_100)
+            watch.close()
+        }
+        assertEquals(2, reads)
+        assertEquals(0, rebuilds)
+        assertEquals(emptyList<Set<Long>>(), releases)
+    }
+
+    @Test
+    fun aReadTakenBeforeALaterEventDecidesNothing() = runTest {
+        val watch = watch()
+        // The removal comes while the check of an earlier event reads the packages, which still show the app.
+        duringRead = {
+            duringRead = null
+            packages = mapOf("test.term" to 10003)
+            watch.packageChanged("test.ssh", 10001)
+        }
+        watch.packageChanged("test.ssh", 10001)
+        advanceUntilIdle()
+        assertEquals(emptyList<Set<Long>>(), releases)
+        assertEquals(2, reads)
+        assertEquals(1, rebuilds)
+    }
+
+    @Test
+    fun aClosedWatchDoesNothing() = runTest {
+        val watch = watch()
         watch.close()
-        watch.changed()
+        watch.packageChanged("test.ssh", 10001)
+        watch.unreadable()
         advanceUntilIdle()
+        assertEquals(emptyList<Any>(), holds)
         assertEquals(0, reads)
-        assertEquals(0, reloads)
-    }
-
-    @Test
-    fun packagesThatCannotBeReadReload() = runTest {
-        val watch = watch()
-        unreadable = true
-        watch.changed()
-        advanceUntilIdle()
-        assertEquals(1, reloads)
     }
 }

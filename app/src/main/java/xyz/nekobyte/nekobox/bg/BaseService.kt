@@ -209,7 +209,7 @@ class BaseService {
         /** Tells the notification and the screens what [tailcatInert] is now, from the main thread. */
         fun postTailcatInert() = runOnMainDispatcher {
             val proxy = proxy?.takeIf { state == State.Connected && it.isInitialized() }
-            val now = proxy?.let { inertTailcatProfiles(it.config, it.tailcatProcesses, it.tailcatWithoutVpn) }.orEmpty()
+            val now = proxy?.let { inertTailcatProfiles(it.config, it.tailcatProcesses, it.tailcatWithoutVpn, it.tailcatHeld) }.orEmpty()
             if (now == tailcatInert) return@runOnMainDispatcher
             tailcatInert = now
             notification?.postNotificationTailcat(now.values.map { app.getString(R.string.tailcat_inert_line, it.name, it.reason) })

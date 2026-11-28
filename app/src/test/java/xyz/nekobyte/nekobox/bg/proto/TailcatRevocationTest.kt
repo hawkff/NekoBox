@@ -1,0 +1,240 @@
+package xyz.nekobyte.nekobox.bg.proto
+
+import android.app.Application
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.runBlocking
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Assume.assumeTrue
+import org.junit.Before
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.TemporaryFolder
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+import xyz.nekobyte.nekobox.NekoBox
+import xyz.nekobyte.nekobox.bg.GuardedProcessPool
+import xyz.nekobyte.nekobox.bg.fakeChild
+import xyz.nekobyte.nekobox.database.ProxyEntity
+import xyz.nekobyte.nekobox.fmt.ConfigBuildResult
+import xyz.nekobyte.nekobox.fmt.ConfigBuildResult.TailcatSidecar
+import xyz.nekobyte.nekobox.fmt.ConfigBuilderTestEnv
+import xyz.nekobyte.nekobox.ktx.Logs
+import java.io.File
+import java.io.IOException
+import java.net.SocketAddress
+import java.nio.channels.SocketChannel
+import java.nio.file.Files
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
+
+/**
+ * A package change that touches a profile's apps refuses that profile's connections from the event on: its sidecar's
+ * socket is gone while the rebuild waits and runs, and nothing else changes. Sidecars here are small python children
+ * that listen on their unix socket as libtailcat.so does and remove it as they exit.
+ */
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [35], application = Application::class)
+class TailcatRevocationTest {
+    @get:Rule
+    val folder = TemporaryFolder()
+
+    private val logSink = Logs.sink
+    private lateinit var short: File
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val cores = mutableListOf<Core>()
+
+    @Before
+    fun setUp() {
+        assumeTrue(File("/bin/sh").canExecute() && File("/usr/bin/python3").canExecute())
+        ConfigBuilderTestEnv.reset()
+        Logs.sink = {}
+        val directory = File(NekoBox.application.noBackupFilesDir, "tailcat").apply { mkdirs() }
+        // A unix socket path must fit in 108 bytes: dial through a short link to the directory.
+        short = File("/tmp/tc-${System.nanoTime()}")
+        Files.createSymbolicLink(short.toPath(), directory.toPath())
+    }
+
+    @After
+    fun tearDown() {
+        scope.cancel()
+        cores.forEach { it.close() }
+        short.delete()
+        Logs.sink = logSink
+    }
+
+    private val sidecars = mapOf(
+        7L to TailcatSidecar("Mac", "tailcat/7.sock", """{"socket":"tailcat/7.sock"}""", null),
+        8L to TailcatSidecar("Term", "tailcat/8.sock", """{"socket":"tailcat/8.sock"}""", null),
+    )
+
+    private fun child(): File {
+        val program = folder.newFile().apply {
+            writeText(
+                """
+                import json, os, signal, socket, sys, threading
+                path = json.loads(sys.argv[1])["socket"]
+                os.makedirs(os.path.dirname(path), exist_ok=True)
+                if os.path.exists(path):
+                    os.unlink(path)
+                server = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+                server.bind(path)
+                server.listen(16)
+                def bye(*_):
+                    try:
+                        os.unlink(path)
+                    except OSError:
+                        pass
+                    os._exit(0)
+                signal.signal(signal.SIGTERM, bye)
+                def serve():
+                    while True:
+                        conn, _ = server.accept()
+                        conn.close()
+                threading.Thread(target=serve, daemon=True).start()
+                print('{"event":"listening"}', flush=True)
+                sys.stdin.read()
+                bye()
+                """.trimIndent(),
+            )
+        }
+        return folder.fakeChild("read -r line\nexec python3 '${program.path}' \"${'$'}line\"").first
+    }
+
+    // The service's policy: children restart on their own, and the core does not fail for one that ends.
+    private inner class Core(private val executable: File) : BoxInstance(ProxyEntity(id = 1L, groupId = 1)) {
+        override val isConnectionTest get() = false
+
+        override fun buildConfig() {
+            config = ConfigBuildResult("{}", emptyList(), 1L, emptyMap(), emptyMap(), -1, tailcatSidecars = sidecars, tailcatUids = UIDS)
+        }
+
+        override fun tailcatProtectPath() = "protect_path"
+
+        override fun startSidecar(process: TailcatSidecarProcess, protectPath: String?) = process.start(executable.path, protectPath, GuardedProcessPool.Restart.Backoff, onSidecarExit)
+
+        override suspend fun loadConfig() = Unit
+
+        override suspend fun launch() = startTailcat()
+    }
+
+    private fun started(): Core = Core(child()).also { core ->
+        cores += core
+        runBlocking {
+            core.init()
+            core.launch()
+        }
+    }
+
+    // The core's dial of a profile: a stream connection to its sidecar's socket.
+    private fun dials(id: Long) = try {
+        SocketChannel.open(unixAddress(File(short, "$id.sock"))).close()
+        true
+    } catch (_: IOException) {
+        false
+    }
+
+    private fun unixAddress(file: File) = Class.forName("java.net.UnixDomainSocketAddress").getMethod("of", String::class.java).invoke(null, file.path) as SocketAddress
+
+    private fun await(what: String, condition: () -> Boolean) {
+        val deadline = System.currentTimeMillis() + 5_000L
+        while (!condition()) {
+            check(System.currentTimeMillis() < deadline) { "Timed out waiting for $what" }
+            Thread.sleep(20)
+        }
+    }
+
+    // Both kept true for [millis], sampled every 20 ms.
+    private fun throughout(millis: Long, what: String, condition: () -> Boolean) {
+        val end = System.currentTimeMillis() + millis
+        while (System.currentTimeMillis() < end) {
+            assertTrue(what, condition())
+            Thread.sleep(20)
+        }
+    }
+
+    private fun watch(core: Core, packages: () -> Map<String, Int>, rebuild: () -> Unit) = TailcatGrantWatch(
+        UIDS,
+        mapOf(7L to setOf("test.ssh"), 8L to setOf("test.term")),
+        scope,
+        packages,
+        core::holdTailcat,
+        core::releaseTailcat,
+        rebuild,
+        quietMillis = 300L,
+        retryMillis = 600L,
+    )
+
+    @Test
+    fun aReusedUidIsRefusedFromTheEventOnWhileTheRebuildIsHeld() {
+        val core = started()
+        await("both sidecars") { dials(7) && dials(8) }
+        // test.ssh is gone and another app has its UID; the rebuild does not get past its start until released.
+        val rebuilding = CountDownLatch(1)
+        val rebuildMayEnd = CountDownLatch(1)
+        val rebuilds = AtomicInteger()
+        val watch = watch(core, { mapOf("test.new" to 10001, "test.term" to 10003) }) {
+            rebuilds.incrementAndGet()
+            rebuilding.countDown()
+            rebuildMayEnd.await()
+        }
+        watch.packageChanged("test.new", 10001)
+        assertEquals(TailcatHold.Applying, core.tailcatHeld[7L])
+        await("Mac's socket to go") { !dials(7) }
+        // Through the quiet time and the rebuild: Mac refused, Term served.
+        throughout(200, "refused before the rebuild") { !dials(7) && dials(8) }
+        assertTrue(rebuilding.await(5, TimeUnit.SECONDS))
+        throughout(1_000, "refused while the rebuild runs") { !dials(7) && dials(8) }
+        rebuildMayEnd.countDown()
+        throughout(300, "still refused after it") { !dials(7) }
+        assertEquals(1, rebuilds.get())
+        assertEquals(mapOf(7L to TailcatHold.Applying), core.tailcatHeld.toMap())
+    }
+
+    @Test
+    fun unreadablePackagesKeepEveryProfileRefusedWithoutARebuildUntilARead() {
+        val core = started()
+        await("both sidecars") { dials(7) && dials(8) }
+        val failures = AtomicInteger(2)
+        val rebuilds = AtomicInteger()
+        val watch = watch(core, {
+            if (failures.getAndDecrement() > 0) throw IllegalStateException("package manager gone")
+            UIDS.mapNotNull { (name, uid) -> uid?.let { name to it } }.toMap()
+        }) { rebuilds.incrementAndGet() }
+        watch.packageChanged("test.ssh", 10001)
+        await("every socket to go") { !dials(7) && !dials(8) }
+        assertEquals(TailcatHold.Unavailable, core.tailcatHeld[8L])
+        // Two failed reads, then one that shows every grant where it was: both start again, nothing was rebuilt.
+        await("both sidecars again") { dials(7) && dials(8) }
+        assertEquals(0, rebuilds.get())
+        assertTrue(core.tailcatHeld.isEmpty())
+        assertFalse(failures.get() > 0)
+    }
+
+    @Test
+    fun aCoreBuiltOnAFailedReadStartsNoSidecar() {
+        // Two cores in a row built on failed reads: neither starts a sidecar nor asks for a rebuild.
+        repeat(2) {
+            val core = Core(child()).also { cores += it }
+            val rebuilds = AtomicInteger()
+            runBlocking { core.init() }
+            watch(core, { throw IllegalStateException("package manager gone") }) { rebuilds.incrementAndGet() }.unreadable()
+            runBlocking { core.launch() }
+            assertTrue(core.tailcatProcesses.isEmpty())
+            throughout(1_000, "nothing runs") { !dials(7) && !dials(8) }
+            assertEquals(0, rebuilds.get())
+            core.close()
+        }
+    }
+
+    private companion object {
+        val UIDS = mapOf("test.ssh" to 10001, "test.term" to 10003)
+    }
+}

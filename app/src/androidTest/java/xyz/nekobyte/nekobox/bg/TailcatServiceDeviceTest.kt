@@ -281,6 +281,26 @@ class TailcatServiceDeviceTest {
     }
 
     @Test
+    fun aGrantedAppsRemovalRefusesTheProfileAtOnceAndTheRebuildServesItAgain() {
+        val mac = tailcat("W5 Mac", listOf("com.android.shell", "gate.probe.a"))
+        startVpn()
+        await("the shell to reach the computer's port", 60_000) { shellGet("server.tailcat", 8080).contains("tailcat-w5-ok") }
+        fun stops() = states.count { it == BaseService.State.Stopping }
+        val before = stops()
+        val applying = context.getString(R.string.tailcat_apps_changing)
+        // gate.probe.a's UID is free from now on: the profile is refused before anything is rebuilt.
+        assertTrue(shell("pm uninstall gate.probe.a").contains("Success"))
+        var stopsWhenHeld = -1
+        await("the profile to be held") { (tailcatStates().optString(mac.toString()) == applying).also { if (it) stopsWhenHeld = stops() } }
+        assertEquals(before, stopsWhenHeld)
+        assertFalse(shellGet("server.tailcat", 8080).contains("tailcat-w5-ok"))
+        await("the rebuild") { stops() == before + 1 && states.last() == BaseService.State.Connected }
+        await("the shell to reach the computer's port again", 60_000) { shellGet("server.tailcat", 8080).contains("tailcat-w5-ok") }
+        assertTrue(shell("pm install -t /data/local/tmp/w5-probe-a.apk").contains("Success"))
+        await("the rebuild for the new install") { stops() == before + 2 && states.last() == BaseService.State.Connected }
+    }
+
+    @Test
     fun aRelayListThatCannotBeFetchedLeavesTheProfileNotReadyAndTheVpnUp() {
         // A name no resolver answers: the sidecar asks the core's Direct DNS for it and gets nothing.
         val mac = tailcat("W5 Mac", listOf("com.android.shell"), relayList = "https://relay-list.invalid/derpmap.json")
