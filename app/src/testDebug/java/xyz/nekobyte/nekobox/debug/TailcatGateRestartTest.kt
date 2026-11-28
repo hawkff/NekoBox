@@ -64,7 +64,7 @@ class TailcatGateRestartTest {
             while read -r line; do :; done
             """.trimIndent(),
         )
-        val sidecar = ConfigBuildResult.TailcatSidecar("Mac", "tailcat/7.sock", """{"v":1,"socket":"tailcat/7.sock"}""", "id-0")
+        val sidecar = ConfigBuildResult.TailcatSidecar("Mac", "tailcat/7.sock", """{"v":1,"socket":"tailcat/7.sock"}""", null)
         val core = ProxyInstance(ProxyEntity().putBean(SOCKSBean().apply { initializeDefaultValues() }))
         core.config = ConfigBuildResult("{}", emptyList(), 1L, emptyMap(), mapOf(7L to "Mac"), -1L, tailcatSidecars = mapOf(7L to sidecar))
         val first = TailcatSidecarProcess(sidecar)

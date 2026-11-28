@@ -95,6 +95,8 @@ class TailcatRevocationTest {
                 server = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
                 server.bind(path)
                 server.listen(16)
+                # Each child leaves its socket's name and its pid, to count the children that run.
+                open(os.path.join(sys.argv[2], "%s-%d" % (os.path.basename(path), os.getpid())), "w").close()
                 def bye(*_):
                     try:
                         os.unlink(path)
@@ -113,11 +115,19 @@ class TailcatRevocationTest {
                 """.trimIndent(),
             )
         }
-        return folder.fakeChild("read -r line\nexec python3 '${program.path}' \"${'$'}line\"").first
+        val (script, out) = folder.fakeChild("read -r line\nexec python3 '${program.path}' \"${'$'}line\" \"${'$'}OUT\"")
+        childrenDir = out
+        return script
     }
 
+    private lateinit var childrenDir: File
+
+    // The children of [socket] that are alive, by pid.
+    private fun liveChildren(socket: String) = childrenDir.list().orEmpty().filter { it.startsWith("$socket-") }
+        .map { it.substringAfterLast('-') }.filter { File("/proc/$it").exists() && !File("/proc/$it/stat").readText().contains(") Z ") }
+
     // The service's policy: children restart on their own, and the core does not fail for one that ends.
-    private inner class Core(private val executable: File) : BoxInstance(ProxyEntity(id = 1L, groupId = 1)) {
+    private inner class Core(private val executable: File, private val configured: Map<Long, TailcatSidecar> = sidecars) : BoxInstance(ProxyEntity(id = 1L, groupId = 1)) {
         override val isConnectionTest get() = false
 
         // Set: the stop of a held child waits here, as a slow stop worker would.
@@ -134,7 +144,7 @@ class TailcatRevocationTest {
         }
 
         override fun buildConfig() {
-            config = ConfigBuildResult("{}", emptyList(), 1L, emptyMap(), emptyMap(), -1, tailcatSidecars = sidecars, tailcatUids = UIDS)
+            config = ConfigBuildResult("{}", emptyList(), 1L, emptyMap(), emptyMap(), -1, tailcatSidecars = configured, tailcatUids = UIDS)
         }
 
         override fun tailcatProtectPath() = "protect_path"
@@ -146,7 +156,7 @@ class TailcatRevocationTest {
         override suspend fun launch() = startTailcat()
     }
 
-    private fun started(): Core = Core(child()).also { core ->
+    private fun started(configured: Map<Long, TailcatSidecar> = sidecars): Core = Core(child(), configured).also { core ->
         cores += core
         runBlocking {
             core.init()
@@ -162,6 +172,50 @@ class TailcatRevocationTest {
         true
     } catch (_: IOException) {
         false
+    }
+
+    @Test
+    fun twoReleasesDuringOneSlowExitLeaveExactlyOneTrackedChild() {
+        val core = started()
+        await("both sidecars") { dials(7) && dials(8) }
+        val old = core.tailcatProcesses.getValue(7L)
+        // The old child's stop waits; meanwhile the profile is held and released twice.
+        core.reaping = CountDownLatch(1)
+        core.holdTailcat(listOf(7L), TailcatHold.Applying)
+        core.releaseTailcat(listOf(7L))
+        core.holdTailcat(listOf(7L), TailcatHold.Applying)
+        core.releaseTailcat(listOf(7L))
+        assertTrue(synchronized(core.tailcatProcesses) { core.tailcatProcesses[7L] } === old)
+        core.reaping!!.countDown()
+        await("the replacement") { dials(7) }
+        Thread.sleep(500)
+        assertEquals(1, liveChildren("7.sock").size)
+        val tracked = core.tailcatProcesses.getValue(7L)
+        assertTrue(tracked !== old)
+        assertTrue(core.tailcatHeld.isEmpty())
+        // The core's close stops the one child there is.
+        core.close()
+        await("no child of Mac") { liveChildren("7.sock").isEmpty() }
+    }
+
+    @Test
+    fun aProfileWhoseKeyTheCoreCouldNotReserveIsNeverStartedByARelease() {
+        val identity = "id-0123456789abcdef0123456789abcdef"
+        val other = TailcatLease.tryReserve(identity)!!
+        try {
+            // Another core of this process holds the key: this one starts without that profile's child.
+            val keyed = mapOf(7L to TailcatSidecar("Mac", "tailcat/7.sock", """{"socket":"tailcat/7.sock"}""", identity), 8L to sidecars.getValue(8L))
+            val core = started(keyed)
+            await("Term's sidecar") { dials(8) }
+            assertEquals(null, core.tailcatProcesses[7L])
+            core.holdTailcat(listOf(7L), TailcatHold.Applying)
+            core.releaseTailcat(listOf(7L))
+            throughout(1_000, "no child of Mac") { liveChildren("7.sock").isEmpty() }
+            assertEquals(null, core.tailcatProcesses[7L])
+            assertTrue(core.tailcatHeld.isEmpty())
+        } finally {
+            other.close()
+        }
     }
 
     @Test

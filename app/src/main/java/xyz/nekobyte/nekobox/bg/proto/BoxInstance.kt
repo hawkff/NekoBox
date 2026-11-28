@@ -73,6 +73,12 @@ abstract class BoxInstance(val profile: ProxyEntity) : Closeable {
      */
     internal val tailcatHeld = ConcurrentHashMap<Long, TailcatHold>()
 
+    // Counts each profile's holds: a release replaces the child only under the hold it was asked for.
+    private val tailcatHoldGenerations = HashMap<Long, Long>()
+
+    /** What a release replaces: the child in place when it was asked for, under that hold. */
+    internal class TailcatRelease(val old: TailcatSidecarProcess?, val generation: Long)
+
     // The tags this core asked libcore to refuse (TailcatAdmission), opened again as their profile starts or the core closes.
     private val tailcatAdmissionHeld = HashSet<String>()
     private var tailcatProtect: TailcatProbeProtect? = null
@@ -331,11 +337,28 @@ abstract class BoxInstance(val profile: ProxyEntity) : Closeable {
     }
 
     /**
-     * Puts [process] in [id]'s place and starts it, unless the core is closing or the profile is held: whatever is in
-     * place by then the core's close stops. False when it was not installed.
+     * Puts [process] in [id]'s place and starts it, all in one step with the core's close and with holds; false when it
+     * was not installed. Never while closing (whatever is in place by then the close stops), never for a key this core
+     * did not reserve (its key runs in another child). Without [release] not while the profile is held; with one only
+     * while the hold it names is still the profile's and its child still the one in place, which ends the hold.
      */
-    internal fun installTailcatSidecar(id: Long, process: TailcatSidecarProcess, start: (TailcatSidecarProcess) -> Unit = { startSidecar(it, tailcatProtectPath()) }): Boolean = synchronized(tailcatProcesses) {
-        if (tailcatClosing || tailcatHeld.containsKey(id)) return false
+    internal fun installTailcatSidecar(
+        id: Long,
+        process: TailcatSidecarProcess,
+        release: TailcatRelease? = null,
+        start: (TailcatSidecarProcess) -> Unit = { startSidecar(it, tailcatProtectPath()) },
+    ): Boolean = synchronized(tailcatProcesses) {
+        if (tailcatClosing) return false
+        val held = tailcatHeld.containsKey(id)
+        if (release == null && held) return false
+        if (release != null && (!held || tailcatProcesses[id] !== release.old || tailcatHoldGenerations[id] != release.generation)) return false
+        val identity = config.tailcatSidecars[id]?.identity
+        if (identity != null && synchronized(tailcatReservations) { identity !in tailcatReservations }) {
+            // Nothing to apply: the profile stays without a child, for its key.
+            tailcatHeld.remove(id)
+            return false
+        }
+        tailcatHeld.remove(id)
         tailcatProcesses[id] = process
         config.tailcatSidecars[id]?.tag?.let { if (tailcatAdmissionHeld.remove(it)) TailcatAdmission.open(it) }
         start(process)
@@ -353,6 +376,7 @@ abstract class BoxInstance(val profile: ProxyEntity) : Closeable {
                 val tag = config.tailcatSidecars[id]?.tag ?: return@mapNotNull null
                 if (tailcatAdmissionHeld.add(tag)) TailcatAdmission.hold(tag)
                 tailcatHeld[id] = reason
+                tailcatHoldGenerations[id] = (tailcatHoldGenerations[id] ?: 0L) + 1
                 tailcatProcesses[id]
             }
         }
@@ -366,20 +390,23 @@ abstract class BoxInstance(val profile: ProxyEntity) : Closeable {
         GlobalScope.launch(Dispatchers.IO) { process.stop() }
     }
 
-    /** Starts the held sidecars of [ids] again, each once its stopped child has exited. */
+    /**
+     * Starts the held sidecars of [ids] again, each once its stopped child has exited and only if no other hold came
+     * since: a later hold's own release replaces it, so one child runs whatever the releases overlap.
+     */
     @OptIn(DelicateCoroutinesApi::class)
     internal fun releaseTailcat(ids: Collection<Long>) {
         for (id in ids) {
-            if (tailcatHeld.remove(id) == null) continue
-            val old = synchronized(tailcatProcesses) { tailcatProcesses[id] }
             val sidecar = config.tailcatSidecars[id] ?: continue
+            val release = synchronized(tailcatProcesses) {
+                if (tailcatHeld.containsKey(id)) TailcatRelease(tailcatProcesses[id], tailcatHoldGenerations[id] ?: 0L) else null
+            } ?: continue
             GlobalScope.launch(Dispatchers.IO) {
-                old?.state?.first { it == TailcatSidecarProcess.State.Stopped }
-                installTailcatSidecar(id, TailcatSidecarProcess(sidecar, ::onTailcatChanged))
+                release.old?.state?.first { it == TailcatSidecarProcess.State.Stopped }
+                installTailcatSidecar(id, TailcatSidecarProcess(sidecar, ::onTailcatChanged), release)
                 onTailcatChanged()
             }
         }
-        onTailcatChanged()
     }
 
     // Stops every sidecar and releases its identity only once its exit is confirmed: the child's own lock lasts until
