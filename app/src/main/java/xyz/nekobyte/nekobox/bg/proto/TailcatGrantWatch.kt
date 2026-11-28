@@ -31,7 +31,13 @@ internal class TailcatGrantWatch(
         pending?.cancel()
         pending = scope.launch {
             delay(quietMillis)
-            val stale = TailcatConfig.grantsStale(uids, packageMap())
+            // Packages that cannot be read now may have moved: the reload reads them again.
+            val stale = try {
+                TailcatConfig.grantsStale(uids, packageMap())
+            } catch (e: Exception) {
+                Logs.w("Tailcat: installed packages unreadable", e)
+                true
+            }
             synchronized(this@TailcatGrantWatch) {
                 if (!stale || done) return@launch
                 done = true

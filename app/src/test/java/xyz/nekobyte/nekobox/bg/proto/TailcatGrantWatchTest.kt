@@ -16,6 +16,7 @@ class TailcatGrantWatchTest {
     private var packages = mapOf("test.ssh" to 10001, "test.other" to 10002)
     private var reads = 0
     private var reloads = 0
+    private var unreadable = false
 
     @Before
     fun setUp() {
@@ -29,6 +30,7 @@ class TailcatGrantWatchTest {
 
     private fun TestScope.watch() = TailcatGrantWatch(mapOf("test.ssh" to 10001, "test.gone" to null), this, {
         reads += 1
+        check(!unreadable) { "package manager gone" }
         packages
     }, { reloads += 1 })
 
@@ -83,5 +85,14 @@ class TailcatGrantWatchTest {
         advanceUntilIdle()
         assertEquals(0, reads)
         assertEquals(0, reloads)
+    }
+
+    @Test
+    fun packagesThatCannotBeReadReload() = runTest {
+        val watch = watch()
+        unreadable = true
+        watch.changed()
+        advanceUntilIdle()
+        assertEquals(1, reloads)
     }
 }
