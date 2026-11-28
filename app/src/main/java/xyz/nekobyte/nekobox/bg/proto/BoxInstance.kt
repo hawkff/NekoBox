@@ -20,6 +20,7 @@ import xyz.nekobyte.nekobox.fmt.mieru.MieruBean
 import xyz.nekobyte.nekobox.fmt.mieru.buildMieruConfig
 import xyz.nekobyte.nekobox.fmt.naive.NaiveBean
 import xyz.nekobyte.nekobox.fmt.naive.buildNaiveConfig
+import xyz.nekobyte.nekobox.fmt.tailcat.TailcatBean
 import xyz.nekobyte.nekobox.fmt.tailscale.acquireTailscaleState
 import xyz.nekobyte.nekobox.fmt.tailscale.pruneTailscaleState
 import xyz.nekobyte.nekobox.fmt.wireguard.WireGuardIdentities
@@ -75,6 +76,15 @@ abstract class BoxInstance(val profile: ProxyEntity) : Closeable {
 
     // Counts each profile's holds: a release replaces the child only under the hold it was asked for.
     private val tailcatHoldGenerations = HashMap<Long, Long>()
+
+    /**
+     * The tag of each Tailcat outbound the config built, by profile id: with a sidecar, or without one (a device key
+     * an earlier profile of the config runs), whose outbound and UID route are there all the same. Holds gate them all;
+     * only sidecars have children to stop.
+     */
+    internal val tailcatTags: Map<Long, String> by lazy {
+        config.profileTagMap.filter { (_, tag) -> config.trafficMap[tag]?.singleOrNull()?.requireBean() is TailcatBean } + config.tailcatSidecars.mapValues { it.value.tag }
+    }
 
     /** What a release replaces: the child in place when it was asked for, under that hold. */
     internal class TailcatRelease(val old: TailcatSidecarProcess?, val generation: Long)
@@ -385,7 +395,7 @@ abstract class BoxInstance(val profile: ProxyEntity) : Closeable {
         }
         tailcatHeld.remove(id)
         tailcatProcesses[id] = process
-        config.tailcatSidecars[id]?.tag?.let { releaseAdmission(it) }
+        tailcatTags[id]?.let { releaseAdmission(it) }
         start(process)
         true
     }
@@ -398,7 +408,7 @@ abstract class BoxInstance(val profile: ProxyEntity) : Closeable {
         val stopping = synchronized(tailcatProcesses) {
             if (tailcatClosing) return
             ids.mapNotNull { id ->
-                val tag = config.tailcatSidecars[id]?.tag ?: return@mapNotNull null
+                val tag = tailcatTags[id] ?: return@mapNotNull null
                 holdAdmission(tag)
                 tailcatHeld[id] = reason
                 tailcatHoldGenerations[id] = (tailcatHoldGenerations[id] ?: 0L) + 1
@@ -422,7 +432,14 @@ abstract class BoxInstance(val profile: ProxyEntity) : Closeable {
     @OptIn(DelicateCoroutinesApi::class)
     internal fun releaseTailcat(ids: Collection<Long>) {
         for (id in ids) {
-            val sidecar = config.tailcatSidecars[id] ?: continue
+            val sidecar = config.tailcatSidecars[id]
+            if (sidecar == null) {
+                // No child to start: the hold of its outbound ends here.
+                synchronized(tailcatProcesses) {
+                    if (!tailcatClosing && tailcatHeld.remove(id) != null) tailcatTags[id]?.let { releaseAdmission(it) }
+                }
+                continue
+            }
             val release = synchronized(tailcatProcesses) {
                 if (tailcatHeld.containsKey(id)) TailcatRelease(tailcatProcesses[id], tailcatHoldGenerations[id] ?: 0L) else null
             } ?: continue
@@ -548,7 +565,7 @@ abstract class BoxInstance(val profile: ProxyEntity) : Closeable {
     internal fun retireTailcat() {
         if (isConnectionTest || !::config.isInitialized) return
         synchronized(tailcatProcesses) {
-            for (sidecar in config.tailcatSidecars.values) holdAdmission(sidecar.tag)
+            for (tag in tailcatTags.values) holdAdmission(tag)
         }
     }
 

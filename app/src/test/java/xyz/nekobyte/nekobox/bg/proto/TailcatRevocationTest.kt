@@ -26,6 +26,7 @@ import xyz.nekobyte.nekobox.database.ProxyEntity
 import xyz.nekobyte.nekobox.fmt.ConfigBuildResult
 import xyz.nekobyte.nekobox.fmt.ConfigBuildResult.TailcatSidecar
 import xyz.nekobyte.nekobox.fmt.ConfigBuilderTestEnv
+import xyz.nekobyte.nekobox.fmt.tailcat.TailcatBean
 import xyz.nekobyte.nekobox.ktx.Logs
 import java.io.File
 import java.io.IOException
@@ -140,7 +141,12 @@ class TailcatRevocationTest {
         .map { it.substringAfterLast('-') }.filter { File("/proc/$it").exists() && !File("/proc/$it/stat").readText().contains(") Z ") }
 
     // The service's policy: children restart on their own, and the core does not fail for one that ends.
-    private inner class Core(private val executable: File, private val configured: Map<Long, TailcatSidecar> = sidecars) : BoxInstance(ProxyEntity(id = 1L, groupId = 1)) {
+    private inner class Core(
+        private val executable: File,
+        private val configured: Map<Long, TailcatSidecar> = sidecars,
+        // Built Tailcat outbounds without a sidecar, by profile id and tag.
+        private val withoutSidecar: Map<Long, String> = emptyMap(),
+    ) : BoxInstance(ProxyEntity(id = 1L, groupId = 1)) {
         override val isConnectionTest get() = false
 
         // Set: the stop of a held child waits here, as a slow stop worker would.
@@ -166,7 +172,8 @@ class TailcatRevocationTest {
         }
 
         override fun buildConfig() {
-            config = ConfigBuildResult("{}", emptyList(), 1L, emptyMap(), emptyMap(), -1, tailcatSidecars = configured, tailcatUids = UIDS)
+            val outbounds = withoutSidecar.map { (id, tag) -> tag to listOf(ProxyEntity(id = id, groupId = 1).putBean(TailcatBean().apply { name = tag })) }.toMap()
+            config = ConfigBuildResult("{}", emptyList(), 1L, outbounds, withoutSidecar, -1, tailcatSidecars = configured, tailcatUids = UIDS)
         }
 
         override fun tailcatProtectPath() = "protect_path"
@@ -178,7 +185,7 @@ class TailcatRevocationTest {
         override suspend fun launch() = startTailcat()
     }
 
-    private fun started(configured: Map<Long, TailcatSidecar> = sidecars): Core = Core(child(), configured).also { core ->
+    private fun started(configured: Map<Long, TailcatSidecar> = sidecars, withoutSidecar: Map<Long, String> = emptyMap()): Core = Core(child(), configured, withoutSidecar).also { core ->
         cores += core
         runBlocking {
             core.init()
@@ -265,6 +272,25 @@ class TailcatRevocationTest {
         // The old core ended only its own holds.
         assertFalse(admitted(7))
         assertTrue(dials(8))
+    }
+
+    @Test
+    fun aBuiltOutboundWithoutASidecarIsHeldReleasedAndRetiredLikeTheOthers() {
+        // Twin runs no sidecar (its key is Mac's) but has its outbound and its UID route.
+        val core = started(withoutSidecar = mapOf(9L to "Twin"))
+        await("both sidecars") { dials(7) && dials(8) }
+        assertEquals(mapOf(7L to "Mac", 8L to "Term", 9L to "Twin"), core.tailcatTags)
+        core.holdTailcat(listOf(9L), TailcatHold.Applying)
+        assertFalse(holders["Twin"].isNullOrEmpty())
+        assertTrue(dials(7) && dials(8))
+        core.releaseTailcat(listOf(9L))
+        assertTrue(holders["Twin"].isNullOrEmpty())
+        assertTrue(core.tailcatHeld.isEmpty())
+        // A retiring core holds it with the rest.
+        core.retireTailcat()
+        assertFalse(holders["Twin"].isNullOrEmpty())
+        core.close()
+        assertTrue(holders["Twin"].isNullOrEmpty())
     }
 
     @Test

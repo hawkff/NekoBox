@@ -152,7 +152,8 @@ class ProxyInstance(profile: ProxyEntity, var service: BaseService.Interface? = 
     // rebuilds once a grant moved. [packagesRead]: whether the build's fresh read of the packages succeeded, null when
     // it was not taken (no Tailcat profile was seen before the build).
     private fun watchTailcatGrants(service: BaseService.Interface, generation: Long, packagesRead: Boolean?) {
-        val profiles = config.tailcatSidecars.keys.associateWith { id ->
+        // Every built Tailcat outbound, also one without a sidecar: its hold gates it all the same.
+        val profiles = tailcatTags.keys.associateWith { id ->
             val bean = config.profileTagMap[id]?.let { config.trafficMap[it] }?.singleOrNull()?.requireBean() as? TailcatBean
             bean?.apps.orEmpty().filterTo(HashSet()) { it in config.tailcatUids }
         }
