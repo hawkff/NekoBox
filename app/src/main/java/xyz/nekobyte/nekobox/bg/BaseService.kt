@@ -211,7 +211,8 @@ class BaseService {
         /** Tells the notification and the screens what [tailcatInert] is now, from the main thread. */
         fun postTailcatInert() = runOnMainDispatcher {
             val proxy = proxy?.takeIf { state == State.Connected && it.isInitialized() }
-            tailcatBoard.publish(proxy?.let { inertTailcatProfiles(it.config, it.tailcatProcesses, it.tailcatWithoutVpn, it.tailcatHeld) }.orEmpty())
+            // A copy: a held sidecar is replaced on another thread.
+            tailcatBoard.publish(proxy?.let { inertTailcatProfiles(it.config, synchronized(it.tailcatProcesses) { HashMap(it.tailcatProcesses) }, it.tailcatWithoutVpn, it.tailcatHeld) }.orEmpty())
         }
 
         fun changeState(s: State, msg: String? = null) {
