@@ -50,6 +50,11 @@ func TestTailcatBoundary(t *testing.T) {
 	if root == "" {
 		t.Skip("NEKOBOX_CONFIG_TEST_DIR is not set")
 	}
+	// Each configuration is read after the test moves to a directory of its own.
+	root, err := filepath.Abs(root)
+	if err != nil {
+		t.Fatal(err)
+	}
 	SetTailcatOutboundEnabled(true)
 	t.Cleanup(func() { SetTailcatOutboundEnabled(false) })
 	paths, err := filepath.Glob(filepath.Join(root, "tailcat", "*.json"))
