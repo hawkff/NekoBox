@@ -10,11 +10,13 @@ import xyz.nekobyte.nekobox.ktx.Logs
 /**
  * Keeps a running config's Tailcat permits on the UIDs they were built with ([uids], package -> UID or null when not
  * installed): Android hands a freed UID to the next app it installs. A package event that touches a profile's apps
- * (its package or its UID), or that cannot be told, stops that profile's sidecar at once ([hold]), so its connections
- * fail closed; the rest of the work waits for [quietMillis] without another event, since events come in bursts (a
- * reinstall is a removal and an addition). Then a fresh read of the installed packages decides: a moved grant
- * rebuilds the config ([rebuild]), otherwise the held profiles start again ([release]). A read that fails keeps every
- * profile held and tries again after [retryMillis], without rebuilding anything. Other packages change nothing.
+ * (its package or its UID), or whose UID it does not give, holds that profile at once ([hold]: every profile for an
+ * event without a UID), so its connections fail closed; the rest of the work waits for [quietMillis] without another
+ * event, since events come in bursts (a reinstall is a removal and an addition). Then a fresh read of the installed
+ * packages decides: a moved grant rebuilds the config ([rebuild], asked once), otherwise the held profiles start again
+ * ([release]). A read that fails keeps every profile held and tries again after [retryMillis], without rebuilding
+ * anything. Other packages change nothing. Events keep being held until the watch closes with its core, also while
+ * the rebuild it asked for is on its way.
  */
 internal class TailcatGrantWatch(
     private val uids: Map<String, Int?>,
@@ -34,16 +36,18 @@ internal class TailcatGrantWatch(
     // Counts holds: a read taken before the last one decides nothing.
     private var holds = 0
     private var pending: Job? = null
-    private var done = false
+    private var closed = false
+    private var rebuildAsked = false
 
     /** A package was added, removed, replaced or changed; null when the event does not say which, or its UID. */
     @Synchronized
     fun packageChanged(packageName: String?, uid: Int?) {
-        if (done) return
-        val touched = if (packageName == null && uid == null) {
+        if (closed) return
+        // Without the UID the event's package may have one of the granted UIDs.
+        val touched = if (uid == null) {
             profiles.keys
         } else {
-            profiles.filterValues { granted -> packageName in granted || (uid != null && granted.any { uids[it] == uid }) }.keys
+            profiles.filterValues { granted -> packageName in granted || granted.any { uids[it] == uid } }.keys
         }
         if (touched.isEmpty()) return
         holdNow(touched, TailcatHold.Applying)
@@ -53,7 +57,7 @@ internal class TailcatGrantWatch(
     /** The packages could not be read for the config's build: nothing runs until a read succeeds. */
     @Synchronized
     fun unreadable() {
-        if (done) return
+        if (closed) return
         holdNow(profiles.keys, TailcatHold.Unavailable)
         schedule(retryMillis)
     }
@@ -82,8 +86,8 @@ internal class TailcatGrantWatch(
         }
         // Under the lock, so an event after the read holds its profiles again after this release, not before.
         synchronized(this) {
-            // A later event's own check reads again.
-            if (done || holds != before) return
+            // A later event's own check reads again; once a rebuild is on its way, the held profiles wait for it.
+            if (closed || rebuildAsked || holds != before) return
             if (packages == null) {
                 holdNow(profiles.keys, TailcatHold.Unavailable)
                 schedule(retryMillis)
@@ -94,7 +98,7 @@ internal class TailcatGrantWatch(
                 held.clear()
                 return
             }
-            done = true
+            rebuildAsked = true
         }
         Logs.i("Tailcat: an app of a profile has another UID now, rebuilding")
         rebuild()
@@ -102,7 +106,7 @@ internal class TailcatGrantWatch(
 
     @Synchronized
     fun close() {
-        done = true
+        closed = true
         pending?.cancel()
     }
 }

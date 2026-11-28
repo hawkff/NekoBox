@@ -230,11 +230,15 @@ class TailcatRevocationTest {
         // Through the quiet time and the rebuild: Mac refused, Term served.
         throughout(200, "refused before the rebuild") { !dials(7) && dials(8) }
         assertTrue(rebuilding.await(5, TimeUnit.SECONDS))
-        throughout(1_000, "refused while the rebuild runs") { !dials(7) && dials(8) }
+        throughout(500, "refused while the rebuild runs") { !dials(7) && dials(8) }
+        // Before the rebuild closes this core, Term's app goes and another takes its UID: refused at once too.
+        watch.packageChanged("test.other", 10003)
+        assertFalse(dials(8))
+        throughout(500, "both refused while the rebuild runs") { !dials(7) && !dials(8) }
         rebuildMayEnd.countDown()
         throughout(300, "still refused after it") { !dials(7) }
         assertEquals(1, rebuilds.get())
-        assertEquals(mapOf(7L to TailcatHold.Applying), core.tailcatHeld.toMap())
+        assertEquals(mapOf(7L to TailcatHold.Applying, 8L to TailcatHold.Applying), core.tailcatHeld.toMap())
     }
 
     @Test

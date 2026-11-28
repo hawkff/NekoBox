@@ -65,11 +65,32 @@ class TailcatGrantWatchTest {
         assertEquals(1, reads)
         assertEquals(1, rebuilds)
         assertEquals(emptyList<Set<Long>>(), releases)
-        // The rebuild is under way: later events change nothing.
+        // The rebuild is under way: a later event still holds at once, and asks for no second rebuild.
         watch.packageChanged("test.ssh", 10077)
         advanceUntilIdle()
         assertEquals(1, rebuilds)
-        assertEquals(2, holds.size)
+        assertEquals(3, holds.size)
+    }
+
+    @Test
+    fun anotherProfilesEventWhileTheRebuildIsOnItsWayIsHeldAtOnce() = runTest {
+        val watch = watch()
+        packages = mapOf("test.term" to 10003)
+        watch.packageChanged("test.ssh", 10001)
+        advanceUntilIdle()
+        assertEquals(1, rebuilds)
+        // The old core runs until the rebuild closes it: Term's app is replaced by one under its UID meanwhile.
+        watch.packageChanged("test.other", 10003)
+        assertEquals(setOf(8L) to TailcatHold.Applying, holds.last())
+        advanceUntilIdle()
+        assertEquals(1, rebuilds)
+        assertEquals(emptyList<Set<Long>>(), releases)
+    }
+
+    @Test
+    fun anEventWithoutAUidHoldsEveryProfileWhateverItsPackage() = runTest {
+        watch().packageChanged("test.unknown", null)
+        assertEquals(listOf(setOf(7L, 8L) to TailcatHold.Applying), holds)
     }
 
     @Test
