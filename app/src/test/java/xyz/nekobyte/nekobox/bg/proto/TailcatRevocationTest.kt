@@ -78,7 +78,10 @@ class TailcatRevocationTest {
     @After
     fun tearDown() {
         scope.cancel()
+        // A test that failed halfway leaves no stop or close waiting on its latches.
         cores.forEach {
+            it.reaping?.countDown()
+            it.closingNative?.countDown()
             it.nativeCloseFails = false
             it.close()
         }
