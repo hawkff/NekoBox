@@ -312,13 +312,15 @@ abstract class BoxInstance(val profile: ProxyEntity) : Closeable {
             if (tailcatHeld.containsKey(id)) continue
             installTailcatSidecar(id, TailcatSidecarProcess(sidecar, ::onTailcatChanged))
         }
-        if (tailcatProcesses.isEmpty()) return
+        // The children started here: a release may put another in the map meanwhile, on another thread.
+        val processes = synchronized(tailcatProcesses) { tailcatProcesses.values.toList() }
+        if (processes.isEmpty()) return
         withTimeoutOrNull(if (isConnectionTest) TAILCAT_TEST_START_MS else TAILCAT_SERVICE_START_MS) {
-            for (process in tailcatProcesses.values) process.state.first { it != TailcatSidecarProcess.State.Starting }
+            for (process in processes) process.state.first { it != TailcatSidecarProcess.State.Starting }
         }
         // A busy key is the reason, also when another sidecar did not start.
-        if (isConnectionTest && tailcatProcesses.values.any { it.lastExitCode == 3 }) throw tailcatKeyInUse()
-        for (process in tailcatProcesses.values) {
+        if (isConnectionTest && processes.any { it.lastExitCode == 3 }) throw tailcatKeyInUse()
+        for (process in processes) {
             if (process.state.value == TailcatSidecarProcess.State.Listening) continue
             if (!isConnectionTest) {
                 Logs.w("Tailcat sidecar: not listening, the profile stays without it")
@@ -331,7 +333,7 @@ abstract class BoxInstance(val profile: ProxyEntity) : Closeable {
         tailcatReady = true
         // One that ended after it listened and before the line above, whose exit handler did not see the test ready:
         // its exit code is set before that handler reads the flag, so one of the two sees the other.
-        if (isConnectionTest && tailcatProcesses.values.any { it.lastExitCode != null }) {
+        if (isConnectionTest && processes.any { it.lastExitCode != null }) {
             throw IOException(app.getString(R.string.connection_test_tailcat_stopped))
         }
     }

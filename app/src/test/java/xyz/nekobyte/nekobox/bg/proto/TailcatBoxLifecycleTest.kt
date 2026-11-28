@@ -219,6 +219,32 @@ class TailcatBoxLifecycleTest {
     }
 
     @Test
+    fun aReleaseDuringTheServicesReadinessWaitDoesNotDisturbIt() = runBlocking {
+        val admission = TailcatAdmission.native
+        TailcatAdmission.native = { _, _ -> }
+        try {
+            val (slow, _) = folder.fakeChild("read -r line\nsleep 1\necho '{\"event\":\"listening\"}'\nwhile read -r line; do :; done")
+            val (listening, _) = listeningChild()
+            val other = TailcatSidecar("Term", "tailcat/8-test.sock", "{}", null)
+            val service = Probe(linkedMapOf(10L to keyless, 8L to other), slow, connectionTest = false, executables = mapOf(8L to listening))
+            service.init()
+            // Term is held from the start; its release puts its child in the map while the wait for Mac's goes on.
+            service.holdTailcat(listOf(8L), TailcatHold.Unavailable)
+            val releasing = thread {
+                Thread.sleep(300)
+                service.releaseTailcat(listOf(8L))
+            }
+            service.startTailcat()
+            releasing.join()
+            assertEquals(TailcatSidecarProcess.State.Listening, service.tailcatProcesses.getValue(10L).state.value)
+            withTimeout(5_000L) { service.tailcatProcesses.getValue(8L).state.first { it == TailcatSidecarProcess.State.Listening } }
+            service.close()
+        } finally {
+            TailcatAdmission.native = admission
+        }
+    }
+
+    @Test
     fun aSidecarThatListensAfterTheServicesDeadlineIsNoLongerDown() = runBlocking {
         val (late, _) = folder.fakeChild("read -r line\nsleep 3\necho '{\"event\":\"listening\"}'\nwhile read -r line; do :; done")
         val service = Probe(linkedMapOf(10L to keyless), late, connectionTest = false)
