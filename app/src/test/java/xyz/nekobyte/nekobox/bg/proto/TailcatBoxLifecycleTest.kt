@@ -24,6 +24,8 @@ import org.junit.rules.TemporaryFolder
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import xyz.nekobyte.nekobox.R
+import xyz.nekobyte.nekobox.bg.GuardedProcessPool
 import xyz.nekobyte.nekobox.bg.awaitFile
 import xyz.nekobyte.nekobox.bg.fakeChild
 import xyz.nekobyte.nekobox.database.ProxyEntity
@@ -31,7 +33,9 @@ import xyz.nekobyte.nekobox.fmt.ConfigBuildResult
 import xyz.nekobyte.nekobox.fmt.ConfigBuildResult.TailcatSidecar
 import xyz.nekobyte.nekobox.fmt.ConfigBuilderTestEnv
 import xyz.nekobyte.nekobox.ktx.Logs
+import xyz.nekobyte.nekobox.ktx.app
 import java.io.File
+import java.io.IOException
 import kotlin.concurrent.thread
 
 /** A core's Tailcat sidecars: identities reserved before the child starts, released only after its exit. */
@@ -113,18 +117,45 @@ class TailcatBoxLifecycleTest {
     }
 
     @Test
-    fun aSidecarThatFindsTheKeyBusyFailsTheTestWithThatReason() = runBlocking {
-        // Another process's sidecar took the key between the test's check and its child's start.
-        val (script, _) = folder.fakeChild(
+    fun aSidecarThatFindsTheKeyBusyFailsTheTestOnceWithThatReason() = runBlocking {
+        // Another process's sidecar holds the key: the test's child waits for its lock, exits 3, and is not started
+        // again.
+        val (script, out) = folder.fakeChild(
             """
             read -r line
+            echo started >> "${'$'}OUT/starts"
             echo '{"event":"error","code":"key_busy"}'
             exit 3
             """.trimIndent(),
         )
-        val failure = runCatching { Probe(mapOf(9L to keyed), script).runProbe { 1 } }.exceptionOrNull()
+        val probe = Probe(mapOf(9L to keyed), script)
+        val started = System.nanoTime()
+        val failure = runCatching { probe.runProbe { 1 } }.exceptionOrNull()
         assertEquals("tailcat_key_in_use", (failure as ConnectionTestFailure).code)
-        TailcatLease.tryReserve(keyed.identity!!)!!.close()
+        // At its exit, not at the end of the test's wait.
+        assertTrue(System.nanoTime() - started < 3_000_000_000L)
+        delay(1_500)
+        assertEquals(1, probe.started.single().generations)
+        assertEquals(listOf("started"), File(out, "starts").readLines())
+        free(keyed)
+    }
+
+    @Test
+    fun aTestFailsWhenItsSidecarEndsDuringIt() = runBlocking {
+        // As a VPN start's sweep of the app's sidecars ends it.
+        val (script, out) = listeningChild()
+        val probe = Probe(mapOf(9L to keyed), script)
+        val failure = runCatching {
+            probe.runProbe {
+                ProcessBuilder("kill", "-9", out.awaitFile("pid").readText().trim()).start().waitFor()
+                delay(10_000)
+                1
+            }
+        }.exceptionOrNull()
+        assertTrue(failure is IOException)
+        assertEquals(app.getString(R.string.connection_test_tailcat_stopped), failure!!.message)
+        assertEquals(1, probe.started.single().generations)
+        free(keyed)
     }
 
     @Test
@@ -211,7 +242,7 @@ class TailcatBoxLifecycleTest {
                     }
                 }
             }
-            process.start(executable.path, protectPath)
+            process.start(executable.path, protectPath, restart = if (isConnectionTest) GuardedProcessPool.Restart.Once else GuardedProcessPool.Restart.Backoff)
         }
 
         // No core in JVM tests: only the sidecars.

@@ -14,6 +14,7 @@ import android.system.Os
 import android.system.OsConstants
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
 import libcore.BoxPlatformInterface
 import libcore.Libcore
@@ -27,7 +28,9 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import xyz.nekobyte.nekobox.NativeInterface
 import xyz.nekobyte.nekobox.NekoBox
+import xyz.nekobyte.nekobox.R
 import xyz.nekobyte.nekobox.bg.BaseService
+import xyz.nekobyte.nekobox.bg.Executable
 import xyz.nekobyte.nekobox.database.DataStore
 import xyz.nekobyte.nekobox.database.ProxyEntity
 import xyz.nekobyte.nekobox.debug.TailcatGateReceiver
@@ -80,17 +83,7 @@ class TailcatLeaseDeviceTest {
     fun aTestStartsItsSidecarUnderTheReservationAndItsOwnProtectServer() = runBlocking {
         val key = TailcatTools.generateKey()
         val identity = TailcatIdentity.leaseName(key.publicKey)
-        val sidecar = TailcatSidecar("w3", "tailcat/w3-probe.sock", config(key.privateKey, "w3-probe"), identity)
-        val probe = object : BoxInstance(ProxyEntity(id = 31, groupId = 1)) {
-            override fun buildConfig() {
-                config = ConfigBuildResult("{}", emptyList(), 31, emptyMap(), emptyMap(), -1, tailcatSidecars = mapOf(31L to sidecar))
-            }
-
-            // The lease and the sidecar only: no core.
-            override suspend fun loadConfig() = Unit
-
-            override fun launch() = startTailcat()
-        }
+        val probe = Probe(mapOf(31L to sidecar(31, key.privateKey, identity)))
         val protect = probe.runProbe {
             assertEquals(TailcatSidecarProcess.State.Listening, probe.tailcatProcesses.getValue(31L).state.value)
             assertNull(TailcatLease.tryReserve(identity))
@@ -104,21 +97,25 @@ class TailcatLeaseDeviceTest {
         TailcatLease.tryReserve(identity)!!.close()
         assertFalse(File(noBackup, protect).exists())
         assertTrue(tailcatChildren(Os.getpid()).isEmpty())
+        assertEquals(1, probe.started.single().generations)
     }
 
     @Test
-    fun aKeyTheServiceProcessRunsFailsATestAtOnceAndIsFreeAtOnceAfterItsStop() = runBlocking {
+    fun aKeyTheServiceProcessRunsFailsATestWithOneChildAndIsFreeAtOnceAfterItsStop() = runBlocking {
         val key = TailcatTools.generateKey()
         val identity = TailcatIdentity.leaseName(key.publicKey)
         assertTrue(gate("start", spec(key.privateKey, "w3-bg"))!!.startsWith("state=Listening"))
         val bg = serviceProcess()
         val bgChild = tailcatChildren(bg).single()
-        // A test of a profile with that key in this process: its child finds the key's lock held and exits key_busy;
-        // the test says the key is in use and leaves no child behind.
-        val before = tailcatChildren(null)
-        val failure = runCatching { TestInstance(ProxyEntity(id = 32, groupId = 1), TailcatAccess.STATUS_URL, 3_000, prepared(32, key.privateKey, identity)).doTest() }.exceptionOrNull()
+        // A test of a profile with that key in this process: its one child finds the key's lock held, exits 3, and the
+        // test says the key is in use, without a second try.
+        val probe = Probe(mapOf(32L to sidecar(32, key.privateKey, identity)))
+        val failure = runCatching { probe.runProbe { 1 } }.exceptionOrNull()
         assertEquals("tailcat_key_in_use", (failure as ConnectionTestFailure).code)
-        assertEquals(before, tailcatChildren(null))
+        assertEquals(3, probe.started.single().lastExitCode)
+        assertEquals(1, probe.started.single().generations)
+        assertTrue(tailcatChildren(Os.getpid()).isEmpty())
+        assertTrue(alive(bgChild))
         // Close, then take the key again at once from this process.
         assertEquals("stopped", gate("stop"))
         assertFalse(alive(bgChild))
@@ -145,6 +142,26 @@ class TailcatLeaseDeviceTest {
         assertTrue(mine.awaitListening())
         // Past the key's lock: its next step refuses the fictional address.
         assertEquals("address_invalid", mine.lastError)
+    }
+
+    @Test
+    fun aTestFailsWhenAVpnStartSweepsItsSidecar() = runBlocking {
+        val key = TailcatTools.generateKey()
+        val identity = TailcatIdentity.leaseName(key.publicKey)
+        val probe = Probe(mapOf(33L to sidecar(33, key.privateKey, identity)))
+        val failure = runCatching {
+            probe.runProbe {
+                Executable.killAll()
+                delay(10_000)
+                1
+            }
+        }.exceptionOrNull()
+        assertTrue(failure is IOException)
+        assertEquals(context.getString(R.string.connection_test_tailcat_stopped), failure!!.message)
+        // Not started again: one generation, and no child left.
+        assertEquals(1, probe.started.single().generations)
+        assertTrue(tailcatChildren(Os.getpid()).isEmpty())
+        TailcatLease.tryReserve(identity)!!.close()
     }
 
     @Test
@@ -219,15 +236,25 @@ class TailcatLeaseDeviceTest {
         .put("dns_socket", "tailcat/$socket.dns.sock")
         .toString()
 
-    private fun prepared(id: Long, privateKey: String, identity: String) = ConfigBuildResult(
-        "{}",
-        emptyList(),
-        id,
-        emptyMap(),
-        emptyMap(),
-        -1,
-        tailcatSidecars = mapOf(id to TailcatSidecar("w3", "tailcat/w3-$id.sock", config(privateKey, "w3-$id"), identity)),
-    )
+    private fun sidecar(id: Long, privateKey: String, identity: String) = TailcatSidecar("w3", "tailcat/w3-$id.sock", config(privateKey, "w3-$id"), identity)
+
+    // A test's core with the sidecars only: its reservations, children and protect server.
+    private class Probe(private val sidecars: Map<Long, TailcatSidecar>) : BoxInstance(ProxyEntity(id = sidecars.keys.first(), groupId = 1)) {
+        val started = mutableListOf<TailcatSidecarProcess>()
+
+        override fun buildConfig() {
+            config = ConfigBuildResult("{}", emptyList(), profile.id, emptyMap(), emptyMap(), -1, tailcatSidecars = sidecars)
+        }
+
+        override fun startSidecar(process: TailcatSidecarProcess, protectPath: String?) {
+            started += process
+            super.startSidecar(process, protectPath)
+        }
+
+        override suspend fun loadConfig() = Unit
+
+        override fun launch() = startTailcat()
+    }
 
     // A child of this process, started as a core's would be; nothing listens on its protect path, which a child that
     // never dials does not need.

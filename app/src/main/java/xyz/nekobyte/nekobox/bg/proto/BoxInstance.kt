@@ -59,10 +59,14 @@ abstract class BoxInstance(val profile: ProxyEntity) : Closeable {
     /** The Tailcat sidecars this core started, by Tailcat profile id. */
     internal val tailcatProcesses = LinkedHashMap<Long, TailcatSidecarProcess>()
     private var tailcatProtect: TailcatProbeProtect? = null
+    private val tailcatWatches = ArrayList<Job>()
+
+    // A test's probe in progress, which a sidecar that ends during it fails.
+    private var probeFailure: CompletableDeferred<Nothing>? = null
 
     /**
-     * A connection test's core: it needs its keys at once. The service's ([ProxyInstance]) waits a moment for a core
-     * of its own that is still stopping.
+     * A connection test's core: its sidecars run once, it needs its keys at once, and it fails when one ends. The
+     * service's ([ProxyInstance]) restart theirs, and it waits a moment for a core of its own that is still stopping.
      */
     internal open val isConnectionTest: Boolean get() = true
 
@@ -132,7 +136,7 @@ abstract class BoxInstance(val profile: ProxyEntity) : Closeable {
     /** TAILCAT_PROTECT_PATH of this core's sidecars: a test's own protect server, which [close] closes after them. */
     internal open fun tailcatProtectPath(): String? = (tailcatProtect ?: TailcatProbeProtect().also { tailcatProtect = it }).name
 
-    internal open fun startSidecar(process: TailcatSidecarProcess, protectPath: String?) = process.start(protectPath = protectPath)
+    internal open fun startSidecar(process: TailcatSidecarProcess, protectPath: String?) = process.start(protectPath = protectPath, restart = if (isConnectionTest) GuardedProcessPool.Restart.Once else GuardedProcessPool.Restart.Backoff)
 
     open suspend fun init() {
         buildConfig()
@@ -253,8 +257,9 @@ abstract class BoxInstance(val profile: ProxyEntity) : Closeable {
         }
     }
 
-    // The service starts without a sidecar that does not listen yet; a test needs it, and tells a key that another
-    // process's sidecar took first from a child that did not start.
+    // The service starts without a sidecar that does not listen yet. A test needs it, tells a key that another
+    // process's sidecar holds from a child that did not start, and fails when one ends during it (a VPN start sweeps
+    // the test's children too).
     private suspend fun awaitTailcatListening(strict: Boolean) {
         for (process in tailcatProcesses.values) {
             if (process.awaitListening(if (strict) TAILCAT_TEST_START_MS else 2_000L)) continue
@@ -262,8 +267,15 @@ abstract class BoxInstance(val profile: ProxyEntity) : Closeable {
                 Logs.w("Tailcat sidecar: not listening yet")
                 continue
             }
-            if (process.lastError == "key_busy" || process.lastError == "socket_busy") throw tailcatKeyInUse()
+            if (process.lastExitCode == 3) throw tailcatKeyInUse()
             throw IOException(app.getString(R.string.connection_test_tailcat_not_started))
+        }
+        val failure = probeFailure ?: return
+        for (process in tailcatProcesses.values) {
+            tailcatWatches += processes.launch {
+                process.state.first { it == TailcatSidecarProcess.State.Inert }
+                failure.completeExceptionally(IOException(app.getString(R.string.connection_test_tailcat_stopped)))
+            }
         }
     }
 
@@ -272,6 +284,10 @@ abstract class BoxInstance(val profile: ProxyEntity) : Closeable {
     // An exit confirmed later releases it then, and the test's protect server is closed after the last child.
     @OptIn(DelicateCoroutinesApi::class)
     private fun stopTailcat() {
+        // Job.cancel() is the member; the wildcard import also brings the extension into scope.
+        //noinspection MemberExtensionConflict
+        tailcatWatches.forEach { it.cancel() }
+        tailcatWatches.clear()
         val protect = tailcatProtect
         tailcatProtect = null
         val reservations = synchronized(tailcatReservations) {
@@ -322,6 +338,7 @@ abstract class BoxInstance(val profile: ProxyEntity) : Closeable {
     internal suspend fun <T> runProbe(query: suspend () -> T): T = withContext(Dispatchers.IO) {
         supervisorScope {
             val failure = CompletableDeferred<Nothing>()
+            probeFailure = failure
             processes = GuardedProcessPool { failure.completeExceptionally(it) }
             val worker = async {
                 init()
