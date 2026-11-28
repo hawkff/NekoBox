@@ -15,6 +15,8 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import org.json.JSONObject
 import xyz.nekobyte.nekobox.NekoBox
+import xyz.nekobyte.nekobox.bg.GuardedProcessPool
+import xyz.nekobyte.nekobox.bg.proto.BoxInstance
 import xyz.nekobyte.nekobox.bg.proto.TailcatSidecarProcess
 import xyz.nekobyte.nekobox.bg.proto.vpnProtectPath
 import xyz.nekobyte.nekobox.database.DataStore
@@ -61,6 +63,11 @@ internal fun protectOutcome(relay: Boolean, fds: Int, protect: () -> Boolean) = 
  * environment proves something). The broadcast's result data is the state after the readiness wait, followed by the
  * counts-only marker `parent_env control passed: N of N variables reach an inheriting child` when the control ran.
  *
+ * `restart` (with `spec`) restarts the sidecar of a Tailcat profile the running VPN runs, for fault cases: the spec is a
+ * JSON object with `profile` (required, the profile id), `diag` (optional object, the config line's `diag`), `protect`
+ * (as above, default `service`) and `executable` (as above). Its child takes the old one's place in the service's core,
+ * which stops it with the VPN. `state` and `audit` with `--es profile <id>` ask that profile's sidecar instead.
+ *
  * The receiver's own server appends one line per request to cache/tailcat-gate-protect.log: the received socket's
  * device and inode (as /proc/net lists them) and the outcome, `protected`, `refused` or `silent`.
  */
@@ -69,10 +76,11 @@ class TailcatGateReceiver : BroadcastReceiver() {
         val command = intent.getStringExtra("command")
         val spec = intent.getStringExtra("spec")
         val mode = intent.getStringExtra("mode")
+        val profile = intent.getStringExtra("profile")?.toLong()
         val pending = goAsync()
         runOnIoDispatcher {
             val result = try {
-                TailcatGate.lock.withLock { TailcatGate.handle(command, spec, mode) }
+                TailcatGate.lock.withLock { TailcatGate.handle(command, spec, mode, profile) }
             } catch (e: Exception) {
                 Logs.w(e)
                 "error: ${e.message}"
@@ -101,17 +109,26 @@ internal object TailcatGate {
     @VisibleForTesting
     var stopConfirmMillis = 5_000L
 
-    suspend fun handle(command: String?, spec: String?, mode: String?): String = when (command) {
+    // The service's running core; JVM tests have none.
+    @VisibleForTesting
+    var runningCore: () -> BoxInstance? = { DataStore.baseService?.data?.proxy }
+
+    // The sidecar of a profile the running core runs.
+    private fun profileSidecar(id: Long) = checkNotNull(runningCore()?.tailcatProcesses?.get(id)) { "the running VPN has no sidecar for profile $id" }
+
+    suspend fun handle(command: String?, spec: String?, mode: String?, profile: Long? = null): String = when (command) {
         "start" -> {
             check(stop()) { "the previous sidecar has not exited yet" }
             start(JSONObject(File(requireNotNull(spec) { "spec missing" }).readText()))
         }
 
+        "restart" -> restart(JSONObject(File(requireNotNull(spec) { "spec missing" }).readText()))
+
         "stop" -> if (stop()) "stopped" else "stop not confirmed: the child has not exited yet"
 
-        "state" -> describe()
+        "state" -> if (profile == null) describe() else describe(profileSidecar(profile))
 
-        "audit" -> if (sidecar?.audit() == true) "audit requested" else "not running"
+        "audit" -> if ((if (profile == null) sidecar else profileSidecar(profile))?.audit() == true) "audit requested" else "not running"
 
         "protect" -> {
             val server = checkNotNull(fakeProtect) { "no fake protect server" }
@@ -136,22 +153,7 @@ internal object TailcatGate {
         } else {
             null
         }
-        val noBackup = NekoBox.application.noBackupFilesDir
-        val protectPath = when (val protect = spec.optString("protect", "service")) {
-            "service" -> checkNotNull(vpnProtectPath()) { "service mode refused: the VPN is not running" }
-
-            "relay", "fake" -> {
-                fakeProtect = FakeProtectServer(File(noBackup, "tailcat-gate-protect")).apply { relay = protect == "relay" }
-                "tailcat-gate-protect"
-            }
-
-            "missing" -> {
-                File(noBackup, "tailcat-gate-missing").delete()
-                "tailcat-gate-missing"
-            }
-
-            else -> error("unknown protect $protect")
-        }
+        val protectPath = protectPath(spec.optString("protect", "service"))
         var marker = ""
         if (expected != null) {
             for ((name, value) in expected) setenv(name, value)
@@ -173,6 +175,44 @@ internal object TailcatGate {
         return if (marker.isEmpty()) describe() else "${describe()}; $marker"
     }
 
+    // relay and fake share one server of this receiver: the last start or restart that asks for it sets its mode.
+    private fun protectPath(protect: String): String {
+        val noBackup = NekoBox.application.noBackupFilesDir
+        return when (protect) {
+            "service" -> checkNotNull(vpnProtectPath()) { "service mode refused: the VPN is not running" }
+
+            "relay", "fake" -> {
+                (fakeProtect ?: FakeProtectServer(File(noBackup, "tailcat-gate-protect")).also { fakeProtect = it }).relay = protect == "relay"
+                "tailcat-gate-protect"
+            }
+
+            "missing" -> {
+                File(noBackup, "tailcat-gate-missing").delete()
+                "tailcat-gate-missing"
+            }
+
+            else -> error("unknown protect $protect")
+        }
+    }
+
+    // The profile's key stays reserved by the core; the old child's own lock goes with its exit, before the new one starts.
+    private suspend fun restart(spec: JSONObject): String {
+        val id = spec.getLong("profile")
+        val core = checkNotNull(runningCore()) { "the VPN is not running" }
+        val running = profileSidecar(id)
+        val sidecar = core.config.tailcatSidecars.getValue(id)
+        val config = JSONObject(sidecar.stdinConfig).apply { spec.optJSONObject("diag")?.let { put("diag", it) } }.toString()
+        val protectPath = protectPath(spec.optString("protect", "service"))
+        check(running.stop(stopConfirmMillis)) { "the profile's sidecar has not exited yet" }
+        val restarted = TailcatSidecarProcess(TailcatSidecar(sidecar.tag, sidecar.socket, config, sidecar.identity), core::onTailcatChanged)
+        core.tailcatProcesses[id] = restarted
+        val executable = spec.optString("executable").ifEmpty { null }
+        if (executable == null) core.startSidecar(restarted, protectPath) else restarted.start(executable, protectPath, GuardedProcessPool.Restart.Backoff, core.onSidecarExit)
+        core.onTailcatChanged()
+        restarted.awaitListening()
+        return describe(restarted)
+    }
+
     // An unconfirmed stop keeps everything: the child may still run, under its protect server and environment.
     private suspend fun stop(): Boolean {
         sidecar?.let { if (!it.stop(stopConfirmMillis)) return false }
@@ -184,7 +224,9 @@ internal object TailcatGate {
         return true
     }
 
-    fun describe() = sidecar?.let { "state=${it.state.value} lastError=${it.lastError}" } ?: "not running"
+    fun describe() = sidecar?.let { describe(it) } ?: "not running"
+
+    private fun describe(process: TailcatSidecarProcess) = "state=${process.state.value} lastError=${process.lastError} problem=${process.problem}"
 }
 
 /** Answers like the core's protect server (one fd in, byte 1 out) when [relay]; silent keeps the fd unanswered. */
