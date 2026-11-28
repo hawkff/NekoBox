@@ -283,7 +283,12 @@ class ServiceNotification(
         }
     }
 
+    // Set before the notification goes: an update still waiting for the builder posts nothing after that.
+    @Volatile
+    private var destroyed = false
+
     private suspend fun update() = useBuilder {
+        if (destroyed) return@useBuilder
         val serviceContext = service as Service
         val notificationManager = NotificationManagerCompat.from(serviceContext)
         if (!notificationManager.areNotificationsEnabled()) return@useBuilder
@@ -302,6 +307,7 @@ class ServiceNotification(
     }
 
     fun destroy() {
+        destroyed = true
         listenPostSpeed = false
         (service as Service).stopForeground(Service.STOP_FOREGROUND_REMOVE)
         service.unregisterReceiver(this)

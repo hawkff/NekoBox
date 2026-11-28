@@ -1,5 +1,6 @@
 package xyz.nekobyte.nekobox.bg.proto
 
+import org.json.JSONObject
 import xyz.nekobyte.nekobox.R
 import xyz.nekobyte.nekobox.database.ProxyEntity
 import xyz.nekobyte.nekobox.fmt.ConfigBuildResult
@@ -9,6 +10,27 @@ import xyz.nekobyte.nekobox.ktx.app
 
 /** A Tailcat profile of the running service that does not serve its apps now: its name, and why, in fixed words. */
 data class TailcatInert(val name: String, val reason: String)
+
+/** [inertTailcatProfiles] as the screens get it: {"<profile id>": "<reason>"}. */
+internal fun tailcatStatesJson(inert: Map<Long, TailcatInert>) = JSONObject().apply { for ((id, it) in inert) put(id.toString(), it.reason) }.toString()
+
+/**
+ * The inert states the screens and the notification were told, one snapshot at a time on the main thread. Each goes to
+ * the screens as it is taken, before the notification's update, which can wait: a later snapshot, such as a stop's
+ * empty one, is never overtaken by an earlier one.
+ */
+internal class TailcatInertBoard(private val broadcast: (String) -> Unit, private val notify: suspend (Collection<TailcatInert>) -> Unit) {
+    @Volatile
+    var current: Map<Long, TailcatInert> = emptyMap()
+        private set
+
+    suspend fun publish(now: Map<Long, TailcatInert>) {
+        if (now == current) return
+        current = now
+        broadcast(tailcatStatesJson(now))
+        notify(now.values)
+    }
+}
 
 /** Why a profile's sidecar is held stopped: a package change that touches its apps is being applied, or packages cannot be read. */
 enum class TailcatHold { Applying, Unavailable }
