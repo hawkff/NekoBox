@@ -76,7 +76,7 @@ class TailcatBoxLifecycleTest {
         assertEquals(listOf(setOf(keyed.identity)), probe.reserved)
         assertEquals("tailcat-test-protect", File(out, "protect").readText().trim())
         assertFalse(File("/proc/$pid").exists())
-        TailcatLease.tryReserve(keyed.identity!!)!!.close()
+        free(keyed)
     }
 
     @Test
@@ -177,8 +177,8 @@ class TailcatBoxLifecycleTest {
     }
 
     @Test
-    fun aKeyIsReleasedOnlyWhenItsSidecarsExitIsConfirmed() = runBlocking {
-        val (script, out) = folder.fakeChild(
+    fun eachKeyIsReleasedWhenItsOwnSidecarsExitIsConfirmed() = runBlocking {
+        val (stubborn, out) = folder.fakeChild(
             """
             read -r line
             trap '' TERM
@@ -189,13 +189,16 @@ class TailcatBoxLifecycleTest {
             """.trimIndent(),
         )
         assertEquals(0, ProcessBuilder("mkfifo", File(out, "fifo").path).start().waitFor())
-        // The kernel confirms the SIGKILL only after the stop has given up waiting, about seven seconds in.
-        val probe = Probe(mapOf(9L to keyed), script, killDelay = 9_000L)
+        val (listening, _) = listeningChild()
+        // The kernel confirms the first one's SIGKILL only after the stop has given up waiting, about seven seconds in.
+        val probe = Probe(linkedMapOf(9L to keyed, 12L to other), stubborn, killDelay = 9_000L, executables = mapOf(12L to listening))
         probe.runProbe { out.awaitFile("pid") }
         val pid = File(out, "pid").readText().trim()
         assertTrue(File("/proc/$pid").exists())
         assertNull(TailcatLease.tryReserve(keyed.identity!!))
-        withTimeout(10_000L) { probe.started.single().state.first { it == TailcatSidecarProcess.State.Stopped } }
+        // The other sidecar's exit was confirmed: its key does not wait for the first.
+        free(other)
+        withTimeout(10_000L) { probe.started.first().state.first { it == TailcatSidecarProcess.State.Stopped } }
         assertFalse(File("/proc/$pid").exists())
         withTimeout(5_000L) {
             while (true) {
@@ -254,11 +257,14 @@ class TailcatBoxLifecycleTest {
             val id = tailcatProcesses.entries.single { it.value === process }.key
             started += process
             startedIds += id
-            killDelay?.let { ms ->
-                process.pool.forceKill = { child ->
-                    thread {
-                        Thread.sleep(ms)
-                        child.destroyForcibly()
+            // Only the first sidecar's exit is confirmed late.
+            if (startedIds.size == 1) {
+                killDelay?.let { ms ->
+                    process.pool.forceKill = { child ->
+                        thread {
+                            Thread.sleep(ms)
+                            child.destroyForcibly()
+                        }
                     }
                 }
             }

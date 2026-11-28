@@ -287,7 +287,7 @@ abstract class BoxInstance(val profile: ProxyEntity) : Closeable {
 
     // Stops every sidecar and releases its identity only once its exit is confirmed: the child's own lock lasts until
     // then, and a reservation released earlier would let this process start a second child that finds the key busy.
-    // An exit confirmed later releases it then, and the test's protect server is closed after the last child.
+    // An exit confirmed later releases that sidecar's identity then; the test's protect server is closed after the last.
     @OptIn(DelicateCoroutinesApi::class)
     private fun stopTailcat() {
         // Job.cancel() is the member; the wildcard import also brings the extension into scope.
@@ -300,24 +300,28 @@ abstract class BoxInstance(val profile: ProxyEntity) : Closeable {
             tailcatClosed = true
             HashMap(tailcatReservations).also { tailcatReservations.clear() }
         }
-        val pending = ArrayList<Pair<TailcatSidecarProcess, TailcatLease.Reservation?>>()
+        val pending = ArrayList<Job>()
         for ((id, process) in tailcatProcesses) {
             val reservation = config.tailcatSidecars[id]?.identity?.let { reservations.remove(it) }
-            if (process.stopBlocking()) reservation?.close() else pending += process to reservation
+            if (process.stopBlocking()) {
+                reservation?.close()
+            } else {
+                pending += GlobalScope.launch(Dispatchers.IO) {
+                    process.state.first { it == TailcatSidecarProcess.State.Stopped }
+                    reservation?.close()
+                }
+            }
         }
         tailcatProcesses.clear()
         // Identities whose sidecar was not started.
         reservations.values.forEach { it.close() }
         if (pending.isEmpty()) {
             protect?.close()
-            return
-        }
-        GlobalScope.launch(Dispatchers.IO) {
-            for ((process, reservation) in pending) {
-                process.state.first { it == TailcatSidecarProcess.State.Stopped }
-                reservation?.close()
+        } else if (protect != null) {
+            GlobalScope.launch(Dispatchers.IO) {
+                pending.joinAll()
+                protect.close()
             }
-            protect?.close()
         }
     }
 
