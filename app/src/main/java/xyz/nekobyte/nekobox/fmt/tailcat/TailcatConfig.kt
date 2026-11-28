@@ -106,13 +106,28 @@ object TailcatConfig {
         rcode = "REFUSED"
     }
 
-    // An object as the core reads it, by names without regard to case; null when two names fold together or one is
-    // outside ASCII, which the core folds by Unicode's rules.
-    private fun JsonElement?.fields(): Map<String, JsonElement>? {
-        val obj = this as? JsonObject ?: return null
-        val folded = obj.entrySet().associate { it.key.lowercase() to it.value }
-        return folded.takeIf { it.size == obj.size() && it.keys.all { name -> name.all { char -> char.code < 128 } } }
+    /**
+     * [element] with every name as the core reads it: the core matches names without regard to case, so each is in
+     * lower case here. Null when a name is outside ASCII, which the core folds by Unicode's rules, or two names of one
+     * object fold together, which leaves open which one the core takes. Every check reads the trees this makes.
+     */
+    internal fun normalized(element: JsonElement): JsonElement? = when (element) {
+        is JsonObject -> JsonObject().also { folded ->
+            for ((name, value) in element.entrySet()) {
+                if (name.any { it.code >= 128 }) return null
+                val lower = name.lowercase()
+                if (folded.has(lower)) return null
+                folded.add(lower, normalized(value) ?: return null)
+            }
+        }
+
+        is JsonArray -> JsonArray().also { list -> element.forEach { list.add(normalized(it) ?: return null) } }
+
+        else -> element
     }
+
+    // An object of a [normalized] tree by its names; null for anything else.
+    private fun JsonElement?.fields(): Map<String, JsonElement>? = (this as? JsonObject)?.entrySet()?.associate { it.key to it.value }
 
     private fun Map<String, JsonElement>.text(name: String) = (get(name) as? JsonPrimitive)?.takeIf { it.isString }?.asString
 
@@ -137,16 +152,7 @@ object TailcatConfig {
             users.all { (it as? JsonPrimitive)?.takeIf { value -> value.isNumber }?.asDouble?.let { value -> value % 1.0 == 0.0 && value.toInt() in uids } == true }
     }
 
-    // The key of an object the core reads as [name]; fields() of the object said it has no other spelling.
-    private fun JsonObject.key(name: String) = keySet().firstOrNull { it.lowercase() == name }
-
-    private fun JsonObject.child(name: String) = key(name)?.let { get(it) }
-
-    private fun JsonObject.drop(name: String) {
-        key(name)?.let { remove(it) }
-    }
-
-    private fun JsonObject.each(name: String, action: (JsonObject) -> Unit) = (child(name) as? JsonArray)?.forEach { (it as? JsonObject)?.let(action) }
+    private fun JsonObject.each(name: String, action: (JsonObject) -> Unit) = (get(name) as? JsonArray)?.forEach { (it as? JsonObject)?.let(action) }
 
     private fun strings(element: JsonElement?): Sequence<String> = when (element) {
         is JsonObject -> element.entrySet().asSequence().flatMap { strings(it.value) }
@@ -161,7 +167,7 @@ object TailcatConfig {
     private fun dropResolvers(element: JsonElement?) {
         when (element) {
             is JsonObject -> {
-                element.keySet().filter { it.lowercase() in RESOLVERS }.forEach { element.remove(it) }
+                element.keySet().filter { it in RESOLVERS }.forEach { element.remove(it) }
                 element.entrySet().forEach { dropResolvers(it.value) }
             }
 
@@ -172,35 +178,34 @@ object TailcatConfig {
     }
 
     /**
-     * The first Tailcat tag of [permits] that [config] names anywhere but in the outbounds built for it ([generated]),
+     * The first Tailcat tag of [permits] that [config], a [normalized] tree, names anywhere but in the outbounds built for it ([generated]),
      * as the outbound of a permit for its UIDs, or as the detour of a DNS server of [dnsPermits] dialed through it: a
      * dialer's detour, a group's member, a default or any other option would send something there past the permits.
      * The fields that name DNS servers, a server's own tag among them, are left out: those are names of another kind.
-     * The root, route, dns, their rules and DNS servers are read by fields() already.
      */
     private fun tailcatNamedOutside(config: JsonObject, generated: List<JsonObject>, permits: Map<String, Set<Int>>, dnsPermits: Map<String, String>): String? {
         val rest = config.deepCopy()
         for (name in listOf("outbounds", "endpoints")) {
-            val list = rest.child(name) as? JsonArray ?: continue
-            rest.add(rest.key(name)!!, JsonArray().apply { list.filter { item -> generated.none { it == item } }.forEach(::add) })
+            val list = rest[name] as? JsonArray ?: continue
+            rest.add(name, JsonArray().apply { list.filter { item -> generated.none { it == item } }.forEach(::add) })
         }
-        val route = rest.child("route") as JsonObject
+        val route = rest["route"] as JsonObject
         route.each("rules") { rule ->
             val fields = rule.fields()!!
             val tag = fields.text("outbound")
-            if (tag != null && tag in permits && permits(fields, permits.getValue(tag))) rule.drop("outbound")
+            if (tag != null && tag in permits && permits(fields, permits.getValue(tag))) rule.remove("outbound")
             // A resolve action's server.
-            rule.drop("server")
+            rule.remove("server")
         }
-        val dns = rest.child("dns") as JsonObject
+        val dns = rest["dns"] as JsonObject
         dns.each("servers") { server ->
             val fields = server.fields()!!
             val detour = fields.text("detour")
-            if (detour != null && detour in permits && dnsPermits[fields.text("tag")] == detour) server.drop("detour")
-            server.drop("tag")
+            if (detour != null && detour in permits && dnsPermits[fields.text("tag")] == detour) server.remove("detour")
+            server.remove("tag")
         }
-        dns.each("rules") { it.drop("server") }
-        dns.drop("final")
+        dns.each("rules") { it.remove("server") }
+        dns.remove("final")
         dropResolvers(rest)
         return strings(rest).firstOrNull { it in permits }
     }
@@ -216,7 +221,7 @@ object TailcatConfig {
     // one that names none, null for one that cannot be read.
     private fun resolverServers(element: JsonElement?): Sequence<String?> = when (element) {
         is JsonObject -> element.entrySet().asSequence().flatMap { (key, value) ->
-            if (key.lowercase() in RESOLVERS) {
+            if (key in RESOLVERS) {
                 val server = when (value) {
                     is JsonNull -> JsonPrimitive("")
                     is JsonObject -> value.fields()?.let { it["server"] ?: JsonPrimitive("") }
@@ -234,19 +239,23 @@ object TailcatConfig {
     }
 
     /**
-     * What custom JSON broke in [config], the finished tree, of the boundary built in [built], the same tree before
-     * custom JSON was merged in: null when nothing; the Tailcat tag a broken permit or reference concerns; [RESERVED]
-     * otherwise. The first [routeHead] route rules (hijack-dns, B1, B2, sniffing and resolving, B3, and through the
+     * What custom JSON broke in [finalTree], the finished tree, of the boundary built in [builtTree], the same tree
+     * before custom JSON was merged in, both read [normalized]: null when nothing; the Tailcat tag a broken permit or
+     * reference concerns; [RESERVED] otherwise, also when a tree cannot be read so. The first [routeHead] route rules (hijack-dns, B1, B2, sniffing and resolving, B3, and through the
      * last permit or refusal made of a user rule that names a Tailcat profile) and [dnsHead] DNS
      * rules (the D block) must be as built, and so must the rule sets those route rules match by and the tunnel
      * inbound. The outbounds of type tailcat are exactly
-     * [generated], the ones built for Tailcat profiles, each once and as built; while [permits] has any, no other. Every
+     * [builtOutbounds], the ones built for Tailcat profiles, each once and as built; while [permits] has any, no other. Every
      * route rule to a Tailcat tag of [permits] (tag -> its UIDs), and every DNS rule to a DNS server of [dnsPermits]
      * (server tag -> the Tailcat tag it is dialed through), must be a permit for some of those UIDs; no other field that
      * names DNS servers may name such a server, and nothing else may name a Tailcat tag ([tailcatNamedOutside]). While [permits]
      * has any, route.final and dns.final are named, and neither is Tailcat's, and [FAKE_DNS_SERVER] is as built.
      */
-    fun boundaryBreak(config: JsonObject, built: JsonObject, routeHead: Int, dnsHead: Int, generated: List<JsonObject>, permits: Map<String, Set<Int>>, dnsPermits: Map<String, String>): String? {
+    fun boundaryBreak(finalTree: JsonObject, builtTree: JsonObject, routeHead: Int, dnsHead: Int, builtOutbounds: List<JsonObject>, permits: Map<String, Set<Int>>, dnsPermits: Map<String, String>): String? {
+        val config = normalized(finalTree) as? JsonObject ?: return RESERVED
+        // Per-rule and per-hop custom JSON is part of the tree as built, in whatever case it was written.
+        val built = normalized(builtTree) as? JsonObject ?: return RESERVED
+        val generated = builtOutbounds.map { normalized(it) as? JsonObject ?: return RESERVED }
         val root = config.fields() ?: return RESERVED
         val route = root["route"].fields() ?: return RESERVED
         val dns = root["dns"].fields() ?: return RESERVED

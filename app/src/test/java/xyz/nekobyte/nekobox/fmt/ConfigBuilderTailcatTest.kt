@@ -503,6 +503,9 @@ class ConfigBuilderTailcatTest {
             """{"dns":{"final":"$dnsTag"}}""" to conflict,
             """{"dns":{"rules+":[{"domain":["b.example"],"server":"$dnsTag"}]}}""" to conflict,
             """{"route":{"default_domain_resolver":"$dnsTag"}}""" to conflict,
+            // Names the core reads in a way the verifier cannot: folded by Unicode's rules, or two that fold together.
+            """{"log":{"l\u0435vel":"debug"}}""" to reserved,
+            """{"log":{"Level":"debug"}}""" to reserved,
         )
         for ((json, message) in hostile) {
             DataStore.globalCustomConfig = json
@@ -518,10 +521,34 @@ class ConfigBuilderTailcatTest {
             """{"log":{"level":"debug"}}""",
             """{"route":{"rules+":[{"domain":["a.example"],"outbound":"direct"}]}}""",
             """{"route":{"rules+":[{"inbound":["tun-in"],"user_id":[10001],"port":[8080],"outbound":"Mac"}]}}""",
+            """{"route":{"rules+":[{"Domain":["b.example"],"Outbound":"direct"}]}}""",
         )) {
             DataStore.globalCustomConfig = benign
             build()
         }
+        // The checks read a copy with names in lower case; the config keeps them as written.
+        DataStore.globalCustomConfig = """{"+outbounds":[{"type":"http","tag":"web","server":"192.0.2.9","server_port":8080,"headers":{"X-Trace":"1"}}]}"""
+        val headers = outbounds(JSONObject(build().config)).single { it.getString("tag") == "web" }.getJSONObject("headers")
+        assertEquals("1", headers.getString("X-Trace"))
+    }
+
+    @Test
+    fun aRuleSetNamedInAnySpellingByARefusal_isKeptAsBuilt() {
+        val mac = tailcat("Mac", "test.ssh", exitNode = true)
+        rules(RuleEntity(name = "set", ruleset = "rssite:https://rules.example/exit.srs", outbound = -1))
+        val ruleSet = objects(JSONObject(build().config).getJSONObject("route").getJSONArray("rule_set")).single()
+        // The refusal names the set only in its own custom JSON, as Rule_Set, which the core reads as rule_set; the
+        // rule that defines the set comes after the kept rules.
+        rules(
+            RuleEntity(name = "custom", domains = "custom.example", outbound = mac.id, config = """{"Rule_Set":["${ruleSet.getString("tag")}"]}"""),
+            RuleEntity(name = "set", ruleset = "rssite:https://rules.example/exit.srs", outbound = -1),
+        )
+        val rules = routeRules(JSONObject(build().config))
+        assertEquals("reject", rules.single { it.has("Rule_Set") }.getString("action"))
+        DataStore.globalCustomConfig = JSONObject()
+            .put("route", JSONObject().put("rule_set", JSONArray(listOf(JSONObject(ruleSet.toString()).put("url", "https://rules.example/other.srs")))))
+            .toString()
+        assertEquals(app.getString(R.string.tailcat_custom_reserved), assertThrows(IllegalArgumentException::class.java) { build() }.message)
     }
 
     @Test
