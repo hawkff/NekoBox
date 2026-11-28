@@ -520,8 +520,12 @@ class ConfigBuilderTailcatTest {
         rules(
             RuleEntity(name = "exit", domains = "exit.example", outbound = mac.id),
             RuleEntity(name = "off", domains = "off.example", outbound = off.id),
+            RuleEntity(name = "set", ruleset = "rssite:https://rules.example/exit.srs", outbound = mac.id),
         )
-        val rules = routeRules(JSONObject(build().config))
+        val root = JSONObject(build().config)
+        val rules = routeRules(root)
+        val ruleSet = objects(root.getJSONObject("route").getJSONArray("rule_set")).single()
+        assertTrue(rules.count { it.toString().contains(ruleSet.getString("tag")) } == 2)
         val permit = rules.indexOfFirst { it.toString().contains("exit.example") && it.has("user_id") }
         val refusal = rules.indexOfFirst { it.toString().contains("exit.example") && !it.has("user_id") }
         val refusalOnly = rules.indexOfFirst { it.toString().contains("off.example") }
@@ -534,12 +538,19 @@ class ConfigBuilderTailcatTest {
             withRules { add(permit, removeAt(refusal)) },
             withRules { removeAt(refusalOnly) },
             withRules { add(permit, JSONObject().put("domain", JSONArray(listOf("exit.example"))).put("outbound", "direct")) },
+            // The rules as built, but the rule set they match by defined anew, twice, or not at all.
+            JSONObject().put("route", JSONObject().put("rule_set", JSONArray(listOf(JSONObject(ruleSet.toString()).put("url", "https://rules.example/other.srs"))))).toString(),
+            JSONObject().put("route", JSONObject().put("rule_set+", JSONArray(listOf(ruleSet)))).toString(),
+            """{"route":{"rule_set":[]}}""",
         )) {
             DataStore.globalCustomConfig = hostile
             assertEquals(hostile, reserved, assertThrows(hostile, IllegalArgumentException::class.java) { build() }.message)
         }
         // The same rules, and one more after them, are what was built.
         DataStore.globalCustomConfig = withRules { add(JSONObject().put("domain", JSONArray(listOf("late.example"))).put("outbound", "direct")) }
+        build()
+        // Another rule set beside it is no change to it.
+        DataStore.globalCustomConfig = """{"route":{"rule_set+":[{"type":"remote","tag":"other","url":"https://rules.example/other.srs"}]}}"""
         build()
     }
 

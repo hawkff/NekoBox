@@ -205,6 +205,13 @@ object TailcatConfig {
         return strings(rest).firstOrNull { it in permits }
     }
 
+    // The rule sets a built rule, or a rule of a logical one, matches by.
+    private fun ruleSetTags(rule: JsonElement): List<String> {
+        val obj = rule as? JsonObject ?: return emptyList()
+        return listable(obj["rule_set"]).orEmpty().mapNotNull { (it as? JsonPrimitive)?.takeIf { value -> value.isString }?.asString } +
+            (obj["rules"] as? JsonArray)?.flatMap { ruleSetTags(it) }.orEmpty()
+    }
+
     // The DNS servers resolvers name anywhere in [element]: a resolver is a server's tag or an object with one, "" for
     // one that names none, null for one that cannot be read.
     private fun resolverServers(element: JsonElement?): Sequence<String?> = when (element) {
@@ -231,7 +238,8 @@ object TailcatConfig {
      * custom JSON was merged in: null when nothing; the Tailcat tag a broken permit or reference concerns; [RESERVED]
      * otherwise. The first [routeHead] route rules (hijack-dns, B1, B2, sniffing and resolving, B3, and through the
      * last permit or refusal made of a user rule that names a Tailcat profile) and [dnsHead] DNS
-     * rules (the D block) must be as built, and so must the tunnel inbound. The outbounds of type tailcat are exactly
+     * rules (the D block) must be as built, and so must the rule sets those route rules match by and the tunnel
+     * inbound. The outbounds of type tailcat are exactly
      * [generated], the ones built for Tailcat profiles, each once and as built; while [permits] has any, no other. Every
      * route rule to a Tailcat tag of [permits] (tag -> its UIDs), and every DNS rule to a DNS server of [dnsPermits]
      * (server tag -> the Tailcat tag it is dialed through), must be a permit for some of those UIDs; no other field that
@@ -250,6 +258,13 @@ object TailcatConfig {
             return list.size() >= size && (0 until size).all { list[it] == builtList[it] }
         }
         if (!headAsBuilt(route["rules"], builtRoute["rules"], routeHead) || !headAsBuilt(dns["rules"], builtDns["rules"], dnsHead)) return RESERVED
+        // The rule sets those rules match by are defined apart from them: a changed definition would change what a
+        // permit sends or a refusal refuses. Each is defined once and as built.
+        val builtSets = (builtRoute["rule_set"] as? JsonArray)?.toList().orEmpty()
+        val sets = listable(route["rule_set"]) ?: return RESERVED
+        for (tag in (0 until routeHead).flatMap { ruleSetTags(builtRoute["rules"].asJsonArray[it]) }.toSet()) {
+            if (sets.filter { it.fields()?.text("tag") == tag } != builtSets.filter { it.asJsonObject["tag"]?.asString == tag }) return RESERVED
+        }
 
         val inbounds = objects(root["inbounds"]) ?: return RESERVED
         if (inbounds.any { it == null }) return RESERVED
