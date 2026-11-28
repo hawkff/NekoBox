@@ -1,7 +1,9 @@
 package xyz.nekobyte.nekobox.bg.proto
 
+import android.content.BroadcastReceiver
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.GlobalScope
+import kotlinx.coroutines.plus
 import kotlinx.coroutines.runBlocking
 import xyz.nekobyte.nekobox.R
 import xyz.nekobyte.nekobox.bg.BaseService
@@ -12,7 +14,9 @@ import xyz.nekobyte.nekobox.database.ProxyEntity
 import xyz.nekobyte.nekobox.fmt.wireguard.WireGuardIdentities
 import xyz.nekobyte.nekobox.ktx.Logs
 import xyz.nekobyte.nekobox.ktx.app
+import xyz.nekobyte.nekobox.ktx.listenForPackageChanges
 import xyz.nekobyte.nekobox.ktx.runOnDefaultDispatcher
+import xyz.nekobyte.nekobox.utils.PackageCache
 import java.io.Closeable
 
 class ProxyInstance(profile: ProxyEntity, var service: BaseService.Interface? = null) : BoxInstance(profile) {
@@ -78,9 +82,26 @@ class ProxyInstance(profile: ProxyEntity, var service: BaseService.Interface? = 
         // TrafficLooper.start() launches its own loop on this scope.
         looper = service?.let { TrafficLooper(it.data, GlobalScope) }
         looper?.start()
+        watchTailcatGrants()
         // The address the core dials for the selected server, for its row's country on Home; it
         // looks up only the server the connection uses, which the core resolves anyway.
         runOnDefaultDispatcher { lookUpServer() }
+    }
+
+    private var tailcatGrantWatch: TailcatGrantWatch? = null
+    private var packageReceiver: BroadcastReceiver? = null
+
+    // From the start on, the service reloads once a package change leaves a Tailcat permit on another UID.
+    private fun watchTailcatGrants() {
+        val service = service ?: return
+        if (config.tailcatUids.isEmpty()) return
+        val watch = TailcatGrantWatch(config.tailcatUids, GlobalScope + Dispatchers.IO, {
+            PackageCache.reload()
+            PackageCache.packageMap
+        }, { service.reload() })
+        tailcatGrantWatch = watch
+        packageReceiver = app.listenForPackageChanges(false) { watch.changed() }
+        watch.changed()
     }
 
     suspend fun closeAndPersist() = runRequiredCompletion(
@@ -93,6 +114,10 @@ class ProxyInstance(profile: ProxyEntity, var service: BaseService.Interface? = 
             }
         },
     ) {
+        tailcatGrantWatch?.close()
+        tailcatGrantWatch = null
+        packageReceiver?.let { app.unregisterReceiver(it) }
+        packageReceiver = null
         super.close()
     }
 
