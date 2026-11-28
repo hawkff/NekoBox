@@ -2094,7 +2094,12 @@ fun buildConfig(proxy: ProxyEntity, forTest: Boolean = false, forExport: Boolean
             joinNebula,
             localProxyOf(configTree, ownSecret),
             tailcatSidecars = tailcatSidecars,
-            vpnRoutes = if (tailcatGrants.isNotEmpty() && ipv6Mode == IPv6Mode.ONLY) listOf(if (useFakeDns) "fc00::/18" else TAILCAT_FAKEIP6_ONLY) else emptyList(),
+            // The IPv6 range of the FakeIP server D1 answers from, which the verifier kept as built.
+            vpnRoutes = if (tailcatGrants.isNotEmpty() && ipv6Mode == IPv6Mode.ONLY) {
+                built.getAsJsonObject("dns").getAsJsonArray("servers").map { it.asJsonObject }.filter { it["tag"]?.asString == TailcatConfig.FAKE_DNS_SERVER }.mapNotNull { it["inet6_range"]?.asString }
+            } else {
+                emptyList()
+            },
             tailcatUids = tailcatUids,
             wireGuardIdentities = identities,
             paths = ConfigIndex(configTree.asJsonObject, built, hopCustomFields).let { index -> pathParts.mapValues { (id, parts) -> parts.snapshot(identities, index, tagMap[id], pluginHops, forTest && id == proxy.id) } },

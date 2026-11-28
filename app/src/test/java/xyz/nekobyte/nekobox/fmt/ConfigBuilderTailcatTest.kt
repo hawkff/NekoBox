@@ -455,6 +455,32 @@ class ConfigBuilderTailcatTest {
     }
 
     @Test
+    fun aReplacedFakeIpServer_failsTheBuild() {
+        DataStore.ipv6Mode = IPv6Mode.ONLY
+        tailcat("Mac", "test.ssh")
+        val servers = objects(JSONObject(build().config).getJSONObject("dns").getJSONArray("servers"))
+        fun withFake(vararg fake: JSONObject) = JSONObject()
+            .put("dns", JSONObject().put("servers", JSONArray(servers.filter { it.getString("tag") != "dns-fake" } + fake))).toString()
+        val reserved = app.getString(R.string.tailcat_custom_reserved)
+        val upstream = JSONObject().put("type", "udp").put("tag", "dns-fake").put("server", "192.0.2.53")
+        val asBuilt = servers.single { it.getString("tag") == "dns-fake" }
+        for (hostile in listOf(
+            // server.tailcat forwarded upstream instead of answered from the reserved range.
+            withFake(upstream),
+            // A range the VPN does not route.
+            withFake(JSONObject().put("type", "fakeip").put("tag", "dns-fake").put("inet6_range", "fd00::/126")),
+            // Two of them leave open which one D1 takes.
+            withFake(asBuilt, upstream),
+            withFake(),
+        )) {
+            DataStore.globalCustomConfig = hostile
+            assertEquals(hostile, reserved, assertThrows(hostile, IllegalArgumentException::class.java) { build() }.message)
+        }
+        DataStore.globalCustomConfig = withFake(asBuilt)
+        assertEquals(listOf("fc00::/126"), build().vpnRoutes)
+    }
+
+    @Test
     fun aHandWrittenTailcatOutbound_isNoAliasOfARunningProfile() {
         val mac = tailcat("Mac", "test.ssh", exitNode = true)
         main = add(

@@ -26,6 +26,9 @@ object TailcatConfig {
     // The core's DNS endpoint for the sidecar's own lookups: a direct server that never goes through the DNS rules.
     const val DNS_SERVER = "dns-direct"
 
+    // The FakeIP server D1 answers from.
+    const val FAKE_DNS_SERVER = "dns-fake"
+
     /** Returned by [boundaryBreak] when what custom JSON changed is not one profile's: the reserved rules or the tunnel. */
     const val RESERVED = ""
 
@@ -85,7 +88,7 @@ object TailcatConfig {
             inbound = listOf(TUN_INBOUND)
             domain = listOf(TailcatBean.SERVER_NAME)
             query_type = listOf(queryType)
-            server = "dns-fake"
+            server = FAKE_DNS_SERVER
             disable_cache = true
         },
         DNSRule_DefaultOptions().apply {
@@ -149,7 +152,7 @@ object TailcatConfig {
      * route rule to a Tailcat tag of [permits] (tag -> its UIDs), and every DNS rule to a DNS server of [dnsPermits]
      * (server tag -> the Tailcat tag it is dialed through), must be a permit for some of those UIDs; nothing else may
      * name such a server, and no outbound, endpoint, DNS server or route.final may name a Tailcat tag. While [permits]
-     * has any, route.final and dns.final are named, and neither is Tailcat's.
+     * has any, route.final and dns.final are named, and neither is Tailcat's, and [FAKE_DNS_SERVER] is as built.
      */
     fun boundaryBreak(config: JsonObject, built: JsonObject, routeHead: Int, dnsHead: Int, generated: List<JsonObject>, permits: Map<String, Set<Int>>, dnsPermits: Map<String, String>): String? {
         val root = config.fields() ?: return RESERVED
@@ -191,6 +194,11 @@ object TailcatConfig {
             val dnsFinal = dns.text("final")
             if (dnsFinal.isNullOrEmpty()) return RESERVED
             dnsPermits[dnsFinal]?.let { return it }
+            // D1's server, once and as built: another would forward server.tailcat upstream or answer from a range the
+            // VPN does not route.
+            val builtFake = (builtDns["servers"] as JsonArray).filter { it.asJsonObject["tag"]?.asString == FAKE_DNS_SERVER }
+            val fake = listable(dns["servers"]).orEmpty().filter { it.fields()?.text("tag") == FAKE_DNS_SERVER }
+            if (builtFake.size != 1 || fake != builtFake) return RESERVED
         }
 
         val routeRules = objects(route["rules"]) ?: return RESERVED
