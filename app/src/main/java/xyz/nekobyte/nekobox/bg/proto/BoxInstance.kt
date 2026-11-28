@@ -405,8 +405,14 @@ abstract class BoxInstance(val profile: ProxyEntity) : Closeable {
             } ?: continue
             GlobalScope.launch(Dispatchers.IO) {
                 release.old?.state?.first { it == TailcatSidecarProcess.State.Stopped }
-                installTailcatSidecar(id, TailcatSidecarProcess(sidecar, ::onTailcatChanged), release)
+                val process = TailcatSidecarProcess(sidecar, ::onTailcatChanged)
+                val installed = installTailcatSidecar(id, process, release)
                 onTailcatChanged()
+                // The same wait as at the start: one still silent then is down until it listens.
+                if (installed && !isConnectionTest) {
+                    withTimeoutOrNull(TAILCAT_SERVICE_START_MS) { process.state.first { it != TailcatSidecarProcess.State.Starting } }
+                    process.notListening()
+                }
             }
         }
     }

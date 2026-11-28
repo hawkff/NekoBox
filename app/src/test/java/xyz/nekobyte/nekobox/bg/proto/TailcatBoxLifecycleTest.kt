@@ -253,8 +253,33 @@ class TailcatBoxLifecycleTest {
         val process = service.tailcatProcesses.getValue(10L)
         assertEquals(TailcatSidecarProcess.Problem.Down, process.problem)
         assertTrue(process.awaitListening(timeoutMillis = 5_000L))
-        assertEquals(null, process.problem)
+        // Listening is published before the problem clears, on the child's output thread.
+        withTimeout(2_000L) { while (process.problem != null) delay(20) }
         service.close()
+    }
+
+    @Test
+    fun aSidecarStartedAgainByAReleaseIsDownWhenStillSilentAfterTheSameWait() = runBlocking {
+        val admission = TailcatAdmission.native
+        TailcatAdmission.native = { _, _ -> }
+        try {
+            val (silent, _) = folder.fakeChild("read -r line\nwhile read -r line; do :; done")
+            val service = Probe(linkedMapOf(10L to keyless), silent, connectionTest = false)
+            service.init()
+            service.holdTailcat(listOf(10L), TailcatHold.Unavailable)
+            service.startTailcat()
+            service.releaseTailcat(listOf(10L))
+            val process = withTimeout(5_000L) {
+                while (service.tailcatProcesses[10L] == null) delay(20)
+                service.tailcatProcesses.getValue(10L)
+            }
+            assertEquals(null, process.problem)
+            withTimeout(5_000L) { while (process.problem != TailcatSidecarProcess.Problem.Down) delay(20) }
+            assertEquals(TailcatSidecarProcess.State.Starting, process.state.value)
+            service.close()
+        } finally {
+            TailcatAdmission.native = admission
+        }
     }
 
     @Test
