@@ -144,12 +144,13 @@ object TailcatConfig {
      * What custom JSON broke in [config], the finished tree, of the boundary built in [built], the same tree before
      * custom JSON was merged in: null when nothing; the Tailcat tag a broken permit or reference concerns; [RESERVED]
      * otherwise. The first [routeHead] route rules (hijack-dns, B1, B2, sniffing and resolving, B3) and [dnsHead] DNS
-     * rules (the D block) must be as built, and so must the tunnel inbound and the outbounds of type tailcat. Every
+     * rules (the D block) must be as built, and so must the tunnel inbound. The outbounds of type tailcat are exactly
+     * [generated], the ones built for Tailcat profiles, each once and as built; while [permits] has any, no other. Every
      * route rule to a Tailcat tag of [permits] (tag -> its UIDs), and every DNS rule to a DNS server of [dnsPermits]
      * (server tag -> the Tailcat tag it is dialed through), must be a permit for some of those UIDs; nothing else may
      * name such a server, and no outbound, endpoint, DNS server or route.final may name a Tailcat tag.
      */
-    fun boundaryBreak(config: JsonObject, built: JsonObject, routeHead: Int, dnsHead: Int, permits: Map<String, Set<Int>>, dnsPermits: Map<String, String>): String? {
+    fun boundaryBreak(config: JsonObject, built: JsonObject, routeHead: Int, dnsHead: Int, generated: List<JsonObject>, permits: Map<String, Set<Int>>, dnsPermits: Map<String, String>): String? {
         val root = config.fields() ?: return RESERVED
         val route = root["route"].fields() ?: return RESERVED
         val dns = root["dns"].fields() ?: return RESERVED
@@ -170,11 +171,11 @@ object TailcatConfig {
 
         val items = (objects(root["outbounds"]) ?: return RESERVED) + (objects(root["endpoints"]) ?: return RESERVED)
         if (items.any { it == null }) return RESERVED
-        val generated = (built["outbounds"] as JsonArray).map { it.asJsonObject }.filter { it["type"]?.asString == "tailcat" }
         val tailcat = (listable(config["outbounds"]).orEmpty() + listable(config["endpoints"]).orEmpty())
             .filter { it.fields()?.text("type")?.equals("tailcat", ignoreCase = true) == true }
         generated.firstOrNull { item -> tailcat.count { it == item } != 1 }?.let { return it["tag"].asString }
-        if (tailcat.size != generated.size) return RESERVED
+        // A hand-written one, which debug builds take, would reach a running sidecar past every permit.
+        if (permits.isNotEmpty() && tailcat.size != generated.size) return RESERVED
         for (item in items.filterNotNull()) {
             val references = listOfNotNull(item.text("detour"), item.text("default")) + listable(item["outbounds"]).orEmpty().mapNotNull { (it as? JsonPrimitive)?.takeIf { value -> value.isString }?.asString }
             references.firstOrNull { it in permits }?.let { return it }

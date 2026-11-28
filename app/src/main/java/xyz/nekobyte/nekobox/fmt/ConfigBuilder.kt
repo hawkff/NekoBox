@@ -2061,9 +2061,11 @@ fun buildConfig(proxy: ProxyEntity, forTest: Boolean = false, forExport: Boolean
         // Merged into the finished tree: on the root option it would shift arrays before their items' own settings apply.
         if (!forTest) Util.mergeJsonElement(configTree, DataStore.globalCustomConfig)
         Util.mergeJsonElement(configTree, proxy.requireBean().customConfigJson!!)
+        // The outbounds buildTailcat made, by their tags: a custom outbound of that type is no profile's.
+        val tailcatOutbounds = built.getAsJsonArray("outbounds").map { it.asJsonObject }.filter { it["type"]?.asString == "tailcat" && it["tag"]?.asString in tailcatTags.values }
         if (tailcatProfiles.isNotEmpty()) {
             val permits = tailcatGrants.entries.associate { (id, uids) -> tailcatTags.getValue(id) to uids.toSet() }
-            TailcatConfig.boundaryBreak(configTree, built, tailcatRouteHead, tailcatDnsHead, permits, tailcatDnsPermits)?.let { tag ->
+            TailcatConfig.boundaryBreak(configTree, built, tailcatRouteHead, tailcatDnsHead, tailcatOutbounds, permits, tailcatDnsPermits)?.let { tag ->
                 val profile = tailcatTags.entries.firstOrNull { it.value == tag }?.key?.let(tailcatById::get)
                 throw IllegalArgumentException(
                     if (profile == null) {
@@ -2074,7 +2076,6 @@ fun buildConfig(proxy: ProxyEntity, forTest: Boolean = false, forExport: Boolean
                 )
             }
         }
-        val tailcatOutbounds = built.getAsJsonArray("outbounds").filter { it.asJsonObject["type"]?.asString == "tailcat" && it.asJsonObject["tag"]?.asString in tailcatTags.values }
         requireNoTailcatOutside(BuildConfig.DEBUG, configTree, tailcatOutbounds)
         val config = SingBoxOptions.treeToJson(configTree)
         val identities = wireGuardIdentities(config)

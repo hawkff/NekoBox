@@ -19,6 +19,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.shadows.ShadowToast
+import xyz.nekobyte.nekobox.BuildConfig
 import xyz.nekobyte.nekobox.IPv6Mode
 import xyz.nekobyte.nekobox.Key
 import xyz.nekobyte.nekobox.R
@@ -447,6 +448,25 @@ class ConfigBuilderTailcatTest {
             DataStore.globalCustomConfig = benign
             build()
         }
+    }
+
+    @Test
+    fun aHandWrittenTailcatOutbound_isNoAliasOfARunningProfile() {
+        val mac = tailcat("Mac", "test.ssh", exitNode = true)
+        main = add(
+            ConfigBean().apply {
+                name = "alias"
+                type = 1
+                config = """{"type":"tailcat","socket":"tailcat/${mac.id}.sock","dns_socket":"tailcat/alias.dns.sock","dns_server":"dns-direct"}"""
+                initializeDefaultValues()
+            },
+        )
+        // Debug builds take the type, and the verifier refuses it beside a running profile; release builds refuse the type.
+        val refused = assertThrows(IllegalArgumentException::class.java) { build() }
+        if (BuildConfig.DEBUG) assertEquals(app.getString(R.string.tailcat_custom_reserved), refused.message)
+        // With no profile running, the debug gate's own outbound still builds there.
+        ConfigBuilderTestEnv.io { ProfileDatabase.proxyDao.updateProxy(mac.apply { (requireBean() as TailcatBean).apps = emptyList() }) }
+        if (BuildConfig.DEBUG) assertTrue(build().config.contains("tailcat/alias.dns.sock"))
     }
 
     @Test
