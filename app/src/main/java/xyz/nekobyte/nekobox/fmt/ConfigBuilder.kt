@@ -228,7 +228,7 @@ internal fun requireNoTailcatOutside(debug: Boolean, config: JsonElement, genera
     val tailcat = typed.any { item ->
         item !in generated && item.asJsonObject.member("type").any { it.isJsonPrimitive && it.asString.equals("tailcat", ignoreCase = true) }
     }
-    require(!tailcat) { "Outbounds of type tailcat run only in debug builds" }
+    require(!tailcat) { NekoBox.application.getString(R.string.tailcat_outbound_hand_written) }
 }
 
 private fun buildNotice(text: String) = runOnMainDispatcher { Toast.makeText(NekoBox.application, text, Toast.LENGTH_LONG).show() }

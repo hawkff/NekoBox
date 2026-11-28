@@ -783,6 +783,7 @@
     <string name="tailcat_export_dependent">Правило %1$s направляет трафик в профиль Tailcat %2$s, который нельзя перенести в экспортированную конфигурацию.</string>
     <string name="tailcat_custom_conflict">Пользовательская конфигурация противоречит списку приложений профиля Tailcat %s. Уберите пользовательский JSON, который на него ссылается, или очистите список приложений профиля.</string>
     <string name="tailcat_custom_reserved">Пользовательская конфигурация меняет правила, которые Tailcat ставит первыми. Уберите пользовательский JSON, меняющий начало правил маршрутизации или DNS, или удалите профили Tailcat.</string>
+    <string name="tailcat_outbound_hand_written">Написанные вручную исходящие типа tailcat работают только в отладочных сборках. Профили Tailcat создают свои сами.</string>
     <string name="tailcat_address_invalid">Это не адрес Tailcat.</string>
     <string name="tailcat_address_legacy">Этот адрес Tailcat создан старой версией tailcat. Используйте адрес, который выводит текущая версия tailcat serve.</string>
     <string name="tailcat_key_invalid">Ключ этого устройства не подходит для Tailcat.</string>
