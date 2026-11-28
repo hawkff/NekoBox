@@ -26,6 +26,7 @@ import xyz.nekobyte.nekobox.aidl.TrafficData
 import xyz.nekobyte.nekobox.bg.proto.ProxyInstance
 import xyz.nekobyte.nekobox.bg.proto.RunningCore
 import xyz.nekobyte.nekobox.bg.proto.TAILSCALE_READY_TIMEOUT_MS
+import xyz.nekobyte.nekobox.bg.proto.TailcatAccess
 import xyz.nekobyte.nekobox.bg.proto.TestOutcome
 import xyz.nekobyte.nekobox.bg.proto.testRunningPath
 import xyz.nekobyte.nekobox.database.DataStore
@@ -58,6 +59,9 @@ const val PROFILE_NOT_RUNNING = "profile not in running configuration"
 
 // Binder error while the service has no running core: it is starting, stopping or stopped.
 const val CORE_NOT_STARTED = "core not started"
+
+/** Whether the VPN is stopped for good: stopped, no tunnel kept by the kill switch, no restart on its way. */
+internal fun vpnStoppedWithoutTunnel(state: BaseService.State, restarting: Boolean, gate: ServiceStopGate) = state == BaseService.State.Stopped && !restarting && !gate.holdTun && !gate.pendingRestart
 
 class BaseService {
 
@@ -357,9 +361,11 @@ class BaseService {
             val tag = proxy.config.profileTagMap[profileId]
                 ?: proxy.config.tailscaleEndpoints[profileId]?.tag
                 ?: error(PROFILE_NOT_RUNNING)
+            // A Tailcat outbound answers only its status responder and the computer's own ports.
+            val link = if (profileId in proxy.config.tailcatSidecars) TailcatAccess.STATUS_URL else DataStore.connectionTestURL
             return try {
                 awaitTailscaleNodes(proxy, profileId)
-                Libcore.urlTestOutbound(proxy.box, tag, DataStore.connectionTestURL, DataStore.connectionTestTimeout)
+                Libcore.urlTestOutbound(proxy.box, tag, link, DataStore.connectionTestTimeout)
             } catch (e: Exception) {
                 error(Protocols.genFriendlyMsg(e.readableMessage))
             }
@@ -395,6 +401,12 @@ class BaseService {
                 override fun sleep(ms: Long) = Thread.sleep(ms)
             }
             return testRunningPath(proxy.config, core, profileId, fingerprint, answerUrl).toString()
+        }
+
+        // Read on the main thread, where the service changes them; a service already gone answers false.
+        override fun stoppedWithoutTunnel(): Boolean {
+            fun read() = data?.let { vpnStoppedWithoutTunnel(it.state, it.restarting, it.stopGate) } == true
+            return if (Looper.getMainLooper().isCurrentThread) read() else runBlocking(Dispatchers.Main.immediate) { read() }
         }
 
         override fun tailscalePeers(profileId: Long): String {

@@ -6,6 +6,7 @@ import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.job
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.resetMain
@@ -127,6 +128,22 @@ class GuardedProcessPoolTest {
         assertTrue(gaveUp.await(5, TimeUnit.SECONDS))
         pool.coroutineContext.job.cancelAndJoin()
         assertFalse(fatal)
+        assertEquals(listOf("started"), File(out, "starts").readLines())
+    }
+
+    @Test
+    fun aChildRunOnceIsNotRestartedWhateverItsExitAndNeverCallsOnFatal() = runBlocking {
+        // Exit 3 is restarted under backoff; run once, it ends supervision as any other code does.
+        val (script, out) = folder.fakeChild("echo started >> \"\$OUT/starts\"\nsleep 1.2\nexit 3")
+        var fatal = false
+        val gaveUp = CountDownLatch(1)
+        val pool = GuardedProcessPool(onFatal = { fatal = true }, dispatcher = Dispatchers.IO)
+        val guard = pool.start(listOf(script.path), restart = GuardedProcessPool.Restart.Once, onGiveUp = { gaveUp.countDown() })
+        assertTrue(gaveUp.await(5, TimeUnit.SECONDS))
+        delay(1_500)
+        pool.coroutineContext.job.cancelAndJoin()
+        assertFalse(fatal)
+        assertEquals(1, guard.generations)
         assertEquals(listOf("started"), File(out, "starts").readLines())
     }
 
