@@ -430,6 +430,12 @@ class ConfigBuilderTailcatTest {
             """{"+outbounds":[{"type":"selector","tag":"sel","outbounds":["Mac"]}]}""" to conflict,
             """{"+outbounds":[{"type":"socks","tag":"via","server":"192.0.2.1","server_port":1080,"detour":"Mac"}]}""" to conflict,
             """{"dns":{"+servers":[{"type":"udp","tag":"evil","server":"192.0.2.53","detour":"Mac"}]}}""" to conflict,
+            // Every other dialer and option that names an outbound.
+            """{"ntp":{"enabled":true,"server":"time.example","detour":"Mac"}}""" to conflict,
+            """{"route":{"rule_set+":[{"type":"remote","tag":"rs","url":"https://rules.example/a.srs","download_detour":"Mac"}]}}""" to conflict,
+            """{"experimental":{"clash_api":{"external_ui_download_detour":"Mac"}}}""" to conflict,
+            """{"+outbounds":[{"type":"selector","tag":"sel","outbounds":["direct"],"default":"Mac"}]}""" to conflict,
+            """{"+endpoints":[{"type":"wireguard","tag":"wg","detour":"Mac"}]}""" to conflict,
             """{"dns":{"final":"$dnsTag"}}""" to conflict,
             """{"dns":{"rules+":[{"domain":["b.example"],"server":"$dnsTag"}]}}""" to conflict,
             """{"route":{"default_domain_resolver":"$dnsTag"}}""" to conflict,

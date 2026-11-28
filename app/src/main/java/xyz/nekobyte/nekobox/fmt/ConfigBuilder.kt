@@ -593,7 +593,8 @@ fun buildConfig(proxy: ProxyEntity, forTest: Boolean = false, forExport: Boolean
     // The Nebula network runs beside whatever profile is selected. Exports leave it out: its config
     // holds this device's key.
     val joinNebula = !forTest && !forExport && DataStore.nebulaEnabled && DataStore.nebulaConfig.isNotBlank()
-    val readableNames = mutableSetOf(TAG_DIRECT, TAG_BYPASS, TAG_BLOCK, TAG_MIXED, TAG_PROXY)
+    // The tunnel inbound's tag too: the Tailcat verifier takes every other string that equals a Tailcat tag for it.
+    val readableNames = mutableSetOf(TAG_DIRECT, TAG_BYPASS, TAG_BLOCK, TAG_MIXED, TAG_PROXY, TailcatConfig.TUN_INBOUND)
     if (joinNebula) readableNames += TAG_NEBULA
     val lookupCache = BuildLookupCache()
     val group = lookupCache.group(proxy.groupId)

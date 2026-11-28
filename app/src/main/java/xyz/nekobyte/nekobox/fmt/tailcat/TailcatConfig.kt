@@ -136,6 +136,74 @@ object TailcatConfig {
             users.all { (it as? JsonPrimitive)?.takeIf { value -> value.isNumber }?.asDouble?.let { value -> value % 1.0 == 0.0 && value.toInt() in uids } == true }
     }
 
+    // The key of an object the core reads as [name]; fields() of the object said it has no other spelling.
+    private fun JsonObject.key(name: String) = keySet().firstOrNull { it.lowercase() == name }
+
+    private fun JsonObject.child(name: String) = key(name)?.let { get(it) }
+
+    private fun JsonObject.drop(name: String) {
+        key(name)?.let { remove(it) }
+    }
+
+    private fun JsonObject.each(name: String, action: (JsonObject) -> Unit) = (child(name) as? JsonArray)?.forEach { (it as? JsonObject)?.let(action) }
+
+    private fun strings(element: JsonElement?): Sequence<String> = when (element) {
+        is JsonObject -> element.entrySet().asSequence().flatMap { strings(it.value) }
+        is JsonArray -> element.asSequence().flatMap { strings(it) }
+        is JsonPrimitive -> if (element.isString) sequenceOf(element.asString) else emptySequence()
+        else -> emptySequence()
+    }
+
+    private val RESOLVERS = setOf("domain_resolver", "default_domain_resolver")
+
+    // Resolvers name DNS servers, wherever they are.
+    private fun dropResolvers(element: JsonElement?) {
+        when (element) {
+            is JsonObject -> {
+                element.keySet().filter { it.lowercase() in RESOLVERS }.forEach { element.remove(it) }
+                element.entrySet().forEach { dropResolvers(it.value) }
+            }
+
+            is JsonArray -> element.forEach { dropResolvers(it) }
+
+            else -> {}
+        }
+    }
+
+    /**
+     * The first Tailcat tag of [permits] that [config] names anywhere but in the outbounds built for it ([generated]),
+     * as the outbound of a permit for its UIDs, or as the detour of a DNS server of [dnsPermits] dialed through it: a
+     * dialer's detour, a group's member, a default or any other option would send something there past the permits.
+     * The fields that name DNS servers, a server's own tag among them, are left out: those are names of another kind.
+     * The root, route, dns, their rules and DNS servers are read by fields() already.
+     */
+    private fun tailcatNamedOutside(config: JsonObject, generated: List<JsonObject>, permits: Map<String, Set<Int>>, dnsPermits: Map<String, String>): String? {
+        val rest = config.deepCopy()
+        for (name in listOf("outbounds", "endpoints")) {
+            val list = rest.child(name) as? JsonArray ?: continue
+            rest.add(rest.key(name)!!, JsonArray().apply { list.filter { item -> generated.none { it == item } }.forEach(::add) })
+        }
+        val route = rest.child("route") as JsonObject
+        route.each("rules") { rule ->
+            val fields = rule.fields()!!
+            val tag = fields.text("outbound")
+            if (tag != null && tag in permits && permits(fields, permits.getValue(tag))) rule.drop("outbound")
+            // A resolve action's server.
+            rule.drop("server")
+        }
+        val dns = rest.child("dns") as JsonObject
+        dns.each("servers") { server ->
+            val fields = server.fields()!!
+            val detour = fields.text("detour")
+            if (detour != null && detour in permits && dnsPermits[fields.text("tag")] == detour) server.drop("detour")
+            server.drop("tag")
+        }
+        dns.each("rules") { it.drop("server") }
+        dns.drop("final")
+        dropResolvers(rest)
+        return strings(rest).firstOrNull { it in permits }
+    }
+
     private fun occurrences(element: JsonElement?, text: String): Int = when (element) {
         is JsonObject -> element.entrySet().sumOf { occurrences(it.value, text) }
         is JsonArray -> element.sumOf { occurrences(it, text) }
@@ -181,10 +249,6 @@ object TailcatConfig {
         generated.firstOrNull { item -> tailcat.count { it == item } != 1 }?.let { return it["tag"].asString }
         // A hand-written one, which debug builds take, would reach a running sidecar past every permit.
         if (permits.isNotEmpty() && tailcat.size != generated.size) return RESERVED
-        for (item in items.filterNotNull()) {
-            val references = listOfNotNull(item.text("detour"), item.text("default")) + listable(item["outbounds"]).orEmpty().mapNotNull { (it as? JsonPrimitive)?.takeIf { value -> value.isString }?.asString }
-            references.firstOrNull { it in permits }?.let { return it }
-        }
         permits.keys.firstOrNull { tag -> items.count { it!!.text("tag") == tag } != 1 }?.let { return it }
         // Without a default named the core takes the first outbound and the first DNS server, which can be Tailcat's or
         // one dialed through it: every app's unmatched traffic or lookups would go there.
@@ -202,19 +266,8 @@ object TailcatConfig {
             if (builtFake.size != 1 || fake != builtFake) return RESERVED
         }
 
-        val routeRules = objects(route["rules"]) ?: return RESERVED
-        for (rule in routeRules) {
-            rule ?: return RESERVED
-            val tag = rule.text("outbound")?.takeIf { it in permits } ?: continue
-            if (!permits(rule, permits.getValue(tag))) return tag
-        }
-
-        val servers = objects(dns["servers"]) ?: return RESERVED
-        for (server in servers) {
-            server ?: return RESERVED
-            val detour = server.text("detour")?.takeIf { it in permits } ?: continue
-            if (dnsPermits[server.text("tag")] != detour) return detour
-        }
+        if (objects(route["rules"])?.all { it != null } != true || objects(dns["servers"])?.all { it != null } != true) return RESERVED
+        tailcatNamedOutside(config, generated, permits, dnsPermits)?.let { return it }
         val dnsRules = objects(dns["rules"]) ?: return RESERVED
         for ((serverTag, tag) in dnsPermits) {
             val uses = dnsRules.filter { it?.text("server") == serverTag }
