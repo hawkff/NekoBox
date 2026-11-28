@@ -63,7 +63,7 @@ class TailcatServiceDeviceTest {
     private lateinit var address: String
     private var saved: Saved? = null
 
-    private class Saved(val mode: String, val profile: Long, val asking: Boolean, val ipv6: Int, val lan: Boolean, val log: Int, val fakeIp: Boolean)
+    private class Saved(val mode: String, val profile: Long, val asking: Boolean, val ipv6: Int, val lan: Boolean, val log: Int, val fakeIp: Boolean, val killSwitch: Boolean)
 
     // The service's states, each change as it reports it: a reload is a Stopping between two Connected.
     private val states = CopyOnWriteArrayList<BaseService.State>()
@@ -90,7 +90,7 @@ class TailcatServiceDeviceTest {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             instrumentation.uiAutomation.grantRuntimePermission(context.packageName, Manifest.permission.POST_NOTIFICATIONS)
         }
-        saved = Saved(DataStore.serviceMode, DataStore.selectedProxy, DataStore.askForBackgroundUse, DataStore.ipv6Mode, DataStore.bypassLan, DataStore.logLevel, DataStore.enableFakeDns)
+        saved = Saved(DataStore.serviceMode, DataStore.selectedProxy, DataStore.askForBackgroundUse, DataStore.ipv6Mode, DataStore.bypassLan, DataStore.logLevel, DataStore.enableFakeDns, DataStore.killSwitch)
         runBlocking(Dispatchers.IO) {
             DataStore.serviceMode = Key.MODE_VPN
             DataStore.askForBackgroundUse = false
@@ -138,6 +138,7 @@ class TailcatServiceDeviceTest {
                         DataStore.bypassLan = it.lan
                         DataStore.logLevel = it.log
                         DataStore.enableFakeDns = it.fakeIp
+                        DataStore.killSwitch = it.killSwitch
                         DataStore.configurationStore.awaitWrites()
                     }
                 }
@@ -166,7 +167,11 @@ class TailcatServiceDeviceTest {
     private fun stopVpn() {
         if (DataStore.serviceState == BaseService.State.Stopped || service == null) return
         NekoBox.stopService(byUser = false)
-        await("the VPN to stop") { states.lastOrNull() == BaseService.State.Stopped || runCatching { service?.state }.getOrNull() == BaseService.State.Stopped.ordinal }
+        // The service's own word, twice: a kill switch retry passes through Stopped on its way to the next start.
+        repeat(2) {
+            await("the VPN to stop") { runCatching { service?.state }.getOrNull() == BaseService.State.Stopped.ordinal }
+            SystemClock.sleep(1_000)
+        }
     }
 
     private fun await(what: String, timeoutMillis: Long = 40_000, condition: () -> Boolean) = await({ what }, timeoutMillis, condition)
@@ -335,6 +340,27 @@ class TailcatServiceDeviceTest {
             assertTrue(routes.joinToString("\n"), routes.any { it.startsWith("$range dev tun") })
             stopVpn()
         }
+    }
+
+    @Test
+    fun theKillSwitchsTunnelBeforeAnyConfigRoutesTheIpv6FakeIpRangeBesideLanBypass() {
+        runBlocking(Dispatchers.IO) {
+            DataStore.ipv6Mode = IPv6Mode.ONLY
+            DataStore.bypassLan = true
+            DataStore.killSwitch = true
+            DataStore.configurationStore.awaitWrites()
+        }
+        // No config ever runs: a Tailcat profile is not one to connect with, so the start fails and the kill switch
+        // keeps its bare tunnel.
+        val mac = tailcat("W5 Mac", listOf("com.android.shell"))
+        val before = states.size
+        NekoBox.startService(mac, byUser = false)
+        var routes = emptyList<String>()
+        await({ "the bare tunnel's routes, now: ${routes.joinToString("; ")}" }) {
+            routes = shell("ip -6 route show table all").lines().filter { "tun" in it }
+            routes.any { it.startsWith("fc00::/18 dev tun") }
+        }
+        assertFalse(states.drop(before).contains(BaseService.State.Connected))
     }
 
     private fun call(operation: String, parameters: JSONObject = JSONObject()): JSONObject {

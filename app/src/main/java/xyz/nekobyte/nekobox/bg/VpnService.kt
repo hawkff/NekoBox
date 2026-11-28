@@ -29,6 +29,7 @@ class VpnService :
         const val PRIVATE_VLAN4_CLIENT = "172.19.0.1"
         const val PRIVATE_VLAN4_ROUTER = "172.19.0.2"
         const val FAKEDNS_VLAN4_CLIENT = "198.18.0.0"
+        const val FAKEDNS_VLAN6_CLIENT = "fc00::"
         const val PRIVATE_VLAN6_CLIENT = "fdfe:dcba:9876::1"
         const val PRIVATE_VLAN6_ROUTER = "fdfe:dcba:9876::2"
     }
@@ -210,9 +211,13 @@ class VpnService :
             }
             // A Nebula network on private addresses would fall outside the routes above.
             nebulaRoutes(ipv6Mode != IPv6Mode.DISABLE).forEach { builder.addRoute(it.address, it.prefixSize) }
-            // server.tailcat's FakeIP range in IPv6-only mode lies outside 2000::/3.
-            data.proxy?.takeIf { it.isInitialized() }?.config?.vpnRoutes?.forEach { route ->
-                Subnet.fromString(route)?.let { builder.addRoute(it.address, it.prefixSize) }
+            // server.tailcat's FakeIP range in IPv6-only mode lies outside 2000::/3. Before a config exists, as in the
+            // kill switch's bare tunnel, the IPv6 FakeIP range that holds it stands in.
+            val config = data.proxy?.takeIf { it.isInitialized() }?.config
+            if (config != null) {
+                config.vpnRoutes.forEach { route -> Subnet.fromString(route)?.let { builder.addRoute(it.address, it.prefixSize) } }
+            } else if (ipv6Mode == IPv6Mode.ONLY) {
+                builder.addRoute(FAKEDNS_VLAN6_CLIENT, 18)
             }
             builder.addRoute(PRIVATE_VLAN4_ROUTER, 32)
             builder.addRoute(FAKEDNS_VLAN4_CLIENT, 15)
