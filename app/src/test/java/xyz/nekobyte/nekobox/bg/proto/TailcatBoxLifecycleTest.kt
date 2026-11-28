@@ -244,6 +244,25 @@ class TailcatBoxLifecycleTest {
     }
 
     @Test
+    fun aReleaseThatStartedAChildBeforeTheStartReachedItsProfileKeepsTheOnlyOne() = runBlocking {
+        val (listening, _) = listeningChild()
+        val other = TailcatSidecar("Term", "tailcat/8-test.sock", "{}", null)
+        val service = Probe(linkedMapOf(10L to keyless, 8L to other), listening, connectionTest = false)
+        service.init()
+        // Term was held before the start, and its release has started its child before the start gets to it.
+        service.holdTailcat(listOf(8L), TailcatHold.Unavailable)
+        service.releaseTailcat(listOf(8L))
+        val recovered = withTimeout(5_000L) {
+            while (synchronized(service.tailcatProcesses) { service.tailcatProcesses[8L] } == null) delay(20)
+            synchronized(service.tailcatProcesses) { service.tailcatProcesses.getValue(8L) }
+        }
+        service.startTailcat()
+        assertTrue(synchronized(service.tailcatProcesses) { service.tailcatProcesses[8L] } === recovered)
+        assertEquals(listOf(8L, 10L), service.startedIds.sorted())
+        service.close()
+    }
+
+    @Test
     fun aSidecarThatListensAfterTheServicesDeadlineIsNoLongerDown() = runBlocking {
         val (late, _) = folder.fakeChild("read -r line\nsleep 3\necho '{\"event\":\"listening\"}'\nwhile read -r line; do :; done")
         val service = Probe(linkedMapOf(10L to keyless), late, connectionTest = false)

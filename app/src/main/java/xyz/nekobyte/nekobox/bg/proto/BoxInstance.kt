@@ -330,7 +330,8 @@ abstract class BoxInstance(val profile: ProxyEntity) : Closeable {
                 continue
             }
             if (tailcatHeld.containsKey(id)) continue
-            installTailcatSidecar(id, TailcatSidecarProcess(sidecar, ::onTailcatChanged))
+            // Into an empty place only: a release that ran first may have started this profile's child already.
+            installTailcatSidecar(id, TailcatSidecarProcess(sidecar, ::onTailcatChanged), replacing = null)
         }
         // The children started here: a release may put another in the map meanwhile, on another thread.
         val processes = synchronized(tailcatProcesses) { tailcatProcesses.values.toList() }
@@ -359,21 +360,23 @@ abstract class BoxInstance(val profile: ProxyEntity) : Closeable {
     }
 
     /**
-     * Puts [process] in [id]'s place and starts it, all in one step with the core's close and with holds; false when it
-     * was not installed. Never while closing (whatever is in place by then the close stops), never for a key this core
-     * did not reserve (its key runs in another child). Without [release] not while the profile is held; with one only
-     * while the hold it names is still the profile's and its child still the one in place, which ends the hold.
+     * Puts [process] in [id]'s place in place of [replacing] (null: an empty place) and starts it, all in one step with
+     * the core's close, with holds and with other installations; false when it was not installed. Never while closing
+     * (whatever is in place by then the close stops), never when another child is in place, never for a key this core
+     * did not reserve (its key runs in another child). Without [generation] not while the profile is held; with one
+     * only while that hold is still the profile's, which this ends.
      */
     internal fun installTailcatSidecar(
         id: Long,
         process: TailcatSidecarProcess,
-        release: TailcatRelease? = null,
+        replacing: TailcatSidecarProcess?,
+        generation: Long? = null,
         start: (TailcatSidecarProcess) -> Unit = { startSidecar(it, tailcatProtectPath()) },
     ): Boolean = synchronized(tailcatProcesses) {
-        if (tailcatClosing) return false
+        if (tailcatClosing || tailcatProcesses[id] !== replacing) return false
         val held = tailcatHeld.containsKey(id)
-        if (release == null && held) return false
-        if (release != null && (!held || tailcatProcesses[id] !== release.old || tailcatHoldGenerations[id] != release.generation)) return false
+        if (generation == null && held) return false
+        if (generation != null && (!held || tailcatHoldGenerations[id] != generation)) return false
         val identity = config.tailcatSidecars[id]?.identity
         if (identity != null && synchronized(tailcatReservations) { identity !in tailcatReservations }) {
             // Nothing to apply: the profile stays without a child, for its key.
@@ -426,7 +429,7 @@ abstract class BoxInstance(val profile: ProxyEntity) : Closeable {
             GlobalScope.launch(Dispatchers.IO) {
                 release.old?.state?.first { it == TailcatSidecarProcess.State.Stopped }
                 val process = TailcatSidecarProcess(sidecar, ::onTailcatChanged)
-                val installed = installTailcatSidecar(id, process, release)
+                val installed = installTailcatSidecar(id, process, release.old, release.generation)
                 onTailcatChanged()
                 // The same wait as at the start: one still silent then is down until it listens.
                 if (installed && !isConnectionTest) {

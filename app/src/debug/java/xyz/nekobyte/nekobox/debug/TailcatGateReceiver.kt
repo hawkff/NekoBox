@@ -227,7 +227,7 @@ internal object TailcatGate {
         check(running.stop(stopConfirmMillis)) { "the profile's sidecar has not exited yet" }
         val restarted = TailcatSidecarProcess(TailcatSidecar(sidecar.tag, sidecar.socket, config, sidecar.identity), core::onTailcatChanged)
         val executable = spec.optString("executable").ifEmpty { null }
-        val installed = core.installTailcatSidecar(id, restarted) {
+        val installed = core.installTailcatSidecar(id, restarted, replacing = running) {
             if (executable == null) core.startSidecar(it, protectPath) else it.start(executable, protectPath, GuardedProcessPool.Restart.Backoff, core.onSidecarExit)
         }
         check(installed) { "the VPN is stopping, or the profile is held for a package change" }

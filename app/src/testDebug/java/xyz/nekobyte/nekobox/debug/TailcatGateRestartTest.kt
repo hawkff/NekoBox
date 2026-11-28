@@ -123,7 +123,7 @@ class TailcatGateRestartTest {
                 child.destroyForcibly()
             }
         }
-        core.installTailcatSidecar(7L, first) { it.start(stubborn.path, "protect_path") }
+        core.installTailcatSidecar(7L, first, replacing = null) { it.start(stubborn.path, "protect_path") }
         assertTrue(first.awaitListening())
         TailcatGate.runningCore = { core }
         val spec = folder.newFile().apply {
@@ -140,6 +140,6 @@ class TailcatGateRestartTest {
         assertFalse(File(replacementOut, "started").exists())
         assertTrue(core.tailcatProcesses.isEmpty())
         assertEquals(TailcatSidecarProcess.State.Stopped, first.state.value)
-        assertFalse(core.installTailcatSidecar(7L, TailcatSidecarProcess(sidecar)) { error("must not start") })
+        assertFalse(core.installTailcatSidecar(7L, TailcatSidecarProcess(sidecar), replacing = null) { error("must not start") })
     }
 }
