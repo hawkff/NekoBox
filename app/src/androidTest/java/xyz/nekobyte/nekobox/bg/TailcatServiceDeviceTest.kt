@@ -1,0 +1,327 @@
+package xyz.nekobyte.nekobox.bg
+
+import android.Manifest
+import android.app.Notification
+import android.app.NotificationManager
+import android.content.Intent
+import android.os.Build
+import android.os.ParcelFileDescriptor
+import android.os.SystemClock
+import androidx.test.core.app.ActivityScenario
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.platform.app.InstrumentationRegistry
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.runBlocking
+import org.json.JSONArray
+import org.json.JSONObject
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Assume.assumeTrue
+import org.junit.Before
+import org.junit.Test
+import org.junit.runner.RunWith
+import xyz.nekobyte.nekobox.IPv6Mode
+import xyz.nekobyte.nekobox.Key
+import xyz.nekobyte.nekobox.NekoBox
+import xyz.nekobyte.nekobox.R
+import xyz.nekobyte.nekobox.aidl.INekoBoxService
+import xyz.nekobyte.nekobox.api.LocalApiAccess
+import xyz.nekobyte.nekobox.api.LocalApiService
+import xyz.nekobyte.nekobox.bg.proto.UrlTest
+import xyz.nekobyte.nekobox.database.DataStore
+import xyz.nekobyte.nekobox.database.ProfileDatabase
+import xyz.nekobyte.nekobox.database.ProxyEntity
+import xyz.nekobyte.nekobox.fmt.tailcat.TailcatTools
+import xyz.nekobyte.nekobox.ui.MainActivity
+import xyz.nekobyte.nekobox.ui.TailcatRowStates
+import java.io.File
+import java.net.Socket
+import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.atomic.AtomicBoolean
+import kotlin.concurrent.thread
+
+/**
+ * The service runs Tailcat profiles beside its selected one (plan W5): a profile made through the local API serves
+ * the shell (UID 2000, in its apps) on a `tailcat serve` peer, its row test shows a latency through the service's own
+ * sidecar, a stop leaves no child and no socket, inert profiles tell why in the notification and to the screens, a
+ * granted app's reinstall reloads the VPN while an unrelated install does not, and a relay list that cannot be fetched
+ * leaves the profile not ready and the VPN up. The harness puts the peer's address in files/tailcat-w5-peer.addr and
+ * the probe apps in /data/local/tmp; nothing here prints the address or a key.
+ */
+@RunWith(AndroidJUnit4::class)
+class TailcatServiceDeviceTest {
+    private val instrumentation = InstrumentationRegistry.getInstrumentation()
+    private val context = instrumentation.targetContext
+    private val upstream = SocksUpstream("w5-upstream-ok")
+    private val api = LocalApiAccess.fresh().copy(port = 19093)
+    private var apiBefore: LocalApiAccess.Config? = null
+    private var activity: ActivityScenario<MainActivity>? = null
+    private var groupId = 0L
+    private var main = 0L
+    private lateinit var address: String
+    private var saved: Saved? = null
+
+    private class Saved(val mode: String, val profile: Long, val asking: Boolean, val ipv6: Int, val lan: Boolean)
+
+    // The service's states, each change as it reports it: a reload is a Stopping between two Connected.
+    private val states = CopyOnWriteArrayList<BaseService.State>()
+    private val watching = NekoBoxConnection(NekoBoxConnection.CONNECTION_ID_SHORTCUT)
+
+    @Volatile private var service: INekoBoxService? = null
+    private val watcher = object : NekoBoxConnection.Callback {
+        override fun stateChanged(state: BaseService.State, profileName: String?, msg: String?) {
+            states += state
+        }
+
+        override fun onServiceConnected(service: INekoBoxService) {
+            this@TailcatServiceDeviceTest.service = service
+        }
+    }
+
+    @Before
+    fun setUp() {
+        // This scenario owns a disposable emulator with peers on its instance, not a physical install.
+        assumeTrue(Build.MODEL.contains("sdk_gphone") || Build.FINGERPRINT.startsWith("generic"))
+        val peer = File(context.filesDir, "tailcat-w5-peer.addr")
+        assumeTrue("no peer address", peer.isFile)
+        address = peer.readText().trim()
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            instrumentation.uiAutomation.grantRuntimePermission(context.packageName, Manifest.permission.POST_NOTIFICATIONS)
+        }
+        saved = Saved(DataStore.serviceMode, DataStore.selectedProxy, DataStore.askForBackgroundUse, DataStore.ipv6Mode, DataStore.bypassLan)
+        runBlocking(Dispatchers.IO) {
+            DataStore.serviceMode = Key.MODE_VPN
+            DataStore.askForBackgroundUse = false
+            DataStore.configurationStore.awaitWrites()
+        }
+        apiBefore = LocalApiAccess.read(context)
+        LocalApiAccess.write(context, api)
+        activity = ActivityScenario.launch(MainActivity::class.java)
+        await("the local API") { runCatching { call("app.status").has("package") }.getOrDefault(false) }
+        groupId = call("groups.create", JSONObject().put("name", "W5 Tailcat")).getLong("id")
+        main = call(
+            "profiles.create",
+            JSONObject().put("groupId", groupId).put("type", 0)
+                .put("configuration", JSONObject().put("name", "W5 upstream").put("serverAddress", "127.0.0.1").put("serverPort", upstream.port)),
+        ).getLong("id")
+        runBlocking(Dispatchers.IO) {
+            DataStore.selectedProxy = main
+            DataStore.configurationStore.awaitWrites()
+        }
+        watching.connect(context, watcher)
+        await("the service binder") { service != null }
+    }
+
+    @After
+    fun tearDown() {
+        try {
+            stopVpn()
+        } finally {
+            watching.disconnect(context)
+            upstream.close()
+            try {
+                if (groupId != 0L) call("groups.delete", JSONObject().put("id", groupId).put("confirm", true))
+            } finally {
+                LocalApiAccess.write(context, apiBefore ?: api.copy(enabled = false))
+                context.stopService(Intent(context, LocalApiService::class.java))
+                activity?.close()
+                runBlocking(Dispatchers.IO) {
+                    saved?.let {
+                        DataStore.serviceMode = it.mode
+                        DataStore.selectedProxy = it.profile
+                        DataStore.askForBackgroundUse = it.asking
+                        DataStore.ipv6Mode = it.ipv6
+                        DataStore.bypassLan = it.lan
+                        DataStore.configurationStore.awaitWrites()
+                    }
+                }
+            }
+        }
+    }
+
+    // A Tailcat profile made as a client of the local API makes it: the address and the key go in its configuration.
+    private fun tailcat(name: String, apps: List<String>, key: String? = null, relayList: String? = null): Long = call(
+        "profiles.create",
+        JSONObject().put("groupId", groupId).put("type", ProxyEntity.TYPE_TAILCAT).put(
+            "configuration",
+            JSONObject().put("name", name).put("address", address).put("apps", JSONArray(apps)).apply {
+                key?.let { put("clientPrivateKey", it) }
+                relayList?.let { put("derpMapUrl", it) }
+            },
+        ),
+    ).getLong("id")
+
+    private fun startVpn() {
+        val before = states.size
+        NekoBox.startService(main, byUser = false)
+        await("the VPN to connect") { states.drop(before).contains(BaseService.State.Connected) }
+    }
+
+    private fun stopVpn() {
+        if (DataStore.serviceState == BaseService.State.Stopped || service == null) return
+        NekoBox.stopService(byUser = false)
+        await("the VPN to stop") { states.lastOrNull() == BaseService.State.Stopped || runCatching { service?.state }.getOrNull() == BaseService.State.Stopped.ordinal }
+    }
+
+    private fun await(what: String, timeoutMillis: Long = 40_000, condition: () -> Boolean) {
+        val deadline = SystemClock.elapsedRealtime() + timeoutMillis
+        while (!condition()) {
+            check(SystemClock.elapsedRealtime() < deadline) { "Timed out waiting for $what" }
+            SystemClock.sleep(200)
+        }
+    }
+
+    private fun shell(command: String): String = ParcelFileDescriptor.AutoCloseInputStream(instrumentation.uiAutomation.executeShellCommand(command)).use {
+        it.readBytes().toString(Charsets.UTF_8)
+    }
+
+    // One HTTP/1.0 request from the shell's UID (2000), by name, as an app in the profile's list makes it.
+    private fun shellGet(host: String, port: Int): String {
+        val (output, input) = instrumentation.uiAutomation.executeShellCommandRw("nc -w 20 $host $port")
+        ParcelFileDescriptor.AutoCloseOutputStream(input).use { it.write("GET / HTTP/1.0\r\nHost: $host\r\n\r\n".toByteArray()) }
+        return ParcelFileDescriptor.AutoCloseInputStream(output).use { it.readBytes().toString(Charsets.UTF_8) }
+    }
+
+    private fun sidecars() = shell("pgrep -f libtailcat.so").lines().filter { it.isNotBlank() }.toSet()
+
+    private fun tailcatStates(): JSONObject = JSONObject(checkNotNull(service).tailcatStates())
+
+    private fun notificationText(): String {
+        val notification = context.getSystemService(NotificationManager::class.java).activeNotifications.firstOrNull { it.id == ServiceNotification.notificationId }?.notification ?: return ""
+        return listOfNotNull(notification.extras.getCharSequence(Notification.EXTRA_TEXT), notification.extras.getCharSequence(Notification.EXTRA_BIG_TEXT)).joinToString("\n")
+    }
+
+    @Test
+    fun aProfileMadeThroughTheApiServesTheShellItsRowTestShowsALatencyAndAStopLeavesNothing() {
+        val key = runBlocking { TailcatTools.generateKey() }
+        val mac = tailcat("W5 Mac", listOf("com.android.shell"), key = key.privateKey)
+        startVpn()
+        await("the shell to reach the computer's port", 60_000) { shellGet("server.tailcat", 8080).contains("tailcat-w5-ok") }
+        assertEquals("{}", tailcatStates().toString())
+
+        // The row's test goes through the service's sidecar: no second child with the key, ever, while it runs.
+        val running = sidecars()
+        assertEquals(1, running.size)
+        val seen = CopyOnWriteArrayList<Set<String>>()
+        val testing = AtomicBoolean(true)
+        val sampler = thread {
+            while (testing.get()) {
+                seen += sidecars()
+                SystemClock.sleep(50)
+            }
+        }
+        val profile = checkNotNull(ProfileDatabase.proxyDao.getById(mac))
+        val latency = try {
+            runBlocking(Dispatchers.IO) { UrlTest { service }.doTest(profile) }
+        } finally {
+            testing.set(false)
+            sampler.join()
+        }
+        assertTrue("latency $latency", latency > 0)
+        assertTrue(seen.isNotEmpty())
+        assertTrue(seen.all { it == running })
+        // Other traffic of the listed app keeps to the selected profile.
+        assertTrue(shellGet("192.0.2.7", 80).contains("w5-upstream-ok"))
+        assertTrue(upstream.asked.contains("192.0.2.7:80"))
+
+        stopVpn()
+        await("the sidecar to exit", 10_000) { sidecars().isEmpty() }
+        val sockets = File(context.noBackupFilesDir, "tailcat").listFiles().orEmpty().filter { it.name.endsWith(".sock") }
+        assertEquals(emptyList<File>(), sockets)
+    }
+
+    @Test
+    fun aSecondProfileWithTheSameKeyIsInertAndSaysWhyInTheNotificationAndToTheScreens() {
+        val key = runBlocking { TailcatTools.generateKey() }
+        tailcat("W5 Mac", listOf("com.android.shell"), key = key.privateKey)
+        val twin = tailcat("W5 Twin", listOf("gate.probe.b"), key = key.privateKey)
+        startVpn()
+        val reason = context.getString(R.string.tailcat_key_shared, "W5 Mac")
+        await("the service to name the inert profile") { tailcatStates().optString(twin.toString()) == reason }
+        assertEquals(1, tailcatStates().length())
+        await("the notification line") { notificationText().contains(context.getString(R.string.tailcat_inert_line, "W5 Twin", reason)) }
+        // The screens: a bound main screen keeps what the row shows.
+        await("the row's state") { TailcatRowStates.reasons[twin] == reason }
+        assertEquals(1, sidecars().size)
+        stopVpn()
+        assertEquals("{}", tailcatStates().toString())
+        await("the row's state to clear") { TailcatRowStates.reasons.isEmpty() }
+    }
+
+    @Test
+    fun aGrantedAppsReinstallReloadsTheVpnAndAnUnrelatedInstallDoesNot() {
+        tailcat("W5 Mac", listOf("com.android.shell", "gate.probe.a"), key = runBlocking { TailcatTools.generateKey() }.privateKey)
+        startVpn()
+        fun stops() = states.count { it == BaseService.State.Stopping }
+        val before = stops()
+        // gate.probe.b is no profile's: replacing it keeps the VPN as it is.
+        assertTrue(shell("pm install -r -t /data/local/tmp/w5-probe-b.apk").contains("Success"))
+        SystemClock.sleep(3_000)
+        assertEquals(before, stops())
+        assertEquals(BaseService.State.Connected, states.last())
+
+        // Its UID is free from now on: Android may give it to the next app it installs.
+        assertTrue(shell("pm uninstall gate.probe.a").contains("Success"))
+        await("a reload after the removal") { stops() == before + 1 && states.last() == BaseService.State.Connected }
+        SystemClock.sleep(2_000)
+        assertEquals(before + 1, stops())
+        // Installed again under the UID Android picks now: the config built without it reloads once more.
+        assertTrue(shell("pm install -t /data/local/tmp/w5-probe-a.apk").contains("Success"))
+        await("a reload after the install") { stops() == before + 2 && states.last() == BaseService.State.Connected }
+    }
+
+    @Test
+    fun aRelayListThatCannotBeFetchedLeavesTheProfileNotReadyAndTheVpnUp() {
+        // A name no resolver answers: the sidecar asks the core's Direct DNS for it and gets nothing.
+        val mac = tailcat("W5 Mac", listOf("com.android.shell"), relayList = "https://relay-list.invalid/derpmap.json")
+        startVpn()
+        // The tunnel starts with the first connection; the list fetch fails it.
+        assertFalse(shellGet("server.tailcat", 8080).contains("tailcat-w5-ok"))
+        val reason = context.getString(R.string.tailcat_relay_list_unavailable)
+        await("the relay list state") { tailcatStates().optString(mac.toString()) == reason }
+        await("the notification line") { notificationText().contains(context.getString(R.string.tailcat_inert_line, "W5 Mac", reason)) }
+        // The VPN and everything else on it carry on.
+        assertEquals(BaseService.State.Connected, states.last())
+        assertTrue(shellGet("192.0.2.8", 80).contains("w5-upstream-ok"))
+        // The next connection fetches the list again, and fails the same way.
+        assertFalse(shellGet("server.tailcat", 8080).contains("tailcat-w5-ok"))
+        assertEquals(reason, tailcatStates().optString(mac.toString()))
+        assertEquals(1, sidecars().size)
+    }
+
+    @Test
+    fun inIpv6OnlyModeTheVpnRoutesServerTailcatsFakeIpRangeBesideLanBypass() {
+        runBlocking(Dispatchers.IO) {
+            DataStore.ipv6Mode = IPv6Mode.ONLY
+            DataStore.bypassLan = true
+            DataStore.configurationStore.awaitWrites()
+        }
+        tailcat("W5 Mac", listOf("com.android.shell"))
+        startVpn()
+        val routes = shell("ip -6 route show table all")
+        assertTrue(routes.lines().filter { "tun" in it }.joinToString("\n"), routes.lines().any { it.startsWith("fc00::/126") && "tun" in it })
+    }
+
+    private fun call(operation: String, parameters: JSONObject = JSONObject()): JSONObject {
+        val response = JSONObject(exchange("POST /v1/$operation", parameters.toString()))
+        // The API's error carries no configuration; the address stays out of the failure text.
+        check(!response.has("error")) { "$operation: ${response.getJSONObject("error").optString("code")}" }
+        return response.getJSONObject("result")
+    }
+
+    /**
+     * One HTTP/1.0 exchange over a plain socket. The test runs in the app's process, whose network security policy
+     * refuses cleartext to every host; a socket is outside that policy, as the API's clients in other apps are.
+     */
+    private fun exchange(request: String, body: String): String {
+        Socket("127.0.0.1", api.port).use { socket ->
+            socket.soTimeout = 30_000
+            val payload = body.toByteArray()
+            val head = "$request HTTP/1.0\r\nHost: 127.0.0.1:${api.port}\r\nAuthorization: Bearer ${api.token}\r\nContent-Type: application/json\r\nContent-Length: ${payload.size}\r\n\r\n"
+            socket.getOutputStream().apply { write(head.toByteArray() + payload) }.flush()
+            return socket.getInputStream().readBytes().toString(Charsets.UTF_8).substringAfter("\r\n\r\n")
+        }
+    }
+}
