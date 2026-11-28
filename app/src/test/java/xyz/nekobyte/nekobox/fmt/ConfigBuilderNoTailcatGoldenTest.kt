@@ -34,26 +34,29 @@ class ConfigBuilderNoTailcatGoldenTest {
         PackageCache.packageMap = mapOf("test.ssh" to 10001)
     }
 
+    private fun socks(group: Long, name: String, address: String) = ProxyEntity(groupId = group).apply {
+        putBean(
+            SOCKSBean().apply {
+                serverAddress = address
+                serverPort = 1080
+                protocol = 2
+                this.name = name
+                initializeDefaultValues()
+            },
+        )
+        id = ProfileDatabase.proxyDao.addProxy(this)
+    }
+
     @Test
     fun vpnConfig_isWhatItWasBeforeTailcat() {
-        val main = ConfigBuilderTestEnv.io {
-            val group = ProfileDatabase.groupDao.createGroup(ProxyGroup())
-            ProxyEntity(groupId = group).apply {
-                putBean(
-                    SOCKSBean().apply {
-                        serverAddress = "192.0.2.10"
-                        serverPort = 1080
-                        protocol = 2
-                        name = "main"
-                        initializeDefaultValues()
-                    },
-                )
-                id = ProfileDatabase.proxyDao.addProxy(this)
-            }
-        }
+        val group = ConfigBuilderTestEnv.io { ProfileDatabase.groupDao.createGroup(ProxyGroup()) }
+        val main = ConfigBuilderTestEnv.io { socks(group, "main", "192.0.2.10") }
+        // A profile named like the tunnel inbound keeps that name as its tag.
+        val tunIn = ConfigBuilderTestEnv.io { socks(group, "tun-in", "192.0.2.11") }
         ConfigBuilderTestEnv.io {
             ProfileDatabase.rulesDao.createRule(RuleEntity(name = "apps", packages = setOf("test.ssh"), domains = "apps.example", outbound = -1, enabled = true, userOrder = 0))
             ProfileDatabase.rulesDao.createRule(RuleEntity(name = "block", domains = "ads.example", outbound = -2, enabled = true, userOrder = 1))
+            ProfileDatabase.rulesDao.createRule(RuleEntity(name = "named", domains = "named.example", outbound = tunIn.id, enabled = true, userOrder = 2))
         }
         val config = ConfigBuilderTestEnv.io { buildConfig(main) }.config
         File("build/golden-actual").apply { mkdirs() }.resolve("no-tailcat-vpn.json").writeText(config)

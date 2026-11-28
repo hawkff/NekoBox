@@ -99,6 +99,19 @@
       }
     },
     {
+      "server": "192.0.2.11",
+      "server_port": 1080,
+      "version": "5",
+      "username": "",
+      "password": "",
+      "type": "socks",
+      "tag": "tun-in",
+      "domain_resolver": {
+        "server": "dns-direct",
+        "strategy": "prefer_ipv4"
+      }
+    },
+    {
       "type": "direct",
       "tag": "direct"
     },
@@ -136,6 +149,12 @@
           "ads.example"
         ],
         "action": "reject"
+      },
+      {
+        "domain_suffix": [
+          "named.example"
+        ],
+        "outbound": "tun-in"
       },
       {
         "ip_cidr": [

@@ -289,6 +289,17 @@ class ConfigBuilderTailcatTest {
     }
 
     @Test
+    fun profilesNamedLikeTheTunnelInbound_onlyTheTailcatOneIsRenamed() {
+        main = socks("tun-in")
+        tailcat("tun-in", "test.ssh")
+        val result = build()
+        val tags = outbounds(JSONObject(result.config)).associate { it.getString("tag") to it.getString("type") }
+        assertEquals("socks", tags["tun-in"])
+        assertEquals("tailcat", tags["tun-in-1"])
+        assertJson(serverRule("tun-in-1", 10001), routeRules(JSONObject(result.config))[1])
+    }
+
+    @Test
     fun aReinstallDuringTheBuild_leavesGrantsRulesAndUidsAgreed() {
         val before = PackageCache.packageMap
         // test.ssh is reinstalled under a new UID right after the build first reads the packages.
