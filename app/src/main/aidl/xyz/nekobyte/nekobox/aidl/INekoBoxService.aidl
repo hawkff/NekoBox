@@ -57,4 +57,8 @@ interface INekoBoxService {
   // cannot be compared, or only how the path runs differs; "stopping" when the core is not running; "no_handshake"
   // when the test timed out on a server of the path that completed no handshake; "failed" with "error".
   String testWireGuardProfile(long profileId, String fingerprint, String answerUrl, String testUrl, int timeoutMs);
+
+  // Whether the VPN is stopped for good: no tunnel kept by the kill switch and no restart on its way. Only then may a
+  // Tailcat connection test's sidecar leave without socket protection.
+  boolean stoppedWithoutTunnel();
 }

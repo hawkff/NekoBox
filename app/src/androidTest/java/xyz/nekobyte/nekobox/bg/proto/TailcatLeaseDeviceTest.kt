@@ -184,15 +184,13 @@ class TailcatLeaseDeviceTest {
     }
 
     @Test
-    fun theTestsProtectServerProtectsAsThisProcessDoesWhenTheRequestArrives() {
+    fun theTestsProtectServerLetsASocketGoUnprotectedOnlyWhenTheServiceSaysTheVpnIsStoppedForGood() {
         // Its protocol: one descriptor in, byte 1 out; nothing out on a failure.
         val calls = AtomicInteger()
         TailcatProbeProtect { calls.incrementAndGet() }.use { assertEquals(1, request(it.name)) }
         assertEquals(1, calls.get())
         TailcatProbeProtect { throw IOException("refused") }.use { assertEquals(-1, request(it.name)) }
 
-        // As this process's own cores: a known stopped service needs no protection. A VPN that starts during the test
-        // covers the child's later sockets through the service's protect server, and its absence fails them.
         val state = DataStore.serviceState
         val protected = AtomicInteger()
         val native = NativeInterface()
@@ -201,13 +199,22 @@ class TailcatLeaseDeviceTest {
                 protected.incrementAndGet()
             }
         }
+        var stoppedForGood = true
         initCore(counting)
         try {
-            TailcatProbeProtect().use { server ->
-                DataStore.serviceState = BaseService.State.Stopped
+            Libcore.serveProtect(false)
+            TailcatProbeProtect(tailcatTestProtection(stopped = { stoppedForGood })).use { server ->
+                // No protect server and the service says the VPN is stopped for good: nothing to protect from.
                 assertEquals(1, request(server.name))
                 assertEquals(0, protected.get())
-                DataStore.serviceState = BaseService.State.Connecting
+                // A callback that has not arrived yet: this process still thinks Stopped, the service does not (a
+                // start on its way, or a kill switch restart holding the tunnel). Refused. Idle is no stop either.
+                stoppedForGood = false
+                for (cached in listOf(BaseService.State.Stopped, BaseService.State.Idle)) {
+                    DataStore.serviceState = cached
+                    assertEquals(-1, request(server.name))
+                }
+                // The service's protect server is up (a VPN that started during the test): protected through it.
                 Libcore.serveProtect(true)
                 assertEquals(1, request(server.name))
                 assertEquals(1, protected.get())

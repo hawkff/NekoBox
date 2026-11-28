@@ -74,7 +74,11 @@ class TestInstance(
     private val answerUrl: String? = null,
     // Whether the VPN is starting or stopping, read as the request is sent.
     private val vpnChanging: () -> Boolean = { false },
+    // Whether the service says the VPN is stopped with no tunnel held, for the protect server of a Tailcat sidecar.
+    private val serviceStopped: () -> Boolean = { false },
 ) : BoxInstance(profile) {
+
+    override fun vpnStopped() = serviceStopped()
 
     /** What [answerUrl] said, after [doTest]; null when it was not asked or could not be read. */
     var answer: String? = null

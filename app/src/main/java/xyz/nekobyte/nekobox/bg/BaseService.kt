@@ -60,6 +60,9 @@ const val PROFILE_NOT_RUNNING = "profile not in running configuration"
 // Binder error while the service has no running core: it is starting, stopping or stopped.
 const val CORE_NOT_STARTED = "core not started"
 
+/** Whether the VPN is stopped for good: stopped, no tunnel kept by the kill switch, no restart on its way. */
+internal fun vpnStoppedWithoutTunnel(state: BaseService.State, restarting: Boolean, gate: ServiceStopGate) = state == BaseService.State.Stopped && !restarting && !gate.holdTun && !gate.pendingRestart
+
 class BaseService {
 
     enum class State(
@@ -398,6 +401,12 @@ class BaseService {
                 override fun sleep(ms: Long) = Thread.sleep(ms)
             }
             return testRunningPath(proxy.config, core, profileId, fingerprint, answerUrl).toString()
+        }
+
+        // Read on the main thread, where the service changes them; a service already gone answers false.
+        override fun stoppedWithoutTunnel(): Boolean {
+            fun read() = data?.let { vpnStoppedWithoutTunnel(it.state, it.restarting, it.stopGate) } == true
+            return if (Looper.getMainLooper().isCurrentThread) read() else runBlocking(Dispatchers.Main.immediate) { read() }
         }
 
         override fun tailscalePeers(profileId: Long): String {

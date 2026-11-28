@@ -52,7 +52,7 @@ class UrlTest(private val service: () -> INekoBoxService?) {
     // A Tailcat profile is tested on its status responder: through the VPN's sidecar when the VPN runs it as saved (the
     // path check that WireGuard tests use), else with a sidecar of the test's own.
     private suspend fun tailcat(profile: ProxyEntity, prepared: ConfigBuildResult, answerUrl: String?): Pair<Int, String?> = TailcatAccess.run({ viaRunningCore(profile, prepared, answerUrl, TailcatAccess.STATUS_URL) }) {
-        val instance = TestInstance(profile, TailcatAccess.STATUS_URL, timeout, prepared, answerUrl)
+        val instance = TestInstance(profile, TailcatAccess.STATUS_URL, timeout, prepared, answerUrl, serviceStopped = ::serviceStoppedWithoutTunnel)
         instance.doTest() to instance.answer
     }
 
@@ -68,6 +68,9 @@ class UrlTest(private val service: () -> INekoBoxService?) {
         if (wireGuard && request != null && request.timedOut && request.duringVpnChange) throw vpnChanging(e)
         throw e
     }
+
+    // Whether the service itself says the VPN is stopped for good; false when it cannot be asked.
+    internal fun serviceStoppedWithoutTunnel() = runCatching { service()?.stoppedWithoutTunnel() }.getOrNull() == true
 
     // Whether the service is starting or stopping now, read as a test's own core sends its request.
     internal fun serviceChanging(): Boolean {

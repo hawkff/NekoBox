@@ -135,8 +135,11 @@ abstract class BoxInstance(val profile: ProxyEntity) : Closeable {
         }
     }
 
+    /** Whether the service says the VPN is stopped with no tunnel held; a test's protect server asks. */
+    internal open fun vpnStopped(): Boolean = false
+
     /** TAILCAT_PROTECT_PATH of this core's sidecars: a test's own protect server, which [close] closes after them. */
-    internal open fun tailcatProtectPath(): String? = (tailcatProtect ?: TailcatProbeProtect().also { tailcatProtect = it }).name
+    internal open fun tailcatProtectPath(): String? = (tailcatProtect ?: TailcatProbeProtect(tailcatTestProtection(::vpnStopped)).also { tailcatProtect = it }).name
 
     internal open fun startSidecar(process: TailcatSidecarProcess, protectPath: String?) = process.start(protectPath = protectPath, restart = if (isConnectionTest) GuardedProcessPool.Restart.Once else GuardedProcessPool.Restart.Backoff)
 

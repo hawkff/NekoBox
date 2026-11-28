@@ -99,6 +99,17 @@ class UrlTestTest {
     }
 
     @Test
+    fun aTailcatTestsSidecarGoesUnprotectedOnlyWhenTheServiceItselfSaysTheVpnIsStoppedForGood() {
+        assertEquals(true, UrlTest { binder({ BaseService.State.Stopped }, stopped = { true }) { tested(1) } }.serviceStoppedWithoutTunnel())
+        // The state this process heard of last says stopped, the service does not (a kill switch restart holds the
+        // tunnel, or a start is on its way); no binder yet; a service that died.
+        DataStore.serviceState = BaseService.State.Stopped
+        assertEquals(false, UrlTest { binder({ BaseService.State.Stopped }, stopped = { false }) { tested(1) } }.serviceStoppedWithoutTunnel())
+        assertEquals(false, UrlTest { null }.serviceStoppedWithoutTunnel())
+        assertEquals(false, UrlTest { binder({ BaseService.State.Stopped }, stopped = { throw android.os.DeadObjectException() }) { tested(1) } }.serviceStoppedWithoutTunnel())
+    }
+
+    @Test
     fun aTailcatProfileTheVpnDoesNotRunIsTestedWithASidecarOfItsOwnUnderItsKey() = runTest {
         // Another core of this process runs the key: the test's own sidecar would only find it busy.
         TailcatLease.tryReserve("id-0123456789abcdef0123456789abcdef")!!.use {
@@ -265,12 +276,14 @@ class UrlTestTest {
 
     private fun tested(latency: Int) = """{"result":"tested","latencyMs":$latency}"""
 
-    private fun binder(state: () -> BaseService.State, onCall: () -> Unit = {}, testWireGuardProfile: (String) -> String) = Proxy.newProxyInstance(
+    private fun binder(state: () -> BaseService.State, onCall: () -> Unit = {}, stopped: () -> Boolean = { false }, testWireGuardProfile: (String) -> String) = Proxy.newProxyInstance(
         INekoBoxService::class.java.classLoader,
         arrayOf(INekoBoxService::class.java),
     ) { _, method, arguments ->
         when (method.name) {
             "getState" -> state().ordinal
+
+            "stoppedWithoutTunnel" -> stopped()
 
             "testWireGuardProfile" -> {
                 onCall()
