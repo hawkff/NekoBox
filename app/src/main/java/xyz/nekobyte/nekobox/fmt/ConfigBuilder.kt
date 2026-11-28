@@ -711,6 +711,12 @@ fun buildConfig(proxy: ProxyEntity, forTest: Boolean = false, forExport: Boolean
     // Tailcat grants: the UIDs of each profile's apps. A UID in two profiles' lists would leave open which computer
     // server.tailcat is for that app, so it is dropped from both. Only the VPN tells apps apart, and an exported
     // config runs elsewhere: neither runs a Tailcat profile.
+    // One reading of the installed packages for the whole build: a reinstall while it runs must not leave the grants,
+    // the rules' apps and tailcatUids on different UIDs.
+    val packageUids by lazy {
+        PackageCache.awaitLoadSync()
+        PackageCache.packageMap
+    }
     val tailcatUids = LinkedHashMap<String, Int?>()
     val tailcatGrants = LinkedHashMap<Long, List<Int>>()
     val tailcatWithApps = tailcatProfiles.filter { !(it.requireBean() as TailcatBean).apps.isNullOrEmpty() }
@@ -718,15 +724,14 @@ fun buildConfig(proxy: ProxyEntity, forTest: Boolean = false, forExport: Boolean
         if (!isVPN) {
             buildNotice(NekoBox.application.getString(R.string.tailcat_needs_vpn))
         } else {
-            PackageCache.awaitLoadSync()
             fun apps(profile: ProxyEntity) = (profile.requireBean() as TailcatBean).apps!!
             val wanted = tailcatWithApps.associate { profile ->
-                profile.id to apps(profile).mapNotNull { app -> TailcatConfig.appUid(PackageCache.packageMap, app).also { tailcatUids[app] = it } }.distinct()
+                profile.id to apps(profile).mapNotNull { app -> TailcatConfig.appUid(packageUids, app).also { tailcatUids[app] = it } }.distinct()
             }
             val owners = wanted.entries.flatMap { (id, uids) -> uids.map { it to id } }.groupBy({ it.first }, { it.second })
             for ((uid, ids) in owners) {
                 if (ids.size < 2) continue
-                val app = apps(tailcatById.getValue(ids[1])).first { TailcatConfig.appUid(PackageCache.packageMap, it) == uid }
+                val app = apps(tailcatById.getValue(ids[1])).first { TailcatConfig.appUid(packageUids, it) == uid }
                 buildNotice(NekoBox.application.getString(R.string.tailcat_app_conflict, app, tailcatById.getValue(ids[0]).displayName()))
             }
             for ((id, uids) in wanted) {
@@ -1549,7 +1554,6 @@ fun buildConfig(proxy: ProxyEntity, forTest: Boolean = false, forExport: Boolean
             // apply user rules
             for (rule in extraRules) {
                 if (rule.packages.isNotEmpty()) {
-                    PackageCache.awaitLoadSync()
                     if (!isVPN) {
                         runOnMainDispatcher {
                             Toast.makeText(
@@ -1561,7 +1565,7 @@ fun buildConfig(proxy: ProxyEntity, forTest: Boolean = false, forExport: Boolean
                     }
                 }
                 val uidList = rule.packages.map {
-                    PackageCache[it]?.takeIf { uid -> uid >= 1000 }
+                    packageUids[it]?.takeIf { uid -> uid >= 1000 }
                 }.toHashSet().filterNotNull()
                 // Dropping an unresolved app condition would turn an app rule into a broader rule.
                 if (rule.packages.isNotEmpty() && uidList.isEmpty()) {
@@ -1618,10 +1622,7 @@ fun buildConfig(proxy: ProxyEntity, forTest: Boolean = false, forExport: Boolean
                 val ruleSets = mutableListOf<RuleSet>()
 
                 val ruleObj = Rule_DefaultOptions().apply {
-                    if (uidList.isNotEmpty()) {
-                        PackageCache.awaitLoadSync()
-                        user_id = uidList
-                    }
+                    if (uidList.isNotEmpty()) user_id = uidList
                     var domainList: List<String>? = null
                     if (rule.domains.isNotBlank()) {
                         domainList = rule.domains.listByLineOrComma()

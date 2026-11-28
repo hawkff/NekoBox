@@ -32,6 +32,7 @@ import xyz.nekobyte.nekobox.database.RuleEntity
 import xyz.nekobyte.nekobox.fmt.internal.ChainBean
 import xyz.nekobyte.nekobox.fmt.socks.SOCKSBean
 import xyz.nekobyte.nekobox.fmt.tailcat.TailcatBean
+import xyz.nekobyte.nekobox.fmt.tailcat.TailcatConfig
 import xyz.nekobyte.nekobox.fmt.tailcat.TailcatIdentity
 import xyz.nekobyte.nekobox.ktx.Logs
 import xyz.nekobyte.nekobox.ktx.app
@@ -285,6 +286,24 @@ class ConfigBuilderTailcatTest {
         DataStore.globalCustomConfig = ""
         tailcat("tun-in", "test.term")
         assertTrue(outbounds(JSONObject(build().config)).any { it.getString("tag") == "tun-in-1" })
+    }
+
+    @Test
+    fun aReinstallDuringTheBuild_leavesGrantsRulesAndUidsAgreed() {
+        val before = PackageCache.packageMap
+        // test.ssh is reinstalled under a new UID right after the build first reads the packages.
+        PackageCache.packageMap = object : Map<String, Int> by before {
+            override fun get(key: String): Int? = before[key].also { PackageCache.packageMap = before + ("test.ssh" to 10009) }
+        }
+        val mac = tailcat("Mac", "test.ssh", exitNode = true)
+        rules(RuleEntity(name = "exit", packages = setOf("test.ssh"), domains = "exit.example", outbound = mac.id))
+        val result = build()
+        val rules = routeRules(JSONObject(result.config))
+        assertJson(serverRule("Mac", 10001), rules[1])
+        assertEquals(listOf(10001), ints(rules.single { it.toString().contains("exit.example") && it.has("inbound") }.getJSONArray("user_id")))
+        assertEquals(mapOf("test.ssh" to 10001), result.tailcatUids)
+        // So the change is seen: the grants were built with the old UID.
+        assertTrue(TailcatConfig.grantsStale(result.tailcatUids, PackageCache.packageMap))
     }
 
     @Test
