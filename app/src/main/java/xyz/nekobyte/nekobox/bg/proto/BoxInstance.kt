@@ -72,6 +72,9 @@ abstract class BoxInstance(val profile: ProxyEntity) : Closeable {
      * socket is gone, so connections to it fail closed.
      */
     internal val tailcatHeld = ConcurrentHashMap<Long, TailcatHold>()
+
+    // The tags this core asked libcore to refuse (TailcatAdmission), opened again as their profile starts or the core closes.
+    private val tailcatAdmissionHeld = HashSet<String>()
     private var tailcatProtect: TailcatProbeProtect? = null
 
     // A test's probe in progress, which a sidecar that ends during it fails.
@@ -334,23 +337,33 @@ abstract class BoxInstance(val profile: ProxyEntity) : Closeable {
     internal fun installTailcatSidecar(id: Long, process: TailcatSidecarProcess, start: (TailcatSidecarProcess) -> Unit = { startSidecar(it, tailcatProtectPath()) }): Boolean = synchronized(tailcatProcesses) {
         if (tailcatClosing || tailcatHeld.containsKey(id)) return false
         tailcatProcesses[id] = process
+        config.tailcatSidecars[id]?.tag?.let { if (tailcatAdmissionHeld.remove(it)) TailcatAdmission.open(it) }
         start(process)
         true
     }
 
-    /** Stops the sidecars of [ids] at once and keeps them stopped, for [reason], until [releaseTailcat]. */
-    @OptIn(DelicateCoroutinesApi::class)
+    /**
+     * Holds the profiles [ids] for [reason] until [releaseTailcat]. On the caller's thread, before it returns, the core
+     * refuses their connections and their sidecars' lookups; stopping the children ([reapTailcat]) is cleanup only.
+     */
     internal fun holdTailcat(ids: Collection<Long>, reason: TailcatHold) {
         val stopping = synchronized(tailcatProcesses) {
             if (tailcatClosing) return
-            ids.filter { it in config.tailcatSidecars }.mapNotNull { id ->
+            ids.mapNotNull { id ->
+                val tag = config.tailcatSidecars[id]?.tag ?: return@mapNotNull null
+                if (tailcatAdmissionHeld.add(tag)) TailcatAdmission.hold(tag)
                 tailcatHeld[id] = reason
                 tailcatProcesses[id]
             }
         }
-        // The stop sends SIGTERM as it begins: the child removes its socket as it exits.
-        for (process in stopping) GlobalScope.launch(Dispatchers.IO) { process.stop() }
+        for (process in stopping) reapTailcat(process)
         onTailcatChanged()
+    }
+
+    /** Stops a held profile's child; its socket goes as it exits. */
+    @OptIn(DelicateCoroutinesApi::class)
+    internal open fun reapTailcat(process: TailcatSidecarProcess) {
+        GlobalScope.launch(Dispatchers.IO) { process.stop() }
     }
 
     /** Starts the held sidecars of [ids] again, each once its stopped child has exited. */
@@ -377,6 +390,9 @@ abstract class BoxInstance(val profile: ProxyEntity) : Closeable {
         tailcatStopping = true
         val processes = synchronized(tailcatProcesses) {
             tailcatClosing = true
+            // A tag of this config may be the next core's: it starts open.
+            tailcatAdmissionHeld.forEach { TailcatAdmission.open(it) }
+            tailcatAdmissionHeld.clear()
             LinkedHashMap(tailcatProcesses).also { tailcatProcesses.clear() }
         }
         val protect = tailcatProtect

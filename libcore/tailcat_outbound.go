@@ -9,3 +9,10 @@ import "libcore/protocol/tailcat"
 func SetTailcatOutboundEnabled(enabled bool) {
 	tailcat.SetEnabled(enabled)
 }
+
+// SetTailcatHeld holds or opens the tailcat outbound tagged tag in every core of this process. While held its
+// connections and its sidecar's lookups are refused at once with a fixed error, before its socket is touched: the
+// app holds a profile on a package change that may have moved one of its grants, before it stops the sidecar.
+func SetTailcatHeld(tag string, held bool) {
+	tailcat.SetHeld(tag, held)
+}

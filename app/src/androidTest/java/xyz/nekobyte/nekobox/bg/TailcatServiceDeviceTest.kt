@@ -1,10 +1,15 @@
 package xyz.nekobyte.nekobox.bg
 
 import android.Manifest
+import android.app.Activity
 import android.app.Notification
 import android.app.NotificationManager
+import android.content.BroadcastReceiver
+import android.content.Context
 import android.content.Intent
 import android.os.Build
+import android.os.Handler
+import android.os.HandlerThread
 import android.os.ParcelFileDescriptor
 import android.os.SystemClock
 import androidx.test.core.app.ActivityScenario
@@ -33,12 +38,15 @@ import xyz.nekobyte.nekobox.bg.proto.UrlTest
 import xyz.nekobyte.nekobox.database.DataStore
 import xyz.nekobyte.nekobox.database.ProfileDatabase
 import xyz.nekobyte.nekobox.database.ProxyEntity
+import xyz.nekobyte.nekobox.debug.TailcatGateReceiver
 import xyz.nekobyte.nekobox.fmt.tailcat.TailcatTools
 import xyz.nekobyte.nekobox.ui.MainActivity
 import xyz.nekobyte.nekobox.ui.TailcatRowStates
 import java.io.File
 import java.net.Socket
+import java.util.concurrent.CompletableFuture
 import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.concurrent.thread
 
@@ -251,6 +259,43 @@ class TailcatServiceDeviceTest {
         await("the sidecar to exit", 10_000) { sidecars().isEmpty() }
         val sockets = File(context.noBackupFilesDir, "tailcat").listFiles().orEmpty().filter { it.name.endsWith(".sock") }
         assertEquals(emptyList<File>(), sockets)
+    }
+
+    @Test
+    fun aHeldOutboundRefusesTheFirstConnectionWhileItsSidecarStillServes() {
+        val mac = tailcat("W5 Mac", listOf("com.android.shell"))
+        startVpn()
+        await("the shell to reach the computer's port", 60_000) { shellGet("server.tailcat", 8080).contains("tailcat-w5-ok") }
+        val running = sidecars()
+        // libcore alone holds the outbound, as the app does first on a package change; the sidecar keeps running.
+        try {
+            assertEquals("held", gate("admission", mac, "held"))
+            assertFalse(shellGet("server.tailcat", 8080).contains("tailcat-w5-ok"))
+            assertEquals(running, sidecars())
+            assertTrue(File(context.noBackupFilesDir, "tailcat/$mac.sock").exists())
+        } finally {
+            // The hold is the process's, past this test's profile: a later one named alike gets the same tag.
+            assertEquals("open", gate("admission", mac, "open"))
+        }
+        await("the shell to reach the computer's port again") { shellGet("server.tailcat", 8080).contains("tailcat-w5-ok") }
+    }
+
+    // The debug receiver in the service process; its answer is the broadcast's result data.
+    private fun gate(command: String, profile: Long, mode: String): String? {
+        val answer = CompletableFuture<String?>()
+        val thread = HandlerThread("tailcat-w5-gate").apply { start() }
+        try {
+            val intent = Intent(context, TailcatGateReceiver::class.java).putExtra("command", command).putExtra("profile", profile.toString()).putExtra("mode", mode)
+            val result = object : BroadcastReceiver() {
+                override fun onReceive(context: Context, intent: Intent) {
+                    answer.complete(resultData)
+                }
+            }
+            context.sendOrderedBroadcast(intent, null, result, Handler(thread.looper), Activity.RESULT_OK, null, null)
+            return answer.get(30, TimeUnit.SECONDS)
+        } finally {
+            thread.quitSafely()
+        }
     }
 
     @Test

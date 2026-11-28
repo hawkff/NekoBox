@@ -1,5 +1,7 @@
 package xyz.nekobyte.nekobox.bg.proto
 
+import androidx.annotation.VisibleForTesting
+import libcore.Libcore
 import org.json.JSONObject
 import xyz.nekobyte.nekobox.R
 import xyz.nekobyte.nekobox.database.ProxyEntity
@@ -37,6 +39,17 @@ private val CREDENTIAL_SHAPED = Regex("""(?:privkey|nodekey|discokey):|[A-Za-z0-
 
 /** The name a Tailcat state gives [profile] in the notification and on the screens: its own, or its number. */
 internal fun tailcatLabel(profile: ProxyEntity) = profile.displayName().let { if (CREDENTIAL_SHAPED.containsMatchIn(it)) "#${profile.id}" else it }
+
+/** libcore's admission of each Tailcat outbound, by tag: a held one refuses everything at once (Libcore.setTailcatHeld). */
+internal object TailcatAdmission {
+    // JVM tests have no core.
+    @VisibleForTesting
+    internal var native: (tag: String, held: Boolean) -> Unit = { tag, held -> Libcore.setTailcatHeld(tag, held) }
+
+    fun hold(tag: String) = native(tag, true)
+
+    fun open(tag: String) = native(tag, false)
+}
 
 /** Why a profile's sidecar is held stopped: a package change that touches its apps is being applied, or packages cannot be read. */
 enum class TailcatHold { Applying, Unavailable }

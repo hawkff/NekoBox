@@ -17,6 +17,7 @@ import org.json.JSONObject
 import xyz.nekobyte.nekobox.NekoBox
 import xyz.nekobyte.nekobox.bg.GuardedProcessPool
 import xyz.nekobyte.nekobox.bg.proto.BoxInstance
+import xyz.nekobyte.nekobox.bg.proto.TailcatAdmission
 import xyz.nekobyte.nekobox.bg.proto.TailcatSidecarProcess
 import xyz.nekobyte.nekobox.bg.proto.vpnProtectPath
 import xyz.nekobyte.nekobox.database.DataStore
@@ -67,6 +68,8 @@ internal fun protectOutcome(relay: Boolean, fds: Int, protect: () -> Boolean) = 
  * JSON object with `profile` (required, the profile id), `diag` (optional object, the config line's `diag`), `protect`
  * (as above, default `service`) and `executable` (as above). Its child takes the old one's place in the service's core,
  * which stops it with the VPN. `state` and `audit` with `--es profile <id>` ask that profile's sidecar instead.
+ * `admission` with `--es profile <id>` and `mode` `held` or `open` holds or opens that profile's outbound in libcore
+ * alone, leaving its sidecar running: a held outbound refuses its next connection.
  *
  * The receiver's own server appends one line per request to cache/tailcat-gate-protect.log: the received socket's
  * device and inode (as /proc/net lists them) and the outcome, `protected`, `refused` or `silent`.
@@ -130,6 +133,16 @@ internal object TailcatGate {
         "restart" -> restart(JSONObject(File(requireNotNull(spec) { "spec missing" }).readText()))
 
         "stop" -> if (stop()) "stopped" else "stop not confirmed: the child has not exited yet"
+
+        "admission" -> {
+            val tag = checkNotNull(runningCore()?.config?.tailcatSidecars?.get(requireNotNull(profile) { "profile missing" })?.tag) { "the running VPN has no sidecar for profile $profile" }
+            when (mode) {
+                "held" -> TailcatAdmission.hold(tag)
+                "open" -> TailcatAdmission.open(tag)
+                else -> error("mode must be held or open")
+            }
+            mode
+        }
 
         "state" -> if (profile == null) describe() else describe(profileSidecar(profile))
 

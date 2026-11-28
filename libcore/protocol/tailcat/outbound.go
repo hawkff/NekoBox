@@ -75,6 +75,27 @@ var errDisabled = E.New("tailcat outbound is not available in this build")
 // SetEnabled turns the outbound on or off for every core of the process.
 func SetEnabled(on bool) { enabled.Store(on) }
 
+// heldTags are the tags whose outbounds refuse everything (SetHeld); process-wide, like enabled.
+var heldTags sync.Map
+
+// errHeld is the fixed error of a connection to a held outbound.
+var errHeld = E.New("tailcat: profile held while a package change is applied")
+
+// SetHeld holds or opens the outbounds tagged tag. A held outbound refuses each connection and each lookup of its
+// sidecar from the call on, whatever its sidecar still does.
+func SetHeld(tag string, held bool) {
+	if held {
+		heldTags.Store(tag, struct{}{})
+	} else {
+		heldTags.Delete(tag)
+	}
+}
+
+func (o *Outbound) held() bool {
+	_, held := heldTags.Load(o.Tag())
+	return held
+}
+
 func NewOutbound(ctx context.Context, router adapter.Router, logger log.ContextLogger, tag string, options OutboundOptions) (adapter.Outbound, error) {
 	if !enabled.Load() {
 		return nil, errDisabled
@@ -333,6 +354,9 @@ func checkOwned(path string, directory bool, perm os.FileMode) error {
 }
 
 func (o *Outbound) DialContext(ctx context.Context, network string, destination M.Socksaddr) (net.Conn, error) {
+	if o.held() {
+		return nil, errHeld
+	}
 	ctx, metadata := adapter.ExtendContext(ctx)
 	metadata.Outbound = o.Tag()
 	metadata.Destination = destination
@@ -348,6 +372,9 @@ func (o *Outbound) DialContext(ctx context.Context, network string, destination 
 }
 
 func (o *Outbound) ListenPacket(ctx context.Context, destination M.Socksaddr) (net.PacketConn, error) {
+	if o.held() {
+		return nil, errHeld
+	}
 	ctx, metadata := adapter.ExtendContext(ctx)
 	metadata.Outbound = o.Tag()
 	metadata.Destination = destination
@@ -400,7 +427,7 @@ func (o *Outbound) serveDNSConn(conn *net.UnixConn) {
 // exchange asks the configured server directly, outside the DNS rules, with a context of its own: no connection
 // metadata from an app, bounded by the core's DNS timeout, ended when the core closes.
 func (o *Outbound) exchange(query *mDNS.Msg) *mDNS.Msg {
-	if len(query.Question) != 1 || reservedName(query.Question[0].Name) {
+	if len(query.Question) != 1 || reservedName(query.Question[0].Name) || o.held() {
 		return reply(query, mDNS.RcodeRefused)
 	}
 	ctx, cancel := context.WithTimeout(o.ctx, C.DNSTimeout)

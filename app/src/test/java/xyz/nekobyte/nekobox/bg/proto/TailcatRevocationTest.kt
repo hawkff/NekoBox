@@ -5,6 +5,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -31,6 +32,7 @@ import java.io.IOException
 import java.net.SocketAddress
 import java.nio.channels.SocketChannel
 import java.nio.file.Files
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
@@ -51,11 +53,16 @@ class TailcatRevocationTest {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val cores = mutableListOf<Core>()
 
+    // libcore's admission as the outbound reads it: a held tag is refused before its socket is dialed.
+    private val heldTags: MutableSet<String> = ConcurrentHashMap.newKeySet()
+    private val admission = TailcatAdmission.native
+
     @Before
     fun setUp() {
         assumeTrue(File("/bin/sh").canExecute() && File("/usr/bin/python3").canExecute())
         ConfigBuilderTestEnv.reset()
         Logs.sink = {}
+        TailcatAdmission.native = { tag, held -> if (held) heldTags += tag else heldTags -= tag }
         val directory = File(NekoBox.application.noBackupFilesDir, "tailcat").apply { mkdirs() }
         // A unix socket path must fit in 108 bytes: dial through a short link to the directory.
         short = File("/tmp/tc-${System.nanoTime()}")
@@ -66,7 +73,8 @@ class TailcatRevocationTest {
     fun tearDown() {
         scope.cancel()
         cores.forEach { it.close() }
-        short.delete()
+        if (::short.isInitialized) short.delete()
+        TailcatAdmission.native = admission
         Logs.sink = logSink
     }
 
@@ -112,6 +120,19 @@ class TailcatRevocationTest {
     private inner class Core(private val executable: File) : BoxInstance(ProxyEntity(id = 1L, groupId = 1)) {
         override val isConnectionTest get() = false
 
+        // Set: the stop of a held child waits here, as a slow stop worker would.
+        var reaping: CountDownLatch? = null
+        val reaped = mutableListOf<TailcatSidecarProcess>()
+
+        override fun reapTailcat(process: TailcatSidecarProcess) {
+            val paused = reaping ?: return super.reapTailcat(process)
+            synchronized(reaped) { reaped += process }
+            scope.launch {
+                paused.await()
+                process.stop()
+            }
+        }
+
         override fun buildConfig() {
             config = ConfigBuildResult("{}", emptyList(), 1L, emptyMap(), emptyMap(), -1, tailcatSidecars = sidecars, tailcatUids = UIDS)
         }
@@ -133,12 +154,30 @@ class TailcatRevocationTest {
         }
     }
 
-    // The core's dial of a profile: a stream connection to its sidecar's socket.
-    private fun dials(id: Long) = try {
+    // The core's dial of a profile: refused while its tag is held, else a stream connection to its sidecar's socket.
+    private fun dials(id: Long) = sidecars.getValue(id).tag !in heldTags && reaches(id)
+
+    private fun reaches(id: Long) = try {
         SocketChannel.open(unixAddress(File(short, "$id.sock"))).close()
         true
     } catch (_: IOException) {
         false
+    }
+
+    @Test
+    fun theFirstDialAfterTheEventIsRefusedWhileTheChildIsStillThere() {
+        val core = started()
+        await("both sidecars") { dials(7) && dials(8) }
+        core.reaping = CountDownLatch(1)
+        watch(core, { mapOf("test.new" to 10001, "test.term" to 10003) }) {}.packageChanged("test.new", 10001)
+        // Right after the event returns: refused, though the child, whose stop has not run, still serves its socket.
+        assertFalse(dials(7))
+        assertTrue(reaches(7))
+        assertTrue(dials(8))
+        assertEquals(1, synchronized(core.reaped) { core.reaped.size })
+        core.reaping!!.countDown()
+        await("Mac's socket to go") { !reaches(7) }
+        assertFalse(dials(7))
     }
 
     private fun unixAddress(file: File) = Class.forName("java.net.UnixDomainSocketAddress").getMethod("of", String::class.java).invoke(null, file.path) as SocketAddress
