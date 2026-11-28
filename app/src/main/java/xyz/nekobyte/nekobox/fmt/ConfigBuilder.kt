@@ -754,6 +754,8 @@ fun buildConfig(proxy: ProxyEntity, forTest: Boolean = false, forExport: Boolean
     val tailcatDnsPermits = HashMap<String, String>()
     // How many route and DNS rules lead the config as the boundary needs them.
     var tailcatRouteHead = 0
+    // The route rules made of user rules that name a Tailcat profile: the permit and the refusal after it.
+    val tailcatExitRules = mutableListOf<Rule>()
     var tailcatDnsHead = 0
     val remoteStrategy = autoDnsDomainStrategy(SingBoxOptionsUtil.domainStrategy("dns-remote"), ipv6Mode)
 
@@ -1761,12 +1763,12 @@ fun buildConfig(proxy: ProxyEntity, forTest: Boolean = false, forExport: Boolean
                     }
                     if (tailcatAllowed != null) {
                         if (tailcatAllowed.isNotEmpty()) {
-                            routeRules.add(
-                                gson.fromJson(SingBoxOptions.toJsonTree(ruleObj), Rule_DefaultOptions::class.java).apply {
-                                    inbound = listOf(TailcatConfig.TUN_INBOUND)
-                                    user_id = tailcatAllowed
-                                },
-                            )
+                            val permit = gson.fromJson(SingBoxOptions.toJsonTree(ruleObj), Rule_DefaultOptions::class.java).apply {
+                                inbound = listOf(TailcatConfig.TUN_INBOUND)
+                                user_id = tailcatAllowed
+                            }
+                            routeRules.add(permit)
+                            tailcatExitRules.add(permit)
                         }
                         ruleObj.outbound = TAG_BLOCK
                     }
@@ -1775,6 +1777,7 @@ fun buildConfig(proxy: ProxyEntity, forTest: Boolean = false, forExport: Boolean
                         ruleObj.action = "reject"
                     }
                     routeRules.add(ruleObj)
+                    if (tailcatTarget != null) tailcatExitRules.add(ruleObj)
                     routeRuleSets.addAll(ruleSets)
                 }
             }
@@ -1902,7 +1905,9 @@ fun buildConfig(proxy: ProxyEntity, forTest: Boolean = false, forExport: Boolean
             if (tailcatProfiles.isNotEmpty()) {
                 val head: List<Rule> = tailcatGrants.map { (id, uids) -> TailcatConfig.serverRule(tailcatTags.getValue(id), uids) } + TailcatConfig.reservedRouteRule()
                 routeRules.addAll(1, head)
-                tailcatRouteHead = routeRules.indexOfFirst { it === tailcatAfterSniffing } + 1
+                // Through the last rule made of one naming a profile: a refusal custom JSON dropped or moved would let
+                // what it refuses reach the rules after it.
+                tailcatRouteHead = maxOf(routeRules.indexOfFirst { it === tailcatAfterSniffing }, routeRules.indexOfLast { rule -> tailcatExitRules.any { it === rule } }) + 1
             }
             if (DataStore.bypassLanInCore) {
                 routeRules.add(

@@ -455,6 +455,36 @@ class ConfigBuilderTailcatTest {
     }
 
     @Test
+    fun exitRules_surviveCustomJsonIntactAndInOrder() {
+        val mac = tailcat("Mac", "test.ssh", exitNode = true)
+        val off = tailcat("Office", "test.term")
+        rules(
+            RuleEntity(name = "exit", domains = "exit.example", outbound = mac.id),
+            RuleEntity(name = "off", domains = "off.example", outbound = off.id),
+        )
+        val rules = routeRules(JSONObject(build().config))
+        val permit = rules.indexOfFirst { it.toString().contains("exit.example") && it.has("user_id") }
+        val refusal = rules.indexOfFirst { it.toString().contains("exit.example") && !it.has("user_id") }
+        val refusalOnly = rules.indexOfFirst { it.toString().contains("off.example") }
+        assertEquals(permit + 1, refusal)
+        fun withRules(edit: MutableList<JSONObject>.() -> Unit) = JSONObject().put("route", JSONObject().put("rules", JSONArray(rules.toMutableList().apply(edit)))).toString()
+        val reserved = app.getString(R.string.tailcat_custom_reserved)
+        for (hostile in listOf(
+            // The unlisted apps' matching traffic would go on to the default instead of being refused.
+            withRules { removeAt(refusal) },
+            withRules { add(permit, removeAt(refusal)) },
+            withRules { removeAt(refusalOnly) },
+            withRules { add(permit, JSONObject().put("domain", JSONArray(listOf("exit.example"))).put("outbound", "direct")) },
+        )) {
+            DataStore.globalCustomConfig = hostile
+            assertEquals(hostile, reserved, assertThrows(hostile, IllegalArgumentException::class.java) { build() }.message)
+        }
+        // The same rules, and one more after them, are what was built.
+        DataStore.globalCustomConfig = withRules { add(JSONObject().put("domain", JSONArray(listOf("late.example"))).put("outbound", "direct")) }
+        build()
+    }
+
+    @Test
     fun aReplacedFakeIpServer_failsTheBuild() {
         DataStore.ipv6Mode = IPv6Mode.ONLY
         tailcat("Mac", "test.ssh")

@@ -146,7 +146,8 @@ object TailcatConfig {
     /**
      * What custom JSON broke in [config], the finished tree, of the boundary built in [built], the same tree before
      * custom JSON was merged in: null when nothing; the Tailcat tag a broken permit or reference concerns; [RESERVED]
-     * otherwise. The first [routeHead] route rules (hijack-dns, B1, B2, sniffing and resolving, B3) and [dnsHead] DNS
+     * otherwise. The first [routeHead] route rules (hijack-dns, B1, B2, sniffing and resolving, B3, and through the
+     * last permit or refusal made of a user rule that names a Tailcat profile) and [dnsHead] DNS
      * rules (the D block) must be as built, and so must the tunnel inbound. The outbounds of type tailcat are exactly
      * [generated], the ones built for Tailcat profiles, each once and as built; while [permits] has any, no other. Every
      * route rule to a Tailcat tag of [permits] (tag -> its UIDs), and every DNS rule to a DNS server of [dnsPermits]
