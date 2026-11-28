@@ -73,20 +73,17 @@ class ProxyInstance(profile: ProxyEntity, var service: BaseService.Interface? = 
 
     override suspend fun init() {
         val service = service
-        val withApps = if (service == null) {
-            emptyList()
-        } else {
-            ProfileDatabase.proxyDao.getEntities(ProfileDatabase.proxyDao.getIdsByType(ProxyEntity.TYPE_TAILCAT))
-                .filter { (it.requireBean() as? TailcatBean)?.apps.isNullOrEmpty() == false }
-        }
-        if (service != null && service !is VpnService) tailcatWithoutVpn = withApps
-        val watching = service is VpnService && withApps.isNotEmpty()
-        var packagesRead = true
         val generation = service?.data?.stopGate?.captureGeneration()
-        if (watching) {
-            // Before the build reads the packages: a change after that read is seen.
-            packageReceiver = packageReceiver()
-            packagesRead = try {
+        // In VPN mode, first of all: whatever the profiles are when the build reads them, a package change from here on
+        // is seen.
+        if (service is VpnService) packageReceiver = packageReceiver()
+        val tailcat = if (service == null) emptyList() else ProfileDatabase.proxyDao.getEntities(ProfileDatabase.proxyDao.getIdsByType(ProxyEntity.TYPE_TAILCAT))
+        if (service != null && service !is VpnService) tailcatWithoutVpn = tailcat.filter { (it.requireBean() as? TailcatBean)?.apps.isNullOrEmpty() == false }
+        // The build's package read, fresh while there is a Tailcat profile to grant; null when it was not taken.
+        val packagesRead = if (service !is VpnService || tailcat.isEmpty()) {
+            null
+        } else {
+            try {
                 PackageCache.awaitLoadSync()
                 PackageCache.reload()
                 true
@@ -97,7 +94,11 @@ class ProxyInstance(profile: ProxyEntity, var service: BaseService.Interface? = 
         }
         super.init()
         Logs.d(safeConfigDiagnostics(config, pluginConfigs.size))
-        if (watching && service != null && generation != null) watchTailcatGrants(service, generation, packagesRead)
+        if (service is VpnService && generation != null && config.tailcatUids.isNotEmpty()) {
+            watchTailcatGrants(service, generation, packagesRead)
+        } else {
+            packageEvents.close()
+        }
     }
 
     override suspend fun launch() {
@@ -125,19 +126,14 @@ class ProxyInstance(profile: ProxyEntity, var service: BaseService.Interface? = 
         runOnDefaultDispatcher { lookUpServer() }
     }
 
-    @Volatile
-    private var tailcatGrantWatch: TailcatGrantWatch? = null
+    private val packageEvents = TailcatPackageEvents()
     private var packageReceiver: BroadcastReceiver? = null
-
-    // A package event before the watch exists: the config built meanwhile may already be stale.
-    @Volatile
-    private var packageEventsBeforeWatch = false
 
     private fun packageReceiver() = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
             val packageName = intent.data?.schemeSpecificPart
             val uid = intent.getIntExtra(Intent.EXTRA_UID, -1).takeIf { it >= 0 }
-            tailcatGrantWatch?.packageChanged(packageName, uid) ?: run { packageEventsBeforeWatch = true }
+            packageEvents.deliver(packageName, uid)
         }
     }.also {
         app.registerReceiver(
@@ -152,9 +148,10 @@ class ProxyInstance(profile: ProxyEntity, var service: BaseService.Interface? = 
         )
     }
 
-    // From before the core starts: a package change that touches a profile's apps stops its sidecar at once, and the
-    // service rebuilds once a grant moved. [packagesRead]: the build's read of the packages succeeded.
-    private fun watchTailcatGrants(service: BaseService.Interface, generation: Long, packagesRead: Boolean) {
+    // From before the core starts: a package change that touches a profile's apps holds it at once, and the service
+    // rebuilds once a grant moved. [packagesRead]: whether the build's fresh read of the packages succeeded, null when
+    // it was not taken (no Tailcat profile was seen before the build).
+    private fun watchTailcatGrants(service: BaseService.Interface, generation: Long, packagesRead: Boolean?) {
         val profiles = config.tailcatSidecars.keys.associateWith { id ->
             val bean = config.profileTagMap[id]?.let { config.trafficMap[it] }?.singleOrNull()?.requireBean() as? TailcatBean
             bean?.apps.orEmpty().filterTo(HashSet()) { it in config.tailcatUids }
@@ -172,10 +169,15 @@ class ProxyInstance(profile: ProxyEntity, var service: BaseService.Interface? = 
             // Decided on the main thread, where a stop changes both: a VPN stopped or restarted since is left as it is.
             { runOnMainDispatcher { if (runsFor(service.data.proxy, service.data.stopGate, generation)) service.reload() } },
         )
-        tailcatGrantWatch = watch
-        when {
-            !packagesRead -> watch.unreadable()
-            packageEventsBeforeWatch -> watch.packageChanged(null, null)
+        packageEvents.install(watch) {
+            when (packagesRead) {
+                false -> it.unreadable()
+
+                // Built with packages read before this start: checked again like after an event that cannot be told.
+                null -> it.packageChanged(null, null)
+
+                true -> Unit
+            }
         }
     }
 
@@ -192,8 +194,7 @@ class ProxyInstance(profile: ProxyEntity, var service: BaseService.Interface? = 
             }
         },
     ) {
-        tailcatGrantWatch?.close()
-        tailcatGrantWatch = null
+        packageEvents.close()
         packageReceiver?.let { app.unregisterReceiver(it) }
         packageReceiver = null
         super.close()

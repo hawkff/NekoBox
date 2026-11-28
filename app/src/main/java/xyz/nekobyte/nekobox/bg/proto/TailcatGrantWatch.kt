@@ -110,3 +110,40 @@ internal class TailcatGrantWatch(
         pending?.cancel()
     }
 }
+
+/**
+ * Hands a core's package events to its [TailcatGrantWatch], which exists only once the core's config is built. An event
+ * before that is kept as one that cannot be told and given to the watch as it is installed; one lock for both, so no
+ * event falls between.
+ */
+internal class TailcatPackageEvents {
+    private var watch: TailcatGrantWatch? = null
+    private var missed = false
+    private var closed = false
+
+    @Synchronized
+    fun deliver(packageName: String?, uid: Int?) {
+        if (closed) return
+        val watch = watch
+        if (watch == null) missed = true else watch.packageChanged(packageName, uid)
+    }
+
+    /** Installs [watch], gives it what was missed, then runs [first] on it, all before another event. */
+    @Synchronized
+    fun install(watch: TailcatGrantWatch, first: (TailcatGrantWatch) -> Unit = {}) {
+        if (closed) {
+            watch.close()
+            return
+        }
+        this.watch = watch
+        if (missed) watch.packageChanged(null, null)
+        first(watch)
+    }
+
+    @Synchronized
+    fun close() {
+        closed = true
+        watch?.close()
+        watch = null
+    }
+}
