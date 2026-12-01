@@ -53,6 +53,7 @@ import xyz.nekobyte.nekobox.databinding.LayoutProfileActionsBinding
 import xyz.nekobyte.nekobox.databinding.LayoutProfileBinding
 import xyz.nekobyte.nekobox.databinding.LayoutProfileListBinding
 import xyz.nekobyte.nekobox.databinding.LayoutProfileSectionBinding
+import xyz.nekobyte.nekobox.fmt.tailcat.TailcatBean
 import xyz.nekobyte.nekobox.fmt.toUniversalLink
 import xyz.nekobyte.nekobox.group.MullvadRelays
 import xyz.nekobyte.nekobox.ktx.EaseOut
@@ -72,6 +73,7 @@ import xyz.nekobyte.nekobox.ktx.runOnDefaultDispatcher
 import xyz.nekobyte.nekobox.ktx.scrollTo
 import xyz.nekobyte.nekobox.ktx.showAllowingStateLoss
 import xyz.nekobyte.nekobox.ktx.tryToShow
+import xyz.nekobyte.nekobox.utils.PackageCache
 import xyz.nekobyte.nekobox.widget.CardHighlight
 import xyz.nekobyte.nekobox.widget.QRCodeDialog
 import xyz.nekobyte.nekobox.widget.UndoSnackbarManager
@@ -1409,6 +1411,7 @@ class ConfigurationGroupFragment : Fragment() {
             val groupId = proxyGroup.id
             val order = proxyGroup.order
             var answers = 0L
+            val picker = onMainDispatcher { activity as? ConfigurationFragment.SelectCallback }?.takeIf { select }
             val (newProfiles, newProfileIds, baseStamps) = onDefaultDispatcher {
                 var profiles = if (isFavorites) {
                     val ids = DataStore.favoriteProfiles
@@ -1417,6 +1420,7 @@ class ConfigurationGroupFragment : Fragment() {
                 } else {
                     ProfileDatabase.proxyDao.getByGroup(groupId)
                 }
+                if (picker != null) profiles = profiles.filter(picker::offers)
                 // The countries of where checked proxies leave from too, so their rows have them on the first bind.
                 val exits = DataStore.proxyExits.let { known -> profiles.mapNotNull { known[it.id] } }
                 ServerCountries.lookUp(profiles.map(ProfileWords::serverIp) + exits)
@@ -1503,9 +1507,20 @@ class ConfigurationGroupFragment : Fragment() {
     }
 
     // The address under the name, when settings ask for it; a nameless profile already shows it as its name. A
-    // checked proxy shows the address it leaves from instead.
-    private fun rowAddress(profile: ProxyEntity) = exitOf(profile)?.let { exit -> exitLabels.getOrPut(exit) { app.getString(R.string.proxies_exit, exit) } } ?: profile.displayAddress().takeIf {
+    // checked proxy shows the address it leaves from instead, and a Tailcat profile its name and apps.
+    private fun rowAddress(profile: ProxyEntity) = (profile.requireBean() as? TailcatBean)?.let(::tailcatLine) ?: exitOf(profile)?.let { exit -> exitLabels.getOrPut(exit) { app.getString(R.string.proxies_exit, exit) } } ?: profile.displayAddress().takeIf {
         (parentFragment as? ConfigurationFragment)?.alwaysShowAddress == true && !profile.requireBean().name.isNullOrBlank()
+    }
+
+    // server.tailcat and who may use it: one app by its name (once the installed apps are read), or how many.
+    private fun tailcatLine(bean: TailcatBean): String {
+        val apps = bean.apps.orEmpty()
+        val who = when {
+            apps.isEmpty() -> app.getString(R.string.tailcat_apps_none)
+            apps.size == 1 -> if (PackageCache.loaded.isLocked) apps.single() else PackageCache.loadLabel(apps.single())
+            else -> app.resources.getQuantityString(R.plurals.route_words_apps, apps.size, apps.size)
+        }
+        return "${TailcatBean.SERVER_NAME} · $who"
     }
 
     // Under the name: the country of the server's address, and the address.
@@ -1643,10 +1658,13 @@ class ConfigurationGroupFragment : Fragment() {
         init {
             view.setOnClickListener {
                 val profileId = entity.id
-                if (select) {
-                    (requireActivity() as ConfigurationFragment.SelectCallback).returnProfile(profileId)
-                } else {
-                    selectProfile(profileId)
+                when {
+                    select -> (requireActivity() as ConfigurationFragment.SelectCallback).returnProfile(profileId)
+
+                    // A Tailcat profile runs beside the selected one for its own apps: a tap offers its editor.
+                    !entity.isSelectable() -> snackbar(R.string.tailcat_not_selectable).setAction(R.string.edit) { openSettings(it, profileId) }.show()
+
+                    else -> selectProfile(profileId)
                 }
             }
             profileStatus.setOnClickListener {

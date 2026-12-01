@@ -161,6 +161,9 @@ open class ConfigurationFragment @JvmOverloads constructor(
 
     interface SelectCallback {
         fun returnProfile(profileId: Long)
+
+        /** Whether the picker lists [profile]. */
+        fun offers(profile: ProxyEntity) = true
     }
 
     private companion object {

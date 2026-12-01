@@ -6,6 +6,7 @@ import xyz.nekobyte.nekobox.R
 import xyz.nekobyte.nekobox.database.DataStore
 import xyz.nekobyte.nekobox.database.ProfileDatabase
 import xyz.nekobyte.nekobox.database.ProfileManager
+import xyz.nekobyte.nekobox.database.ProxyEntity
 import xyz.nekobyte.nekobox.ktx.runOnDefaultDispatcher
 
 class SwitchActivity :
@@ -24,6 +25,9 @@ class SwitchActivity :
             )
             .commitAllowingStateLoss()
     }
+
+    // A pick here becomes the selected profile, which a Tailcat profile never is.
+    override fun offers(profile: ProxyEntity) = profile.isSelectable()
 
     override fun returnProfile(profileId: Long) {
         val old = DataStore.selectedProxy

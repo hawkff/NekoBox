@@ -42,8 +42,9 @@ class ConnectWidgetActivity : ComponentActivity() {
                     return@withContext WidgetAction.REDRAW
                 }
                 // The id comes from an intent: it acts only once it names a profile in the database this version can
-                // connect with. A chip drawn before its profile was archived or deleted opens the app instead.
-                val chip = chipId.takeIf { it > 0L }?.let { ProfileDatabase.proxyDao.getById(it) }?.takeIf { it.canBuild() }
+                // connect with as the selected profile. A chip drawn before its profile was archived or deleted opens the
+                // app instead.
+                val chip = chipId.takeIf { it > 0L }?.let { ProfileDatabase.proxyDao.getById(it) }?.takeIf { it.canBuild() && it.isSelectable() }
                 val selectedId = DataStore.selectedProxy
                 val activeId = widgetActiveId(tap, selectedId)
                 val action = widgetAction(
@@ -53,7 +54,7 @@ class ConnectWidgetActivity : ComponentActivity() {
                     // Running, the chip of the profile the service runs has nothing to switch to, also when its group
                     // picked it; this process's selection can be older.
                     activeId = activeId,
-                    selectedUsable = ProfileDatabase.proxyDao.getById(selectedId)?.canBuild() == true,
+                    selectedUsable = ProfileDatabase.proxyDao.getById(selectedId)?.let { it.canBuild() && it.isSelectable() } == true,
                     autoSelecting = chip != null && state?.canStop == true &&
                         runningGroupSelectsAutomatically(chip.groupId, tap.runningProfileId.takeIf { it > 0L } ?: DataStore.currentProfile),
                 )
