@@ -15,7 +15,9 @@ import android.view.View
 import android.view.inputmethod.EditorInfo
 import android.widget.Toast
 import androidx.core.app.ActivityCompat
+import androidx.core.view.doOnNextLayout
 import androidx.preference.*
+import androidx.recyclerview.widget.RecyclerView
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import xyz.nekobyte.nekobox.Key
@@ -51,6 +53,19 @@ class SettingsPreferenceFragment : PreferenceFragmentCompat() {
         super.onViewCreated(view, savedInstanceState)
 
         listView.layoutManager = FixedLinearLayoutManager(listView)
+        if (savedInstanceState == null) arguments?.getString(ARG_HIGHLIGHT_KEY)?.let(::highlight)
+    }
+
+    /** Scrolls to the row of [key] and flashes it; a row hidden here, such as one this Android lacks, is skipped. */
+    private fun highlight(key: String) {
+        val position = (listView.adapter as? PreferenceGroup.PreferencePositionCallback)?.getPreferenceAdapterPosition(key)
+        if (position == null || position == RecyclerView.NO_POSITION) return
+        listView.scrollToPosition(position)
+        listView.doOnNextLayout {
+            val row = listView.findViewHolderForAdapterPosition(position)?.itemView ?: return@doOnNextLayout
+            row.isPressed = true
+            row.postDelayed({ row.isPressed = false }, 1000)
+        }
     }
 
     private val reloadListener = Preference.OnPreferenceChangeListener { _, _ ->
@@ -662,5 +677,10 @@ class SettingsPreferenceFragment : PreferenceFragmentCompat() {
             return true
         }
         return false
+    }
+
+    companion object {
+        /** The key of the setting a page opened from a search result scrolls to and highlights. */
+        const val ARG_HIGHLIGHT_KEY = "highlight_key"
     }
 }
