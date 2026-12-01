@@ -16,6 +16,7 @@ import android.view.inputmethod.EditorInfo
 import android.widget.Toast
 import androidx.core.app.ActivityCompat
 import androidx.preference.*
+import com.google.android.material.color.DynamicColors
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import xyz.nekobyte.nekobox.Key
@@ -110,7 +111,18 @@ class SettingsPreferenceFragment : PreferenceFragmentCompat() {
         if (Theme.darkOnly()) {
             nightTheme?.isEnabled = false
             nightTheme?.summaryProvider = null
-            nightTheme?.setSummary(R.string.night_mode_dark_only)
+            nightTheme?.setSummary(R.string.set_by_theme)
+        }
+        findPreference<SwitchPreference>(Key.MATERIAL_YOU)?.let { materialYou ->
+            if (!DynamicColors.isDynamicColorAvailable()) {
+                materialYou.remove()
+            } else if (DataStore.appTheme == Theme.DYNAMIC) {
+                // Dynamic is wallpaper colors: the switch shows on, unsaved, so the next theme keeps the choice.
+                materialYou.isPersistent = false
+                materialYou.isChecked = true
+                materialYou.isEnabled = false
+                materialYou.setSummary(R.string.set_by_theme)
+            }
         }
         findPreference<ThemePickerPreference>(Key.APP_THEME)?.setOnPreferenceChangeListener { _, newTheme ->
             if (DataStore.serviceState.started) {
@@ -160,9 +172,9 @@ class SettingsPreferenceFragment : PreferenceFragmentCompat() {
             Theme.applyNightTheme()
             true
         }
-        // The glass layers are set up when an activity starts, and the bottom bar and each list's room for it
-        // when a screen does; the change is saved before the recreation runs.
-        for (key in listOf(Key.LIQUID_GLASS, Key.SHOW_BOTTOM_BAR)) {
+        // The theme's colors and the glass layers are set up when an activity starts, and the bottom bar and each
+        // list's room for it when a screen does; the change is saved before the recreation runs.
+        for (key in listOf(Key.MATERIAL_YOU, Key.LIQUID_GLASS, Key.SHOW_BOTTOM_BAR)) {
             findPreference<SwitchPreference>(key)?.setOnPreferenceChangeListener { _, _ ->
                 ActivityCompat.recreate(requireActivity())
                 true

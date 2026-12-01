@@ -300,6 +300,8 @@
         <item name="colorAccent">@color/color_verdant_mint_accent</item>
         <item name="cardElevatedSurfaceColor">@color/card_elevated_verdant_mint</item>
     </style>
+    <!-- The wallpaper's accents over a theme with its own canvas (values-v31); never applied below API 31. -->
+    <style name="ThemeOverlay.NekoBox.DynamicAccents" parent="" />
     <!-- Wallpaper colors below API 31: pink until the dynamic overlay applies (values-v31). -->
     <style name="ThemeOverlay.NekoBox.Palette.Dynamic" parent="ThemeOverlay.NekoBox.Palette.Pink" />
     <!-- Black: neutral chrome; accents fall back to the text colors. -->

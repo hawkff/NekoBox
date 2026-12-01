@@ -237,7 +237,7 @@
 <string name="network">Сеть</string>
 <string name="network_change_reset_connections">Сбросить исходящие соединения при изменении сети</string>
 <string name="night_mode">Ночной режим</string>
-<string name="night_mode_dark_only">Задаётся темой</string>
+<string name="set_by_theme">Задаётся темой</string>
 <string name="no">Нет</string>
 <string name="no_proxies_found">В ссылке не найдено прокси-серверов</string>
 <string name="no_proxies_found_in_clipboard">В буфере обмена не найдено ни одного прокси</string>
@@ -1106,6 +1106,8 @@
     <string name="widget_chip_switch">Переключиться на %s</string>
     <string name="widget_chip_connect">Подключиться к %s</string>
     <string name="widget_chip_selected">%s, выбран</string>
+    <string name="material_you">Цвета Material You</string>
+    <string name="material_you_summary">Акценты берутся из обоев. Старые цвета выглядят как «Динамическая».</string>
     <string name="widget_material_you">Цвета Material You для виджетов</string>
     <string name="widget_material_you_summary">Виджеты берут цвета из обоев</string>
 </resources>

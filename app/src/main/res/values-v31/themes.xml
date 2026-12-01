@@ -1,6 +1,6 @@
 <resources>
     <!-- Dynamic (Material You) chrome. Color roles come from DynamicColors, applied on
-         top of this palette by ThemedActivity; this overlay only places the chrome the
+         top of this palette by Theme.applyColors; this overlay only places the chrome the
          way the other Material 3 schemes do: app bar and bottom bar on the surface,
          primary reserved for actions and status. The concrete app-bar/card colors are
          the system neutral tones DynamicColors uses for surface and container. -->
@@ -30,6 +30,33 @@
         <item name="appBarBackgroundColor">@android:color/system_neutral1_10</item>
         <item name="cardElevatedSurfaceColor">@android:color/system_neutral1_50</item>
     </style>
+
+    <!-- Material You on a dark-only theme: the wallpaper's dark accent tones replace the theme's
+         accents; its canvas, surfaces, text and status colors stay. values-v34 takes the system's
+         roles instead, which follow its contrast setting. -->
+    <style name="Base.ThemeOverlay.NekoBox.DynamicAccents" parent="">
+        <item name="colorPrimary">@color/material_dynamic_primary80</item>
+        <item name="colorOnPrimary">@color/material_dynamic_primary20</item>
+        <item name="colorPrimaryContainer">@color/material_dynamic_primary30</item>
+        <item name="colorOnPrimaryContainer">@color/material_dynamic_primary90</item>
+        <item name="colorPrimaryDark">@color/material_dynamic_primary70</item>
+        <item name="colorSecondary">@color/material_dynamic_secondary80</item>
+        <item name="colorOnSecondary">@color/material_dynamic_secondary20</item>
+        <item name="colorSecondaryContainer">@color/material_dynamic_secondary30</item>
+        <item name="colorOnSecondaryContainer">@color/material_dynamic_secondary90</item>
+        <item name="colorTertiary">@color/material_dynamic_tertiary80</item>
+        <item name="colorOnTertiary">@color/material_dynamic_tertiary20</item>
+        <item name="colorTertiaryContainer">@color/material_dynamic_tertiary30</item>
+        <item name="colorOnTertiaryContainer">@color/material_dynamic_tertiary90</item>
+        <item name="colorAccent">?attr/colorPrimary</item>
+        <item name="colorControlActivated">?attr/colorPrimary</item>
+        <item name="primaryOrTextPrimary">?attr/colorPrimary</item>
+        <item name="primaryOrTextSecondary">?attr/colorPrimary</item>
+        <item name="tabSelectedTextColor">?attr/colorPrimary</item>
+        <item name="tabIndicatorColor">?attr/colorPrimary</item>
+    </style>
+
+    <style name="ThemeOverlay.NekoBox.DynamicAccents" parent="Base.ThemeOverlay.NekoBox.DynamicAccents" />
 
     <!-- Glass dialogs: translucent over the screen behind, which the system blurs. Theme.apply
          adds them only while cross-window blur is available. No elevation: a translucent

@@ -290,6 +290,7 @@ class AppApiTest {
         error("invalid_parameters", "settings.set", params("values" to params(Key.APP_THEME to Theme.LAST + 1)))
         assertTrue(objectResult("settings.set", params("values" to params(Key.APP_THEME to Theme.AMOLED))).getBoolean("restartRequired"))
         assertEquals(Theme.AMOLED, DataStore.appTheme)
+        assertTrue(objectResult("settings.set", params("values" to params(Key.MATERIAL_YOU to true))).getBoolean("restartRequired"))
         error("confirmation_required", "settings.set", params("values" to params(Key.ALLOW_ACCESS to true)))
         error("confirmation_required", "settings.set", params("values" to params(Key.TRUST_USER_CERTIFICATES to true)))
         assertTrue(objectResult("settings.set", params("values" to params(Key.TRUST_USER_CERTIFICATES to false))).getBoolean("restartRequired"))
