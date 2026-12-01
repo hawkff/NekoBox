@@ -3,6 +3,7 @@ package xyz.nekobyte.nekobox.utils
 import android.annotation.SuppressLint
 import android.content.Intent
 import android.os.Build
+import android.os.Process
 import android.util.Log
 import com.jakewharton.processphoenix.ProcessPhoenix
 import xyz.nekobyte.nekobox.BuildConfig
@@ -19,6 +20,7 @@ import java.io.InputStreamReader
 import java.text.SimpleDateFormat
 import java.util.*
 import java.util.regex.Pattern
+import kotlin.system.exitProcess
 
 private val diagnosticSettingKeys = listOf(
     Key.APP_THEME,
@@ -55,12 +57,18 @@ object CrashHandler : Thread.UncaughtExceptionHandler {
         } catch (e: Exception) {
         }
 
-        ProcessPhoenix.triggerRebirth(
-            app,
-            Intent(app, BlankActivity::class.java).apply {
-                putExtra("sendLog", "NekoBox Crash")
-            },
-        )
+        try {
+            ProcessPhoenix.triggerRebirth(
+                app,
+                Intent(app, BlankActivity::class.java).apply {
+                    putExtra("sendLog", "NekoBox Crash")
+                },
+            )
+        } catch (_: Throwable) {
+        }
+        // ProcessPhoenix's activity ends this process only if it starts, which Android refuses in the background.
+        Process.killProcess(Process.myPid())
+        exitProcess(10)
     }
 
     fun formatThrowable(throwable: Throwable): String {
