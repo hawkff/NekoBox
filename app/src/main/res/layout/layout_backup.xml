@@ -92,6 +92,15 @@
                         android:layout_height="wrap_content"
                         android:text="@string/action_import_file" />
 
+                    <!-- Shown while a restore point exists. -->
+                    <Button
+                        android:id="@+id/restore_previous"
+                        style="@style/Widget.NekoBox.Button.Outlined"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:text="@string/restore_previous"
+                        android:visibility="gone" />
+
                 </LinearLayout>
             </LinearLayout>
         </com.google.android.material.card.MaterialCardView>

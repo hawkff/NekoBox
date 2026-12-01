@@ -711,7 +711,7 @@
     <string name="backup_not_file">Not a backup file: expected .json or .zip, not %s</string>
     <string name="backup_too_large">This backup is %1$s, larger than the %2$s a restore can read.</string>
     <string name="backup_import">Import</string>
-    <string name="backup_import_summary">Importing will overwrite the existing data.</string>
+    <string name="backup_import_summary">Importing replaces the selected sections. A copy of the current data stays on this device for Restore previous configuration.</string>
     <string name="backup_importing">Importing…</string>
 
     <string name="packet_encoding">Packet encoding</string>
@@ -837,6 +837,22 @@
     <string name="backup_in_progress">Backup is already in progress</string>
     <string name="restore_in_progress">Restore is already in progress</string>
     <string name="restore_cancelled">Restore operation canceled</string>
+    <string name="backup_section_size">%1$s (%2$s)</string>
+    <string name="backup_profiles_in_groups">%1$s in %2$s</string>
+    <plurals name="backup_groups">
+        <item quantity="one">%d group</item>
+        <item quantity="other">%d groups</item>
+    </plurals>
+    <plurals name="restore_tailscale_sign_ins">
+        <item quantity="one">%d Tailscale profile loses its node identity and signs in again as a new device. Restore previous configuration cannot bring node identities back.</item>
+        <item quantity="other">%d Tailscale profiles lose their node identities and sign in again as new devices. Restore previous configuration cannot bring node identities back.</item>
+    </plurals>
+    <string name="restore_previous">Restore previous configuration</string>
+    <string name="restore_previous_confirm">Restore</string>
+    <string name="restore_previous_message">These sections return to what they held before the restore of %1$s:\n%2$s</string>
+    <string name="restore_previous_gone">There is no previous configuration to restore.</string>
+    <string name="restore_partial">The restore did not finish: %s. Some sections may already be replaced; Restore previous configuration puts back what they held before.</string>
+    <string name="restore_nothing_changed">Nothing was restored or changed: %s</string>
     <string name="ruleset_update_interval">Rule set update interval</string>
     <string name="ruleset_update_interval_summary">How often remote rule sets update, for example 1h or 30m; a bare number is hours. 0 keeps the default of once a day.</string>
     <string name="ruleset_prefix_error">Ruleset format error: must start with rsip: or rssite:</string>

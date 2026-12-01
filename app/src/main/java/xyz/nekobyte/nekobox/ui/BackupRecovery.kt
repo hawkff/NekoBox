@@ -48,9 +48,10 @@ internal class BackupRecovery(
         // Read before this restore takes its own copy, which becomes the newest one.
         val point = previous()
         check(point?.id == expectedId) { "The previous configuration changed. Open it again." }
-        val content = JSONObject(copy(point.id).inputStream().use { it.readTextBounded(MAX_BACKUP_BYTES) })
-        restoreLocked(content, point.sections)
+        restoreLocked(readCopy(point.id), point.sections)
     }
+
+    fun readCopy(id: String) = JSONObject(copy(id).inputStream().use { it.readTextBounded(MAX_BACKUP_BYTES) })
 
     private suspend fun restoreLocked(content: JSONObject, selected: BackupSections): String {
         val decoded = decodeBackup(content, selected.profiles, selected.rules, selected.settings)

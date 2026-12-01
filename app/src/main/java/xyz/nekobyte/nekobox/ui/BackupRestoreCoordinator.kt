@@ -164,6 +164,23 @@ internal class DecodedBackup(
     }
 }
 
+/**
+ * Tailscale profiles that sign in again as new devices when [restored] replaces [current]: a backup holds no node
+ * state, and the restore retires the local state of every row it does not keep unchanged, as replaceProfiles does.
+ */
+internal fun tailscaleSignIns(current: List<ProxyEntity>, restored: List<ProxyEntity>): Int {
+    val previous = current.filter { it.type == ProxyEntity.TYPE_TAILSCALE }.associateBy { it.id }
+    val incoming = restored.filter { it.type == ProxyEntity.TYPE_TAILSCALE }
+    val kept = incoming.filter { retainsTailscaleIdentity(previous[it.id], it) }.map { it.id }.toSet()
+    return (previous.keys + incoming.map { it.id } - kept).size
+}
+
+internal fun tailscaleSignInsAfterRestore(content: JSONObject): Int {
+    // Profiles that do not decode fail the restore before it replaces anything, so no identity is lost.
+    val restored = runCatching { decodeBackup(content, profile = true, rule = false, setting = false).profiles }.getOrNull() ?: return 0
+    return tailscaleSignIns(ProfileDatabase.proxyDao.getEntities(ProfileDatabase.proxyDao.getIdsByType(ProxyEntity.TYPE_TAILSCALE)), restored)
+}
+
 internal suspend fun restoreBackup(
     content: JSONObject,
     profile: Boolean,

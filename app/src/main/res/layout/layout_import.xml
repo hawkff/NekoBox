@@ -36,4 +36,12 @@
         android:text="@string/backup_import_summary"
         android:textColor="?attr/colorError" />
 
+    <TextView
+        android:id="@+id/tailscale_warning"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="8dp"
+        android:textColor="?attr/colorError"
+        android:visibility="gone" />
+
 </LinearLayout>
