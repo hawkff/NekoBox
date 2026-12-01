@@ -33,12 +33,14 @@ import xyz.nekobyte.nekobox.ktx.parseProxies
 import xyz.nekobyte.nekobox.ktx.readTextBounded
 import xyz.nekobyte.nekobox.ktx.readableMessage
 import xyz.nekobyte.nekobox.ui.BackupFormatV2
+import xyz.nekobyte.nekobox.ui.BackupRecovery
 import xyz.nekobyte.nekobox.ui.BackupRestoreOperations
-import xyz.nekobyte.nekobox.ui.DatabaseBackupRestoreOperations
+import xyz.nekobyte.nekobox.ui.BackupSections
+import xyz.nekobyte.nekobox.ui.BackupTooLargeException
+import xyz.nekobyte.nekobox.ui.RestoreFailedException
 import xyz.nekobyte.nekobox.ui.RouteChecks
 import xyz.nekobyte.nekobox.ui.backupDocument
 import xyz.nekobyte.nekobox.ui.restoreBackup
-import java.io.File
 import java.util.UUID
 
 internal class AppApi(
@@ -50,8 +52,6 @@ internal class AppApi(
     private companion object {
         // Listener replacement must not let a new token overlap an accepted command.
         val commandGate = Mutex()
-        const val KEPT_RECOVERY_BACKUPS = 3
-        private const val BASELINE_RECOVERY = "baseline"
     }
 
     private class Command(
@@ -222,7 +222,7 @@ internal class AppApi(
             backupDocument(profiles = true, rules = true, settings = true)
         }
         command("backup.recoveries", "List private recovery backups created before API restores") {
-            val directory = File(context.noBackupFilesDir, "api-recovery")
+            val directory = BackupRecovery(context).directory
             jsonArray(
                 directory.listFiles().orEmpty().filter { it.isFile && it.extension == "json" }.map { file ->
                     JSONObject().put("id", file.nameWithoutExtension).put("bytes", file.length()).put("modifiedAt", file.lastModified())
@@ -233,7 +233,7 @@ internal class AppApi(
             it.secrets()
             val id = it.text("id")
             requireApi(runCatching { UUID.fromString(id).toString() == id }.getOrDefault(false), "Invalid recovery id")
-            val file = File(File(context.noBackupFilesDir, "api-recovery"), "$id.json")
+            val file = BackupRecovery(context).copy(id)
             if (!file.isFile) reject("not_found", "Recovery backup does not exist")
             JSONObject(file.inputStream().use { input -> input.readTextBounded(MAX_BACKUP_BYTES) })
         }
@@ -259,39 +259,13 @@ internal class AppApi(
                 }
             }
             restoreBackup(content, profiles, rules, settings, validate)
-            val directory = File(context.noBackupFilesDir, "api-recovery").apply { check(isDirectory || mkdirs()) }
-            val recoveryId = UUID.randomUUID().toString()
-            val recovery = File(directory, "$recoveryId.json")
-            val bytes = backupDocument(profiles = true, rules = true, settings = true).toString().toByteArray(Charsets.UTF_8)
-            // The safety copy has to be readable by backup.recovery before anything is replaced.
-            requireApi(bytes.size <= MAX_BACKUP_BYTES, "The current data is larger than a restore can read back; nothing was changed")
-            recovery.outputStream().use { output ->
-                output.write(bytes)
-                output.fd.sync()
+            val recoveryId = try {
+                BackupRecovery(context).restore(content, BackupSections(profiles, rules, settings))
+            } catch (_: BackupTooLargeException) {
+                reject("invalid_parameters", "The current data is larger than a restore can read back; nothing was changed")
+            } catch (e: RestoreFailedException) {
+                reject("restore_failed", "Restore did not finish; read backup.recovery with id=${e.recoveryId} before retrying")
             }
-            check(recovery.readBytes().contentEquals(bytes))
-            // Each copy holds credentials, so only the newest ones stay. Their times only count up, whatever the clock does
-            // (restores run one at a time), so the order of the copies is the order of the restores.
-            val older = directory.listFiles().orEmpty().filter { it.isFile && it.extension == "json" && it != recovery }
-            older.maxOfOrNull { it.lastModified() }?.let { last ->
-                if (recovery.lastModified() <= last) check(recovery.setLastModified(last + 1000))
-            }
-            // A failed restore leaves a mix of old and new sections. The copy taken before the first of a run of failed
-            // restores is the last one of the data as it was: it stays until a restore finishes. Of the others, the newest
-            // ones stay.
-            val baseline = File(directory, BASELINE_RECOVERY)
-            val baselineCopy = baseline.takeIf { it.isFile }?.readText()?.let { File(directory, "$it.json") }
-            fun prune(keep: File?) = older.filter { it != keep }.sortedByDescending { it.lastModified() }
-                .drop(KEPT_RECOVERY_BACKUPS - 1).forEach { it.delete() }
-            try {
-                restoreBackup(content, profiles, rules, settings, DatabaseBackupRestoreOperations)
-            } catch (_: Exception) {
-                if (baselineCopy?.isFile != true) baseline.writeText(recoveryId)
-                prune(keep = baselineCopy)
-                reject("restore_failed", "Restore did not finish; read backup.recovery with id=$recoveryId before retrying")
-            }
-            baseline.delete()
-            prune(keep = null)
             ProfileManager.ruleIterator { onCleared() }
             ProfileDatabase.groupDao.allGroups().forEach { group -> GroupManager.postReload(group.id) }
             JSONObject().put("restored", true).put("recoveryId", recoveryId).put("restartRequired", true)

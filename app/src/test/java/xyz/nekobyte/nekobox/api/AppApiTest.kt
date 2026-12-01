@@ -489,9 +489,12 @@ class AppApiTest {
             db.execSQL("DROP TRIGGER refuse_restore")
         }
         assertEquals(setOf(failed[0], failed[2], failed[3], failed[4]), kept())
-        // Once a restore finishes, that copy counts like the others.
+        // A restore that finishes keeps it too: the copies after it hold the mixed data, not a configuration to go back to.
         val restored = objectResult("backup.restore", restore).getString("recoveryId")
-        assertEquals(setOf(failed[3], failed[4], restored), kept())
+        assertEquals(setOf(failed[0], failed[3], failed[4], restored), kept())
+        // The restore after that starts over from its own copy.
+        val next = objectResult("backup.restore", restore).getString("recoveryId")
+        assertEquals(setOf(failed[4], restored, next), kept())
     }
 
     @Test
