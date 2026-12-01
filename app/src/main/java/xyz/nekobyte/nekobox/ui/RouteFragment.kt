@@ -45,6 +45,7 @@ import xyz.nekobyte.nekobox.databinding.LayoutRouteItemBinding
 import xyz.nekobyte.nekobox.fmt.RouteAnswer
 import xyz.nekobyte.nekobox.fmt.RouteDecision
 import xyz.nekobyte.nekobox.fmt.RouteVerdict
+import xyz.nekobyte.nekobox.fmt.TailcatOutcome
 import xyz.nekobyte.nekobox.ktx.EaseOut
 import xyz.nekobyte.nekobox.ktx.FixedLinearLayoutManager
 import xyz.nekobyte.nekobox.ktx.getColorAttr
@@ -268,6 +269,7 @@ class RouteFragment :
         val (destination, color) = destination(context, answer.decision, rows)
         val by = when (val decision = answer.decision) {
             is RouteDecision.Rule -> context.getString(R.string.route_answer_rule, decision.index + 1, rows[decision.index].title)
+            is RouteDecision.TailcatName -> RuleWords.tailcat(context, decision.outcome, app.orEmpty(), "")
             RouteDecision.Dns -> context.getString(R.string.route_answer_dns)
             RouteDecision.AppOutsideVpn -> context.getString(R.string.route_answer_app_outside)
             RouteDecision.LocalOutsideVpn -> context.getString(R.string.route_answer_local_outside)
@@ -285,8 +287,14 @@ class RouteFragment :
         }
         // Earlier rules that might still catch it first are marked on their rows; the answer counts them.
         val doubts = answer.verdicts.count { it is RouteVerdict.CatchesIf || it is RouteVerdict.Unknown }
+        // A rule to a Tailcat profile sends only its apps; for an app, server.tailcat comes before every rule.
+        val tailcat = (answer.decision as? RouteDecision.Rule)?.let { decision ->
+            decision.tailcat?.let { RuleWords.tailcat(context, it, app ?: RuleWords.apps(context, rules[decision.index].packages), rows[decision.index].title) }
+        }
         val notes = listOfNotNull(
             app?.let { context.getString(R.string.route_test_app, it) },
+            tailcat,
+            answer.server?.let { RuleWords.tailcat(context, it, app.orEmpty(), "") },
             udp,
             doubts.takeIf { it > 0 }?.let { context.resources.getQuantityString(R.plurals.route_answer_doubts, it, it) },
         )
@@ -304,18 +312,35 @@ class RouteFragment :
     /** Where [decision] sends traffic, in words and in the destination's color. */
     private fun destination(context: Context, decision: RouteDecision, rows: List<RuleRow>): Pair<String, Int> {
         val direct = RuleWords.outboundColor(context, -1L)
+        val refused = RuleWords.outbound(context, -2L) to RuleWords.outboundColor(context, -2L)
         return when (decision) {
-            is RouteDecision.Rule -> rows[decision.index].destination to rows[decision.index].color
+            is RouteDecision.Rule -> if (decision.tailcat?.refused == true) refused else rows[decision.index].destination to rows[decision.index].color
+
+            is RouteDecision.TailcatName -> when (val outcome = decision.outcome) {
+                is TailcatOutcome.Allowed -> RuleWords.outbound(context, outcome.profileId) to RuleWords.outboundColor(context, outcome.profileId)
+                is TailcatOutcome.OnlyItsApps -> outcome.profileIds.joinToString(", ") { RuleWords.outbound(context, it) } to RuleWords.outboundColor(context, 1L)
+                else -> refused
+            }
+
             RouteDecision.Dns -> context.getString(R.string.route_destination_dns) to context.getColorAttr(android.R.attr.textColorSecondary)
+
             RouteDecision.AppOutsideVpn, RouteDecision.LocalOutsideVpn -> context.getString(R.string.route_destination_outside_vpn) to direct
+
             RouteDecision.LocalNetwork -> RuleWords.outbound(context, -1L) to direct
+
             RouteDecision.GlobalMode, RouteDecision.Proxy -> RuleWords.outbound(context, 0L) to RuleWords.outboundColor(context, 0L)
         }
     }
 
     private fun showMatch() {
         val decision = tested?.answer?.decision ?: return
-        binding.routeList.smoothScrollToPosition(if (decision is RouteDecision.Rule) decision.index else ruleAdapter.rows.size)
+        binding.routeList.smoothScrollToPosition(
+            when (decision) {
+                is RouteDecision.Rule -> decision.index
+                is RouteDecision.TailcatName -> 0
+                else -> ruleAdapter.rows.size
+            },
+        )
     }
 
     private fun show(result: Tested?) {
@@ -640,9 +665,16 @@ class RouteFragment :
             }
             val spoken = when {
                 result == null -> null
+
                 matched -> context.getString(R.string.route_verdict_catches)
+
                 verdict != null -> verdict
+
                 decision is RouteDecision.Rule && position > decision.index -> context.getString(R.string.route_verdict_not_reached)
+
+                // A reserved name is decided before every rule.
+                decision is RouteDecision.TailcatName -> context.getString(R.string.route_verdict_not_reached)
+
                 else -> context.getString(R.string.route_verdict_passes)
             }
             card.contentDescription = listOfNotNull(

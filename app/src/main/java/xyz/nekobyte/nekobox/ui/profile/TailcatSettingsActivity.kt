@@ -10,7 +10,6 @@ import androidx.lifecycle.lifecycleScope
 import androidx.preference.EditTextPreference
 import androidx.preference.Preference
 import androidx.preference.PreferenceFragmentCompat
-import androidx.preference.SwitchPreference
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -29,6 +28,7 @@ import xyz.nekobyte.nekobox.proxy.PreferenceBinding
 import xyz.nekobyte.nekobox.proxy.PreferenceBindingManager
 import xyz.nekobyte.nekobox.proxy.Type
 import xyz.nekobyte.nekobox.ui.AppListActivity
+import xyz.nekobyte.nekobox.ui.RouteSettingsActivity
 import xyz.nekobyte.nekobox.utils.PackageCache
 
 /**
@@ -97,10 +97,26 @@ class TailcatSettingsActivity : ProfileSettingsActivity<TailcatBean>() {
         (derpMapUrl.preference as EditTextPreference).summaryProvider = Preference.SummaryProvider<EditTextPreference> {
             it.text?.takeIf(String::isNotBlank) ?: getString(R.string.tailcat_relay_list_sum)
         }
-        // The DNS server is behind the exit node: without one there is nothing to ask it.
-        exitDns.preference.isVisible = exitNode.readBoolFromCache()
+        // The DNS server is behind the exit node: without one there is nothing to ask it. A rule can send traffic to a
+        // stored profile only.
+        val exitRule = findPreference<Preference>("tailcatExitRule")!!
+        fun showExit(on: Boolean) {
+            exitDns.preference.isVisible = on
+            exitRule.isVisible = on && DataStore.editingId != 0L
+        }
+        showExit(exitNode.readBoolFromCache())
         exitNode.preference.setOnPreferenceChangeListener { _, on ->
-            exitDns.preference.isVisible = on as Boolean
+            showExit(on as Boolean)
+            true
+        }
+        // The rule editor reads the stored profile, and its app list uses the settings store this one does: this editor
+        // saves its changes and closes first.
+        exitRule.setOnPreferenceClickListener {
+            val id = DataStore.editingId
+            lifecycleScope.launch {
+                if (DataStore.dirty) withContext(Dispatchers.Default) { saveAndExit() } else finish()
+                if (isFinishing) startActivity(Intent(this@TailcatSettingsActivity, RouteSettingsActivity::class.java).putExtra(RouteSettingsActivity.EXTRA_TAILCAT_EXIT, id))
+            }
             true
         }
         appsPreference = findPreference("apps")!!

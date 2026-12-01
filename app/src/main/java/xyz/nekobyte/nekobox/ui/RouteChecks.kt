@@ -10,6 +10,8 @@ import xyz.nekobyte.nekobox.database.RuleEntity
 import xyz.nekobyte.nekobox.fmt.RouteProbe
 import xyz.nekobyte.nekobox.fmt.RouteSettings
 import xyz.nekobyte.nekobox.fmt.RouteTester
+import xyz.nekobyte.nekobox.fmt.storedTailcatProfiles
+import xyz.nekobyte.nekobox.fmt.tailcat.TailcatBean
 import xyz.nekobyte.nekobox.ktx.app
 import xyz.nekobyte.nekobox.ktx.readableMessage
 import xyz.nekobyte.nekobox.utils.PackageCache
@@ -17,7 +19,7 @@ import xyz.nekobyte.nekobox.utils.listByLineOrComma
 import java.io.File
 import java.util.Locale
 
-/** The route tester on this phone, for the rule list and the rule editor. Call off the main thread. */
+/** The route tester on this phone, for the rule list and the rule editor. Call off the main thread: it reads the profiles. */
 object RouteChecks {
     fun tester() = RouteTester(settings()) { json, host -> Libcore.matchRouteDestination(json, host) }
 
@@ -28,8 +30,17 @@ object RouteChecks {
         bypassLanInCore = DataStore.bypassLanInCore,
         perAppPackages = DataStore.individual.split('\n').filter { it.isNotBlank() }.toSet().takeIf { DataStore.proxyApps },
         bypassApps = DataStore.bypass,
-        listsLoaded = listOf("geosite.db", "geoip.db").all { File(app.externalAssets, it).exists() },
+        listsLoaded = listsLoaded(),
+        tailcat = RouteTester.tailcatTargets(storedTailcatProfiles().map { it.id to it.requireBean() as TailcatBean }, packageUids()),
+        packageUids = packageUids(),
     )
+
+    private fun listsLoaded() = listOf("geosite.db", "geoip.db").all { File(app.externalAssets, it).exists() }
+
+    private fun packageUids(): Map<String, Int> {
+        PackageCache.awaitLoadSync()
+        return PackageCache.packageMap
+    }
 
     /**
      * What [text] asks about: a site or an address, or else an app by the name the launcher shows; with the
@@ -56,7 +67,7 @@ object RouteChecks {
     fun problem(
         context: Context,
         rule: RuleEntity,
-        listsLoaded: Boolean = settings().listsLoaded,
+        listsLoaded: Boolean = listsLoaded(),
         match: (json: String, host: String) -> Boolean = Libcore::matchRouteDestination,
     ): String? {
         for (entry in rule.port.listByLineOrComma() + rule.sourcePort.listByLineOrComma()) {

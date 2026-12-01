@@ -821,6 +821,15 @@
     <string name="tailcat_relay_list">Адрес списка ретрансляторов</string>
     <string name="tailcat_relay_list_sum">Пусто: стандартный список tailcat.</string>
     <string name="tailcat_reload">Переподключитесь, чтобы применить изменения профиля.</string>
+    <string name="tailcat_allowed_app">%1$s: разрешено для %2$s</string>
+    <string name="tailcat_refused_app">Отказано: %1$s нет среди приложений профиля %2$s.</string>
+    <string name="tailcat_only_its_apps">Туда направляются только приложения профиля %s. Остальным отказано.</string>
+    <string name="tailcat_rule_helper">Туда направляются только приложения профиля %s. Остальному, что подходит под правило, отказано.</string>
+    <string name="tailcat_refused_reserved">Отказано: ни один профиль Tailcat не отвечает на это имя.</string>
+    <string name="tailcat_refused_not_running">Отказано: профиль %s не работает, потому что ни одно из его приложений не может им пользоваться.</string>
+    <string name="tailcat_rule_apps_outside">Туда можно направлять только приложения профиля %2$s, а %1$s среди них нет.</string>
+    <string name="tailcat_add_to_apps">Добавить в приложения профиля %s</string>
+    <string name="tailcat_exit_rule">Направлять весь трафик этих приложений через этот профиль…</string>
     <string name="kill_switch">Kill switch</string>
     <string name="kill_switch_summary">Блокировать трафик, пока VPN подключается, перезапускается или не работает. Со следующего запуска.</string>
     <string name="problem_report_title">Проверьте отчёт перед отправкой</string>

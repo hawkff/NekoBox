@@ -75,6 +75,29 @@ object TailcatConfig {
         return apps.firstOrNull { it in other || appUid(packageMap, it) in uids }
     }
 
+    /**
+     * Who may use which profile. [byProfile]: profile id -> the UIDs it serves, only profiles that serve one. [uids]:
+     * package -> the UID read for it, null when not installed. [conflicts]: a package whose UID another profile lists
+     * too, dropped from both, with the profile that lists it first. [keyUnusable]: profiles left out for their key.
+     */
+    class Grants(val byProfile: Map<Long, List<Int>>, val uids: Map<String, Int?>, val conflicts: List<Pair<String, Long>>, val keyUnusable: List<Long>)
+
+    /**
+     * The grants of [profiles] (id and bean, in id order) with the UIDs of [packageMap]. A UID in two profiles' lists
+     * would leave open which computer server.tailcat is for that app, so it is dropped from both. The config builder
+     * and the Route tester both read them here.
+     */
+    fun grants(profiles: List<Pair<Long, TailcatBean>>, packageMap: Map<String, Int>): Grants {
+        val uids = LinkedHashMap<String, Int?>()
+        val apps = profiles.associate { (id, bean) -> id to bean.apps.orEmpty() }
+        val wanted = apps.mapValues { (_, list) -> list.mapNotNull { app -> appUid(packageMap, app).also { uids[app] = it } }.distinct() }
+        val owners = wanted.entries.flatMap { (id, list) -> list.map { it to id } }.groupBy({ it.first }, { it.second })
+        val conflicts = owners.filterValues { it.size > 1 }.map { (uid, ids) -> apps.getValue(ids[1]).first { appUid(packageMap, it) == uid } to ids[0] }
+        val keyUnusable = profiles.filter { (_, bean) -> !keyUsable(bean) }.map { it.first }
+        val byProfile = wanted.filterKeys { it !in keyUnusable }.mapValues { (_, list) -> list.filter { owners.getValue(it).size == 1 } }.filterValues { it.isNotEmpty() }
+        return Grants(byProfile, uids, conflicts, keyUnusable)
+    }
+
     /** B1: the profile's own name, for its apps, from the tunnel. */
     fun serverRule(tag: String, uids: List<Int>) = Rule_DefaultOptions().apply {
         inbound = listOf(TUN_INBOUND)

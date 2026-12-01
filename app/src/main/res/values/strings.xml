@@ -710,6 +710,15 @@
     <string name="tailcat_relay_list">Relay list URL</string>
     <string name="tailcat_relay_list_sum">Empty: tailcat\'s default list.</string>
     <string name="tailcat_reload">Reconnect to apply this profile\'s changes.</string>
+    <string name="tailcat_allowed_app">%1$s: allowed for %2$s</string>
+    <string name="tailcat_refused_app">Refused: %1$s is not among %2$s\'s apps.</string>
+    <string name="tailcat_only_its_apps">Only %s\'s apps are sent there. Others are refused.</string>
+    <string name="tailcat_rule_helper">Only %s\'s apps are sent there. Others are refused for what this rule matches.</string>
+    <string name="tailcat_refused_reserved">Refused: no Tailcat profile answers this name.</string>
+    <string name="tailcat_refused_not_running">Refused: %s does not run, as none of its apps can use it.</string>
+    <string name="tailcat_rule_apps_outside">Only %2$s\'s apps can be sent there, and %1$s is not among them.</string>
+    <string name="tailcat_add_to_apps">Add to %s\'s apps</string>
+    <string name="tailcat_exit_rule">Send all traffic of these apps through this profile…</string>
 
     <string name="tun_implementation">TUN implementation</string>
     <string name="resolve_destination">Resolve destination</string>

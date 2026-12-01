@@ -10,6 +10,7 @@ import android.view.MenuItem
 import android.view.ViewGroup
 import android.widget.EditText
 import android.widget.TextView
+import android.widget.Toast
 import androidx.activity.addCallback
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.os.BundleCompat
@@ -35,15 +36,21 @@ import xyz.nekobyte.nekobox.R
 import xyz.nekobyte.nekobox.database.DataStore
 import xyz.nekobyte.nekobox.database.ProfileDatabase
 import xyz.nekobyte.nekobox.database.ProfileManager
+import xyz.nekobyte.nekobox.database.ProxyEntity
 import xyz.nekobyte.nekobox.database.RoutingProfiles
 import xyz.nekobyte.nekobox.database.RuleEntity
 import xyz.nekobyte.nekobox.databinding.ItemRouteListChipBinding
 import xyz.nekobyte.nekobox.databinding.LayoutRouteEditorBinding
 import xyz.nekobyte.nekobox.fmt.RouteVerdict
+import xyz.nekobyte.nekobox.fmt.tailcat.TailcatBean
+import xyz.nekobyte.nekobox.fmt.tailcat.TailcatConfig
+import xyz.nekobyte.nekobox.fmt.tailcat.TailcatIngest
 import xyz.nekobyte.nekobox.fmt.validateDnsRouting
 import xyz.nekobyte.nekobox.ktx.beginFold
+import xyz.nekobyte.nekobox.ktx.getColorAttr
 import xyz.nekobyte.nekobox.ktx.readableMessage
 import xyz.nekobyte.nekobox.ui.profile.ConfigEditActivity
+import xyz.nekobyte.nekobox.ui.profile.TailcatSettingsActivity
 import xyz.nekobyte.nekobox.utils.PackageCache
 import xyz.nekobyte.nekobox.utils.listByLineOrComma
 import java.util.Locale
@@ -152,8 +159,14 @@ class RouteSettingsActivity : ThemedActivity() {
         return rules.getOrNull(intent.getIntExtra(EXTRA_RULE_INDEX, -1))?.takeIf { it.hashCode() == hash } ?: rules.firstOrNull { it.hashCode() == hash }
     }
 
-    // A rule made from the connections list starts with the app, site or address it came from.
+    // A rule made from the connections list starts with the app, site or address it came from; one from a Tailcat
+    // profile's editor sends all of that profile's apps' traffic through it.
     private fun newRule() = RuleEntity(enabled = true).apply {
+        intent.getLongExtra(EXTRA_TAILCAT_EXIT, 0L).takeIf { it > 0L }?.let(ProfileManager::getProfile)?.let { profile ->
+            outbound = profile.id
+            packages = (profile.requireBean() as? TailcatBean)?.apps.orEmpty().toSet()
+            name = getString(R.string.route_for, profile.displayName())
+        }
         intent.getStringExtra(EXTRA_PACKAGE_NAME)?.takeIf { it.isNotBlank() }?.let {
             PackageCache.awaitLoadSync()
             packages = setOf(it)
@@ -385,6 +398,7 @@ class RouteSettingsActivity : ThemedActivity() {
             val (summary, destination, color) = withContext(Dispatchers.Default) {
                 Triple(RuleWords.summary(this@RouteSettingsActivity, rule), RuleWords.outbound(this@RouteSettingsActivity, rule.outbound), RuleWords.outboundColor(this@RouteSettingsActivity, rule.outbound))
             }
+            showTailcat(withContext(Dispatchers.IO) { tailcatCheck(rule) }, rule)
             val sentence = SpannableString(getString(R.string.route_editor_sentence, summary, destination))
             val at = sentence.lastIndexOf(destination)
             if (at >= 0) sentence.setSpan(ForegroundColorSpan(color), at, at + destination.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
@@ -410,10 +424,17 @@ class RouteSettingsActivity : ThemedActivity() {
 
     private fun tryWords(rule: RuleEntity, text: String): String {
         val (probe, _) = RouteChecks.probe(text) ?: return getString(R.string.route_test_nothing, text)
-        return when (val verdict = RouteChecks.tester().judge(rule, probe)) {
-            RouteVerdict.Catches -> getString(R.string.route_editor_try_catches)
+        val tester = RouteChecks.tester()
+        return when (val verdict = tester.judge(rule, probe)) {
+            RouteVerdict.Catches -> listOfNotNull(
+                getString(R.string.route_editor_try_catches),
+                tester.tailcat(rule, probe)?.let { RuleWords.tailcat(this, it, probe.packageName?.let(PackageCache::loadLabel) ?: RuleWords.apps(this, rule.packages), RuleWords.title(this, rule)) },
+            ).joinToString("\n")
+
             RouteVerdict.Passes -> getString(R.string.route_editor_try_passes)
+
             is RouteVerdict.CatchesIf -> getString(R.string.route_editor_try_maybe, RuleWords.conditions(this, verdict.conditions))
+
             is RouteVerdict.Unknown -> getString(R.string.route_editor_try_unknown, RuleWords.unknown(this, verdict.reason))
         }
     }
@@ -433,9 +454,69 @@ class RouteSettingsActivity : ThemedActivity() {
             }
             runCatching { rule.validateDnsRouting() }.exceptionOrNull()?.let { return@launch tell(R.string.route_dns_error, it.readableMessage) }
             withContext(Dispatchers.Default) { RouteChecks.problem(this@RouteSettingsActivity, rule) }?.let { return@launch tell(R.string.error_title, getString(R.string.route_editor_broken, it)) }
+            withContext(Dispatchers.IO) { tailcatCheck(rule) }?.takeIf { it.error != null }?.let { return@launch refuseForTailcat(it) }
             withContext(Dispatchers.IO) { if (rule.id == 0L) ProfileManager.createRule(rule) else ProfileManager.updateRule(rule) }
             if (intent.hasExtra(EXTRA_PACKAGE_NAME)) setResult(RESULT_OK, Intent())
             finish()
+        }
+    }
+
+    /**
+     * A rule's Tailcat profile and what Save refuses about the rule: Exit node off, custom JSON, or [outside], apps that
+     * are not the profile's (by package or UID), whose traffic the rule would refuse. Null for any other target.
+     */
+    private class TailcatCheck(val profile: ProxyEntity, val bean: TailcatBean, val outside: List<String>, val error: String?)
+
+    private fun tailcatCheck(rule: RuleEntity): TailcatCheck? {
+        if (rule.outbound <= 0L) return null
+        val profile = ProfileManager.getProfile(rule.outbound) ?: return null
+        val bean = profile.requireBean() as? TailcatBean ?: return null
+        val name = profile.displayName()
+        PackageCache.awaitLoadSync()
+        val outside = rule.packages.filter { TailcatConfig.sharedApp(listOf(it), bean.apps.orEmpty(), PackageCache.packageMap) == null }
+        val error = when {
+            bean.exitNode != true -> getString(R.string.tailcat_exit_off, name)
+            rule.config.isNotBlank() -> getString(R.string.tailcat_rule_custom_json, RuleWords.title(this, rule), name)
+            outside.isNotEmpty() -> getString(R.string.tailcat_rule_apps_outside, outside.joinToString(", ") { PackageCache.loadLabel(it) }, name)
+            else -> null
+        }
+        return TailcatCheck(profile, bean, outside, error)
+    }
+
+    // Under the destination: why Save refuses the rule, or, for a rule without apps, who the profile takes.
+    private fun showTailcat(check: TailcatCheck?, rule: RuleEntity) {
+        val note = binding.tailcatNote
+        val text = check?.error ?: check?.takeIf { rule.packages.isEmpty() }?.let { getString(R.string.tailcat_rule_helper, it.profile.displayName()) }
+        note.isVisible = text != null
+        note.text = text
+        note.setTextColor(getColorAttr(if (check?.error != null) androidx.appcompat.R.attr.colorError else android.R.attr.textColorSecondary))
+    }
+
+    private fun refuseForTailcat(check: TailcatCheck) {
+        saving = false
+        val dialog = MaterialAlertDialogBuilder(this).setTitle(R.string.error_title).setMessage(check.error).setPositiveButton(android.R.string.ok, null)
+        // Only apps outside the list are fixed here; the exit node and custom JSON are the user's to change.
+        if (check.bean.exitNode == true && draft.config.isBlank() && check.outside.isNotEmpty()) {
+            dialog.setNeutralButton(getString(R.string.tailcat_add_to_apps, check.profile.displayName())) { _, _ -> addToApps(check) }
+        }
+        dialog.show()
+    }
+
+    // Adds the rule's other apps to the profile's list, as its editor would, then saves the rule.
+    private fun addToApps(check: TailcatCheck) {
+        lifecycleScope.launch {
+            val problem = withContext(Dispatchers.IO) {
+                TailcatSettingsActivity.appConflict(this@RouteSettingsActivity, check.outside, check.profile.id) ?: try {
+                    val bean = check.bean.clone().apply { apps = apps.orEmpty() + check.outside }
+                    ProfileManager.updateBean(check.profile.id, bean)?.let { ProfileManager.postUpdate(it) }
+                    null
+                } catch (e: TailcatIngest.Refused) {
+                    e.message
+                }
+            }
+            if (problem != null) return@launch tell(R.string.error_title, problem)
+            if (DataStore.serviceState.started) Toast.makeText(this@RouteSettingsActivity, R.string.tailcat_reload, Toast.LENGTH_LONG).show()
+            save()
         }
     }
 
@@ -502,6 +583,9 @@ class RouteSettingsActivity : ThemedActivity() {
         const val EXTRA_RULE_SET = "rule_set"
         const val EXTRA_RULE_INDEX = "rule_index"
         const val EXTRA_RULE_HASH = "rule_hash"
+
+        /** A Tailcat profile's id: the new rule sends all traffic of that profile's apps through it. */
+        const val EXTRA_TAILCAT_EXIT = "tailcat_exit"
 
         private const val DRAFT = "draft"
         private const val ORIGINAL = "original"

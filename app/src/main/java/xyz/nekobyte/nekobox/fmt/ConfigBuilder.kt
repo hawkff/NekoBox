@@ -234,7 +234,7 @@ internal fun requireNoTailcatOutside(debug: Boolean, config: JsonElement, genera
 private fun buildNotice(text: String) = runOnMainDispatcher { Toast.makeText(NekoBox.application, text, Toast.LENGTH_LONG).show() }
 
 // Every Tailcat profile by id; archives kept under its type id are not ones.
-private fun storedTailcatProfiles() = ProfileDatabase.proxyDao.getEntities(ProfileDatabase.proxyDao.getIdsByType(ProxyEntity.TYPE_TAILCAT))
+internal fun storedTailcatProfiles() = ProfileDatabase.proxyDao.getEntities(ProfileDatabase.proxyDao.getIdsByType(ProxyEntity.TYPE_TAILCAT))
     .filter { it.requireBean() is TailcatBean }.sortedBy { it.id }
 
 // IANA STUN/TURN ports (plain and TLS) plus Google's 19302-19309 STUN/TURN range. Only
@@ -707,9 +707,8 @@ fun buildConfig(proxy: ProxyEntity, forTest: Boolean = false, forExport: Boolean
     val pluginHops = HashMap<String, String?>()
     val ipv6Mode = if (forTest) IPv6Mode.ENABLE else DataStore.ipv6Mode
 
-    // Tailcat grants: the UIDs of each profile's apps. A UID in two profiles' lists would leave open which computer
-    // server.tailcat is for that app, so it is dropped from both. Only the VPN tells apps apart, and an exported
-    // config runs elsewhere: neither runs a Tailcat profile.
+    // Tailcat grants: the UIDs of each profile's apps (TailcatConfig.grants). Only the VPN tells apps apart, and an
+    // exported config runs elsewhere: neither runs a Tailcat profile.
     // One reading of the installed packages for the whole build: a reinstall while it runs must not leave the grants,
     // the rules' apps and tailcatUids on different UIDs.
     val packageUids by lazy {
@@ -723,23 +722,13 @@ fun buildConfig(proxy: ProxyEntity, forTest: Boolean = false, forExport: Boolean
         if (!isVPN) {
             buildNotice(NekoBox.application.getString(R.string.tailcat_needs_vpn))
         } else {
-            fun apps(profile: ProxyEntity) = (profile.requireBean() as TailcatBean).apps!!
-            val wanted = tailcatWithApps.associate { profile ->
-                profile.id to apps(profile).mapNotNull { app -> TailcatConfig.appUid(packageUids, app).also { tailcatUids[app] = it } }.distinct()
+            val grants = TailcatConfig.grants(tailcatWithApps.map { it.id to it.requireBean() as TailcatBean }, packageUids)
+            tailcatUids.putAll(grants.uids)
+            for ((app, first) in grants.conflicts) {
+                buildNotice(NekoBox.application.getString(R.string.tailcat_app_conflict, app, tailcatById.getValue(first).displayName()))
             }
-            val owners = wanted.entries.flatMap { (id, uids) -> uids.map { it to id } }.groupBy({ it.first }, { it.second })
-            for ((uid, ids) in owners) {
-                if (ids.size < 2) continue
-                val app = apps(tailcatById.getValue(ids[1])).first { TailcatConfig.appUid(packageUids, it) == uid }
-                buildNotice(NekoBox.application.getString(R.string.tailcat_app_conflict, app, tailcatById.getValue(ids[0]).displayName()))
-            }
-            for ((id, uids) in wanted) {
-                if (!TailcatConfig.keyUsable(tailcatById.getValue(id).requireBean() as TailcatBean)) {
-                    buildNotice(NekoBox.application.getString(R.string.tailcat_key_invalid))
-                    continue
-                }
-                uids.filter { owners.getValue(it).size == 1 }.takeIf { it.isNotEmpty() }?.let { tailcatGrants[id] = it }
-            }
+            repeat(grants.keyUnusable.size) { buildNotice(NekoBox.application.getString(R.string.tailcat_key_invalid)) }
+            tailcatGrants.putAll(grants.byProfile)
         }
     }
 

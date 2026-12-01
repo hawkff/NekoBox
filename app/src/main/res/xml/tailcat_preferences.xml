@@ -43,6 +43,10 @@
             app:icon="@drawable/ic_dns"
             app:key="exitDns"
             app:title="@string/tailcat_exit_dns" />
+        <Preference
+            app:icon="@drawable/ic_alt_route"
+            app:key="tailcatExitRule"
+            app:title="@string/tailcat_exit_rule" />
     </PreferenceCategory>
 
     <PreferenceCategory app:title="@string/more_options">

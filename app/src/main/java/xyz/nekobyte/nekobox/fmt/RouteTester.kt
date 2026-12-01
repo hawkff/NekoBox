@@ -2,6 +2,8 @@ package xyz.nekobyte.nekobox.fmt
 
 import xyz.nekobyte.nekobox.SingBoxOptions
 import xyz.nekobyte.nekobox.database.RuleEntity
+import xyz.nekobyte.nekobox.fmt.tailcat.TailcatBean
+import xyz.nekobyte.nekobox.fmt.tailcat.TailcatConfig
 import xyz.nekobyte.nekobox.ktx.readableMessage
 import xyz.nekobyte.nekobox.makeSingBoxRule
 import xyz.nekobyte.nekobox.utils.listByLineOrComma
@@ -75,9 +77,48 @@ sealed class RouteVerdict {
     data class Unknown(val reason: RouteUnknown) : RouteVerdict()
 }
 
+/**
+ * How Tailcat's app boundary treats a probe (plan 4.6), as the generated rules do: the reserved names before every
+ * rule, and a rule that sends traffic to a Tailcat profile, which sends only that profile's apps and refuses the rest.
+ */
+sealed class TailcatOutcome {
+    /** [profileId] takes the probe's app. */
+    data class Allowed(val profileId: Long) : TailcatOutcome()
+
+    /** The probe names no app: only the apps of [profileIds] go there, the rest is refused. */
+    data class OnlyItsApps(val profileIds: List<Long>) : TailcatOutcome()
+
+    /** Refused: the probe's app is not among the apps of [profileIds]. */
+    data class NotListed(val profileIds: List<Long>) : TailcatOutcome()
+
+    /** Refused: a name under .tailcat that no profile answers. */
+    object Reserved : TailcatOutcome()
+
+    /** Refused: only the VPN tells apps apart. */
+    object NeedsVpn : TailcatOutcome()
+
+    /** Refused: [profileId] does not run, as none of its apps can use it. */
+    data class NotRunning(val profileId: Long) : TailcatOutcome()
+
+    /** Refused: [profileId] has Exit node off, so only server.tailcat reaches it. */
+    data class ExitOff(val profileId: Long) : TailcatOutcome()
+
+    /** Refused: the rule's DNS through the profile cannot be routed. */
+    object Unavailable : TailcatOutcome()
+
+    val refused get() = this !is Allowed && this !is OnlyItsApps
+}
+
+/** A Tailcat profile as the boundary sees it: the UIDs of the apps it takes (none: it does not run), its exit node. */
+data class TailcatTarget(val uids: Set<Int>, val exitNode: Boolean)
+
 /** What decides where the probe goes. */
 sealed class RouteDecision {
-    data class Rule(val index: Int) : RouteDecision()
+    /** [tailcat]: how the rule, which sends traffic to a Tailcat profile, treats the probe. */
+    data class Rule(val index: Int, val tailcat: TailcatOutcome? = null) : RouteDecision()
+
+    /** A reserved name, decided before every rule. */
+    data class TailcatName(val outcome: TailcatOutcome) : RouteDecision()
 
     /** DNS queries go to the app's DNS, whatever the rules say. */
     object Dns : RouteDecision()
@@ -109,10 +150,17 @@ data class RouteSettings(
     val bypassApps: Boolean = true,
     /** Whether the bundled site and address lists are unpacked; the service unpacks them when it first runs. */
     val listsLoaded: Boolean = true,
+    /** Every Tailcat profile by id ([RouteTester.tailcatTargets]); while there is one, the .tailcat names are reserved. */
+    val tailcat: Map<Long, TailcatTarget> = emptyMap(),
+    /** Package -> UID: the boundary takes UIDs, and apps of one UID are one. */
+    val packageUids: Map<String, Int> = emptyMap(),
 )
 
-/** [verdicts] has one entry per rule, in order: null for a rule that is off or never reached. */
-class RouteAnswer(val verdicts: List<RouteVerdict?>, val decision: RouteDecision)
+/**
+ * [verdicts] has one entry per rule, in order: null for a rule that is off or never reached. [server]: for a probe of
+ * an app alone, how server.tailcat treats that app, while a Tailcat profile runs.
+ */
+class RouteAnswer(val verdicts: List<RouteVerdict?>, val decision: RouteDecision, val server: TailcatOutcome? = null)
 
 /**
  * Walks the rules the way the core does, as ConfigBuilder writes them, and says where a probe goes.
@@ -123,7 +171,10 @@ class RouteTester(private val settings: RouteSettings, private val matchDestinat
 
     fun test(rules: List<RuleEntity>, probe: RouteProbe): RouteAnswer {
         val verdicts = MutableList<RouteVerdict?>(rules.size) { null }
-        fun answer(decision: RouteDecision) = RouteAnswer(verdicts, decision)
+        val server = if (probe.host == null && probe.packageName != null) serverOutcome(probe.packageName)?.takeIf { it !is TailcatOutcome.Reserved } else null
+
+        // An app the VPN leaves out never reaches the boundary.
+        fun answer(decision: RouteDecision) = RouteAnswer(verdicts, decision, server.takeIf { decision != RouteDecision.AppOutsideVpn })
         val local = probe.isAddress && runCatching { matchDestination(PRIVATE, probe.host!!) }.getOrDefault(false)
         if (probe.port == 53) return answer(RouteDecision.Dns)
         if (settings.vpn && probe.packageName != null && settings.perAppPackages != null &&
@@ -132,15 +183,61 @@ class RouteTester(private val settings: RouteSettings, private val matchDestinat
             return answer(RouteDecision.AppOutsideVpn)
         }
         if (settings.vpn && settings.bypassLan && local) return answer(RouteDecision.LocalOutsideVpn)
+        // The reserved names are decided right after DNS, before global mode and every rule.
+        if (settings.tailcat.isNotEmpty() && probe.host?.endsWith(TailcatConfig.RESERVED_SUFFIX) == true) {
+            return answer(RouteDecision.TailcatName(if (probe.host == TailcatBean.SERVER_NAME) serverOutcome(probe.packageName)!! else TailcatOutcome.Reserved))
+        }
         if (settings.globalMode) return answer(if (settings.bypassLan && local) RouteDecision.LocalNetwork else RouteDecision.GlobalMode)
         for ((index, rule) in rules.withIndex()) {
             // Outside the VPN the core can't tell which app a connection comes from, so app rules never match.
             if (!rule.enabled || (!settings.vpn && rule.packages.isNotEmpty())) continue
             val verdict = judge(rule, probe)
             verdicts[index] = verdict
-            if (verdict == RouteVerdict.Catches) return answer(RouteDecision.Rule(index))
+            if (verdict == RouteVerdict.Catches) return answer(RouteDecision.Rule(index, tailcat(rule, probe)))
         }
         return answer(if (settings.bypassLanInCore && local) RouteDecision.LocalNetwork else RouteDecision.Proxy)
+    }
+
+    private fun uid(packageName: String) = TailcatConfig.appUid(settings.packageUids, packageName)
+
+    // server.tailcat for [packageName], or for any app; null while no Tailcat profile exists.
+    private fun serverOutcome(packageName: String?): TailcatOutcome? {
+        if (settings.tailcat.isEmpty()) return null
+        if (!settings.vpn) return TailcatOutcome.NeedsVpn
+        val running = settings.tailcat.filterValues { it.uids.isNotEmpty() }
+        if (running.isEmpty()) return TailcatOutcome.Reserved
+        if (packageName == null) return TailcatOutcome.OnlyItsApps(running.keys.toList())
+        val uid = uid(packageName)
+        return running.entries.firstOrNull { uid in it.value.uids }?.let { TailcatOutcome.Allowed(it.key) } ?: TailcatOutcome.NotListed(running.keys.toList())
+    }
+
+    /**
+     * How [rule], when it sends traffic to a Tailcat profile and catches [probe], treats it; null for any other rule. As
+     * the config builder rewrites it: the profile's apps (those of them the rule names, when it names apps) from the
+     * tunnel go there, the rest of what it catches is refused, and all of it without the VPN, the profile running or
+     * its exit node.
+     */
+    fun tailcat(rule: RuleEntity, probe: RouteProbe): TailcatOutcome? {
+        val target = settings.tailcat[rule.outbound] ?: return null
+        val id = rule.outbound
+        return when {
+            !settings.vpn -> TailcatOutcome.NeedsVpn
+
+            target.uids.isEmpty() -> TailcatOutcome.NotRunning(id)
+
+            !target.exitNode -> TailcatOutcome.ExitOff(id)
+
+            runCatching { rule.validateDnsRouting() }.isFailure -> TailcatOutcome.Unavailable
+
+            else -> {
+                val allowed = if (rule.packages.isEmpty()) target.uids else rule.packages.mapNotNull(::uid).filter { it in target.uids }.toSet()
+                when {
+                    probe.packageName == null -> if (allowed.isEmpty()) TailcatOutcome.NotListed(listOf(id)) else TailcatOutcome.OnlyItsApps(listOf(id))
+                    uid(probe.packageName) in allowed -> TailcatOutcome.Allowed(id)
+                    else -> TailcatOutcome.NotListed(listOf(id))
+                }
+            }
+        }
     }
 
     /** How [rule] alone treats [probe], whether or not it is on. */
@@ -207,6 +304,12 @@ class RouteTester(private val settings: RouteSettings, private val matchDestinat
 
     companion object {
         private const val PRIVATE = """{"ip_is_private":true}"""
+
+        /** The Tailcat profiles (id and bean, in id order) as the VPN's config builds them with [packageUids]. */
+        fun tailcatTargets(profiles: List<Pair<Long, TailcatBean>>, packageUids: Map<String, Int>): Map<Long, TailcatTarget> {
+            val grants = TailcatConfig.grants(profiles.filter { (_, bean) -> !bean.apps.isNullOrEmpty() }, packageUids).byProfile
+            return profiles.associate { (id, bean) -> id to TailcatTarget(grants[id].orEmpty().toSet(), bean.exitNode == true) }
+        }
 
         /** A rule's destination conditions as JSON, made the way ConfigBuilder makes them for the core. */
         fun destinationJson(sites: List<String>, addresses: List<String>): String {
