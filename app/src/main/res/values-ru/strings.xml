@@ -499,6 +499,7 @@
     <string name="snell_reuse_summary">Только v4/v5</string>
     <string name="theme_dynamic">Динамическая (Material You)</string>
     <string name="theme_dark_high_contrast">Тёмная контрастная</string>
+    <string name="theme_amoled">AMOLED (чистый чёрный)</string>
     <string name="theme_dracula_m3">Dracula</string>
     <string name="theme_nord">Nord</string>
     <string name="theme_monokai">Monokai</string>

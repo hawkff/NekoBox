@@ -14,6 +14,7 @@ import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import com.google.android.material.color.DynamicColors
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -22,6 +23,7 @@ import xyz.nekobyte.nekobox.R
 import xyz.nekobyte.nekobox.database.DataStore
 import xyz.nekobyte.nekobox.databinding.LayoutProfileBinding
 import xyz.nekobyte.nekobox.ktx.getColorAttr
+import xyz.nekobyte.nekobox.ktx.resolveStyle
 import xyz.nekobyte.nekobox.utils.Theme
 import xyz.nekobyte.nekobox.widget.BlackHole
 import xyz.nekobyte.nekobox.widget.OrbRing
@@ -31,7 +33,7 @@ import java.io.File
 class ThemeSmokeTest {
     private val instrumentation = InstrumentationRegistry.getInstrumentation()
     private val app = instrumentation.targetContext
-    private val allThemes = Theme.RED..Theme.CATPPUCCIN
+    private val allThemes = Theme.RED..Theme.LAST
 
     private fun themed(theme: Int, night: Boolean, dialog: Boolean = false): Context {
         val config = Configuration(app.resources.configuration).apply {
@@ -117,6 +119,44 @@ class ThemeSmokeTest {
             }
         }
         assertTrue(failures.joinToString("\n"), failures.isEmpty())
+    }
+
+    /**
+     * AMOLED's text, hints and status colors on each of its surfaces: the black canvas, sheets and menus, the
+     * orb plate, the raised dialog and the variant fields. Hints are small text, so they need 4.5:1 like the rest.
+     */
+    @Test
+    fun amoledTextReadsOnEverySurface() {
+        val ctx = themed(Theme.AMOLED, night = true)
+        val dialog = ContextThemeWrapper(ctx, ctx.resolveStyle(com.google.android.material.R.attr.materialAlertDialogTheme))
+        val surfaces = mapOf(
+            "canvas" to ctx.getColorAttr(android.R.attr.colorBackground),
+            "surfaceContainerLow" to ctx.getColorAttr(com.google.android.material.R.attr.colorSurfaceContainerLow),
+            "surfaceContainerHigh" to ctx.getColorAttr(com.google.android.material.R.attr.colorSurfaceContainerHigh),
+            "surfaceVariant" to ctx.getColorAttr(com.google.android.material.R.attr.colorSurfaceVariant),
+            "dialog" to dialog.getColorAttr(com.google.android.material.R.attr.colorSurfaceContainerHigh),
+        )
+        val texts = mapOf(
+            "textColorPrimary" to android.R.attr.textColorPrimary,
+            "textColorSecondary" to android.R.attr.textColorSecondary,
+            "textColorHint" to android.R.attr.textColorHint,
+            "primaryOrTextPrimary" to R.attr.primaryOrTextPrimary,
+            "speedTextColor" to R.attr.speedTextColor,
+            "statusConnectedColor" to R.attr.statusConnectedColor,
+            "statusStoppedColor" to R.attr.statusStoppedColor,
+            "statusConnectingColor" to R.attr.statusConnectingColor,
+        )
+        val failures = mutableListOf<String>()
+        for ((surfaceName, surface) in surfaces) {
+            for ((textName, attr) in texts) {
+                val ratio = ColorUtils.calculateContrast(ctx.getColorAttr(attr), surface)
+                if (ratio < 4.5) failures += "$textName/$surfaceName %.2f:1".format(ratio)
+            }
+        }
+        assertTrue(failures.joinToString("\n"), failures.isEmpty())
+        // The canvas is black and a dialog stands off it.
+        assertEquals(Color.BLACK, surfaces.getValue("canvas"))
+        assertNotEquals(Color.BLACK, surfaces.getValue("dialog"))
     }
 
     /**

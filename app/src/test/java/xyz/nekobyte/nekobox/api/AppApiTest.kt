@@ -28,6 +28,7 @@ import xyz.nekobyte.nekobox.fmt.hysteria.HysteriaBean
 import xyz.nekobyte.nekobox.fmt.internal.ChainBean
 import xyz.nekobyte.nekobox.fmt.socks.SOCKSBean
 import xyz.nekobyte.nekobox.ktx.Logs
+import xyz.nekobyte.nekobox.utils.Theme
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35], application = Application::class)
@@ -285,6 +286,10 @@ class AppApiTest {
         error("invalid_parameters", "settings.set", params("values" to params(Key.PLUGIN_SIGNER_APPROVALS to JSONArray())))
         error("invalid_parameters", "settings.set", params("values" to params(Key.MIXED_PORT to "65536")))
         error("invalid_parameters", "settings.set", params("values" to params(Key.LOG_LEVEL to 2)))
+        // Theme ids run up to the newest theme, AMOLED.
+        error("invalid_parameters", "settings.set", params("values" to params(Key.APP_THEME to Theme.LAST + 1)))
+        assertTrue(objectResult("settings.set", params("values" to params(Key.APP_THEME to Theme.AMOLED))).getBoolean("restartRequired"))
+        assertEquals(Theme.AMOLED, DataStore.appTheme)
         error("confirmation_required", "settings.set", params("values" to params(Key.ALLOW_ACCESS to true)))
         error("confirmation_required", "settings.set", params("values" to params(Key.TRUST_USER_CERTIFICATES to true)))
         assertTrue(objectResult("settings.set", params("values" to params(Key.TRUST_USER_CERTIFICATES to false))).getBoolean("restartRequired"))

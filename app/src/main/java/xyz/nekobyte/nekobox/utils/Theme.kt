@@ -42,6 +42,10 @@ object Theme {
     const val MONOKAI = 28
     const val AYU = 29
     const val CATPPUCCIN = 30
+    const val AMOLED = 31
+
+    /** The highest theme id; the local API and [darkOnly] accept ids up to it. */
+    const val LAST = AMOLED
 
     /**
      * Themes that only make sense in dark mode: selecting one forces night mode
@@ -57,12 +61,13 @@ object Theme {
         MONOKAI,
         AYU,
         CATPPUCCIN,
+        AMOLED,
     )
 
     private fun defaultTheme() = DARK_HIGH_CONTRAST
 
     /** A fresh install has no theme set and gets the default, which is dark-only. */
-    fun darkOnly(theme: Int = DataStore.appTheme) = (if (theme in RED..CATPPUCCIN) theme else defaultTheme()) in DARK_ONLY_THEMES
+    fun darkOnly(theme: Int = DataStore.appTheme) = (if (theme in RED..LAST) theme else defaultTheme()) in DARK_ONLY_THEMES
 
     /**
      * Metadata for a theme shown in the modern named picker.
@@ -72,8 +77,8 @@ object Theme {
      * @param previewColor fill color for the preview swatch shown next to the name
      * @param ringColor   optional circumference-ring color; when non-zero the swatch
      *                    is drawn as [previewColor] fill + a thin [ringColor] frame.
-     *                    Used by Dark High Contrast (black fill + white ring) so its
-     *                    OLED-black identity doesn't read as "a green theme".
+     *                    The two black themes use it: AMOLED is black with a white ring,
+     *                    Dark High Contrast black with its green ring.
      */
     data class ThemeInfo(
         val id: Int,
@@ -92,8 +97,9 @@ object Theme {
             DARK_HIGH_CONTRAST,
             R.string.theme_dark_high_contrast,
             R.color.dhc_background,
-            R.color.white,
+            R.color.dhc_primary,
         ),
+        ThemeInfo(AMOLED, R.string.theme_amoled, R.color.amoled_background, R.color.white),
         ThemeInfo(DRACULA_M3, R.string.theme_dracula_m3, R.color.draculam3_primary),
         ThemeInfo(NORD, R.string.theme_nord, R.color.nord_primary),
         ThemeInfo(MONOKAI, R.string.theme_monokai, R.color.monokai_primary),
@@ -190,6 +196,8 @@ object Theme {
         AYU -> R.style.ThemeOverlay_NekoBox_Palette_Ayu
 
         CATPPUCCIN -> R.style.ThemeOverlay_NekoBox_Palette_Catppuccin
+
+        AMOLED -> R.style.ThemeOverlay_NekoBox_Palette_Amoled
 
         DYNAMIC -> R.style.ThemeOverlay_NekoBox_Palette_Dynamic
 

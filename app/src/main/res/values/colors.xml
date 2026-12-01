@@ -209,6 +209,20 @@
     <color name="dhc_yellow">#D29922</color>
     <color name="card_elevated_dhc">#0D0D0D</color>
 
+    <!-- AMOLED: pure black canvas, bars and cards, neutral gray accents. Sheets and menus sit
+         a step above black and dialogs two, so they keep an edge on the black screen. -->
+    <color name="amoled_background">#000000</color>
+    <color name="amoled_surface_low">#0A0A0A</color>
+    <color name="amoled_surface_high">#121212</color>
+    <color name="amoled_surface_highest">#1A1A1A</color>
+    <color name="amoled_container">#1F1F1F</color>
+    <color name="amoled_primary">#E0E0E0</color>
+    <color name="amoled_on_primary">#000000</color>
+    <color name="amoled_accent">#9E9E9E</color>
+    <color name="amoled_on_surface">#F2F2F2</color>
+    <color name="amoled_on_surface_variant">#BDBDBD</color>
+    <color name="amoled_outline">#5E5E5E</color>
+
     <!-- ===================== Phase 3: modern M3 dark themes =====================
          Each is a full M3 dark theme surfaced by name in the picker. Base
          declarations live here so resources always resolve; the live dark canvas

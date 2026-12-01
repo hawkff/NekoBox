@@ -10,6 +10,7 @@
     <string name="theme">Theme</string>
     <string name="theme_dynamic">Dynamic (Material You)</string>
     <string name="theme_dark_high_contrast">Dark High Contrast</string>
+    <string name="theme_amoled">AMOLED (pure black)</string>
     <string name="theme_dracula_m3">Dracula</string>
     <string name="theme_nord">Nord</string>
     <string name="theme_monokai">Monokai</string>
