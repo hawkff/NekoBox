@@ -389,8 +389,12 @@ class TailcatServiceDeviceTest {
                 DataStore.configurationStore.awaitWrites()
             }
             startVpn()
-            val routes = shell("ip -6 route show table all").lines().filter { "tun" in it }
-            assertTrue(routes.joinToString("\n"), routes.any { it.startsWith("$range dev tun") })
+            // Android puts the VPN's routes in place a moment after the interface itself.
+            var routes = emptyList<String>()
+            await({ "the route $range, now: ${routes.joinToString("; ")}" }, 10_000) {
+                routes = shell("ip -6 route show table all").lines().filter { "tun" in it }
+                routes.any { it.startsWith("$range dev tun") }
+            }
             stopVpn()
         }
     }
