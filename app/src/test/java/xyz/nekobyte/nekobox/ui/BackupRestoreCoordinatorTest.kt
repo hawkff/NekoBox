@@ -8,7 +8,10 @@ import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertThrows
+import org.junit.Rule
 import org.junit.Test
+import org.junit.rules.TemporaryFolder
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
@@ -23,6 +26,47 @@ import xyz.nekobyte.nekobox.utils.Util
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35], application = Application::class)
 class BackupRestoreCoordinatorTest {
+    @get:Rule
+    val files = TemporaryFolder()
+
+    @Test
+    fun v1JsonAndZipFilesPreviewTheirSectionsAndRestoreLikeV2() = runTest {
+        val expected = FakeOperations().also { restoreBackup(backup(BackupFormatV2.VERSION), true, true, true, it) }.snapshot()
+        for ((format, name) in listOf(BackupArchiveFormat.JSON to "nekobox_backup_20230101_000000.json", BackupArchiveFormat.ZIP to "nekobox_backup_1.4.3_20230101_000000.zip")) {
+            // Written as the releases before version 2 wrote them: Parcel strings, plain or as the one entry of a ZIP.
+            val file = files.newFile(name).apply { writeBytes(encodeBackupArchive(backup(1).toString(), format)) }
+            val content = file.inputStream().use { decodeBackupArchive(it, file.name) }
+
+            assertEquals(name, BackupPreview(profiles = 1, groups = 1, rules = 1, settings = 1), previewBackup(content))
+            val operations = FakeOperations()
+            restoreBackup(content, true, true, true, operations)
+            assertEquals(name, expected, operations.snapshot())
+        }
+    }
+
+    @Test
+    fun v2PreviewCountsEachSectionAndLeavesMissingOnesOut() {
+        val content = backup(BackupFormatV2.VERSION).apply {
+            getJSONArray("profiles").put(getJSONArray("profiles").getJSONObject(0))
+            getJSONArray("settings").put(BackupFormatV2.encodeSetting(KeyValuePair("second-setting").put("value")))
+            remove("rules")
+        }
+
+        assertEquals(BackupPreview(profiles = 2, groups = 1, rules = null, settings = 2), previewBackup(content))
+    }
+
+    @Test
+    fun anUnsupportedVersionIsRefusedByPreviewAndRestoreWithoutAnyWrite() = runTest {
+        for (version in listOf(0, 3, 4, 99)) {
+            val content = backup(BackupFormatV2.VERSION).put("version", version)
+            assertThrows("$version", IllegalStateException::class.java) { previewBackup(content) }
+            val operations = FakeOperations()
+            val before = operations.snapshot()
+            assertNotNull("$version", runCatching { restoreBackup(content, true, true, true, operations) }.exceptionOrNull())
+            assertEquals("$version", emptyList<String>(), operations.calls)
+            assertEquals("$version", before, operations.snapshot())
+        }
+    }
 
     @Test
     fun allSelected_commitsProfilesRulesSettingsInOrder() = runTest {

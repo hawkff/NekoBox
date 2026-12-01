@@ -35,17 +35,13 @@ import xyz.nekobyte.nekobox.BuildConfig
 import xyz.nekobyte.nekobox.NekoBox
 import xyz.nekobyte.nekobox.R
 import xyz.nekobyte.nekobox.database.*
-import xyz.nekobyte.nekobox.database.preference.PublicDatabase
 import xyz.nekobyte.nekobox.databinding.LayoutBackupBinding
 import xyz.nekobyte.nekobox.databinding.LayoutImportBinding
 import xyz.nekobyte.nekobox.databinding.LayoutProgressBinding
-import xyz.nekobyte.nekobox.fmt.tailscale.profilesForBackup
 import xyz.nekobyte.nekobox.ktx.*
-import java.io.BufferedInputStream
 import java.io.File
 import java.io.IOException
 import java.util.*
-import java.util.zip.ZipInputStream
 import kotlin.coroutines.resume
 
 private suspend fun Call.awaitResponse(): Response = suspendCancellableCoroutine { continuation ->
@@ -486,25 +482,7 @@ class BackupFragment : NamedFragment(R.layout.layout_backup) {
 
                 Logs.d("WebDAV restore - Successfully downloaded backup file, size: ${content.size}")
 
-                // process the content based on file type
-                val backupContent = if (latestBackup.endsWith(".zip")) {
-                    // ZIP file handling
-                    ZipInputStream(content.inputStream()).use { zis ->
-                        zis.nextEntry?.let { entry ->
-                            if (entry.name.endsWith(".json")) {
-                                zis.readBytesBounded(MAX_BACKUP_BYTES).toString(Charsets.UTF_8)
-                            } else {
-                                throw Exception("Invalid backup file format")
-                            }
-                        } ?: throw Exception("Invalid backup file format")
-                    }
-                } else {
-                    // JSON file handling
-                    content.toString(Charsets.UTF_8)
-                }
-
-                // parse and import the backup data
-                val json = JSONObject(backupContent)
+                val json = decodeBackupArchive(content.inputStream(), latestBackup)
                 onMainDispatcher {
                     // if the Fragment has been destroyed, cancel the restore operation
                     if (!isAdded) {
@@ -582,28 +560,7 @@ class BackupFragment : NamedFragment(R.layout.layout_backup) {
         rule: Boolean,
         setting: Boolean,
         format: BackupArchiveFormat,
-    ): ByteArray {
-        if (setting) {
-            // configurationStore writes are async write-through; drain pending commits so a
-            // just-changed setting is present in the backup rather than only in the live snapshot.
-            DataStore.configurationStore.awaitWrites()
-        }
-        val out = JSONObject().apply {
-            put("version", BackupFormatV2.VERSION)
-            if (profile) {
-                put("profiles", BackupFormatV2.encodeProfiles(profilesForBackup()))
-                put("groups", BackupFormatV2.encodeGroups(ProfileDatabase.groupDao.allGroups()))
-            }
-            if (rule) {
-                put("rules", BackupFormatV2.encodeRules(ProfileDatabase.rulesDao.allRules()))
-            }
-            if (setting) {
-                put("settings", BackupFormatV2.encodeSettings(PublicDatabase.kvPairDao.all()))
-            }
-        }
-
-        return encodeBackupArchive(out.toStringPretty(), format)
-    }
+    ): ByteArray = encodeBackupArchive(backupDocument(profile, rule, setting).toStringPretty(), format)
 
     val importFile = registerForActivityResult(ActivityResultContracts.GetContent()) { file ->
         if (file != null) {
@@ -632,23 +589,7 @@ class BackupFragment : NamedFragment(R.layout.layout_backup) {
         }
 
         try {
-            val content = requireContext().contentResolver.openInputStream(file)!!.use { input ->
-                if (fileName.endsWith(".zip")) {
-                    ZipInputStream(BufferedInputStream(input)).use { zis ->
-                        zis.nextEntry?.let { entry ->
-                            if (entry.name.endsWith(".json")) {
-                                zis.readBytesBounded(MAX_BACKUP_BYTES).toString(Charsets.UTF_8)
-                            } else {
-                                throw Exception("Invalid backup file format")
-                            }
-                        } ?: throw Exception("Invalid backup file format")
-                    }
-                } else {
-                    input.readBytesBounded(MAX_BACKUP_BYTES).toString(Charsets.UTF_8)
-                }
-            }
-
-            val json = JSONObject(content)
+            val json = requireContext().contentResolver.openInputStream(file)!!.use { decodeBackupArchive(it, fileName) }
             onMainDispatcher {
                 val import = LayoutImportBinding.inflate(layoutInflater)
                 if (!json.has("profiles")) {

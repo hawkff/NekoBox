@@ -20,13 +20,11 @@ import xyz.nekobyte.nekobox.bg.proto.ConnectionTestFailure
 import xyz.nekobyte.nekobox.bg.proto.UrlTest
 import xyz.nekobyte.nekobox.database.*
 import xyz.nekobyte.nekobox.database.preference.KeyValuePair
-import xyz.nekobyte.nekobox.database.preference.PublicDatabase
 import xyz.nekobyte.nekobox.fmt.AbstractBean
 import xyz.nekobyte.nekobox.fmt.KryoConverters
 import xyz.nekobyte.nekobox.fmt.hysteria.isHysteria1
 import xyz.nekobyte.nekobox.fmt.internal.ChainBean
 import xyz.nekobyte.nekobox.fmt.internal.isUsableChainHop
-import xyz.nekobyte.nekobox.fmt.tailscale.profilesForBackup
 import xyz.nekobyte.nekobox.fmt.validateDnsRouting
 import xyz.nekobyte.nekobox.fmt.wireguard.checkWireGuardLimits
 import xyz.nekobyte.nekobox.group.GroupUpdater
@@ -38,6 +36,7 @@ import xyz.nekobyte.nekobox.ui.BackupFormatV2
 import xyz.nekobyte.nekobox.ui.BackupRestoreOperations
 import xyz.nekobyte.nekobox.ui.DatabaseBackupRestoreOperations
 import xyz.nekobyte.nekobox.ui.RouteChecks
+import xyz.nekobyte.nekobox.ui.backupDocument
 import xyz.nekobyte.nekobox.ui.restoreBackup
 import java.io.File
 import java.util.UUID
@@ -185,7 +184,7 @@ internal class AppApi(
         command("webdav.upload", "Upload a full backup to the configured WebDAV server", "includeSecrets confirm") {
             it.secrets()
             it.confirm()
-            runtime.job { webdav.upload(backup()) }
+            runtime.job { webdav.upload(backupDocument(profiles = true, rules = true, settings = true)) }
         }
         command("webdav.download", "Download backup content without restoring it", "name includeSecrets") {
             it.secrets()
@@ -220,7 +219,7 @@ internal class AppApi(
         }
         command("backup.export", "Export the existing version-2 backup format, without local API credentials", "includeSecrets") {
             it.secrets()
-            backup()
+            backupDocument(profiles = true, rules = true, settings = true)
         }
         command("backup.recoveries", "List private recovery backups created before API restores") {
             val directory = File(context.noBackupFilesDir, "api-recovery")
@@ -263,7 +262,7 @@ internal class AppApi(
             val directory = File(context.noBackupFilesDir, "api-recovery").apply { check(isDirectory || mkdirs()) }
             val recoveryId = UUID.randomUUID().toString()
             val recovery = File(directory, "$recoveryId.json")
-            val bytes = backup().toString().toByteArray(Charsets.UTF_8)
+            val bytes = backupDocument(profiles = true, rules = true, settings = true).toString().toByteArray(Charsets.UTF_8)
             // The safety copy has to be readable by backup.recovery before anything is replaced.
             requireApi(bytes.size <= MAX_BACKUP_BYTES, "The current data is larger than a restore can read back; nothing was changed")
             recovery.outputStream().use { output ->
@@ -942,13 +941,5 @@ internal class AppApi(
                     saved.content.optJSONArray("rules")?.objects().orEmpty().any { it.optLong("outbound") in ids }
             }
         if (referenced) reject("referenced", "Remove references from chains, groups, routing or automation before deleting")
-    }
-    private suspend fun backup(): JSONObject {
-        DataStore.configurationStore.awaitWrites()
-        return JSONObject().put("version", BackupFormatV2.VERSION)
-            .put("profiles", BackupFormatV2.encodeProfiles(profilesForBackup()))
-            .put("groups", BackupFormatV2.encodeGroups(ProfileDatabase.groupDao.allGroups()))
-            .put("rules", BackupFormatV2.encodeRules(ProfileDatabase.rulesDao.allRules()))
-            .put("settings", BackupFormatV2.encodeSettings(PublicDatabase.kvPairDao.all()))
     }
 }

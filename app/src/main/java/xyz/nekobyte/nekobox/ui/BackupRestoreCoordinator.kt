@@ -12,7 +12,9 @@ import xyz.nekobyte.nekobox.database.ProxyEntity
 import xyz.nekobyte.nekobox.database.ProxyGroup
 import xyz.nekobyte.nekobox.database.RuleEntity
 import xyz.nekobyte.nekobox.database.preference.KeyValuePair
+import xyz.nekobyte.nekobox.database.preference.PublicDatabase
 import xyz.nekobyte.nekobox.fmt.tailscale.acquireTailscaleState
+import xyz.nekobyte.nekobox.fmt.tailscale.profilesForBackup
 import xyz.nekobyte.nekobox.fmt.tailscale.recoverTailscaleRestore
 import xyz.nekobyte.nekobox.fmt.tailscale.retainsTailscaleIdentity
 import xyz.nekobyte.nekobox.fmt.tailscale.stageTailscaleRestore
@@ -109,18 +111,70 @@ internal object DatabaseBackupRestoreOperations : BackupRestoreOperations {
     }
 }
 
+/** The document every backup writes: export, share, WebDAV, the local API and the copy taken before a restore. */
+internal suspend fun backupDocument(profiles: Boolean, rules: Boolean, settings: Boolean): JSONObject {
+    if (settings) {
+        // configurationStore writes are async write-through; drain pending commits so a
+        // just-changed setting is present in the backup rather than only in the live snapshot.
+        DataStore.configurationStore.awaitWrites()
+    }
+    return JSONObject().apply {
+        put("version", BackupFormatV2.VERSION)
+        if (profiles) {
+            put("profiles", BackupFormatV2.encodeProfiles(profilesForBackup()))
+            put("groups", BackupFormatV2.encodeGroups(ProfileDatabase.groupDao.allGroups()))
+        }
+        if (rules) put("rules", BackupFormatV2.encodeRules(ProfileDatabase.rulesDao.allRules()))
+        if (settings) put("settings", BackupFormatV2.encodeSettings(PublicDatabase.kvPairDao.all()))
+    }
+}
+
+/** The one version gate of preview and restore: a version this app cannot read is refused before anything else. */
+internal fun restorableVersion(content: JSONObject): Int {
+    val version = content.optInt("version", 1)
+    if (version != 1 && version != BackupFormatV2.VERSION) {
+        error("Unsupported backup version: $version")
+    }
+    return version
+}
+
+/** Section sizes a restore shows before it asks; null for a section the backup does not have. */
+internal data class BackupPreview(val profiles: Int?, val groups: Int?, val rules: Int?, val settings: Int?)
+
+/** Counts entries without decoding them, so version 1's Parcel strings count like version 2's records. */
+internal fun previewBackup(content: JSONObject): BackupPreview {
+    restorableVersion(content)
+    fun count(section: String) = content.optJSONArray(section)?.length()
+    return BackupPreview(count("profiles"), count("groups"), count("rules"), count("settings"))
+}
+
+/** The selected sections of a backup, decoded and checked; nothing is written until [commit]. */
+internal class DecodedBackup(
+    val profiles: List<ProxyEntity>?,
+    val groups: List<ProxyGroup>?,
+    val rules: List<RuleEntity>?,
+    val settings: List<KeyValuePair>?,
+) {
+    suspend fun commit(operations: BackupRestoreOperations) {
+        if (profiles != null && groups != null) {
+            operations.replaceProfiles(profiles, groups)
+        }
+        rules?.let { operations.replaceRules(it) }
+        settings?.let { operations.replaceSettings(it) }
+    }
+}
+
 internal suspend fun restoreBackup(
     content: JSONObject,
     profile: Boolean,
     rule: Boolean,
     setting: Boolean,
     operations: BackupRestoreOperations,
-) {
+) = decodeBackup(content, profile, rule, setting).commit(operations)
+
+internal fun decodeBackup(content: JSONObject, profile: Boolean, rule: Boolean, setting: Boolean): DecodedBackup {
     // Validate-then-commit: decode every selected section before the first destructive write.
-    val version = content.optInt("version", 1)
-    if (version != 1 && version != BackupFormatV2.VERSION) {
-        error("Unsupported backup version: $version")
-    }
+    val version = restorableVersion(content)
 
     val importConfigs = profile && content.has("profiles")
     val profiles = if (importConfigs) {
@@ -169,11 +223,7 @@ internal suspend fun restoreBackup(
         require(0L !in ids && ids.size == ids.toSet().size) { "The backup has $section without an id or with a repeated one" }
     }
 
-    if (profiles != null && groups != null) {
-        operations.replaceProfiles(profiles, groups)
-    }
-    rules?.let { operations.replaceRules(it) }
-    settings?.let { operations.replaceSettings(it) }
+    return DecodedBackup(profiles, groups, rules, settings)
 }
 
 /**
