@@ -153,8 +153,8 @@ class ProxyRuleSafetyTest {
             .substringBefore("func nekoboxAndroidEndpointRegistry()")
         val types = Regex("(\\w+)\\.RegisterOutbound\\(registry\\)").findAll(registry)
             .map { it.groupValues[1] }.filterNot { it == "protocolDns" }
-            // Tailcat profiles are built by the app; a custom tailcat outbound exists only in debug builds.
-            .filterNot { it == "tailcat" && !xyz.nekobyte.nekobox.BuildConfig.DEBUG }
+            // Tailcat profiles build their own outbound; a custom outbound of that type is refused.
+            .filterNot { it == "tailcat" }
             .map { if (it == "snellprotocol") "snell" else it }.toSet() + setOf("selector", "urltest")
         assertTrue(types.containsAll(listOf("socks", "shadowsocksr", "juicity", "amneziawg")))
         for (type in types) {
@@ -172,29 +172,6 @@ class ProxyRuleSafetyTest {
             rules(RuleEntity(packages = apps, outbound = extra.id))
             assertEquals(type, "custom-outbound", appRoutes(build()).single().getString("outbound"))
         }
-    }
-
-    @Test
-    fun customTailcatOutbound_getsNoDomainResolver() {
-        org.junit.Assume.assumeTrue(xyz.nekobyte.nekobox.BuildConfig.DEBUG)
-        ConfigBuilderTestEnv.io {
-            ProfileDatabase.proxyDao.updateProxy(
-                extra.putBean(
-                    ConfigBean().applyDefaultValues().apply {
-                        type = 1
-                        name = "custom-tailcat"
-                        config = JSONObject().put("type", "tailcat").put("socket", "tailcat/a.sock")
-                            .put("dns_socket", "tailcat/a.dns.sock").put("dns_server", "dns-direct").toString()
-                    },
-                ),
-            )
-        }
-        rules(RuleEntity(packages = apps, outbound = extra.id))
-        val outbounds = build().getJSONArray("outbounds").objects()
-        val tailcat = outbounds.single { it.getString("tag") == "custom-tailcat" }
-        assertEquals("tailcat", tailcat.getString("type"))
-        assertFalse(tailcat.toString(), tailcat.has("domain_resolver"))
-        assertTrue(outbounds.single { it.getString("type") == "socks" }.has("domain_resolver"))
     }
 
     @Test

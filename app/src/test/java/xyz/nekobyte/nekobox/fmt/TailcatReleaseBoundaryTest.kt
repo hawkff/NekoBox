@@ -79,14 +79,12 @@ class TailcatReleaseBoundaryTest {
     @Test
     fun profileCustomJson() = assertOnlyDebugBuilds(socks("""{"+outbounds":[$tailcat]}"""))
 
+    // Not even in debug builds: Tailcat profiles build their own, and the debug receiver restarts their sidecars.
     @Test
     fun ordinaryCustomOutbound() {
         val profile = custom(1, tailcat)
-        if (BuildConfig.DEBUG) {
-            assertTrue(ConfigBuilderTestEnv.io { buildConfig(profile) }.config.contains("tailcat"))
-        } else {
-            assertThrows(IllegalArgumentException::class.java) { ConfigBuilderTestEnv.io { buildConfig(profile) } }
-        }
+        val refused = assertThrows(IllegalArgumentException::class.java) { ConfigBuilderTestEnv.io { buildConfig(profile) } }
+        assertEquals(app.getString(R.string.route_proxy_invalid, profile.displayName()), refused.message)
     }
 
     @Test

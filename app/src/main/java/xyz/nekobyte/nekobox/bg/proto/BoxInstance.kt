@@ -20,6 +20,7 @@ import xyz.nekobyte.nekobox.fmt.mieru.MieruBean
 import xyz.nekobyte.nekobox.fmt.mieru.buildMieruConfig
 import xyz.nekobyte.nekobox.fmt.naive.NaiveBean
 import xyz.nekobyte.nekobox.fmt.naive.buildNaiveConfig
+import xyz.nekobyte.nekobox.fmt.tailcat.TailcatBean
 import xyz.nekobyte.nekobox.fmt.tailscale.acquireTailscaleState
 import xyz.nekobyte.nekobox.fmt.tailscale.pruneTailscaleState
 import xyz.nekobyte.nekobox.fmt.wireguard.WireGuardIdentities
@@ -31,6 +32,7 @@ import java.io.File
 import java.io.IOException
 import java.net.InetSocketAddress
 import java.net.Socket
+import java.util.concurrent.ConcurrentHashMap
 
 // Standalone probes have no service socket when the VPN is stopped.
 internal fun mieruEnvironment(configFile: File) = mutableMapOf("MIERU_CONFIG_JSON_FILE" to configFile.absolutePath).apply {
@@ -58,8 +60,59 @@ abstract class BoxInstance(val profile: ProxyEntity) : Closeable {
     private val tailcatReservations = HashMap<String, TailcatLease.Reservation>()
     private var tailcatClosed = false
 
-    /** The Tailcat sidecars this core started, by Tailcat profile id. */
+    /** The Tailcat sidecars this core started, by Tailcat profile id. Changed under its own lock, and not once closing. */
     internal val tailcatProcesses = LinkedHashMap<Long, TailcatSidecarProcess>()
+
+    // Set under tailcatProcesses' lock as the core closes: from then on no sidecar is installed in it.
+    @Volatile
+    internal var tailcatClosing = false
+        private set
+
+    /**
+     * Profiles whose sidecar is stopped until their apps' UIDs are known again ([holdTailcat]), and why. A held profile's
+     * socket is gone, so connections to it fail closed.
+     */
+    internal val tailcatHeld = ConcurrentHashMap<Long, TailcatHold>()
+
+    // Counts each profile's holds: a release replaces the child only under the hold it was asked for.
+    private val tailcatHoldGenerations = HashMap<Long, Long>()
+
+    /**
+     * The tag of each Tailcat outbound the config built, by profile id: with a sidecar, or without one (a device key
+     * an earlier profile of the config runs), whose outbound and UID route are there all the same. Holds gate them all;
+     * only sidecars have children to stop.
+     */
+    internal val tailcatTags: Map<Long, String> by lazy {
+        config.profileTagMap.filter { (_, tag) -> config.trafficMap[tag]?.singleOrNull()?.requireBean() is TailcatBean } + config.tailcatSidecars.mapValues { it.value.tag }
+    }
+
+    /** What a release replaces: the child in place when it was asked for, under that hold. */
+    internal class TailcatRelease(val old: TailcatSidecarProcess?, val generation: Long)
+
+    // The holds this core keeps in libcore (TailcatAdmission), as tag and owner: its own, ended as their profile starts
+    // again, the debug receiver's, and its retirement's, which nothing but the native core's close ends; all of them end
+    // once the native core has closed. Under tailcatProcesses' lock.
+    private val tailcatOwner = TailcatAdmission.newOwner()
+    private val tailcatDebugOwner = "$tailcatOwner/debug"
+    private val tailcatRetireOwner = "$tailcatOwner/retire"
+    private val tailcatAdmissionHeld = HashSet<Pair<String, String>>()
+
+    private fun holdAdmission(tag: String, owner: String = tailcatOwner) {
+        if (tailcatAdmissionHeld.add(tag to owner)) TailcatAdmission.hold(tag, owner)
+    }
+
+    private fun releaseAdmission(tag: String, owner: String = tailcatOwner) {
+        if (tailcatAdmissionHeld.remove(tag to owner)) TailcatAdmission.release(tag, owner)
+    }
+
+    /** The debug receiver's hold of [tag], an owner of its own that this core's close ends; false once closing. */
+    internal fun holdTailcatForDebug(tag: String) = synchronized(tailcatProcesses) {
+        if (!tailcatClosing) holdAdmission(tag, tailcatDebugOwner)
+        !tailcatClosing
+    }
+
+    /** Ends the debug receiver's hold of [tag]; this core's own holds stay. */
+    internal fun releaseTailcatForDebug(tag: String) = synchronized(tailcatProcesses) { releaseAdmission(tag, tailcatDebugOwner) }
     private var tailcatProtect: TailcatProbeProtect? = null
 
     // A test's probe in progress, which a sidecar that ends during it fails.
@@ -149,6 +202,9 @@ abstract class BoxInstance(val profile: ProxyEntity) : Closeable {
     internal open fun tailcatProtectPath(): String? = (tailcatProtect ?: TailcatProbeProtect(tailcatTestProtection(::vpnStopped)).also { tailcatProtect = it }).name
 
     internal open fun startSidecar(process: TailcatSidecarProcess, protectPath: String?) = process.start(protectPath = protectPath, restart = if (isConnectionTest) GuardedProcessPool.Restart.Once else GuardedProcessPool.Restart.Backoff, onExited = onSidecarExit)
+
+    /** Runs when a sidecar's [TailcatSidecarProcess.problem] may have changed. */
+    internal open fun onTailcatChanged() = Unit
 
     /** What a sidecar's confirmed exit does: a test's fails the probe; the service's children restart on their own. */
     internal val onSidecarExit: (code: Int) -> Unit get() = if (isConnectionTest) ::onTestSidecarExit else { _ -> }
@@ -285,20 +341,23 @@ abstract class BoxInstance(val profile: ProxyEntity) : Closeable {
                 Logs.w("Tailcat sidecar: device key in use, not started")
                 continue
             }
-            val process = TailcatSidecarProcess(sidecar)
-            tailcatProcesses[id] = process
-            startSidecar(process, tailcatProtectPath())
+            if (tailcatHeld.containsKey(id)) continue
+            // Into an empty place only: a release that ran first may have started this profile's child already.
+            installTailcatSidecar(id, TailcatSidecarProcess(sidecar, ::onTailcatChanged), replacing = null)
         }
-        if (tailcatProcesses.isEmpty()) return
+        // The children started here: a release may put another in the map meanwhile, on another thread.
+        val processes = synchronized(tailcatProcesses) { tailcatProcesses.values.toList() }
+        if (processes.isEmpty()) return
         withTimeoutOrNull(if (isConnectionTest) TAILCAT_TEST_START_MS else TAILCAT_SERVICE_START_MS) {
-            for (process in tailcatProcesses.values) process.state.first { it != TailcatSidecarProcess.State.Starting }
+            for (process in processes) process.state.first { it != TailcatSidecarProcess.State.Starting }
         }
         // A busy key is the reason, also when another sidecar did not start.
-        if (isConnectionTest && tailcatProcesses.values.any { it.lastExitCode == 3 }) throw tailcatKeyInUse()
-        for (process in tailcatProcesses.values) {
+        if (isConnectionTest && processes.any { it.lastExitCode == 3 }) throw tailcatKeyInUse()
+        for (process in processes) {
             if (process.state.value == TailcatSidecarProcess.State.Listening) continue
             if (!isConnectionTest) {
                 Logs.w("Tailcat sidecar: not listening, the profile stays without it")
+                process.notListening()
                 continue
             }
             if (process.lastExitCode == 3) throw tailcatKeyInUse()
@@ -307,8 +366,96 @@ abstract class BoxInstance(val profile: ProxyEntity) : Closeable {
         tailcatReady = true
         // One that ended after it listened and before the line above, whose exit handler did not see the test ready:
         // its exit code is set before that handler reads the flag, so one of the two sees the other.
-        if (isConnectionTest && tailcatProcesses.values.any { it.lastExitCode != null }) {
+        if (isConnectionTest && processes.any { it.lastExitCode != null }) {
             throw IOException(app.getString(R.string.connection_test_tailcat_stopped))
+        }
+    }
+
+    /**
+     * Puts [process] in [id]'s place in place of [replacing] (null: an empty place) and starts it, all in one step with
+     * the core's close, with holds and with other installations; false when it was not installed. Never while closing
+     * (whatever is in place by then the close stops), never when another child is in place, never for a key this core
+     * did not reserve (its key runs in another child). Without [generation] not while the profile is held; with one
+     * only while that hold is still the profile's, which this ends.
+     */
+    internal fun installTailcatSidecar(
+        id: Long,
+        process: TailcatSidecarProcess,
+        replacing: TailcatSidecarProcess?,
+        generation: Long? = null,
+        start: (TailcatSidecarProcess) -> Unit = { startSidecar(it, tailcatProtectPath()) },
+    ): Boolean = synchronized(tailcatProcesses) {
+        if (tailcatClosing || tailcatProcesses[id] !== replacing) return false
+        val held = tailcatHeld.containsKey(id)
+        if (generation == null && held) return false
+        if (generation != null && (!held || tailcatHoldGenerations[id] != generation)) return false
+        val identity = config.tailcatSidecars[id]?.identity
+        if (identity != null && synchronized(tailcatReservations) { identity !in tailcatReservations }) {
+            // Nothing to apply: the profile stays without a child, for its key.
+            tailcatHeld.remove(id)
+            return false
+        }
+        tailcatHeld.remove(id)
+        tailcatProcesses[id] = process
+        tailcatTags[id]?.let { releaseAdmission(it) }
+        start(process)
+        true
+    }
+
+    /**
+     * Holds the profiles [ids] for [reason] until [releaseTailcat]. On the caller's thread, before it returns, the core
+     * refuses their connections and their sidecars' lookups; stopping the children ([reapTailcat]) is cleanup only.
+     */
+    internal fun holdTailcat(ids: Collection<Long>, reason: TailcatHold) {
+        val stopping = synchronized(tailcatProcesses) {
+            if (tailcatClosing) return
+            ids.mapNotNull { id ->
+                val tag = tailcatTags[id] ?: return@mapNotNull null
+                holdAdmission(tag)
+                tailcatHeld[id] = reason
+                tailcatHoldGenerations[id] = (tailcatHoldGenerations[id] ?: 0L) + 1
+                tailcatProcesses[id]
+            }
+        }
+        for (process in stopping) reapTailcat(process)
+        onTailcatChanged()
+    }
+
+    /** Stops a held profile's child; its socket goes as it exits. */
+    @OptIn(DelicateCoroutinesApi::class)
+    internal open fun reapTailcat(process: TailcatSidecarProcess) {
+        GlobalScope.launch(Dispatchers.IO) { process.stop() }
+    }
+
+    /**
+     * Starts the held sidecars of [ids] again, each once its stopped child has exited and only if no other hold came
+     * since: a later hold's own release replaces it, so one child runs whatever the releases overlap.
+     */
+    @OptIn(DelicateCoroutinesApi::class)
+    internal fun releaseTailcat(ids: Collection<Long>) {
+        for (id in ids) {
+            val sidecar = config.tailcatSidecars[id]
+            if (sidecar == null) {
+                // No child to start: the hold of its outbound ends here.
+                synchronized(tailcatProcesses) {
+                    if (!tailcatClosing && tailcatHeld.remove(id) != null) tailcatTags[id]?.let { releaseAdmission(it) }
+                }
+                continue
+            }
+            val release = synchronized(tailcatProcesses) {
+                if (tailcatHeld.containsKey(id)) TailcatRelease(tailcatProcesses[id], tailcatHoldGenerations[id] ?: 0L) else null
+            } ?: continue
+            GlobalScope.launch(Dispatchers.IO) {
+                release.old?.state?.first { it == TailcatSidecarProcess.State.Stopped }
+                val process = TailcatSidecarProcess(sidecar, ::onTailcatChanged)
+                val installed = installTailcatSidecar(id, process, release.old, release.generation)
+                onTailcatChanged()
+                // The same wait as at the start: one still silent then is down until it listens.
+                if (installed && !isConnectionTest) {
+                    withTimeoutOrNull(TAILCAT_SERVICE_START_MS) { process.state.first { it != TailcatSidecarProcess.State.Starting } }
+                    process.notListening()
+                }
+            }
         }
     }
 
@@ -318,6 +465,10 @@ abstract class BoxInstance(val profile: ProxyEntity) : Closeable {
     @OptIn(DelicateCoroutinesApi::class)
     private fun stopTailcat() {
         tailcatStopping = true
+        val processes = synchronized(tailcatProcesses) {
+            tailcatClosing = true
+            LinkedHashMap(tailcatProcesses).also { tailcatProcesses.clear() }
+        }
         val protect = tailcatProtect
         tailcatProtect = null
         val reservations = synchronized(tailcatReservations) {
@@ -325,7 +476,7 @@ abstract class BoxInstance(val profile: ProxyEntity) : Closeable {
             HashMap(tailcatReservations).also { tailcatReservations.clear() }
         }
         val pending = ArrayList<Job>()
-        for ((id, process) in tailcatProcesses) {
+        for ((id, process) in processes) {
             val reservation = config.tailcatSidecars[id]?.identity?.let { reservations.remove(it) }
             if (process.stopBlocking()) {
                 reservation?.close()
@@ -336,7 +487,6 @@ abstract class BoxInstance(val profile: ProxyEntity) : Closeable {
                 }
             }
         }
-        tailcatProcesses.clear()
         // Identities whose sidecar was not started.
         reservations.values.forEach { it.close() }
         if (pending.isEmpty()) {
@@ -409,8 +559,54 @@ abstract class BoxInstance(val profile: ProxyEntity) : Closeable {
         }
     }
 
+    /**
+     * Holds every Tailcat outbound of a service core that retires, before anything of it goes: no connection or lookup
+     * of a stale UID route reaches a child from then until the native core has closed ([close] then opens them for a
+     * successor). Called again by [close]. The holds are an owner of their own, and the core is closing from the same
+     * step on: a release queued before installs nothing and ends no hold. A test's core routes no app to them: nothing
+     * to hold.
+     */
+    internal fun retireTailcat() {
+        if (isConnectionTest || !::config.isInitialized) return
+        synchronized(tailcatProcesses) {
+            tailcatClosing = true
+            for (tag in tailcatTags.values) holdAdmission(tag, tailcatRetireOwner)
+        }
+    }
+
+    // Set once a native close of this core failed: none of its holds is released after that, whatever a later close
+    // returns (libcore answers a repeated close without retrying the cleanup).
+    @Volatile
+    private var nativeCloseFailed = false
+
+    // After the native core closed: this core's holds go, before a successor starts, which may have the same tags. A
+    // close that failed may leave an endpoint running: no hold goes, and the failure goes on. No successor follows in
+    // this process: every service close runs in BaseService.killProcesses() -> data.proxy?.closeAndPersist() inside
+    // runOnMainDispatcher, where the failure is uncaught; CrashHandler (set for every process in NekoBox.kt) ends :bg
+    // itself (the crash screen it asks ProcessPhoenix for may be refused in the background), and with it libcore's holds
+    // and DNS listeners. The sidecars exit as their stdin closes (libtailcat/README.md).
+    private fun closeNativeThenOpenTailcat() {
+        try {
+            closeNative()
+        } catch (e: Throwable) {
+            nativeCloseFailed = true
+            throw e
+        }
+        if (nativeCloseFailed) return
+        synchronized(tailcatProcesses) {
+            tailcatAdmissionHeld.forEach { (tag, owner) -> TailcatAdmission.release(tag, owner) }
+            tailcatAdmissionHeld.clear()
+        }
+    }
+
+    /** Closes the native core. */
+    internal open fun closeNative() {
+        if (::box.isInitialized) box.close()
+    }
+
     @Suppress("EXPERIMENTAL_API_USAGE")
     override fun close() {
+        retireTailcat()
         try {
             try {
                 try {
@@ -419,7 +615,7 @@ abstract class BoxInstance(val profile: ProxyEntity) : Closeable {
                     if (::processes.isInitialized) processes.close(GlobalScope + Dispatchers.IO)
                 }
             } finally {
-                if (::box.isInitialized) box.close()
+                closeNativeThenOpenTailcat()
             }
         } finally {
             cacheFiles.removeAll {

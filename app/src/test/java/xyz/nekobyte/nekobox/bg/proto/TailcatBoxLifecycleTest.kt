@@ -52,8 +52,12 @@ class TailcatBoxLifecycleTest {
     private val other = TailcatSidecar("Pi", "tailcat/12-test.sock", """{"v":1}""", "id-fedcba9876543210fedcba9876543210")
     private val keyless = TailcatSidecar("Pi", "tailcat/10-test.sock", """{"v":1}""", null)
 
+    private val admission = TailcatAdmission.native
+
     @Before
     fun setUp() {
+        // No core in JVM tests: a closing service core holds its tags in libcore.
+        TailcatAdmission.native = { _, _, _ -> }
         assumeTrue(File("/bin/sh").canExecute() && File("/proc/self/environ").exists())
         ConfigBuilderTestEnv.reset()
         Logs.sink = {}
@@ -63,6 +67,7 @@ class TailcatBoxLifecycleTest {
     @After
     fun tearDown() {
         Dispatchers.resetMain()
+        TailcatAdmission.native = admission
         Logs.sink = logSink
     }
 
@@ -210,9 +215,81 @@ class TailcatBoxLifecycleTest {
         assertTrue(waited in 1_900_000_000L..2_900_000_000L)
         assertEquals(TailcatSidecarProcess.State.Listening, service.tailcatProcesses.getValue(10L).state.value)
         assertEquals(TailcatSidecarProcess.State.Starting, service.tailcatProcesses.getValue(9L).state.value)
+        // A silent one is down from the deadline on; the one that listens has no problem.
+        assertEquals(TailcatSidecarProcess.Problem.Down, service.tailcatProcesses.getValue(9L).problem)
+        assertEquals(null, service.tailcatProcesses.getValue(10L).problem)
         service.close()
         free(keyed)
         free(other)
+    }
+
+    @Test
+    fun aReleaseDuringTheServicesReadinessWaitDoesNotDisturbIt() = runBlocking {
+        val (slow, _) = folder.fakeChild("read -r line\nsleep 1\necho '{\"event\":\"listening\"}'\nwhile read -r line; do :; done")
+        val (listening, _) = listeningChild()
+        val other = TailcatSidecar("Term", "tailcat/8-test.sock", "{}", null)
+        val service = Probe(linkedMapOf(10L to keyless, 8L to other), slow, connectionTest = false, executables = mapOf(8L to listening))
+        service.init()
+        // Term is held from the start; its release puts its child in the map while the wait for Mac's goes on.
+        service.holdTailcat(listOf(8L), TailcatHold.Unavailable)
+        val releasing = thread {
+            Thread.sleep(300)
+            service.releaseTailcat(listOf(8L))
+        }
+        service.startTailcat()
+        releasing.join()
+        assertEquals(TailcatSidecarProcess.State.Listening, service.tailcatProcesses.getValue(10L).state.value)
+        // The thread only asked for the release; its job puts Term's child in the map a moment later.
+        withTimeout(5_000L) {
+            val term = installed(service, 8L)
+            term.state.first { it == TailcatSidecarProcess.State.Listening }
+        }
+        service.close()
+    }
+
+    @Test
+    fun aReleaseThatStartedAChildBeforeTheStartReachedItsProfileKeepsTheOnlyOne() = runBlocking {
+        val (listening, _) = listeningChild()
+        val other = TailcatSidecar("Term", "tailcat/8-test.sock", "{}", null)
+        val service = Probe(linkedMapOf(10L to keyless, 8L to other), listening, connectionTest = false)
+        service.init()
+        // Term was held before the start, and its release has started its child before the start gets to it.
+        service.holdTailcat(listOf(8L), TailcatHold.Unavailable)
+        service.releaseTailcat(listOf(8L))
+        val recovered = withTimeout(5_000L) { installed(service, 8L) }
+        service.startTailcat()
+        assertTrue(synchronized(service.tailcatProcesses) { service.tailcatProcesses[8L] } === recovered)
+        assertEquals(listOf(8L, 10L), service.startedIds.sorted())
+        service.close()
+    }
+
+    @Test
+    fun aSidecarThatListensAfterTheServicesDeadlineIsNoLongerDown() = runBlocking {
+        val (late, _) = folder.fakeChild("read -r line\nsleep 3\necho '{\"event\":\"listening\"}'\nwhile read -r line; do :; done")
+        val service = Probe(linkedMapOf(10L to keyless), late, connectionTest = false)
+        service.init()
+        service.startTailcat()
+        val process = service.tailcatProcesses.getValue(10L)
+        assertEquals(TailcatSidecarProcess.Problem.Down, process.problem)
+        assertTrue(process.awaitListening(timeoutMillis = 5_000L))
+        // Listening is published before the problem clears, on the child's output thread.
+        withTimeout(2_000L) { while (process.problem != null) delay(20) }
+        service.close()
+    }
+
+    @Test
+    fun aSidecarStartedAgainByAReleaseIsDownWhenStillSilentAfterTheSameWait() = runBlocking {
+        val (silent, _) = folder.fakeChild("read -r line\nwhile read -r line; do :; done")
+        val service = Probe(linkedMapOf(10L to keyless), silent, connectionTest = false)
+        service.init()
+        service.holdTailcat(listOf(10L), TailcatHold.Unavailable)
+        service.startTailcat()
+        service.releaseTailcat(listOf(10L))
+        val process = withTimeout(5_000L) { installed(service, 10L) }
+        assertEquals(null, process.problem)
+        withTimeout(5_000L) { while (process.problem != TailcatSidecarProcess.Problem.Down) delay(20) }
+        assertEquals(TailcatSidecarProcess.State.Starting, process.state.value)
+        service.close()
     }
 
     @Test
@@ -253,6 +330,14 @@ class TailcatBoxLifecycleTest {
         val probe = Probe(linkedMapOf(9L to keyed, 11L to TailcatSidecar("Copy", "tailcat/11-test.sock", """{"v":1}""", keyed.identity)), script)
         probe.runProbe { out.awaitFile("pid") }
         assertEquals(listOf(9L), probe.startedIds)
+    }
+
+    // The child a release job put in [id]'s place, read under the map's lock as it is written.
+    private suspend fun installed(core: BoxInstance, id: Long): TailcatSidecarProcess {
+        while (true) {
+            synchronized(core.tailcatProcesses) { core.tailcatProcesses[id] }?.let { return it }
+            delay(20)
+        }
     }
 
     private fun free(sidecar: TailcatSidecar) = TailcatLease.tryReserve(sidecar.identity!!)!!.close()

@@ -13,7 +13,6 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
-import org.junit.Assume.assumeTrue
 import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
@@ -21,8 +20,9 @@ import org.junit.rules.TemporaryFolder
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
-import xyz.nekobyte.nekobox.BuildConfig
+import xyz.nekobyte.nekobox.Key
 import xyz.nekobyte.nekobox.R
+import xyz.nekobyte.nekobox.database.DataStore
 import xyz.nekobyte.nekobox.database.ProfileDatabase
 import xyz.nekobyte.nekobox.database.ProxyEntity
 import xyz.nekobyte.nekobox.database.ProxyGroup
@@ -30,10 +30,11 @@ import xyz.nekobyte.nekobox.fmt.AbstractBean
 import xyz.nekobyte.nekobox.fmt.ConfigBuildResult
 import xyz.nekobyte.nekobox.fmt.ConfigBuilderTestEnv
 import xyz.nekobyte.nekobox.fmt.buildConfig
+import xyz.nekobyte.nekobox.fmt.tailcat.TailcatBean
 import xyz.nekobyte.nekobox.fmt.wireguard.WireGuardBean
 import xyz.nekobyte.nekobox.fmt.wireguard.WireGuardIdentities
 import xyz.nekobyte.nekobox.ktx.app
-import xyz.nekobyte.nekobox.proxy.config.ConfigBean
+import xyz.nekobyte.nekobox.utils.PackageCache
 import java.io.File
 import java.util.Base64
 
@@ -140,8 +141,9 @@ class WireGuardLeaseTest {
     }
 
     @Test
-    fun aConfigWithATailcatOutboundAndAWireGuardHopLeasesOnlyTheWireGuardSession() = runTest {
-        assumeTrue(BuildConfig.DEBUG)
+    fun aConfigWithATailcatProfileAndAWireGuardHopLeasesOnlyTheWireGuardSession() = runTest {
+        DataStore.serviceMode = Key.MODE_VPN
+        PackageCache.packageMap = mapOf("test.ssh" to 10001)
         fun add(bean: AbstractBean, groupId: Long) = ConfigBuilderTestEnv.io {
             ProxyEntity(groupId = groupId).putBean(bean.apply { initializeDefaultValues() }).also { it.id = ProfileDatabase.proxyDao.addProxy(it) }
         }
@@ -157,10 +159,11 @@ class WireGuardLeaseTest {
             groupId,
         )
         val tailcat = add(
-            ConfigBean().apply {
-                name = "gate"
-                type = 1
-                config = """{"type":"tailcat","socket":"tailcat/7-gate.sock"}"""
+            TailcatBean().apply {
+                name = "Mac"
+                // Fictional: the alphabet and length of an address, nothing more.
+                address = "tcEXAMPLEonlyNOTaREALaddress" + "A".repeat(64)
+                apps = listOf("test.ssh")
             },
             groupId,
         )

@@ -27,7 +27,10 @@ import xyz.nekobyte.nekobox.bg.proto.ProxyInstance
 import xyz.nekobyte.nekobox.bg.proto.RunningCore
 import xyz.nekobyte.nekobox.bg.proto.TAILSCALE_READY_TIMEOUT_MS
 import xyz.nekobyte.nekobox.bg.proto.TailcatAccess
+import xyz.nekobyte.nekobox.bg.proto.TailcatInertBoard
 import xyz.nekobyte.nekobox.bg.proto.TestOutcome
+import xyz.nekobyte.nekobox.bg.proto.inertTailcatProfiles
+import xyz.nekobyte.nekobox.bg.proto.tailcatStatesJson
 import xyz.nekobyte.nekobox.bg.proto.testRunningPath
 import xyz.nekobyte.nekobox.database.DataStore
 import xyz.nekobyte.nekobox.database.ProfileDatabase
@@ -198,6 +201,20 @@ class BaseService {
             binder.broadcast { it.cbTrafficUpdateList(now) }
         }
 
+        private val tailcatBoard = TailcatInertBoard({ binder.tailcatStatesChanged(it) }) { inert ->
+            notification?.postNotificationTailcat(inert.map { app.getString(R.string.tailcat_inert_line, it.name, it.reason) })
+        }
+
+        // Why each Tailcat profile of the connected service does not serve its apps; empty while it is not connected.
+        val tailcatInert get() = tailcatBoard.current
+
+        /** Tells the notification and the screens what [tailcatInert] is now, from the main thread. */
+        fun postTailcatInert() = runOnMainDispatcher {
+            val proxy = proxy?.takeIf { state == State.Connected && it.isInitialized() }
+            // A copy: a held sidecar is replaced on another thread.
+            tailcatBoard.publish(proxy?.let { inertTailcatProfiles(it.config, synchronized(it.tailcatProcesses) { HashMap(it.tailcatProcesses) }, it.tailcatWithoutVpn, it.tailcatHeld) }.orEmpty())
+        }
+
         fun changeState(s: State, msg: String? = null) {
             if (state == s && msg == null) return
             if (s == State.Stopping || s == State.Stopped) {
@@ -208,6 +225,7 @@ class BaseService {
             if (s == State.Connected || s == State.Stopped) TailscaleSessionController.resumeAllAdmission()
             DataStore.serviceState = s
             binder.stateChanged(s, msg)
+            postTailcatInert()
             ConnectWidgets.requestRefresh()
             // Network automation decides only on a settled service: not during a teardown, nor once
             // stopped while a restart is on its way. A kill switch block ends a teardown in Connecting.
@@ -437,6 +455,10 @@ class BaseService {
             val profileName = profileName
             broadcast { it.stateChanged(s.ordinal, profileName, msg) }
         }
+
+        override fun tailcatStates(): String = tailcatStatesJson(data?.tailcatInert.orEmpty())
+
+        fun tailcatStatesChanged(json: String) = launch { broadcast { it.cbTailcatStates(json) } }
 
         fun missingPlugin(pluginName: String) = launch {
             val profileName = profileName

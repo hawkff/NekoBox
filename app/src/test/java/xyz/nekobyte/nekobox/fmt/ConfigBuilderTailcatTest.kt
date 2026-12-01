@@ -19,7 +19,6 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.shadows.ShadowToast
-import xyz.nekobyte.nekobox.BuildConfig
 import xyz.nekobyte.nekobox.IPv6Mode
 import xyz.nekobyte.nekobox.Key
 import xyz.nekobyte.nekobox.R
@@ -649,12 +648,12 @@ class ConfigBuilderTailcatTest {
                 initializeDefaultValues()
             },
         )
-        // Debug builds take the type, and the verifier refuses it beside a running profile; release builds refuse the type.
-        val refused = assertThrows(IllegalArgumentException::class.java) { build() }
-        if (BuildConfig.DEBUG) assertEquals(app.getString(R.string.tailcat_custom_reserved), refused.message)
-        // With no profile running, the debug gate's own outbound still builds there.
+        // No build takes the type from a profile's own outbound, beside a running profile or not; custom JSON that
+        // brings one in debug builds meets the verifier (verifier_refusesHostileGlobalCustomJson).
+        val invalid = app.getString(R.string.route_proxy_invalid, "alias")
+        assertEquals(invalid, assertThrows(IllegalArgumentException::class.java) { build() }.message)
         ConfigBuilderTestEnv.io { ProfileDatabase.proxyDao.updateProxy(mac.apply { (requireBean() as TailcatBean).apps = emptyList() }) }
-        if (BuildConfig.DEBUG) assertTrue(build().config.contains("tailcat/alias.dns.sock"))
+        assertEquals(invalid, assertThrows(IllegalArgumentException::class.java) { build() }.message)
     }
 
     @Test

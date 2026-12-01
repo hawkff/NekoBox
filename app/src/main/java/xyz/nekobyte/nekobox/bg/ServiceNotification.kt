@@ -112,8 +112,7 @@ class ServiceNotification(
                         Formatter.formatFileSize(service, stats.rxRateDirect),
                     ),
                 )
-                it.setStyle(NotificationCompat.BigTextStyle().bigText(speedDetail))
-                it.setContentText(speedDetail)
+                speedText = speedDetail
             } else {
                 val speedSimple = (service as Context).getString(
                     R.string.traffic,
@@ -126,8 +125,9 @@ class ServiceNotification(
                         Formatter.formatFileSize(service, stats.rxRateProxy),
                     ),
                 )
-                it.setContentText(speedSimple)
+                speedText = speedSimple
             }
+            applyText(it)
             it.setSubText(
                 service.getString(
                     R.string.traffic,
@@ -135,6 +135,25 @@ class ServiceNotification(
                     Formatter.formatFileSize(service, stats.rxTotal),
                 ),
             )
+        }
+        update()
+    }
+
+    // Guarded by buildLock: the last speed line, and one line per Tailcat profile that does not serve its apps.
+    private var speedText: String? = null
+    private var tailcatLines: List<String> = emptyList()
+
+    // The Tailcat lines lead: the collapsed notification shows only the first line.
+    private fun applyText(builder: NotificationCompat.Builder) {
+        val lines = tailcatLines + listOfNotNull(speedText)
+        builder.setContentText(lines.firstOrNull())
+        builder.setStyle(if (lines.size > 1 || (showDirectSpeed && speedText != null)) NotificationCompat.BigTextStyle().bigText(lines.joinToString("\n")) else null)
+    }
+
+    suspend fun postNotificationTailcat(lines: List<String>) {
+        useBuilder {
+            tailcatLines = lines
+            applyText(it)
         }
         update()
     }
@@ -264,7 +283,12 @@ class ServiceNotification(
         }
     }
 
+    // Set before the notification goes: an update still waiting for the builder posts nothing after that.
+    @Volatile
+    private var destroyed = false
+
     private suspend fun update() = useBuilder {
+        if (destroyed) return@useBuilder
         val serviceContext = service as Service
         val notificationManager = NotificationManagerCompat.from(serviceContext)
         if (!notificationManager.areNotificationsEnabled()) return@useBuilder
@@ -283,6 +307,7 @@ class ServiceNotification(
     }
 
     fun destroy() {
+        destroyed = true
         listenPostSpeed = false
         (service as Service).stopForeground(Service.STOP_FOREGROUND_REMOVE)
         service.unregisterReceiver(this)

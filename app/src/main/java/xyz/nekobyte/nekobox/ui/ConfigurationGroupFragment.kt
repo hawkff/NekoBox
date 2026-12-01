@@ -572,6 +572,7 @@ class ConfigurationGroupFragment : Fragment() {
             rowAddress(profile),
             rowList(profile),
             profile.id in DataStore.favoriteSet,
+            TailcatRowStates.reasons[profile.id],
         )
 
         private fun profileStateStamp(contentStamp: Int, profileId: Long): Int {
@@ -1650,7 +1651,8 @@ class ConfigurationGroupFragment : Fragment() {
             }
             profileStatus.setOnClickListener {
                 val profile = adapter?.profileById(entity.id) ?: return@setOnClickListener
-                if (profile.status == 3) alert(profile.error ?: "<?>").tryToShow()
+                // An inert reason in its place: the last test's error is not what the line shows.
+                if (profile.status == 3 && TailcatRowStates.reasons[profile.id] == null) alert(profile.error ?: "<?>").tryToShow()
             }
             profileStatus.isFocusable = false
             editButton?.setOnClickListener { openSettings(it, entity.id) }
@@ -1934,6 +1936,11 @@ class ConfigurationGroupFragment : Fragment() {
                 val msg = Protocols.genFriendlyMsg(err)
                 profileStatus.text = if (msg != err) msg else getString(R.string.unavailable)
             }
+            // While the service runs, why a Tailcat profile does not serve its apps outweighs its last test.
+            TailcatRowStates.reasons[proxyEntity.id]?.let {
+                profileStatus.text = it
+                profileStatus.setTextColor(requireContext().getColorAttr(R.attr.testFailColor))
+            }
             // A screen reader hears a line's whole name, the country and city it leaves to the headers included.
             card.contentDescription = if (line) {
                 listOfNotNull(proxyEntity.displayName(), getString(R.string.favorite_mark).takeIf { favorite }, profileStatus.text?.toString()?.ifEmpty { null }).joinToString(", ")
@@ -1941,7 +1948,7 @@ class ConfigurationGroupFragment : Fragment() {
                 null
             }
             // Only a failed test has more to show, its error; the short line then answers a 48 dp tap.
-            val failed = proxyEntity.status == 3
+            val failed = proxyEntity.status == 3 && TailcatRowStates.reasons[proxyEntity.id] == null
             profileStatus.isClickable = failed
             card.touchDelegate = null
             if (failed) profileStatus.post { card.touchDelegate = statusTarget() }
