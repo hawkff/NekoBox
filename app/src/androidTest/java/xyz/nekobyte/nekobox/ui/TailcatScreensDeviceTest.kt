@@ -1,0 +1,238 @@
+package xyz.nekobyte.nekobox.ui
+
+import android.Manifest
+import android.content.Intent
+import android.graphics.Bitmap
+import android.os.Build
+import android.os.SystemClock
+import android.view.View
+import android.widget.Button
+import android.widget.TextView
+import androidx.appcompat.app.AppCompatDelegate
+import androidx.recyclerview.widget.RecyclerView
+import androidx.test.core.app.ActivityScenario
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.platform.app.InstrumentationRegistry
+import androidx.test.runner.lifecycle.ActivityLifecycleMonitorRegistry
+import androidx.test.runner.lifecycle.Stage
+import kotlinx.coroutines.runBlocking
+import org.json.JSONObject
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Test
+import org.junit.runner.RunWith
+import xyz.nekobyte.nekobox.R
+import xyz.nekobyte.nekobox.database.DataStore
+import xyz.nekobyte.nekobox.database.ProfileDatabase
+import xyz.nekobyte.nekobox.database.ProfileManager
+import xyz.nekobyte.nekobox.database.ProxyEntity
+import xyz.nekobyte.nekobox.database.ProxyGroup
+import xyz.nekobyte.nekobox.database.RuleEntity
+import xyz.nekobyte.nekobox.fmt.socks.SOCKSBean
+import xyz.nekobyte.nekobox.fmt.tailcat.TailcatBean
+import xyz.nekobyte.nekobox.ktx.applyDefaultValues
+import xyz.nekobyte.nekobox.ui.profile.ProfileSettingsActivity
+import xyz.nekobyte.nekobox.ui.profile.TailcatSettingsActivity
+import xyz.nekobyte.nekobox.utils.PackageCache
+import xyz.nekobyte.nekobox.utils.Theme
+import java.io.File
+
+/**
+ * Tailcat on screen: a row's tap offers the editor and selects nothing, its second line and its inert reason, the rule
+ * editor's refusal of apps outside the profile's list. Screenshots go to files/tailcat-shots on external storage; the
+ * address and the key in them are fictional.
+ */
+@RunWith(AndroidJUnit4::class)
+class TailcatScreensDeviceTest {
+    private val instrumentation = InstrumentationRegistry.getInstrumentation()
+    private val context = instrumentation.targetContext
+    private val shots = File(context.getExternalFilesDir(null), "tailcat-shots").apply { mkdirs() }
+    private val shell = "com.android.shell"
+    private val settings = "com.android.settings"
+    private var group = 0L
+    private var selected = 0L
+    private var savedGroup = 0L
+    private var savedProxy = 0L
+    private lateinit var mac: ProxyEntity
+
+    @Before
+    fun setUp() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            instrumentation.uiAutomation.grantRuntimePermission(context.packageName, Manifest.permission.POST_NOTIFICATIONS)
+        }
+        // The row names its app once the installed apps are read.
+        PackageCache.awaitLoadSync()
+        savedGroup = DataStore.selectedGroup
+        savedProxy = DataStore.selectedProxy
+        group = ProfileDatabase.groupDao.createGroup(ProxyGroup(name = "Tailcat test", userOrder = 1_000_000L))
+        selected = ProfileDatabase.proxyDao.addProxy(
+            ProxyEntity(groupId = group, userOrder = 1L).putBean(
+                SOCKSBean().applyDefaultValues().apply {
+                    name = "Tailcat test main"
+                    serverAddress = "192.0.2.1"
+                    serverPort = 1080
+                },
+            ),
+        )
+        mac = ProxyEntity(groupId = group, userOrder = 2L).putBean(
+            TailcatBean().apply {
+                name = "Mac"
+                // Fictional: the alphabet and length of an address, nothing more.
+                address = "tcEXAMPLEonlyNOTaREALaddress" + "A".repeat(64)
+                clientPrivateKey = "privkey:" + "1".repeat(64)
+                clientPublicKey = "nodekey:" + "2".repeat(64)
+                apps = listOf(shell)
+                exitNode = true
+                initializeDefaultValues()
+            },
+        ).apply { id = ProfileDatabase.proxyDao.addProxy(this) }
+        DataStore.selectedGroup = group
+        DataStore.selectedProxy = selected
+    }
+
+    @After
+    fun tearDown() = runBlocking {
+        TailcatRowStates.update(null)
+        ProfileDatabase.rulesDao.allRules().filter { it.outbound == mac.id }.forEach { ProfileManager.deleteRule(it.id) }
+        ProfileDatabase.proxyDao.deleteAll(group)
+        ProfileDatabase.groupDao.deleteById(group)
+        DataStore.selectedGroup = savedGroup
+        DataStore.selectedProxy = savedProxy
+    }
+
+    private fun label(packageName: String) = context.packageManager.getApplicationLabel(context.packageManager.getApplicationInfo(packageName, 0)).toString()
+
+    @Test
+    fun aTapOnATailcatRowOffersItsEditorAndSelectsNothing() {
+        ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+            settle()
+            lateinit var list: RecyclerView
+            scenario.onActivity { list = (it.currentScreen() as ConfigurationFragment).adapter.groupFragments.getValue(group).configurationListView }
+            await("the Tailcat row") { onMain { row(list, "Mac") != null } }
+            assertEquals("${TailcatBean.SERVER_NAME} · ${label(shell)}", onMain { row(list, "Mac")!!.findViewById<TextView>(R.id.profile_address).text.toString() })
+
+            instrumentation.runOnMainSync { row(list, "Mac")!!.performClick() }
+            await("the snackbar") { snackbar(scenario) == context.getString(R.string.tailcat_not_selectable) }
+            assertEquals(context.getString(R.string.edit), scenario.text(com.google.android.material.R.id.snackbar_action))
+            assertEquals(selected, DataStore.selectedProxy)
+
+            // Edit opens the profile's editor.
+            instrumentation.runOnMainSync { scenarioView(scenario, com.google.android.material.R.id.snackbar_action)!!.performClick() }
+            await("the editor") { resumed() is TailcatSettingsActivity }
+            resumed()?.let { editor -> instrumentation.runOnMainSync { editor.finish() } }
+            await("the list again") { resumed() is MainActivity }
+
+            // While the service runs, why the profile serves no app takes the latency's place.
+            TailcatRowStates.update(JSONObject().put(mac.id.toString(), context.getString(R.string.tailcat_stopped)).toString())
+            await("the inert reason") { onMain { row(list, "Mac")?.findViewById<TextView>(R.id.profile_status)?.text?.toString() } == context.getString(R.string.tailcat_stopped) }
+            shoot("row-inert-reason.png")
+        }
+    }
+
+    @Test
+    fun theRuleEditorRefusesAppsOutsideTheProfilesList() {
+        val rule = runBlocking {
+            ProfileManager.createRule(RuleEntity(name = "Tailcat test rule", enabled = true, domains = "example.org", packages = setOf(shell, settings), outbound = mac.id))
+        }
+        val intent = Intent(context, RouteSettingsActivity::class.java).putExtra(RouteSettingsActivity.EXTRA_ROUTE_ID, rule.id)
+        ActivityScenario.launch<RouteSettingsActivity>(intent).use { scenario ->
+            settle()
+            val refusal = context.getString(R.string.tailcat_rule_apps_outside, label(settings), "Mac")
+            await("the note") { scenario.text(R.id.tailcat_note) == refusal }
+            scenario.onActivity { it.findViewById<View>(R.id.action_apply).performClick() }
+            settle()
+            val add = context.getString(R.string.tailcat_add_to_apps, "Mac")
+            // The dialog has the refusal and the way to add the app; the form's own note says it too.
+            await("the refusal dialog") { instrumentation.uiAutomation.rootInActiveWindow?.findAccessibilityNodeInfosByText(add)?.isNotEmpty() == true }
+            assertTrue(instrumentation.uiAutomation.rootInActiveWindow.findAccessibilityNodeInfosByText(refusal).isNotEmpty())
+            shoot("rule-editor-error.png")
+            // Nothing was stored.
+            assertEquals(setOf(shell, settings), ProfileDatabase.rulesDao.getById(rule.id)!!.packages)
+        }
+
+        // A rule without apps says who it sends.
+        runBlocking { ProfileManager.updateRule(rule.copy(packages = emptySet())) }
+        ActivityScenario.launch<RouteSettingsActivity>(intent).use { scenario ->
+            settle()
+            await("the helper") { scenario.text(R.id.tailcat_note) == context.getString(R.string.tailcat_rule_helper, "Mac") }
+        }
+    }
+
+    // The editor of a stored profile in two palettes, the default dark one and a light one.
+    @Test
+    fun theEditorInTwoPalettes() {
+        val savedTheme = DataStore.appTheme
+        val savedNight = DataStore.nightTheme
+        val intent = Intent(context, TailcatSettingsActivity::class.java).putExtra(ProfileSettingsActivity.EXTRA_PROFILE_ID, mac.id)
+        fun look(theme: Int, night: Int) {
+            DataStore.appTheme = theme
+            DataStore.nightTheme = night
+            Theme.currentNightMode = -1
+            instrumentation.runOnMainSync { AppCompatDelegate.setDefaultNightMode(Theme.getNightMode()) }
+        }
+        try {
+            for ((theme, name) in listOf(Theme.TEAL to "editor-light.png", Theme.DARK_HIGH_CONTRAST to "editor-dark.png")) {
+                look(theme, night = 2)
+                ActivityScenario.launch<TailcatSettingsActivity>(intent).use { scenario ->
+                    settle()
+                    assertEquals(context.getString(R.string.tailcat_key_sum, "nodekey:" + "2".repeat(64)), scenario.preferenceSummary("tailcatKey"))
+                    shoot(name)
+                }
+            }
+        } finally {
+            look(savedTheme, savedNight)
+        }
+    }
+
+    private fun row(list: RecyclerView, name: String) = (0 until list.childCount).map(list::getChildAt).firstOrNull { it.findViewById<TextView>(R.id.profile_name)?.text?.toString() == name }
+
+    private fun <A : android.app.Activity> ActivityScenario<A>.text(id: Int): String? {
+        var text: String? = null
+        onActivity { text = it.findViewById<TextView>(id)?.takeIf { view -> view.visibility == View.VISIBLE }?.text?.toString() }
+        return text
+    }
+
+    private fun ActivityScenario<TailcatSettingsActivity>.preferenceSummary(key: String): String? {
+        var summary: String? = null
+        onActivity { summary = it.child.findPreference<androidx.preference.Preference>(key)?.summary?.toString() }
+        return summary
+    }
+
+    private fun <A : android.app.Activity> scenarioView(scenario: ActivityScenario<A>, id: Int): Button? {
+        var view: Button? = null
+        scenario.onActivity { view = it.findViewById(id) }
+        return view
+    }
+
+    private fun <A : android.app.Activity> snackbar(scenario: ActivityScenario<A>) = scenario.text(com.google.android.material.R.id.snackbar_text)
+
+    private fun resumed() = onMain { ActivityLifecycleMonitorRegistry.getInstance().getActivitiesInStage(Stage.RESUMED).firstOrNull() }
+
+    // Views are read on the main thread.
+    private fun <T> onMain(read: () -> T): T {
+        var value: Result<T>? = null
+        instrumentation.runOnMainSync { value = runCatching(read) }
+        return value!!.getOrThrow()
+    }
+
+    private fun shoot(name: String) {
+        settle()
+        File(shots, name).outputStream().use { instrumentation.uiAutomation.takeScreenshot().compress(Bitmap.CompressFormat.PNG, 100, it) }
+    }
+
+    private fun settle() {
+        instrumentation.waitForIdleSync()
+        SystemClock.sleep(1_500)
+        instrumentation.waitForIdleSync()
+    }
+
+    private fun await(what: String, condition: () -> Boolean) {
+        val deadline = SystemClock.elapsedRealtime() + 20_000
+        while (!condition()) {
+            check(SystemClock.elapsedRealtime() < deadline) { "Timed out waiting for $what" }
+            SystemClock.sleep(200)
+        }
+    }
+}
