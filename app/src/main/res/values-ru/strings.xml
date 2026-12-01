@@ -525,6 +525,8 @@
     <string name="settings_notification_summary">Обновление скорости, статистика трафика, содержимое уведомления</string>
     <string name="settings_advanced">Дополнительно</string>
     <string name="settings_advanced_summary">Отчёты, журналы, своя конфигурация, сброс, кэш</string>
+    <string name="settings_search_hint">Поиск настроек</string>
+    <string name="settings_search_no_results">Нет подходящих настроек</string>
     <string name="lifetime_traffic">За всё время: %1$s↑ %2$s↓</string>
     <string name="profile_unsupported">Неподдерживаемый тип профиля</string>
     <string name="profile_archived">Архивный профиль</string>

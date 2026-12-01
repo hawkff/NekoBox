@@ -93,6 +93,8 @@
     <string name="settings_notification_summary">Speed updates, traffic statistics, notification content</string>
     <string name="settings_advanced">Advanced</string>
     <string name="settings_advanced_summary">Reports, logging, custom config, reset, cache</string>
+    <string name="settings_search_hint">Search settings</string>
+    <string name="settings_search_no_results">No matching settings</string>
     <string name="cag_ws">WebSocket settings</string>
     <string name="ws_max_early_data" translatable="false">Max early data</string>
     <string name="speed_interval">Speed update interval</string>
