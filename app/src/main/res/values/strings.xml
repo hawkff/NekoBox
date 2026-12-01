@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
-<resources>
+<resources xmlns:tools="http://schemas.android.com/tools">
     <string name="app_name" translatable="false">NekoBox</string>
     <string name="github">Source code</string>
     <string name="app_version">Version</string>
@@ -257,6 +257,7 @@
     <string name="action_wireguard" translatable="false">WireGuard</string>
     <string name="action_amneziawg" translatable="false">AmneziaWG</string>
     <string name="action_tailscale" translatable="false">Tailscale</string>
+    <string name="action_tailcat" translatable="false">Tailcat</string>
     <string name="action_tuic" translatable="false">TUIC</string>
     <string name="action_juicity" translatable="false">Juicity</string>
     <string name="proxy_chain">Proxy chain</string>
@@ -689,6 +690,26 @@
     <string name="tailcat_unavailable">This build has no Tailcat support, so it cannot create Tailcat profiles.</string>
     <string name="tailcat_check_failed">The Tailcat address could not be checked. Try again.</string>
     <string name="tailcat_subscription_grants_dropped">Tailcat profiles with a new address (%d): their apps and device keys were removed.</string>
+    <string name="tailcat_intro">Reaches a computer that runs tailcat serve. Only the apps you pick can use it, by the name server.tailcat.</string>
+    <string name="tailcat_address">Tailcat address</string>
+    <string name="tailcat_address_set">Set. Whoever has it can connect to the computer.</string>
+    <string name="tailcat_apps">Apps that may use it</string>
+    <string name="tailcat_apps_none">No apps: this profile is off.</string>
+    <string name="tailcat_apps_outside_vpn">%s: the per-app VPN settings keep it out of the VPN, so NekoBox never sees its traffic.</string>
+    <string name="tailcat_key">This device\'s key</string>
+    <string name="tailcat_key_create">Create key</string>
+    <string name="tailcat_key_create_sum">Without a key, Tailcat makes a new one at each start.</string>
+    <string name="tailcat_key_sum" tools:ignore="TypographyDashes">%s\nAdd it to --allow on the computer. Tap to copy.</string>
+    <string name="tailcat_key_copied">Public key copied.</string>
+    <string name="tailcat_key_remove">Remove key</string>
+    <string name="tailcat_key_remove_confirm">Remove this device\'s key? A computer that allows only this key will refuse this device.</string>
+    <string name="tailcat_exit_node">Exit node</string>
+    <string name="tailcat_exit_node_sum">Off: only the computer\'s own ports. On: route rules may send these apps\' other traffic through the computer.</string>
+    <string name="tailcat_exit_dns">DNS server behind the exit node</string>
+    <string name="tailcat_exit_dns_sum">An IP address. Empty: 1.1.1.1.</string>
+    <string name="tailcat_relay_list">Relay list URL</string>
+    <string name="tailcat_relay_list_sum">Empty: tailcat\'s default list.</string>
+    <string name="tailcat_reload">Reconnect to apply this profile\'s changes.</string>
 
     <string name="tun_implementation">TUN implementation</string>
     <string name="resolve_destination">Resolve destination</string>

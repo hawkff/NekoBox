@@ -125,6 +125,7 @@ import xyz.nekobyte.nekobox.ui.profile.ShadowsocksRSettingsActivity
 import xyz.nekobyte.nekobox.ui.profile.ShadowsocksSettingsActivity
 import xyz.nekobyte.nekobox.ui.profile.SnellSettingsActivity
 import xyz.nekobyte.nekobox.ui.profile.SocksSettingsActivity
+import xyz.nekobyte.nekobox.ui.profile.TailcatSettingsActivity
 import xyz.nekobyte.nekobox.ui.profile.TailscaleSettingsActivity
 import xyz.nekobyte.nekobox.ui.profile.TrojanSettingsActivity
 import xyz.nekobyte.nekobox.ui.profile.TuicSettingsActivity
@@ -1428,6 +1429,10 @@ open class ConfigurationFragment @JvmOverloads constructor(
 
             R.id.action_new_tailscale -> {
                 startActivity(Intent(requireActivity(), TailscaleSettingsActivity::class.java))
+            }
+
+            R.id.action_new_tailcat -> {
+                startActivity(Intent(requireActivity(), TailcatSettingsActivity::class.java))
             }
 
             R.id.action_new_shadowtls -> {

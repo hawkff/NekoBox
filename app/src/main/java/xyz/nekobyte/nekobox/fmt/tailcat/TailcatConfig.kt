@@ -69,6 +69,12 @@ object TailcatConfig {
      */
     fun grantsStale(uids: Map<String, Int?>, packageMap: Map<String, Int>) = uids.any { (packageName, uid) -> appUid(packageMap, packageName) != uid }
 
+    /** The first of [apps] that [other] lists too, by name or by the UID it runs under, or null. */
+    fun sharedApp(apps: Collection<String>, other: Collection<String>, packageMap: Map<String, Int>): String? {
+        val uids = other.mapNotNull { appUid(packageMap, it) }.toSet()
+        return apps.firstOrNull { it in other || appUid(packageMap, it) in uids }
+    }
+
     /** B1: the profile's own name, for its apps, from the tunnel. */
     fun serverRule(tag: String, uids: List<Int>) = Rule_DefaultOptions().apply {
         inbound = listOf(TUN_INBOUND)

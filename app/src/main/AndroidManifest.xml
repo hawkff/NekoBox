@@ -269,6 +269,9 @@
             android:name="xyz.nekobyte.nekobox.ui.profile.TailscaleSettingsActivity"
             android:configChanges="uiMode" />
         <activity
+            android:name="xyz.nekobyte.nekobox.ui.profile.TailcatSettingsActivity"
+            android:configChanges="uiMode" />
+        <activity
             android:name="xyz.nekobyte.nekobox.ui.TailscaleStatusActivity"
             android:configChanges="uiMode|orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden"
             android:exported="false" />

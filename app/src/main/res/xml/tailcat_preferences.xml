@@ -1,0 +1,55 @@
+<PreferenceScreen xmlns:app="http://schemas.android.com/apk/res-auto">
+
+    <Preference
+        app:icon="@drawable/ic_info"
+        app:key="tailcatIntro"
+        app:selectable="false"
+        app:summary="@string/tailcat_intro"
+        app:title="@string/action_tailcat" />
+
+    <EditTextPreference
+        app:icon="@drawable/ic_emoji_symbols"
+        app:key="name"
+        app:title="@string/profile_name"
+        app:useSimpleSummaryProvider="true" />
+
+    <PreferenceCategory app:title="@string/action_tailcat">
+        <EditTextPreference
+            app:dialogLayout="@layout/layout_password_dialog"
+            app:icon="@drawable/ic_router"
+            app:key="address"
+            app:title="@string/tailcat_address" />
+        <Preference
+            app:icon="@drawable/ic_apps"
+            app:key="apps"
+            app:title="@string/tailcat_apps" />
+        <Preference
+            app:icon="@drawable/ic_vpn_key"
+            app:key="tailcatKey"
+            app:title="@string/tailcat_key_create" />
+        <Preference
+            app:icon="@drawable/ic_delete"
+            app:key="tailcatKeyRemove"
+            app:title="@string/tailcat_key_remove" />
+    </PreferenceCategory>
+
+    <PreferenceCategory app:title="@string/tailcat_exit_node">
+        <SwitchPreference
+            app:icon="@drawable/ic_public"
+            app:key="exitNode"
+            app:summary="@string/tailcat_exit_node_sum"
+            app:title="@string/tailcat_exit_node" />
+        <EditTextPreference
+            app:icon="@drawable/ic_dns"
+            app:key="exitDns"
+            app:title="@string/tailcat_exit_dns" />
+    </PreferenceCategory>
+
+    <PreferenceCategory app:title="@string/more_options">
+        <EditTextPreference
+            app:icon="@drawable/ic_cloud"
+            app:key="derpMapUrl"
+            app:title="@string/tailcat_relay_list" />
+    </PreferenceCategory>
+
+</PreferenceScreen>
