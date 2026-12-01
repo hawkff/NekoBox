@@ -58,15 +58,18 @@ class SettingsPreferenceFragment : PreferenceFragmentCompat() {
 
     /** Scrolls to the row of [key] and flashes it; a row hidden here, such as one this Android lacks, is skipped. */
     private fun highlight(key: String) {
-        val position = (listView.adapter as? PreferenceGroup.PreferencePositionCallback)?.getPreferenceAdapterPosition(key)
-        if (position == null || position == RecyclerView.NO_POSITION) return
-        listView.scrollToPosition(position)
+        if (position(key) == RecyclerView.NO_POSITION) return
+        scrollToPreference(key)
         listView.doOnNextLayout {
+            // Rows can show above it meanwhile, such as the simulated-location removal on Protection, so look again.
+            val position = position(key).takeIf { it != RecyclerView.NO_POSITION } ?: return@doOnNextLayout
             val row = listView.findViewHolderForAdapterPosition(position)?.itemView ?: return@doOnNextLayout
             row.isPressed = true
             row.postDelayed({ row.isPressed = false }, 1000)
         }
     }
+
+    private fun position(key: String) = (listView.adapter as? PreferenceGroup.PreferencePositionCallback)?.getPreferenceAdapterPosition(key) ?: RecyclerView.NO_POSITION
 
     private val reloadListener = Preference.OnPreferenceChangeListener { _, _ ->
         needReload()

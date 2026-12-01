@@ -3,7 +3,9 @@ package xyz.nekobyte.nekobox.ui
 import android.Manifest
 import android.graphics.Rect
 import android.os.Build
+import android.widget.TextView
 import androidx.appcompat.widget.SearchView
+import androidx.core.view.children
 import androidx.preference.PreferenceGroup
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -53,6 +55,14 @@ class SettingsSearchDeviceTest {
                 assertEquals(title, results.preferenceScreen.getPreference(0).title)
                 results.listView.findViewHolderForAdapterPosition(0)!!.itemView.performClick()
             }
+            // The row that flashes, for a second, is the setting's own.
+            var flashed: CharSequence? = null
+            for (attempt in 1..20) {
+                Thread.sleep(50)
+                scenario.onActivity { activity -> flashed = flashedRowTitle(activity) }
+                if (flashed != null) break
+            }
+            assertEquals(title, flashed?.toString())
             settle()
             scenario.onActivity { activity ->
                 val settings = activity.currentScreen() as SettingsFragment
@@ -115,6 +125,11 @@ class SettingsSearchDeviceTest {
                 assertTrue("the search stays open", searchView(activity).isIconified)
             }
         }
+    }
+
+    private fun flashedRowTitle(activity: MainActivity): CharSequence? {
+        val page = settings(activity).childFragmentManager.findFragmentById(R.id.settings) as? SettingsPreferenceFragment ?: return null
+        return page.listView.children.firstOrNull { it.isPressed }?.findViewById<TextView>(android.R.id.title)?.text
     }
 
     private fun settings(activity: MainActivity) = activity.currentScreen() as SettingsFragment
