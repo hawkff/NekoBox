@@ -24,5 +24,8 @@ class ThemeNightModeTest {
         assertTrue(Theme.darkOnly(Theme.DARK_HIGH_CONTRAST))
         assertFalse(Theme.darkOnly(Theme.BLUE))
         assertFalse(Theme.darkOnly(Theme.DYNAMIC))
+        assertTrue(Theme.darkOnly(Theme.AMOLED))
+        // An id from a newer app reads as the default.
+        assertTrue(Theme.darkOnly(Theme.LAST + 1))
     }
 }

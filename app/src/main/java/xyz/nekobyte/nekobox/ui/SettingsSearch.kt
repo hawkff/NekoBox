@@ -45,12 +45,16 @@ internal fun matchSettings(entries: List<SettingsSearchEntry>, query: String, lo
     return inTitle + elsewhere
 }
 
-/** The hub rows, then each page's settings, named as the Settings files name them in the app's language. */
+/**
+ * The hub rows, then each page's settings, named as the Settings files name them in the app's language. Settings this
+ * device lacks are left out, as their pages leave them out.
+ */
 internal fun readSettingsSearchEntries(context: Context): List<SettingsSearchEntry> {
     val pages = readSettingsRows(context, R.xml.global_preferences)
+    val unavailable = SettingsPages.unavailableKeys()
     return pages.map { SettingsSearchEntry(it.key, it.title, null, it.title, it.summary) } +
         pages.flatMap { page ->
-            readSettingsRows(context, SettingsPages.byKey.getValue(page.key)).map {
+            readSettingsRows(context, SettingsPages.byKey.getValue(page.key)).filter { it.key !in unavailable }.map {
                 SettingsSearchEntry(page.key, page.title, it.key, it.title, it.summary)
             }
         }

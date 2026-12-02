@@ -1,6 +1,7 @@
 package xyz.nekobyte.nekobox.widget.glass
 
 import android.content.Context
+import android.content.res.Resources
 import android.graphics.Color
 import android.graphics.Outline
 import android.graphics.drawable.GradientDrawable
@@ -40,6 +41,29 @@ object Glass {
     var enabled = false
         internal set
 
+    const val DEFAULT_OPACITY = 50
+    const val DEFAULT_BLUR_DP = 12
+
+    /** The Glass opacity choice as a scale on the tuned tint alphas: 1 at the default 50 %. */
+    @Volatile
+    var opacity = 1f
+        internal set
+
+    /** The In-app blur choice in dp; at 0 live glass shows its copy of the content unblurred. */
+    @Volatile
+    var blurDp = DEFAULT_BLUR_DP
+        internal set
+
+    /**
+     * Takes the stored style choices; a value the pickers do not offer, such as "025" or one from an edited backup,
+     * reads as the default.
+     */
+    internal fun setStyle(res: Resources, opacityChoice: String, blurChoice: String) {
+        val opacityPercent = opacityChoice.takeIf { it in res.getStringArray(R.array.glass_opacity_values) }?.toInt() ?: DEFAULT_OPACITY
+        opacity = opacityPercent / DEFAULT_OPACITY.toFloat()
+        blurDp = blurChoice.takeIf { it in res.getStringArray(R.array.glass_blur_values) }?.toInt() ?: DEFAULT_BLUR_DP
+    }
+
     private val drawables = ArrayList<GlassDrawable>()
 
     internal fun register(drawable: GlassDrawable) {
@@ -70,11 +94,12 @@ object Glass {
         }
     }
 
-    /** Clear glass: the surface color, thin enough that the content shows through. */
+    /** Clear glass: the surface color, thin enough that the content shows through, scaled by [opacity]. */
     @ColorInt
     fun tint(context: Context): Int {
         val surface = ColorUtils.setAlphaComponent(context.getColorAttr(com.google.android.material.R.attr.colorSurface), 0xFF)
-        val alpha = if (ColorUtils.calculateLuminance(surface) < 0.5) 0.24f else 0.42f
+        // At most 0.42 x 2: the densest choice stays translucent.
+        val alpha = (if (ColorUtils.calculateLuminance(surface) < 0.5) 0.24f else 0.42f) * opacity
         return ColorUtils.setAlphaComponent(surface, (alpha * 255).toInt())
     }
 

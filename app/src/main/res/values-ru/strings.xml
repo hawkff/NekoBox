@@ -327,6 +327,15 @@
 <string name="show_bottom_bar">Нижняя панель на всех экранах</string>
 <string name="show_bottom_bar_sum">Кнопка подключения и скорость на всех экранах</string>
 <string name="liquid_glass">Жидкое стекло</string>
+<string name="glass_opacity">Непрозрачность стекла</string>
+<string name="glass_opacity_clearer">Прозрачнее</string>
+<string name="glass_opacity_standard">Стандартная</string>
+<string name="glass_opacity_denser">Плотнее</string>
+<string name="glass_opacity_densest">Самая плотная</string>
+<string name="glass_blur">Размытие в приложении</string>
+<string name="glass_blur_light">Слабое</string>
+<string name="glass_blur_standard">Стандартное</string>
+<string name="glass_blur_strong">Сильное</string>
 <string name="show_direct_speed">Показать прямую скорость</string>
 <string name="show_direct_speed_sum">Также в уведомлении показывать скорость трафика без прокси</string>
 <string name="show_group_in_notification">Показывать название группы в уведомлении</string>
@@ -515,6 +524,7 @@
     <string name="snell_reuse_summary">Только v4/v5</string>
     <string name="theme_dynamic">Динамическая (Material You)</string>
     <string name="theme_dark_high_contrast">Тёмная контрастная</string>
+    <string name="theme_amoled">AMOLED (чистый чёрный)</string>
     <string name="theme_dracula_m3">Dracula</string>
     <string name="theme_nord">Nord</string>
     <string name="theme_monokai">Monokai</string>
@@ -1123,6 +1133,9 @@
     <string name="widget_chip_switch">Переключиться на %s</string>
     <string name="widget_chip_connect">Подключиться к %s</string>
     <string name="widget_chip_selected">%s, выбран</string>
+    <string name="material_you">Цвета Material You</string>
+    <string name="material_you_summary">Акценты берутся из обоев. Старые цвета выглядят как «Динамическая».</string>
+    <string name="material_you_dynamic">Динамическая тема всегда берёт цвета из обоев</string>
     <string name="widget_material_you">Цвета Material You для виджетов</string>
     <string name="widget_material_you_summary">Виджеты берут цвета из обоев</string>
 </resources>

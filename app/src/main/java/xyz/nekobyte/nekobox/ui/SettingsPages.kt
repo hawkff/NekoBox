@@ -1,5 +1,8 @@
 package xyz.nekobyte.nekobox.ui
 
+import android.os.Build
+import com.google.android.material.color.DynamicColors
+import xyz.nekobyte.nekobox.Key
 import xyz.nekobyte.nekobox.R
 
 /** The Settings pages, each in its own file, by the key of its row on the hub (global_preferences.xml). */
@@ -18,4 +21,15 @@ internal object SettingsPages {
 
     /** Every file that holds settings: the hub and its pages. */
     val files = listOf(R.xml.global_preferences) + byKey.values
+
+    /** Settings this device lacks: their pages remove them and the search leaves them out. */
+    fun unavailableKeys(): Set<String> = buildSet {
+        if (!DynamicColors.isDynamicColorAvailable()) add(Key.MATERIAL_YOU)
+        // Wallpaper colors come with Android 12.
+        if (Build.VERSION.SDK_INT < 31) add(Key.WIDGET_MATERIAL_YOU)
+        // Android takes a VPN's metered hint from Android 10.
+        if (Build.VERSION.SDK_INT < 29) add(Key.METERED_NETWORK)
+        // Live glass, the only glass that blurs in the app, needs Android 13.
+        if (Build.VERSION.SDK_INT < 33) add(Key.GLASS_BLUR)
+    }
 }

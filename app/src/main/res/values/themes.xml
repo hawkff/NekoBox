@@ -115,6 +115,8 @@
         <item name="routeDirectColor">?attr/testAvailableColor</item>
         <item name="routeBlockColor">?attr/testFailColor</item>
         <item name="navSelectedColor">?attr/colorPrimary</item>
+        <item name="dialogSurfaceColor">?attr/colorSurface</item>
+        <item name="popupSurfaceColor">?attr/colorSurface</item>
     </style>
 
     <!-- Day variant is empty; values-night adds the night role remaps. -->
@@ -300,6 +302,8 @@
         <item name="colorAccent">@color/color_verdant_mint_accent</item>
         <item name="cardElevatedSurfaceColor">@color/card_elevated_verdant_mint</item>
     </style>
+    <!-- The wallpaper's accents over a theme with its own canvas (values-v31); never applied below API 31. -->
+    <style name="ThemeOverlay.NekoBox.DynamicAccents" parent="" />
     <!-- Wallpaper colors below API 31: pink until the dynamic overlay applies (values-v31). -->
     <style name="ThemeOverlay.NekoBox.Palette.Dynamic" parent="ThemeOverlay.NekoBox.Palette.Pink" />
     <!-- Black: neutral chrome; accents fall back to the text colors. -->
@@ -378,6 +382,72 @@
         <item name="android:textColorSecondary">@color/dhc_on_surface_variant</item>
         <item name="android:textColorTertiary">@color/dhc_on_surface_variant</item>
         <item name="android:textColorHint">@color/dhc_outline</item>
+    </style>
+    <!-- AMOLED: pure black canvas, bars and cards with neutral gray accents. Unlike the other dark
+         schemes it sets every surface container, so nothing falls back to the M3 baseline tones.
+         Hints and small text take the secondary text tone: the outline is for strokes only. -->
+    <style name="ThemeOverlay.NekoBox.Palette.Amoled" parent="">
+        <item name="colorPrimary">@color/amoled_primary</item>
+        <item name="appBarBackgroundColor">@color/amoled_background</item>
+        <item name="colorPrimaryDark">@color/amoled_accent</item>
+        <item name="colorAccent">@color/amoled_accent</item>
+        <item name="colorOnPrimary">@color/amoled_on_primary</item>
+        <!-- The accent gray is darker than an unchecked switch thumb; checked controls take the primary. -->
+        <item name="colorControlActivated">@color/amoled_primary</item>
+        <item name="cardElevatedSurfaceColor">@color/amoled_background</item>
+        <!-- No primary tint over raised surfaces: the app bar on black stays black, dialogs stay at their tone. -->
+        <item name="elevationOverlayEnabled">false</item>
+        <item name="colorSurface">@color/amoled_background</item>
+        <item name="colorOnSurface">@color/amoled_on_surface</item>
+        <item name="colorSurfaceContainerLowest">@color/amoled_background</item>
+        <item name="colorSurfaceContainerLow">@color/amoled_surface_low</item>
+        <item name="colorSurfaceContainer">@color/amoled_surface_low</item>
+        <item name="colorSurfaceContainerHigh">@color/amoled_surface_high</item>
+        <item name="colorSurfaceContainerHighest">@color/amoled_surface_highest</item>
+        <item name="android:colorBackground">@color/amoled_background</item>
+        <item name="colorOnBackground">@color/amoled_on_surface</item>
+        <item name="android:windowBackground">@color/amoled_background</item>
+        <item name="bottomAppBarStyle">@style/Widget.NekoBox.BottomAppBar.Surface</item>
+        <item name="android:statusBarColor">@color/amoled_background</item>
+        <item name="android:navigationBarColor">@color/amoled_background</item>
+        <item name="actionBarTheme">@style/ThemeOverlay.Material3.Dark.ActionBar</item>
+        <!-- Dialogs two steps above the black screen, menus one: the dim cannot darken black, so a black
+             window would have no edge. -->
+        <item name="dialogSurfaceColor">@color/amoled_surface_high</item>
+        <item name="popupSurfaceColor">@color/amoled_surface_low</item>
+        <item name="tabTextColor">@color/amoled_on_surface_variant</item>
+        <item name="tabSelectedTextColor">@color/amoled_primary</item>
+        <item name="tabIndicatorColor">@color/amoled_primary</item>
+        <item name="colorPrimaryContainer">@color/amoled_container</item>
+        <item name="colorOnPrimaryContainer">@color/amoled_on_surface</item>
+        <item name="colorSecondary">@color/amoled_accent</item>
+        <item name="colorSecondaryContainer">@color/amoled_container</item>
+        <item name="colorOnSecondaryContainer">@color/amoled_on_surface</item>
+        <item name="colorTertiary">@color/dhc_blue</item>
+        <item name="colorTertiaryContainer">@color/amoled_container</item>
+        <item name="colorOnTertiaryContainer">@color/amoled_on_surface</item>
+        <item name="colorSurfaceVariant">@color/amoled_surface_highest</item>
+        <item name="colorOnSurfaceVariant">@color/amoled_on_surface_variant</item>
+        <item name="colorOutline">@color/amoled_outline</item>
+        <item name="colorOutlineVariant">@color/card_stroke</item>
+        <item name="primaryOrTextSecondary">@color/amoled_primary</item>
+        <item name="primaryOrTextPrimary">@color/amoled_primary</item>
+        <item name="protocolColor">@color/dhc_green</item>
+        <item name="profileNameColor">@color/amoled_on_surface</item>
+        <item name="statusConnectedColor">@color/dhc_green</item>
+        <item name="statusStoppedColor">@color/dhc_red</item>
+        <item name="statusConnectingColor">@color/dhc_yellow</item>
+        <item name="testAvailableColor">@color/dhc_green</item>
+        <item name="testFailColor">@color/dhc_red</item>
+        <item name="speedTextColor">@color/amoled_accent</item>
+        <item name="statusDetailColor">@color/amoled_accent</item>
+        <item name="statusTestingColor">@color/dhc_yellow</item>
+        <item name="routeProxyColor">@color/dhc_blue</item>
+        <item name="navSelectedColor">?attr/colorPrimary</item>
+        <item name="android:textColorPrimary">@color/amoled_on_surface</item>
+        <item name="android:textColorSecondary">@color/amoled_on_surface_variant</item>
+        <item name="android:textColorTertiary">@color/amoled_on_surface_variant</item>
+        <item name="android:textColorHint">@color/amoled_on_surface_variant</item>
     </style>
     <!-- Dracula (official palette). Also serves the legacy Dracula id. -->
     <style name="ThemeOverlay.NekoBox.Palette.DraculaM3" parent="">
@@ -639,7 +709,7 @@
     <style name="ThemeOverlay.NekoBox.MaterialAlertDialog" parent="ThemeOverlay.Material3.MaterialAlertDialog">
         <!-- Palettes set the surface and its text colors but not the M3 container roles, so a
              dark palette in day mode put its light text on the library's light container. -->
-        <item name="colorSurfaceContainerHigh">?attr/colorSurface</item>
+        <item name="colorSurfaceContainerHigh">?attr/dialogSurfaceColor</item>
         <item name="shapeAppearanceOverlay">@style/ShapeAppearanceOverlay.NekoBox.Dialog</item>
         <item name="buttonBarPositiveButtonStyle">
             @style/Widget.NekoBox.Button.TextButton.Dialog

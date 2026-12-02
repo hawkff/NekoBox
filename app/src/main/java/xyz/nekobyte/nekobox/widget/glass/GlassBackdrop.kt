@@ -15,15 +15,16 @@ import androidx.coordinatorlayout.widget.CoordinatorLayout
 /**
  * The content behind glass. While liquid glass is on, the container records its children into a
  * render node, so glass drawn in front of it can draw them again, blurred. Glass must not sit
- * inside the backdrop it shows.
+ * inside the backdrop it shows. Only live glass (Android 13) reads the recording, so older
+ * versions draw the children directly.
  */
 class GlassBackdrop(val view: ViewGroup) {
-    private val recorder = if (Build.VERSION.SDK_INT >= 31) Recorder() else null
+    private val recorder = if (Build.VERSION.SDK_INT >= 33) Recorder() else null
     private val hosts = LinkedHashSet<View>()
     private val visible = Rect()
 
     /** The children as drawn in the last frame; null until the container has drawn with glass on. */
-    @get:RequiresApi(31)
+    @get:RequiresApi(33)
     val node: RenderNode? get() = recorder?.node?.takeIf { it.hasDisplayList() }
 
     /** The frosted copy of the content that all the glass in front of it shares; made by the first to draw. */
@@ -42,12 +43,12 @@ class GlassBackdrop(val view: ViewGroup) {
         set(value) {
             if (field == value) return
             field = value
-            if (Build.VERSION.SDK_INT >= 31) recorder?.node?.setUseCompositingLayer(value, null)
+            if (Build.VERSION.SDK_INT >= 33) recorder?.node?.setUseCompositingLayer(value, null)
         }
 
     fun dispatchDraw(canvas: Canvas, drawChildren: (Canvas) -> Unit) {
         val recorder = recorder
-        if (Build.VERSION.SDK_INT < 31 || recorder == null || !Glass.enabled || !canvas.isHardwareAccelerated || view.width == 0 || view.height == 0) {
+        if (Build.VERSION.SDK_INT < 33 || recorder == null || !Glass.enabled || !canvas.isHardwareAccelerated || view.width == 0 || view.height == 0) {
             drawChildren(canvas)
         } else {
             changes++
@@ -72,7 +73,7 @@ class GlassBackdrop(val view: ViewGroup) {
         hosts -= host
     }
 
-    @RequiresApi(31)
+    @RequiresApi(33)
     private class Recorder {
         val node = RenderNode("glass backdrop")
 

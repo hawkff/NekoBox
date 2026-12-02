@@ -409,6 +409,30 @@
         <item>@string/night_mode_light</item>
         <item>@string/night_mode_battery</item>
     </string-array>
+    <string-array name="glass_opacity_entries">
+        <item>@string/glass_opacity_clearer</item>
+        <item>@string/glass_opacity_standard</item>
+        <item>@string/glass_opacity_denser</item>
+        <item>@string/glass_opacity_densest</item>
+    </string-array>
+    <string-array name="glass_opacity_values">
+        <item>25</item>
+        <item>50</item>
+        <item>75</item>
+        <item>100</item>
+    </string-array>
+    <string-array name="glass_blur_entries">
+        <item>@string/off</item>
+        <item>@string/glass_blur_light</item>
+        <item>@string/glass_blur_standard</item>
+        <item>@string/glass_blur_strong</item>
+    </string-array>
+    <string-array name="glass_blur_values">
+        <item>0</item>
+        <item>6</item>
+        <item>12</item>
+        <item>20</item>
+    </string-array>
     <string-array name="ipv6_mode">
         <item>@string/disable</item>
         <item>@string/enable</item>
