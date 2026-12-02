@@ -1346,6 +1346,7 @@ fun buildConfig(proxy: ProxyEntity, forTest: Boolean = false, forExport: Boolean
         fun buildTailcat(entity: ProxyEntity, sidecar: Boolean): String {
             val bean = entity.requireBean() as TailcatBean
             // Other profiles were given their tags before: one named like this tag keeps it, and this one moves aside.
+            // shortcut: a rule value that literally contains this tag still makes the verifier refuse the build; acceptable, it cannot be a hostname.
             val tag = readableTag(TailcatConfig.tag(entity.id), ChainBuildChanges())
             val sockets = TailcatConfig.sockets(entity.id)
             outbounds.add(

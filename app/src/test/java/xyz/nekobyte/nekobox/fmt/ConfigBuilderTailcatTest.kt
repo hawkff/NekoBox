@@ -303,6 +303,22 @@ class ConfigBuilderTailcatTest {
         assertEquals("tailcat", renamed["$first-1"])
     }
 
+    // Hosts spelled like an id-based tag, in rules of every kind, to the profile itself too: the tag is outside
+    // hostname syntax, so they stay data and the build goes on.
+    @Test
+    fun rulesNamingTailcatLikeHosts_build() {
+        val mac = tailcat("Mac", "test.ssh", exitNode = true)
+        val host = "tailcat-${mac.id}"
+        rules(
+            RuleEntity(name = "hosts", domains = "tailcat-12\nfull:$host\ndomain:$host\nkeyword:$host\nregexp:^$host$", outbound = -1),
+            RuleEntity(name = "exit", domains = "domain:$host\nfull:tailcat-12", outbound = mac.id),
+        )
+        val root = JSONObject(build().config)
+        assertEquals("Tailcat #${mac.id}", outbounds(root).single { it.getString("type") == "tailcat" }.getString("tag"))
+        assertTrue(routeRules(root).any { it.optString("outbound") == "Tailcat #${mac.id}" && it.toString().contains(host) })
+        assertTrue(routeRules(root).count { it.toString().contains("tailcat-12") } >= 2)
+    }
+
     @Test
     fun aReinstallDuringTheBuild_leavesGrantsRulesAndUidsAgreed() {
         val before = PackageCache.packageMap
