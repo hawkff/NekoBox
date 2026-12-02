@@ -125,6 +125,12 @@ class TailcatScreensDeviceTest {
             await("the snackbar") { snackbar(scenario) == context.getString(R.string.tailcat_not_selectable) }
             assertEquals(context.getString(R.string.edit), scenario.text(com.google.android.material.R.id.snackbar_action))
             assertEquals(selected, DataStore.selectedProxy)
+            // Edit opens the profile's editor.
+            instrumentation.runOnMainSync { scenarioView(scenario, com.google.android.material.R.id.snackbar_action)!!.performClick() }
+            await("the editor") { resumed() is TailcatSettingsActivity }
+            resumed()?.let { editor -> instrumentation.runOnMainSync { editor.finish() } }
+            await("the list again") { resumed() is MainActivity }
+
             // Sharing the address asks first and copies it as sensitive; no configuration is exported.
             NekoBox.trySetPrimaryClip("before")
             instrumentation.runOnMainSync {
@@ -134,14 +140,8 @@ class TailcatScreensDeviceTest {
                 assertNull(share.findItem(R.id.action_group_configuration))
                 share.performIdentifierAction(R.id.action_standard_clipboard, 0)
             }
-            confirm(context.getString(R.string.tailcat_share_confirm))
+            confirm(context.getString(R.string.tailcat_share_confirm), "row-share-confirm.png")
             await("the copied address") { clip() == (mac.tailcatBean!!.address to true) }
-
-            // Edit opens the profile's editor.
-            instrumentation.runOnMainSync { scenarioView(scenario, com.google.android.material.R.id.snackbar_action)!!.performClick() }
-            await("the editor") { resumed() is TailcatSettingsActivity }
-            resumed()?.let { editor -> instrumentation.runOnMainSync { editor.finish() } }
-            await("the list again") { resumed() is MainActivity }
 
             // While the service runs, why the profile serves no app takes the latency's place.
             TailcatRowStates.update(JSONObject().put(mac.id.toString(), context.getString(R.string.tailcat_stopped)).toString())
@@ -226,7 +226,7 @@ class TailcatScreensDeviceTest {
                 val menu = PopupMenu(holder.itemView.context, holder.itemView).apply { menuInflater.inflate(R.menu.group_share_menu, menu) }.menu
                 holder.onMenuItemClick(menu.findItem(R.id.action_export_clipboard))
             }
-            confirm(context.resources.getQuantityString(R.plurals.tailcat_bulk_share, 1, 1))
+            confirm(context.resources.getQuantityString(R.plurals.tailcat_bulk_share, 1, 1), "group-share-confirm.png")
             // The SOCKS profile's link and the address, one per line.
             await("the copied list") { clip()?.let { (text, sensitive) -> sensitive && text.orEmpty().lines().let { it.size == 2 && mac.tailcatBean!!.address in it } } == true }
         }
@@ -287,9 +287,10 @@ class TailcatScreensDeviceTest {
         }
     }
 
-    // Waits for the dialog that says [message] and taps its positive button.
-    private fun confirm(message: String) {
+    // Waits for the dialog that says [message], shoots it to [shot] and taps its positive button.
+    private fun confirm(message: String, shot: String) {
         await("the dialog") { instrumentation.uiAutomation.rootInActiveWindow?.findAccessibilityNodeInfosByText(message)?.isNotEmpty() == true }
+        shoot(shot)
         instrumentation.uiAutomation.rootInActiveWindow.findAccessibilityNodeInfosByViewId("android:id/button1").single().performAction(AccessibilityNodeInfo.ACTION_CLICK)
     }
 
