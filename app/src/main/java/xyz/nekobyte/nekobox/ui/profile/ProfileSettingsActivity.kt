@@ -183,12 +183,17 @@ abstract class ProfileSettingsActivity<T : AbstractBean>(
         outState.putString(DRAFT_STORE, DataStore.profileCacheStoreId)
     }
 
-    open suspend fun saveAndExit() {
-        val editingId = DataStore.editingId
+    open suspend fun saveAndExit() = store(DataStore.editingId, DataStore.editingGroup) { serialize() }
+
+    /**
+     * Stores the form and closes: [fill] writes the edited settings into a new bean, or into the stored one, which keeps
+     * the rest; [editingId] (0 for a new profile) and [editingGroup] say where.
+     */
+    protected suspend fun store(editingId: Long, editingGroup: Long, fill: T.() -> Unit) {
         if (editingId == 0L) {
-            val editingGroup = DataStore.editingGroup.takeIf { it > 0L }
+            val group = editingGroup.takeIf { it > 0L }
                 ?: GroupManager.createGroup(ProxyGroup(name = intent.getStringExtra(EXTRA_NEW_PROXY_LIST), type = GroupType.PROXIES)).id
-            ProfileManager.createProfile(editingGroup, createEntity().apply { serialize() })
+            ProfileManager.createProfile(group, createEntity().apply(fill))
         } else {
             if (proxyEntity == null) {
                 finish()
@@ -200,7 +205,7 @@ abstract class ProfileSettingsActivity<T : AbstractBean>(
             // Where it left from was measured with the old settings.
             DataStore.forgetProxyExits(listOf(proxyEntity!!.id))
             // The stored row takes the edited settings and keeps the rest: the editor's copy is as old as the editor.
-            val edited = (proxyEntity!!.requireBean() as T).apply { serialize() }
+            val edited = (proxyEntity!!.requireBean() as T).apply(fill)
             ProfileManager.updateBean(proxyEntity!!.id, edited)?.let { ProfileManager.postUpdate(it) }
         }
         finish()

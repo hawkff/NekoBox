@@ -95,9 +95,15 @@ class ChainSettingsActivityTest {
         return shadowOf(activity).nextStartedActivityForResult.requestCode
     }
 
+    // The picker's answer; the picked profile is read off the main thread, so what follows settles first or awaits.
     private fun answer(activity: ChainSettingsActivity, request: Int, profile: Long) {
         activity.activityResultRegistry.dispatchResult(request, Activity.RESULT_OK, Intent().putExtra(ProfileSelectActivity.EXTRA_PROFILE_ID, profile))
+    }
+
+    // Long enough for a read off the main thread and its answer on it.
+    private fun settle() = repeat(30) {
         idle()
+        Thread.sleep(10)
     }
 
     private fun applyEnabled(activity: ChainSettingsActivity) = RoboMenu(activity).also { activity.onCreateOptionsMenu(it) }.findItem(R.id.action_apply).isEnabled
@@ -139,7 +145,7 @@ class ChainSettingsActivityTest {
         val request = pick(controller.get())
         controller.recreate()
         answer(controller.get(), request, added)
-        assertEquals(hops + added, controller.get().proxyList.map { it.id })
+        await("the picked hop") { controller.get().proxyList.map { it.id } == hops + added }
         controller.get().onOptionsItemSelected(RoboMenuItem(R.id.action_apply))
         await("the chain to be stored") { stored(chain).proxies == hops + added }
     }
@@ -153,6 +159,7 @@ class ChainSettingsActivityTest {
         val second = chain("B", listOf(hops[2]))
         val a = open(first, 3)
         answer(a.get(), pick(a.get()), added)
+        await("the picked hop") { a.get().proxyList.size == 4 }
         a.get().finish()
         a.pause().stop().destroy()
         controller = open(second, 1)
@@ -176,6 +183,7 @@ class ChainSettingsActivityTest {
         val request = pick(a.get())
         controller = open(second, 1)
         answer(a.get(), request, added)
+        settle()
         assertEquals(hops, a.get().proxyList.map { it.id })
         assertEquals(hops[2].toString(), DataStore.serverProtocol)
         // Its Apply stores nothing either.
@@ -183,6 +191,47 @@ class ChainSettingsActivityTest {
         await("A's editor to close") { a.get().isFinishing }
         assertEquals(hops, stored(first).proxies)
         assertEquals(listOf(hops[2]), stored(second).proxies)
+        a.pause().stop().destroy()
+    }
+
+    // B claims the draft as it opens, before it writes anything into it or shows its hops: A's picked hop, answered then,
+    // goes nowhere, and B's draft is B's.
+    @Test
+    fun aPickAnsweredWhileAnotherOpenLoadsIsIgnored() {
+        val hops = listOf(socks("a"), socks("b"), socks("c"))
+        val added = socks("d")
+        val first = chain("A", hops)
+        val second = chain("B", listOf(hops[2]))
+        val a = open(first, 3)
+        val request = pick(a.get())
+        // Created only: B has claimed the draft, and nothing has run on the main thread since.
+        val b = Robolectric.buildActivity(ChainSettingsActivity::class.java, intent(second)).create()
+        answer(a.get(), request, added)
+        settle()
+        controller = b.start().resume().visible()
+        await("B's hops") { controller.get().proxyList.size == 1 }
+        assertEquals(hops, a.get().proxyList.map { it.id })
+        assertEquals(hops[2].toString(), DataStore.serverProtocol)
+        a.pause().stop().destroy()
+    }
+
+    // A's picked hop is being read when B claims the draft: once read, it goes nowhere.
+    @Test
+    fun aPickBeingReadWhenAnotherOpenClaimsIsDropped() {
+        val hops = listOf(socks("a"), socks("b"), socks("c"))
+        val added = socks("d")
+        val first = chain("A", hops)
+        val second = chain("B", listOf(hops[2]))
+        val a = open(first, 3)
+        val request = pick(a.get())
+        answer(a.get(), request, added)
+        // Without a turn of the main thread, so the read's answer waits behind B's claim.
+        val b = Robolectric.buildActivity(ChainSettingsActivity::class.java, intent(second)).create()
+        settle()
+        controller = b.start().resume().visible()
+        await("B's hops") { controller.get().proxyList.size == 1 }
+        assertEquals(hops, a.get().proxyList.map { it.id })
+        assertEquals(hops[2].toString(), DataStore.serverProtocol)
         a.pause().stop().destroy()
     }
 
