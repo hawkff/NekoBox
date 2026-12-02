@@ -47,7 +47,7 @@
 <string name="backup">Бэкап</string>
 <string name="backup_groups_and_configurations">Группы и конфигурации</string>
 <string name="backup_import">Импортировать</string>
-<string name="backup_import_summary">Импорт заменяет выбранные разделы. Копия текущих данных остаётся на этом устройстве для восстановления предыдущей конфигурации.</string>
+<string name="backup_import_summary">Импорт заменяет выбранные разделы. Сначала на этом устройстве сохраняется копия всех текущих данных, в разделе «Копии перед восстановлением».</string>
 <string name="backup_importing">Импортирование…</string>
 <string name="backup_not_file">Не файл резервной копии: ожидался .json или .zip, а не %s</string>
 <string name="backup_too_large">Эта резервная копия занимает %1$s, а восстановление читает не больше %2$s.</string>
@@ -476,18 +476,12 @@
         <item quantity="many">%d группах</item>
         <item quantity="other">%d группах</item>
     </plurals>
-    <plurals name="restore_tailscale_sign_ins">
-        <item quantity="one">%d профиль Tailscale теряет идентичность узла и снова входит как новое устройство. Восстановление предыдущей конфигурации не возвращает идентичность узлов.</item>
-        <item quantity="few">%d профиля Tailscale теряют идентичность узлов и снова входят как новые устройства. Восстановление предыдущей конфигурации не возвращает идентичность узлов.</item>
-        <item quantity="many">%d профилей Tailscale теряют идентичность узлов и снова входят как новые устройства. Восстановление предыдущей конфигурации не возвращает идентичность узлов.</item>
-        <item quantity="other">%d профиля Tailscale теряют идентичность узлов и снова входят как новые устройства. Восстановление предыдущей конфигурации не возвращает идентичность узлов.</item>
-    </plurals>
-    <string name="restore_previous">Восстановить предыдущую конфигурацию</string>
-    <string name="restore_previous_confirm">Восстановить</string>
-    <string name="restore_previous_message">Эти разделы вернутся к тому, что в них было до восстановления %1$s:\n%2$s</string>
-    <string name="restore_previous_gone">Нет предыдущей конфигурации для восстановления.</string>
-    <string name="restore_partial">Восстановление не завершилось: %s. Часть разделов может быть уже заменена; восстановление предыдущей конфигурации вернёт то, что в них было.</string>
     <string name="restore_nothing_changed">Ничего не восстановлено и не изменено: %s</string>
+    <string name="restore_tailscale_identities">При замене профилей профили Tailscale могут потерять идентичность узла и снова войти как новые устройства. Копии, сделанные перед восстановлением, не хранят идентичность узлов.</string>
+    <string name="restore_copies">Копии перед восстановлением</string>
+    <string name="restore_copies_summary">Перед каждым восстановлением все профили, правила и настройки копируются сюда, только на этом устройстве. Хранятся 3 последние копии. Копия восстанавливается так же, как файл резервной копии.</string>
+    <string name="restore_copy_made">Копия от %s</string>
+    <string name="restore_partial">Восстановление не завершилось: %s. Часть разделов может быть уже заменена; копия, сделанная перед ним, есть в разделе «Копии перед восстановлением».</string>
     <string name="ruleset_update_interval">Интервал обновления набора правил</string>
     <string name="ruleset_update_interval_summary">Время между обновлениями удалённых наборов правил. Примеры: 1h, 30m; число без единицы означает часы. 0 оставляет обновление по умолчанию раз в сутки</string>
     <string name="ruleset_prefix_error">Ошибка формата набора правил: должен начинаться с rsip: или rssite:</string>

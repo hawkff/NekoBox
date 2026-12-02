@@ -112,8 +112,11 @@ internal object DatabaseBackupRestoreOperations : BackupRestoreOperations {
     }
 }
 
-/** The document every backup writes: export, share, WebDAV, the local API and the copy taken before a restore. */
-internal suspend fun backupDocument(profiles: Boolean, rules: Boolean, settings: Boolean): JSONObject {
+/**
+ * The document every backup writes: export, share, WebDAV, the local API and the copy made before a restore. That
+ * copy is [readOnly]: it leaves legacy Tailscale rows without the provenance marker an export gives them.
+ */
+internal suspend fun backupDocument(profiles: Boolean, rules: Boolean, settings: Boolean, readOnly: Boolean = false): JSONObject {
     if (settings) {
         // configurationStore writes are async write-through; drain pending commits so a
         // just-changed setting is present in the backup rather than only in the live snapshot.
@@ -122,7 +125,7 @@ internal suspend fun backupDocument(profiles: Boolean, rules: Boolean, settings:
     return JSONObject().apply {
         put("version", BackupFormatV2.VERSION)
         if (profiles) {
-            put("profiles", BackupFormatV2.encodeProfiles(profilesForBackup()))
+            put("profiles", BackupFormatV2.encodeProfiles(if (readOnly) ProfileDatabase.proxyDao.getAll() else profilesForBackup()))
             put("groups", BackupFormatV2.encodeGroups(ProfileDatabase.groupDao.allGroups()))
         }
         if (rules) put("rules", BackupFormatV2.encodeRules(ProfileDatabase.rulesDao.allRules()))
@@ -164,23 +167,6 @@ internal class DecodedBackup(
         rules?.let { operations.replaceRules(it) }
         settings?.let { operations.replaceSettings(it) }
     }
-}
-
-/**
- * Tailscale profiles that sign in again as new devices when [restored] replaces [current]: a backup holds no node
- * state, and the restore retires the local state of every row it does not keep unchanged, as replaceProfiles does.
- */
-internal fun tailscaleSignIns(current: List<ProxyEntity>, restored: List<ProxyEntity>): Int {
-    val previous = current.filter { it.type == ProxyEntity.TYPE_TAILSCALE }.associateBy { it.id }
-    val incoming = restored.filter { it.type == ProxyEntity.TYPE_TAILSCALE }
-    val kept = incoming.filter { retainsTailscaleIdentity(previous[it.id], it) }.map { it.id }.toSet()
-    return (previous.keys + incoming.map { it.id } - kept).size
-}
-
-internal fun tailscaleSignInsAfterRestore(content: JSONObject): Int {
-    // Profiles that do not decode fail the restore before it replaces anything, so no identity is lost.
-    val restored = runCatching { decodeBackup(content, profile = true, rule = false, setting = false).profiles }.getOrNull() ?: return 0
-    return tailscaleSignIns(ProfileDatabase.proxyDao.getEntities(ProfileDatabase.proxyDao.getIdsByType(ProxyEntity.TYPE_TAILSCALE)), restored)
 }
 
 internal suspend fun restoreBackup(

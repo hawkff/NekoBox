@@ -92,14 +92,39 @@
                         android:layout_height="wrap_content"
                         android:text="@string/action_import_file" />
 
-                    <!-- Shown while a restore point exists. -->
-                    <Button
-                        android:id="@+id/restore_previous"
-                        style="@style/Widget.NekoBox.Button.Outlined"
+                    <!-- Shown while copies made before a restore exist; one button each, newest first. -->
+                    <LinearLayout
+                        android:id="@+id/restore_copies"
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
-                        android:text="@string/restore_previous"
-                        android:visibility="gone" />
+                        android:orientation="vertical"
+                        android:visibility="gone">
+
+                        <TextView
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:layout_marginHorizontal="8dp"
+                            android:layout_marginTop="16dp"
+                            android:accessibilityHeading="true"
+                            android:text="@string/restore_copies"
+                            android:textAppearance="?attr/textAppearanceSubtitle1" />
+
+                        <TextView
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:layout_marginHorizontal="8dp"
+                            android:layout_marginTop="4dp"
+                            android:text="@string/restore_copies_summary"
+                            android:textAppearance="?attr/textAppearanceBody2"
+                            android:textColor="?android:attr/textColorSecondary" />
+
+                        <LinearLayout
+                            android:id="@+id/restore_copy_list"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:orientation="vertical" />
+
+                    </LinearLayout>
 
                 </LinearLayout>
             </LinearLayout>

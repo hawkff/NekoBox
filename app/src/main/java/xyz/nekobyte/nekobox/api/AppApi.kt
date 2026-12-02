@@ -37,6 +37,7 @@ import xyz.nekobyte.nekobox.ui.BackupRecovery
 import xyz.nekobyte.nekobox.ui.BackupRestoreOperations
 import xyz.nekobyte.nekobox.ui.BackupSections
 import xyz.nekobyte.nekobox.ui.BackupTooLargeException
+import xyz.nekobyte.nekobox.ui.RestartPendingException
 import xyz.nekobyte.nekobox.ui.RestoreFailedException
 import xyz.nekobyte.nekobox.ui.RouteChecks
 import xyz.nekobyte.nekobox.ui.backupDocument
@@ -221,15 +222,15 @@ internal class AppApi(
             it.secrets()
             backupDocument(profiles = true, rules = true, settings = true)
         }
-        command("backup.recoveries", "List private recovery backups created before API restores") {
-            val directory = BackupRecovery(context).directory
+        command("backup.recoveries", "List the private copies of all data made before restores from the app or the API; the newest three stay") {
+            val recovery = BackupRecovery(context)
             jsonArray(
-                directory.listFiles().orEmpty().filter { it.isFile && it.extension == "json" }.map { file ->
-                    JSONObject().put("id", file.nameWithoutExtension).put("bytes", file.length()).put("modifiedAt", file.lastModified())
+                recovery.copies().map { copy ->
+                    JSONObject().put("id", copy.id).put("bytes", recovery.copy(copy.id).length()).put("modifiedAt", copy.time)
                 },
             )
         }
-        command("backup.recovery", "Read a private recovery backup without restoring it", "id includeSecrets") {
+        command("backup.recovery", "Read a private copy made before a restore without restoring it", "id includeSecrets") {
             it.secrets()
             val id = it.text("id")
             requireApi(runCatching { UUID.fromString(id).toString() == id }.getOrDefault(false), "Invalid recovery id")
@@ -237,7 +238,7 @@ internal class AppApi(
             if (!file.isFile) reject("not_found", "Recovery backup does not exist")
             JSONObject(file.inputStream().use { input -> input.readTextBounded(MAX_BACKUP_BYTES) })
         }
-        command("backup.restore", "Restore selected sections after saving a private recovery backup; requires a stopped service", "content profiles rules settings confirm") {
+        command("backup.restore", "Restore selected sections after saving and verifying a private copy of all data; requires a stopped service", "content profiles rules settings confirm") {
             it.confirm()
             requireStopped()
             val content = it.objectValue("content")
@@ -261,6 +262,8 @@ internal class AppApi(
             restoreBackup(content, profiles, rules, settings, validate)
             val recoveryId = try {
                 BackupRecovery(context).restore(content, BackupSections(profiles, rules, settings))
+            } catch (e: RestartPendingException) {
+                reject("restart_pending", e.message.orEmpty())
             } catch (_: BackupTooLargeException) {
                 reject("invalid_parameters", "The current data is larger than a restore can read back; nothing was changed")
             } catch (e: RestoreFailedException) {

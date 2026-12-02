@@ -9,11 +9,11 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import org.json.JSONArray
 import org.json.JSONObject
+import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
-import org.junit.Assert.assertNull
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertThrows
-import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -32,110 +32,109 @@ import xyz.nekobyte.nekobox.ktx.MAX_BACKUP_BYTES
 class BackupRecoveryTest {
     private val context = RuntimeEnvironment.getApplication()
     private val all = BackupSections(profiles = true, rules = true, settings = true)
+    private val rulesOnly = BackupSections(profiles = false, rules = true, settings = false)
 
     @Before
+    @After
     fun clean() {
         BackupRecovery(context).directory.deleteRecursively()
+        BackupRecovery.restartPending = false
     }
 
     @Test
-    fun afterFailedRestoresThePreviousConfigurationIsTheDataFromBeforeTheFirstFailureForEverySectionTheyTouched() = runBlocking {
+    fun eachRestoreKeepsAVerifiedCopyOfAllDataAndOnlyTheNewestThreeStay() = runBlocking {
         val data = FakeData()
-        val original = data.state()
         val recovery = BackupRecovery(context, data, data::document)
+        recovery.directory.mkdirs()
+        // Left by a restore that stopped while writing its copy, and the restore point of an earlier version.
+        java.io.File(recovery.directory, "00000000-0000-0000-0000-000000000000.json.tmp").writeText("{}")
+        java.io.File(recovery.directory, "baseline").writeText("00000000-0000-0000-0000-000000000000")
+        val original = data.document().toString()
 
-        // Profiles are replaced, then the rules fail: mixed data.
-        data.failAt = "rules"
-        val failure = assertThrows(RestoreFailedException::class.java) { runBlocking { recovery.restore(backup("a"), BackupSections(profiles = true, rules = true, settings = false)) } }
-        assertEquals(listOf("profile-a"), data.profiles.map { it.displayName() })
-        assertEquals(failure.recoveryId, recovery.previous()!!.id)
-        assertFalse(recovery.previous()!!.finished)
-        // A later restore that finishes does not make its copy of the mixed data the point.
-        data.failAt = null
-        recovery.restore(backup("b"), BackupSections(profiles = false, rules = false, settings = true))
-        val point = recovery.previous()!!
-        assertEquals(failure.recoveryId, point.id)
-        assertEquals(all, point.sections)
-        assertTrue(point.finished)
+        val ids = (1..4).map { recovery.restore(backup("restore-$it"), rulesOnly) }
 
-        recovery.restorePrevious(point)
-
-        assertEquals(original, data.state())
+        assertEquals(ids.takeLast(3).reversed(), recovery.copies().map { it.id })
+        assertEquals(ids.takeLast(3).toSet().map { "$it.json" }.toSet(), recovery.directory.list()!!.toSet())
+        // The first copy held the data from before the first restore, all of it.
+        assertEquals(listOf("rule-restore-3"), BackupFormatV2.decodeRules(recovery.readCopy(ids.last()).getJSONArray("rules")).map { it.name })
+        assertEquals(JSONObject(original).getJSONArray("settings").toString(), recovery.readCopy(ids.last()).getJSONArray("settings").toString())
     }
 
     @Test
-    fun restorePreviousPutsBackOnlyTheSectionsTheLastRestoreReplaced() = runBlocking {
+    fun aCopyRestoresLikeABackupWithTheSectionsThatArePicked() = runBlocking {
         val data = FakeData()
         val recovery = BackupRecovery(context, data, data::document)
-        recovery.restore(backup("a"), BackupSections(profiles = false, rules = true, settings = false))
+        val copy = recovery.restore(backup("a"), all)
         assertEquals(listOf("rule-a"), data.rules.map { it.name })
-        val point = recovery.previous()!!
-        assertEquals(BackupSections(profiles = false, rules = true, settings = false), point.sections)
-        // Made after the restore: not part of what it replaced, so it stays.
+        // Made after the restore and not picked below: it stays.
         data.settings = listOf(KeyValuePair("edited-after").put("kept"))
 
-        recovery.restorePrevious(point)
+        val second = recovery.restore(recovery.readCopy(copy), rulesOnly)
 
         assertEquals(listOf("rule-original"), data.rules.map { it.name })
+        assertEquals(listOf("profile-a"), data.profiles.map { it.displayName() })
         assertEquals(listOf("edited-after"), data.settings.map { it.key })
-        // Going back is a restore too: its copy is the next point, so the step can be repeated forward.
-        assertEquals(BackupSections(profiles = false, rules = true, settings = false), recovery.previous()!!.sections)
-        recovery.restorePrevious(recovery.previous()!!)
-        assertEquals(listOf("rule-a"), data.rules.map { it.name })
+        // Going back made its own copy first.
+        assertEquals(listOf(second, copy), recovery.copies().map { it.id })
+        assertEquals(listOf("rule-a"), BackupFormatV2.decodeRules(recovery.readCopy(second).getJSONArray("rules")).map { it.name })
     }
 
     @Test
-    fun aSafetyCopyThatCannotBeKeptStopsTheRestoreBeforeAnyWrite() = runBlocking {
-        val data = FakeData()
-        val before = data.state()
-        // Larger than a restore could read back.
-        val tooLarge = BackupRecovery(context, data) { JSONObject().put("version", 2).put("padding", "x".repeat(MAX_BACKUP_BYTES.toInt())) }
-        assertThrows(BackupTooLargeException::class.java) { runBlocking { tooLarge.restore(backup("a"), all) } }
-        // No directory for the copy.
-        tooLarge.directory.deleteRecursively()
-        tooLarge.directory.writeText("not a directory")
-        assertThrows(IllegalStateException::class.java) { runBlocking { BackupRecovery(context, data, data::document).restore(backup("a"), all) } }
-        tooLarge.directory.delete()
-        // A copy whose settings would not restore: Restore previous could not put them back.
+    fun aFailedPreflightChangesNothingAndKeepsNoCopy() = runBlocking {
         val truncated = KeyValuePair("truncated").apply {
             valueType = KeyValuePair.TYPE_LONG
             value = byteArrayOf()
         }
-        val unreadable = BackupRecovery(context, data) { data.document().put("settings", JSONArray().put(BackupFormatV2.encodeSetting(truncated))) }
-        assertThrows(IllegalStateException::class.java) { runBlocking { unreadable.restore(backup("a"), all) } }
-
-        assertEquals(emptyList<String>(), data.calls)
-        assertEquals(before, data.state())
-        assertNull(BackupRecovery(context).previous())
+        val cases = listOf<Triple<String, JSONObject, ((FakeData) -> JSONObject)?>>(
+            Triple("version 4", backup("a").put("version", 4), null),
+            Triple("version 2.5", backup("a").put("version", 2.5), null),
+            Triple("version \"2\"", backup("a").put("version", "2"), null),
+            Triple("missing section", backup("a").apply { remove("rules") }, null),
+            Triple("repeated setting", backup("a").apply { getJSONArray("settings").put(getJSONArray("settings").get(0)) }, null),
+            Triple("copy over the limit", backup("a"), { _ -> JSONObject().put("version", 2).put("padding", "x".repeat(MAX_BACKUP_BYTES.toInt())) }),
+            Triple("copy that would not restore", backup("a"), { data -> data.document().put("settings", JSONArray().put(BackupFormatV2.encodeSetting(truncated))) }),
+        )
+        for ((name, content, snapshot) in cases) {
+            val data = FakeData()
+            val before = data.state()
+            var stopped = false
+            val copyOf: suspend () -> JSONObject = if (snapshot == null) {
+                { data.document() }
+            } else {
+                { snapshot(data) }
+            }
+            val recovery = BackupRecovery(context, data, copyOf)
+            assertNotNull(name, runCatching { recovery.restore(content, all) { stopped = true } }.exceptionOrNull())
+            assertEquals(name, emptyList<String>(), data.calls)
+            assertFalse(name, stopped)
+            assertEquals(name, before, data.state())
+            assertEquals(name, emptyList<String>(), recovery.directory.list().orEmpty().toList())
+        }
     }
 
     @Test
-    fun anUnsupportedVersionOrAStalePointIsRefusedBeforeACopyOrAWrite() = runBlocking {
+    fun aFailureAfterTheFirstWriteNamesTheCopyMadeBeforeIt() = runBlocking {
+        for (failure in listOf<suspend () -> Unit>({ error("rules failed") }, { throw kotlinx.coroutines.CancellationException("timed out") })) {
+            val data = FakeData()
+            data.onRules = failure
+            val recovery = BackupRecovery(context, data, data::document)
+            val thrown = assertThrows(RestoreFailedException::class.java) { runBlocking { recovery.restore(backup("a"), all) } }
+            assertEquals(listOf("profile-a"), data.profiles.map { it.displayName() })
+            assertEquals(thrown.recoveryId, recovery.copies().first().id)
+            assertEquals(listOf("profile-original"), BackupFormatV2.decodeProfiles(recovery.readCopy(thrown.recoveryId).getJSONArray("profiles")).map { it.displayName() })
+        }
+    }
+
+    @Test
+    fun afterARestoreThatRestartsTheAppRestoresAreRefusedUntilItHas() = runBlocking {
         val data = FakeData()
         val recovery = BackupRecovery(context, data, data::document)
-        assertThrows(IllegalStateException::class.java) { runBlocking { recovery.restore(backup("a").put("version", 4), all) } }
-        assertFalse(recovery.directory.listFiles().orEmpty().any { it.extension == "json" })
-        data.failAt = "rules"
-        assertThrows(RestoreFailedException::class.java) { runBlocking { recovery.restore(backup("a"), BackupSections(profiles = false, rules = true, settings = false)) } }
-        val shown = recovery.previous()!!
-        // Another restore adds its sections to the same unfinished point while the dialog shows the old ones.
-        data.failAt = null
-        recovery.restore(backup("b"), BackupSections(profiles = false, rules = false, settings = true))
-        assertEquals(shown.id, recovery.previous()!!.id)
+        recovery.restore(backup("a"), rulesOnly, restartAfter = true)
         data.calls.clear()
-        assertThrows(IllegalStateException::class.java) { runBlocking { recovery.restorePrevious(shown) } }
-        assertEquals(emptyList<String>(), data.calls)
-    }
 
-    @Test
-    fun aCancellationAfterTheFirstWriteStillNamesTheRecoveryCopy() = runBlocking {
-        val data = FakeData()
-        val recovery = BackupRecovery(context, data, data::document)
-        data.onRules = { throw kotlinx.coroutines.CancellationException("timed out") }
-        val failure = assertThrows(RestoreFailedException::class.java) { runBlocking { recovery.restore(backup("a"), all) } }
-        assertEquals(listOf("profile-a"), data.profiles.map { it.displayName() })
-        assertEquals(failure.recoveryId, recovery.previous()!!.id)
-        assertFalse(recovery.previous()!!.finished)
+        assertThrows(RestartPendingException::class.java) { runBlocking { recovery.restore(backup("b"), rulesOnly) } }
+        assertEquals(emptyList<String>(), data.calls)
+        assertEquals(1, recovery.copies().size)
     }
 
     @Test
@@ -156,7 +155,7 @@ class BackupRecoveryTest {
             entered.await()
             val second = async(Dispatchers.Default) { api.restore(backup("b"), all) }
             delay(300)
-            // The second restore has not taken its copy, nor written, while the first is in its rules.
+            // The second restore has not made its copy, nor written, while the first is in its rules.
             assertEquals(1, data.documents)
             assertEquals(listOf("profiles", "rules"), data.calls)
             release.complete(Unit)
@@ -164,7 +163,7 @@ class BackupRecoveryTest {
             val secondId = second.await()
             assertEquals(listOf("profiles", "rules", "settings", "profiles", "rules", "settings"), data.calls)
             assertEquals(2, data.documents)
-            assertEquals(secondId, screen.previous()!!.id)
+            assertEquals(secondId, screen.copies().first().id)
             assertEquals(listOf("rule-b"), data.rules.map { it.name })
         }
     }
@@ -173,7 +172,6 @@ class BackupRecoveryTest {
 
     private class FakeData(name: String = "original") : BackupRestoreOperations {
         val calls = mutableListOf<String>()
-        var failAt: String? = null
         var onRules: suspend () -> Unit = {}
         var documents = 0
         var profiles = listOf(
@@ -203,7 +201,6 @@ class BackupRecoveryTest {
 
         override suspend fun replaceProfiles(profiles: List<ProxyEntity>, groups: List<ProxyGroup>) {
             calls += "profiles"
-            check(failAt != "profiles")
             this.profiles = profiles
             this.groups = groups
         }
@@ -211,13 +208,11 @@ class BackupRecoveryTest {
         override suspend fun replaceRules(rules: List<RuleEntity>) {
             calls += "rules"
             onRules()
-            check(failAt != "rules")
             this.rules = rules
         }
 
         override suspend fun replaceSettings(settings: List<KeyValuePair>) {
             calls += "settings"
-            check(failAt != "settings")
             this.settings = settings
         }
     }

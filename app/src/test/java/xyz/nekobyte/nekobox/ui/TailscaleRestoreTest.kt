@@ -19,7 +19,6 @@ import xyz.nekobyte.nekobox.database.ProfileDatabase
 import xyz.nekobyte.nekobox.database.ProxyEntity
 import xyz.nekobyte.nekobox.database.ProxyGroup
 import xyz.nekobyte.nekobox.fmt.ConfigBuilderTestEnv
-import xyz.nekobyte.nekobox.fmt.socks.SOCKSBean
 import xyz.nekobyte.nekobox.fmt.tailscale.TailscaleBean
 import xyz.nekobyte.nekobox.fmt.tailscale.acquireTailscaleState
 import xyz.nekobyte.nekobox.fmt.tailscale.recoverTailscaleRestore
@@ -464,24 +463,6 @@ class TailscaleRestoreTest {
             }
         }
         assertEquals(local.copy(uuid = "reset-marker"), stored(local.id))
-    }
-
-    @Test
-    fun theRestoreDialogCountsEveryTailscaleRowTheRestoreDoesNotKeepUnchanged() {
-        fun node(id: Long, uuid: String, hostname: String = "") = ProxyEntity(id = id, groupId = 1, uuid = uuid).putBean(
-            TailscaleBean().apply {
-                initializeDefaultValues()
-                this.hostname = hostname
-            },
-        )
-        val other = ProxyEntity(id = 9, groupId = 1).putBean(SOCKSBean().apply { initializeDefaultValues() })
-        val current = listOf(node(1, "kept"), node(2, "removed"), node(3, "edited"), other)
-        // 1 stays the same node; 2 goes, 3 changed, 4 is new and 5 has no provenance: each signs in again.
-        val restored = listOf(node(1, "kept"), node(3, "edited", hostname = "changed"), node(4, "new"), node(5, ""), other)
-
-        assertEquals(4, tailscaleSignIns(current, restored))
-        assertEquals(0, tailscaleSignIns(current, current))
-        assertEquals(0, tailscaleSignIns(listOf(other), emptyList()))
     }
 
     private fun setup(): ProxyEntity {

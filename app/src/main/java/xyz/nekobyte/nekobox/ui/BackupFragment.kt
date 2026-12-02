@@ -7,6 +7,7 @@ import android.os.Bundle
 import android.provider.OpenableColumns
 import android.text.format.DateUtils
 import android.view.View
+import android.widget.Button
 import android.widget.CheckBox
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.annotation.StringRes
@@ -14,6 +15,7 @@ import androidx.annotation.VisibleForTesting
 import androidx.appcompat.app.AlertDialog
 import androidx.core.content.FileProvider
 import androidx.core.view.isVisible
+import androidx.fragment.app.FragmentActivity
 import androidx.lifecycle.lifecycleScope
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.google.android.material.snackbar.Snackbar
@@ -104,7 +106,7 @@ class BackupFragment : NamedFragment(R.layout.layout_backup) {
 
     override fun onResume() {
         super.onResume()
-        showRestorePrevious()
+        showCopies()
     }
 
     var content = ""
@@ -239,8 +241,6 @@ class BackupFragment : NamedFragment(R.layout.layout_backup) {
         binding.actionImportFile.setOnClickListener {
             startFilesForResult(importFile, "*/*")
         }
-
-        binding.restorePrevious.setOnClickListener { confirmRestorePrevious() }
 
         setupWebDAV(binding)
     }
@@ -552,11 +552,13 @@ class BackupFragment : NamedFragment(R.layout.layout_backup) {
         }
     }
 
-    /** The restore dialog of files and WebDAV: each section the backup has, with its size, and what Tailscale profiles lose. */
-    private suspend fun confirmRestore(content: JSONObject) {
+    /**
+     * The restore dialog of files, WebDAV and copies made before a restore: each section the backup has, with its size,
+     * and what replacing profiles costs Tailscale profiles.
+     */
+    private suspend fun confirmRestore(content: JSONObject, title: String = app.getString(R.string.backup_import)) {
         val activity = requireActivity()
         val preview = previewBackup(content)
-        val signIns = tailscaleSignInsAfterRestore(content)
         onMainDispatcher {
             if (!isAdded) {
                 MessageStore.showMessage(activity, R.string.restore_cancelled)
@@ -576,62 +578,29 @@ class BackupFragment : NamedFragment(R.layout.layout_backup) {
             )
             section(import.backupRules, preview.rules?.toString())
             section(import.backupSettings, preview.settings?.toString())
-            if (signIns > 0) import.tailscaleWarning.text = resources.getQuantityString(R.plurals.restore_tailscale_sign_ins, signIns, signIns)
+            // Shown whenever profiles are replaced: another restore may add a Tailscale profile before this one runs.
             fun showWarning() {
-                import.tailscaleWarning.isVisible = signIns > 0 && import.backupConfigurations.isVisible && import.backupConfigurations.isChecked
+                import.tailscaleWarning.isVisible = import.backupConfigurations.isVisible && import.backupConfigurations.isChecked
             }
             showWarning()
             import.backupConfigurations.setOnCheckedChangeListener { _, _ -> showWarning() }
-            MaterialAlertDialogBuilder(requireContext()).setTitle(R.string.backup_import)
+            MaterialAlertDialogBuilder(requireContext()).setTitle(title)
                 .setView(import.root)
                 .setPositiveButton(R.string.backup_import) { _, _ ->
                     fun CheckBox.selected() = isVisible && isChecked
                     val sections = BackupSections(import.backupConfigurations.selected(), import.backupRules.selected(), import.backupSettings.selected())
-                    runRestore { BackupRecovery(activity).restore(content, sections) }
+                    runRestore(activity, BackupRecovery(activity), content, sections)
                 }
                 .setNegativeButton(android.R.string.cancel, null)
                 .show()
         }
     }
 
-    /** Asks before going back to the restore point: when it was taken, which sections return, and what Tailscale profiles lose. */
-    private fun confirmRestorePrevious() {
-        val activity = requireActivity()
-        val recovery = BackupRecovery(activity)
-        viewLifecycleOwner.lifecycleScope.launch {
-            val (point, signIns) = try {
-                withContext(Dispatchers.IO) {
-                    val point = checkNotNull(recovery.previous()) { getString(R.string.restore_previous_gone) }
-                    // The copy has to read before the dialog offers it.
-                    val copy = recovery.readCopy(point.id)
-                    point to if (point.sections.profiles) tailscaleSignInsAfterRestore(copy) else 0
-                }
-            } catch (e: Exception) {
-                Logs.w(e)
-                MessageStore.showMessage(activity, e.readableMessage)
-                showRestorePrevious()
-                return@launch
-            }
-            val sections = listOfNotNull(
-                R.string.backup_groups_and_configurations.takeIf { point.sections.profiles },
-                R.string.backup_rules.takeIf { point.sections.rules },
-                R.string.backup_settings.takeIf { point.sections.settings },
-            ).joinToString("\n") { "• " + getString(it) }
-            val time = DateUtils.formatDateTime(activity, point.time, DateUtils.FORMAT_SHOW_DATE or DateUtils.FORMAT_SHOW_TIME)
-            var message = getString(R.string.restore_previous_message, time, sections)
-            if (signIns > 0) message += "\n\n" + resources.getQuantityString(R.plurals.restore_tailscale_sign_ins, signIns, signIns)
-            MaterialAlertDialogBuilder(activity).setTitle(R.string.restore_previous)
-                .setMessage(message)
-                .setPositiveButton(R.string.restore_previous_confirm) { _, _ -> runRestore { recovery.restorePrevious(point) } }
-                .setNegativeButton(android.R.string.cancel, null)
-                .show()
-        }
-    }
-
-    /** Stops the service and runs [restore] behind a progress dialog, then restarts the app; a failure says whether anything changed. */
-    private fun runRestore(restore: suspend () -> Unit) {
-        val activity = requireActivity()
-        NekoBox.stopService()
+    /**
+     * Restores behind a progress dialog. The service stops only once the sections decoded and the copy is kept; then
+     * the app restarts. A failure says whether anything changed.
+     */
+    private fun runRestore(activity: FragmentActivity, recovery: BackupRecovery, content: JSONObject, sections: BackupSections) {
         val binding = LayoutProgressBinding.inflate(layoutInflater)
         binding.content.text = getString(R.string.backup_importing)
         val dialog = AlertDialog.Builder(activity)
@@ -640,7 +609,7 @@ class BackupFragment : NamedFragment(R.layout.layout_backup) {
             .show()
         runOnDefaultDispatcher {
             val failure = try {
-                restore()
+                recovery.restore(content, sections, restartAfter = true) { onMainDispatcher { NekoBox.stopService() } }
                 null
             } catch (e: Exception) {
                 Logs.w(e)
@@ -648,7 +617,7 @@ class BackupFragment : NamedFragment(R.layout.layout_backup) {
             }
             onMainDispatcher {
                 dialog.dismiss()
-                showRestorePrevious()
+                showCopies()
                 failure?.let {
                     // Only a failure that began to write leaves sections replaced.
                     val message = if (it is RestoreFailedException) R.string.restore_partial else R.string.restore_nothing_changed
@@ -660,12 +629,32 @@ class BackupFragment : NamedFragment(R.layout.layout_backup) {
         }
     }
 
-    /** "Restore previous configuration" shows while there is a point to go back to; local API restores set one too. */
-    private fun showRestorePrevious() {
-        val button = view?.findViewById<View>(R.id.restore_previous) ?: return
-        val recovery = BackupRecovery(requireContext())
+    /** Lists the copies made before a restore, newest first; restoring one goes through [confirmRestore]. */
+    private fun showCopies() {
+        val root = view ?: return
+        val activity = requireActivity()
+        val recovery = BackupRecovery(activity)
         viewLifecycleOwner.lifecycleScope.launch {
-            button.isVisible = withContext(Dispatchers.IO) { recovery.previous() } != null
+            val copies = withContext(Dispatchers.IO) { recovery.copies() }
+            val binding = LayoutBackupBinding.bind(root)
+            binding.restoreCopies.isVisible = copies.isNotEmpty()
+            binding.restoreCopyList.removeAllViews()
+            for (copy in copies) {
+                val made = getString(R.string.restore_copy_made, DateUtils.formatDateTime(activity, copy.time, DateUtils.FORMAT_SHOW_DATE or DateUtils.FORMAT_SHOW_TIME))
+                val button = layoutInflater.inflate(R.layout.layout_restore_copy, binding.restoreCopyList, false) as Button
+                button.text = made
+                button.setOnClickListener {
+                    runOnDefaultDispatcher {
+                        try {
+                            confirmRestore(recovery.readCopy(copy.id), made)
+                        } catch (e: Exception) {
+                            Logs.w(e)
+                            onMainDispatcher { MessageStore.showMessage(activity, e.readableMessage) }
+                        }
+                    }
+                }
+                binding.restoreCopyList.addView(button)
+            }
         }
     }
 
