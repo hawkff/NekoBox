@@ -120,6 +120,27 @@ class RouteSettingsActivityTailcatTest {
         assertRuleKept(rule)
     }
 
+    // The target changed so that it takes the rule; while the question shows it changes once more: OK asks again
+    // about it as it is now, and the second OK saves.
+    @Test
+    fun aSecondChangeWhileTheReconfirmationShowsAsksAgain() {
+        val (mac, rule) = macAndRule()
+        val refusal = openAndRefuse(rule)
+        fun change(edit: TailcatBean.() -> Unit) {
+            val bean = ConfigBuilderTestEnv.io { ProfileDatabase.proxyDao.getById(mac)!!.requireBean() as TailcatBean }.apply(edit)
+            runBlocking(Dispatchers.IO) { ProfileManager.updateBean(mac, bean) }
+        }
+        change { apps = listOf("test.ssh", "test.term") }
+        refusal.getButton(DialogInterface.BUTTON_NEUTRAL).performClick()
+        val question = awaitDialog(app.getString(R.string.tailcat_target_changed, "Mac"), refusal)
+        change { derpMapUrl = "https://relays.example/map.json" }
+        question.getButton(DialogInterface.BUTTON_POSITIVE).performClick()
+        val again = awaitDialog(app.getString(R.string.tailcat_target_changed, "Mac"), question)
+        assertFalse(controller.get().isFinishing)
+        again.getButton(DialogInterface.BUTTON_POSITIVE).performClick()
+        await("the rule to be saved") { controller.get().isFinishing }
+    }
+
     // The target changed so that it takes the rule, and is removed while the question shows: OK finds it gone.
     @Test
     fun aTargetRemovedWhileTheReconfirmationShowsKeepsTheEditorOpen() {

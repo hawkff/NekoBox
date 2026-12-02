@@ -442,7 +442,9 @@ class RouteSettingsActivity : ThemedActivity() {
     // Set from the first Save until the screen closes or says what to fix, so that a second tap can't store the rule twice.
     private var saving = false
 
-    private fun save() {
+    // [targetAs]: the Tailcat target's settings as the user confirmed them; the rule's write stores it only while they
+    // still are.
+    private fun save(targetAs: ByteArray? = null) {
         if (saving) return
         saving = true
         val rule = draft.copy()
@@ -455,10 +457,17 @@ class RouteSettingsActivity : ThemedActivity() {
             runCatching { rule.validateDnsRouting() }.exceptionOrNull()?.let { return@launch tell(R.string.route_dns_error, it.readableMessage) }
             withContext(Dispatchers.Default) { RouteChecks.problem(this@RouteSettingsActivity, rule) }?.let { return@launch tell(R.string.error_title, getString(R.string.route_editor_broken, it)) }
             withContext(Dispatchers.IO) { tailcatCheck(rule) }?.takeIf { it.error != null }?.let { return@launch refuseForTailcat(it) }
-            // A target removed meanwhile (also after its warning was dismissed) keeps the rule here, for another target.
-            if (!withContext(Dispatchers.IO) { ProfileManager.saveRuleToExistingTarget(rule) }) {
-                showOutbound()
-                return@launch tell(R.string.error_title, getString(R.string.route_target_gone))
+            when (withContext(Dispatchers.IO) { ProfileManager.saveRuleToExistingTarget(rule, targetAs) }) {
+                ProfileManager.RuleSave.STORED -> Unit
+
+                // A target removed meanwhile (also after its warning was dismissed) keeps the rule here, for another target.
+                ProfileManager.RuleSave.TARGET_GONE -> {
+                    showOutbound()
+                    return@launch tell(R.string.error_title, getString(R.string.route_target_gone))
+                }
+
+                // It changed again after the user confirmed it: asked once more, about it as it is now.
+                ProfileManager.RuleSave.TARGET_CHANGED -> return@launch askAgain(rule)
             }
             if (intent.hasExtra(EXTRA_PACKAGE_NAME)) setResult(RESULT_OK, Intent())
             finish()
@@ -554,20 +563,29 @@ class RouteSettingsActivity : ThemedActivity() {
             .show()
     }
 
+    // Saves the rule while the target is still as [shown] showed it; checked again in the rule's write.
     private fun saveIfStill(shown: TailcatCheck) {
         val rule = draft.copy()
         lifecycleScope.launch {
             val now = withContext(Dispatchers.IO) { tailcatCheck(rule) }
-            when {
-                now == null -> {
-                    showOutbound()
-                    tell(R.string.error_title, getString(R.string.route_target_gone))
-                }
+            val shownAs = KryoConverters.serialize(shown.bean)
+            if (now != null && KryoConverters.serialize(now.bean).contentEquals(shownAs)) save(shownAs) else askAgain(rule, now)
+        }
+    }
 
-                !KryoConverters.serialize(now.bean).contentEquals(KryoConverters.serialize(shown.bean)) -> if (now.error != null) refuseForTailcat(now) else reconfirm(now)
-
-                else -> save()
+    // The target changed after the user saw it: gone, refused again, or asked about again as it is now.
+    private suspend fun askAgain(rule: RuleEntity, checked: TailcatCheck? = null) {
+        saving = false
+        val now = checked ?: withContext(Dispatchers.IO) { tailcatCheck(rule) }
+        when {
+            now == null -> {
+                showOutbound()
+                tell(R.string.error_title, getString(R.string.route_target_gone))
             }
+
+            now.error != null -> refuseForTailcat(now)
+
+            else -> reconfirm(now)
         }
     }
 

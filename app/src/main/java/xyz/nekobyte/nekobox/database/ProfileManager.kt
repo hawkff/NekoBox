@@ -368,26 +368,31 @@ object ProfileManager {
         ruleIterator { onUpdated(rule) }
     }
 
+    /** How [saveRuleToExistingTarget] ended. */
+    enum class RuleSave { STORED, TARGET_GONE, TARGET_CHANGED }
+
     /**
      * Stores [rule], new or edited, while the profile it sends traffic to still exists (Proxy, Bypass and Block always
-     * do), checked in the write's own transaction. False, with nothing stored, when the profile is gone.
+     * do) and, with [targetAs], still has those serialized settings, as the user confirmed them; checked in the write's
+     * own transaction. Nothing is stored otherwise.
      */
-    suspend fun saveRuleToExistingTarget(rule: RuleEntity): Boolean {
+    suspend fun saveRuleToExistingTarget(rule: RuleEntity, targetAs: ByteArray? = null): RuleSave {
         val created = rule.id == 0L
-        val stored = ProfileDatabase.instance.runInTransaction(
+        val result = ProfileDatabase.instance.runInTransaction(
             Callable {
-                if (rule.outbound > 0L && ProfileDatabase.proxyDao.getById(rule.outbound) == null) return@Callable false
+                val target = if (rule.outbound > 0L) ProfileDatabase.proxyDao.getById(rule.outbound) ?: return@Callable RuleSave.TARGET_GONE else null
+                if (targetAs != null && target?.let { KryoConverters.serialize(it.requireBean()).contentEquals(targetAs) } != true) return@Callable RuleSave.TARGET_CHANGED
                 if (created) {
                     rule.userOrder = ProfileDatabase.rulesDao.nextOrder() ?: 1
                     rule.id = ProfileDatabase.rulesDao.createRule(rule)
                 } else {
                     ProfileDatabase.rulesDao.updateRule(rule)
                 }
-                true
+                RuleSave.STORED
             },
         )
-        if (stored) ruleIterator { if (created) onAdd(rule) else onUpdated(rule) }
-        return stored
+        if (result == RuleSave.STORED) ruleIterator { if (created) onAdd(rule) else onUpdated(rule) }
+        return result
     }
 
     suspend fun deleteRule(ruleId: Long) {

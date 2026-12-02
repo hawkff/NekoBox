@@ -102,6 +102,21 @@ class ProfileManagerTailcatTest {
         assertEquals(approved.clientPrivateKey, after.clientPrivateKey)
     }
 
+    // A rule is stored only while its target is as the user confirmed it, checked in the rule's write.
+    @Test
+    fun aRuleIsStoredOnlyWhileItsTargetIsAsConfirmed() {
+        val mac = runBlocking(Dispatchers.IO) { ProfileManager.createProfile(groupId, bean("test.ssh")) }
+        val confirmed = KryoConverters.serialize(stored(mac.id))
+        runBlocking(Dispatchers.IO) { ProfileManager.updateBean(mac.id, stored(mac.id).apply { derpMapUrl = "https://relays.example/map.json" }) }
+        val rule = RuleEntity(name = "Through Mac", enabled = true, packages = setOf("test.ssh"), outbound = mac.id)
+        assertEquals(ProfileManager.RuleSave.TARGET_CHANGED, runBlocking(Dispatchers.IO) { ProfileManager.saveRuleToExistingTarget(rule, confirmed) })
+        assertTrue(ConfigBuilderTestEnv.io { ProfileDatabase.rulesDao.allRules() }.isEmpty())
+        assertEquals(ProfileManager.RuleSave.STORED, runBlocking(Dispatchers.IO) { ProfileManager.saveRuleToExistingTarget(rule, KryoConverters.serialize(stored(mac.id))) })
+        ConfigBuilderTestEnv.io { ProfileDatabase.proxyDao.deleteByIds(listOf(mac.id)) }
+        assertEquals(ProfileManager.RuleSave.TARGET_GONE, runBlocking(Dispatchers.IO) { ProfileManager.saveRuleToExistingTarget(rule.copy(id = 0L)) })
+        assertEquals(1, ConfigBuilderTestEnv.io { ProfileDatabase.rulesDao.allRules() }.size)
+    }
+
     // A refresh moved the profile to another computer and cleared its grants while the refusal showed: nothing older
     // comes back, and the caller asks again.
     @Test
