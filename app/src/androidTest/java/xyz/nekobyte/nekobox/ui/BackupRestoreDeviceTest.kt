@@ -121,12 +121,15 @@ class BackupRestoreDeviceTest {
                     shown
                 }
                 scenario.onActivity { it.findViewById<View>(R.id.restore_previous).performClick() }
-                val recovery = dialog(context.getString(R.string.restore_previous))
+                // The button shares the dialog's title; its warning is the dialog's own.
+                val signIns = context.resources.getQuantityString(R.plurals.restore_tailscale_sign_ins, nodes, nodes)
+                val recovery = dialog(signIns)
+                assertTrue(recovery.has(context.getString(R.string.restore_previous)))
                 val message = recovery.findAccessibilityNodeInfosByViewId("android:id/message").single().text.toString()
                 assertTrue(message, message.contains(context.getString(R.string.backup_groups_and_configurations)))
                 assertTrue(message, message.contains(context.getString(R.string.backup_rules)))
                 assertFalse(message, message.contains(context.getString(R.string.backup_settings)))
-                assertTrue(message, message.contains(context.resources.getQuantityString(R.plurals.restore_tailscale_sign_ins, nodes, nodes)))
+                assertTrue(message, message.contains(signIns))
                 shoot("recovery.png")
                 assertTrue(recovery.findAccessibilityNodeInfosByViewId("android:id/button1").single().performAction(AccessibilityNodeInfo.ACTION_CLICK))
                 assertTrue(restarts.await(30, TimeUnit.SECONDS))
