@@ -57,7 +57,8 @@ class BackupRestoreCoordinatorTest {
 
     @Test
     fun anUnsupportedVersionIsRefusedByPreviewAndRestoreWithoutAnyWrite() = runTest {
-        for (version in listOf(0, 3, 4, 99)) {
+        // Only a missing version means version 1; one written as 2.5, "2" or null is not a version this app wrote.
+        for (version in listOf<Any>(0, 3, 4, 99, 2.5, "2", JSONObject.NULL)) {
             val content = backup(BackupFormatV2.VERSION).put("version", version)
             assertThrows("$version", IllegalStateException::class.java) { previewBackup(content) }
             val operations = FakeOperations()
@@ -157,6 +158,25 @@ class BackupRestoreCoordinatorTest {
             assertNotNull("Expected malformed $section to fail", failure)
             assertEquals("No operation may run for malformed $section", emptyList<String>(), operations.calls)
             assertEquals(initialState, operations.snapshot())
+        }
+    }
+
+    @Test
+    fun aBackupWithoutAVersionIsVersion1() = runTest {
+        val operations = FakeOperations()
+        restoreBackup(backup(1).apply { remove("version") }, true, true, true, operations)
+        assertEquals(listOf("profiles", "rules", "settings"), operations.calls)
+    }
+
+    @Test
+    fun aRepeatedSettingFailsBeforeAnyWrite() = runTest {
+        // Both rows decode, but the second insert would fail after the profiles and rules were replaced.
+        for (version in listOf(1, BackupFormatV2.VERSION)) {
+            val settings = listOf(KeyValuePair("repeated").put("first"), KeyValuePair("repeated").put("second"))
+            val content = backup(version).put("settings", if (version == 1) encodeParcels(settings) else BackupFormatV2.encodeSettings(settings))
+            val operations = FakeOperations()
+            assertNotNull(runCatching { restoreBackup(content, true, true, true, operations) }.exceptionOrNull())
+            assertEquals(emptyList<String>(), operations.calls)
         }
     }
 

@@ -132,11 +132,12 @@ internal suspend fun backupDocument(profiles: Boolean, rules: Boolean, settings:
 
 /** The one version gate of preview and restore: a version this app cannot read is refused before anything else. */
 internal fun restorableVersion(content: JSONObject): Int {
-    val version = content.optInt("version", 1)
+    // Only a missing version means the first format; 2.5 or "2" is not a version this app wrote.
+    val version = if (content.has("version")) content.get("version") else 1
     if (version != 1 && version != BackupFormatV2.VERSION) {
         error("Unsupported backup version: $version")
     }
-    return version
+    return version as Int
 }
 
 /** Section sizes a restore shows before it asks; null for a section the backup does not have. */
@@ -240,6 +241,7 @@ internal fun decodeBackup(content: JSONObject, profile: Boolean, rule: Boolean, 
         if (ids == null) continue
         require(0L !in ids && ids.size == ids.toSet().size) { "The backup has $section without an id or with a repeated one" }
     }
+    settings?.map { it.key }?.let { keys -> require(keys.size == keys.toSet().size) { "The backup has a repeated setting" } }
 
     return DecodedBackup(profiles, groups, rules, settings)
 }
