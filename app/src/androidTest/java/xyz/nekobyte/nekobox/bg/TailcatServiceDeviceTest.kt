@@ -7,6 +7,7 @@ import android.app.NotificationManager
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.graphics.BitmapFactory
 import android.os.Build
 import android.os.Handler
 import android.os.HandlerThread
@@ -15,6 +16,11 @@ import android.os.SystemClock
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import com.google.android.gms.tasks.Tasks
+import com.google.mlkit.vision.barcode.BarcodeScannerOptions
+import com.google.mlkit.vision.barcode.BarcodeScanning
+import com.google.mlkit.vision.barcode.common.Barcode
+import com.google.mlkit.vision.common.InputImage
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runBlocking
 import org.json.JSONArray
@@ -40,7 +46,9 @@ import xyz.nekobyte.nekobox.database.ProfileDatabase
 import xyz.nekobyte.nekobox.database.ProfileManager
 import xyz.nekobyte.nekobox.database.ProxyEntity
 import xyz.nekobyte.nekobox.debug.TailcatGateReceiver
+import xyz.nekobyte.nekobox.fmt.tailcat.TailcatBean
 import xyz.nekobyte.nekobox.fmt.tailcat.TailcatTools
+import xyz.nekobyte.nekobox.group.RawUpdater
 import xyz.nekobyte.nekobox.proxy.config.ConfigBean
 import xyz.nekobyte.nekobox.ui.MainActivity
 import xyz.nekobyte.nekobox.ui.TailcatRowStates
@@ -477,6 +485,31 @@ class TailcatServiceDeviceTest {
             assertEquals(BaseService.State.Connected, DataStore.serviceState)
             assertEquals(main, DataStore.selectedProxy)
         }
+    }
+
+    // Plan W7's done check: the code `tailcat serve --qr` prints, read by the scanner's decoder and imported as the
+    // scanner imports it, is a profile that serves the shell once it is in its apps. The harness turns the printed
+    // blocks into files/tailcat-w7-peer-qr.png.
+    @Test
+    fun theCodeTailcatServePrintsImportsAProfileThatServesTheShell() {
+        val image = File(context.filesDir, "tailcat-w7-peer-qr.png")
+        assumeTrue("no printed code", image.isFile)
+        val scanner = BarcodeScanning.getClient(BarcodeScannerOptions.Builder().setBarcodeFormats(Barcode.FORMAT_QR_CODE).build())
+        val text = try {
+            Tasks.await(scanner.process(InputImage.fromBitmap(BitmapFactory.decodeFile(image.path), 0))).firstOrNull { !it.rawValue.isNullOrBlank() }?.rawValue
+        } finally {
+            scanner.close()
+        }
+        // Compared without printing either.
+        assertTrue("the code holds the peer's address", text == address)
+        val beans = runBlocking(Dispatchers.IO) { RawUpdater.parseRaw(text!!) }.orEmpty()
+        assertEquals(listOf(TailcatBean::class.java), beans.map { it.javaClass })
+        runBlocking(Dispatchers.IO) { ProfileManager.createProfiles(groupId, beans) }
+        val mac = ProfileDatabase.proxyDao.getByGroup(groupId).single { it.type == ProxyEntity.TYPE_TAILCAT }.id
+        call("profiles.update", JSONObject().put("id", mac).put("configuration", JSONObject().put("apps", JSONArray(listOf("com.android.shell")))))
+        startVpn()
+        var answer = ""
+        await({ "the shell to reach the computer's port, last answer: ${answer.take(300)}" }, 60_000) { shellGet("server.tailcat", 8080).also { answer = it }.contains("tailcat-w5-ok") }
     }
 
     private fun call(operation: String, parameters: JSONObject = JSONObject()): JSONObject {
