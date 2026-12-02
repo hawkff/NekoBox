@@ -450,28 +450,33 @@ class TailcatServiceDeviceTest {
         }
         val mac = tailcat("W6 Mac", listOf("com.android.shell"))
         assertEquals(emptySet<String>(), tunnels())
-        var before = states.size
-        NekoBox.startService(mac, byUser = false)
-        repeat(25) {
-            assertEquals(emptySet<String>(), tunnels())
-            SystemClock.sleep(200)
+        // Automated and manual starts alike: a manual one would prepare the VPN, and ask for consent, before starting.
+        for (byUser in listOf(false, true)) {
+            val before = states.size
+            NekoBox.startService(mac, byUser = byUser)
+            repeat(25) {
+                assertEquals(emptySet<String>(), tunnels())
+                SystemClock.sleep(200)
+            }
+            assertEquals(emptyList<BaseService.State>(), states.drop(before))
+            assertEquals(BaseService.State.Stopped, DataStore.serviceState)
+            assertEquals(main, DataStore.selectedProxy)
         }
-        assertEquals(emptyList<BaseService.State>(), states.drop(before))
-        assertEquals(BaseService.State.Stopped, DataStore.serviceState)
-        assertEquals(main, DataStore.selectedProxy)
 
         startVpn()
         val running = tunnels()
         assertTrue(running.isNotEmpty())
-        before = states.size
-        NekoBox.startService(mac, byUser = false)
-        repeat(25) {
-            assertEquals(running, tunnels())
-            SystemClock.sleep(200)
+        for (byUser in listOf(false, true)) {
+            val before = states.size
+            NekoBox.startService(mac, byUser = byUser)
+            repeat(25) {
+                assertEquals(running, tunnels())
+                SystemClock.sleep(200)
+            }
+            assertEquals(emptyList<BaseService.State>(), states.drop(before))
+            assertEquals(BaseService.State.Connected, DataStore.serviceState)
+            assertEquals(main, DataStore.selectedProxy)
         }
-        assertEquals(emptyList<BaseService.State>(), states.drop(before))
-        assertEquals(BaseService.State.Connected, DataStore.serviceState)
-        assertEquals(main, DataStore.selectedProxy)
     }
 
     private fun call(operation: String, parameters: JSONObject = JSONObject()): JSONObject {

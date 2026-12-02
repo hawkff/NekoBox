@@ -795,7 +795,31 @@ class BaseService {
         // Blocks traffic until the core takes over, where a kill switch can do that.
         fun blockWhileConnecting() = Unit
 
+        /**
+         * Whether [intent] starts the service naming a profile that is never the selected one (Tailcat): then nothing
+         * changes, not the state, no tunnel, no kill-switch hold, no VPN preparation or consent, and a stopped service
+         * stops again. One row read by its key, so it waits here; a read that fails leaves it to the start's own reading,
+         * which reports the failure.
+         */
+        fun refusesStart(intent: Intent?): Boolean {
+            val id = intent?.getLongExtra(Action.EXTRA_PROFILE_ID, -1L) ?: -1L
+            if (id <= 0L) return false
+            val named = runCatching { runBlocking(Dispatchers.IO) { ProfileDatabase.proxyDao.getById(id) } }.getOrNull()
+            if (namedProfile(id, named) != NamedProfile.REFUSE) return false
+            this as Service
+            Toast.makeText(this, R.string.tailcat_not_selectable, Toast.LENGTH_LONG).show()
+            // A running service carries on as it is.
+            if (data.state == State.Stopped) {
+                // Android ends the process of a service started this way that stops before startForeground.
+                ServiceNotification.enterForeground(this, if (this is VpnService) "service-vpn" else "service-proxy")
+                stopForeground(Service.STOP_FOREGROUND_REMOVE)
+                stopSelf()
+            }
+            return true
+        }
+
         fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+            if (refusesStart(intent)) return Service.START_NOT_STICKY
             DataStore.baseService = this
 
             val data = data
@@ -804,19 +828,6 @@ class BaseService {
             // right after a UI profile selection, so :bg does not depend on the UI's async
             // write-through DB commit having landed. -1 / absent => read selectedProxy from store.
             val ipcProfileId = intent?.getLongExtra(Action.EXTRA_PROFILE_ID, -1L) ?: -1L
-            // A start naming a profile that is never the selected one (Tailcat) is refused before anything changes: no
-            // state, no tunnel, no kill-switch hold, so traffic stays as it was. One row read by its key, so it waits here; a
-            // read that fails leaves it to the start's own reading below, which reports the failure.
-            val named = if (ipcProfileId > 0L) runCatching { runBlocking(Dispatchers.IO) { ProfileDatabase.proxyDao.getById(ipcProfileId) } }.getOrNull() else null
-            if (namedProfile(ipcProfileId, named) == NamedProfile.REFUSE) {
-                DataStore.baseService = null
-                // Android ends the process of a service started this way that stops before startForeground.
-                ServiceNotification.enterForeground(this as Service, if (this is VpnService) "service-vpn" else "service-proxy")
-                Toast.makeText(this, R.string.tailcat_not_selectable, Toast.LENGTH_LONG).show()
-                stopForeground(Service.STOP_FOREGROUND_REMOVE)
-                stopSelf()
-                return Service.START_NOT_STICKY
-            }
             val attempt = ConnectionAttempt()
             this as Context
             // This start ends the gap of a restart, if there was one.

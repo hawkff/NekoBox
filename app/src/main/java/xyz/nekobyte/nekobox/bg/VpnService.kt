@@ -92,6 +92,8 @@ class VpnService :
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        // Before Android's VPN preparation, which can take over another app's VPN, and before asking for consent.
+        if (refusesStart(intent)) return Service.START_NOT_STICKY
         if (DataStore.serviceMode == Key.MODE_VPN) {
             // Only NekoBox.startService marks a manual start. Any other start, by network
             // automation, at boot, this service's own restart or Android starting its always-on
