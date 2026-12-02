@@ -27,8 +27,11 @@ import java.util.UUID
 import java.util.concurrent.Callable
 
 internal interface BackupRestoreOperations {
-    /** What replacing [profiles] needs held, taken before the copy made for the restore is published. */
-    suspend fun prepareProfiles(profiles: List<ProxyEntity>): Closeable = Closeable {}
+    /**
+     * What replacing [profiles] needs held, taken before the copy made for the restore is published, after
+     * [confirmStopped] checked the service in the caller's own terms.
+     */
+    suspend fun prepareProfiles(profiles: List<ProxyEntity>, confirmStopped: suspend () -> Unit = serviceNotRunning): Closeable = Closeable {}
 
     /** Replaces the profiles and groups while [prepared], from [prepareProfiles], is held. */
     suspend fun replaceProfiles(profiles: List<ProxyEntity>, groups: List<ProxyGroup>, prepared: Closeable)
@@ -49,18 +52,25 @@ internal suspend fun awaitServiceStopped(timeoutMillis: Long = 10_000) = check(
     } == true,
 ) { "The VPN has not stopped yet. Wait for it to stop and retry the restore." }
 
+/** Waits while this process sees the service running or stopping; Idle (not bound here) does not wait. */
+internal suspend fun awaitServiceNotRunning() = check(
+    withTimeoutOrNull(10_000) {
+        while (DataStore.serviceState.ownsTailscaleState) delay(100)
+        true
+    } == true,
+) { "Service is still stopping. Wait for it to stop and retry the restore." }
+
+/** The second stop check for a caller without a service state of its own. */
+internal val serviceNotRunning: suspend () -> Unit = { awaitServiceNotRunning() }
+
 internal object DatabaseBackupRestoreOperations : BackupRestoreOperations {
     /** The node lease of every Tailscale profile a profile restore touches, and the ids it covers. */
     private class TailscaleRestoreLease(val ids: Set<Long>, lease: Closeable) : Closeable by lease
 
-    override suspend fun prepareProfiles(profiles: List<ProxyEntity>): Closeable {
-        // Stopping is still busy. A timeout must fail before *any* selected section mutates.
-        check(
-            withTimeoutOrNull(10_000) {
-                while (DataStore.serviceState.ownsTailscaleState) delay(100)
-                true
-            } == true,
-        ) { "Service is still stopping. Wait for it to stop and retry the restore." }
+    override suspend fun prepareProfiles(profiles: List<ProxyEntity>, confirmStopped: suspend () -> Unit): Closeable {
+        // The second stop check: the screen's observed Stopped, the API's binder state. A failure here comes before
+        // *any* selected section mutates.
+        confirmStopped()
         val ids = ProfileDatabase.proxyDao.getIdsByType(ProxyEntity.TYPE_TAILSCALE).toSet() +
             profiles.filter { it.type == ProxyEntity.TYPE_TAILSCALE }.map { it.id } + tailscaleStateIds()
         // A probe or a running node holding one refuses the restore here, before its copy is published.

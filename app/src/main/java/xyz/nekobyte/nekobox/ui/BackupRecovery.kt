@@ -8,9 +8,11 @@ import org.json.JSONArray
 import org.json.JSONObject
 import xyz.nekobyte.nekobox.R
 import xyz.nekobyte.nekobox.database.ProxyEntity
+import xyz.nekobyte.nekobox.ktx.Logs
 import xyz.nekobyte.nekobox.ktx.MAX_BACKUP_BYTES
 import xyz.nekobyte.nekobox.ktx.app
 import xyz.nekobyte.nekobox.ktx.readTextBounded
+import java.io.Closeable
 import java.io.File
 import java.io.IOException
 import java.util.UUID
@@ -78,6 +80,7 @@ internal class BackupRecovery(
         content: JSONObject,
         selected: BackupSections,
         restartAfter: Boolean = false,
+        confirmStopped: suspend () -> Unit = serviceNotRunning,
         beforeWrite: suspend () -> Unit = {},
     ): String = lock.withLock {
         if (restartPending) throw RestartPendingException()
@@ -89,24 +92,42 @@ internal class BackupRecovery(
         val candidate = prepareCopy(decoded)
         val prepared = try {
             beforeWrite()
-            decoded.profiles?.let { operations.prepareProfiles(it) }
+            decoded.profiles?.let { operations.prepareProfiles(it, confirmStopped) }
         } catch (e: Throwable) {
             candidate.discard()
             throw e
         }
+        val id = try {
+            candidate.publish()
+        } catch (e: Throwable) {
+            prepared?.closeAfter(e)
+            throw e
+        }
         try {
-            val id = candidate.keep()
-            try {
-                decoded.commit(operations, prepared)
-            } catch (e: Exception) {
-                // Also a cancellation: whatever was replaced, the caller learns which copy holds the data from before.
-                throw RestoreFailedException(id, e)
-            }
-            // Set before the lock opens: a restore that started now could be cut off by the restart.
-            if (restartAfter) restartPending = true
-            id
-        } finally {
+            decoded.commit(operations, prepared)
+        } catch (e: Exception) {
+            prepared?.closeAfter(e)
+            // Also a cancellation: whatever was replaced, the caller learns which copy holds the data from before.
+            throw RestoreFailedException(id, e)
+        }
+        // Committed: nothing after this may report the restore as unwritten. Set before the lock opens: a restore that
+        // started now could be cut off by the restart.
+        if (restartAfter) restartPending = true
+        // Only a restore that replaced its sections pushes the oldest copy out; a refused one leaves one copy more.
+        candidate.pruneOlder()
+        try {
             prepared?.close()
+        } catch (e: Exception) {
+            Logs.w("The restore was written; releasing its Tailscale node lease failed", e)
+        }
+        id
+    }
+
+    private fun Closeable.closeAfter(failure: Throwable) {
+        try {
+            close()
+        } catch (e: Throwable) {
+            failure.addSuppressed(e)
         }
     }
 
@@ -116,21 +137,24 @@ internal class BackupRecovery(
             staged?.delete()
         }
 
-        fun keep(): String {
+        fun publish(): String {
             if (staged == null) return id
             val kept = copy(id)
             if (!staged.renameTo(kept)) {
                 staged.delete()
                 error("Cannot keep the copy of the current data")
             }
-            val older = copyFiles().filter { it != kept }
             // Times only count up, whatever the clock does (restores run one at a time), so the order of the copies is
             // the order of the restores.
-            older.maxOfOrNull { it.lastModified() }?.let { last ->
+            copyFiles().filter { it != kept }.maxOfOrNull { it.lastModified() }?.let { last ->
                 if (kept.lastModified() <= last) check(kept.setLastModified(last + 1000))
             }
-            older.sortedByDescending { it.lastModified() }.drop(KEPT_COPIES - 1).forEach { it.delete() }
             return id
+        }
+
+        fun pruneOlder() {
+            if (staged == null) return
+            copyFiles().drop(KEPT_COPIES).forEach { it.delete() }
         }
     }
 
@@ -141,9 +165,10 @@ internal class BackupRecovery(
         val current = snapshot()
         val bytes = current.toString().toByteArray(Charsets.UTF_8)
         if (bytes.size > MAX_BACKUP_BYTES) throw BackupTooLargeException(bytes.size.toLong())
-        // Whichever section the restore stops at, the data it leaves has to fit a copy, or no copy could restore it.
+        // Whichever section the restore stops at, the data it leaves has to fit a copy, or no copy could restore it. Only
+        // growth has to leave the headroom: a restore that does not grow the data, such as going back, stays allowed.
         val projected = projectedCopyBytes(current, bytes.size, decoded)
-        if (projected > MAX_BACKUP_BYTES - RESTORE_HEADROOM) throw RestoreTooLargeException(projected)
+        if (projected > bytes.size && projected > MAX_BACKUP_BYTES - RESTORE_HEADROOM) throw RestoreTooLargeException(projected)
         runCatching { decodeBackup(JSONObject(bytes.toString(Charsets.UTF_8)), profile = true, rule = true, setting = true) }
             .onFailure { throw IllegalStateException("The copy of the current data does not restore: ${it.message}", it) }
         // A retry of a restore that failed without a change makes no new copy, so it cannot push an older one out.

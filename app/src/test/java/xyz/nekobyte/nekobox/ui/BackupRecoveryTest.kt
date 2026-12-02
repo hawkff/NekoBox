@@ -31,6 +31,7 @@ import xyz.nekobyte.nekobox.database.RuleEntity
 import xyz.nekobyte.nekobox.database.preference.KeyValuePair
 import xyz.nekobyte.nekobox.fmt.socks.SOCKSBean
 import xyz.nekobyte.nekobox.fmt.tailscale.TailscaleBean
+import xyz.nekobyte.nekobox.ktx.Logs
 import xyz.nekobyte.nekobox.ktx.MAX_BACKUP_BYTES
 import java.io.Closeable
 
@@ -218,8 +219,10 @@ class BackupRecoveryTest {
             }
         }.exceptionOrNull() as Exception
 
-        assertEquals(R.string.restore_stopped_nothing_restored, restoreFailureText(failure, stopRequested))
-        assertEquals(R.string.restore_nothing_changed, restoreFailureText(failure, stopRequested = false))
+        assertEquals(R.string.restore_stopped_nothing_restored, restoreFailureText(failure, stopRequested, stopped = true))
+        // A stop that was asked for but not seen through, as when the wait for it timed out.
+        assertEquals(R.string.restore_asked_stop_nothing_restored, restoreFailureText(failure, stopRequested, stopped = false))
+        assertEquals(R.string.restore_nothing_changed, restoreFailureText(failure, stopRequested = false, stopped = false))
         assertEquals(ids.reversed(), recovery.copies().map { it.id })
         assertEquals(emptyList<String>(), data.calls)
     }
@@ -251,6 +254,58 @@ class BackupRecoveryTest {
                 assertEquals(emptyList<String>(), data.calls)
             }
         }
+    }
+
+    @Test
+    fun aRestoreThatDoesNotGrowTheDataNeedsNoHeadroom() = runBlocking {
+        val data = FakeData()
+        val base = data.document().put("padding", "").toString().toByteArray().size
+        // The current data is just over the 15 MiB a growing restore may reach, and still under the 16 MiB a copy holds.
+        val padding = (MAX_BACKUP_BYTES - BackupRecovery.RESTORE_HEADROOM - base + 100).toInt()
+        val recovery = BackupRecovery(context, data) { data.document().put("padding", "x".repeat(padding)) }
+
+        // Rules that take more room are refused; going back to smaller rules is not.
+        assertThrows(RestoreTooLargeException::class.java) { runBlocking { recovery.restore(backup("a" + "a".repeat(200)), rulesOnly) } }
+        assertEquals(emptyList<String>(), data.calls)
+        recovery.restore(backup("a"), rulesOnly)
+        assertEquals(listOf("rule-a"), data.rules.map { it.name })
+    }
+
+    @Test
+    fun aLeaseThatFailsToCloseAfterTheWriteStillReportsTheRestore() = runBlocking {
+        val data = FakeData()
+        data.leaseCloses = { throw java.io.IOException("lease release failed") }
+        val recovery = BackupRecovery(context, data, data::document)
+        val logged = mutableListOf<String>()
+        val sink = Logs.sink
+        Logs.sink = { logged += it }
+
+        val id = try {
+            recovery.restore(backup("a"), all, restartAfter = true)
+        } finally {
+            Logs.sink = sink
+        }
+
+        assertEquals(listOf("profile-a"), data.profiles.map { it.displayName() })
+        assertEquals(id, recovery.copies().first().id)
+        assertTrue(BackupRecovery.restartPending)
+        assertTrue(logged.toString(), logged.any { "lease" in it })
+    }
+
+    @Test
+    fun aProfileRestoreRefusedByTheCallersStopCheckKeepsEveryCopy() = runBlocking {
+        val data = FakeData()
+        val recovery = BackupRecovery(context, data, data::document)
+        val ids = (1..3).map { recovery.restore(backup("restore-$it"), rulesOnly) }
+        data.calls.clear()
+
+        assertThrows(IllegalStateException::class.java) {
+            runBlocking { recovery.restore(backup("b"), all, confirmStopped = { error("service_running") }) }
+        }
+
+        assertEquals(ids.reversed(), recovery.copies().map { it.id })
+        assertEquals(ids.map { "$it.json" }.toSet(), recovery.directory.list()!!.toSet())
+        assertEquals(emptyList<String>(), data.calls)
     }
 
     @Test
@@ -301,6 +356,7 @@ class BackupRecoveryTest {
     private class FakeData(name: String = "original") : BackupRestoreOperations {
         val calls = mutableListOf<String>()
         var onRules: suspend () -> Unit = {}
+        var leaseCloses: () -> Unit = {}
         var documents = 0
         var profiles = listOf(
             ProxyEntity(id = 1L, groupId = 2L).putBean(
@@ -325,6 +381,11 @@ class BackupRecoveryTest {
                 .put("groups", BackupFormatV2.encodeGroups(groups))
                 .put("rules", BackupFormatV2.encodeRules(rules))
                 .put("settings", BackupFormatV2.encodeSettings(settings))
+        }
+
+        override suspend fun prepareProfiles(profiles: List<ProxyEntity>, confirmStopped: suspend () -> Unit): Closeable {
+            confirmStopped()
+            return Closeable { leaseCloses() }
         }
 
         override suspend fun replaceProfiles(profiles: List<ProxyEntity>, groups: List<ProxyGroup>, prepared: Closeable) {

@@ -73,12 +73,14 @@ internal fun backupFileName(now: Date = Date()): String {
 
 /**
  * What a failed restore says: only a failure that began to write leaves sections replaced (and names the copy made
- * before it); one after the VPN was asked to stop says so, since the stop changed something (the automation pause).
+ * before it); one after the VPN was asked to stop says so, since the stop changed something (the automation pause),
+ * and says it stopped only when it was seen Stopped.
  */
 @StringRes
-internal fun restoreFailureText(failure: Exception, stopRequested: Boolean) = when {
+internal fun restoreFailureText(failure: Exception, stopRequested: Boolean, stopped: Boolean) = when {
     failure is RestoreFailedException -> R.string.restore_partial
-    stopRequested -> R.string.restore_stopped_nothing_restored
+    stopped -> R.string.restore_stopped_nothing_restored
+    stopRequested -> R.string.restore_asked_stop_nothing_restored
     else -> R.string.restore_nothing_changed
 }
 
@@ -620,11 +622,13 @@ class BackupFragment : NamedFragment(R.layout.layout_backup) {
             .show()
         runOnDefaultDispatcher {
             var stopRequested = false
+            var stopped = false
             val failure = try {
-                recovery.restore(content, sections, restartAfter = true) {
+                recovery.restore(content, sections, restartAfter = true, confirmStopped = { awaitServiceStopped() }) {
                     stopRequested = true
                     onMainDispatcher { NekoBox.stopService() }
                     awaitServiceStopped()
+                    stopped = true
                 }
                 null
             } catch (e: Exception) {
@@ -641,7 +645,7 @@ class BackupFragment : NamedFragment(R.layout.layout_backup) {
                     activity.getString(R.string.restore_partial, failure.readableMessage, DateUtils.formatDateTime(activity, made, DateUtils.FORMAT_SHOW_DATE or DateUtils.FORMAT_SHOW_TIME))
                 }
 
-                else -> activity.getString(restoreFailureText(failure, stopRequested), failure.readableMessage)
+                else -> activity.getString(restoreFailureText(failure, stopRequested, stopped), failure.readableMessage)
             }
             onMainDispatcher {
                 dialog.dismiss()

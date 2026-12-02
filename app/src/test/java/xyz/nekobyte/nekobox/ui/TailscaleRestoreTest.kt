@@ -492,6 +492,33 @@ class TailscaleRestoreTest {
         assertTrue(tailscaleStateFile(local.id).exists())
     }
 
+    @Test
+    fun aTailscaleProfileAddedAfterTheLeaseRefusesTheRestoreAndKeepsEveryOlderCopy() {
+        val local = setup()
+        // As profiles.create can, between the restore's preparation and its replacement.
+        val operations = object : BackupRestoreOperations by DatabaseBackupRestoreOperations {
+            override suspend fun prepareProfiles(profiles: List<ProxyEntity>, confirmStopped: suspend () -> Unit) =
+                DatabaseBackupRestoreOperations.prepareProfiles(profiles, confirmStopped).also {
+                    ProfileDatabase.proxyDao.addProxy(ProxyEntity(groupId = 1).putBean(TailscaleBean().apply { initializeDefaultValues() }))
+                }
+        }
+        val recovery = BackupRecovery(NekoBox.application, operations).apply { directory.deleteRecursively() }
+        fun rules(name: String) = JSONObject().put("version", BackupFormatV2.VERSION).put("rules", BackupFormatV2.encodeRules(listOf(RuleEntity(id = 7L, name = name))))
+        val ids = ConfigBuilderTestEnv.io { runBlocking { (1..3).map { recovery.restore(rules("rule-$it"), BackupSections(profiles = false, rules = true, settings = false)) } } }
+        val profiles = JSONObject().put("version", BackupFormatV2.VERSION)
+            .put("profiles", BackupFormatV2.encodeProfiles(listOf(local.copy(uuid = "foreign"))))
+            .put("groups", BackupFormatV2.encodeGroups(listOf(ProxyGroup(id = 1, name = "restored"))))
+
+        val failure = ConfigBuilderTestEnv.io { runCatching { runBlocking { recovery.restore(profiles, BackupSections(profiles = true, rules = false, settings = false)) } }.exceptionOrNull() }
+
+        assertTrue("$failure", failure is RestoreFailedException)
+        // Its copy was published, but nothing was replaced, so none was pruned.
+        assertTrue(ConfigBuilderTestEnv.io { recovery.copies().map { it.id } }.containsAll(ids))
+        assertEquals(local.uuid, stored(local.id).uuid)
+        assertEquals("original", ConfigBuilderTestEnv.io { ProfileDatabase.groupDao.allGroups().single().name })
+        assertTrue(tailscaleStateFile(local.id).exists())
+    }
+
     private fun setup(): ProxyEntity {
         ConfigBuilderTestEnv.reset()
         DataStore.serviceState = BaseService.State.Idle
