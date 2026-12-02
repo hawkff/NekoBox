@@ -65,12 +65,14 @@ class ThemeMaterialYouTest {
             val underDynamic = materialYouSwitch(controller)
             assertFalse(underDynamic.isChecked)
             assertFalse(underDynamic.isEnabled)
+            assertEquals("no switch under Dynamic", 0, underDynamic.widgetLayoutResource)
 
             DataStore.appTheme = Theme.NORD
             controller.recreate()
             val underNord = materialYouSwitch(controller)
             assertFalse(underNord.isChecked)
             assertTrue(underNord.isEnabled)
+            assertNotEquals(0, underNord.widgetLayoutResource)
             assertFalse(DataStore.materialYou)
             assertFalse(Theme.materialYou(Theme.NORD))
         } finally {

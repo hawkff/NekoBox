@@ -133,8 +133,9 @@ class SettingsPreferenceFragment : PreferenceFragmentCompat() {
         }
         findPreference<SwitchPreference>(Key.MATERIAL_YOU)?.let { materialYou ->
             if (DataStore.appTheme == Theme.DYNAMIC) {
-                // Left as stored: a checked state shown here would come back after the next theme's recreation and
-                // save itself there.
+                // No switch to show, and the stored value is left alone: a checked state shown here would come back
+                // after the next theme's recreation and save itself there.
+                materialYou.widgetLayoutResource = 0
                 materialYou.isEnabled = false
                 materialYou.setSummary(R.string.material_you_dynamic)
             }
