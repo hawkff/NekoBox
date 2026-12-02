@@ -429,24 +429,48 @@ class TailcatServiceDeviceTest {
             routes = shell("ip -6 route show table all").lines().filter { "tun" in it }
             routes.any { it.startsWith("fc00::/18 dev tun") }
         }
+        // The build failed long before this; the kill switch still holds the tunnel, blocking, with the same routes. Its
+        // retry passes through Stopping and Stopped with the tunnel kept, so the state is awaited.
+        SystemClock.sleep(2_000)
+        assertTrue(shell("ip -6 route show table all").lines().any { it.startsWith("fc00::/18 dev tun") })
+        await("the kill switch's hold") { DataStore.serviceState == BaseService.State.Connecting }
         assertFalse(states.drop(before).contains(BaseService.State.Connected))
     }
 
-    // A start naming a Tailcat profile ends at once: no other profile starts, also with the kill switch, whose retry
-    // would start the selected one, and the selection stays.
+    // The VPN's tunnels by index and name ("12: tun0"); the emulator's tunl0 is none.
+    private fun tunnels() = shell("ip -o link").lines().mapNotNull { Regex("^(\\d+: tun\\d+)[:@]").find(it)?.groupValues?.get(1) }.toSet()
+
+    // A start naming a Tailcat profile is refused before anything changes, also with the kill switch: stopped, no
+    // tunnel appears and no state changes; running, the tunnel and the connection stay as they are. The selection stays.
     @Test
-    fun aStartNamingATailcatProfileEndsAndStartsNothingElse() {
+    fun aStartNamingATailcatProfileTouchesNoTraffic() {
         runBlocking(Dispatchers.IO) {
             DataStore.killSwitch = true
             DataStore.configurationStore.awaitWrites()
         }
         val mac = tailcat("W6 Mac", listOf("com.android.shell"))
-        val before = states.size
+        assertEquals(emptySet<String>(), tunnels())
+        var before = states.size
         NekoBox.startService(mac, byUser = false)
-        await("the start to end") { states.drop(before).contains(BaseService.State.Stopped) }
-        SystemClock.sleep(5_000)
-        assertFalse(states.drop(before).contains(BaseService.State.Connected))
+        repeat(25) {
+            assertEquals(emptySet<String>(), tunnels())
+            SystemClock.sleep(200)
+        }
+        assertEquals(emptyList<BaseService.State>(), states.drop(before))
         assertEquals(BaseService.State.Stopped, DataStore.serviceState)
+        assertEquals(main, DataStore.selectedProxy)
+
+        startVpn()
+        val running = tunnels()
+        assertTrue(running.isNotEmpty())
+        before = states.size
+        NekoBox.startService(mac, byUser = false)
+        repeat(25) {
+            assertEquals(running, tunnels())
+            SystemClock.sleep(200)
+        }
+        assertEquals(emptyList<BaseService.State>(), states.drop(before))
+        assertEquals(BaseService.State.Connected, DataStore.serviceState)
         assertEquals(main, DataStore.selectedProxy)
     }
 

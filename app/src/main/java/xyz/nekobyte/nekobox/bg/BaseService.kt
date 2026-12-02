@@ -800,6 +800,23 @@ class BaseService {
 
             val data = data
             if (data.state != State.Stopped) return Service.START_NOT_STICKY
+            // The IPC-carried profile id (when >= 0) is authoritative for a cold start triggered
+            // right after a UI profile selection, so :bg does not depend on the UI's async
+            // write-through DB commit having landed. -1 / absent => read selectedProxy from store.
+            val ipcProfileId = intent?.getLongExtra(Action.EXTRA_PROFILE_ID, -1L) ?: -1L
+            // A start naming a profile that is never the selected one (Tailcat) is refused before anything changes: no
+            // state, no tunnel, no kill-switch hold, so traffic stays as it was. One row read by its key, so it waits here; a
+            // read that fails leaves it to the start's own reading below, which reports the failure.
+            val named = if (ipcProfileId > 0L) runCatching { runBlocking(Dispatchers.IO) { ProfileDatabase.proxyDao.getById(ipcProfileId) } }.getOrNull() else null
+            if (namedProfile(ipcProfileId, named) == NamedProfile.REFUSE) {
+                DataStore.baseService = null
+                // Android ends the process of a service started this way that stops before startForeground.
+                ServiceNotification.enterForeground(this as Service, if (this is VpnService) "service-vpn" else "service-proxy")
+                Toast.makeText(this, R.string.tailcat_not_selectable, Toast.LENGTH_LONG).show()
+                stopForeground(Service.STOP_FOREGROUND_REMOVE)
+                stopSelf()
+                return Service.START_NOT_STICKY
+            }
             val attempt = ConnectionAttempt()
             this as Context
             // This start ends the gap of a restart, if there was one.
@@ -807,11 +824,6 @@ class BaseService {
             // Only NekoBox.startService marks a manual start: a start without the mark, such as a
             // restart, is not manual.
             NetworkAutomation.onServiceStart(byUser = intent?.getBooleanExtra(Action.EXTRA_AUTOMATED, true) == false)
-
-            // The IPC-carried profile id (when >= 0) is authoritative for a cold start triggered
-            // right after a UI profile selection, so :bg does not depend on the UI's async
-            // write-through DB commit having landed. -1 / absent => read selectedProxy from store.
-            val ipcProfileId = intent?.getLongExtra(Action.EXTRA_PROFILE_ID, -1L) ?: -1L
 
             data.ownedSince = data.startSaw
             data.changeState(State.Connecting)
@@ -837,20 +849,12 @@ class BaseService {
                 try {
                     TailscaleSessionController.drainAll()
                     DataStore.configurationStore.refreshSuspend()
-                    val named = ipcProfileId.takeIf { it > 0L }?.let { ProfileDatabase.proxyDao.getById(it) }
-                    val naming = namedProfile(ipcProfileId, named)
-                    // A start naming a profile that is never the selected one (Tailcat) ends at once, as a stop: no build
-                    // and no kill-switch hold, whose retry would start the selected profile instead.
-                    if (naming == NamedProfile.REFUSE) {
-                        onMainDispatcher {
-                            Toast.makeText(this@Interface as Context, R.string.tailcat_not_selectable, Toast.LENGTH_LONG).show()
-                            stopRunner()
-                        }
-                        return@runOnDefaultDispatcher
-                    }
+                    // A named profile that can be selected becomes the selection; a refused one never got here.
                     when {
                         ipcProfileId == 0L -> DataStore.selectedProxy = 0L
-                        naming == NamedProfile.SELECT -> DataStore.selectedProxy = ipcProfileId
+
+                        ipcProfileId > 0L && namedProfile(ipcProfileId, ProfileDatabase.proxyDao.getById(ipcProfileId)) == NamedProfile.SELECT ->
+                            DataStore.selectedProxy = ipcProfileId
                     }
                     val proxy = ProfileDatabase.proxyDao.getById(DataStore.selectedProxy)?.let {
                         ProxyInstance(it, this@Interface)
