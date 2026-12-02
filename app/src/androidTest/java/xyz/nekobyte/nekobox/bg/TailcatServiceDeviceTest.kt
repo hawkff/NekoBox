@@ -37,9 +37,11 @@ import xyz.nekobyte.nekobox.api.LocalApiService
 import xyz.nekobyte.nekobox.bg.proto.UrlTest
 import xyz.nekobyte.nekobox.database.DataStore
 import xyz.nekobyte.nekobox.database.ProfileDatabase
+import xyz.nekobyte.nekobox.database.ProfileManager
 import xyz.nekobyte.nekobox.database.ProxyEntity
 import xyz.nekobyte.nekobox.debug.TailcatGateReceiver
 import xyz.nekobyte.nekobox.fmt.tailcat.TailcatTools
+import xyz.nekobyte.nekobox.proxy.config.ConfigBean
 import xyz.nekobyte.nekobox.ui.MainActivity
 import xyz.nekobyte.nekobox.ui.TailcatRowStates
 import java.io.File
@@ -407,17 +409,45 @@ class TailcatServiceDeviceTest {
             DataStore.killSwitch = true
             DataStore.configurationStore.awaitWrites()
         }
-        // No config ever runs: a Tailcat profile is not one to connect with, so the start fails and the kill switch
-        // keeps its bare tunnel.
-        val mac = tailcat("W5 Mac", listOf("com.android.shell"))
+        // No config ever runs: a full custom configuration that is not JSON fails its build, and the kill switch keeps its
+        // bare tunnel. A Tailcat profile is in the config builder's lists.
+        tailcat("W5 Mac", listOf("com.android.shell"))
+        val broken = runBlocking(Dispatchers.IO) {
+            ProfileManager.createProfile(
+                groupId,
+                ConfigBean().apply {
+                    name = "W6 broken"
+                    type = 0
+                    config = "{"
+                },
+            ).id
+        }
         val before = states.size
-        NekoBox.startService(mac, byUser = false)
+        NekoBox.startService(broken, byUser = false)
         var routes = emptyList<String>()
         await({ "the bare tunnel's routes, now: ${routes.joinToString("; ")}" }) {
             routes = shell("ip -6 route show table all").lines().filter { "tun" in it }
             routes.any { it.startsWith("fc00::/18 dev tun") }
         }
         assertFalse(states.drop(before).contains(BaseService.State.Connected))
+    }
+
+    // A start naming a Tailcat profile ends at once: no other profile starts, also with the kill switch, whose retry
+    // would start the selected one, and the selection stays.
+    @Test
+    fun aStartNamingATailcatProfileEndsAndStartsNothingElse() {
+        runBlocking(Dispatchers.IO) {
+            DataStore.killSwitch = true
+            DataStore.configurationStore.awaitWrites()
+        }
+        val mac = tailcat("W6 Mac", listOf("com.android.shell"))
+        val before = states.size
+        NekoBox.startService(mac, byUser = false)
+        await("the start to end") { states.drop(before).contains(BaseService.State.Stopped) }
+        SystemClock.sleep(5_000)
+        assertFalse(states.drop(before).contains(BaseService.State.Connected))
+        assertEquals(BaseService.State.Stopped, DataStore.serviceState)
+        assertEquals(main, DataStore.selectedProxy)
     }
 
     private fun call(operation: String, parameters: JSONObject = JSONObject()): JSONObject {

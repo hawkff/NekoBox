@@ -66,6 +66,19 @@ const val CORE_NOT_STARTED = "core not started"
 /** Whether the VPN is stopped for good: stopped, no tunnel kept by the kill switch, no restart on its way. */
 internal fun vpnStoppedWithoutTunnel(state: BaseService.State, restarting: Boolean, gate: ServiceStopGate) = state == BaseService.State.Stopped && !restarting && !gate.holdTun && !gate.pendingRestart
 
+/** What a start, a switch or a shortcut does with the profile it names. */
+internal enum class NamedProfile { NONE, SELECT, REFUSE }
+
+/**
+ * The profile [id] a start, a switch or a shortcut names, [profile] as stored: none (none named, or gone), one to
+ * select, or one that is never the selected profile (Tailcat), which is refused and changes nothing.
+ */
+internal fun namedProfile(id: Long, profile: ProxyEntity?) = when {
+    id <= 0L || profile == null -> NamedProfile.NONE
+    profile.isSelectable() -> NamedProfile.SELECT
+    else -> NamedProfile.REFUSE
+}
+
 class BaseService {
 
     enum class State(
@@ -498,12 +511,13 @@ class BaseService {
                     // Apply the IPC-carried selection authoritatively: 0L means "no profile"
                     // (explicit empty selection), a positive id must resolve to a real profile;
                     // a negative/absent id leaves selectedProxy as the refreshed snapshot value.
-                    when {
-                        profileId == 0L -> DataStore.selectedProxy = 0L
+                    when (namedProfile(profileId, profileId.takeIf { it > 0L }?.let { ProfileDatabase.proxyDao.getById(it) })) {
+                        // A switch to a profile that is never the selected one (Tailcat) leaves the service as it is.
+                        NamedProfile.REFUSE -> return@runOnDefaultDispatcher
 
-                        // A Tailcat profile is never the selected one.
-                        profileId > 0L && ProfileDatabase.proxyDao.getById(profileId)?.isSelectable() == true ->
-                            DataStore.selectedProxy = profileId
+                        NamedProfile.SELECT -> DataStore.selectedProxy = profileId
+
+                        NamedProfile.NONE -> if (profileId == 0L) DataStore.selectedProxy = 0L
                     }
                     // Compute the in-place selector decision here (off the main thread) so
                     // reloadInner() does no DAO reads on the UI thread. null tag =>
@@ -823,11 +837,20 @@ class BaseService {
                 try {
                     TailscaleSessionController.drainAll()
                     DataStore.configurationStore.refreshSuspend()
+                    val named = ipcProfileId.takeIf { it > 0L }?.let { ProfileDatabase.proxyDao.getById(it) }
+                    val naming = namedProfile(ipcProfileId, named)
+                    // A start naming a profile that is never the selected one (Tailcat) ends at once, as a stop: no build
+                    // and no kill-switch hold, whose retry would start the selected profile instead.
+                    if (naming == NamedProfile.REFUSE) {
+                        onMainDispatcher {
+                            Toast.makeText(this@Interface as Context, R.string.tailcat_not_selectable, Toast.LENGTH_LONG).show()
+                            stopRunner()
+                        }
+                        return@runOnDefaultDispatcher
+                    }
                     when {
                         ipcProfileId == 0L -> DataStore.selectedProxy = 0L
-
-                        ipcProfileId > 0L && ProfileDatabase.proxyDao.getById(ipcProfileId)?.isSelectable() == true ->
-                            DataStore.selectedProxy = ipcProfileId
+                        naming == NamedProfile.SELECT -> DataStore.selectedProxy = ipcProfileId
                     }
                     val proxy = ProfileDatabase.proxyDao.getById(DataStore.selectedProxy)?.let {
                         ProxyInstance(it, this@Interface)
