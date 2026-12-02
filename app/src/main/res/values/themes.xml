@@ -115,6 +115,8 @@
         <item name="routeDirectColor">?attr/testAvailableColor</item>
         <item name="routeBlockColor">?attr/testFailColor</item>
         <item name="navSelectedColor">?attr/colorPrimary</item>
+        <item name="dialogSurfaceColor">?attr/colorSurface</item>
+        <item name="popupSurfaceColor">?attr/colorSurface</item>
     </style>
 
     <!-- Day variant is empty; values-night adds the night role remaps. -->
@@ -409,8 +411,10 @@
         <item name="android:statusBarColor">@color/amoled_background</item>
         <item name="android:navigationBarColor">@color/amoled_background</item>
         <item name="actionBarTheme">@style/ThemeOverlay.Material3.Dark.ActionBar</item>
-        <item name="alertDialogTheme">@style/ThemeOverlay.NekoBox.AlertDialog.Amoled</item>
-        <item name="materialAlertDialogTheme">@style/ThemeOverlay.NekoBox.MaterialAlertDialog.Amoled</item>
+        <!-- Dialogs two steps above the black screen, menus one: the dim cannot darken black, so a black
+             window would have no edge. -->
+        <item name="dialogSurfaceColor">@color/amoled_surface_high</item>
+        <item name="popupSurfaceColor">@color/amoled_surface_low</item>
         <item name="tabTextColor">@color/amoled_on_surface_variant</item>
         <item name="tabSelectedTextColor">@color/amoled_primary</item>
         <item name="tabIndicatorColor">@color/amoled_primary</item>
@@ -705,7 +709,7 @@
     <style name="ThemeOverlay.NekoBox.MaterialAlertDialog" parent="ThemeOverlay.Material3.MaterialAlertDialog">
         <!-- Palettes set the surface and its text colors but not the M3 container roles, so a
              dark palette in day mode put its light text on the library's light container. -->
-        <item name="colorSurfaceContainerHigh">?attr/colorSurface</item>
+        <item name="colorSurfaceContainerHigh">?attr/dialogSurfaceColor</item>
         <item name="shapeAppearanceOverlay">@style/ShapeAppearanceOverlay.NekoBox.Dialog</item>
         <item name="buttonBarPositiveButtonStyle">
             @style/Widget.NekoBox.Button.TextButton.Dialog
@@ -716,16 +720,6 @@
         <item name="buttonBarNeutralButtonStyle">
             @style/Widget.NekoBox.Button.TextButton.Dialog.Flush
         </item>
-    </style>
-
-    <!-- AMOLED dialogs sit two steps above the black screen: the dim cannot darken black, so a
-         black dialog would have no edge. Both dialog kinds draw their frame in colorSurface. -->
-    <style name="ThemeOverlay.NekoBox.MaterialAlertDialog.Amoled">
-        <item name="colorSurface">@color/amoled_surface_high</item>
-    </style>
-
-    <style name="ThemeOverlay.NekoBox.AlertDialog.Amoled">
-        <item name="colorSurface">@color/amoled_surface_high</item>
     </style>
 
     <style name="Widget.NekoBox.Button.TextButton.Dialog" parent="Widget.Material3.Button.TextButton.Dialog">

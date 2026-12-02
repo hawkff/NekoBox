@@ -4,16 +4,20 @@ import android.Manifest
 import android.content.Context
 import android.content.res.Configuration
 import android.graphics.Bitmap
+import android.graphics.Canvas
 import android.graphics.Color
 import android.os.Build
 import android.view.ContextThemeWrapper
 import android.view.LayoutInflater
+import android.view.Window
 import androidx.appcompat.app.AppCompatDelegate
+import androidx.core.content.res.ResourcesCompat
 import androidx.core.graphics.ColorUtils
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import com.google.android.material.color.DynamicColors
+import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertTrue
@@ -180,6 +184,61 @@ class ThemeSmokeTest {
         // The canvas is black and a dialog stands off it.
         assertEquals(Color.BLACK, surfaces.getValue("canvas"))
         assertNotEquals(Color.BLACK, surfaces.getValue("dialog"))
+    }
+
+    /** The fill [window] draws behind its content: its background drawable, read at its middle. */
+    private fun frameColor(window: Window): Int {
+        val bitmap = Bitmap.createBitmap(400, 400, Bitmap.Config.ARGB_8888)
+        window.decorView.background.apply { setBounds(0, 0, 400, 400) }.draw(Canvas(bitmap))
+        return bitmap.getPixel(200, 200)
+    }
+
+    /**
+     * AMOLED's floating windows stand off its black screen as drawn: a dialog activity's frame (the profile switcher),
+     * an alert dialog, a glass alert dialog (layered as Theme.apply does where cross-window blur is on, still
+     * translucent) and a popup menu. Another palette's dialog activity keeps its surface color.
+     */
+    @Test
+    fun amoledFloatingWindowsStandOffTheBlackScreen() {
+        val savedTheme = DataStore.appTheme
+        val raised = app.getColor(R.color.amoled_surface_high)
+        fun near(expected: Int, actual: Int) = listOf(Color::red, Color::green, Color::blue).all { channel ->
+            kotlin.math.abs(channel(expected) - channel(actual)) <= 1
+        }
+        try {
+            for ((theme, frame) in listOf(Theme.AMOLED to raised, Theme.NORD to app.getColor(R.color.nord_surface))) {
+                DataStore.appTheme = theme
+                Theme.currentNightMode = -1
+                ActivityScenario.launch(SwitchActivity::class.java).use { scenario ->
+                    scenario.onActivity { assertEquals("theme $theme dialog activity", frame, frameColor(it.window)) }
+                }
+            }
+            DataStore.appTheme = Theme.AMOLED
+            ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+                scenario.onActivity { activity ->
+                    val alert = MaterialAlertDialogBuilder(activity).setMessage(R.string.app_name).show()
+                    assertTrue("alert", near(raised, frameColor(alert.window!!)))
+                    alert.dismiss()
+                    if (Build.VERSION.SDK_INT >= 31) {
+                        val glassTheme = activity.resources.newTheme().apply {
+                            setTo(activity.theme)
+                            applyStyle(R.style.ThemeOverlay_NekoBox_GlassDialogs, true)
+                        }
+                        val glass = MaterialAlertDialogBuilder(ContextThemeWrapper(activity, glassTheme)).setMessage(R.string.app_name).show()
+                        val fill = frameColor(glass.window!!)
+                        assertTrue("glass alert %08X".format(fill), near(raised, fill) && Color.alpha(fill) < 0xFF)
+                        glass.dismiss()
+                    }
+                    val popup = ResourcesCompat.getDrawable(activity.resources, R.drawable.bg_popup_menu, activity.theme)!!
+                    val bitmap = Bitmap.createBitmap(100, 100, Bitmap.Config.ARGB_8888)
+                    popup.apply { setBounds(0, 0, 100, 100) }.draw(Canvas(bitmap))
+                    assertEquals("popup menu", app.getColor(R.color.amoled_surface_low), bitmap.getPixel(50, 50))
+                }
+            }
+        } finally {
+            DataStore.appTheme = savedTheme
+            Theme.currentNightMode = -1
+        }
     }
 
     /**

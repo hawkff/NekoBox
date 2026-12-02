@@ -54,6 +54,9 @@
          reference: android:background resolves it as a drawable and does not
          follow attr-to-attr indirection (that crashed AppBarLayout inflation). -->
     <attr name="appBarBackgroundColor" format="color" />
+    <!-- Fills of floating windows: dialogs (alert, glass and dialog-activity frames) and popup menus. -->
+    <attr name="dialogSurfaceColor" format="color" />
+    <attr name="popupSurfaceColor" format="color" />
 
     <declare-styleable name="ChoicePreference">
         <!-- One line per entry, shown under its name in the picker. -->
