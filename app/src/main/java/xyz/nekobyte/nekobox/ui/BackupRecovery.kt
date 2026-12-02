@@ -171,7 +171,8 @@ internal class BackupRecovery(
         // Whichever section the restore stops at, the data it leaves has to fit a copy, or no copy could restore it.
         val projected = projectedCopyBytes(current, bytes.size, decoded)
         if (projected > limit) throw RestoreTooLargeException(projected, limit)
-        runCatching { decodeBackup(JSONObject(bytes.toString(Charsets.UTF_8)), profile = true, rule = true, setting = true) }
+        // Its Tailcat profiles come from the database, which they reached through the checks a restore runs again.
+        runCatching { decodeSections(JSONObject(bytes.toString(Charsets.UTF_8)), profile = true, rule = true, setting = true) }
             .onFailure { throw IllegalStateException("The copy of the current data does not restore: ${it.message}", it) }
         // A retry of a restore that failed without a change makes no new copy, so it cannot push an older one out.
         copyFiles().firstOrNull()?.takeIf { it.length() == bytes.size.toLong() && it.readBytes().contentEquals(bytes) }?.let { return it.nameWithoutExtension }

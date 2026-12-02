@@ -732,6 +732,11 @@
         <item quantity="one">This list contains %d Tailcat address. Anyone who gets it can connect to your computer. Share?</item>
         <item quantity="other">This list contains %d Tailcat addresses. Anyone who gets them can connect to your computers. Share?</item>
     </plurals>
+    <plurals name="tailcat_restore_keys">
+        <item quantity="one">This backup holds the device key of %d Tailcat profile. If the device it came from still uses it, the two will keep cutting each other off. Create a new key in the profile to avoid that.</item>
+        <item quantity="other">This backup holds the device keys of %d Tailcat profiles. If the device it came from still uses them, the two will keep cutting each other off. Create a new key in each profile to avoid that.</item>
+    </plurals>
+    <string name="tailcat_restore_archived_copies">Copies made before a restore keep archived Tailcat profiles without their device keys and apps.</string>
 
     <string name="tun_implementation">TUN implementation</string>
     <string name="resolve_destination">Resolve destination</string>

@@ -51,6 +51,14 @@
             android:textColor="?attr/colorError"
             android:visibility="gone" />
 
+        <TextView
+            android:id="@+id/tailcat_warning"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="8dp"
+            android:textColor="?attr/colorError"
+            android:visibility="gone" />
+
     </LinearLayout>
 
 </ScrollView>
