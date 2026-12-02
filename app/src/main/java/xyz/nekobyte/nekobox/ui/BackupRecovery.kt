@@ -65,7 +65,11 @@ internal class BackupRecovery(
 ) {
     val directory = File(context.noBackupFilesDir, "api-recovery")
 
-    fun copy(id: String) = File(directory, "$id.json")
+    /** The file of copy [id]; an id that is not a copy's name is refused, so no other path can be named. */
+    fun copy(id: String): File {
+        require(COPY_NAME.matches("$id.json")) { "Not a copy id" }
+        return File(directory, "$id.json")
+    }
 
     /** Newest first. */
     fun copies(): List<RestoreCopy> = copyFiles().map { RestoreCopy(it.nameWithoutExtension, it.lastModified()) }
@@ -106,8 +110,10 @@ internal class BackupRecovery(
         var id: String? = null
         try {
             operations.replace(decoded, prepared) { current -> id = keepCopy(current, decoded) }
-        } catch (e: Exception) {
+        } catch (e: Throwable) {
+            // The lease is released on an Error too, which goes on unchanged.
             prepared?.closeAfter(e)
+            if (e !is Exception) throw e
             // Also a cancellation. Once the copy is kept, the caller learns which one holds the data from before.
             throw id?.let { RestoreFailedException(it, e) } ?: e
         }

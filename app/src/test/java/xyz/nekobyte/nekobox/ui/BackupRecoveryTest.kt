@@ -14,6 +14,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Before
@@ -317,6 +318,30 @@ class BackupRecoveryTest {
         assertEquals(ids.reversed(), recovery.copies().map { it.id })
         assertEquals(ids.map { "$it.json" }.toSet(), recovery.directory.list()!!.toSet())
         assertEquals(emptyList<String>(), data.calls)
+    }
+
+    @Test
+    fun onlyACopyNameNamesACopyFile() {
+        val recovery = BackupRecovery(context)
+        for (id in listOf("../settings", "baseline", "00000000-0000-0000-0000-000000000000.json", "")) {
+            assertThrows(id, IllegalArgumentException::class.java) { recovery.copy(id) }
+        }
+        assertEquals("00000000-0000-0000-0000-000000000000.json", recovery.copy("00000000-0000-0000-0000-000000000000").name)
+    }
+
+    @Test
+    fun anErrorDuringTheReplacementReleasesTheLeaseAndGoesOnUnchanged() = runBlocking {
+        val data = FakeData()
+        var released = false
+        data.leaseCloses = { released = true }
+        val error = AssertionError("broken")
+        data.onRules = { throw error }
+        val recovery = BackupRecovery(context, data)
+
+        val thrown = runCatching { recovery.restore(backup("a"), all) }.exceptionOrNull()
+
+        assertSame(error, thrown)
+        assertTrue(released)
     }
 
     @Test
