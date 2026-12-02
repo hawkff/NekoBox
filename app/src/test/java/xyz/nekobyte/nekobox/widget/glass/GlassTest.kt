@@ -2,24 +2,39 @@ package xyz.nekobyte.nekobox.widget.glass
 
 import android.app.Activity
 import android.app.Application
+import android.content.ComponentName
 import android.graphics.Color
 import android.graphics.drawable.ColorDrawable
+import android.os.Bundle
 import android.view.ContextThemeWrapper
 import android.view.MenuItem
 import android.view.View
 import android.view.ViewGroup
+import android.widget.CheckedTextView
 import android.widget.FrameLayout
 import androidx.appcompat.widget.ActionMenuView
 import androidx.appcompat.widget.Toolbar
 import androidx.core.graphics.ColorUtils
+import androidx.core.view.children
+import androidx.fragment.app.FragmentActivity
+import androidx.preference.PreferenceFragmentCompat
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
+import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
+import org.robolectric.shadows.ShadowDialog
+import xyz.nekobyte.nekobox.Key
 import xyz.nekobyte.nekobox.R
+import xyz.nekobyte.nekobox.database.DataStore
+import xyz.nekobyte.nekobox.fmt.ConfigBuilderTestEnv
+import xyz.nekobyte.nekobox.ui.ChoicePreference
+import xyz.nekobyte.nekobox.ui.SettingsPreferenceFragment
+import xyz.nekobyte.nekobox.utils.Theme
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35], application = Application::class)
@@ -97,5 +112,97 @@ class GlassTest {
         assertEquals(Color.BLACK, canvas(R.style.ThemeOverlay_NekoBox_Palette_DarkHighContrast))
         assertEquals(0xFF1E1E2E.toInt(), canvas(R.style.ThemeOverlay_NekoBox_Palette_Catppuccin))
         assertEquals(Color.BLACK, canvas(R.style.ThemeOverlay_NekoBox_Palette_Amoled))
+    }
+
+    @Test
+    fun opacityScalesTheTunedTint() {
+        val activity = Robolectric.buildActivity(Activity::class.java).setup().get()
+        fun alpha(palette: Int, percent: Int): Int {
+            Glass.setStyle(activity.resources, "$percent", "${Glass.DEFAULT_BLUR_DP}")
+            return Color.alpha(Glass.tint(ContextThemeWrapper(activity, R.style.Theme_NekoBox).apply { theme.applyStyle(palette, true) }))
+        }
+        try {
+            // A dark surface takes 0.24 as tuned at the default, half of it at the clearest choice and double at the densest.
+            val amoled = R.style.ThemeOverlay_NekoBox_Palette_Amoled
+            assertEquals((0.24f * 255).toInt(), alpha(amoled, 50))
+            assertEquals((0.24f * 0.5f * 255).toInt(), alpha(amoled, 25))
+            assertEquals((0.24f * 1.5f * 255).toInt(), alpha(amoled, 75))
+            assertEquals((0.24f * 2 * 255).toInt(), alpha(amoled, 100))
+            assertTrue(alpha(R.style.ThemeOverlay_NekoBox_Palette_Pink, 100) < 0xFF)
+        } finally {
+            Glass.setStyle(activity.resources, "${Glass.DEFAULT_OPACITY}", "${Glass.DEFAULT_BLUR_DP}")
+        }
+    }
+
+    @Test
+    fun aPickerShowsTheDefaultForAStoredValueItDoesNotOfferAndSavesItOnlyWhenPicked() {
+        // Robolectric hands Room's invalidation service connection a null binder.
+        val app = RuntimeEnvironment.getApplication()
+        shadowOf(app).declareComponentUnbindable(ComponentName(app, "androidx.room.MultiInstanceInvalidationService"))
+        ConfigBuilderTestEnv.reset()
+        // The pickers follow the Liquid glass switch.
+        DataStore.liquidGlass = true
+        DataStore.glassOpacity = "025"
+        DataStore.glassBlur = "+0"
+        val controller = Robolectric.buildActivity(FragmentActivity::class.java).setup()
+        try {
+            controller.get().setTheme(R.style.Theme_NekoBox)
+            val page = SettingsPreferenceFragment().apply {
+                arguments = Bundle().apply { putString(PreferenceFragmentCompat.ARG_PREFERENCE_ROOT, "screen_appearance") }
+            }
+            controller.get().supportFragmentManager.beginTransaction().add(android.R.id.content, page).commitNow()
+            val opacity = page.findPreference<ChoicePreference>(Key.GLASS_OPACITY)!!
+            val blur = page.findPreference<ChoicePreference>(Key.GLASS_BLUR)!!
+            assertEquals("50", opacity.value)
+            assertEquals(controller.get().getString(R.string.glass_opacity_standard), opacity.summary.toString())
+            assertEquals("12", blur.value)
+            assertEquals(controller.get().getString(R.string.glass_blur_standard), blur.summary.toString())
+            // Opening the page writes nothing.
+            assertEquals("025", DataStore.glassOpacity)
+            assertEquals("+0", DataStore.glassBlur)
+            // Picking the row shown, Standard, saves it over the stored value; the blur, not picked, stays.
+            opacity.performClick()
+            val rows = descendants(ShadowDialog.getLatestDialog().window!!.decorView).filterIsInstance<CheckedTextView>()
+            rows.single { it.text.toString() == controller.get().getString(R.string.glass_opacity_standard) }.performClick()
+            assertEquals("50", DataStore.glassOpacity)
+            assertEquals("+0", DataStore.glassBlur)
+        } finally {
+            controller.pause().stop().destroy()
+            DataStore.liquidGlass = false
+            DataStore.glassOpacity = "${Glass.DEFAULT_OPACITY}"
+            DataStore.glassBlur = "${Glass.DEFAULT_BLUR_DP}"
+        }
+    }
+
+    private fun descendants(view: View): List<View> = listOf(view) + ((view as? ViewGroup)?.children?.flatMap { descendants(it) }?.toList() ?: emptyList())
+
+    @Test
+    fun theStyleChoicesReadAsTheirDefaultsUnlessThePickersOfferThem() {
+        ConfigBuilderTestEnv.reset()
+        val app = RuntimeEnvironment.getApplication()
+        fun read(): Pair<Float, Int> {
+            Theme.apply(ContextThemeWrapper(app, R.style.Theme_NekoBox))
+            return Glass.opacity to Glass.blurDp
+        }
+        fun store(opacity: String, blur: String): Pair<Float, Int> {
+            DataStore.configurationStore.putString(Key.GLASS_OPACITY, opacity)
+            DataStore.configurationStore.putString(Key.GLASS_BLUR, blur)
+            return read()
+        }
+        try {
+            // An install or backup from before the choices: today's look.
+            assertEquals(1f to 12, read())
+            assertEquals(0.5f to 0, store("25", "0"))
+            assertEquals(1.5f to 6, store("75", "6"))
+            assertEquals(2f to 20, store("100", "20"))
+            // Values no picker offers, as from an edited backup, even ones that parse as an offered number.
+            assertEquals(1f to 12, store("33", "13"))
+            assertEquals(1f to 12, store("dense", ""))
+            assertEquals(1f to 12, store("025", "00"))
+            assertEquals(1f to 12, store("+50", "+0"))
+            assertEquals(1f to 12, store("00", "012"))
+        } finally {
+            store("${Glass.DEFAULT_OPACITY}", "${Glass.DEFAULT_BLUR_DP}")
+        }
     }
 }

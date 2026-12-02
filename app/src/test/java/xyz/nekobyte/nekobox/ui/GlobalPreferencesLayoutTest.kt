@@ -80,7 +80,7 @@ class GlobalPreferencesLayoutTest {
             "appTLSVersion", "appTheme", "appendHttpProxy", "bypassLan", "bypassLanInCore", "checkUpdates", "clearCache",
             "confirmProfileDelete", "connectionTestURL", "directDns", "dnsHosts",
             "domain_strategy_for_direct", "domain_strategy_for_remote", "domain_strategy_for_server",
-            "enableDnsRouting", "enableFakeDns", "enableTLSFragment",
+            "enableDnsRouting", "enableFakeDns", "enableTLSFragment", "glassBlur", "glassOpacity",
             "globalAllowInsecure", "globalCustomConfig", "gpsCoordinates", "gpsLookupUrl",
             "gpsSpoofing", "gpsSpoofingNotice", "gpsSpoofingRemove", "helpToImprove", "hideFromRecentApps",
             "httpProxyBypass", "ipv6Mode", "isAutoConnect", "killSwitch", "launcherIcon", "liquidGlass", "logBufSize", "logLevel", "materialYou", "meteredNetwork", "mixedPort", "mtu",

@@ -29,5 +29,7 @@ internal object SettingsPages {
         if (Build.VERSION.SDK_INT < 31) add(Key.WIDGET_MATERIAL_YOU)
         // Android takes a VPN's metered hint from Android 10.
         if (Build.VERSION.SDK_INT < 29) add(Key.METERED_NETWORK)
+        // Live glass, the only glass that blurs in the app, needs Android 13.
+        if (Build.VERSION.SDK_INT < 33) add(Key.GLASS_BLUR)
     }
 }

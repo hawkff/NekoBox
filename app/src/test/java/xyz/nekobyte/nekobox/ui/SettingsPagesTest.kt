@@ -18,16 +18,16 @@ class SettingsPagesTest {
 
     @Test
     @Config(sdk = [35])
-    fun theSearchListsWallpaperColorsWhereTheSystemHasThem() {
+    fun theSearchListsWhatTheSystemHas() {
         assertTrue(SettingsPages.unavailableKeys().isEmpty())
-        assertTrue(searchKeys().containsAll(listOf(Key.MATERIAL_YOU, Key.WIDGET_MATERIAL_YOU, Key.METERED_NETWORK)))
+        assertTrue(searchKeys().containsAll(listOf(Key.MATERIAL_YOU, Key.WIDGET_MATERIAL_YOU, Key.METERED_NETWORK, Key.GLASS_BLUR)))
     }
 
     @Test
     @Config(sdk = [28])
     fun theSearchLeavesOutWhatOlderAndroidLacks() {
         val keys = searchKeys()
-        for (key in listOf(Key.MATERIAL_YOU, Key.WIDGET_MATERIAL_YOU, Key.METERED_NETWORK)) assertFalse(key, key in keys)
+        for (key in listOf(Key.MATERIAL_YOU, Key.WIDGET_MATERIAL_YOU, Key.METERED_NETWORK, Key.GLASS_BLUR)) assertFalse(key, key in keys)
         assertTrue(Key.APP_THEME in keys)
     }
 }
