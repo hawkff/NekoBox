@@ -30,8 +30,8 @@ class GlassScreensDeviceTest {
     private val instrumentation = InstrumentationRegistry.getInstrumentation()
     private val resources = instrumentation.targetContext.resources
     private var savedGlass = false
-    private var savedOpacity = Glass.DEFAULT_OPACITY
-    private var savedBlur = Glass.DEFAULT_BLUR_DP
+    private var savedOpacity = "${Glass.DEFAULT_OPACITY}"
+    private var savedBlur = "${Glass.DEFAULT_BLUR_DP}"
 
     // Live glass, the glass that copies and blurs the content behind it, runs from Android 13.
     private val live = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
@@ -56,10 +56,10 @@ class GlassScreensDeviceTest {
 
     @Test
     fun everyDrawerScreenFloatsItsBarsAtEveryOpacity() {
-        DataStore.glassBlur = Glass.DEFAULT_BLUR_DP
-        val alphas = steps(R.array.glass_opacity_values).associateWith { opacity ->
+        DataStore.glassBlur = "${Glass.DEFAULT_BLUR_DP}"
+        val alphas = steps(R.array.glass_opacity_values).associate { opacity ->
             DataStore.glassOpacity = opacity
-            everyDrawerScreen("opacity $opacity")
+            opacity.toInt() to everyDrawerScreen("opacity $opacity")
         }
         // The bars' tint scales with the choice: half of the default at 25 %, double at 100 %.
         val standard = alphas.getValue(Glass.DEFAULT_OPACITY)
@@ -71,7 +71,7 @@ class GlassScreensDeviceTest {
 
     @Test
     fun everyDrawerScreenFloatsItsBarsAtEveryBlur() {
-        DataStore.glassOpacity = Glass.DEFAULT_OPACITY
+        DataStore.glassOpacity = "${Glass.DEFAULT_OPACITY}"
         for (blur in steps(R.array.glass_blur_values)) {
             DataStore.glassBlur = blur
             everyDrawerScreen("blur $blur")
@@ -81,7 +81,7 @@ class GlassScreensDeviceTest {
     /** Content scrolling beneath live glass is copied and frosted again as it moves, with the blur off too. */
     @Test
     fun scrollingBeneathTheBarsKeepsTheGlassDrawingAtEveryBlur() {
-        DataStore.glassOpacity = Glass.DEFAULT_OPACITY
+        DataStore.glassOpacity = "${Glass.DEFAULT_OPACITY}"
         for (blur in steps(R.array.glass_blur_values)) {
             DataStore.glassBlur = blur
             ActivityScenario.launch(MainActivity::class.java).use { scenario ->
@@ -156,7 +156,7 @@ class GlassScreensDeviceTest {
         return tintAlpha
     }
 
-    private fun steps(values: Int) = resources.getStringArray(values).map(String::toInt)
+    private fun steps(values: Int) = resources.getStringArray(values).toList()
 
     private fun settle() {
         instrumentation.waitForIdleSync()

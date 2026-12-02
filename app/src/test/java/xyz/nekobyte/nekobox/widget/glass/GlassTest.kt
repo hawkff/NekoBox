@@ -4,6 +4,7 @@ import android.app.Activity
 import android.app.Application
 import android.graphics.Color
 import android.graphics.drawable.ColorDrawable
+import android.os.Bundle
 import android.view.ContextThemeWrapper
 import android.view.MenuItem
 import android.view.View
@@ -12,6 +13,8 @@ import android.widget.FrameLayout
 import androidx.appcompat.widget.ActionMenuView
 import androidx.appcompat.widget.Toolbar
 import androidx.core.graphics.ColorUtils
+import androidx.fragment.app.FragmentActivity
+import androidx.preference.PreferenceFragmentCompat
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -24,6 +27,8 @@ import xyz.nekobyte.nekobox.Key
 import xyz.nekobyte.nekobox.R
 import xyz.nekobyte.nekobox.database.DataStore
 import xyz.nekobyte.nekobox.fmt.ConfigBuilderTestEnv
+import xyz.nekobyte.nekobox.ui.ChoicePreference
+import xyz.nekobyte.nekobox.ui.SettingsPreferenceFragment
 import xyz.nekobyte.nekobox.utils.Theme
 
 @RunWith(RobolectricTestRunner::class)
@@ -108,7 +113,7 @@ class GlassTest {
     fun opacityScalesTheTunedTint() {
         val activity = Robolectric.buildActivity(Activity::class.java).setup().get()
         fun alpha(palette: Int, percent: Int): Int {
-            Glass.setStyle(activity.resources, percent, Glass.DEFAULT_BLUR_DP)
+            Glass.setStyle(activity.resources, "$percent", "${Glass.DEFAULT_BLUR_DP}")
             return Color.alpha(Glass.tint(ContextThemeWrapper(activity, R.style.Theme_NekoBox).apply { theme.applyStyle(palette, true) }))
         }
         try {
@@ -120,7 +125,34 @@ class GlassTest {
             assertEquals((0.24f * 2 * 255).toInt(), alpha(amoled, 100))
             assertTrue(alpha(R.style.ThemeOverlay_NekoBox_Palette_Pink, 100) < 0xFF)
         } finally {
-            Glass.setStyle(activity.resources, Glass.DEFAULT_OPACITY, Glass.DEFAULT_BLUR_DP)
+            Glass.setStyle(activity.resources, "${Glass.DEFAULT_OPACITY}", "${Glass.DEFAULT_BLUR_DP}")
+        }
+    }
+
+    @Test
+    fun aPickerShowsTheDefaultForAStoredValueItDoesNotOfferAndLeavesItStored() {
+        ConfigBuilderTestEnv.reset()
+        DataStore.glassOpacity = "025"
+        DataStore.glassBlur = "+0"
+        val controller = Robolectric.buildActivity(FragmentActivity::class.java).setup()
+        try {
+            controller.get().setTheme(R.style.Theme_NekoBox)
+            val page = SettingsPreferenceFragment().apply {
+                arguments = Bundle().apply { putString(PreferenceFragmentCompat.ARG_PREFERENCE_ROOT, "screen_appearance") }
+            }
+            controller.get().supportFragmentManager.beginTransaction().add(android.R.id.content, page).commitNow()
+            val opacity = page.findPreference<ChoicePreference>(Key.GLASS_OPACITY)!!
+            val blur = page.findPreference<ChoicePreference>(Key.GLASS_BLUR)!!
+            assertEquals("50", opacity.value)
+            assertEquals(controller.get().getString(R.string.glass_opacity_standard), opacity.summary.toString())
+            assertEquals("12", blur.value)
+            assertEquals(controller.get().getString(R.string.glass_blur_standard), blur.summary.toString())
+            assertEquals("025", DataStore.glassOpacity)
+            assertEquals("+0", DataStore.glassBlur)
+        } finally {
+            controller.pause().stop().destroy()
+            DataStore.glassOpacity = "${Glass.DEFAULT_OPACITY}"
+            DataStore.glassBlur = "${Glass.DEFAULT_BLUR_DP}"
         }
     }
 
@@ -143,9 +175,12 @@ class GlassTest {
             assertEquals(0.5f to 0, store("25", "0"))
             assertEquals(1.5f to 6, store("75", "6"))
             assertEquals(2f to 20, store("100", "20"))
-            // Values no picker offers, as from an edited backup.
+            // Values no picker offers, as from an edited backup, even ones that parse as an offered number.
             assertEquals(1f to 12, store("33", "13"))
             assertEquals(1f to 12, store("dense", ""))
+            assertEquals(1f to 12, store("025", "00"))
+            assertEquals(1f to 12, store("+50", "+0"))
+            assertEquals(1f to 12, store("00", "012"))
         } finally {
             store("${Glass.DEFAULT_OPACITY}", "${Glass.DEFAULT_BLUR_DP}")
         }

@@ -54,11 +54,14 @@ object Glass {
     var blurDp = DEFAULT_BLUR_DP
         internal set
 
-    /** Takes the style choices; a value the pickers do not offer, as from an edited backup, reads as the default. */
-    internal fun setStyle(res: Resources, opacityPercent: Int, blurDp: Int) {
-        val opacities = res.getStringArray(R.array.glass_opacity_values)
-        opacity = (opacityPercent.takeIf { "$it" in opacities } ?: DEFAULT_OPACITY) / DEFAULT_OPACITY.toFloat()
-        this.blurDp = blurDp.takeIf { "$it" in res.getStringArray(R.array.glass_blur_values) } ?: DEFAULT_BLUR_DP
+    /**
+     * Takes the stored style choices; a value the pickers do not offer, such as "025" or one from an edited backup,
+     * reads as the default.
+     */
+    internal fun setStyle(res: Resources, opacityChoice: String, blurChoice: String) {
+        val opacityPercent = opacityChoice.takeIf { it in res.getStringArray(R.array.glass_opacity_values) }?.toInt() ?: DEFAULT_OPACITY
+        opacity = opacityPercent / DEFAULT_OPACITY.toFloat()
+        blurDp = blurChoice.takeIf { it in res.getStringArray(R.array.glass_blur_values) }?.toInt() ?: DEFAULT_BLUR_DP
     }
 
     private val drawables = ArrayList<GlassDrawable>()

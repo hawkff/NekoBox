@@ -293,10 +293,11 @@ class AppApiTest {
         assertTrue(objectResult("settings.set", params("values" to params(Key.MATERIAL_YOU to true))).getBoolean("restartRequired"))
         // The glass style takes only what its pickers offer.
         error("invalid_parameters", "settings.set", params("values" to params(Key.GLASS_OPACITY to "33")))
+        error("invalid_parameters", "settings.set", params("values" to params(Key.GLASS_OPACITY to "025")))
         error("invalid_parameters", "settings.set", params("values" to params(Key.GLASS_BLUR to 12)))
         assertTrue(objectResult("settings.set", params("values" to params(Key.GLASS_OPACITY to "75", Key.GLASS_BLUR to "0"))).getBoolean("restartRequired"))
-        assertEquals(75, DataStore.glassOpacity)
-        assertEquals(0, DataStore.glassBlur)
+        assertEquals("75", DataStore.glassOpacity)
+        assertEquals("0", DataStore.glassBlur)
         error("confirmation_required", "settings.set", params("values" to params(Key.ALLOW_ACCESS to true)))
         error("confirmation_required", "settings.set", params("values" to params(Key.TRUST_USER_CERTIFICATES to true)))
         assertTrue(objectResult("settings.set", params("values" to params(Key.TRUST_USER_CERTIFICATES to false))).getBoolean("restartRequired"))

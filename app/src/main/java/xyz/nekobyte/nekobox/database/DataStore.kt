@@ -337,8 +337,10 @@ object DataStore : OnPreferenceDataStoreChangeListener {
     var appTheme by configurationStore.int(Key.APP_THEME)
     var nightTheme by configurationStore.stringToInt(Key.NIGHT_THEME)
     var liquidGlass by configurationStore.boolean(Key.LIQUID_GLASS)
-    var glassOpacity by configurationStore.stringToInt(Key.GLASS_OPACITY) { Glass.DEFAULT_OPACITY }
-    var glassBlur by configurationStore.stringToInt(Key.GLASS_BLUR) { Glass.DEFAULT_BLUR_DP }
+
+    // Kept as stored: Glass.setStyle matches them against the pickers' values.
+    var glassOpacity by configurationStore.string(Key.GLASS_OPACITY) { "${Glass.DEFAULT_OPACITY}" }
+    var glassBlur by configurationStore.string(Key.GLASS_BLUR) { "${Glass.DEFAULT_BLUR_DP}" }
     var materialYou by configurationStore.boolean(Key.MATERIAL_YOU)
     var widgetMaterialYou by configurationStore.boolean(Key.WIDGET_MATERIAL_YOU)
 
