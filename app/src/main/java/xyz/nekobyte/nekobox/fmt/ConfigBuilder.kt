@@ -1345,10 +1345,9 @@ fun buildConfig(proxy: ProxyEntity, forTest: Boolean = false, forExport: Boolean
         // A Tailcat profile's outbound, which dials only its sidecar's socket; [sidecar]: the service starts one for it.
         fun buildTailcat(entity: ProxyEntity, sidecar: Boolean): String {
             val bean = entity.requireBean() as TailcatBean
-            // Never the tunnel inbound's tag, which the boundary's rules name: the verifier takes every other string
-            // that equals a Tailcat tag for a reference to it. Other profiles were given their tags before.
-            readableNames += TailcatConfig.TUN_INBOUND
-            val tag = readableTag(bean.displayName(), ChainBuildChanges())
+            // Other profiles were given their tags before: one named like this tag keeps it, and this one moves aside.
+            // shortcut: a rule value that literally contains this tag still makes the verifier refuse the build; acceptable, it cannot be a hostname.
+            val tag = readableTag(TailcatConfig.tag(entity.id), ChainBuildChanges())
             val sockets = TailcatConfig.sockets(entity.id)
             outbounds.add(
                 Outbound_TailcatOptions().apply {

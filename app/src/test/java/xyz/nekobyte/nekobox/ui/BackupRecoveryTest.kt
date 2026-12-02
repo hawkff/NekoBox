@@ -215,7 +215,7 @@ class BackupRecoveryTest {
     fun theSizeCheckCountsTheMarkerARestoredTailscaleRowGetsUpToTheHeadroomEdge() = runBlocking {
         fun node(uuid: String) = ProxyEntity(id = 5L, groupId = 2L, uuid = uuid).putBean(TailscaleBean().apply { initializeDefaultValues() })
         fun incoming(uuid: String) = FakeData("a").apply { profiles = profiles + node(uuid) }.document()
-        fun decoded(content: JSONObject) = decodeBackup(content, profile = true, rule = false, setting = false)
+        fun decoded(content: JSONObject) = decodeSections(content, profile = true, rule = false, setting = false)
         val restore = BackupSections(profiles = true, rules = false, settings = false)
         // The copy before the restore, with an empty padding that each test run fills byte by byte.
         val current = FakeData().document().put("padding", "")
@@ -432,7 +432,7 @@ class BackupRecoveryTest {
         var onRules: suspend () -> Unit = {}
         var leaseCloses: () -> Unit = {}
         var refuseProfiles = false
-        var afterCommit: () -> Unit = {}
+        var afterCommit: suspend () -> Unit = {}
         var documents = 0
         var snapshot: () -> JSONObject = { document() }
         var profiles = listOf(
@@ -465,7 +465,7 @@ class BackupRecoveryTest {
             return Closeable { leaseCloses() }
         }
 
-        override suspend fun replace(decoded: DecodedBackup, prepared: Closeable?, copy: (current: JSONObject) -> Unit): () -> Unit {
+        override suspend fun replace(decoded: DecodedBackup, prepared: Closeable?, copy: (current: JSONObject) -> Unit): suspend () -> Unit {
             copy(snapshot())
             val (profiles0, groups0) = profiles to groups
             val (rules0, settings0) = rules to settings

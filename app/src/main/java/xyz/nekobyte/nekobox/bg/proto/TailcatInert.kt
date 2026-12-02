@@ -74,7 +74,8 @@ internal fun inertTailcatProfiles(config: ConfigBuildResult, processes: Map<Long
     val inert = LinkedHashMap<Long, TailcatInert>()
     for (profile in withoutVpn) inert[profile.id] = TailcatInert(tailcatLabel(profile), app.getString(R.string.tailcat_needs_vpn))
     fun profileOf(tag: String) = config.trafficMap[tag]?.singleOrNull()?.takeIf { it.requireBean() is TailcatBean }
-    for ((id, tag) in config.profileTagMap) {
+    // By id: the screens list them in a stable order, whatever the tags.
+    for ((id, tag) in config.profileTagMap.toSortedMap()) {
         val profile = profileOf(tag) ?: continue
         val sidecar = config.tailcatSidecars[id]
         val reason = if (sidecar == null) {

@@ -275,6 +275,9 @@ class AppApiTest {
             assertFalse(imported.hasGrants())
             assertEquals(address, imported.address)
             assertEquals(address, objectResult("profiles.export", params("id" to id, "includeSecrets" to true)).getString("text"))
+            val config = response("profiles.export", params("id" to id, "includeSecrets" to true, "format" to "config")).getJSONObject("error")
+            assertEquals("invalid_parameters", config.getString("code"))
+            assertEquals(RuntimeEnvironment.getApplication().getString(xyz.nekobyte.nekobox.R.string.tailcat_export_refused), config.getString("message"))
 
             error("invalid_parameters", "profiles.select", params("id" to id))
             error("invalid_parameters", "automation.set", params("rules" to JSONArray().put(params("kind" to "WIFI", "action" to "CONNECT", "profileId" to id))))
@@ -464,6 +467,13 @@ class AppApiTest {
         assertEquals(1, inspect.getInt("groups"))
         error("confirmation_required", "backup.restore", params("content" to content, "profiles" to true, "rules" to false, "settings" to false, "confirm" to false))
         error("invalid_parameters", "backup.restore", params("content" to params("version" to 2), "profiles" to true, "rules" to false, "settings" to false, "confirm" to true))
+        // Only versions 2 and 3, as integers: one that truncates to 2 is refused like any other.
+        for (version in listOf<Any>(4294967298L, 1, 4, 2.5, "2")) {
+            val unreadable = JSONObject(content.toString()).put("version", version)
+            error("invalid_parameters", "backup.inspect", params("content" to unreadable))
+            error("invalid_parameters", "backup.restore", params("content" to unreadable, "profiles" to true, "rules" to false, "settings" to false, "confirm" to true))
+        }
+        assertEquals(1, objectResult("backup.inspect", params("content" to JSONObject(content.toString()).put("version", 3))).getInt("profiles"))
         assertEquals(1, objectResult("profiles.list").getInt("total"))
     }
 

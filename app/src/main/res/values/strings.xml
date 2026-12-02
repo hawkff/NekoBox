@@ -727,6 +727,17 @@
     <string name="tailcat_changed_meanwhile">This profile changed while you were editing it, so nothing was saved. It shows the stored settings now.</string>
     <string name="route_target_gone">The profile this rule sends traffic to was removed. Pick another one.</string>
     <string name="tailcat_target_changed">%s changed while this was open. Save the rule with it as it is now?</string>
+    <string name="tailcat_share_confirm">Anyone who gets this address can connect to your computer. Share it?</string>
+    <plurals name="tailcat_bulk_share">
+        <item quantity="one">This list contains %d Tailcat address. Anyone who gets it can connect to your computer. Share?</item>
+        <item quantity="other">This list contains %d Tailcat addresses. Anyone who gets them can connect to your computers. Share?</item>
+    </plurals>
+    <plurals name="tailcat_restore_keys">
+        <item quantity="one">This backup holds the device key of %d Tailcat profile. If the device it came from still uses it, the two will keep cutting each other off. Create a new key in the profile to avoid that.</item>
+        <item quantity="other">This backup holds the device keys of %d Tailcat profiles. If the device it came from still uses them, the two will keep cutting each other off. Create a new key in each profile to avoid that.</item>
+    </plurals>
+    <string name="tailcat_restore_archived">Archived Tailcat profiles lose their device keys and apps in every backup and export, the copy made before this restore included.</string>
+    <string name="restore_tailcat_stored_invalid">This device\'s Tailcat profile %1$s fails the current checks, so the copy made before the restore could not bring it back: %2$s Fix or delete it, then restore again.</string>
 
     <string name="tun_implementation">TUN implementation</string>
     <string name="resolve_destination">Resolve destination</string>

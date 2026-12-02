@@ -42,6 +42,7 @@ import xyz.nekobyte.nekobox.ui.RestartPendingException
 import xyz.nekobyte.nekobox.ui.RestoreFailedException
 import xyz.nekobyte.nekobox.ui.RestoreTooLargeException
 import xyz.nekobyte.nekobox.ui.RouteChecks
+import xyz.nekobyte.nekobox.ui.StoredTailcatInvalidException
 import xyz.nekobyte.nekobox.ui.backupDocument
 import xyz.nekobyte.nekobox.ui.restoreBackup
 import java.io.Closeable
@@ -245,14 +246,14 @@ internal class AppApi(
             it.confirm()
             requireStopped()
             val content = it.objectValue("content")
-            requireApi(BackupFormatV2.readable(content.integer("version").toInt()), "Only version-2 and version-3 backups are supported")
+            requireBackupVersion(content)
             val profiles = it.flag("profiles")
             val rules = it.flag("rules")
             val settings = it.flag("settings")
             requireApi(profiles || rules || settings, "Select at least one backup section")
             requireApi((!profiles || (content.has("profiles") && content.has("groups"))) && (!rules || content.has("rules")) && (!settings || content.has("settings")), "A selected section is missing")
             val validate = object : BackupRestoreOperations {
-                override suspend fun replace(decoded: DecodedBackup, prepared: Closeable?, copy: (current: JSONObject) -> Unit): () -> Unit {
+                override suspend fun replace(decoded: DecodedBackup, prepared: Closeable?, copy: (current: JSONObject) -> Unit): suspend () -> Unit {
                     val profiles = decoded.profiles.orEmpty()
                     val groups = decoded.groups.orEmpty()
                     requireApi(profiles.all { profile -> profile.id > 0 && groups.any { group -> group.id == profile.groupId } }, "Invalid profile/group references")
@@ -262,12 +263,14 @@ internal class AppApi(
                     return {}
                 }
             }
-            restoreBackup(content, profiles, rules, settings, validate)
+            ingesting { restoreBackup(content, profiles, rules, settings, validate) }
             val recoveryId = try {
                 // A screen restore may run first; the service still has to be stopped when this one writes.
                 BackupRecovery(context).restore(content, BackupSections(profiles, rules, settings), confirmStopped = { requireStopped() }) { requireStopped() }
             } catch (e: RestartPendingException) {
                 reject("restart_pending", e.message.orEmpty())
+            } catch (e: StoredTailcatInvalidException) {
+                reject("invalid_parameters", e.message.orEmpty())
             } catch (e: RestoreTooLargeException) {
                 reject("invalid_parameters", "${e.message}; nothing was changed")
             } catch (e: RestoreFailedException) {
@@ -279,7 +282,7 @@ internal class AppApi(
         }
         command("backup.inspect", "Decode and validate backup sections without restoring or replacing data", "content") {
             val content = it.objectValue("content")
-            requireApi(BackupFormatV2.readable(content.integer("version").toInt()), "Only version-2 and version-3 backups are supported")
+            requireBackupVersion(content)
             JSONObject().put("profiles", content.optJSONArray("profiles")?.let(BackupFormatV2::decodeProfiles)?.size ?: 0)
                 .put("groups", content.optJSONArray("groups")?.let(BackupFormatV2::decodeGroups)?.size ?: 0)
                 .put("rules", content.optJSONArray("rules")?.let(BackupFormatV2::decodeRules)?.size ?: 0)
@@ -449,7 +452,10 @@ internal class AppApi(
                     JSONObject().put("text", profile.toStdLink())
                 }
 
-                "config" -> profile.exportConfig().let { (content, name) -> JSONObject().put("text", content).put("name", name) }
+                "config" -> {
+                    requireApi(profile.type != ProxyEntity.TYPE_TAILCAT, context.getString(R.string.tailcat_export_refused))
+                    profile.exportConfig().let { (content, name) -> JSONObject().put("text", content).put("name", name) }
+                }
 
                 else -> reject("invalid_parameters", "format must be link or config")
             }
@@ -858,6 +864,10 @@ internal class AppApi(
         put("landingProxy", group.landingProxy)
         if (secrets) group.subscription?.let { put("subscription", ApiBean.encode(it)) }
     }
+
+    // A version restore reads, as restore checks it: an Int, so 4294967298 is not 2 truncated.
+    private fun requireBackupVersion(content: JSONObject) = requireApi(content.opt("version").let { it is Int && BackupFormatV2.readable(it) }, "Only version-2 and version-3 backups are supported")
+
     private fun requireSelectable(profile: ProxyEntity) = requireApi(profile.isSelectable(), context.getString(R.string.tailcat_not_selectable))
 
     // Ingestion refusals have fixed texts without the address or the key, so the caller may see them.

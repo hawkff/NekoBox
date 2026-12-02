@@ -30,6 +30,7 @@ import androidx.recyclerview.widget.GridLayoutManager
 import androidx.recyclerview.widget.ItemTouchHelper
 import androidx.recyclerview.widget.RecyclerView
 import com.google.android.material.card.MaterialCardView
+import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
@@ -1472,8 +1473,8 @@ class ConfigurationGroupFragment : Fragment() {
     val reloadAccess = Mutex()
 
     /** Copies [text] and says whether it worked, on Home, the Proxies screen and in a picker alike. */
-    internal fun copyToClipboard(text: String) {
-        snackbar(if (NekoBox.trySetPrimaryClip(text)) R.string.action_export_msg else R.string.action_export_err).show()
+    internal fun copyToClipboard(text: String, sensitive: Boolean = false) {
+        snackbar(if (NekoBox.trySetPrimaryClip(text, sensitive)) R.string.action_export_msg else R.string.action_export_err).show()
     }
 
     /**
@@ -1514,10 +1515,6 @@ class ConfigurationGroupFragment : Fragment() {
     private fun rowAddress(profile: ProxyEntity) = (profile.requireBean() as? TailcatBean)?.let(::tailcatLine) ?: exitOf(profile)?.let { exit -> exitLabels.getOrPut(exit) { app.getString(R.string.proxies_exit, exit) } } ?: profile.displayAddress().takeIf {
         (parentFragment as? ConfigurationFragment)?.alwaysShowAddress == true && !profile.requireBean().name.isNullOrBlank()
     }
-
-    // A Tailcat address lets whoever has it reach the computer: no code, copy or export of it until sharing asks first
-    // and marks the clipboard sensitive.
-    private fun sharesAddress(profile: ProxyEntity) = profile.requireBean() !is TailcatBean
 
     // server.tailcat and who may use it: one app by its name (once the installed apps are read), or how many.
     private fun tailcatLine(bean: TailcatBean): String {
@@ -1623,12 +1620,9 @@ class ConfigurationGroupFragment : Fragment() {
                 }
             }
 
-            if (!sharesAddress(profile)) {
-                popup.menu.removeItem(R.id.action_group_qr)
-                popup.menu.removeItem(R.id.action_group_clipboard)
-                popup.menu.removeItem(R.id.action_group_configuration)
-            } else if (!profile.canBuild()) {
-                // No config can be made of it. The exports sit in this submenu, out of reach of a removal by their own ids.
+            if (!profile.canBuild() || profile.type == ProxyEntity.TYPE_TAILCAT) {
+                // No config can be made of it, or none is exported (Tailcat's would carry the device key). The exports sit
+                // in this submenu, out of reach of a removal by their own ids.
                 popup.menu.removeItem(R.id.action_group_configuration)
             } else if (select) {
                 // A picker copies and shows codes. Rebuilt by Android, it puts a new list in place of the one that asked,
@@ -1753,7 +1747,6 @@ class ConfigurationGroupFragment : Fragment() {
             if (isFavorites) popup.menu.removeItem(R.id.action_favorite)
             val profile = adapter?.profileById(profileId)
             if (profile?.isSelectable() == false) popup.menu.removeItem(R.string.proxies_connect)
-            if (profile?.requireBean() is TailcatBean) popup.menu.removeItem(R.id.action_share)
             popup.menu.findItem(R.id.action_favorite)?.setTitle(favoriteTitle(profileId))
             val running = host.isRunningProfile(profileId)
             popup.menu.findItem(R.id.action_edit)?.isVisible = adapter?.profileById(profileId)?.haveSettings() == true
@@ -2000,8 +1993,7 @@ class ConfigurationGroupFragment : Fragment() {
                 doubleColumnMenuButton.isVisible = true
             } else {
                 // A button a profile lacks keeps its slot, so the buttons line up down the list.
-                // A Tailcat card's Share holds only Add to favorites, which a picker leaves out.
-                actions.share.visibility = slot(select, proxyEntity.type != ProxyEntity.TYPE_CHAIN && (!select || sharesAddress(proxyEntity)))
+                actions.share.visibility = slot(select, proxyEntity.type != ProxyEntity.TYPE_CHAIN)
                 actions.edit.visibility = slot(select, proxyEntity.haveSettings())
                 actions.remove.isGone = select
                 doubleColumnMenuButton.isGone = true
@@ -2026,15 +2018,25 @@ class ConfigurationGroupFragment : Fragment() {
 
         private fun handleShareMenu(item: MenuItem, profileId: Long): Boolean {
             val profile = adapter?.profileById(profileId) ?: return true
-            if (!sharesAddress(profile) && item.itemId != R.id.action_favorite) return true
+            // Whoever gets a Tailcat address can connect to the computer: its codes and copies ask first, and a copy is
+            // sensitive. Archives under its type id count too, as their links carry the address.
+            val tailcat = profile.type == ProxyEntity.TYPE_TAILCAT
+            fun share(action: () -> Unit) {
+                if (!tailcat) return action()
+                MaterialAlertDialogBuilder(requireContext())
+                    .setMessage(R.string.tailcat_share_confirm)
+                    .setPositiveButton(R.string.share) { _, _ -> action() }
+                    .setNegativeButton(android.R.string.cancel, null)
+                    .show()
+            }
             try {
                 val name = profile.displayName().orEmpty()
                 when (item.itemId) {
                     R.id.action_favorite -> toggleFavorite(profileId)
-                    R.id.action_standard_qr -> showCode(profile.toStdLink(), name)
-                    R.id.action_standard_clipboard -> copyToClipboard(profile.toStdLink())
-                    R.id.action_universal_qr -> showCode(profile.requireBean().toUniversalLink(), name)
-                    R.id.action_universal_clipboard -> copyToClipboard(profile.requireBean().toUniversalLink())
+                    R.id.action_standard_qr -> profile.toStdLink().let { share { showCode(it, name) } }
+                    R.id.action_standard_clipboard -> profile.toStdLink().let { share { copyToClipboard(it, tailcat) } }
+                    R.id.action_universal_qr -> profile.requireBean().toUniversalLink().let { share { showCode(it, name) } }
+                    R.id.action_universal_clipboard -> profile.requireBean().toUniversalLink().let { share { copyToClipboard(it, tailcat) } }
                     R.id.action_config_export_clipboard -> exportProfileConfig(profileId, toFile = false)
                     R.id.action_config_export_file -> exportProfileConfig(profileId, toFile = true)
                 }

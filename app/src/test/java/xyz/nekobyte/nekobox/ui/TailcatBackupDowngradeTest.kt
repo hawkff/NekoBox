@@ -17,7 +17,9 @@ import xyz.nekobyte.nekobox.fmt.ArchivedBean
 import xyz.nekobyte.nekobox.fmt.KryoConverters
 import xyz.nekobyte.nekobox.fmt.parseUniversal
 import xyz.nekobyte.nekobox.fmt.socks.SOCKSBean
+import xyz.nekobyte.nekobox.fmt.tailcat.FakeTailcatTools
 import xyz.nekobyte.nekobox.fmt.tailcat.TailcatBean
+import xyz.nekobyte.nekobox.fmt.tailcat.TailcatTools
 import xyz.nekobyte.nekobox.utils.Util
 import java.io.Closeable
 import java.util.Base64
@@ -52,7 +54,7 @@ class TailcatBackupDowngradeTest {
 
     private class Restored : BackupRestoreOperations {
         var profiles = emptyList<ProxyEntity>()
-        override suspend fun replace(decoded: DecodedBackup, prepared: Closeable?, copy: (current: JSONObject) -> Unit): () -> Unit {
+        override suspend fun replace(decoded: DecodedBackup, prepared: Closeable?, copy: (current: JSONObject) -> Unit): suspend () -> Unit {
             profiles = decoded.profiles.orEmpty()
             return {}
         }
@@ -75,7 +77,14 @@ class TailcatBackupDowngradeTest {
             .put("groups", BackupFormatV2.encodeGroups(groups))
         assertEquals(BackupPreview(profiles = 2, groups = 1, rules = null, settings = null), previewBackup(content))
         val restored = Restored()
-        restoreBackup(content, true, false, false, restored)
+        // Restore checks the Tailcat profile as an import does and derives its public key again: the same one here.
+        val tools = TailcatTools.runner
+        TailcatTools.runner = FakeTailcatTools()
+        try {
+            restoreBackup(content, true, false, false, restored)
+        } finally {
+            TailcatTools.runner = tools
+        }
         assertEquals(tailcat.tailcatBean, restored.profiles.single { it.id == 1L }.tailcatBean)
 
         // Had an older app kept the record anyway, type 29 is unknown there: it stores the bytes, an archive after an

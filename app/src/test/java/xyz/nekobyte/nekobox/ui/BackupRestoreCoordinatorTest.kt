@@ -345,7 +345,7 @@ class BackupRestoreCoordinatorTest {
         var rules = listOf(RuleEntity(id = 902L, name = "existing-rule"))
         var settings = listOf(KeyValuePair("existing-setting").put("existing-value"))
 
-        override suspend fun replace(decoded: DecodedBackup, prepared: Closeable?, copy: (current: JSONObject) -> Unit): () -> Unit {
+        override suspend fun replace(decoded: DecodedBackup, prepared: Closeable?, copy: (current: JSONObject) -> Unit): suspend () -> Unit {
             decoded.profiles?.let {
                 calls += "profiles"
                 failIfRequested("profiles")
