@@ -18,7 +18,6 @@ import androidx.core.app.ActivityCompat
 import androidx.core.view.doOnNextLayout
 import androidx.preference.*
 import androidx.recyclerview.widget.RecyclerView
-import com.google.android.material.color.DynamicColors
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import xyz.nekobyte.nekobox.Key
@@ -110,6 +109,7 @@ class SettingsPreferenceFragment : PreferenceFragmentCompat() {
         preferenceManager.preferenceDataStore = DataStore.configurationStore
         DataStore.initGlobal()
         setPreferencesFromResource(rootKey?.let(SettingsPages.byKey::get) ?: R.xml.global_preferences, null)
+        for (key in SettingsPages.unavailableKeys()) findPreference<Preference>(key)?.remove()
 
         setupAppearance()
         setupConnection()
@@ -132,9 +132,7 @@ class SettingsPreferenceFragment : PreferenceFragmentCompat() {
             nightTheme?.setSummary(R.string.night_mode_dark_only)
         }
         findPreference<SwitchPreference>(Key.MATERIAL_YOU)?.let { materialYou ->
-            if (!DynamicColors.isDynamicColorAvailable()) {
-                materialYou.remove()
-            } else if (DataStore.appTheme == Theme.DYNAMIC) {
+            if (DataStore.appTheme == Theme.DYNAMIC) {
                 // Left as stored: a checked state shown here would come back after the next theme's recreation and
                 // save itself there.
                 materialYou.isEnabled = false
@@ -197,8 +195,6 @@ class SettingsPreferenceFragment : PreferenceFragmentCompat() {
                 true
             }
         }
-        // Wallpaper colors come with Android 12.
-        findPreference<Preference>(Key.WIDGET_MATERIAL_YOU)?.let { if (Build.VERSION.SDK_INT < 31) it.remove() }
         findPreference<ChoicePreference>(Key.APP_LANGUAGE)?.setOnPreferenceChangeListener { _, newValue ->
             AppLocale.apply(newValue as String)
             true
@@ -213,10 +209,6 @@ class SettingsPreferenceFragment : PreferenceFragmentCompat() {
         findPreference<Preference>(Key.SERVICE_MODE)?.setOnPreferenceChangeListener { _, _ ->
             if (DataStore.serviceState.started) NekoBox.stopService()
             true
-        }
-        // Android takes a VPN's metered hint from Android 10.
-        findPreference<Preference>(Key.METERED_NETWORK)?.let {
-            if (Build.VERSION.SDK_INT < 29) it.remove()
         }
         findPreference<SwitchPreference>(Key.NETWORK_AUTOMATION)?.setOnPreferenceChangeListener { preference, newValue ->
             NetworkAutomation.onSwitched(preference.context.applicationContext, newValue as Boolean)
