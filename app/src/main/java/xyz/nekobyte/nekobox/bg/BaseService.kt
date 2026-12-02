@@ -501,7 +501,8 @@ class BaseService {
                     when {
                         profileId == 0L -> DataStore.selectedProxy = 0L
 
-                        profileId > 0L && ProfileDatabase.proxyDao.getById(profileId) != null ->
+                        // A Tailcat profile is never the selected one.
+                        profileId > 0L && ProfileDatabase.proxyDao.getById(profileId)?.isSelectable() == true ->
                             DataStore.selectedProxy = profileId
                     }
                     // Compute the in-place selector decision here (off the main thread) so
@@ -825,7 +826,7 @@ class BaseService {
                     when {
                         ipcProfileId == 0L -> DataStore.selectedProxy = 0L
 
-                        ipcProfileId > 0L && ProfileDatabase.proxyDao.getById(ipcProfileId) != null ->
+                        ipcProfileId > 0L && ProfileDatabase.proxyDao.getById(ipcProfileId)?.isSelectable() == true ->
                             DataStore.selectedProxy = ipcProfileId
                     }
                     val proxy = ProfileDatabase.proxyDao.getById(DataStore.selectedProxy)?.let {

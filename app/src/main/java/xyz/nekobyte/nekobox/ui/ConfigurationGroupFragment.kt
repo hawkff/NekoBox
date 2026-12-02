@@ -1254,8 +1254,11 @@ class ConfigurationGroupFragment : Fragment() {
             }
         }
 
+        // A picker lists only what it offers, also for profiles added or changed while it is open.
+        private fun offered(profile: ProxyEntity) = !select || (activity as? ConfigurationFragment.SelectCallback)?.offers(profile) != false
+
         override suspend fun onAdd(profile: ProxyEntity) {
-            if (profile.groupId != proxyGroup.id) return
+            if (profile.groupId != proxyGroup.id || !onMainDispatcher { offered(profile) }) return
             onDefaultDispatcher { ServerCountries.lookUp(listOf(ProfileWords.serverIp(profile))) }
             onMainDispatcher {
                 if (disposed) return@onMainDispatcher
@@ -1267,7 +1270,7 @@ class ConfigurationGroupFragment : Fragment() {
         }
 
         override suspend fun onUpdated(profile: ProxyEntity, noTraffic: Boolean) {
-            if (profile.groupId != proxyGroup.id && !isFavorites) return
+            if ((profile.groupId != proxyGroup.id && !isFavorites) || !onMainDispatcher { offered(profile) }) return
             onDefaultDispatcher { ServerCountries.lookUp(listOf(ProfileWords.serverIp(profile))) }
             onMainDispatcher {
                 if (disposed || profile.id in pendingRemovalIds) return@onMainDispatcher
@@ -1512,6 +1515,10 @@ class ConfigurationGroupFragment : Fragment() {
         (parentFragment as? ConfigurationFragment)?.alwaysShowAddress == true && !profile.requireBean().name.isNullOrBlank()
     }
 
+    // A Tailcat address lets whoever has it reach the computer: no code, copy or export of it until sharing asks first
+    // and marks the clipboard sensitive.
+    private fun sharesAddress(profile: ProxyEntity) = profile.requireBean() !is TailcatBean
+
     // server.tailcat and who may use it: one app by its name (once the installed apps are read), or how many.
     private fun tailcatLine(bean: TailcatBean): String {
         val apps = bean.apps.orEmpty()
@@ -1616,7 +1623,11 @@ class ConfigurationGroupFragment : Fragment() {
                 }
             }
 
-            if (!profile.canBuild()) {
+            if (!sharesAddress(profile)) {
+                popup.menu.removeItem(R.id.action_group_qr)
+                popup.menu.removeItem(R.id.action_group_clipboard)
+                popup.menu.removeItem(R.id.action_group_configuration)
+            } else if (!profile.canBuild()) {
                 // No config can be made of it. The exports sit in this submenu, out of reach of a removal by their own ids.
                 popup.menu.removeItem(R.id.action_group_configuration)
             } else if (select) {
@@ -1659,7 +1670,7 @@ class ConfigurationGroupFragment : Fragment() {
             view.setOnClickListener {
                 val profileId = entity.id
                 when {
-                    select -> (requireActivity() as ConfigurationFragment.SelectCallback).returnProfile(profileId)
+                    select -> (requireActivity() as ConfigurationFragment.SelectCallback).let { if (it.offers(entity)) it.returnProfile(profileId) }
 
                     // A Tailcat profile runs beside the selected one for its own apps: a tap offers its editor.
                     !entity.isSelectable() -> snackbar(R.string.tailcat_not_selectable).setAction(R.string.edit) { openSettings(it, profileId) }.show()
@@ -1740,6 +1751,9 @@ class ConfigurationGroupFragment : Fragment() {
             }
             // In Favorites, Remove unpins, with Undo.
             if (isFavorites) popup.menu.removeItem(R.id.action_favorite)
+            val profile = adapter?.profileById(profileId)
+            if (profile?.isSelectable() == false) popup.menu.removeItem(R.string.proxies_connect)
+            if (profile?.requireBean() is TailcatBean) popup.menu.removeItem(R.id.action_share)
             popup.menu.findItem(R.id.action_favorite)?.setTitle(favoriteTitle(profileId))
             val running = host.isRunningProfile(profileId)
             popup.menu.findItem(R.id.action_edit)?.isVisible = adapter?.profileById(profileId)?.haveSettings() == true
@@ -1804,9 +1818,11 @@ class ConfigurationGroupFragment : Fragment() {
             }
         }
 
-        private fun selectProfile(profileId: Long, connect: Boolean = false) {
+        // Selects the profile, and connects with [connect]; one that can't be the selected profile (Tailcat) is never written.
+        internal fun selectProfile(profileId: Long, connect: Boolean = false) {
             val host = parentFragment as? ConfigurationFragment ?: return
             val profile = adapter?.profileById(profileId) ?: return
+            if (!profile.isSelectable()) return snackbar(R.string.tailcat_not_selectable).show()
             runOnDefaultDispatcher {
                 if (DataStore.serviceState.canStop && runningGroupSelectsAutomatically(profile.groupId)) {
                     onMainDispatcher { if (host.isAdded) host.snackbar(R.string.auto_select_active).show() }
@@ -1984,7 +2000,8 @@ class ConfigurationGroupFragment : Fragment() {
                 doubleColumnMenuButton.isVisible = true
             } else {
                 // A button a profile lacks keeps its slot, so the buttons line up down the list.
-                actions.share.visibility = slot(select, proxyEntity.type != ProxyEntity.TYPE_CHAIN)
+                // A Tailcat card's Share holds only Add to favorites, which a picker leaves out.
+                actions.share.visibility = slot(select, proxyEntity.type != ProxyEntity.TYPE_CHAIN && (!select || sharesAddress(proxyEntity)))
                 actions.edit.visibility = slot(select, proxyEntity.haveSettings())
                 actions.remove.isGone = select
                 doubleColumnMenuButton.isGone = true
@@ -2009,6 +2026,7 @@ class ConfigurationGroupFragment : Fragment() {
 
         private fun handleShareMenu(item: MenuItem, profileId: Long): Boolean {
             val profile = adapter?.profileById(profileId) ?: return true
+            if (!sharesAddress(profile) && item.itemId != R.id.action_favorite) return true
             try {
                 val name = profile.displayName().orEmpty()
                 when (item.itemId) {

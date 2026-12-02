@@ -90,12 +90,13 @@ class QuickToggleShortcut :
         // The "profile" extra comes from an untrusted launching intent (these shortcut
         // activities are reachable by the launcher and by other apps). Validate it against the
         // DB off the main thread, then apply the service action on the main thread. Only honor
-        // a profile id that resolves to a real profile; otherwise fall back to a plain toggle
-        // of the current profile, so a crafted intent cannot pin the user to an arbitrary id.
+        // a profile id that resolves to a real profile that can be the selected one (not Tailcat);
+        // otherwise fall back to a plain toggle of the current profile, so a crafted intent cannot
+        // pin the user to an arbitrary id.
         val requestedId = profileId
         runOnDefaultDispatcher {
             val validProfileId =
-                requestedId.takeIf { it >= 0L && ProfileDatabase.proxyDao.getById(it) != null } ?: -1L
+                requestedId.takeIf { it >= 0L && ProfileDatabase.proxyDao.getById(it)?.isSelectable() == true } ?: -1L
             runOnMainDispatcher {
                 when {
                     state.canStop -> {

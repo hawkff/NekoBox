@@ -19,10 +19,13 @@ import kotlinx.coroutines.runBlocking
 import org.json.JSONObject
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
+import xyz.nekobyte.nekobox.GroupType
+import xyz.nekobyte.nekobox.Key
 import xyz.nekobyte.nekobox.R
 import xyz.nekobyte.nekobox.database.DataStore
 import xyz.nekobyte.nekobox.database.ProfileDatabase
@@ -117,6 +120,11 @@ class TailcatScreensDeviceTest {
             await("the snackbar") { snackbar(scenario) == context.getString(R.string.tailcat_not_selectable) }
             assertEquals(context.getString(R.string.edit), scenario.text(com.google.android.material.R.id.snackbar_action))
             assertEquals(selected, DataStore.selectedProxy)
+            // The address is not shared from the row until sharing asks first.
+            instrumentation.runOnMainSync {
+                val holder = list.getChildViewHolder(row(list, "Mac")!!) as ConfigurationGroupFragment.ConfigurationHolder
+                assertNull(holder.rowMenu(holder.view, mac.id)!!.menu.findItem(R.id.action_share)?.takeIf { it.isVisible })
+            }
 
             // Edit opens the profile's editor.
             instrumentation.runOnMainSync { scenarioView(scenario, com.google.android.material.R.id.snackbar_action)!!.performClick() }
@@ -128,6 +136,62 @@ class TailcatScreensDeviceTest {
             TailcatRowStates.update(JSONObject().put(mac.id.toString(), context.getString(R.string.tailcat_stopped)).toString())
             await("the inert reason") { onMain { row(list, "Mac")?.findViewById<TextView>(R.id.profile_status)?.text?.toString() } == context.getString(R.string.tailcat_stopped) }
             shoot("row-inert-reason.png")
+        }
+    }
+
+    // R1 from every place a row selects: Proxies -> Favorites offers no Connect and no Share, the selection itself is
+    // refused, and the Switch dialog leaves the row out also after a live update.
+    @Test
+    fun noRowSelectsATailcatProfile() {
+        val savedFavorites = DataStore.configurationStore.getString(Key.FAVORITE_PROFILES)
+        val list = ProfileDatabase.groupDao.createGroup(ProxyGroup(name = "Tailcat test list", type = GroupType.PROXIES, userOrder = 1_000_001L))
+        ProfileDatabase.proxyDao.addProxy(
+            ProxyEntity(groupId = list).putBean(
+                SOCKSBean().applyDefaultValues().apply {
+                    serverAddress = "198.51.100.7"
+                    serverPort = 1080
+                },
+            ),
+        )
+        DataStore.updateFavoriteProfiles { it + mac.id }
+        try {
+            ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+                settle()
+                scenario.onActivity { it.displayFragmentWithId(R.id.nav_proxies) }
+                settle()
+                lateinit var proxies: ConfigurationFragment
+                scenario.onActivity {
+                    proxies = it.currentScreen() as ConfigurationFragment
+                    proxies.groupPager.setCurrentItem(proxies.adapter.groupList.indexOfFirst { group -> group.id == FAVORITES_GROUP_ID }, false)
+                }
+                settle()
+                await("the favorite row") { onMain { proxies.adapter.groupFragments[FAVORITES_GROUP_ID]?.configurationListView?.let { row(it, "Mac") } != null } }
+                instrumentation.runOnMainSync {
+                    val rows = proxies.adapter.groupFragments.getValue(FAVORITES_GROUP_ID).configurationListView
+                    val holder = rows.getChildViewHolder(row(rows, "Mac")!!) as ConfigurationGroupFragment.ConfigurationHolder
+                    val menu = holder.rowMenu(holder.view, mac.id)!!.menu
+                    assertNull(menu.findItem(R.string.proxies_connect))
+                    assertNull(menu.findItem(R.id.action_share))
+                    holder.selectProfile(mac.id, connect = true)
+                }
+                await("the refusal") { snackbar(scenario) == context.getString(R.string.tailcat_not_selectable) }
+                assertEquals(selected, DataStore.selectedProxy)
+            }
+
+            ActivityScenario.launch(SwitchActivity::class.java).use { scenario ->
+                settle()
+                lateinit var rows: RecyclerView
+                scenario.onActivity { rows = (it.supportFragmentManager.fragments.first { f -> f is ConfigurationFragment } as ConfigurationFragment).adapter.groupFragments.getValue(group).configurationListView }
+                await("the list") { onMain { row(rows, "Tailcat test main") != null } }
+                assertNull(onMain { row(rows, "Mac") })
+                runBlocking { ProfileManager.postUpdate(mac.id) }
+                settle()
+                assertNull(onMain { row(rows, "Mac") })
+            }
+        } finally {
+            DataStore.configurationStore.putString(Key.FAVORITE_PROFILES, savedFavorites.orEmpty())
+            ProfileDatabase.proxyDao.deleteAll(list)
+            ProfileDatabase.groupDao.deleteById(list)
         }
     }
 
