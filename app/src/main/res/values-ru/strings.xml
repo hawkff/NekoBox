@@ -865,6 +865,13 @@
     <string name="tailcat_changed_meanwhile">Профиль изменился, пока вы его редактировали, поэтому ничего не сохранено. Теперь показаны сохранённые настройки.</string>
     <string name="route_target_gone">Профиль, в который это правило направляет трафик, удалён. Выберите другой.</string>
     <string name="tailcat_target_changed">Профиль %s изменился, пока это окно было открыто. Сохранить правило с ним в нынешнем виде?</string>
+    <string name="tailcat_share_confirm">Любой, кто получит этот адрес, сможет подключиться к вашему компьютеру. Поделиться?</string>
+    <plurals name="tailcat_bulk_share">
+        <item quantity="one">В списке есть адреса Tailcat (%d). Любой, кто их получит, сможет подключиться к вашим компьютерам. Поделиться?</item>
+        <item quantity="few">В списке есть адреса Tailcat (%d). Любой, кто их получит, сможет подключиться к вашим компьютерам. Поделиться?</item>
+        <item quantity="many">В списке есть адреса Tailcat (%d). Любой, кто их получит, сможет подключиться к вашим компьютерам. Поделиться?</item>
+        <item quantity="other">В списке есть адреса Tailcat (%d). Любой, кто их получит, сможет подключиться к вашим компьютерам. Поделиться?</item>
+    </plurals>
     <string name="kill_switch">Kill switch</string>
     <string name="kill_switch_summary">Блокировать трафик, пока VPN подключается, перезапускается или не работает. Со следующего запуска.</string>
     <string name="problem_report_title">Проверьте отчёт перед отправкой</string>

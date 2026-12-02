@@ -24,6 +24,7 @@ import xyz.nekobyte.nekobox.NekoBox
 import xyz.nekobyte.nekobox.R
 import xyz.nekobyte.nekobox.database.GroupManager
 import xyz.nekobyte.nekobox.database.ProfileDatabase
+import xyz.nekobyte.nekobox.database.ProxyEntity
 import xyz.nekobyte.nekobox.database.ProxyGroup
 import xyz.nekobyte.nekobox.databinding.LayoutGroupBinding
 import xyz.nekobyte.nekobox.databinding.LayoutGroupItemBinding
@@ -247,6 +248,19 @@ class GroupFragment :
     }
 
     private fun newGroup() = showNewGroupChoices(requireContext())
+
+    // Archives under Tailcat's type id count too: their links carry the address.
+    private fun tailcatAddresses(profiles: List<ProxyEntity>) = profiles.count { it.type == ProxyEntity.TYPE_TAILCAT }
+
+    // Whoever gets a Tailcat address can connect to that computer: a list with [count] of them asks first.
+    private fun confirmTailcatShare(count: Int, share: () -> Unit) {
+        if (count == 0) return share()
+        MaterialAlertDialogBuilder(requireContext())
+            .setMessage(resources.getQuantityString(R.plurals.tailcat_bulk_share, count, count))
+            .setPositiveButton(R.string.share) { _, _ -> share() }
+            .setNegativeButton(android.R.string.cancel, null)
+            .show()
+    }
 
     private val exportProfiles =
         registerForActivityResult(ActivityResultContracts.CreateDocument()) { data ->
@@ -565,17 +579,33 @@ class GroupFragment :
                 R.id.action_export_clipboard -> {
                     val groupId = proxyGroup.id
                     runOnDefaultDispatcher {
-                        val links = ProfileDatabase.proxyDao.getByGroup(groupId).joinToString("\n") { it.toStdLink(compact = true) }
+                        val profiles = ProfileDatabase.proxyDao.getByGroup(groupId)
+                        val links = profiles.joinToString("\n") { it.toStdLink(compact = true) }
+                        val tailcat = tailcatAddresses(profiles)
                         onMainDispatcher {
-                            NekoBox.trySetPrimaryClip(links)
-                            if (isAdded) snackbar(getString(R.string.copy_toast_msg)).show()
+                            if (isAdded) {
+                                confirmTailcatShare(tailcat) {
+                                    NekoBox.trySetPrimaryClip(links, sensitive = tailcat > 0)
+                                    snackbar(getString(R.string.copy_toast_msg)).show()
+                                }
+                            }
                         }
                     }
                 }
 
                 R.id.action_export_file -> {
-                    exportingGroup = proxyGroup.id
-                    startFilesForResult(exportProfiles, "profiles_${proxyGroup.displayName()}.txt")
+                    val group = proxyGroup
+                    runOnDefaultDispatcher {
+                        val tailcat = tailcatAddresses(ProfileDatabase.proxyDao.getByGroup(group.id))
+                        onMainDispatcher {
+                            if (isAdded) {
+                                confirmTailcatShare(tailcat) {
+                                    exportingGroup = group.id
+                                    startFilesForResult(exportProfiles, "profiles_${group.displayName()}.txt")
+                                }
+                            }
+                        }
+                    }
                 }
 
                 R.id.action_support_url -> requireContext().launchCustomTab(proxyGroup.subscription!!.supportUrl!!)

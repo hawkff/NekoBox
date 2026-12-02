@@ -727,6 +727,11 @@
     <string name="tailcat_changed_meanwhile">This profile changed while you were editing it, so nothing was saved. It shows the stored settings now.</string>
     <string name="route_target_gone">The profile this rule sends traffic to was removed. Pick another one.</string>
     <string name="tailcat_target_changed">%s changed while this was open. Save the rule with it as it is now?</string>
+    <string name="tailcat_share_confirm">Anyone who gets this address can connect to your computer. Share it?</string>
+    <plurals name="tailcat_bulk_share">
+        <item quantity="one">This list contains %d Tailcat address. Anyone who gets it can connect to your computer. Share?</item>
+        <item quantity="other">This list contains %d Tailcat addresses. Anyone who gets them can connect to your computers. Share?</item>
+    </plurals>
 
     <string name="tun_implementation">TUN implementation</string>
     <string name="resolve_destination">Resolve destination</string>

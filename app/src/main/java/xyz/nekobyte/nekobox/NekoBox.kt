@@ -10,6 +10,7 @@ import android.content.res.Configuration
 import android.net.ConnectivityManager
 import android.net.Network
 import android.os.Build
+import android.os.PersistableBundle
 import android.os.PowerManager
 import android.os.StrictMode
 import android.os.UserManager
@@ -242,8 +243,14 @@ class NekoBox :
         fun getClipboardText(): String = clipboard.primaryClip?.takeIf { it.itemCount > 0 }
             ?.getItemAt(0)?.text?.toString() ?: ""
 
-        fun trySetPrimaryClip(clip: String) = try {
-            clipboard.setPrimaryClip(ClipData.newPlainText(null, clip))
+        /** Copies [clip]; a [sensitive] one is kept out of the clipboard's preview and suggestions. */
+        fun trySetPrimaryClip(clip: String, sensitive: Boolean = false) = try {
+            clipboard.setPrimaryClip(
+                ClipData.newPlainText(null, clip).apply {
+                    // ClipDescription.EXTRA_IS_SENSITIVE from Android 13; releases before it read the same key.
+                    if (sensitive) description.extras = PersistableBundle().apply { putBoolean("android.content.extra.IS_SENSITIVE", true) }
+                },
+            )
             true
         } catch (e: RuntimeException) {
             Logs.w(e)

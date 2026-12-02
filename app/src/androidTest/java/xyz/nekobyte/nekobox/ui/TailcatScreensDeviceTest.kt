@@ -1,14 +1,17 @@
 package xyz.nekobyte.nekobox.ui
 
 import android.Manifest
+import android.content.ClipboardManager
 import android.content.Intent
 import android.graphics.Bitmap
 import android.os.Build
 import android.os.SystemClock
 import android.view.View
+import android.view.accessibility.AccessibilityNodeInfo
 import android.widget.Button
 import android.widget.TextView
 import androidx.appcompat.app.AppCompatDelegate
+import androidx.appcompat.widget.PopupMenu
 import androidx.recyclerview.widget.RecyclerView
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -19,6 +22,7 @@ import kotlinx.coroutines.runBlocking
 import org.json.JSONObject
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
@@ -26,6 +30,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import xyz.nekobyte.nekobox.GroupType
 import xyz.nekobyte.nekobox.Key
+import xyz.nekobyte.nekobox.NekoBox
 import xyz.nekobyte.nekobox.R
 import xyz.nekobyte.nekobox.database.DataStore
 import xyz.nekobyte.nekobox.database.ProfileDatabase
@@ -120,11 +125,17 @@ class TailcatScreensDeviceTest {
             await("the snackbar") { snackbar(scenario) == context.getString(R.string.tailcat_not_selectable) }
             assertEquals(context.getString(R.string.edit), scenario.text(com.google.android.material.R.id.snackbar_action))
             assertEquals(selected, DataStore.selectedProxy)
-            // The address is not shared from the row until sharing asks first.
+            // Sharing the address asks first and copies it as sensitive; no configuration is exported.
+            NekoBox.trySetPrimaryClip("before")
             instrumentation.runOnMainSync {
                 val holder = list.getChildViewHolder(row(list, "Mac")!!) as ConfigurationGroupFragment.ConfigurationHolder
-                assertNull(holder.rowMenu(holder.view, mac.id)!!.menu.findItem(R.id.action_share)?.takeIf { it.isVisible })
+                assertNotNull(holder.rowMenu(holder.view, mac.id)!!.menu.findItem(R.id.action_share))
+                val share = holder.shareMenu(holder.view, mac.id)!!.menu
+                assertNull(share.findItem(R.id.action_group_configuration))
+                share.performIdentifierAction(R.id.action_standard_clipboard, 0)
             }
+            confirm(context.getString(R.string.tailcat_share_confirm))
+            await("the copied address") { clip() == (mac.tailcatBean!!.address to true) }
 
             // Edit opens the profile's editor.
             instrumentation.runOnMainSync { scenarioView(scenario, com.google.android.material.R.id.snackbar_action)!!.performClick() }
@@ -139,7 +150,7 @@ class TailcatScreensDeviceTest {
         }
     }
 
-    // R1 from every place a row selects: Proxies -> Favorites offers no Connect and no Share, the selection itself is
+    // R1 from every place a row selects: Proxies -> Favorites offers no Connect, the selection itself is
     // refused, and the Switch dialog leaves the row out also after a live update.
     @Test
     fun noRowSelectsATailcatProfile() {
@@ -171,7 +182,6 @@ class TailcatScreensDeviceTest {
                     val holder = rows.getChildViewHolder(row(rows, "Mac")!!) as ConfigurationGroupFragment.ConfigurationHolder
                     val menu = holder.rowMenu(holder.view, mac.id)!!.menu
                     assertNull(menu.findItem(R.string.proxies_connect))
-                    assertNull(menu.findItem(R.id.action_share))
                     holder.selectProfile(mac.id, connect = true)
                 }
                 await("the refusal") { snackbar(scenario) == context.getString(R.string.tailcat_not_selectable) }
@@ -192,6 +202,33 @@ class TailcatScreensDeviceTest {
             DataStore.configurationStore.putString(Key.FAVORITE_PROFILES, savedFavorites.orEmpty())
             ProfileDatabase.proxyDao.deleteAll(list)
             ProfileDatabase.groupDao.deleteById(list)
+        }
+    }
+
+    // A group's profiles copied as links: with a Tailcat address among them the copy asks first, with the count, and is
+    // sensitive.
+    @Test
+    fun aGroupCopyWithATailcatAddressAsksFirst() {
+        NekoBox.trySetPrimaryClip("before")
+        ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+            settle()
+            scenario.onActivity { it.displayFragmentWithId(R.id.nav_group) }
+            settle()
+            lateinit var groups: GroupFragment
+            scenario.onActivity {
+                groups = it.currentScreen() as GroupFragment
+                groups.groupListView.scrollToPosition(groups.groupAdapter.groupList.indexOfFirst { item -> item.id == group })
+            }
+            fun holder() = (0 until groups.groupListView.childCount).map { groups.groupListView.getChildViewHolder(groups.groupListView.getChildAt(it)) as GroupFragment.GroupHolder }.firstOrNull { it.proxyGroup.id == group }
+            await("the group") { onMain { holder() } != null }
+            instrumentation.runOnMainSync {
+                val holder = holder()!!
+                val menu = PopupMenu(holder.itemView.context, holder.itemView).apply { menuInflater.inflate(R.menu.group_share_menu, menu) }.menu
+                holder.onMenuItemClick(menu.findItem(R.id.action_export_clipboard))
+            }
+            confirm(context.resources.getQuantityString(R.plurals.tailcat_bulk_share, 1, 1))
+            // The SOCKS profile's link and the address, one per line.
+            await("the copied list") { clip()?.let { (text, sensitive) -> sensitive && text.orEmpty().lines().let { it.size == 2 && mac.tailcatBean!!.address in it } } == true }
         }
     }
 
@@ -248,6 +285,17 @@ class TailcatScreensDeviceTest {
         } finally {
             look(savedTheme, savedNight)
         }
+    }
+
+    // Waits for the dialog that says [message] and taps its positive button.
+    private fun confirm(message: String) {
+        await("the dialog") { instrumentation.uiAutomation.rootInActiveWindow?.findAccessibilityNodeInfosByText(message)?.isNotEmpty() == true }
+        instrumentation.uiAutomation.rootInActiveWindow.findAccessibilityNodeInfosByViewId("android:id/button1").single().performAction(AccessibilityNodeInfo.ACTION_CLICK)
+    }
+
+    // The clipboard's text and whether it is marked sensitive.
+    private fun clip() = onMain {
+        context.getSystemService(ClipboardManager::class.java).primaryClip?.let { it.getItemAt(0).text?.toString() to (it.description.extras?.getBoolean("android.content.extra.IS_SENSITIVE") == true) }
     }
 
     private fun row(list: RecyclerView, name: String) = (0 until list.childCount).map(list::getChildAt).firstOrNull { it.findViewById<TextView>(R.id.profile_name)?.text?.toString() == name }
