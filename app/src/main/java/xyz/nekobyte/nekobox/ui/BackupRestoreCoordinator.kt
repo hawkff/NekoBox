@@ -22,6 +22,7 @@ import xyz.nekobyte.nekobox.fmt.tailscale.tailscaleStateFile
 import xyz.nekobyte.nekobox.fmt.tailscale.tailscaleStateIds
 import xyz.nekobyte.nekobox.utils.Util
 import java.io.Closeable
+import java.util.concurrent.Callable
 import java.util.UUID
 
 internal interface BackupRestoreOperations {
@@ -122,13 +123,20 @@ internal suspend fun backupDocument(profiles: Boolean, rules: Boolean, settings:
         // just-changed setting is present in the backup rather than only in the live snapshot.
         DataStore.configurationStore.awaitWrites()
     }
+    // The copy reads profiles, groups and rules in one transaction: a group deleted meanwhile cannot leave its
+    // profiles in it without the group.
+    val tables = if (readOnly) {
+        ProfileDatabase.instance.runInTransaction(Callable { Triple(ProfileDatabase.proxyDao.getAll(), ProfileDatabase.groupDao.allGroups(), ProfileDatabase.rulesDao.allRules()) })
+    } else {
+        null
+    }
     return JSONObject().apply {
         put("version", BackupFormatV2.VERSION)
         if (profiles) {
-            put("profiles", BackupFormatV2.encodeProfiles(if (readOnly) ProfileDatabase.proxyDao.getAll() else profilesForBackup()))
-            put("groups", BackupFormatV2.encodeGroups(ProfileDatabase.groupDao.allGroups()))
+            put("profiles", BackupFormatV2.encodeProfiles(tables?.first ?: profilesForBackup()))
+            put("groups", BackupFormatV2.encodeGroups(tables?.second ?: ProfileDatabase.groupDao.allGroups()))
         }
-        if (rules) put("rules", BackupFormatV2.encodeRules(ProfileDatabase.rulesDao.allRules()))
+        if (rules) put("rules", BackupFormatV2.encodeRules(tables?.third ?: ProfileDatabase.rulesDao.allRules()))
         if (settings) put("settings", BackupFormatV2.encodeSettings(PublicDatabase.kvPairDao.all()))
     }
 }
