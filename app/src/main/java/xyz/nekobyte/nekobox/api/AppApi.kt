@@ -261,7 +261,8 @@ internal class AppApi(
             }
             restoreBackup(content, profiles, rules, settings, validate)
             val recoveryId = try {
-                BackupRecovery(context).restore(content, BackupSections(profiles, rules, settings))
+                // A screen restore may run first; the service still has to be stopped when this one writes.
+                BackupRecovery(context).restore(content, BackupSections(profiles, rules, settings)) { requireStopped() }
             } catch (e: RestartPendingException) {
                 reject("restart_pending", e.message.orEmpty())
             } catch (_: BackupTooLargeException) {

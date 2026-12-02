@@ -615,17 +615,24 @@ class BackupFragment : NamedFragment(R.layout.layout_backup) {
                 Logs.w(e)
                 e
             }
+            // The data is written: restart first, whatever happens to the screen meanwhile.
+            if (failure == null) restartAfterRestore(activity)
+            // Only a failure that began to write leaves sections replaced; it names the copy made before it.
+            val message = when (failure) {
+                null -> null
+
+                is RestoreFailedException -> {
+                    val made = recovery.copies().firstOrNull { it.id == failure.recoveryId }?.time ?: System.currentTimeMillis()
+                    activity.getString(R.string.restore_partial, failure.readableMessage, DateUtils.formatDateTime(activity, made, DateUtils.FORMAT_SHOW_DATE or DateUtils.FORMAT_SHOW_TIME))
+                }
+
+                else -> activity.getString(R.string.restore_nothing_changed, failure.readableMessage)
+            }
             onMainDispatcher {
                 dialog.dismiss()
                 showCopies()
-                failure?.let {
-                    // Only a failure that began to write leaves sections replaced.
-                    val message = if (it is RestoreFailedException) R.string.restore_partial else R.string.restore_nothing_changed
-                    MessageStore.showMessage(activity, activity.getString(message, it.readableMessage))
-                }
+                message?.let { MessageStore.showMessage(activity, it) }
             }
-            // The data is written: restart even if the screen was rebuilt meanwhile.
-            if (failure == null) restartAfterRestore(activity)
         }
     }
 

@@ -127,8 +127,9 @@ class BackupRestoreDeviceTest {
                 val made = context.getString(R.string.restore_copy_made, DateUtils.formatDateTime(context, recovery.copies().first().time, DateUtils.FORMAT_SHOW_DATE or DateUtils.FORMAT_SHOW_TIME))
                 lateinit var copyButton: Button
                 await {
-                    scenario.onActivity { copyButton = it.findViewById<ViewGroup>(R.id.restore_copy_list).getChildAt(0) as Button }
-                    copyButton.isShown && copyButton.text.toString() == made
+                    var newest: Button? = null
+                    scenario.onActivity { newest = it.findViewById<ViewGroup>(R.id.restore_copy_list).getChildAt(0) as? Button }
+                    newest?.takeIf { button -> button.isShown && button.text.toString() == made }?.also { button -> copyButton = button } != null
                 }
                 instrumentation.runOnMainSync { copyButton.requestRectangleOnScreen(Rect(0, 0, copyButton.width, copyButton.height), true) }
                 shoot("copies.png")
@@ -149,9 +150,12 @@ class BackupRestoreDeviceTest {
             BackupFragment.restartAfterRestore = ::triggerFullRestart
             BackupRecovery.restartPending = false
             // Whatever failed, the profiles and rules this test replaced go back: from the first copy it made.
-            recovery.copies().lastOrNull { it.id !in earlierCopies }?.takeIf { state() != before }?.let { copy ->
-                runBlocking { recovery.restore(recovery.readCopy(copy.id), BackupSections(profiles = true, rules = true, settings = false)) }
-            }
+            // A failure here must not hide the test's own, nor skip the cleanup below.
+            runCatching {
+                recovery.copies().lastOrNull { it.id !in earlierCopies }?.takeIf { state() != before }?.let { copy ->
+                    runBlocking { recovery.restore(recovery.readCopy(copy.id), BackupSections(profiles = true, rules = true, settings = false)) }
+                }
+            }.onFailure { android.util.Log.e("BackupRestoreDeviceTest", "Could not put the replaced data back", it) }
             DataStore.configurationStore.remove(CANARY)
             ProfileDatabase.proxyDao.deleteByIds(listOf(profile, node))
             ProfileDatabase.groupDao.deleteById(group)

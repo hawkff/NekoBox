@@ -400,8 +400,9 @@ open class RoomPreferenceDataStore(
     private fun replaceRows(values: List<KeyValuePair>, keepLocal: (String) -> Boolean): List<KeyValuePair> {
         var kept = emptyList<KeyValuePair>()
         val replace = {
-            // Read in the same transaction, so a kept row written just before is not lost.
-            kept = kvPairDao.all().filter { keepLocal(it.key) }
+            // Read in the same transaction, so a kept row written just before is not lost. One that no longer
+            // reads is not kept: the snapshot could not hold it after the rows are replaced.
+            kept = kvPairDao.all().filter { keepLocal(it.key) && runCatching { it.validateValue() }.isSuccess }
             kvPairDao.reset()
             kvPairDao.insert(values + kept)
         }
