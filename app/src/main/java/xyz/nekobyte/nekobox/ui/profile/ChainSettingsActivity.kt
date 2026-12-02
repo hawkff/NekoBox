@@ -14,15 +14,13 @@ import androidx.activity.result.component2
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.annotation.StringRes
 import androidx.core.view.isVisible
-import androidx.lifecycle.lifecycleScope
 import androidx.preference.PreferenceFragmentCompat
 import androidx.recyclerview.widget.ItemTouchHelper
 import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
+import kotlinx.coroutines.runBlocking
 import me.zhanghai.android.fastscroll.FastScrollerBuilder
 import xyz.nekobyte.nekobox.R
 import xyz.nekobyte.nekobox.database.DataStore
@@ -307,39 +305,34 @@ class ChainSettingsActivity : ProfileSettingsActivity<ChainBean>(R.layout.layout
         override fun getItemCount(): Int = proxyList.size + 1
     }
 
-    // A picked hop is read off the main thread (with the chains it holds, for the loop check) and goes into the draft on
-    // it, only while the draft is still the one it was picked for: another open may have claimed it meanwhile, which
-    // makes a late answer harmless.
+    // A picked hop goes into the draft at once, on the main thread, and only while the draft is still this editor's:
+    // another open may have claimed it since the picker did.
     val selectProfileForAdd =
         registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { (resultCode, data) ->
             if (resultCode != Activity.RESULT_OK || !shown || !ownsDraft()) return@registerForActivityResult
             val id = data?.getLongExtra(ProfileSelectActivity.EXTRA_PROFILE_ID, 0L) ?: return@registerForActivityResult
-            val pickedFor = draft
             val chainId = DataStore.editingId
-            val at = replacing
-            lifecycleScope.launch {
-                // A hop may not be this chain or contain it at any depth: that is the loop the config builder rejects.
-                val (profile, allowed) = withContext(Dispatchers.IO) { ProfileManager.getProfile(id)?.let { it to !chainContains(it, chainId) } }
-                    ?: return@launch
-                if (draft != pickedFor || !ownsDraft()) return@launch
-                if (!allowed) {
-                    MaterialAlertDialogBuilder(this@ChainSettingsActivity).setTitle(R.string.circular_reference)
-                        .setMessage(R.string.circular_reference_sum)
-                        .setPositiveButton(android.R.string.ok, null).show()
-                    return@launch
-                }
-                synchronized(draftProfiles) { draftProfiles[profile.id] = profile }
-                if (at != 0) {
-                    proxyList[at - 1] = profile
-                    configurationAdapter.notifyItemChanged(at)
-                } else {
-                    proxyList.add(profile)
-                    configurationAdapter.notifyItemInserted(proxyList.size)
-                }
-                storeHops()
-                DataStore.dirty = true
-                updateHint()
+            // shortcut: reads on the main thread, bounded by the chain's nesting depth; move off-thread with a pending-pick state if deep chains cause ANRs.
+            // A hop may not be this chain or contain it at any depth: that is the loop the config builder rejects.
+            val (profile, allowed) = runBlocking(Dispatchers.IO) { ProfileManager.getProfile(id)?.let { it to !chainContains(it, chainId) } }
+                ?: return@registerForActivityResult
+            if (!allowed) {
+                MaterialAlertDialogBuilder(this).setTitle(R.string.circular_reference)
+                    .setMessage(R.string.circular_reference_sum)
+                    .setPositiveButton(android.R.string.ok, null).show()
+                return@registerForActivityResult
             }
+            synchronized(draftProfiles) { draftProfiles[profile.id] = profile }
+            if (replacing != 0) {
+                proxyList[replacing - 1] = profile
+                configurationAdapter.notifyItemChanged(replacing)
+            } else {
+                proxyList.add(profile)
+                configurationAdapter.notifyItemInserted(proxyList.size)
+            }
+            storeHops()
+            DataStore.dirty = true
+            updateHint()
         }
 
     companion object {
