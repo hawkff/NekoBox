@@ -257,6 +257,22 @@ class BackupRecoveryTest {
     }
 
     @Test
+    fun aRefusedReplacementKeepsEveryCopyUntilARestoreSucceeds() = runBlocking {
+        val data = FakeData()
+        val recovery = BackupRecovery(context, data, data::document)
+        val ids = (1..3).map { recovery.restore(backup("restore-$it"), rulesOnly) }
+        // The replacement refuses before it changes anything: its copy is kept, and nothing is pruned.
+        data.refuseProfiles = true
+        val refused = assertThrows(RestoreFailedException::class.java) { runBlocking { recovery.restore(backup("b"), all) } }.recoveryId
+        assertEquals(listOf(refused) + ids.reversed(), recovery.copies().map { it.id })
+
+        // The retry finds the data unchanged, reuses that copy, and once it succeeds the newest three stay.
+        data.refuseProfiles = false
+        assertEquals(refused, recovery.restore(backup("b"), all))
+        assertEquals(listOf(refused, ids[2], ids[1]), recovery.copies().map { it.id })
+    }
+
+    @Test
     fun aRestoreThatDoesNotGrowTheDataNeedsNoHeadroom() = runBlocking {
         val data = FakeData()
         val base = data.document().put("padding", "").toString().toByteArray().size
@@ -357,6 +373,7 @@ class BackupRecoveryTest {
         val calls = mutableListOf<String>()
         var onRules: suspend () -> Unit = {}
         var leaseCloses: () -> Unit = {}
+        var refuseProfiles = false
         var documents = 0
         var profiles = listOf(
             ProxyEntity(id = 1L, groupId = 2L).putBean(
@@ -390,6 +407,7 @@ class BackupRecoveryTest {
 
         override suspend fun replaceProfiles(profiles: List<ProxyEntity>, groups: List<ProxyGroup>, prepared: Closeable) {
             calls += "profiles"
+            check(!refuseProfiles) { "profiles refused" }
             this.profiles = profiles
             this.groups = groups
         }

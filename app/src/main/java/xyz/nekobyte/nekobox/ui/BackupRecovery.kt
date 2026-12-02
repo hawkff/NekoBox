@@ -152,10 +152,8 @@ internal class BackupRecovery(
             return id
         }
 
-        fun pruneOlder() {
-            if (staged == null) return
-            copyFiles().drop(KEPT_COPIES).forEach { it.delete() }
-        }
+        // Also when this copy was reused: a refused restore before it may have left one copy more.
+        fun pruneOlder() = copyFiles().drop(KEPT_COPIES).forEach { it.delete() }
     }
 
     private suspend fun prepareCopy(decoded: DecodedBackup): Candidate {
