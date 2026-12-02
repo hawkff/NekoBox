@@ -846,6 +846,7 @@
         <item quantity="other">%d groups</item>
     </plurals>
     <string name="restore_nothing_changed">Nothing was restored or changed: %s</string>
+    <string name="restore_stopped_nothing_changed">The VPN was asked to stop for the restore, but no data was changed: %s</string>
     <string name="restore_too_large">After this restore the data could take %1$s, more than the %2$s a copy made before a restore can hold, so no copy could restore it. Restore fewer sections, or remove profiles or settings first.</string>
     <string name="restore_tailscale_identities">Replacing profiles can cost Tailscale profiles their node identity: they then sign in again as new devices. Copies made before a restore do not hold node identities.</string>
     <string name="restore_copies">Copies made before a restore</string>

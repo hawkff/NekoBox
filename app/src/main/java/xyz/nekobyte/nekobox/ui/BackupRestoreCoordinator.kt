@@ -33,15 +33,18 @@ internal interface BackupRestoreOperations {
     suspend fun replaceSettings(settings: List<KeyValuePair>)
 }
 
+/** Waits until the service has stopped, as a restore needs before it writes; Stopping is still busy. */
+internal suspend fun awaitServiceStopped(timeoutMillis: Long = 10_000) = check(
+    withTimeoutOrNull(timeoutMillis) {
+        while (DataStore.serviceState.ownsTailscaleState) delay(100)
+        true
+    } == true,
+) { "Service is still stopping. Wait for it to stop and retry the restore." }
+
 internal object DatabaseBackupRestoreOperations : BackupRestoreOperations {
     override suspend fun replaceProfiles(profiles: List<ProxyEntity>, groups: List<ProxyGroup>) {
-        // Stopping is still busy. A timeout must fail before *any* selected section mutates.
-        check(
-            withTimeoutOrNull(10_000) {
-                while (DataStore.serviceState.ownsTailscaleState) delay(100)
-                true
-            } == true,
-        ) { "Service is still stopping. Wait for it to stop and retry the restore." }
+        // A timeout must fail before *any* selected section mutates.
+        awaitServiceStopped()
         var lease: Closeable? = null
         val staged = ArrayList<Long>()
         var orphans = emptySet<Long>()

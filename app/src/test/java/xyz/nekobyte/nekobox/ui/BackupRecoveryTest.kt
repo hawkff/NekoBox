@@ -13,6 +13,7 @@ import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Before
@@ -21,11 +22,15 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
+import xyz.nekobyte.nekobox.R
+import xyz.nekobyte.nekobox.bg.BaseService
+import xyz.nekobyte.nekobox.database.DataStore
 import xyz.nekobyte.nekobox.database.ProxyEntity
 import xyz.nekobyte.nekobox.database.ProxyGroup
 import xyz.nekobyte.nekobox.database.RuleEntity
 import xyz.nekobyte.nekobox.database.preference.KeyValuePair
 import xyz.nekobyte.nekobox.fmt.socks.SOCKSBean
+import xyz.nekobyte.nekobox.fmt.tailscale.TailscaleBean
 import xyz.nekobyte.nekobox.ktx.MAX_BACKUP_BYTES
 
 @RunWith(RobolectricTestRunner::class)
@@ -178,6 +183,72 @@ class BackupRecoveryTest {
         recovery.restore(rules(3), rulesOnly)
         assertEquals(listOf("rules"), data.calls)
         assertTrue(data.document().toString().length < MAX_BACKUP_BYTES)
+    }
+
+    @Test
+    fun aServiceThatDoesNotStopInTimeLeavesEveryCopy() = runBlocking {
+        val data = FakeData()
+        val recovery = BackupRecovery(context, data, data::document)
+        val ids = (1..3).map { recovery.restore(backup("restore-$it"), rulesOnly) }
+        data.calls.clear()
+        DataStore.serviceState = BaseService.State.Stopping
+        try {
+            assertThrows(IllegalStateException::class.java) { runBlocking { recovery.restore(backup("late"), all) { awaitServiceStopped(timeoutMillis = 300) } } }
+        } finally {
+            DataStore.serviceState = BaseService.State.Idle
+        }
+        assertEquals(ids.reversed(), recovery.copies().map { it.id })
+        assertEquals(ids.map { "$it.json" }.toSet(), recovery.directory.list()!!.toSet())
+        assertEquals(emptyList<String>(), data.calls)
+    }
+
+    @Test
+    fun aCopyThatCannotBeKeptAfterTheStopSaysTheVpnWasStopped() = runBlocking {
+        val data = FakeData()
+        val recovery = BackupRecovery(context, data, data::document)
+        val ids = (1..3).map { recovery.restore(backup("restore-$it"), rulesOnly) }
+        data.calls.clear()
+        var stopRequested = false
+        val failure = runCatching {
+            recovery.restore(backup("lost"), all) {
+                stopRequested = true
+                // The staged copy disappears before it is published.
+                recovery.directory.listFiles()!!.filter { it.name.endsWith(".tmp") }.forEach { it.delete() }
+            }
+        }.exceptionOrNull() as Exception
+
+        assertEquals(R.string.restore_stopped_nothing_changed, restoreFailureText(failure, stopRequested))
+        assertEquals(R.string.restore_nothing_changed, restoreFailureText(failure, stopRequested = false))
+        assertEquals(ids.reversed(), recovery.copies().map { it.id })
+        assertEquals(emptyList<String>(), data.calls)
+    }
+
+    @Test
+    fun theSizeCheckCountsTheMarkerARestoredTailscaleRowGetsUpToTheLastByte() = runBlocking {
+        fun node(uuid: String) = ProxyEntity(id = 5L, groupId = 2L, uuid = uuid).putBean(TailscaleBean().apply { initializeDefaultValues() })
+        fun incoming(uuid: String) = FakeData("a").apply { profiles = profiles + node(uuid) }.document()
+        fun decoded(content: JSONObject) = decodeBackup(content, profile = true, rule = false, setting = false)
+        val restore = BackupSections(profiles = true, rules = false, settings = false)
+        // The copy before the restore, with an empty padding that each test run fills byte by byte.
+        val current = FakeData().document().put("padding", "")
+        val currentBytes = current.toString().toByteArray().size
+        // A blank marker gets a 36-character one at commit: it counts as if it were there already.
+        val projected = projectedCopyBytes(current, currentBytes, decoded(incoming("")))
+        assertEquals(projectedCopyBytes(current, currentBytes, decoded(incoming("0".repeat(36)))), projected)
+        val headroom = MAX_BACKUP_BYTES - projected
+
+        for ((padding, fits) in listOf(headroom to true, headroom + 1 to false)) {
+            clean()
+            val data = FakeData()
+            val recovery = BackupRecovery(context, data) { data.document().put("padding", "x".repeat(padding.toInt())) }
+            val result = runCatching { recovery.restore(incoming(""), restore) }.exceptionOrNull()
+            if (fits) {
+                assertNull("$padding", result)
+            } else {
+                assertTrue("$padding: $result", result is RestoreTooLargeException)
+                assertEquals(emptyList<String>(), data.calls)
+            }
+        }
     }
 
     @Test

@@ -71,6 +71,17 @@ internal fun backupFileName(now: Date = Date()): String {
     return "nekobox_backup_$timestamp.json"
 }
 
+/**
+ * What a failed restore says: only a failure that began to write leaves sections replaced (and names the copy made
+ * before it); one after the VPN was asked to stop says so, since that stop was a change.
+ */
+@StringRes
+internal fun restoreFailureText(failure: Exception, stopRequested: Boolean) = when {
+    failure is RestoreFailedException -> R.string.restore_partial
+    stopRequested -> R.string.restore_stopped_nothing_changed
+    else -> R.string.restore_nothing_changed
+}
+
 class BackupFragment : NamedFragment(R.layout.layout_backup) {
     companion object {
         // Device tests stay in the process a restore would restart.
@@ -597,8 +608,8 @@ class BackupFragment : NamedFragment(R.layout.layout_backup) {
     }
 
     /**
-     * Restores behind a progress dialog. The service stops only once the sections decoded and the copy is kept; then
-     * the app restarts. A failure says whether anything changed.
+     * Restores behind a progress dialog. The VPN is asked to stop only once the sections decoded and the copy is
+     * verified, and the restore waits until it has; then the app restarts. A failure says what changed.
      */
     private fun runRestore(activity: FragmentActivity, recovery: BackupRecovery, content: JSONObject, sections: BackupSections) {
         val binding = LayoutProgressBinding.inflate(layoutInflater)
@@ -608,8 +619,13 @@ class BackupFragment : NamedFragment(R.layout.layout_backup) {
             .setCancelable(false)
             .show()
         runOnDefaultDispatcher {
+            var stopRequested = false
             val failure = try {
-                recovery.restore(content, sections, restartAfter = true) { onMainDispatcher { NekoBox.stopService() } }
+                recovery.restore(content, sections, restartAfter = true) {
+                    stopRequested = true
+                    onMainDispatcher { NekoBox.stopService() }
+                    awaitServiceStopped()
+                }
                 null
             } catch (e: Exception) {
                 Logs.w(e)
@@ -617,7 +633,6 @@ class BackupFragment : NamedFragment(R.layout.layout_backup) {
             }
             // The data is written: restart first, whatever happens to the screen meanwhile.
             if (failure == null) restartAfterRestore(activity)
-            // Only a failure that began to write leaves sections replaced; it names the copy made before it.
             val message = when (failure) {
                 null -> null
 
@@ -626,7 +641,7 @@ class BackupFragment : NamedFragment(R.layout.layout_backup) {
                     activity.getString(R.string.restore_partial, failure.readableMessage, DateUtils.formatDateTime(activity, made, DateUtils.FORMAT_SHOW_DATE or DateUtils.FORMAT_SHOW_TIME))
                 }
 
-                else -> activity.getString(R.string.restore_nothing_changed, failure.readableMessage)
+                else -> activity.getString(restoreFailureText(failure, stopRequested), failure.readableMessage)
             }
             onMainDispatcher {
                 dialog.dismiss()

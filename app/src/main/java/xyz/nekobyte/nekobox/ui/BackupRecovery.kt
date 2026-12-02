@@ -7,6 +7,7 @@ import kotlinx.coroutines.sync.withLock
 import org.json.JSONArray
 import org.json.JSONObject
 import xyz.nekobyte.nekobox.R
+import xyz.nekobyte.nekobox.database.ProxyEntity
 import xyz.nekobyte.nekobox.ktx.MAX_BACKUP_BYTES
 import xyz.nekobyte.nekobox.ktx.app
 import xyz.nekobyte.nekobox.ktx.readTextBounded
@@ -21,6 +22,24 @@ internal data class RestoreCopy(val id: String, val time: Long)
 
 /** A restore that failed after it began to write; [recoveryId] names the copy made just before it. */
 internal class RestoreFailedException(val recoveryId: String, cause: Throwable) : Exception(cause.message, cause)
+
+/**
+ * The size of a copy after the restore of [decoded], wherever it stops: the [current] copy of [currentBytes] with each
+ * commit step at its larger size, before or after. Profiles and groups are one step.
+ */
+internal fun projectedCopyBytes(current: JSONObject, currentBytes: Int, decoded: DecodedBackup): Long {
+    fun size(array: JSONArray?) = array?.toString()?.toByteArray(Charsets.UTF_8)?.size?.toLong() ?: 0L
+    fun step(sections: Map<String, JSONArray>, generated: Long = 0L) = maxOf(0L, sections.values.sumOf { size(it) } + generated - sections.keys.sumOf { size(current.optJSONArray(it)) })
+    return currentBytes + listOfNotNull(
+        decoded.profiles?.let { profiles ->
+            // replaceProfiles gives a restored Tailscale row it does not keep a new marker, a 36-character UUID.
+            val markers = profiles.filter { it.type == ProxyEntity.TYPE_TAILSCALE }.sumOf { maxOf(0, 36 - (JSONObject.quote(it.uuid).length - 2)).toLong() }
+            step(mapOf("profiles" to BackupFormatV2.encodeProfiles(profiles), "groups" to BackupFormatV2.encodeGroups(decoded.groups!!)), markers)
+        },
+        decoded.rules?.let { step(mapOf("rules" to BackupFormatV2.encodeRules(it))) },
+        decoded.settings?.let { step(mapOf("settings" to BackupFormatV2.encodeSettings(it))) },
+    ).sum()
+}
 
 /** Refused before any change: the data a restore could leave would not fit a copy made before the next one. */
 internal class RestoreTooLargeException(private val size: Long) : IOException("After this restore the data could take $size bytes, over the $MAX_BACKUP_BYTES bytes a copy made before a restore can hold") {
@@ -117,9 +136,7 @@ internal class BackupRecovery(
         val bytes = current.toString().toByteArray(Charsets.UTF_8)
         if (bytes.size > MAX_BACKUP_BYTES) throw BackupTooLargeException(bytes.size.toLong())
         // Whichever section the restore stops at, the data it leaves has to fit a copy, or no copy could restore it.
-        val projected = bytes.size + incomingSections(decoded).sumOf { incoming ->
-            maxOf(0L, incoming.values.sumOf { size(it) } - incoming.keys.sumOf { size(current.optJSONArray(it)) })
-        }
+        val projected = projectedCopyBytes(current, bytes.size, decoded)
         if (projected > MAX_BACKUP_BYTES) throw RestoreTooLargeException(projected)
         runCatching { decodeBackup(JSONObject(bytes.toString(Charsets.UTF_8)), profile = true, rule = true, setting = true) }
             .onFailure { throw IllegalStateException("The copy of the current data does not restore: ${it.message}", it) }
@@ -139,15 +156,6 @@ internal class BackupRecovery(
         }
         return Candidate(id, staged)
     }
-
-    /** The arrays each section writes, one map per commit step: profiles and groups are replaced together. */
-    private fun incomingSections(decoded: DecodedBackup) = listOfNotNull(
-        decoded.profiles?.let { mapOf("profiles" to BackupFormatV2.encodeProfiles(it), "groups" to BackupFormatV2.encodeGroups(decoded.groups!!)) },
-        decoded.rules?.let { mapOf("rules" to BackupFormatV2.encodeRules(it)) },
-        decoded.settings?.let { mapOf("settings" to BackupFormatV2.encodeSettings(it)) },
-    )
-
-    private fun size(array: JSONArray?) = array?.toString()?.toByteArray(Charsets.UTF_8)?.size?.toLong() ?: 0L
 
     private fun copyFiles() = directory.listFiles().orEmpty().filter { it.isFile && COPY_NAME.matches(it.name) }.sortedByDescending { it.lastModified() }
 
