@@ -62,11 +62,17 @@ internal class BackupRecovery(
         val bytes = snapshot().toString().toByteArray(Charsets.UTF_8)
         // The copy has to be restorable, and read back intact, before anything is replaced.
         if (bytes.size > MAX_BACKUP_BYTES) throw BackupTooLargeException(bytes.size.toLong())
-        recovery.outputStream().use { output ->
-            output.write(bytes)
-            output.fd.sync()
+        try {
+            recovery.outputStream().use { output ->
+                output.write(bytes)
+                output.fd.sync()
+            }
+            check(recovery.readBytes().contentEquals(bytes)) { "The recovery copy did not read back" }
+        } catch (e: Exception) {
+            // A partial copy holds credentials and would count as the newest one.
+            recovery.delete()
+            throw e
         }
-        check(recovery.readBytes().contentEquals(bytes)) { "The recovery copy did not read back" }
         // Their times only count up, whatever the clock does (restores run one at a time), so the order of the copies
         // is the order of the restores.
         val older = directory.listFiles().orEmpty().filter { it.isFile && it.extension == "json" && it != recovery }
