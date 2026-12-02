@@ -287,6 +287,16 @@ class ConfigBuilderTailcatTest {
         assertTrue(outbounds(JSONObject(build().config)).any { it.getString("tag") == "tun-in-1" })
     }
 
+    // An imported address has no name, so it shows as server.tailcat, which the boundary's rules name.
+    @Test
+    fun anUnnamedProfile_runsUnderATagOtherThanServerTailcat() {
+        tailcat("", "test.ssh")
+        val result = build()
+        val tag = outbounds(JSONObject(result.config)).single { it.getString("type") == "tailcat" }.getString("tag")
+        assertEquals("${TailcatBean.SERVER_NAME}-1", tag)
+        assertJson(serverRule(tag, 10001), routeRules(JSONObject(result.config))[1])
+    }
+
     @Test
     fun profilesNamedLikeTheTunnelInbound_onlyTheTailcatOneIsRenamed() {
         main = socks("tun-in")
