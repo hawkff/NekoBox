@@ -28,13 +28,14 @@ class LocalApiDeviceTest {
         var groupId: Long? = null
         try {
             var ready = false
-            repeat(100) {
+            // Destructive commands need the service seen Stopped, which a cold :bg process can take seconds to report.
+            repeat(200) {
                 if (!ready) {
-                    ready = runCatching { call(config, "app.status").has("package") }.getOrDefault(false)
+                    ready = runCatching { call(config, "app.status").getString("serviceState") == "Stopped" }.getOrDefault(false)
                     if (!ready) Thread.sleep(100)
                 }
             }
-            assertTrue("API did not start", ready)
+            assertTrue("API or its service connection did not start", ready)
             assertEquals(401, exchange(config.port, "GET /v1", null, null).first)
             val catalog = call(config, "api.describe").getJSONObject("commands")
             assertTrue(catalog.has("profiles.create"))

@@ -6,106 +6,234 @@ import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.parcelize.parcelableCreator
 import org.json.JSONArray
 import org.json.JSONObject
+import xyz.nekobyte.nekobox.bg.BaseService
 import xyz.nekobyte.nekobox.database.DataStore
 import xyz.nekobyte.nekobox.database.ProfileDatabase
 import xyz.nekobyte.nekobox.database.ProxyEntity
 import xyz.nekobyte.nekobox.database.ProxyGroup
 import xyz.nekobyte.nekobox.database.RuleEntity
 import xyz.nekobyte.nekobox.database.preference.KeyValuePair
+import xyz.nekobyte.nekobox.database.preference.PublicDatabase
 import xyz.nekobyte.nekobox.fmt.tailscale.acquireTailscaleState
+import xyz.nekobyte.nekobox.fmt.tailscale.profilesForBackup
 import xyz.nekobyte.nekobox.fmt.tailscale.recoverTailscaleRestore
 import xyz.nekobyte.nekobox.fmt.tailscale.retainsTailscaleIdentity
 import xyz.nekobyte.nekobox.fmt.tailscale.stageTailscaleRestore
 import xyz.nekobyte.nekobox.fmt.tailscale.tailscaleStateFile
 import xyz.nekobyte.nekobox.fmt.tailscale.tailscaleStateIds
+import xyz.nekobyte.nekobox.ktx.Logs
 import xyz.nekobyte.nekobox.utils.Util
 import java.io.Closeable
 import java.util.UUID
 
 internal interface BackupRestoreOperations {
-    suspend fun replaceProfiles(profiles: List<ProxyEntity>, groups: List<ProxyGroup>)
+    /**
+     * What replacing [profiles] needs held, taken before the restore's transaction, after [confirmStopped] checked the
+     * service in the caller's own terms.
+     */
+    suspend fun prepareProfiles(profiles: List<ProxyEntity>, confirmStopped: suspend () -> Unit = serviceNotRunning): Closeable = Closeable {}
 
-    suspend fun replaceRules(rules: List<RuleEntity>)
-
-    suspend fun replaceSettings(settings: List<KeyValuePair>)
+    /**
+     * Replaces the sections of [decoded] in one write transaction, while [prepared] (from [prepareProfiles]) is held.
+     * [copy] runs first inside it with all current data and may refuse by throwing. A failure before the commit rolls
+     * back: no section is replaced. Settings live in another database file and commit just before the profiles and
+     * rules, so a crash between the two commits can leave the new settings with the old profiles; the copy restores
+     * either part. Another writer commits either before the transaction, and is in what [copy] gets, or after it.
+     * Returns the work left after the commit, for the caller to run while [prepared] is still held.
+     */
+    suspend fun replace(decoded: DecodedBackup, prepared: Closeable?, copy: (current: JSONObject) -> Unit): () -> Unit
 }
 
+/**
+ * Waits until the screen has seen the service Stopped, as a restore from it needs before it writes. Idle only means
+ * the screen is not bound, which says nothing about the service.
+ */
+internal suspend fun awaitServiceStopped(timeoutMillis: Long = 10_000) = check(
+    withTimeoutOrNull(timeoutMillis) {
+        while (DataStore.serviceState != BaseService.State.Stopped) delay(100)
+        true
+    } == true,
+) { "The VPN has not stopped yet. Wait for it to stop and retry the restore." }
+
+/** Waits while this process sees the service running or stopping; Idle (not bound here) does not wait. */
+internal suspend fun awaitServiceNotRunning() = check(
+    withTimeoutOrNull(10_000) {
+        while (DataStore.serviceState.ownsTailscaleState) delay(100)
+        true
+    } == true,
+) { "Service is still stopping. Wait for it to stop and retry the restore." }
+
+/** The second stop check for a caller without a service state of its own. */
+internal val serviceNotRunning: suspend () -> Unit = { awaitServiceNotRunning() }
+
 internal object DatabaseBackupRestoreOperations : BackupRestoreOperations {
-    override suspend fun replaceProfiles(profiles: List<ProxyEntity>, groups: List<ProxyGroup>) {
-        // Stopping is still busy. A timeout must fail before *any* selected section mutates.
-        check(
-            withTimeoutOrNull(10_000) {
-                while (DataStore.serviceState.ownsTailscaleState) delay(100)
-                true
-            } == true,
-        ) { "Service is still stopping. Wait for it to stop and retry the restore." }
-        var lease: Closeable? = null
+    /** The node lease of every Tailscale profile a profile restore touches, and the ids it covers. */
+    private class TailscaleRestoreLease(val ids: Set<Long>, lease: Closeable) : Closeable by lease
+
+    override suspend fun prepareProfiles(profiles: List<ProxyEntity>, confirmStopped: suspend () -> Unit): Closeable {
+        // The second stop check: the screen's observed Stopped, the API's binder state. A failure here comes before
+        // *any* selected section mutates.
+        confirmStopped()
+        val ids = ProfileDatabase.proxyDao.getIdsByType(ProxyEntity.TYPE_TAILSCALE).toSet() +
+            profiles.filter { it.type == ProxyEntity.TYPE_TAILSCALE }.map { it.id } + tailscaleStateIds()
+        // A probe or a running node holding one refuses the restore here, before its transaction.
+        return TailscaleRestoreLease(ids, acquireTailscaleState(ids))
+    }
+
+    override suspend fun replace(decoded: DecodedBackup, prepared: Closeable?, copy: (current: JSONObject) -> Unit): () -> Unit {
+        // Earlier write-through settings land before the transaction, so they are in the copy.
+        DataStore.configurationStore.awaitWrites()
         val staged = ArrayList<Long>()
         var orphans = emptySet<Long>()
         try {
-            try {
-                ProfileDatabase.instance.runInTransaction {
-                    val previous = ProfileDatabase.proxyDao.getEntities(ProfileDatabase.proxyDao.getIdsByType(ProxyEntity.TYPE_TAILSCALE))
-                        .associateBy { it.id }
-                    val restored = profiles.filter { it.type == ProxyEntity.TYPE_TAILSCALE }
-                    val ids = previous.keys + restored.map { it.id } + tailscaleStateIds()
-                    // Keep locks through commit and filesystem completion, including rollback.
-                    lease = acquireTailscaleState(ids)
-                    val kept = restored.filter { retainsTailscaleIdentity(previous[it.id], it) }.map { it.id }.toSet()
-                    restored.filter { it.id !in kept }.forEach { it.uuid = UUID.randomUUID().toString() }
-                    val replacements = restored.associateBy { it.id }
-                    orphans = ids - previous.keys - replacements.keys
-                    for (id in ids - kept - orphans) {
-                        staged += id
-                        stageTailscaleRestore(id, previous[id]?.uuid, replacements[id]?.uuid)
+            // The settings database nests inside the profile database's transaction when settings are replaced; both
+            // stay open from the copy's read to the replacement.
+            ProfileDatabase.instance.runInTransaction {
+                fun copyAndReplace() {
+                    val settings = PublicDatabase.kvPairDao.all()
+                    copy(backupDocumentOf(ProfileDatabase.proxyDao.getAll(), ProfileDatabase.groupDao.allGroups(), ProfileDatabase.rulesDao.allRules(), settings))
+                    if (decoded.profiles != null && decoded.groups != null) {
+                        orphans = replaceProfiles(decoded.profiles, decoded.groups, prepared as TailscaleRestoreLease, staged)
                     }
-                    ProfileDatabase.proxyDao.reset()
-                    ProfileDatabase.proxyDao.insert(profiles)
-                    ProfileDatabase.groupDao.reset()
-                    ProfileDatabase.groupDao.insert(groups)
-                }
-            } catch (failure: Throwable) {
-                // Room has rolled back. Recover every directory, even if one rename fails.
-                var recoveryFailure: Throwable? = null
-                for (id in staged.asReversed()) {
-                    try {
-                        recoverTailscaleRestore(id)
-                    } catch (e: Throwable) {
-                        if (recoveryFailure == null) recoveryFailure = e else recoveryFailure.addSuppressed(e)
+                    decoded.rules?.let {
+                        ProfileDatabase.rulesDao.reset()
+                        ProfileDatabase.rulesDao.insert(it)
+                    }
+                    decoded.settings?.let {
+                        // What this device approved or measured stays; a backup never carries it.
+                        PublicDatabase.kvPairDao.reset()
+                        // One that no longer reads is not kept: the settings cache could not hold it.
+                        PublicDatabase.kvPairDao.insert(it + settings.filter { row -> BackupFormatV2.isDeviceOnly(row.key) && runCatching { row.validateValue() }.isSuccess })
                     }
                 }
-                if (recoveryFailure != null) {
-                    recoveryFailure.addSuppressed(failure)
-                    throw recoveryFailure
-                }
-                throw failure
+                if (decoded.settings != null) PublicDatabase.instance.runInTransaction(::copyAndReplace) else copyAndReplace()
             }
-            // Restored proxies took the backup's ids, which exits learned and picks made here may name for other proxies;
-            // a restore that fails before this keeps them.
-            DataStore.forgetProxyExits()
-            DataStore.forgetPicks()
-            // Only committed markers authorize retirement; a crash here is recovered on acquisition.
-            staged.forEach { recoverTailscaleRestore(it) }
-            // No original or replacement Tailscale row exists for these IDs. Keep orphan files
-            // untouched on SQL failure; after commit they cannot be exposed to a foreign node.
-            orphans.forEach { check(tailscaleStateFile(it).deleteRecursively()) { "Cannot remove orphan Tailscale identity" } }
-        } finally {
-            lease?.close()
+        } catch (failure: Throwable) {
+            // Room has rolled back. Recover every directory, even if one rename fails.
+            var recoveryFailure: Throwable? = null
+            for (id in staged.asReversed()) {
+                try {
+                    recoverTailscaleRestore(id)
+                } catch (e: Throwable) {
+                    if (recoveryFailure == null) recoveryFailure = e else recoveryFailure.addSuppressed(e)
+                }
+            }
+            if (recoveryFailure != null) {
+                recoveryFailure.addSuppressed(failure)
+                throw recoveryFailure
+            }
+            throw failure
+        }
+        // The sections are written: from here each step that fails is logged, and the next one still runs.
+        return {
+            // The settings cache reloads what the transaction wrote; writes made meanwhile stay on top.
+            if (decoded.settings != null) afterCommit("reloading the settings") { DataStore.configurationStore.refreshBlocking() }
+            if (decoded.profiles != null) {
+                // Restored proxies took the backup's ids, which exits learned and picks made here may name for other
+                // proxies; a restore that fails before this keeps them.
+                afterCommit("forgetting proxy exits and picks") {
+                    DataStore.forgetProxyExits()
+                    DataStore.forgetPicks()
+                }
+                // Only committed markers authorize retirement; one left here is recovered when the node lease is next
+                // taken.
+                staged.forEach { afterCommit("retiring Tailscale identity $it") { recoverTailscaleRestore(it) } }
+                // No original or replacement Tailscale row exists for these IDs. Keep orphan files
+                // untouched on SQL failure; after commit they cannot be exposed to a foreign node.
+                orphans.forEach { afterCommit("removing orphan Tailscale identity $it") { check(tailscaleStateFile(it).deleteRecursively()) } }
+            }
         }
     }
 
-    override suspend fun replaceRules(rules: List<RuleEntity>) {
-        ProfileDatabase.instance.runInTransaction {
-            ProfileDatabase.rulesDao.reset()
-            ProfileDatabase.rulesDao.insert(rules)
-        }
+    private fun afterCommit(step: String, work: () -> Unit) = try {
+        work()
+    } catch (e: Exception) {
+        Logs.w("The restore was written; $step failed", e)
     }
 
-    override suspend fun replaceSettings(settings: List<KeyValuePair>) {
-        // Drain earlier write-through work, then replace settings through the store's ordered
-        // durable path. This keeps approval merges and restore on one serialization boundary.
+    /** Inside the transaction: stages the Tailscale state the replacement retires into [staged]; returns the orphan ids. */
+    private fun replaceProfiles(profiles: List<ProxyEntity>, groups: List<ProxyGroup>, lease: TailscaleRestoreLease, staged: MutableList<Long>): Set<Long> {
+        val previous = ProfileDatabase.proxyDao.getEntities(ProfileDatabase.proxyDao.getIdsByType(ProxyEntity.TYPE_TAILSCALE))
+            .associateBy { it.id }
+        val restored = profiles.filter { it.type == ProxyEntity.TYPE_TAILSCALE }
+        val ids = previous.keys + restored.map { it.id } + tailscaleStateIds()
+        check(lease.ids.containsAll(ids)) { "Tailscale profiles changed while the restore was prepared. Retry the restore." }
+        val kept = restored.filter { retainsTailscaleIdentity(previous[it.id], it) }.map { it.id }.toSet()
+        restored.filter { it.id !in kept }.forEach { it.uuid = UUID.randomUUID().toString() }
+        val replacements = restored.associateBy { it.id }
+        val orphans = ids - previous.keys - replacements.keys
+        for (id in ids - kept - orphans) {
+            staged += id
+            stageTailscaleRestore(id, previous[id]?.uuid, replacements[id]?.uuid)
+        }
+        ProfileDatabase.proxyDao.reset()
+        ProfileDatabase.proxyDao.insert(profiles)
+        ProfileDatabase.groupDao.reset()
+        ProfileDatabase.groupDao.insert(groups)
+        return orphans
+    }
+}
+
+/** The document every backup writes: export, share, WebDAV and the local API. */
+internal suspend fun backupDocument(profiles: Boolean, rules: Boolean, settings: Boolean): JSONObject {
+    if (settings) {
+        // configurationStore writes are async write-through; drain pending commits so a
+        // just-changed setting is present in the backup rather than only in the live snapshot.
         DataStore.configurationStore.awaitWrites()
-        DataStore.configurationStore.replaceAllDurable(settings)
+    }
+    return JSONObject().apply {
+        put("version", BackupFormatV2.VERSION)
+        if (profiles) {
+            put("profiles", BackupFormatV2.encodeProfiles(profilesForBackup()))
+            put("groups", BackupFormatV2.encodeGroups(ProfileDatabase.groupDao.allGroups()))
+        }
+        if (rules) put("rules", BackupFormatV2.encodeRules(ProfileDatabase.rulesDao.allRules()))
+        if (settings) put("settings", BackupFormatV2.encodeSettings(PublicDatabase.kvPairDao.all()))
+    }
+}
+
+/** A backup document of all sections, as the copy made before a restore holds them. */
+internal fun backupDocumentOf(profiles: List<ProxyEntity>, groups: List<ProxyGroup>, rules: List<RuleEntity>, settings: List<KeyValuePair>): JSONObject = JSONObject().put("version", BackupFormatV2.VERSION)
+    .put("profiles", BackupFormatV2.encodeProfiles(profiles))
+    .put("groups", BackupFormatV2.encodeGroups(groups))
+    .put("rules", BackupFormatV2.encodeRules(rules))
+    .put("settings", BackupFormatV2.encodeSettings(settings))
+
+/** The one version gate of preview and restore: a version this app cannot read is refused before anything else. */
+internal fun restorableVersion(content: JSONObject): Int {
+    // Only a missing version means the first format; 2.5 or "2" is not a version this app wrote.
+    val version = if (content.has("version")) content.get("version") else 1
+    if (version != 1 && version != BackupFormatV2.VERSION) {
+        error("Unsupported backup version: $version")
+    }
+    return version as Int
+}
+
+/** Section sizes a restore shows before it asks; null for a section the backup does not have. */
+internal data class BackupPreview(val profiles: Int?, val groups: Int?, val rules: Int?, val settings: Int?)
+
+/** Counts entries without decoding them, so version 1's Parcel strings count like version 2's records. */
+internal fun previewBackup(content: JSONObject): BackupPreview {
+    restorableVersion(content)
+    fun count(section: String) = content.optJSONArray(section)?.length()
+    return BackupPreview(count("profiles"), count("groups"), count("rules"), count("settings"))
+}
+
+/** The selected sections of a backup, decoded and checked; nothing is written until [commit]. */
+internal class DecodedBackup(
+    val profiles: List<ProxyEntity>?,
+    val groups: List<ProxyGroup>?,
+    val rules: List<RuleEntity>?,
+    val settings: List<KeyValuePair>?,
+) {
+    /** Writes the sections in one transaction, without a copy (the restores with one go through BackupRecovery). */
+    suspend fun commit(operations: BackupRestoreOperations) {
+        val held = profiles?.let { operations.prepareProfiles(it) }
+        try {
+            operations.replace(this, held) {}.invoke()
+        } finally {
+            held?.close()
+        }
     }
 }
 
@@ -115,12 +243,11 @@ internal suspend fun restoreBackup(
     rule: Boolean,
     setting: Boolean,
     operations: BackupRestoreOperations,
-) {
+) = decodeBackup(content, profile, rule, setting).commit(operations)
+
+internal fun decodeBackup(content: JSONObject, profile: Boolean, rule: Boolean, setting: Boolean): DecodedBackup {
     // Validate-then-commit: decode every selected section before the first destructive write.
-    val version = content.optInt("version", 1)
-    if (version != 1 && version != BackupFormatV2.VERSION) {
-        error("Unsupported backup version: $version")
-    }
+    val version = restorableVersion(content)
 
     val importConfigs = profile && content.has("profiles")
     val profiles = if (importConfigs) {
@@ -168,12 +295,9 @@ internal suspend fun restoreBackup(
         if (ids == null) continue
         require(0L !in ids && ids.size == ids.toSet().size) { "The backup has $section without an id or with a repeated one" }
     }
+    settings?.map { it.key }?.let { keys -> require(keys.size == keys.toSet().size) { "The backup has a repeated setting" } }
 
-    if (profiles != null && groups != null) {
-        operations.replaceProfiles(profiles, groups)
-    }
-    rules?.let { operations.replaceRules(it) }
-    settings?.let { operations.replaceSettings(it) }
+    return DecodedBackup(profiles, groups, rules, settings)
 }
 
 /**

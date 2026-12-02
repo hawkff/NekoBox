@@ -9,8 +9,13 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertThrows
 import org.junit.Test
+import xyz.nekobyte.nekobox.ktx.ImportTooLargeException
 import xyz.nekobyte.nekobox.ktx.MAX_BACKUP_BYTES
+import java.io.ByteArrayOutputStream
+import java.io.IOException
+import java.util.zip.ZipEntry
 import java.util.zip.ZipInputStream
+import java.util.zip.ZipOutputStream
 
 class BackupArchiveEncodingTest {
 
@@ -81,6 +86,34 @@ class BackupArchiveEncodingTest {
                 BackupArchiveFormat.ZIP -> assertEquals(json, unzip(encoded).second)
             }
         }
+    }
+
+    @Test
+    fun aZipWhoseFirstEntryIsNotJsonIsRefusedBeforeParsing() {
+        val archive = ByteArrayOutputStream().also { output ->
+            ZipOutputStream(output).use { zip ->
+                zip.putNextEntry(ZipEntry("readme.txt"))
+                zip.write("{}".toByteArray())
+                zip.closeEntry()
+            }
+        }.toByteArray()
+        assertThrows(IOException::class.java) { decodeBackupArchive(archive.inputStream(), "nekobox_backup.zip") }
+        assertThrows(IOException::class.java) { decodeBackupArchive(ByteArray(0).inputStream(), "nekobox_backup.zip") }
+    }
+
+    @Test
+    fun jsonOverTheRestoreLimitIsRefusedZippedOrNot() {
+        val tooLarge = "x".repeat((MAX_BACKUP_BYTES + 1).toInt())
+        assertThrows(ImportTooLargeException::class.java) { decodeBackupArchive(tooLarge.byteInputStream(), "nekobox_backup.json") }
+        // The archive itself is small; its JSON is not.
+        val archive = ByteArrayOutputStream().also { output ->
+            ZipOutputStream(output).use { zip ->
+                zip.putNextEntry(ZipEntry("nekobox_backup.json"))
+                zip.write(tooLarge.toByteArray())
+                zip.closeEntry()
+            }
+        }.toByteArray()
+        assertThrows(ImportTooLargeException::class.java) { decodeBackupArchive(archive.inputStream(), "nekobox_backup.zip") }
     }
 
     private fun unzip(encoded: ByteArray) = ZipInputStream(encoded.inputStream()).use { zip ->

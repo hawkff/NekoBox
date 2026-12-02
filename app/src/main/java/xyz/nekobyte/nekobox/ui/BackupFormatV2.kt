@@ -25,6 +25,8 @@ internal object BackupFormatV2 {
         Key.UPDATE_NOTIFIED,
     )
 
+    fun isDeviceOnly(key: String) = key in DEVICE_ONLY
+
     fun encodeProfiles(profiles: List<ProxyEntity>): JSONArray = JSONArray().apply {
         profiles.forEach { put(encodeProfile(it)) }
     }

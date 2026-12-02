@@ -28,6 +28,7 @@ import xyz.nekobyte.nekobox.fmt.hysteria.HysteriaBean
 import xyz.nekobyte.nekobox.fmt.internal.ChainBean
 import xyz.nekobyte.nekobox.fmt.socks.SOCKSBean
 import xyz.nekobyte.nekobox.ktx.Logs
+import xyz.nekobyte.nekobox.ui.BackupRecovery
 import xyz.nekobyte.nekobox.utils.Theme
 
 @RunWith(RobolectricTestRunner::class)
@@ -466,12 +467,14 @@ class AppApiTest {
 
     @Test
     fun backupRestoreKeepsOnlyTheNewestRecoveryCopies() {
-        profile(group())
+        val id = profile(group()).getLong("id")
         val content = objectResult("backup.export", params("includeSecrets" to true))
         val restore = params("content" to content, "profiles" to true, "rules" to false, "settings" to false, "confirm" to true)
         // A clock set back after the first two restores, and restores within one second, keep their order.
         val directory = java.io.File(RuntimeEnvironment.getApplication().noBackupFilesDir, "api-recovery")
         val ids = (1..4).map { restoreNumber ->
+            // An edit before each restore, so each copy holds different data.
+            objectResult("profiles.update", params("id" to id, "configuration" to params("name" to "edit $restoreNumber")))
             objectResult("backup.restore", restore).getString("recoveryId").also { id ->
                 if (restoreNumber <= 2) java.io.File(directory, "$id.json").setLastModified(System.currentTimeMillis() + 3_600_000L)
             }
@@ -483,13 +486,13 @@ class AppApiTest {
         objectResult("backup.recovery", params("id" to ids.last(), "includeSecrets" to true))
     }
 
-    // A failed restore can leave some sections replaced: the copy from before the first failure stays through retries.
+    // A restore that failed without a change leaves the data as it was: its retries reuse the same copy.
     @Test
-    fun failedRestoresKeepTheCopyFromBeforeTheFirstFailure() {
+    fun failedRestoresNameTheirCopyAndUnchangedRetriesReuseIt() {
         profile(group())
         val content = objectResult("backup.export", params("includeSecrets" to true))
         val restore = params("content" to content, "profiles" to true, "rules" to false, "settings" to false, "confirm" to true)
-        fun kept() = (result("backup.recoveries") as JSONArray).let { list -> (0 until list.length()).map { list.getJSONObject(it).getString("id") }.toSet() }
+        fun kept() = (result("backup.recoveries") as JSONArray).let { list -> (0 until list.length()).map { list.getJSONObject(it).getString("id") } }
         val db = ProfileDatabase.instance.openHelper.writableDatabase
         db.execSQL("CREATE TRIGGER refuse_restore BEFORE INSERT ON proxy_entities BEGIN SELECT RAISE(ABORT, 'refused'); END")
         val failed = try {
@@ -501,10 +504,23 @@ class AppApiTest {
         } finally {
             db.execSQL("DROP TRIGGER refuse_restore")
         }
-        assertEquals(setOf(failed[0], failed[2], failed[3], failed[4]), kept())
-        // Once a restore finishes, that copy counts like the others.
-        val restored = objectResult("backup.restore", restore).getString("recoveryId")
-        assertEquals(setOf(failed[3], failed[4], restored), kept())
+        assertEquals(1, failed.toSet().size)
+        assertEquals(listOf(failed[0]), kept())
+        assertEquals(failed[0], objectResult("backup.restore", restore).getString("recoveryId"))
+        assertEquals(listOf(failed[0]), kept())
+    }
+
+    @Test
+    fun restoresWaitForTheRestartAnAppRestoreStarted() {
+        profile(group())
+        val content = objectResult("backup.export", params("includeSecrets" to true))
+        BackupRecovery.restartPending = true
+        try {
+            error("restart_pending", "backup.restore", params("content" to content, "profiles" to true, "rules" to false, "settings" to false, "confirm" to true))
+        } finally {
+            BackupRecovery.restartPending = false
+        }
+        assertEquals(0, (result("backup.recoveries") as JSONArray).length())
     }
 
     @Test
