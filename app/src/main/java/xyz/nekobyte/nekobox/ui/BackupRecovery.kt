@@ -69,7 +69,8 @@ internal class BackupRecovery(
 
     /**
      * Restores the [selected] sections of [content]. They decode, a copy of all current data is verified, and every
-     * state the restore can leave must fit a copy too. Then [beforeWrite] runs, and only after it the copy is kept and
+     * state the restore can leave must fit a copy with room to spare. Then [beforeWrite] runs and a profile restore
+     * takes what it needs held (the service stopped, the Tailscale node lease); only after both the copy is kept and
      * the oldest one pruned, before the first section is replaced. After a restore with [restartAfter], restores are
      * refused until the process restarts. Returns the copy's id.
      */
@@ -86,22 +87,27 @@ internal class BackupRecovery(
             "A selected section is missing"
         }
         val candidate = prepareCopy(decoded)
-        try {
+        val prepared = try {
             beforeWrite()
+            decoded.profiles?.let { operations.prepareProfiles(it) }
         } catch (e: Throwable) {
             candidate.discard()
             throw e
         }
-        val id = candidate.keep()
         try {
-            decoded.commit(operations)
-        } catch (e: Exception) {
-            // Also a cancellation: whatever was replaced, the caller learns which copy holds the data from before.
-            throw RestoreFailedException(id, e)
+            val id = candidate.keep()
+            try {
+                decoded.commit(operations, prepared)
+            } catch (e: Exception) {
+                // Also a cancellation: whatever was replaced, the caller learns which copy holds the data from before.
+                throw RestoreFailedException(id, e)
+            }
+            // Set before the lock opens: a restore that started now could be cut off by the restart.
+            if (restartAfter) restartPending = true
+            id
+        } finally {
+            prepared?.close()
         }
-        // Set before the lock opens: a restore that started now could be cut off by the restart.
-        if (restartAfter) restartPending = true
-        id
     }
 
     /** A verified copy [id] that nothing lists yet: [staged] under a name no listing takes, or the newest copy itself. */

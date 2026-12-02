@@ -28,10 +28,10 @@ class LocalApiDeviceTest {
         var groupId: Long? = null
         try {
             var ready = false
-            // Destructive commands need the service connection too, which a cold :bg process can take seconds to give.
+            // Destructive commands need the service seen Stopped, which a cold :bg process can take seconds to report.
             repeat(200) {
                 if (!ready) {
-                    ready = runCatching { call(config, "app.status").getString("serviceState") != "Idle" }.getOrDefault(false)
+                    ready = runCatching { call(config, "app.status").getString("serviceState") == "Stopped" }.getOrDefault(false)
                     if (!ready) Thread.sleep(100)
                 }
             }

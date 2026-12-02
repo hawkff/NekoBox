@@ -4,6 +4,7 @@ import android.app.Application
 import android.database.sqlite.SQLiteConstraintException
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.runTest
+import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
@@ -13,11 +14,14 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import xyz.nekobyte.nekobox.NekoBox
 import xyz.nekobyte.nekobox.bg.BaseService
+import xyz.nekobyte.nekobox.bg.proto.LeaseBusyException
 import xyz.nekobyte.nekobox.database.DataStore
 import xyz.nekobyte.nekobox.database.ProfileDatabase
 import xyz.nekobyte.nekobox.database.ProxyEntity
 import xyz.nekobyte.nekobox.database.ProxyGroup
+import xyz.nekobyte.nekobox.database.RuleEntity
 import xyz.nekobyte.nekobox.fmt.ConfigBuilderTestEnv
 import xyz.nekobyte.nekobox.fmt.tailscale.TailscaleBean
 import xyz.nekobyte.nekobox.fmt.tailscale.acquireTailscaleState
@@ -367,7 +371,7 @@ class TailscaleRestoreTest {
             DataStore.serviceState = state
             try {
                 val failure = runCatching {
-                    DatabaseBackupRestoreOperations.replaceProfiles(listOf(local.copy(uuid = "foreign")), emptyList())
+                    DatabaseBackupRestoreOperations.prepareProfiles(listOf(local.copy(uuid = "foreign"))).close()
                 }.exceptionOrNull()
                 assertNotNull(failure)
                 assertEquals(local.uuid, stored(local.id).uuid)
@@ -465,6 +469,29 @@ class TailscaleRestoreTest {
         assertEquals(local.copy(uuid = "reset-marker"), stored(local.id))
     }
 
+    @Test
+    fun aBusyTailscaleNodeRefusesAProfileRestoreBeforeItsCopyIsKept() {
+        val local = setup()
+        val recovery = BackupRecovery(NekoBox.application).apply { directory.deleteRecursively() }
+        fun rules(name: String) = JSONObject().put("version", BackupFormatV2.VERSION).put("rules", BackupFormatV2.encodeRules(listOf(RuleEntity(id = 7L, name = name))))
+        val ids = ConfigBuilderTestEnv.io { runBlocking { (1..3).map { recovery.restore(rules("rule-$it"), BackupSections(profiles = false, rules = true, settings = false)) } } }
+        val profiles = JSONObject().put("version", BackupFormatV2.VERSION)
+            .put("profiles", BackupFormatV2.encodeProfiles(listOf(local.copy(uuid = "foreign"))))
+            .put("groups", BackupFormatV2.encodeGroups(listOf(ProxyGroup(id = 1, name = "restored"))))
+
+        // As a probe of the stopped service holds it.
+        acquireTailscaleState(listOf(local.id)).use {
+            val failure = ConfigBuilderTestEnv.io { runCatching { runBlocking { recovery.restore(profiles, BackupSections(profiles = true, rules = false, settings = false)) } }.exceptionOrNull() }
+            assertTrue("$failure", failure is LeaseBusyException)
+        }
+
+        assertEquals(ids.reversed(), ConfigBuilderTestEnv.io { recovery.copies().map { it.id } })
+        assertEquals(ids.map { "$it.json" }.toSet(), recovery.directory.list()!!.toSet())
+        assertEquals(local.uuid, stored(local.id).uuid)
+        assertEquals("original", ConfigBuilderTestEnv.io { ProfileDatabase.groupDao.allGroups().single().name })
+        assertTrue(tailscaleStateFile(local.id).exists())
+    }
+
     private fun setup(): ProxyEntity {
         ConfigBuilderTestEnv.reset()
         DataStore.serviceState = BaseService.State.Idle
@@ -489,7 +516,7 @@ class TailscaleRestoreTest {
     private fun restore(node: ProxyEntity) = replace(listOf(node), listOf(ProxyGroup(id = 1, name = "restored")))
 
     private fun replace(profiles: List<ProxyEntity>, groups: List<ProxyGroup>) = ConfigBuilderTestEnv.io {
-        runBlocking { DatabaseBackupRestoreOperations.replaceProfiles(profiles, groups) }
+        runBlocking { DatabaseBackupRestoreOperations.prepareProfiles(profiles).use { DatabaseBackupRestoreOperations.replaceProfiles(profiles, groups, it) } }
     }
 
     private fun databaseRows() = ConfigBuilderTestEnv.io {

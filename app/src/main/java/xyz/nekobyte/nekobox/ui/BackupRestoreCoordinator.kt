@@ -6,6 +6,7 @@ import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.parcelize.parcelableCreator
 import org.json.JSONArray
 import org.json.JSONObject
+import xyz.nekobyte.nekobox.bg.BaseService
 import xyz.nekobyte.nekobox.database.DataStore
 import xyz.nekobyte.nekobox.database.ProfileDatabase
 import xyz.nekobyte.nekobox.database.ProxyEntity
@@ -26,78 +27,96 @@ import java.util.UUID
 import java.util.concurrent.Callable
 
 internal interface BackupRestoreOperations {
-    suspend fun replaceProfiles(profiles: List<ProxyEntity>, groups: List<ProxyGroup>)
+    /** What replacing [profiles] needs held, taken before the copy made for the restore is published. */
+    suspend fun prepareProfiles(profiles: List<ProxyEntity>): Closeable = Closeable {}
+
+    /** Replaces the profiles and groups while [prepared], from [prepareProfiles], is held. */
+    suspend fun replaceProfiles(profiles: List<ProxyEntity>, groups: List<ProxyGroup>, prepared: Closeable)
 
     suspend fun replaceRules(rules: List<RuleEntity>)
 
     suspend fun replaceSettings(settings: List<KeyValuePair>)
 }
 
-/** Waits until the service has stopped, as a restore needs before it writes; Stopping is still busy. */
+/**
+ * Waits until the screen has seen the service Stopped, as a restore from it needs before it writes. Idle only means
+ * the screen is not bound, which says nothing about the service.
+ */
 internal suspend fun awaitServiceStopped(timeoutMillis: Long = 10_000) = check(
     withTimeoutOrNull(timeoutMillis) {
-        while (DataStore.serviceState.ownsTailscaleState) delay(100)
+        while (DataStore.serviceState != BaseService.State.Stopped) delay(100)
         true
     } == true,
-) { "Service is still stopping. Wait for it to stop and retry the restore." }
+) { "The VPN has not stopped yet. Wait for it to stop and retry the restore." }
 
 internal object DatabaseBackupRestoreOperations : BackupRestoreOperations {
-    override suspend fun replaceProfiles(profiles: List<ProxyEntity>, groups: List<ProxyGroup>) {
-        // A timeout must fail before *any* selected section mutates.
-        awaitServiceStopped()
-        var lease: Closeable? = null
+    /** The node lease of every Tailscale profile a profile restore touches, and the ids it covers. */
+    private class TailscaleRestoreLease(val ids: Set<Long>, lease: Closeable) : Closeable by lease
+
+    override suspend fun prepareProfiles(profiles: List<ProxyEntity>): Closeable {
+        // Stopping is still busy. A timeout must fail before *any* selected section mutates.
+        check(
+            withTimeoutOrNull(10_000) {
+                while (DataStore.serviceState.ownsTailscaleState) delay(100)
+                true
+            } == true,
+        ) { "Service is still stopping. Wait for it to stop and retry the restore." }
+        val ids = ProfileDatabase.proxyDao.getIdsByType(ProxyEntity.TYPE_TAILSCALE).toSet() +
+            profiles.filter { it.type == ProxyEntity.TYPE_TAILSCALE }.map { it.id } + tailscaleStateIds()
+        // A probe or a running node holding one refuses the restore here, before its copy is published.
+        return TailscaleRestoreLease(ids, acquireTailscaleState(ids))
+    }
+
+    override suspend fun replaceProfiles(profiles: List<ProxyEntity>, groups: List<ProxyGroup>, prepared: Closeable) {
+        // Kept by the caller through commit and filesystem completion, including rollback.
+        val lease = prepared as TailscaleRestoreLease
         val staged = ArrayList<Long>()
         var orphans = emptySet<Long>()
         try {
-            try {
-                ProfileDatabase.instance.runInTransaction {
-                    val previous = ProfileDatabase.proxyDao.getEntities(ProfileDatabase.proxyDao.getIdsByType(ProxyEntity.TYPE_TAILSCALE))
-                        .associateBy { it.id }
-                    val restored = profiles.filter { it.type == ProxyEntity.TYPE_TAILSCALE }
-                    val ids = previous.keys + restored.map { it.id } + tailscaleStateIds()
-                    // Keep locks through commit and filesystem completion, including rollback.
-                    lease = acquireTailscaleState(ids)
-                    val kept = restored.filter { retainsTailscaleIdentity(previous[it.id], it) }.map { it.id }.toSet()
-                    restored.filter { it.id !in kept }.forEach { it.uuid = UUID.randomUUID().toString() }
-                    val replacements = restored.associateBy { it.id }
-                    orphans = ids - previous.keys - replacements.keys
-                    for (id in ids - kept - orphans) {
-                        staged += id
-                        stageTailscaleRestore(id, previous[id]?.uuid, replacements[id]?.uuid)
-                    }
-                    ProfileDatabase.proxyDao.reset()
-                    ProfileDatabase.proxyDao.insert(profiles)
-                    ProfileDatabase.groupDao.reset()
-                    ProfileDatabase.groupDao.insert(groups)
+            ProfileDatabase.instance.runInTransaction {
+                val previous = ProfileDatabase.proxyDao.getEntities(ProfileDatabase.proxyDao.getIdsByType(ProxyEntity.TYPE_TAILSCALE))
+                    .associateBy { it.id }
+                val restored = profiles.filter { it.type == ProxyEntity.TYPE_TAILSCALE }
+                val ids = previous.keys + restored.map { it.id } + tailscaleStateIds()
+                check(lease.ids.containsAll(ids)) { "Tailscale profiles changed while the restore was prepared. Retry the restore." }
+                val kept = restored.filter { retainsTailscaleIdentity(previous[it.id], it) }.map { it.id }.toSet()
+                restored.filter { it.id !in kept }.forEach { it.uuid = UUID.randomUUID().toString() }
+                val replacements = restored.associateBy { it.id }
+                orphans = ids - previous.keys - replacements.keys
+                for (id in ids - kept - orphans) {
+                    staged += id
+                    stageTailscaleRestore(id, previous[id]?.uuid, replacements[id]?.uuid)
                 }
-            } catch (failure: Throwable) {
-                // Room has rolled back. Recover every directory, even if one rename fails.
-                var recoveryFailure: Throwable? = null
-                for (id in staged.asReversed()) {
-                    try {
-                        recoverTailscaleRestore(id)
-                    } catch (e: Throwable) {
-                        if (recoveryFailure == null) recoveryFailure = e else recoveryFailure.addSuppressed(e)
-                    }
-                }
-                if (recoveryFailure != null) {
-                    recoveryFailure.addSuppressed(failure)
-                    throw recoveryFailure
-                }
-                throw failure
+                ProfileDatabase.proxyDao.reset()
+                ProfileDatabase.proxyDao.insert(profiles)
+                ProfileDatabase.groupDao.reset()
+                ProfileDatabase.groupDao.insert(groups)
             }
-            // Restored proxies took the backup's ids, which exits learned and picks made here may name for other proxies;
-            // a restore that fails before this keeps them.
-            DataStore.forgetProxyExits()
-            DataStore.forgetPicks()
-            // Only committed markers authorize retirement; a crash here is recovered on acquisition.
-            staged.forEach { recoverTailscaleRestore(it) }
-            // No original or replacement Tailscale row exists for these IDs. Keep orphan files
-            // untouched on SQL failure; after commit they cannot be exposed to a foreign node.
-            orphans.forEach { check(tailscaleStateFile(it).deleteRecursively()) { "Cannot remove orphan Tailscale identity" } }
-        } finally {
-            lease?.close()
+        } catch (failure: Throwable) {
+            // Room has rolled back. Recover every directory, even if one rename fails.
+            var recoveryFailure: Throwable? = null
+            for (id in staged.asReversed()) {
+                try {
+                    recoverTailscaleRestore(id)
+                } catch (e: Throwable) {
+                    if (recoveryFailure == null) recoveryFailure = e else recoveryFailure.addSuppressed(e)
+                }
+            }
+            if (recoveryFailure != null) {
+                recoveryFailure.addSuppressed(failure)
+                throw recoveryFailure
+            }
+            throw failure
         }
+        // Restored proxies took the backup's ids, which exits learned and picks made here may name for other proxies;
+        // a restore that fails before this keeps them.
+        DataStore.forgetProxyExits()
+        DataStore.forgetPicks()
+        // Only committed markers authorize retirement; a crash here is recovered on acquisition.
+        staged.forEach { recoverTailscaleRestore(it) }
+        // No original or replacement Tailscale row exists for these IDs. Keep orphan files
+        // untouched on SQL failure; after commit they cannot be exposed to a foreign node.
+        orphans.forEach { check(tailscaleStateFile(it).deleteRecursively()) { "Cannot remove orphan Tailscale identity" } }
     }
 
     override suspend fun replaceRules(rules: List<RuleEntity>) {
@@ -171,9 +190,15 @@ internal class DecodedBackup(
     val rules: List<RuleEntity>?,
     val settings: List<KeyValuePair>?,
 ) {
-    suspend fun commit(operations: BackupRestoreOperations) {
+    /** Writes the sections; [prepared] is what [BackupRestoreOperations.prepareProfiles] gave the caller, if it asked. */
+    suspend fun commit(operations: BackupRestoreOperations, prepared: Closeable? = null) {
         if (profiles != null && groups != null) {
-            operations.replaceProfiles(profiles, groups)
+            val held = prepared ?: operations.prepareProfiles(profiles)
+            try {
+                operations.replaceProfiles(profiles, groups, held)
+            } finally {
+                if (prepared == null) held.close()
+            }
         }
         rules?.let { operations.replaceRules(it) }
         settings?.let { operations.replaceSettings(it) }

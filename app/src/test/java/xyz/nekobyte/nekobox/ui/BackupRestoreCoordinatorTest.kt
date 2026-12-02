@@ -22,6 +22,7 @@ import xyz.nekobyte.nekobox.database.RuleEntity
 import xyz.nekobyte.nekobox.database.preference.KeyValuePair
 import xyz.nekobyte.nekobox.fmt.socks.SOCKSBean
 import xyz.nekobyte.nekobox.utils.Util
+import java.io.Closeable
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35], application = Application::class)
@@ -375,7 +376,7 @@ class BackupRestoreCoordinatorTest {
         var rules = listOf(RuleEntity(id = 902L, name = "existing-rule"))
         var settings = listOf(KeyValuePair("existing-setting").put("existing-value"))
 
-        override suspend fun replaceProfiles(profiles: List<ProxyEntity>, groups: List<ProxyGroup>) {
+        override suspend fun replaceProfiles(profiles: List<ProxyEntity>, groups: List<ProxyGroup>, prepared: Closeable) {
             calls += "profiles"
             failIfRequested("profiles")
             this.profiles = profiles

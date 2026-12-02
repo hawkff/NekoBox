@@ -32,6 +32,7 @@ import xyz.nekobyte.nekobox.database.preference.KeyValuePair
 import xyz.nekobyte.nekobox.fmt.socks.SOCKSBean
 import xyz.nekobyte.nekobox.fmt.tailscale.TailscaleBean
 import xyz.nekobyte.nekobox.ktx.MAX_BACKUP_BYTES
+import java.io.Closeable
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35], application = Application::class)
@@ -326,7 +327,7 @@ class BackupRecoveryTest {
                 .put("settings", BackupFormatV2.encodeSettings(settings))
         }
 
-        override suspend fun replaceProfiles(profiles: List<ProxyEntity>, groups: List<ProxyGroup>) {
+        override suspend fun replaceProfiles(profiles: List<ProxyEntity>, groups: List<ProxyGroup>, prepared: Closeable) {
             calls += "profiles"
             this.profiles = profiles
             this.groups = groups

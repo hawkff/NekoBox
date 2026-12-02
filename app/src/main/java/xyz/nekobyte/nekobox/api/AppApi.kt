@@ -43,6 +43,7 @@ import xyz.nekobyte.nekobox.ui.RestoreTooLargeException
 import xyz.nekobyte.nekobox.ui.RouteChecks
 import xyz.nekobyte.nekobox.ui.backupDocument
 import xyz.nekobyte.nekobox.ui.restoreBackup
+import java.io.Closeable
 import java.util.UUID
 
 internal class AppApi(
@@ -250,7 +251,7 @@ internal class AppApi(
             requireApi(profiles || rules || settings, "Select at least one backup section")
             requireApi((!profiles || (content.has("profiles") && content.has("groups"))) && (!rules || content.has("rules")) && (!settings || content.has("settings")), "A selected section is missing")
             val validate = object : BackupRestoreOperations {
-                override suspend fun replaceProfiles(profiles: List<ProxyEntity>, groups: List<ProxyGroup>) {
+                override suspend fun replaceProfiles(profiles: List<ProxyEntity>, groups: List<ProxyGroup>, prepared: Closeable) {
                     requireApi(profiles.all { profile -> profile.id > 0 && groups.any { group -> group.id == profile.groupId } }, "Invalid profile/group references")
                     requireApi(profiles.map { it.id }.distinct().size == profiles.size && groups.map { it.id }.distinct().size == groups.size, "Duplicate backup identities")
                     profiles.forEach { profile -> KryoConverters.serialize(profile.requireBean()) }
