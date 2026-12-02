@@ -274,7 +274,8 @@ abstract class ProfileSettingsActivity<T : AbstractBean>(
 
             activity?.apply {
                 viewCreated(view, savedInstanceState)
-                DataStore.dirty = false
+                // A fresh draft starts clean; one the screen kept across a recreation keeps its changes.
+                if (savedInstanceState == null) DataStore.dirty = false
                 DataStore.profileCacheStore.registerChangeListener(this)
             }
         }
