@@ -86,7 +86,9 @@ internal class BackupRecovery(
      *    imported backups, so a copy made before a restore restores again), writes the copy under a staging name,
      *    reads it back, decodes it and publishes it (or reuses the identical newest one), and replaces the sections.
      *    Another writer lands before it, and is in the copy, or after it, on top of the restored data;
-     * 4. only after the commit is the oldest copy pruned, so a refused or failed restore keeps them all.
+     * 4. after the commit, the work left (settings cache reload, Tailscale identity retirement) runs, and a failure in
+     *    it is logged: the sections are written. Only then is the oldest copy pruned, so a refused or failed restore
+     *    keeps them all.
      * After a restore with [restartAfter], restores are refused until the process restarts. Returns the copy's id.
      */
     suspend fun restore(
@@ -108,7 +110,7 @@ internal class BackupRecovery(
         beforeWrite()
         val prepared = decoded.profiles?.let { operations.prepareProfiles(it, confirmStopped) }
         var id: String? = null
-        try {
+        val afterCommit = try {
             operations.replace(decoded, prepared) { current -> id = keepCopy(current, decoded) }
         } catch (e: Throwable) {
             // The lease is released on an Error too, which goes on unchanged.
@@ -120,6 +122,11 @@ internal class BackupRecovery(
         // Committed: nothing after this may report the restore as unwritten. Set before the lock opens: a restore that
         // started now could be cut off by the restart.
         if (restartAfter) restartPending = true
+        try {
+            afterCommit()
+        } catch (e: Exception) {
+            Logs.w("The restore was written; finishing it failed", e)
+        }
         // Only a restore that replaced its sections pushes the oldest copy out; also when it reused its copy, since a
         // refused restore before it may have left one copy more.
         copyFiles().drop(KEPT_COPIES).forEach { it.delete() }
@@ -144,6 +151,20 @@ internal class BackupRecovery(
      * Refuses when it, or what the restore of [decoded] could leave, would not fit a copy.
      */
     private fun keepCopy(current: JSONObject, decoded: DecodedBackup): String {
+        // A stored setting that no longer reads could never be restored, and the settings cache cannot hold it: it stays
+        // out of the copy, as device-only rows do, instead of refusing every restore.
+        current.optJSONArray("settings")?.let { settings ->
+            val readable = JSONArray()
+            for (index in 0 until settings.length()) {
+                val row = settings.opt(index)
+                if (row is JSONObject && runCatching { BackupFormatV2.decodeSetting(row).validateValue() }.isSuccess) readable.put(row)
+            }
+            val dropped = settings.length() - readable.length()
+            if (dropped > 0) {
+                Logs.w("$dropped stored settings do not read; the copy made before the restore leaves them out")
+                current.put("settings", readable)
+            }
+        }
         val bytes = current.toString().toByteArray(Charsets.UTF_8)
         val limit = copyLimit - COPY_HEADROOM
         if (bytes.size > limit) throw RestoreTooLargeException(bytes.size.toLong(), limit, current = true)

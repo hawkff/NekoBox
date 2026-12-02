@@ -21,6 +21,7 @@ import xyz.nekobyte.nekobox.fmt.tailscale.retainsTailscaleIdentity
 import xyz.nekobyte.nekobox.fmt.tailscale.stageTailscaleRestore
 import xyz.nekobyte.nekobox.fmt.tailscale.tailscaleStateFile
 import xyz.nekobyte.nekobox.fmt.tailscale.tailscaleStateIds
+import xyz.nekobyte.nekobox.ktx.Logs
 import xyz.nekobyte.nekobox.utils.Util
 import java.io.Closeable
 import java.util.UUID
@@ -38,8 +39,9 @@ internal interface BackupRestoreOperations {
      * back: no section is replaced. Settings live in another database file and commit just before the profiles and
      * rules, so a crash between the two commits can leave the new settings with the old profiles; the copy restores
      * either part. Another writer commits either before the transaction, and is in what [copy] gets, or after it.
+     * Returns the work left after the commit, for the caller to run while [prepared] is still held.
      */
-    suspend fun replace(decoded: DecodedBackup, prepared: Closeable?, copy: (current: JSONObject) -> Unit)
+    suspend fun replace(decoded: DecodedBackup, prepared: Closeable?, copy: (current: JSONObject) -> Unit): () -> Unit
 }
 
 /**
@@ -78,7 +80,7 @@ internal object DatabaseBackupRestoreOperations : BackupRestoreOperations {
         return TailscaleRestoreLease(ids, acquireTailscaleState(ids))
     }
 
-    override suspend fun replace(decoded: DecodedBackup, prepared: Closeable?, copy: (current: JSONObject) -> Unit) {
+    override suspend fun replace(decoded: DecodedBackup, prepared: Closeable?, copy: (current: JSONObject) -> Unit): () -> Unit {
         // Earlier write-through settings land before the transaction, so they are in the copy.
         DataStore.configurationStore.awaitWrites()
         val staged = ArrayList<Long>()
@@ -122,19 +124,31 @@ internal object DatabaseBackupRestoreOperations : BackupRestoreOperations {
             }
             throw failure
         }
-        // The settings cache reloads what the transaction wrote; writes made meanwhile stay on top.
-        if (decoded.settings != null) DataStore.configurationStore.refreshBlocking()
-        if (decoded.profiles != null) {
-            // Restored proxies took the backup's ids, which exits learned and picks made here may name for other
-            // proxies; a restore that fails before this keeps them.
-            DataStore.forgetProxyExits()
-            DataStore.forgetPicks()
-            // Only committed markers authorize retirement; a crash here is recovered on acquisition.
-            staged.forEach { recoverTailscaleRestore(it) }
-            // No original or replacement Tailscale row exists for these IDs. Keep orphan files
-            // untouched on SQL failure; after commit they cannot be exposed to a foreign node.
-            orphans.forEach { check(tailscaleStateFile(it).deleteRecursively()) { "Cannot remove orphan Tailscale identity" } }
+        // The sections are written: from here each step that fails is logged, and the next one still runs.
+        return {
+            // The settings cache reloads what the transaction wrote; writes made meanwhile stay on top.
+            if (decoded.settings != null) afterCommit("reloading the settings") { DataStore.configurationStore.refreshBlocking() }
+            if (decoded.profiles != null) {
+                // Restored proxies took the backup's ids, which exits learned and picks made here may name for other
+                // proxies; a restore that fails before this keeps them.
+                afterCommit("forgetting proxy exits and picks") {
+                    DataStore.forgetProxyExits()
+                    DataStore.forgetPicks()
+                }
+                // Only committed markers authorize retirement; one left here is recovered when the node lease is next
+                // taken.
+                staged.forEach { afterCommit("retiring Tailscale identity $it") { recoverTailscaleRestore(it) } }
+                // No original or replacement Tailscale row exists for these IDs. Keep orphan files
+                // untouched on SQL failure; after commit they cannot be exposed to a foreign node.
+                orphans.forEach { afterCommit("removing orphan Tailscale identity $it") { check(tailscaleStateFile(it).deleteRecursively()) } }
+            }
         }
+    }
+
+    private fun afterCommit(step: String, work: () -> Unit) = try {
+        work()
+    } catch (e: Exception) {
+        Logs.w("The restore was written; $step failed", e)
     }
 
     /** Inside the transaction: stages the Tailscale state the replacement retires into [staged]; returns the orphan ids. */
@@ -216,7 +230,7 @@ internal class DecodedBackup(
     suspend fun commit(operations: BackupRestoreOperations) {
         val held = profiles?.let { operations.prepareProfiles(it) }
         try {
-            operations.replace(this, held) {}
+            operations.replace(this, held) {}.invoke()
         } finally {
             held?.close()
         }

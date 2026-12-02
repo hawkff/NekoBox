@@ -14,12 +14,16 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import xyz.nekobyte.nekobox.GroupType
+import xyz.nekobyte.nekobox.Key
 import xyz.nekobyte.nekobox.NekoBox
+import xyz.nekobyte.nekobox.database.DataStore
 import xyz.nekobyte.nekobox.database.ProfileDatabase
 import xyz.nekobyte.nekobox.database.ProxyEntity
 import xyz.nekobyte.nekobox.database.ProxyGroup
 import xyz.nekobyte.nekobox.database.RuleEntity
 import xyz.nekobyte.nekobox.database.SubscriptionBean
+import xyz.nekobyte.nekobox.database.preference.KeyValuePair
+import xyz.nekobyte.nekobox.database.preference.PublicDatabase
 import xyz.nekobyte.nekobox.fmt.ConfigBuilderTestEnv
 import xyz.nekobyte.nekobox.fmt.socks.SOCKSBean
 import xyz.nekobyte.nekobox.fmt.tailscale.TailscaleBean
@@ -130,6 +134,48 @@ class BackupTransactionTest {
         assertTrue("$failure", failure is RestoreFailedException)
         assertEquals(before, ConfigBuilderTestEnv.io { ProfileDatabase.proxyDao.getAll().map { it.displayName() } to ProfileDatabase.rulesDao.allRules().map { it.name } })
         assertEquals(listOf("${(failure as RestoreFailedException).recoveryId}.json"), recovery.directory.list()!!.toList())
+    }
+
+    @Test
+    fun settingsWrittenDuringASettingsRestoreLandOnTopAndDeviceOnlyRowsStay() {
+        val store = DataStore.configurationStore
+        runBlocking {
+            DataStore.approvePluginSigner("approved-before")
+            store.awaitWrites()
+        }
+        val inside = CountDownLatch(1)
+        val proceed = CountDownLatch(1)
+        val recovery = BackupRecovery(NekoBox.application, pausing(inside, proceed))
+        val content = JSONObject().put("version", BackupFormatV2.VERSION)
+            .put("settings", BackupFormatV2.encodeSettings(listOf(KeyValuePair("restoredKey").put("restored"))))
+        var copy = ""
+        val restore = thread { copy = runBlocking { recovery.restore(content, BackupSections(profiles = false, rules = false, settings = true)) } }
+        assertTrue(inside.await(10, TimeUnit.SECONDS))
+        // An ordinary write-through setting and a durable signer approval, both after the copy was read.
+        store.putString("writtenDuring", "during")
+        val approval = thread { runBlocking { DataStore.approvePluginSigner("approved-during") } }
+        approval.join(500)
+        assertTrue(approval.isAlive)
+        proceed.countDown()
+        restore.join(10_000)
+        approval.join(10_000)
+        assertFalse(approval.isAlive)
+        ConfigBuilderTestEnv.io {
+            runBlocking { store.awaitWrites() }
+            store.refreshBlocking()
+        }
+
+        val rows = ConfigBuilderTestEnv.io { PublicDatabase.kvPairDao.all().associateBy { it.key } }
+        assertEquals("restored", rows["restoredKey"]?.string)
+        assertEquals("during", rows["writtenDuring"]?.string)
+        assertEquals(setOf("approved-before", "approved-during"), rows[Key.PLUGIN_SIGNER_APPROVALS]?.stringSet)
+        assertEquals("restored", store.getString("restoredKey"))
+        assertEquals("during", store.getString("writtenDuring"))
+        assertEquals(setOf("approved-before", "approved-during"), DataStore.pluginSignerApprovals)
+        // The copy has what was there before, and neither write made during the restore.
+        val copied = BackupFormatV2.decodeSettings(recovery.readCopy(copy).getJSONArray("settings")).map { it.key }
+        assertFalse(copied.contains("writtenDuring"))
+        assertFalse(copied.contains("restoredKey"))
     }
 
     private fun pausing(inside: CountDownLatch, proceed: CountDownLatch) = object : BackupRestoreOperations by DatabaseBackupRestoreOperations {

@@ -93,10 +93,6 @@ class BackupRecoveryTest {
 
     @Test
     fun aRefusedImportOrCopyChangesNothingAndKeepsNoCopy() = runBlocking {
-        val truncated = KeyValuePair("truncated").apply {
-            valueType = KeyValuePair.TYPE_LONG
-            value = byteArrayOf()
-        }
         val cases = listOf<Triple<String, JSONObject, ((FakeData) -> JSONObject)?>>(
             Triple("version 4", backup("a").put("version", 4), null),
             Triple("version 2.5", backup("a").put("version", 2.5), null),
@@ -104,7 +100,7 @@ class BackupRecoveryTest {
             Triple("missing section", backup("a").apply { remove("rules") }, null),
             Triple("repeated setting", backup("a").apply { getJSONArray("settings").put(getJSONArray("settings").get(0)) }, null),
             Triple("copy over the limit", backup("a"), { _ -> JSONObject().put("version", 2).put("padding", "x".repeat(2 * 1024 * 1024)) }),
-            Triple("copy that would not restore", backup("a"), { data -> data.document().put("settings", JSONArray().put(BackupFormatV2.encodeSetting(truncated))) }),
+            Triple("copy that would not restore", backup("a"), { data -> data.document().put("profiles", JSONArray().put(JSONObject())) }),
         )
         for ((name, content, snapshot) in cases) {
             val data = FakeData()
@@ -203,11 +199,7 @@ class BackupRecoveryTest {
         data.calls.clear()
         var stopRequested = false
         // Current data that would not restore: the copy is refused inside the transaction, after the stop.
-        val truncated = KeyValuePair("truncated").apply {
-            valueType = KeyValuePair.TYPE_LONG
-            value = byteArrayOf()
-        }
-        data.snapshot = { data.document().put("settings", JSONArray().put(BackupFormatV2.encodeSetting(truncated))) }
+        data.snapshot = { data.document().put("profiles", JSONArray().put(JSONObject())) }
         val failure = runCatching { recovery.restore(backup("lost"), all) { stopRequested = true } }.exceptionOrNull() as Exception
         assertFalse(failure is RestoreFailedException)
 
@@ -345,6 +337,52 @@ class BackupRecoveryTest {
     }
 
     @Test
+    fun aFailureInTheWorkAfterTheCommitStillReportsTheRestore() = runBlocking {
+        val data = FakeData()
+        val recovery = BackupRecovery(context, data)
+        val ids = (1..3).map { recovery.restore(backup("restore-$it"), rulesOnly) }
+        // As retiring a Tailscale identity or removing an orphan one can fail once the sections are written.
+        data.afterCommit = { error("retirement failed") }
+        val logged = mutableListOf<String>()
+        val sink = Logs.sink
+        Logs.sink = { logged += it }
+
+        val id = try {
+            recovery.restore(backup("a"), all, restartAfter = true)
+        } finally {
+            Logs.sink = sink
+        }
+
+        assertEquals(listOf("rule-a"), data.rules.map { it.name })
+        assertTrue(BackupRecovery.restartPending)
+        assertEquals(listOf(id, ids[2], ids[1]), recovery.copies().map { it.id })
+        assertTrue(logged.toString(), logged.any { "finishing it failed" in it })
+    }
+
+    @Test
+    fun aStoredSettingThatNoLongerReadsStaysOutOfTheCopy() = runBlocking {
+        val data = FakeData()
+        val truncated = KeyValuePair("truncated").apply {
+            valueType = KeyValuePair.TYPE_LONG
+            value = byteArrayOf()
+        }
+        data.snapshot = { data.document().apply { getJSONArray("settings").put(BackupFormatV2.encodeSetting(truncated)) } }
+        val recovery = BackupRecovery(context, data)
+        val sink = Logs.sink
+        Logs.sink = {}
+
+        val copy = try {
+            recovery.restore(backup("a"), rulesOnly)
+        } finally {
+            Logs.sink = sink
+        }
+
+        assertEquals(listOf("rule-a"), data.rules.map { it.name })
+        val decoded = decodeBackup(recovery.readCopy(copy), profile = true, rule = true, setting = true)
+        assertEquals(listOf("setting-original"), decoded.settings!!.map { it.key })
+    }
+
+    @Test
     fun afterARestoreThatRestartsTheAppRestoresAreRefusedUntilItHas() = runBlocking {
         val data = FakeData()
         val recovery = BackupRecovery(context, data)
@@ -394,6 +432,7 @@ class BackupRecoveryTest {
         var onRules: suspend () -> Unit = {}
         var leaseCloses: () -> Unit = {}
         var refuseProfiles = false
+        var afterCommit: () -> Unit = {}
         var documents = 0
         var snapshot: () -> JSONObject = { document() }
         var profiles = listOf(
@@ -426,7 +465,7 @@ class BackupRecoveryTest {
             return Closeable { leaseCloses() }
         }
 
-        override suspend fun replace(decoded: DecodedBackup, prepared: Closeable?, copy: (current: JSONObject) -> Unit) {
+        override suspend fun replace(decoded: DecodedBackup, prepared: Closeable?, copy: (current: JSONObject) -> Unit): () -> Unit {
             copy(snapshot())
             val (profiles0, groups0) = profiles to groups
             val (rules0, settings0) = rules to settings
@@ -454,6 +493,7 @@ class BackupRecoveryTest {
                 settings = settings0
                 throw e
             }
+            return afterCommit
         }
     }
 }

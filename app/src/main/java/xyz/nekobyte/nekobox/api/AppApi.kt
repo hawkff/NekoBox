@@ -250,13 +250,14 @@ internal class AppApi(
             requireApi(profiles || rules || settings, "Select at least one backup section")
             requireApi((!profiles || (content.has("profiles") && content.has("groups"))) && (!rules || content.has("rules")) && (!settings || content.has("settings")), "A selected section is missing")
             val validate = object : BackupRestoreOperations {
-                override suspend fun replace(decoded: DecodedBackup, prepared: Closeable?, copy: (current: JSONObject) -> Unit) {
+                override suspend fun replace(decoded: DecodedBackup, prepared: Closeable?, copy: (current: JSONObject) -> Unit): () -> Unit {
                     val profiles = decoded.profiles.orEmpty()
                     val groups = decoded.groups.orEmpty()
                     requireApi(profiles.all { profile -> profile.id > 0 && groups.any { group -> group.id == profile.groupId } }, "Invalid profile/group references")
                     requireApi(profiles.map { it.id }.distinct().size == profiles.size && groups.map { it.id }.distinct().size == groups.size, "Duplicate backup identities")
                     profiles.forEach { profile -> KryoConverters.serialize(profile.requireBean()) }
                     decoded.settings?.forEach { pair -> pair.boolean ?: pair.float ?: pair.long ?: pair.string ?: pair.stringSet }
+                    return {}
                 }
             }
             restoreBackup(content, profiles, rules, settings, validate)
