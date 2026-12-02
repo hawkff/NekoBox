@@ -14,6 +14,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertThrows
+import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -123,6 +124,60 @@ class BackupRecoveryTest {
             assertEquals(thrown.recoveryId, recovery.copies().first().id)
             assertEquals(listOf("profile-original"), BackupFormatV2.decodeProfiles(recovery.readCopy(thrown.recoveryId).getJSONArray("profiles")).map { it.displayName() })
         }
+    }
+
+    @Test
+    fun retriesOfAFailedRestoreReuseTheirCopySoTheCopyOfTheOriginalStays() = runBlocking {
+        val data = FakeData()
+        data.onRules = { error("rules failed") }
+        val recovery = BackupRecovery(context, data, data::document)
+        // The profiles are replaced, then the rules fail: the first copy holds the original profiles.
+        val first = assertThrows(RestoreFailedException::class.java) { runBlocking { recovery.restore(backup("a"), all) } }.recoveryId
+        val retries = (1..3).map { assertThrows(RestoreFailedException::class.java) { runBlocking { recovery.restore(backup("a"), all) } }.recoveryId }
+
+        // The first retry copies the mixed data; the others find it unchanged and reuse that copy.
+        assertEquals(1, retries.toSet().size)
+        assertEquals(listOf(retries[0], first), recovery.copies().map { it.id })
+        data.onRules = {}
+        recovery.restore(recovery.readCopy(first), BackupSections(profiles = true, rules = false, settings = false))
+        assertEquals(listOf("profile-original"), data.profiles.map { it.displayName() })
+    }
+
+    @Test
+    fun aRestoreRefusedAtItsLastCheckKeepsTheCopiesAsTheyWere() = runBlocking {
+        val data = FakeData()
+        val recovery = BackupRecovery(context, data, data::document)
+        val ids = (1..3).map { recovery.restore(backup("restore-$it"), rulesOnly) }
+        data.calls.clear()
+        val before = data.state()
+
+        // As the local API refuses once the service started while the copy was made.
+        assertThrows(IllegalStateException::class.java) { runBlocking { recovery.restore(backup("refused"), all) { error("service_running") } } }
+
+        assertEquals(ids.reversed(), recovery.copies().map { it.id })
+        assertEquals(ids.map { "$it.json" }.toSet(), recovery.directory.list()!!.toSet())
+        assertEquals(emptyList<String>(), data.calls)
+        assertEquals(before, data.state())
+    }
+
+    @Test
+    fun aRestoreWhoseResultCouldNotBeCopiedIsRefusedBeforeAnyChange() = runBlocking {
+        // About 12 MiB of settings in a copy, so 5 MiB of incoming rules would make the next copy too large.
+        val big = KeyValuePair("big").put("x".repeat(9 * 1024 * 1024))
+        fun rules(mebibytes: Int) = backup("a").put("rules", BackupFormatV2.encodeRules(listOf(RuleEntity(id = 3L, name = "r".repeat(mebibytes * 1024 * 1024)))))
+        val data = FakeData().apply { settings = listOf(big) }
+        val recovery = BackupRecovery(context, data, data::document)
+        val refused = rules(5)
+        assertTrue(refused.toString().length < MAX_BACKUP_BYTES)
+
+        assertThrows(RestoreTooLargeException::class.java) { runBlocking { recovery.restore(refused, rulesOnly) } }
+        assertEquals(emptyList<String>(), data.calls)
+        assertEquals(emptyList<String>(), recovery.directory.list().orEmpty().toList())
+
+        // Near the limit, but every state it can leave still fits a copy.
+        recovery.restore(rules(3), rulesOnly)
+        assertEquals(listOf("rules"), data.calls)
+        assertTrue(data.document().toString().length < MAX_BACKUP_BYTES)
     }
 
     @Test

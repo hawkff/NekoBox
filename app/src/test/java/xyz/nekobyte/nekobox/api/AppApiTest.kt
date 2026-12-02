@@ -454,12 +454,14 @@ class AppApiTest {
 
     @Test
     fun backupRestoreKeepsOnlyTheNewestRecoveryCopies() {
-        profile(group())
+        val id = profile(group()).getLong("id")
         val content = objectResult("backup.export", params("includeSecrets" to true))
         val restore = params("content" to content, "profiles" to true, "rules" to false, "settings" to false, "confirm" to true)
         // A clock set back after the first two restores, and restores within one second, keep their order.
         val directory = java.io.File(RuntimeEnvironment.getApplication().noBackupFilesDir, "api-recovery")
         val ids = (1..4).map { restoreNumber ->
+            // An edit before each restore, so each copy holds different data.
+            objectResult("profiles.update", params("id" to id, "configuration" to params("name" to "edit $restoreNumber")))
             objectResult("backup.restore", restore).getString("recoveryId").also { id ->
                 if (restoreNumber <= 2) java.io.File(directory, "$id.json").setLastModified(System.currentTimeMillis() + 3_600_000L)
             }
@@ -471,9 +473,9 @@ class AppApiTest {
         objectResult("backup.recovery", params("id" to ids.last(), "includeSecrets" to true))
     }
 
-    // Each failure names its copy; failed or not, only the newest three copies stay.
+    // A restore that failed without a change leaves the data as it was: its retries reuse the same copy.
     @Test
-    fun failedRestoresNameTheirCopyAndOnlyTheNewestCopiesStay() {
+    fun failedRestoresNameTheirCopyAndUnchangedRetriesReuseIt() {
         profile(group())
         val content = objectResult("backup.export", params("includeSecrets" to true))
         val restore = params("content" to content, "profiles" to true, "rules" to false, "settings" to false, "confirm" to true)
@@ -489,9 +491,10 @@ class AppApiTest {
         } finally {
             db.execSQL("DROP TRIGGER refuse_restore")
         }
-        assertEquals(listOf(failed[4], failed[3], failed[2]), kept())
-        val restored = objectResult("backup.restore", restore).getString("recoveryId")
-        assertEquals(listOf(restored, failed[4], failed[3]), kept())
+        assertEquals(1, failed.toSet().size)
+        assertEquals(listOf(failed[0]), kept())
+        assertEquals(failed[0], objectResult("backup.restore", restore).getString("recoveryId"))
+        assertEquals(listOf(failed[0]), kept())
     }
 
     @Test

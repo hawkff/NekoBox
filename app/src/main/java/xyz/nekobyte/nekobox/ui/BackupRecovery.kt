@@ -1,12 +1,17 @@
 package xyz.nekobyte.nekobox.ui
 
 import android.content.Context
+import android.text.format.Formatter
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import org.json.JSONArray
 import org.json.JSONObject
+import xyz.nekobyte.nekobox.R
 import xyz.nekobyte.nekobox.ktx.MAX_BACKUP_BYTES
+import xyz.nekobyte.nekobox.ktx.app
 import xyz.nekobyte.nekobox.ktx.readTextBounded
 import java.io.File
+import java.io.IOException
 import java.util.UUID
 
 internal data class BackupSections(val profiles: Boolean, val rules: Boolean, val settings: Boolean)
@@ -16,6 +21,12 @@ internal data class RestoreCopy(val id: String, val time: Long)
 
 /** A restore that failed after it began to write; [recoveryId] names the copy made just before it. */
 internal class RestoreFailedException(val recoveryId: String, cause: Throwable) : Exception(cause.message, cause)
+
+/** Refused before any change: the data a restore could leave would not fit a copy made before the next one. */
+internal class RestoreTooLargeException(private val size: Long) :
+    IOException("After this restore the data could take $size bytes, over the $MAX_BACKUP_BYTES bytes a copy made before a restore can hold") {
+    override fun getLocalizedMessage(): String = app.getString(R.string.restore_too_large, Formatter.formatFileSize(app, size), Formatter.formatFileSize(app, MAX_BACKUP_BYTES))
+}
 
 /** Refused while the app restarts to finish an earlier restore. */
 internal class RestartPendingException : IllegalStateException("The app is restarting to finish a restore. Try again after it restarts.")
@@ -39,9 +50,10 @@ internal class BackupRecovery(
     fun readCopy(id: String) = JSONObject(copy(id).inputStream().use { it.readTextBounded(MAX_BACKUP_BYTES) })
 
     /**
-     * Restores the [selected] sections of [content]. They decode and a verified copy is kept before [beforeWrite] runs
-     * and the first section is replaced. After a restore with [restartAfter], restores are refused until the process
-     * restarts. Returns the copy's id.
+     * Restores the [selected] sections of [content]. They decode, a copy of all current data is verified, and every
+     * state the restore can leave must fit a copy too. Then [beforeWrite] runs, and only after it the copy is kept and
+     * the oldest one pruned, before the first section is replaced. After a restore with [restartAfter], restores are
+     * refused until the process restarts. Returns the copy's id.
      */
     suspend fun restore(
         content: JSONObject,
@@ -55,8 +67,14 @@ internal class BackupRecovery(
         require((!selected.profiles || decoded.profiles != null) && (!selected.rules || decoded.rules != null) && (!selected.settings || decoded.settings != null)) {
             "A selected section is missing"
         }
-        val id = keepCopy()
-        beforeWrite()
+        val candidate = prepareCopy(decoded)
+        try {
+            beforeWrite()
+        } catch (e: Throwable) {
+            candidate.discard()
+            throw e
+        }
+        val id = candidate.keep()
         try {
             decoded.commit(operations)
         } catch (e: Exception) {
@@ -68,13 +86,44 @@ internal class BackupRecovery(
         id
     }
 
-    /** Writes the copy under a name no listing takes, reads it back and decodes it, and only then publishes it. */
-    private suspend fun keepCopy(): String {
+    /** A verified copy [id] that nothing lists yet: [staged] under a name no listing takes, or the newest copy itself. */
+    private inner class Candidate(val id: String, private val staged: File?) {
+        fun discard() {
+            staged?.delete()
+        }
+
+        fun keep(): String {
+            if (staged == null) return id
+            val kept = copy(id)
+            if (!staged.renameTo(kept)) {
+                staged.delete()
+                error("Cannot keep the copy of the current data")
+            }
+            val older = copyFiles().filter { it != kept }
+            // Times only count up, whatever the clock does (restores run one at a time), so the order of the copies is
+            // the order of the restores.
+            older.maxOfOrNull { it.lastModified() }?.let { last ->
+                if (kept.lastModified() <= last) check(kept.setLastModified(last + 1000))
+            }
+            older.sortedByDescending { it.lastModified() }.drop(KEPT_COPIES - 1).forEach { it.delete() }
+            return id
+        }
+    }
+
+    private suspend fun prepareCopy(decoded: DecodedBackup): Candidate {
         check(directory.isDirectory || directory.mkdirs()) { "Cannot create $directory" }
         // Left by a restore that stopped while writing its copy, and the restore point earlier versions kept.
         directory.listFiles().orEmpty().filter { it.name.endsWith(".tmp") || it.name == "baseline" }.forEach { it.delete() }
-        val bytes = snapshot().toString().toByteArray(Charsets.UTF_8)
+        val current = snapshot()
+        val bytes = current.toString().toByteArray(Charsets.UTF_8)
         if (bytes.size > MAX_BACKUP_BYTES) throw BackupTooLargeException(bytes.size.toLong())
+        // Whichever section the restore stops at, the data it leaves has to fit a copy, or no copy could restore it.
+        val projected = bytes.size + incomingSections(decoded).sumOf { (section, array) -> maxOf(0L, size(array) - size(current.optJSONArray(section))) }
+        if (projected > MAX_BACKUP_BYTES) throw RestoreTooLargeException(projected)
+        runCatching { decodeBackup(JSONObject(bytes.toString(Charsets.UTF_8)), profile = true, rule = true, setting = true) }
+            .onFailure { throw IllegalStateException("The copy of the current data does not restore: ${it.message}", it) }
+        // A retry of a restore that failed without a change makes no new copy, so it cannot push an older one out.
+        copyFiles().firstOrNull()?.takeIf { it.length() == bytes.size.toLong() && it.readBytes().contentEquals(bytes) }?.let { return Candidate(it.nameWithoutExtension, null) }
         val id = UUID.randomUUID().toString()
         val staged = File(directory, "$id.json.tmp")
         try {
@@ -82,25 +131,22 @@ internal class BackupRecovery(
                 output.write(bytes)
                 output.fd.sync()
             }
-            val written = staged.readBytes()
-            check(written.contentEquals(bytes)) { "The copy of the current data did not read back" }
-            runCatching { decodeBackup(JSONObject(written.toString(Charsets.UTF_8)), profile = true, rule = true, setting = true) }
-                .onFailure { throw IllegalStateException("The copy of the current data does not restore: ${it.message}", it) }
-            check(staged.renameTo(copy(id))) { "Cannot keep the copy of the current data" }
+            check(staged.readBytes().contentEquals(bytes)) { "The copy of the current data did not read back" }
         } catch (e: Exception) {
             staged.delete()
             throw e
         }
-        val kept = copy(id)
-        val older = copyFiles().filter { it != kept }
-        // Times only count up, whatever the clock does (restores run one at a time), so the order of the copies is
-        // the order of the restores.
-        older.maxOfOrNull { it.lastModified() }?.let { last ->
-            if (kept.lastModified() <= last) check(kept.setLastModified(last + 1000))
-        }
-        older.sortedByDescending { it.lastModified() }.drop(KEPT_COPIES - 1).forEach { it.delete() }
-        return id
+        return Candidate(id, staged)
     }
+
+    private fun incomingSections(decoded: DecodedBackup) = listOfNotNull(
+        decoded.profiles?.let { "profiles" to BackupFormatV2.encodeProfiles(it) },
+        decoded.groups?.let { "groups" to BackupFormatV2.encodeGroups(it) },
+        decoded.rules?.let { "rules" to BackupFormatV2.encodeRules(it) },
+        decoded.settings?.let { "settings" to BackupFormatV2.encodeSettings(it) },
+    )
+
+    private fun size(array: JSONArray?) = array?.toString()?.toByteArray(Charsets.UTF_8)?.size?.toLong() ?: 0L
 
     private fun copyFiles() = directory.listFiles().orEmpty().filter { it.isFile && COPY_NAME.matches(it.name) }.sortedByDescending { it.lastModified() }
 
