@@ -172,6 +172,8 @@ data class RouteSettings(
     /** FakeIP is on (198.18.0.0/15, fc00::/18); off, Tailcat takes 198.18.0.0/30, or fc00::/126 in [ipv6Only], while one runs. */
     val fakeDns: Boolean = false,
     val ipv6Only: Boolean = false,
+    /** IPv6 is on (Enable, Prefer or Only); off, the VPN installs no IPv6 route and no IPv6 address is FakeIP's. */
+    val ipv6: Boolean = true,
     /** The first remote DNS server, which a rule's DNS goes to when the rule names none. */
     val remoteDns: String = "",
 )
@@ -258,7 +260,7 @@ class RouteTester(private val settings: RouteSettings, private val matchDestinat
     private fun fakeAddress(probe: RouteProbe): Boolean {
         if (settings.tailcat.isEmpty() || !settings.vpn || !probe.isAddress) return false
         val ranges = when {
-            settings.fakeDns -> FAKE_RANGES
+            settings.fakeDns -> if (settings.ipv6) FAKE_RANGES else FAKE_RANGE4
             settings.tailcat.values.any { it.uids.isNotEmpty() } -> if (settings.ipv6Only) TAILCAT_FAKE_RANGE6 else TAILCAT_FAKE_RANGE4
             else -> return false
         }
@@ -373,6 +375,7 @@ class RouteTester(private val settings: RouteSettings, private val matchDestinat
     companion object {
         private const val PRIVATE = """{"ip_is_private":true}"""
         private const val FAKE_RANGES = """{"ip_cidr":["198.18.0.0/15","fc00::/18"]}"""
+        private const val FAKE_RANGE4 = """{"ip_cidr":["198.18.0.0/15"]}"""
         private const val TAILCAT_FAKE_RANGE4 = """{"ip_cidr":["198.18.0.0/30"]}"""
         private const val TAILCAT_FAKE_RANGE6 = """{"ip_cidr":["fc00::/126"]}"""
 

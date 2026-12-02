@@ -45,6 +45,7 @@ object RouteChecks {
             fullConfig = selected?.type == ProxyEntity.TYPE_CONFIG && (selected.requireBean() as? ConfigBean)?.type == 0,
             fakeDns = DataStore.enableFakeDns,
             ipv6Only = DataStore.ipv6Mode == IPv6Mode.ONLY,
+            ipv6 = DataStore.ipv6Mode != IPv6Mode.DISABLE,
             remoteDns = remoteDnsServers().firstOrNull().orEmpty(),
         )
     }

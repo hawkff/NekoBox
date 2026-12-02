@@ -26,7 +26,7 @@ class RouteTesterTailcatTest {
     private val core = { json: String, host: String ->
         when {
             "198.18.0.0/30" in json -> host in setOf("198.18.0.0", "198.18.0.1", "198.18.0.2", "198.18.0.3")
-            "198.18.0.0/15" in json -> host.startsWith("198.18.") || host.startsWith("198.19.") || host.startsWith("fc00:")
+            "198.18.0.0/15" in json -> host.startsWith("198.18.") || host.startsWith("198.19.") || ("fc00::/18" in json && host.startsWith("fc00:"))
             "fc00::/126" in json -> host in setOf("fc00::", "fc00::1", "fc00::2", "fc00::3")
             "ip_is_private" in json -> host.startsWith("fc00:") || host.startsWith("192.168.")
             else -> json.contains("\"$host\"")
@@ -59,6 +59,7 @@ class RouteTesterTailcatTest {
         fullConfig: Boolean = false,
         fakeDns: Boolean = false,
         ipv6Only: Boolean = false,
+        ipv6: Boolean = true,
         remoteDns: String = "https://resolver.example/dns-query",
     ) = RouteTester(
         RouteSettings(
@@ -71,6 +72,7 @@ class RouteTesterTailcatTest {
             fullConfig = fullConfig,
             fakeDns = fakeDns,
             ipv6Only = ipv6Only,
+            ipv6 = ipv6,
             remoteDns = remoteDns,
         ),
         core,
@@ -227,6 +229,10 @@ class RouteTesterTailcatTest {
         assertEquals(RouteDecision.LocalOutsideVpn, prefer.test(emptyList(), RouteProbe("fc00::1", 22)).decision)
         // Without Bypass LAN it is in the VPN, and FakeIP's.
         assertEquals(RouteDecision.TailcatName(TailcatOutcome.FakeAddress), tester(mac to bean("test.ssh"), fakeDns = true).test(emptyList(), RouteProbe("fc00::1", 22)).decision)
+        // With IPv6 off the VPN has no IPv6 route, and FakeIP gives out no IPv6 address.
+        val noV6 = tester(mac to bean("test.ssh"), fakeDns = true, ipv6 = false)
+        assertEquals(RouteDecision.Proxy, noV6.test(emptyList(), RouteProbe("fc00::1", 22)).decision)
+        assertEquals(RouteDecision.TailcatName(TailcatOutcome.FakeAddress), noV6.test(emptyList(), RouteProbe("198.18.5.5", 22)).decision)
         val full = tester(mac to bean("test.ssh"), fullConfig = true)
         assertEquals(RouteDecision.TailcatName(TailcatOutcome.FullConfig), full.test(emptyList(), RouteProbe(TailcatBean.SERVER_NAME, 53)).decision)
         assertEquals(RouteDecision.Dns, tester(mac to bean("test.ssh")).test(emptyList(), RouteProbe(TailcatBean.SERVER_NAME, 53)).decision)
