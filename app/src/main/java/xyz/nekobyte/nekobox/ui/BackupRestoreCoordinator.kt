@@ -34,9 +34,10 @@ internal interface BackupRestoreOperations {
 
     /**
      * Replaces the sections of [decoded] in one write transaction, while [prepared] (from [prepareProfiles]) is held.
-     * [copy] runs first inside it with all current data and may refuse by throwing. Any failure rolls back: no
-     * section is replaced. Another writer commits either before the transaction, and is in what [copy] gets, or
-     * after it, on top of the restored data.
+     * [copy] runs first inside it with all current data and may refuse by throwing. A failure before the commit rolls
+     * back: no section is replaced. Settings live in another database file and commit just before the profiles and
+     * rules, so a crash between the two commits can leave the new settings with the old profiles; the copy restores
+     * either part. Another writer commits either before the transaction, and is in what [copy] gets, or after it.
      */
     suspend fun replace(decoded: DecodedBackup, prepared: Closeable?, copy: (current: JSONObject) -> Unit)
 }
