@@ -12,6 +12,7 @@ import androidx.activity.result.component1
 import androidx.activity.result.component2
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.annotation.StringRes
+import androidx.annotation.VisibleForTesting
 import androidx.core.view.isVisible
 import androidx.preference.PreferenceFragmentCompat
 import androidx.recyclerview.widget.ItemTouchHelper
@@ -19,6 +20,8 @@ import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.joinAll
 import me.zhanghai.android.fastscroll.FastScrollerBuilder
 import xyz.nekobyte.nekobox.R
 import xyz.nekobyte.nekobox.database.DataStore
@@ -35,6 +38,7 @@ import xyz.nekobyte.nekobox.fmt.socks.SOCKSBean
 import xyz.nekobyte.nekobox.ktx.*
 import xyz.nekobyte.nekobox.ui.ProfileSelectActivity
 import xyz.nekobyte.nekobox.widget.attachItemTouch
+import java.util.concurrent.CopyOnWriteArrayList
 
 // An earlier TCP-only proxy can carry encapsulated UDP, so only the exit's capability is
 // definitive here. Other hints leave the requirements between hops conditional.
@@ -63,6 +67,15 @@ class ChainSettingsActivity : ProfileSettingsActivity<ChainBean>(R.layout.layout
     // Completed on the main thread once the stored hops are on screen: a hop added before then would be stored over a
     // list still loading.
     private val hopsLoaded = CompletableDeferred<Unit>()
+
+    // Picked hops on their way into the list, which wait for the stored hops: Save waits for them too, so a hop the
+    // picker already returned is never dropped. A plain load holds nothing up.
+    private val pendingHops = CopyOnWriteArrayList<Job>()
+
+    override suspend fun saveAndExit() {
+        pendingHops.joinAll()
+        super.saveAndExit()
+    }
 
     // The hops in the draft store as they change, so a recreated editor reads them back as edited, not as stored.
     private fun storeHops() {
@@ -201,6 +214,7 @@ class ChainSettingsActivity : ProfileSettingsActivity<ChainBean>(R.layout.layout
                 .mapNotNull { it.takeIf { it.isNotBlank() }?.toLong() }
             val profiles = if (idList.isEmpty()) emptyMap() else ProfileManager.getProfiles(idList).associateBy { it.id }
             val hops = idList.mapNotNull { profiles[it] }
+            loadGate?.invoke()
             onMainDispatcher {
                 proxyList.clear()
                 proxyList.addAll(hops)
@@ -256,7 +270,7 @@ class ChainSettingsActivity : ProfileSettingsActivity<ChainBean>(R.layout.layout
     val selectProfileForAdd =
         registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { (resultCode, data) ->
             if (resultCode == Activity.RESULT_OK) {
-                runOnDefaultDispatcher {
+                pendingHops += runOnDefaultDispatcher {
                     DataStore.dirty = true
 
                     val profile = ProfileManager.getProfile(
@@ -289,6 +303,12 @@ class ChainSettingsActivity : ProfileSettingsActivity<ChainBean>(R.layout.layout
                 }
             }
         }
+
+    companion object {
+        // Holds the load of the stored hops before they are put on screen, for the order tests.
+        @VisibleForTesting
+        internal var loadGate: (suspend () -> Unit)? = null
+    }
 
     inner class AddHolder(val binding: LayoutAddEntityBinding) : RecyclerView.ViewHolder(binding.root) {
         fun bind() {

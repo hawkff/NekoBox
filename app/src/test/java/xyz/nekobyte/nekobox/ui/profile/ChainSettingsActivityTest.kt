@@ -5,8 +5,10 @@ import android.app.Application
 import android.content.ComponentName
 import android.content.Intent
 import android.os.Looper
+import kotlinx.coroutines.CompletableDeferred
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -122,6 +124,44 @@ class ChainSettingsActivityTest {
         activity.onOptionsItemSelected(RoboMenuItem(R.id.action_apply))
         await("the chain to be stored") {
             (ConfigBuilderTestEnv.io { ProfileDatabase.proxyDao.getById(chain) }!!.requireBean() as ChainBean).proxies == hops + added
+        }
+    }
+
+    // Apply while a picked hop waits for the held load: Save waits for the hop, and the stored chain has them all.
+    @Test
+    fun applyWhileAPickedHopWaitsStoresItToo() {
+        val hops = listOf(socks("a"), socks("b"), socks("c"))
+        val added = socks("d")
+        val chain = add(
+            ChainBean().apply {
+                name = "Chain"
+                proxies = hops
+                initializeDefaultValues()
+            },
+        )
+        val gate = CompletableDeferred<Unit>()
+        ChainSettingsActivity.loadGate = { gate.await() }
+        try {
+            val intent = Intent(RuntimeEnvironment.getApplication(), ChainSettingsActivity::class.java).putExtra(ProfileSettingsActivity.EXTRA_PROFILE_ID, chain)
+            controller = Robolectric.buildActivity(ChainSettingsActivity::class.java, intent).setup()
+            val activity = controller.get()
+            activity.selectProfileForAdd.launch(Intent(activity, ProfileSelectActivity::class.java))
+            val picker = shadowOf(activity).nextStartedActivityForResult
+            shadowOf(activity).receiveResult(picker.intent, Activity.RESULT_OK, Intent().putExtra(ProfileSelectActivity.EXTRA_PROFILE_ID, added))
+            activity.onOptionsItemSelected(RoboMenuItem(R.id.action_apply))
+            // Held: nothing is stored yet, the old hops alone least of all.
+            repeat(20) {
+                shadowOf(Looper.getMainLooper()).idle()
+                Thread.sleep(10)
+            }
+            assertFalse(activity.isFinishing)
+            assertEquals(hops, (ConfigBuilderTestEnv.io { ProfileDatabase.proxyDao.getById(chain) }!!.requireBean() as ChainBean).proxies)
+            gate.complete(Unit)
+            await("the chain to be stored with the picked hop") {
+                (ConfigBuilderTestEnv.io { ProfileDatabase.proxyDao.getById(chain) }!!.requireBean() as ChainBean).proxies == hops + added
+            }
+        } finally {
+            ChainSettingsActivity.loadGate = null
         }
     }
 
