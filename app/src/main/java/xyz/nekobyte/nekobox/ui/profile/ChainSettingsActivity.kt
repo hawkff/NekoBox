@@ -4,6 +4,7 @@ import android.annotation.SuppressLint
 import android.app.Activity
 import android.content.Intent
 import android.os.Bundle
+import android.view.Menu
 import android.view.View
 import android.view.ViewGroup
 import android.widget.LinearLayout
@@ -12,16 +13,14 @@ import androidx.activity.result.component1
 import androidx.activity.result.component2
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.annotation.StringRes
-import androidx.annotation.VisibleForTesting
 import androidx.core.view.isVisible
 import androidx.preference.PreferenceFragmentCompat
 import androidx.recyclerview.widget.ItemTouchHelper
 import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
-import kotlinx.coroutines.CompletableDeferred
-import kotlinx.coroutines.Job
-import kotlinx.coroutines.joinAll
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.runBlocking
 import me.zhanghai.android.fastscroll.FastScrollerBuilder
 import xyz.nekobyte.nekobox.R
 import xyz.nekobyte.nekobox.database.DataStore
@@ -38,7 +37,6 @@ import xyz.nekobyte.nekobox.fmt.socks.SOCKSBean
 import xyz.nekobyte.nekobox.ktx.*
 import xyz.nekobyte.nekobox.ui.ProfileSelectActivity
 import xyz.nekobyte.nekobox.widget.attachItemTouch
-import java.util.concurrent.CopyOnWriteArrayList
 
 // An earlier TCP-only proxy can carry encapsulated UDP, so only the exit's capability is
 // definitive here. Other hints leave the requirements between hops conditional.
@@ -62,41 +60,71 @@ class ChainSettingsActivity : ProfileSettingsActivity<ChainBean>(R.layout.layout
 
     override fun createEntity() = ChainBean()
 
+    // The hops on screen, made from the draft (DataStore.serverProtocol), the one source of the hops while the editor is
+    // open; every edit writes the draft at once, on the main thread.
     val proxyList = ArrayList<ProxyEntity>()
 
-    // Completed on the main thread once the stored hops are on screen: a hop added before then would be stored over a
-    // list still loading.
-    private val hopsLoaded = CompletableDeferred<Unit>()
+    // The open whose draft this editor edits, kept across a recreation; and whether its hops are on screen, which a
+    // fresh open waits for before Add and Apply work.
+    @Volatile
+    private var draft = ""
+    private var shown = false
 
-    // Picked hops on their way into the list, which wait for the stored hops: Save waits for them too, so a hop the
-    // picker already returned is never dropped. A plain load holds nothing up.
-    private val pendingHops = CopyOnWriteArrayList<Job>()
+    // The hop a pick replaces (its position), or 0 to add one; kept across a recreation while the picker is open.
+    private var replacing = 0
 
     override suspend fun saveAndExit() {
-        val id = DataStore.editingId
-        pendingHops.joinAll()
-        // Closed without saving meanwhile, or the shared draft is another editor's now: this Save writes nothing.
-        if (onMainDispatcher { isFinishing || isDestroyed } || DataStore.editingId != id) return
+        // The draft is another editor's now: nothing of it is this editor's to store.
+        if (draft != draftOpen) return finish()
         super.saveAndExit()
     }
 
-    override fun onDestroy() {
-        // Closed for good: a picked hop still on its way must not write into the next editor's draft.
-        if (isFinishing) pendingHops.forEach { it.cancel() }
-        super.onDestroy()
+    override fun onCreateOptionsMenu(menu: Menu): Boolean {
+        super.onCreateOptionsMenu(menu)
+        menu.findItem(R.id.action_apply)?.isEnabled = shown
+        return true
     }
 
-    // The hops in the draft store as they change, so a recreated editor reads them back as edited, not as stored.
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        outState.putString(DRAFT_OPEN, draft)
+        outState.putInt(REPLACING, replacing)
+    }
+
     private fun storeHops() {
         DataStore.serverProtocol = proxyList.joinToString(",") { it.id.toString() }
     }
 
+    // A fresh open, off the main thread: the stored hops into the draft, and their profiles into memory to show them.
     override fun ChainBean.init() {
         DataStore.profileName = name!!
         DataStore.serverProtocol = proxies!!.joinToString(",")
+        val profiles = if (proxies!!.isEmpty()) emptyList() else ProfileManager.getProfiles(proxies!!)
+        synchronized(draftProfiles) {
+            draftProfiles.clear()
+            profiles.forEach { draftProfiles[it.id] = it }
+            draftOpen = "${DataStore.editingId}:${++opens}"
+            draft = draftOpen
+        }
     }
 
-    // From the draft store, which every edit writes: the list on screen may still be loading after a recreation.
+    // The draft's hops on screen, from memory, at once; Add and Apply work from then on. A draft another editor has
+    // replaced is gone: the editor closes.
+    private fun showDraft() {
+        if (shown) return
+        val hops = synchronized(draftProfiles) {
+            if (draft != draftOpen) return finish()
+            DataStore.serverProtocol.split(",").mapNotNull { it.trim().toLongOrNull()?.let { id -> draftProfiles[id] } }
+        }
+        proxyList.clear()
+        proxyList.addAll(hops)
+        shown = true
+        @Suppress("NotifyDataSetChanged")
+        configurationAdapter.notifyDataSetChanged()
+        updateHint()
+        invalidateOptionsMenu()
+    }
+
     override fun ChainBean.serialize() {
         name = DataStore.profileName
         proxies = DataStore.serverProtocol.split(",").mapNotNull { it.trim().toLongOrNull() }
@@ -149,6 +177,8 @@ class ChainSettingsActivity : ProfileSettingsActivity<ChainBean>(R.layout.layout
 
     @SuppressLint("InlinedApi")
     override fun onCreate(savedInstanceState: Bundle?) {
+        draft = savedInstanceState?.getString(DRAFT_OPEN).orEmpty()
+        replacing = savedInstanceState?.getInt(REPLACING) ?: 0
         super.onCreate(savedInstanceState)
 
         supportActionBar!!.setTitle(R.string.chain_settings)
@@ -197,6 +227,8 @@ class ChainSettingsActivity : ProfileSettingsActivity<ChainBean>(R.layout.layout
                 configurationAdapter.remove(viewHolder.bindingAdapterPosition)
             }
         })
+        // A recreated editor shows its draft at once; a fresh one once the stored hops are read (viewCreated).
+        if (savedInstanceState != null && !isFinishing) showDraft()
     }
 
     override fun PreferenceFragmentCompat.viewCreated(view: View, savedInstanceState: Bundle?) {
@@ -210,28 +242,10 @@ class ChainSettingsActivity : ProfileSettingsActivity<ChainBean>(R.layout.layout
             }
         }
 
-        runOnDefaultDispatcher {
-            configurationAdapter.reload()
-        }
+        showDraft()
     }
 
     inner class ProxiesAdapter : RecyclerView.Adapter<RecyclerView.ViewHolder>() {
-
-        // Reads the hops off the main thread and puts them on screen on it, where every edit happens.
-        suspend fun reload() {
-            val idList = DataStore.serverProtocol.split(",")
-                .mapNotNull { it.takeIf { it.isNotBlank() }?.toLong() }
-            val profiles = if (idList.isEmpty()) emptyMap() else ProfileManager.getProfiles(idList).associateBy { it.id }
-            val hops = idList.mapNotNull { profiles[it] }
-            loadGate?.invoke()
-            onMainDispatcher {
-                proxyList.clear()
-                proxyList.addAll(hops)
-                notifyDataSetChanged()
-                updateHint()
-                hopsLoaded.complete(Unit)
-            }
-        }
 
         fun move(from: Int, to: Int) {
             proxyList.add(to - 1, proxyList.removeAt(from - 1))
@@ -274,54 +288,52 @@ class ChainSettingsActivity : ProfileSettingsActivity<ChainBean>(R.layout.layout
     // builder rejects at connect time.
     fun testProfileAllowed(profile: ProxyEntity): Boolean = !chainContains(profile, DataStore.editingId)
 
-    var replacing = 0
-
+    // A picked hop goes into the draft at once, on the main thread, and only into this editor's own draft: another
+    // editor may have opened its own since the picker did.
     val selectProfileForAdd =
         registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { (resultCode, data) ->
-            if (resultCode == Activity.RESULT_OK) {
-                pendingHops += runOnDefaultDispatcher {
-                    DataStore.dirty = true
-
-                    val profile = ProfileManager.getProfile(
-                        data!!.getLongExtra(
-                            ProfileSelectActivity.EXTRA_PROFILE_ID,
-                            0,
-                        ),
-                    )!!
-
-                    if (!testProfileAllowed(profile)) {
-                        onMainDispatcher {
-                            MaterialAlertDialogBuilder(this@ChainSettingsActivity).setTitle(R.string.circular_reference)
-                                .setMessage(R.string.circular_reference_sum)
-                                .setPositiveButton(android.R.string.ok, null).show()
-                        }
-                    } else {
-                        hopsLoaded.await()
-                        onMainDispatcher {
-                            if (replacing != 0) {
-                                proxyList[replacing - 1] = profile
-                                configurationAdapter.notifyItemChanged(replacing)
-                            } else {
-                                proxyList.add(profile)
-                                configurationAdapter.notifyItemInserted(proxyList.size)
-                            }
-                            storeHops()
-                            updateHint()
-                        }
-                    }
-                }
+            if (resultCode != Activity.RESULT_OK || !shown || draft != draftOpen) return@registerForActivityResult
+            val id = data?.getLongExtra(ProfileSelectActivity.EXTRA_PROFILE_ID, 0L) ?: return@registerForActivityResult
+            // One profile, and the chains it holds, read by key: the hop is in the draft before anything else runs.
+            val (profile, allowed) = runBlocking(Dispatchers.IO) { ProfileManager.getProfile(id)?.let { it to testProfileAllowed(it) } }
+                ?: return@registerForActivityResult
+            if (!allowed) {
+                MaterialAlertDialogBuilder(this).setTitle(R.string.circular_reference)
+                    .setMessage(R.string.circular_reference_sum)
+                    .setPositiveButton(android.R.string.ok, null).show()
+                return@registerForActivityResult
             }
+            synchronized(draftProfiles) { draftProfiles[profile.id] = profile }
+            if (replacing != 0) {
+                proxyList[replacing - 1] = profile
+                configurationAdapter.notifyItemChanged(replacing)
+            } else {
+                proxyList.add(profile)
+                configurationAdapter.notifyItemInserted(proxyList.size)
+            }
+            storeHops()
+            DataStore.dirty = true
+            updateHint()
         }
 
     companion object {
-        // Holds the load of the stored hops before they are put on screen, for the order tests.
-        @VisibleForTesting
-        internal var loadGate: (suspend () -> Unit)? = null
+        private const val DRAFT_OPEN = "chainDraftOpen"
+        private const val REPLACING = "chainReplacing"
+
+        // The open draft's hop profiles, to show them (the hop ids are in DataStore.serverProtocol), and which open the
+        // draft comes from: its profile id and the number of the open. Process memory, as the draft store is.
+        private val draftProfiles = HashMap<Long, ProxyEntity>()
+
+        @Volatile
+        private var draftOpen = ""
+        private var opens = 0L
     }
 
     inner class AddHolder(val binding: LayoutAddEntityBinding) : RecyclerView.ViewHolder(binding.root) {
         fun bind() {
+            binding.root.isEnabled = shown
             binding.root.setOnClickListener {
+                if (!shown) return@setOnClickListener
                 replacing = 0
                 selectProfileForAdd.launch(
                     Intent(

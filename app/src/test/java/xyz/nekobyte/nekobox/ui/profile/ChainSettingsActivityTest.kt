@@ -5,10 +5,10 @@ import android.app.Application
 import android.content.ComponentName
 import android.content.Intent
 import android.os.Looper
-import kotlinx.coroutines.CompletableDeferred
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -18,6 +18,7 @@ import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.android.controller.ActivityController
 import org.robolectric.annotation.Config
+import org.robolectric.fakes.RoboMenu
 import org.robolectric.fakes.RoboMenuItem
 import xyz.nekobyte.nekobox.R
 import xyz.nekobyte.nekobox.database.DataStore
@@ -30,7 +31,11 @@ import xyz.nekobyte.nekobox.fmt.internal.ChainBean
 import xyz.nekobyte.nekobox.fmt.socks.SOCKSBean
 import xyz.nekobyte.nekobox.ui.ProfileSelectActivity
 
-/** The chain editor's hops live in the draft store: a recreated editor keeps a reorder, and Save stores it, loaded or not. */
+/**
+ * The chain editor's hops: the draft store is their one source while the editor is open. A fresh open is ready once its
+ * stored hops are shown; a recreation shows the draft at once; a picked hop goes into the draft at once, and only into
+ * the draft of the editor that picked it.
+ */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35], application = Application::class)
 class ChainSettingsActivityTest {
@@ -67,159 +72,126 @@ class ChainSettingsActivityTest {
         },
     )
 
+    private fun chain(name: String, proxies: List<Long>) = add(
+        ChainBean().apply {
+            this.name = name
+            this.proxies = proxies
+            initializeDefaultValues()
+        },
+    )
+
+    private fun stored(id: Long) = ConfigBuilderTestEnv.io { ProfileDatabase.proxyDao.getById(id) }!!.requireBean() as ChainBean
+
+    private fun intent(id: Long) = Intent(RuntimeEnvironment.getApplication(), ChainSettingsActivity::class.java).putExtra(ProfileSettingsActivity.EXTRA_PROFILE_ID, id)
+
+    // A fresh open, shown.
+    private fun open(id: Long, hops: Int) = Robolectric.buildActivity(ChainSettingsActivity::class.java, intent(id)).setup().also { opened ->
+        await("the stored hops") { opened.get().proxyList.size == hops }
+    }
+
+    // Starts the picker and returns its request, to answer it later.
+    private fun pick(activity: ChainSettingsActivity): Int {
+        activity.selectProfileForAdd.launch(Intent(activity, ProfileSelectActivity::class.java))
+        return shadowOf(activity).nextStartedActivityForResult.requestCode
+    }
+
+    private fun answer(activity: ChainSettingsActivity, request: Int, profile: Long) {
+        activity.activityResultRegistry.dispatchResult(request, Activity.RESULT_OK, Intent().putExtra(ProfileSelectActivity.EXTRA_PROFILE_ID, profile))
+        idle()
+    }
+
+    private fun applyEnabled(activity: ChainSettingsActivity) = RoboMenu(activity).also { activity.onCreateOptionsMenu(it) }.findItem(R.id.action_apply).isEnabled
+
+    @Test
+    fun aFreshOpenIsReadyOnceItsHopsAreShown() {
+        val hops = listOf(socks("a"), socks("b"))
+        val opening = Robolectric.buildActivity(ChainSettingsActivity::class.java, intent(chain("Chain", hops))).create()
+        // Nothing has run on the main thread since: the stored hops are not shown yet.
+        assertTrue(opening.get().proxyList.isEmpty())
+        assertFalse(applyEnabled(opening.get()))
+        controller = opening.start().resume().visible()
+        await("the stored hops") { controller.get().proxyList.size == 2 }
+        assertTrue(applyEnabled(controller.get()))
+    }
+
     @Test
     fun aReorderSurvivesRecreationAndIsSaved() {
         val hops = listOf(socks("a"), socks("b"), socks("c"))
-        val chain = add(
-            ChainBean().apply {
-                name = "Chain"
-                proxies = hops
-                initializeDefaultValues()
-            },
-        )
-        val intent = Intent(RuntimeEnvironment.getApplication(), ChainSettingsActivity::class.java).putExtra(ProfileSettingsActivity.EXTRA_PROFILE_ID, chain)
-        controller = Robolectric.buildActivity(ChainSettingsActivity::class.java, intent).setup()
-        await("the hops") { controller.get().proxyList.size == 3 }
+        val chain = chain("Chain", hops)
+        controller = open(chain, 3)
         // Positions count the Add row first.
         controller.get().configurationAdapter.move(1, 2)
-        assertEquals(listOf(hops[1], hops[0], hops[2]), controller.get().proxyList.map { it.id })
-
         controller.recreate()
-        await("the hops again") { controller.get().proxyList.size == 3 }
+        // Shown from the draft at once, with nothing read again.
         assertEquals(listOf(hops[1], hops[0], hops[2]), controller.get().proxyList.map { it.id })
-        assertEquals(true, DataStore.dirty)
-
-        // Save before the recreated list has loaded: it stores the hops of the draft, not the empty list on screen.
-        with(controller.get()) {
-            proxyList.clear()
-            assertEquals(listOf(hops[1], hops[0], hops[2]), ChainBean().apply { serialize() }.proxies)
-        }
+        assertTrue(DataStore.dirty)
         controller.get().onOptionsItemSelected(RoboMenuItem(R.id.action_apply))
-        await("the chain to be stored") {
-            (ConfigBuilderTestEnv.io { ProfileDatabase.proxyDao.getById(chain) }!!.requireBean() as ChainBean).proxies == listOf(hops[1], hops[0], hops[2])
-        }
+        await("the chain to be stored") { stored(chain).proxies == listOf(hops[1], hops[0], hops[2]) }
     }
 
-    // A hop picked while the stored hops are still loading joins them once they are on screen; Save stores all.
+    // The picker answers the recreated editor; Apply stores the hop.
     @Test
-    fun aHopAddedWhileTheHopsLoadJoinsThem() {
-        val hops = listOf(socks("a"), socks("b"), socks("c"))
-        val added = socks("d")
-        val chain = add(
-            ChainBean().apply {
-                name = "Chain"
-                proxies = hops
-                initializeDefaultValues()
-            },
-        )
-        val intent = Intent(RuntimeEnvironment.getApplication(), ChainSettingsActivity::class.java).putExtra(ProfileSettingsActivity.EXTRA_PROFILE_ID, chain)
-        controller = Robolectric.buildActivity(ChainSettingsActivity::class.java, intent).setup()
-        val activity = controller.get()
-        // The picker answers before the main thread has run the load's result.
-        activity.selectProfileForAdd.launch(Intent(activity, ProfileSelectActivity::class.java))
-        val picker = shadowOf(activity).nextStartedActivityForResult
-        shadowOf(activity).receiveResult(picker.intent, Activity.RESULT_OK, Intent().putExtra(ProfileSelectActivity.EXTRA_PROFILE_ID, added))
-        await("the hops and the new one") { activity.proxyList.size == 4 }
-        assertEquals(hops + added, activity.proxyList.map { it.id })
-        activity.onOptionsItemSelected(RoboMenuItem(R.id.action_apply))
-        await("the chain to be stored") {
-            (ConfigBuilderTestEnv.io { ProfileDatabase.proxyDao.getById(chain) }!!.requireBean() as ChainBean).proxies == hops + added
-        }
+    fun aHopPickedAcrossARotationIsSaved() {
+        val hops = listOf(socks("a"), socks("b"))
+        val added = socks("c")
+        val chain = chain("Chain", hops)
+        controller = open(chain, 2)
+        val request = pick(controller.get())
+        controller.recreate()
+        answer(controller.get(), request, added)
+        assertEquals(hops + added, controller.get().proxyList.map { it.id })
+        controller.get().onOptionsItemSelected(RoboMenuItem(R.id.action_apply))
+        await("the chain to be stored") { stored(chain).proxies == hops + added }
     }
 
-    // Apply while a picked hop waits for the held load: Save waits for the hop, and the stored chain has them all.
+    // A hop picked into A, A closed without saving, B opened: neither chain changes, and B's draft is B's.
     @Test
-    fun applyWhileAPickedHopWaitsStoresItToo() {
+    fun aDiscardedEditorChangesNeitherChain() {
         val hops = listOf(socks("a"), socks("b"), socks("c"))
         val added = socks("d")
-        val chain = add(
-            ChainBean().apply {
-                name = "Chain"
-                proxies = hops
-                initializeDefaultValues()
-            },
-        )
-        val gate = CompletableDeferred<Unit>()
-        ChainSettingsActivity.loadGate = { gate.await() }
-        try {
-            val intent = Intent(RuntimeEnvironment.getApplication(), ChainSettingsActivity::class.java).putExtra(ProfileSettingsActivity.EXTRA_PROFILE_ID, chain)
-            controller = Robolectric.buildActivity(ChainSettingsActivity::class.java, intent).setup()
-            val activity = controller.get()
-            activity.selectProfileForAdd.launch(Intent(activity, ProfileSelectActivity::class.java))
-            val picker = shadowOf(activity).nextStartedActivityForResult
-            shadowOf(activity).receiveResult(picker.intent, Activity.RESULT_OK, Intent().putExtra(ProfileSelectActivity.EXTRA_PROFILE_ID, added))
-            activity.onOptionsItemSelected(RoboMenuItem(R.id.action_apply))
-            // Held: nothing is stored yet, the old hops alone least of all.
-            repeat(20) {
-                shadowOf(Looper.getMainLooper()).idle()
-                Thread.sleep(10)
-            }
-            assertFalse(activity.isFinishing)
-            assertEquals(hops, (ConfigBuilderTestEnv.io { ProfileDatabase.proxyDao.getById(chain) }!!.requireBean() as ChainBean).proxies)
-            gate.complete(Unit)
-            await("the chain to be stored with the picked hop") {
-                (ConfigBuilderTestEnv.io { ProfileDatabase.proxyDao.getById(chain) }!!.requireBean() as ChainBean).proxies == hops + added
-            }
-        } finally {
-            ChainSettingsActivity.loadGate = null
-        }
-    }
-
-    // Apply waits for a picked hop; the editor is then closed without saving and another chain's editor opens. Once the
-    // load is released, neither the waiting hop nor the waiting Save writes anything: both chains stay as stored.
-    @Test
-    fun aClosedEditorsWaitingSaveAndHopWriteNothing() {
-        val hops = listOf(socks("a"), socks("b"), socks("c"))
-        val added = socks("d")
-        fun chain(name: String, proxies: List<Long>) = add(
-            ChainBean().apply {
-                this.name = name
-                this.proxies = proxies
-                initializeDefaultValues()
-            },
-        )
         val first = chain("A", hops)
         val second = chain("B", listOf(hops[2]))
-        fun stored(id: Long) = ConfigBuilderTestEnv.io { ProfileDatabase.proxyDao.getById(id) }!!.requireBean() as ChainBean
-        fun open(id: Long) = Robolectric.buildActivity(
-            ChainSettingsActivity::class.java,
-            Intent(RuntimeEnvironment.getApplication(), ChainSettingsActivity::class.java).putExtra(ProfileSettingsActivity.EXTRA_PROFILE_ID, id),
-        ).setup()
-        val gate = CompletableDeferred<Unit>()
-        ChainSettingsActivity.loadGate = { gate.await() }
-        try {
-            val a = open(first)
-            val activity = a.get()
-            activity.selectProfileForAdd.launch(Intent(activity, ProfileSelectActivity::class.java))
-            val picker = shadowOf(activity).nextStartedActivityForResult
-            shadowOf(activity).receiveResult(picker.intent, Activity.RESULT_OK, Intent().putExtra(ProfileSelectActivity.EXTRA_PROFILE_ID, added))
-            activity.onOptionsItemSelected(RoboMenuItem(R.id.action_apply))
-            // Close -> No: the editor goes without saving.
-            activity.finish()
-            a.pause().stop().destroy()
-            controller = open(second)
-            await("B's draft") { DataStore.editingId == second }
-            gate.complete(Unit)
-            await("B's hops") { controller.get().proxyList.size == 1 }
-            repeat(50) {
-                shadowOf(Looper.getMainLooper()).idle()
-                Thread.sleep(10)
-            }
-            assertEquals("A", stored(first).name)
-            assertEquals(hops, stored(first).proxies)
-            assertEquals("B", stored(second).name)
-            assertEquals(listOf(hops[2]), stored(second).proxies)
-            // B's draft has B's hops alone.
-            assertEquals(hops[2].toString(), DataStore.serverProtocol)
-        } finally {
-            ChainSettingsActivity.loadGate = null
-        }
+        val a = open(first, 3)
+        answer(a.get(), pick(a.get()), added)
+        a.get().finish()
+        a.pause().stop().destroy()
+        controller = open(second, 1)
+        assertEquals(hops[2].toString(), DataStore.serverProtocol)
+        controller.get().onOptionsItemSelected(RoboMenuItem(R.id.action_apply))
+        await("B's editor to close") { controller.get().isFinishing }
+        assertEquals("A", stored(first).name)
+        assertEquals(hops, stored(first).proxies)
+        assertEquals("B", stored(second).name)
+        assertEquals(listOf(hops[2]), stored(second).proxies)
     }
+
+    // A's picker answers after B's editor took the draft: the hop goes nowhere.
+    @Test
+    fun aPickForAnEditorWhoseDraftWasTakenIsIgnored() {
+        val hops = listOf(socks("a"), socks("b"), socks("c"))
+        val added = socks("d")
+        val first = chain("A", hops)
+        val second = chain("B", listOf(hops[2]))
+        val a = open(first, 3)
+        val request = pick(a.get())
+        controller = open(second, 1)
+        answer(a.get(), request, added)
+        assertEquals(hops, a.get().proxyList.map { it.id })
+        assertEquals(hops[2].toString(), DataStore.serverProtocol)
+        // Its Apply stores nothing either.
+        a.get().onOptionsItemSelected(RoboMenuItem(R.id.action_apply))
+        await("A's editor to close") { a.get().isFinishing }
+        assertEquals(hops, stored(first).proxies)
+        assertEquals(listOf(hops[2]), stored(second).proxies)
+        a.pause().stop().destroy()
+    }
+
+    private fun idle() = shadowOf(Looper.getMainLooper()).idle()
 
     private fun await(what: String, condition: () -> Boolean) {
         val deadline = System.currentTimeMillis() + 10_000
         while (true) {
-            shadowOf(Looper.getMainLooper()).idle()
+            idle()
             if (condition()) return
             check(System.currentTimeMillis() < deadline) { "timed out waiting for $what" }
             Thread.sleep(10)
