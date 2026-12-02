@@ -69,9 +69,10 @@ class ChainSettingsActivity : ProfileSettingsActivity<ChainBean>(R.layout.layout
         DataStore.serverProtocol = proxies!!.joinToString(",")
     }
 
+    // From the draft store, which every edit writes: the list on screen may still be loading after a recreation.
     override fun ChainBean.serialize() {
         name = DataStore.profileName
-        proxies = proxyList.map { it.id }
+        proxies = DataStore.serverProtocol.split(",").mapNotNull { it.trim().toLongOrNull() }
         initializeDefaultValues()
     }
 

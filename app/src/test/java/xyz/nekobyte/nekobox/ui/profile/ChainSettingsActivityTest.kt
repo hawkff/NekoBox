@@ -26,7 +26,7 @@ import xyz.nekobyte.nekobox.fmt.ConfigBuilderTestEnv
 import xyz.nekobyte.nekobox.fmt.internal.ChainBean
 import xyz.nekobyte.nekobox.fmt.socks.SOCKSBean
 
-/** The chain editor's hops live in the draft store: a recreated editor keeps a reorder, and Save stores it. */
+/** The chain editor's hops live in the draft store: a recreated editor keeps a reorder, and Save stores it, loaded or not. */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35], application = Application::class)
 class ChainSettingsActivityTest {
@@ -85,6 +85,11 @@ class ChainSettingsActivityTest {
         assertEquals(listOf(hops[1], hops[0], hops[2]), controller.get().proxyList.map { it.id })
         assertEquals(true, DataStore.dirty)
 
+        // Save before the recreated list has loaded: it stores the hops of the draft, not the empty list on screen.
+        with(controller.get()) {
+            proxyList.clear()
+            assertEquals(listOf(hops[1], hops[0], hops[2]), ChainBean().apply { serialize() }.proxies)
+        }
         controller.get().onOptionsItemSelected(RoboMenuItem(R.id.action_apply))
         await("the chain to be stored") {
             (ConfigBuilderTestEnv.io { ProfileDatabase.proxyDao.getById(chain) }!!.requireBean() as ChainBean).proxies == listOf(hops[1], hops[0], hops[2])
