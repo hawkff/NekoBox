@@ -1,7 +1,10 @@
 package xyz.nekobyte.nekobox.fmt
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
@@ -18,7 +21,16 @@ import xyz.nekobyte.nekobox.fmt.tailcat.TailcatBean
 class RouteTesterTailcatTest {
     // test.shared runs under test.ssh's UID; test.missing is not installed.
     private val packages = mapOf("test.ssh" to 10001, "test.other" to 10002, "test.term" to 10003, "test.shared" to 10001)
-    private val core = { json: String, host: String -> json.contains("\"$host\"") }
+
+    // Stands in for the core: sites by name, and the FakeIP ranges the tester asks about.
+    private val core = { json: String, host: String ->
+        when {
+            "198.18.0.0/30" in json -> host in setOf("198.18.0.0", "198.18.0.1", "198.18.0.2", "198.18.0.3")
+            "198.18.0.0/15" in json -> host.startsWith("198.18.") || host.startsWith("198.19.")
+            "fc00::/126" in json -> host in setOf("fc00::", "fc00::1", "fc00::2", "fc00::3")
+            else -> json.contains("\"$host\"")
+        }
+    }
     private val mac = 1L
     private val office = 2L
 
@@ -31,8 +43,31 @@ class RouteTesterTailcatTest {
         }
     }
 
-    private fun tester(vararg profiles: Pair<Long, TailcatBean>, vpn: Boolean = true, globalMode: Boolean = false) = RouteTester(
-        RouteSettings(vpn = vpn, globalMode = globalMode, tailcat = RouteTester.tailcatTargets(profiles.toList(), packages), packageUids = packages),
+    @Before
+    fun setUp() {
+        // The rule DNS check words its refusal with the app's strings.
+        ConfigBuilderTestEnv.reset()
+    }
+
+    private fun tester(
+        vararg profiles: Pair<Long, TailcatBean>,
+        vpn: Boolean = true,
+        globalMode: Boolean = false,
+        fullConfig: Boolean = false,
+        fakeDns: Boolean = false,
+        ipv6Only: Boolean = false,
+        remoteDns: String = "https://resolver.example/dns-query",
+    ) = RouteTester(
+        RouteSettings(
+            vpn = vpn,
+            globalMode = globalMode,
+            tailcat = RouteTester.tailcatTargets(profiles.toList(), packages),
+            packageUids = packages,
+            fullConfig = fullConfig,
+            fakeDns = fakeDns,
+            ipv6Only = ipv6Only,
+            remoteDns = remoteDns,
+        ),
         core,
     )
 
@@ -121,17 +156,19 @@ class RouteTesterTailcatTest {
         assertEquals(RouteDecision.Proxy, at("none.example", "test.ssh"))
     }
 
-    // ConfigBuilderTailcatTest.exitRules_refusedWholeWithoutExitNodeOrWithCustomJson.
+    // ConfigBuilderTailcatTest.exitRules_refusedWholeWithoutExitNodeOrWithCustomJson: both rules are rejects there.
     @Test
-    fun exitRules_refusedWholeWithoutExitNode_unknownWithCustomJson() {
+    fun exitRules_refusedWholeWithoutExitNodeOrWithCustomJson() {
         val tester = tester(mac to bean("test.ssh"), office to bean("test.term", exitNode = true))
         val off = RuleEntity(enabled = true, domains = "off.example", outbound = mac)
         assertEquals(RouteDecision.Rule(0, TailcatOutcome.ExitOff(mac)), tester.test(listOf(off), RouteProbe("off.example", 443, "test.ssh")).decision)
-        // Custom JSON can change what the rule catches; whatever it catches is refused.
         val custom = RuleEntity(enabled = true, domains = "custom.example", outbound = office, config = """{"port":[443]}""")
         val answer = tester.test(listOf(custom), RouteProbe("custom.example", 443, "test.term"))
-        assertEquals(RouteVerdict.Unknown(RouteUnknown.CustomJson), answer.verdicts[0])
-        assertEquals(RouteDecision.Proxy, answer.decision)
+        assertEquals(RouteDecision.Rule(0, TailcatOutcome.CustomJson(office)), answer.decision)
+        assertTrue(answer.decision.let { it is RouteDecision.Rule && it.tailcat!!.refused })
+        // Its own conditions do not catch another site, which its JSON could still change: it can't be judged.
+        val elsewhere = tester.test(listOf(custom), RouteProbe("other.example", 443, "test.term"))
+        assertEquals(RouteVerdict.Unknown(RouteUnknown.CustomJson), elsewhere.verdicts[0])
     }
 
     // ConfigBuilderTailcatTest.perRuleDns_throughTheProfileOnlyForItsApps and aRuleWhoseDnsCannotBeRouted_isOnlyARefusal.
@@ -142,6 +179,53 @@ class RouteTesterTailcatTest {
         assertEquals(RouteDecision.Rule(0, TailcatOutcome.Allowed(mac)), tester.test(listOf(dns), RouteProbe("exit.example", 443, "test.ssh")).decision)
         val port = dns.copy(port = "443")
         assertEquals(RouteDecision.Rule(0, TailcatOutcome.Unavailable), tester.test(listOf(port), RouteProbe("exit.example", 443, "test.ssh")).decision)
+        // Without a DNS server of its own the rule takes the first remote one, which can't be sent through a profile
+        // when it is the system's.
+        val local = tester(mac to bean("test.ssh", exitNode = true), remoteDns = "local")
+        assertEquals(RouteDecision.Rule(0, TailcatOutcome.Unavailable), local.test(listOf(dns), RouteProbe("exit.example", 443, "test.ssh")).decision)
+        assertEquals(RouteDecision.Rule(0, TailcatOutcome.Allowed(mac)), local.test(listOf(dns.copy(dnsServer = "https://dns.example/dns-query")), RouteProbe("exit.example", 443, "test.ssh")).decision)
+    }
+
+    // The builder matches a rule's apps by UID: test.shared runs under test.ssh's UID, so a rule for test.ssh takes it.
+    @Test
+    fun anAppOnlyExitRuleTakesEveryPackageOfItsUid() {
+        val tester = tester(mac to bean("test.ssh", exitNode = true))
+        val rule = RuleEntity(enabled = true, packages = setOf("test.ssh"), outbound = mac)
+        assertEquals(RouteDecision.Rule(0, TailcatOutcome.Allowed(mac)), tester.test(listOf(rule), RouteProbe(packageName = "test.shared")).decision)
+        assertEquals(RouteDecision.Proxy, tester.test(listOf(rule), RouteProbe(packageName = "test.term")).decision)
+        // An app rule to another target too.
+        val bypass = RuleEntity(enabled = true, packages = setOf("test.ssh"), outbound = -1)
+        assertEquals(RouteDecision.Rule(0), tester.test(listOf(bypass), RouteProbe(packageName = "test.shared")).decision)
+    }
+
+    // ConfigBuilderTailcatTest.fullCustomConfig_runsWithoutTailcatAndSaysSo: no boundary is generated.
+    @Test
+    fun aFullCustomConfigHasNoBoundaryToTell() {
+        val tester = tester(mac to bean("test.ssh", exitNode = true), fullConfig = true)
+        assertEquals(RouteDecision.TailcatName(TailcatOutcome.FullConfig), tester.server("test.ssh"))
+        val rule = RuleEntity(enabled = true, domains = "exit.example", outbound = mac)
+        assertEquals(RouteDecision.Rule(0, TailcatOutcome.FullConfig), tester.test(listOf(rule), RouteProbe("exit.example", 443, "test.ssh")).decision)
+        assertEquals(TailcatOutcome.FullConfig, tester.test(emptyList(), RouteProbe(packageName = "test.ssh")).server)
+        assertFalse(TailcatOutcome.FullConfig.decided)
+    }
+
+    // libcore's boundary walk restores the reserved address to server.tailcat before any rule; which name an address
+    // stands for, only the running core knows.
+    @Test
+    fun aFakeIpAddressCannotBeToldApart() {
+        val off = tester(mac to bean("test.ssh"))
+        assertEquals(RouteDecision.TailcatName(TailcatOutcome.FakeAddress), off.test(emptyList(), RouteProbe("198.18.0.1", 22, "test.ssh")).decision)
+        // With FakeIP off only Tailcat's four addresses are fake; the rest of the range is an address like any other.
+        assertEquals(RouteDecision.Proxy, off.test(emptyList(), RouteProbe("198.18.5.5", 22)).decision)
+        val on = tester(mac to bean("test.ssh"), fakeDns = true)
+        assertEquals(RouteDecision.TailcatName(TailcatOutcome.FakeAddress), on.test(emptyList(), RouteProbe("198.18.5.5", 22)).decision)
+        // FakeIP off gives Tailcat one family: IPv4, or IPv6 in IPv6-only mode.
+        assertEquals(RouteDecision.Proxy, off.test(emptyList(), RouteProbe("fc00::1", 22)).decision)
+        val v6 = tester(mac to bean("test.ssh"), ipv6Only = true)
+        assertEquals(RouteDecision.TailcatName(TailcatOutcome.FakeAddress), v6.test(emptyList(), RouteProbe("fc00::1", 22)).decision)
+        assertEquals(RouteDecision.Proxy, v6.test(emptyList(), RouteProbe("198.18.0.1", 22)).decision)
+        // Without a running profile and with FakeIP off there is no fake address.
+        assertEquals(RouteDecision.Proxy, tester(mac to bean()).test(emptyList(), RouteProbe("198.18.0.1", 22)).decision)
     }
 
     // ConfigBuilderTailcatTest.appInTwoLists_isDroppedFromBoth ("app-in-two-lists" in libcore).
@@ -156,12 +240,12 @@ class RouteTesterTailcatTest {
         assertEquals(RouteDecision.Rule(0, TailcatOutcome.NotRunning(mac)), tester.test(listOf(rule), RouteProbe("exit.example", 443, "test.ssh")).decision)
     }
 
-    // ConfigBuilderTailcatTest.oneKeyInTwoProfiles_runsOnce: the copy keeps its rule; its connections fail at the socket.
+    // ConfigBuilderTailcatTest.oneKeyInTwoProfiles_runsOnce: the copy keeps its rule, but only the first runs the key.
     @Test
-    fun oneKeyInTwoProfiles_bothKeepTheirApps() {
+    fun oneKeyInTwoProfiles_bothAllowedTheCopySaysWhoRunsTheKey() {
         val tester = tester(mac to bean("test.ssh", key = true), office to bean("test.term", key = true))
         assertEquals(allowed(mac), tester.server("test.ssh"))
-        assertEquals(allowed(office), tester.server("test.term"))
+        assertEquals(RouteDecision.TailcatName(TailcatOutcome.Allowed(office, sharedKeyWith = mac)), tester.server("test.term"))
     }
 
     // ConfigBuilderTailcatTest.aBroadEarlierUserRuleCannotWidenTheBoundary ("broad-user-rule" in libcore).

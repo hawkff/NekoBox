@@ -3,17 +3,22 @@ package xyz.nekobyte.nekobox.ui
 import android.content.Context
 import libcore.Libcore
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
+import xyz.nekobyte.nekobox.IPv6Mode
 import xyz.nekobyte.nekobox.Key
 import xyz.nekobyte.nekobox.R
 import xyz.nekobyte.nekobox.database.DataStore
+import xyz.nekobyte.nekobox.database.ProfileDatabase
+import xyz.nekobyte.nekobox.database.ProxyEntity
 import xyz.nekobyte.nekobox.database.RuleEntity
 import xyz.nekobyte.nekobox.fmt.RouteProbe
 import xyz.nekobyte.nekobox.fmt.RouteSettings
 import xyz.nekobyte.nekobox.fmt.RouteTester
+import xyz.nekobyte.nekobox.fmt.remoteDnsServers
 import xyz.nekobyte.nekobox.fmt.storedTailcatProfiles
 import xyz.nekobyte.nekobox.fmt.tailcat.TailcatBean
 import xyz.nekobyte.nekobox.ktx.app
 import xyz.nekobyte.nekobox.ktx.readableMessage
+import xyz.nekobyte.nekobox.proxy.config.ConfigBean
 import xyz.nekobyte.nekobox.utils.PackageCache
 import xyz.nekobyte.nekobox.utils.listByLineOrComma
 import java.io.File
@@ -23,17 +28,26 @@ import java.util.Locale
 object RouteChecks {
     fun tester() = RouteTester(settings()) { json, host -> Libcore.matchRouteDestination(json, host) }
 
-    fun settings() = RouteSettings(
-        globalMode = DataStore.globalMode,
-        vpn = DataStore.serviceMode == Key.MODE_VPN,
-        bypassLan = DataStore.bypassLan,
-        bypassLanInCore = DataStore.bypassLanInCore,
-        perAppPackages = DataStore.individual.split('\n').filter { it.isNotBlank() }.toSet().takeIf { DataStore.proxyApps },
-        bypassApps = DataStore.bypass,
-        listsLoaded = listsLoaded(),
-        tailcat = RouteTester.tailcatTargets(storedTailcatProfiles().map { it.id to it.requireBean() as TailcatBean }, packageUids()),
-        packageUids = packageUids(),
-    )
+    fun settings(): RouteSettings {
+        // One reading of the installed packages for the rules and the grants, as the config builder takes one.
+        val packageUids = packageUids()
+        val selected = ProfileDatabase.proxyDao.getById(DataStore.selectedProxy)
+        return RouteSettings(
+            globalMode = DataStore.globalMode,
+            vpn = DataStore.serviceMode == Key.MODE_VPN,
+            bypassLan = DataStore.bypassLan,
+            bypassLanInCore = DataStore.bypassLanInCore,
+            perAppPackages = DataStore.individual.split('\n').filter { it.isNotBlank() }.toSet().takeIf { DataStore.proxyApps },
+            bypassApps = DataStore.bypass,
+            listsLoaded = listsLoaded(),
+            tailcat = RouteTester.tailcatTargets(storedTailcatProfiles().map { it.id to it.requireBean() as TailcatBean }, packageUids),
+            packageUids = packageUids,
+            fullConfig = selected?.type == ProxyEntity.TYPE_CONFIG && (selected.requireBean() as? ConfigBean)?.type == 0,
+            fakeDns = DataStore.enableFakeDns,
+            ipv6Only = DataStore.ipv6Mode == IPv6Mode.ONLY,
+            remoteDns = remoteDnsServers().firstOrNull().orEmpty(),
+        )
+    }
 
     private fun listsLoaded() = listOf("geosite.db", "geoip.db").all { File(app.externalAssets, it).exists() }
 

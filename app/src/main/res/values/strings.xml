@@ -719,6 +719,8 @@
     <string name="tailcat_rule_apps_outside">Only %2$s\'s apps can be sent there, and %1$s is not among them.</string>
     <string name="tailcat_add_to_apps">Add to %s\'s apps</string>
     <string name="tailcat_exit_rule">Send all traffic of these apps through this profile…</string>
+    <string name="tailcat_fake_address">Can\'t tell: FakeIP gives out this address for a name, and only the running VPN knows which. Ask about the name.</string>
+    <string name="route_destination_unknown">Can\'t tell</string>
 
     <string name="tun_implementation">TUN implementation</string>
     <string name="resolve_destination">Resolve destination</string>

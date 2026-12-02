@@ -80,6 +80,10 @@ import java.util.concurrent.atomic.AtomicInteger
 
 private fun sanitizeDnsEntry(value: String): String = value.filterNot { it.isISOControl() }.trim()
 
+/** The remote DNS servers of the settings, as a config takes them; the Route tester reads them here too. */
+internal fun remoteDnsServers() = DataStore.remoteDns.split("\n")
+    .mapNotNull { dns -> sanitizeDnsEntry(dns).takeIf { it.isNotBlank() && !it.startsWith("#") } }
+
 // Validate a hosts address token strictly enough for sing-box's netip-based
 // parser: the app-wide isIpAddress() regex is looser (it allows IPv4 leading
 // zeros and malformed IPv6 forms) and one bad value would fail the whole config
@@ -685,8 +689,7 @@ fun buildConfig(proxy: ProxyEntity, forTest: Boolean = false, forExport: Boolean
             DataStore.allowAccess ||
             (DataStore.appendHttpProxy && Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q)
         )
-    val remoteDns = DataStore.remoteDns.split("\n")
-        .mapNotNull { dns -> sanitizeDnsEntry(dns).takeIf { it.isNotBlank() && !it.startsWith("#") } }
+    val remoteDns = remoteDnsServers()
     val directDNS = DataStore.directDns.split("\n")
         .mapNotNull { dns -> sanitizeDnsEntry(dns).takeIf { it.isNotBlank() && !it.startsWith("#") } }
     val dnsHosts = if (forTest) emptyMap() else parseDnsHosts(DataStore.dnsHosts)

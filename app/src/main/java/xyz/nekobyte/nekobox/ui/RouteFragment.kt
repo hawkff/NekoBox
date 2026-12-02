@@ -313,13 +313,18 @@ class RouteFragment :
     private fun destination(context: Context, decision: RouteDecision, rows: List<RuleRow>): Pair<String, Int> {
         val direct = RuleWords.outboundColor(context, -1L)
         val refused = RuleWords.outbound(context, -2L) to RuleWords.outboundColor(context, -2L)
+        val unknown = context.getString(R.string.route_destination_unknown) to context.getColorAttr(android.R.attr.textColorSecondary)
         return when (decision) {
-            is RouteDecision.Rule -> if (decision.tailcat?.refused == true) refused else rows[decision.index].destination to rows[decision.index].color
+            is RouteDecision.Rule -> when {
+                decision.tailcat?.decided == false -> unknown
+                decision.tailcat?.refused == true -> refused
+                else -> rows[decision.index].destination to rows[decision.index].color
+            }
 
             is RouteDecision.TailcatName -> when (val outcome = decision.outcome) {
                 is TailcatOutcome.Allowed -> RuleWords.outbound(context, outcome.profileId) to RuleWords.outboundColor(context, outcome.profileId)
                 is TailcatOutcome.OnlyItsApps -> outcome.profileIds.joinToString(", ") { RuleWords.outbound(context, it) } to RuleWords.outboundColor(context, 1L)
-                else -> refused
+                else -> if (outcome.decided) refused else unknown
             }
 
             RouteDecision.Dns -> context.getString(R.string.route_destination_dns) to context.getColorAttr(android.R.attr.textColorSecondary)

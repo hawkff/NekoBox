@@ -135,14 +135,31 @@ object RuleWords {
     fun tailcat(context: Context, outcome: TailcatOutcome, app: String, rule: String): String {
         fun names(ids: List<Long>) = ids.joinToString(", ") { outbound(context, it) }
         return when (outcome) {
-            is TailcatOutcome.Allowed -> context.getString(R.string.tailcat_allowed_app, outbound(context, outcome.profileId), app)
+            // The rules allow it; a second profile with one device key still has no sidecar to reach.
+            is TailcatOutcome.Allowed -> listOfNotNull(
+                context.getString(R.string.tailcat_allowed_app, outbound(context, outcome.profileId), app),
+                outcome.sharedKeyWith?.let { context.getString(R.string.tailcat_key_shared, outbound(context, it)) },
+            ).joinToString("\n")
+
             is TailcatOutcome.OnlyItsApps -> context.getString(R.string.tailcat_only_its_apps, names(outcome.profileIds))
+
             is TailcatOutcome.NotListed -> context.getString(R.string.tailcat_refused_app, app, names(outcome.profileIds))
+
             TailcatOutcome.Reserved -> context.getString(R.string.tailcat_refused_reserved)
+
             TailcatOutcome.NeedsVpn -> context.getString(R.string.tailcat_needs_vpn)
+
             is TailcatOutcome.NotRunning -> context.getString(R.string.tailcat_refused_not_running, outbound(context, outcome.profileId))
+
             is TailcatOutcome.ExitOff -> context.getString(R.string.tailcat_exit_off, outbound(context, outcome.profileId))
+
             TailcatOutcome.Unavailable -> context.getString(R.string.route_proxy_unavailable, rule)
+
+            is TailcatOutcome.CustomJson -> context.getString(R.string.tailcat_rule_custom_json, rule, outbound(context, outcome.profileId))
+
+            TailcatOutcome.FullConfig -> context.getString(R.string.tailcat_full_config)
+
+            TailcatOutcome.FakeAddress -> context.getString(R.string.tailcat_fake_address)
         }
     }
 

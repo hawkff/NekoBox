@@ -82,8 +82,11 @@ sealed class RouteVerdict {
  * rule, and a rule that sends traffic to a Tailcat profile, which sends only that profile's apps and refuses the rest.
  */
 sealed class TailcatOutcome {
-    /** [profileId] takes the probe's app. */
-    data class Allowed(val profileId: Long) : TailcatOutcome()
+    /**
+     * [profileId] takes the probe's app. [sharedKeyWith]: the profile that runs the same device key, so this one's
+     * sidecar does not start and its connections fail.
+     */
+    data class Allowed(val profileId: Long, val sharedKeyWith: Long? = null) : TailcatOutcome()
 
     /** The probe names no app: only the apps of [profileIds] go there, the rest is refused. */
     data class OnlyItsApps(val profileIds: List<Long>) : TailcatOutcome()
@@ -106,11 +109,24 @@ sealed class TailcatOutcome {
     /** Refused: the rule's DNS through the profile cannot be routed. */
     object Unavailable : TailcatOutcome()
 
-    val refused get() = this !is Allowed && this !is OnlyItsApps
+    /** Refused: the rule to [profileId] has custom JSON, so what it catches is refused, as far as the JSON lets it catch. */
+    data class CustomJson(val profileId: Long) : TailcatOutcome()
+
+    /** Can't tell: a full custom configuration is selected, and it has no Tailcat boundary at all. */
+    object FullConfig : TailcatOutcome()
+
+    /** Can't tell: the address is one FakeIP gives out, which stands for whichever name it was given for. */
+    object FakeAddress : TailcatOutcome()
+
+    val decided get() = this != FullConfig && this != FakeAddress
+    val refused get() = decided && this !is Allowed && this !is OnlyItsApps
 }
 
-/** A Tailcat profile as the boundary sees it: the UIDs of the apps it takes (none: it does not run), its exit node. */
-data class TailcatTarget(val uids: Set<Int>, val exitNode: Boolean)
+/**
+ * A Tailcat profile as the boundary sees it: the UIDs of the apps it takes (none: it does not run), its exit node, and
+ * the profile whose sidecar runs its device key when another does ([TailcatOutcome.Allowed.sharedKeyWith]).
+ */
+data class TailcatTarget(val uids: Set<Int>, val exitNode: Boolean, val sharedKeyWith: Long? = null)
 
 /** What decides where the probe goes. */
 sealed class RouteDecision {
@@ -152,8 +168,15 @@ data class RouteSettings(
     val listsLoaded: Boolean = true,
     /** Every Tailcat profile by id ([RouteTester.tailcatTargets]); while there is one, the .tailcat names are reserved. */
     val tailcat: Map<Long, TailcatTarget> = emptyMap(),
-    /** Package -> UID: the boundary takes UIDs, and apps of one UID are one. */
+    /** Package -> UID, one reading for the rules and the grants: the core takes UIDs, and apps of one UID are one. */
     val packageUids: Map<String, Int> = emptyMap(),
+    /** The selected profile is a full custom configuration, which runs as written. */
+    val fullConfig: Boolean = false,
+    /** FakeIP is on (198.18.0.0/15, fc00::/18); off, Tailcat takes 198.18.0.0/30, or fc00::/126 in [ipv6Only], while one runs. */
+    val fakeDns: Boolean = false,
+    val ipv6Only: Boolean = false,
+    /** The first remote DNS server, which a rule's DNS goes to when the rule names none. */
+    val remoteDns: String = "",
 )
 
 /**
@@ -185,8 +208,18 @@ class RouteTester(private val settings: RouteSettings, private val matchDestinat
         if (settings.vpn && settings.bypassLan && local) return answer(RouteDecision.LocalOutsideVpn)
         // The reserved names are decided right after DNS, before global mode and every rule.
         if (settings.tailcat.isNotEmpty() && probe.host?.endsWith(TailcatConfig.RESERVED_SUFFIX) == true) {
-            return answer(RouteDecision.TailcatName(if (probe.host == TailcatBean.SERVER_NAME) serverOutcome(probe.packageName)!! else TailcatOutcome.Reserved))
+            return answer(
+                RouteDecision.TailcatName(
+                    when {
+                        settings.fullConfig -> TailcatOutcome.FullConfig
+                        probe.host == TailcatBean.SERVER_NAME -> serverOutcome(probe.packageName)!!
+                        else -> TailcatOutcome.Reserved
+                    },
+                ),
+            )
         }
+        // The core gives such an address back its name before any rule; which name, only the running core knows.
+        if (fakeAddress(probe)) return answer(RouteDecision.TailcatName(TailcatOutcome.FakeAddress))
         if (settings.globalMode) return answer(if (settings.bypassLan && local) RouteDecision.LocalNetwork else RouteDecision.GlobalMode)
         for ((index, rule) in rules.withIndex()) {
             // Outside the VPN the core can't tell which app a connection comes from, so app rules never match.
@@ -194,21 +227,51 @@ class RouteTester(private val settings: RouteSettings, private val matchDestinat
             val verdict = judge(rule, probe)
             verdicts[index] = verdict
             if (verdict == RouteVerdict.Catches) return answer(RouteDecision.Rule(index, tailcat(rule, probe)))
+            // A rule to a Tailcat profile with custom JSON is built as a refusal of what it catches: its own conditions
+            // decide unless the JSON changes them.
+            if (verdict == RouteVerdict.Unknown(RouteUnknown.CustomJson) && rule.outbound in settings.tailcat &&
+                judge(rule.copy(config = ""), probe) == RouteVerdict.Catches
+            ) {
+                return answer(RouteDecision.Rule(index, tailcat(rule, probe)))
+            }
         }
         return answer(if (settings.bypassLanInCore && local) RouteDecision.LocalNetwork else RouteDecision.Proxy)
     }
 
     private fun uid(packageName: String) = TailcatConfig.appUid(settings.packageUids, packageName)
 
+    // Whether a rule's [packages] take [app]: the core matches UIDs, so another package of a listed UID is the same app.
+    // Without the installed packages (the plain tests), by name.
+    private fun takesApp(packages: Set<String>, app: String) = if (settings.packageUids.isEmpty()) {
+        app in packages
+    } else {
+        uid(app)?.let { appUid -> packages.any { uid(it) == appUid } } == true
+    }
+
+    // An address of the FakeIP range in use while a Tailcat profile exists: the whole range with FakeIP on, the four
+    // addresses Tailcat takes while one runs with it off.
+    private fun fakeAddress(probe: RouteProbe): Boolean {
+        if (settings.tailcat.isEmpty() || !settings.vpn || !probe.isAddress) return false
+        val ranges = when {
+            settings.fakeDns -> FAKE_RANGES
+            settings.tailcat.values.any { it.uids.isNotEmpty() } -> if (settings.ipv6Only) TAILCAT_FAKE_RANGE6 else TAILCAT_FAKE_RANGE4
+            else -> return false
+        }
+        return runCatching { matchDestination(ranges, probe.host!!) }.getOrDefault(true)
+    }
+
+    private fun allowed(id: Long, target: TailcatTarget) = TailcatOutcome.Allowed(id, target.sharedKeyWith)
+
     // server.tailcat for [packageName], or for any app; null while no Tailcat profile exists.
     private fun serverOutcome(packageName: String?): TailcatOutcome? {
         if (settings.tailcat.isEmpty()) return null
+        if (settings.fullConfig) return TailcatOutcome.FullConfig
         if (!settings.vpn) return TailcatOutcome.NeedsVpn
         val running = settings.tailcat.filterValues { it.uids.isNotEmpty() }
         if (running.isEmpty()) return TailcatOutcome.Reserved
         if (packageName == null) return TailcatOutcome.OnlyItsApps(running.keys.toList())
         val uid = uid(packageName)
-        return running.entries.firstOrNull { uid in it.value.uids }?.let { TailcatOutcome.Allowed(it.key) } ?: TailcatOutcome.NotListed(running.keys.toList())
+        return running.entries.firstOrNull { uid in it.value.uids }?.let { allowed(it.key, it.value) } ?: TailcatOutcome.NotListed(running.keys.toList())
     }
 
     /**
@@ -220,23 +283,24 @@ class RouteTester(private val settings: RouteSettings, private val matchDestinat
     fun tailcat(rule: RuleEntity, probe: RouteProbe): TailcatOutcome? {
         val target = settings.tailcat[rule.outbound] ?: return null
         val id = rule.outbound
+        if (settings.fullConfig) return TailcatOutcome.FullConfig
+        if (!settings.vpn) return TailcatOutcome.NeedsVpn
+        if (target.uids.isEmpty()) return TailcatOutcome.NotRunning(id)
+        if (rule.config.isNotBlank()) return TailcatOutcome.CustomJson(id)
+        if (!target.exitNode) return TailcatOutcome.ExitOff(id)
+        val allowed = if (rule.packages.isEmpty()) target.uids else rule.packages.mapNotNull(::uid).filter { it in target.uids }.toSet()
+        // Nobody left to send there: the builder writes the refusal alone, without the rule's DNS.
+        if (allowed.isEmpty()) return TailcatOutcome.NotListed(listOf(id))
+        // The rule's DNS goes through the profile, to its own server or else the first remote one, as the builder makes it.
+        val dnsRoutable = runCatching {
+            rule.validateDnsRouting()
+            if (rule.dnsThroughOutbound) proxyRuleDnsServer(rule.dnsServer.trim().ifEmpty { settings.remoteDns }, "dns-check", "proxy")
+        }.isSuccess
         return when {
-            !settings.vpn -> TailcatOutcome.NeedsVpn
-
-            target.uids.isEmpty() -> TailcatOutcome.NotRunning(id)
-
-            !target.exitNode -> TailcatOutcome.ExitOff(id)
-
-            runCatching { rule.validateDnsRouting() }.isFailure -> TailcatOutcome.Unavailable
-
-            else -> {
-                val allowed = if (rule.packages.isEmpty()) target.uids else rule.packages.mapNotNull(::uid).filter { it in target.uids }.toSet()
-                when {
-                    probe.packageName == null -> if (allowed.isEmpty()) TailcatOutcome.NotListed(listOf(id)) else TailcatOutcome.OnlyItsApps(listOf(id))
-                    uid(probe.packageName) in allowed -> TailcatOutcome.Allowed(id)
-                    else -> TailcatOutcome.NotListed(listOf(id))
-                }
-            }
+            !dnsRoutable -> TailcatOutcome.Unavailable
+            probe.packageName == null -> TailcatOutcome.OnlyItsApps(listOf(id))
+            uid(probe.packageName) in allowed -> allowed(id, target)
+            else -> TailcatOutcome.NotListed(listOf(id))
         }
     }
 
@@ -248,7 +312,7 @@ class RouteTester(private val settings: RouteSettings, private val matchDestinat
         if (rule.packages.isNotEmpty()) {
             if (probe.packageName == null) {
                 open += RouteCondition.Apps(rule.packages)
-            } else if (probe.packageName !in rule.packages) {
+            } else if (!takesApp(rule.packages, probe.packageName)) {
                 return RouteVerdict.Passes
             }
         }
@@ -304,11 +368,21 @@ class RouteTester(private val settings: RouteSettings, private val matchDestinat
 
     companion object {
         private const val PRIVATE = """{"ip_is_private":true}"""
+        private const val FAKE_RANGES = """{"ip_cidr":["198.18.0.0/15","fc00::/18"]}"""
+        private const val TAILCAT_FAKE_RANGE4 = """{"ip_cidr":["198.18.0.0/30"]}"""
+        private const val TAILCAT_FAKE_RANGE6 = """{"ip_cidr":["fc00::/126"]}"""
 
-        /** The Tailcat profiles (id and bean, in id order) as the VPN's config builds them with [packageUids]. */
+        /**
+         * The Tailcat profiles (id and bean, in id order) as the VPN's config builds them with [packageUids]: their grants,
+         * and the first of two profiles with one device key, whose sidecar alone runs.
+         */
         fun tailcatTargets(profiles: List<Pair<Long, TailcatBean>>, packageUids: Map<String, Int>): Map<Long, TailcatTarget> {
             val grants = TailcatConfig.grants(profiles.filter { (_, bean) -> !bean.apps.isNullOrEmpty() }, packageUids).byProfile
-            return profiles.associate { (id, bean) -> id to TailcatTarget(grants[id].orEmpty().toSet(), bean.exitNode == true) }
+            val keys = HashMap<String, Long>()
+            return profiles.associate { (id, bean) ->
+                val shared = if (id in grants) TailcatConfig.identity(bean)?.let { keys.putIfAbsent(it, id) } else null
+                id to TailcatTarget(grants[id].orEmpty().toSet(), bean.exitNode == true, shared)
+            }
         }
 
         /** A rule's destination conditions as JSON, made the way ConfigBuilder makes them for the core. */

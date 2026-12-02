@@ -830,6 +830,8 @@
     <string name="tailcat_rule_apps_outside">Туда можно направлять только приложения профиля %2$s, а %1$s среди них нет.</string>
     <string name="tailcat_add_to_apps">Добавить в приложения профиля %s</string>
     <string name="tailcat_exit_rule">Направлять весь трафик этих приложений через этот профиль…</string>
+    <string name="tailcat_fake_address">Не определить: FakeIP выдаёт этот адрес вместо имени, и какого, знает только работающий VPN. Спросите об имени.</string>
+    <string name="route_destination_unknown">Не определить</string>
     <string name="kill_switch">Kill switch</string>
     <string name="kill_switch_summary">Блокировать трафик, пока VPN подключается, перезапускается или не работает. Со следующего запуска.</string>
     <string name="problem_report_title">Проверьте отчёт перед отправкой</string>
