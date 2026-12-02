@@ -332,10 +332,9 @@ open class RoomPreferenceDataStore(
     /**
      * Replace every preference row through the same ordering boundary as cached writes and
      * durable string-set merges. The database transaction commits before the snapshot swap.
-     * Rows whose key [keepLocal] accepts stay as they are, whatever [values] holds for them.
      */
-    suspend fun replaceAllDurable(values: List<KeyValuePair>, keepLocal: (String) -> Boolean = { false }) {
-        val copies = values.filterNot { keepLocal(it.key) }.map { value ->
+    suspend fun replaceAllDurable(values: List<KeyValuePair>) {
+        val copies = values.map { value ->
             KeyValuePair(value.key).also {
                 it.valueType = value.valueType
                 it.value = value.value.copyOf()
@@ -344,7 +343,7 @@ open class RoomPreferenceDataStore(
         }
         if (!cached) {
             withContext(Dispatchers.IO) {
-                synchronized(writeLock) { replaceRows(copies, keepLocal) }
+                synchronized(writeLock) { replaceRows(copies) }
             }
             return
         }
@@ -364,9 +363,7 @@ open class RoomPreferenceDataStore(
                     for (value in copies) {
                         value.toCached()?.let { replacement[value.key] = it }
                     }
-                    for (value in replaceRows(copies, keepLocal)) {
-                        value.toCached()?.let { replacement[value.key] = it }
-                    }
+                    replaceRows(copies)
                     synchronized(writeLock) {
                         if (resetGeneration.get() == resetGenAtSchedule) {
                             synchronized(pendingLock) {
@@ -396,15 +393,10 @@ open class RoomPreferenceDataStore(
         error[0]?.let { throw it }
     }
 
-    /** Returns the rows [keepLocal] kept. */
-    private fun replaceRows(values: List<KeyValuePair>, keepLocal: (String) -> Boolean): List<KeyValuePair> {
-        var kept = emptyList<KeyValuePair>()
+    private fun replaceRows(values: List<KeyValuePair>) {
         val replace = {
-            // Read in the same transaction, so a kept row written just before is not lost. One that no longer
-            // reads is not kept: the snapshot could not hold it after the rows are replaced.
-            kept = kvPairDao.all().filter { keepLocal(it.key) && runCatching { it.validateValue() }.isSuccess }
             kvPairDao.reset()
-            kvPairDao.insert(values + kept)
+            kvPairDao.insert(values)
         }
         val roomDatabase = database
         if (roomDatabase == null) {
@@ -412,7 +404,6 @@ open class RoomPreferenceDataStore(
         } else {
             roomDatabase.runInTransaction { replace() }
         }
-        return kept
     }
 
     private suspend fun ensureLoadedSuspend() {
