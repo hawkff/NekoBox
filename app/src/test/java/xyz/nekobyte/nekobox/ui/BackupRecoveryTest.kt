@@ -57,7 +57,7 @@ class BackupRecoveryTest {
         assertEquals(all, point.sections)
         assertTrue(point.finished)
 
-        recovery.restorePrevious(point.id)
+        recovery.restorePrevious(point)
 
         assertEquals(original, data.state())
     }
@@ -73,13 +73,13 @@ class BackupRecoveryTest {
         // Made after the restore: not part of what it replaced, so it stays.
         data.settings = listOf(KeyValuePair("edited-after").put("kept"))
 
-        recovery.restorePrevious(point.id)
+        recovery.restorePrevious(point)
 
         assertEquals(listOf("rule-original"), data.rules.map { it.name })
         assertEquals(listOf("edited-after"), data.settings.map { it.key })
         // Going back is a restore too: its copy is the next point, so the step can be repeated forward.
         assertEquals(BackupSections(profiles = false, rules = true, settings = false), recovery.previous()!!.sections)
-        recovery.restorePrevious(recovery.previous()!!.id)
+        recovery.restorePrevious(recovery.previous()!!)
         assertEquals(listOf("rule-a"), data.rules.map { it.name })
     }
 
@@ -107,10 +107,27 @@ class BackupRecoveryTest {
         val recovery = BackupRecovery(context, data, data::document)
         assertThrows(IllegalStateException::class.java) { runBlocking { recovery.restore(backup("a").put("version", 4), all) } }
         assertFalse(recovery.directory.listFiles().orEmpty().any { it.extension == "json" })
-        recovery.restore(backup("a"), all)
+        data.failAt = "rules"
+        assertThrows(RestoreFailedException::class.java) { runBlocking { recovery.restore(backup("a"), BackupSections(profiles = false, rules = true, settings = false)) } }
+        val shown = recovery.previous()!!
+        // Another restore adds its sections to the same unfinished point while the dialog shows the old ones.
+        data.failAt = null
+        recovery.restore(backup("b"), BackupSections(profiles = false, rules = false, settings = true))
+        assertEquals(shown.id, recovery.previous()!!.id)
         data.calls.clear()
-        assertThrows(IllegalStateException::class.java) { runBlocking { recovery.restorePrevious("00000000-0000-0000-0000-000000000000") } }
+        assertThrows(IllegalStateException::class.java) { runBlocking { recovery.restorePrevious(shown) } }
         assertEquals(emptyList<String>(), data.calls)
+    }
+
+    @Test
+    fun aCancellationAfterTheFirstWriteStillNamesTheRecoveryCopy() = runBlocking {
+        val data = FakeData()
+        val recovery = BackupRecovery(context, data, data::document)
+        data.onRules = { throw kotlinx.coroutines.CancellationException("timed out") }
+        val failure = assertThrows(RestoreFailedException::class.java) { runBlocking { recovery.restore(backup("a"), all) } }
+        assertEquals(listOf("profile-a"), data.profiles.map { it.displayName() })
+        assertEquals(failure.recoveryId, recovery.previous()!!.id)
+        assertFalse(recovery.previous()!!.finished)
     }
 
     @Test

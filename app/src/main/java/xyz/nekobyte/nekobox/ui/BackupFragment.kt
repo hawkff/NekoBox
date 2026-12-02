@@ -622,7 +622,7 @@ class BackupFragment : NamedFragment(R.layout.layout_backup) {
             if (signIns > 0) message += "\n\n" + resources.getQuantityString(R.plurals.restore_tailscale_sign_ins, signIns, signIns)
             MaterialAlertDialogBuilder(activity).setTitle(R.string.restore_previous)
                 .setMessage(message)
-                .setPositiveButton(R.string.restore_previous_confirm) { _, _ -> runRestore { recovery.restorePrevious(point.id) } }
+                .setPositiveButton(R.string.restore_previous_confirm) { _, _ -> runRestore { recovery.restorePrevious(point) } }
                 .setNegativeButton(android.R.string.cancel, null)
                 .show()
         }

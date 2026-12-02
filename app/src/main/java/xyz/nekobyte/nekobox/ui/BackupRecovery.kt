@@ -1,7 +1,6 @@
 package xyz.nekobyte.nekobox.ui
 
 import android.content.Context
-import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import org.json.JSONObject
@@ -43,12 +42,11 @@ internal class BackupRecovery(
 
     suspend fun restore(content: JSONObject, sections: BackupSections): String = lock.withLock { restoreLocked(content, sections) }
 
-    /** Restores [expectedId]'s copy, for the sections recorded with it; refused if another restore moved the point. */
-    suspend fun restorePrevious(expectedId: String): String = lock.withLock {
+    /** Restores the copy of [expected], the point the caller showed; refused if another restore changed it since. */
+    suspend fun restorePrevious(expected: RecoveryPoint): String = lock.withLock {
         // Read before this restore takes its own copy, which becomes the newest one.
-        val point = previous()
-        check(point?.id == expectedId) { "The previous configuration changed. Open it again." }
-        restoreLocked(readCopy(point.id), point.sections)
+        check(previous() == expected) { "The previous configuration changed. Open it again." }
+        restoreLocked(readCopy(expected.id), expected.sections)
     }
 
     fun readCopy(id: String) = JSONObject(copy(id).inputStream().use { it.readTextBounded(MAX_BACKUP_BYTES) })
@@ -89,12 +87,12 @@ internal class BackupRecovery(
             .drop(KEPT_COPIES - 1).forEach { it.delete() }
         try {
             decoded.commit(operations)
+            writePoint(point.copy(finished = true))
         } catch (e: Exception) {
+            // Also a cancellation: whatever was replaced, the caller learns which copy holds the data from before.
             prune()
-            if (e is CancellationException) throw e
             throw RestoreFailedException(id, e)
         }
-        writePoint(point.copy(finished = true))
         prune()
         return id
     }
