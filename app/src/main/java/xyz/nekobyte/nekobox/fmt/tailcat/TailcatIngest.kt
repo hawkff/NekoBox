@@ -5,8 +5,10 @@ import xyz.nekobyte.nekobox.database.ProfileDatabase
 import xyz.nekobyte.nekobox.database.ProxyEntity
 import xyz.nekobyte.nekobox.fmt.AbstractBean
 import xyz.nekobyte.nekobox.ktx.app
+import xyz.nekobyte.nekobox.ktx.applyDefaultValues
 import xyz.nekobyte.nekobox.ktx.parseNumericAddress
 import xyz.nekobyte.nekobox.utils.PackageCache
+import java.io.IOException
 import java.net.URI
 import java.net.URISyntaxException
 
@@ -81,6 +83,20 @@ object TailcatIngest {
             return app.getString(R.string.tailcat_app_conflict, PackageCache.loadLabel(shared), name)
         }
         return null
+    }
+
+    /**
+     * A new profile for [text] when it is a bare Tailcat address that upstream's parser accepts, as `tailcat serve`
+     * prints it and its --qr code holds it; else null, also when the parser cannot run.
+     */
+    suspend fun parseAddress(text: String): TailcatBean? {
+        if (!ADDRESS.matches(text)) return null
+        val refusal = try {
+            TailcatTools.addressRefusal(text)
+        } catch (_: IOException) {
+            return null
+        }
+        return if (refusal == null) TailcatBean().apply { address = text }.applyDefaultValues() else null
     }
 
     /** [normalize] for each Tailcat bean among [beans]; the others are left as they are. */
