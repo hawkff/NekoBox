@@ -1,0 +1,103 @@
+package xyz.nekobyte.nekobox.ui.profile
+
+import android.app.Application
+import android.content.ComponentName
+import android.content.Intent
+import android.os.Looper
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Before
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.Robolectric
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
+import org.robolectric.Shadows.shadowOf
+import org.robolectric.android.controller.ActivityController
+import org.robolectric.annotation.Config
+import org.robolectric.fakes.RoboMenuItem
+import xyz.nekobyte.nekobox.R
+import xyz.nekobyte.nekobox.database.DataStore
+import xyz.nekobyte.nekobox.database.ProfileDatabase
+import xyz.nekobyte.nekobox.database.ProxyEntity
+import xyz.nekobyte.nekobox.database.ProxyGroup
+import xyz.nekobyte.nekobox.fmt.AbstractBean
+import xyz.nekobyte.nekobox.fmt.ConfigBuilderTestEnv
+import xyz.nekobyte.nekobox.fmt.internal.ChainBean
+import xyz.nekobyte.nekobox.fmt.socks.SOCKSBean
+
+/** The chain editor's hops live in the draft store: a recreated editor keeps a reorder, and Save stores it. */
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [35], application = Application::class)
+class ChainSettingsActivityTest {
+    private var groupId = 0L
+    private lateinit var controller: ActivityController<ChainSettingsActivity>
+
+    @Before
+    fun setUp() {
+        val application = RuntimeEnvironment.getApplication()
+        // One process here; Robolectric cannot connect Room's remote invalidation service.
+        shadowOf(application).declareComponentUnbindable(ComponentName(application, "androidx.room.MultiInstanceInvalidationService"))
+        ConfigBuilderTestEnv.reset()
+        groupId = ConfigBuilderTestEnv.io { ProfileDatabase.groupDao.createGroup(ProxyGroup()) }
+    }
+
+    @After
+    fun tearDown() {
+        if (::controller.isInitialized) controller.pause().stop().destroy()
+    }
+
+    private fun add(bean: AbstractBean) = ConfigBuilderTestEnv.io {
+        ProxyEntity(groupId = groupId).apply {
+            putBean(bean)
+            id = ProfileDatabase.proxyDao.addProxy(this)
+        }.id
+    }
+
+    private fun socks(name: String) = add(
+        SOCKSBean().apply {
+            this.name = name
+            serverAddress = "192.0.2.1"
+            serverPort = 1080
+            initializeDefaultValues()
+        },
+    )
+
+    @Test
+    fun aReorderSurvivesRecreationAndIsSaved() {
+        val hops = listOf(socks("a"), socks("b"), socks("c"))
+        val chain = add(
+            ChainBean().apply {
+                name = "Chain"
+                proxies = hops
+                initializeDefaultValues()
+            },
+        )
+        val intent = Intent(RuntimeEnvironment.getApplication(), ChainSettingsActivity::class.java).putExtra(ProfileSettingsActivity.EXTRA_PROFILE_ID, chain)
+        controller = Robolectric.buildActivity(ChainSettingsActivity::class.java, intent).setup()
+        await("the hops") { controller.get().proxyList.size == 3 }
+        // Positions count the Add row first.
+        controller.get().configurationAdapter.move(1, 2)
+        assertEquals(listOf(hops[1], hops[0], hops[2]), controller.get().proxyList.map { it.id })
+
+        controller.recreate()
+        await("the hops again") { controller.get().proxyList.size == 3 }
+        assertEquals(listOf(hops[1], hops[0], hops[2]), controller.get().proxyList.map { it.id })
+        assertEquals(true, DataStore.dirty)
+
+        controller.get().onOptionsItemSelected(RoboMenuItem(R.id.action_apply))
+        await("the chain to be stored") {
+            (ConfigBuilderTestEnv.io { ProfileDatabase.proxyDao.getById(chain) }!!.requireBean() as ChainBean).proxies == listOf(hops[1], hops[0], hops[2])
+        }
+    }
+
+    private fun await(what: String, condition: () -> Boolean) {
+        val deadline = System.currentTimeMillis() + 10_000
+        while (true) {
+            shadowOf(Looper.getMainLooper()).idle()
+            if (condition()) return
+            check(System.currentTimeMillis() < deadline) { "timed out waiting for $what" }
+            Thread.sleep(10)
+        }
+    }
+}

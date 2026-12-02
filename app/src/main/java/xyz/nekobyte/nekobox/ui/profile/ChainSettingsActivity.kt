@@ -59,6 +59,11 @@ class ChainSettingsActivity : ProfileSettingsActivity<ChainBean>(R.layout.layout
 
     val proxyList = ArrayList<ProxyEntity>()
 
+    // The hops in the draft store as they change, so a recreated editor reads them back as edited, not as stored.
+    private fun storeHops() {
+        DataStore.serverProtocol = proxyList.joinToString(",") { it.id.toString() }
+    }
+
     override fun ChainBean.init() {
         DataStore.profileName = name!!
         DataStore.serverProtocol = proxies!!.joinToString(",")
@@ -202,6 +207,7 @@ class ChainSettingsActivity : ProfileSettingsActivity<ChainBean>(R.layout.layout
         fun move(from: Int, to: Int) {
             proxyList.add(to - 1, proxyList.removeAt(from - 1))
             notifyItemMoved(from, to)
+            storeHops()
             DataStore.dirty = true
             updateHint()
         }
@@ -209,6 +215,7 @@ class ChainSettingsActivity : ProfileSettingsActivity<ChainBean>(R.layout.layout
         fun remove(index: Int) {
             proxyList.removeAt(index - 1)
             notifyItemRemoved(index)
+            storeHops()
             DataStore.dirty = true
             updateHint()
         }
@@ -268,6 +275,7 @@ class ChainSettingsActivity : ProfileSettingsActivity<ChainBean>(R.layout.layout
                                 proxyList.add(profile)
                                 configurationAdapter.notifyItemInserted(proxyList.size)
                             }
+                            storeHops()
                             updateHint()
                         }
                     }
