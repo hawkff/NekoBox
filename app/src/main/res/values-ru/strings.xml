@@ -327,6 +327,15 @@
 <string name="show_bottom_bar">Нижняя панель на всех экранах</string>
 <string name="show_bottom_bar_sum">Кнопка подключения и скорость на всех экранах</string>
 <string name="liquid_glass">Жидкое стекло</string>
+<string name="glass_opacity">Непрозрачность стекла</string>
+<string name="glass_opacity_clearer">Прозрачнее</string>
+<string name="glass_opacity_standard">Стандартная</string>
+<string name="glass_opacity_denser">Плотнее</string>
+<string name="glass_opacity_densest">Самая плотная</string>
+<string name="glass_blur">Размытие в приложении</string>
+<string name="glass_blur_light">Слабое</string>
+<string name="glass_blur_standard">Стандартное</string>
+<string name="glass_blur_strong">Сильное</string>
 <string name="show_direct_speed">Показать прямую скорость</string>
 <string name="show_direct_speed_sum">Также в уведомлении показывать скорость трафика без прокси</string>
 <string name="show_group_in_notification">Показывать название группы в уведомлении</string>

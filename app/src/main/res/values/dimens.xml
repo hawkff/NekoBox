@@ -18,9 +18,8 @@
     <dimen name="button_corner_radius">12dp</dimen>
 
 
-    <!-- Liquid glass: frost of the content behind, the refracting rim and its light split, the
-         fade of the band under floating controls, and the blur behind glass dialogs. -->
-    <dimen name="glass_blur">12dp</dimen>
+    <!-- Liquid glass: the refracting rim and its light split, the fade of the band under floating
+         controls, and the blur behind glass dialogs. The frost's blur is a setting (Glass.blurDp). -->
     <dimen name="glass_bezel">14dp</dimen>
     <dimen name="glass_refraction">9dp</dimen>
     <dimen name="glass_edge_fade">24dp</dimen>

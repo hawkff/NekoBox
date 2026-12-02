@@ -23,6 +23,22 @@
         app:defaultValue="false"
         app:key="liquidGlass"
         app:title="@string/liquid_glass" />
+    <xyz.nekobyte.nekobox.ui.ChoicePreference
+        app:defaultValue="50"
+        app:dependency="liquidGlass"
+        app:entries="@array/glass_opacity_entries"
+        app:entryValues="@array/glass_opacity_values"
+        app:key="glassOpacity"
+        app:title="@string/glass_opacity"
+        app:useSimpleSummaryProvider="true" />
+    <xyz.nekobyte.nekobox.ui.ChoicePreference
+        app:defaultValue="12"
+        app:dependency="liquidGlass"
+        app:entries="@array/glass_blur_entries"
+        app:entryValues="@array/glass_blur_values"
+        app:key="glassBlur"
+        app:title="@string/glass_blur"
+        app:useSimpleSummaryProvider="true" />
     <xyz.nekobyte.nekobox.ui.LauncherIconPreference
         app:key="launcherIcon"
         app:title="@string/launcher_icon" />

@@ -120,6 +120,7 @@ object Theme {
      */
     fun apply(context: Context, theme: Int = DataStore.appTheme, dialog: Boolean = false) {
         Glass.enabled = DataStore.liquidGlass
+        Glass.setStyle(context.resources, DataStore.glassOpacity, DataStore.glassBlur)
         val base = if (dialog) R.style.Theme_NekoBox_Dialog else R.style.Theme_NekoBox
         context.setTheme(base)
         context.theme.apply {

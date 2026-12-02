@@ -190,8 +190,8 @@ class SettingsPreferenceFragment : PreferenceFragmentCompat() {
         }
         // The theme's colors and the glass layers are set up when an activity starts, and the bottom bar and each
         // list's room for it when a screen does; the change is saved before the recreation runs.
-        for (key in listOf(Key.MATERIAL_YOU, Key.LIQUID_GLASS, Key.SHOW_BOTTOM_BAR)) {
-            findPreference<SwitchPreference>(key)?.setOnPreferenceChangeListener { _, _ ->
+        for (key in listOf(Key.MATERIAL_YOU, Key.LIQUID_GLASS, Key.GLASS_OPACITY, Key.GLASS_BLUR, Key.SHOW_BOTTOM_BAR)) {
+            findPreference<Preference>(key)?.setOnPreferenceChangeListener { _, _ ->
                 ActivityCompat.recreate(requireActivity())
                 true
             }

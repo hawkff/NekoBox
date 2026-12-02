@@ -18,8 +18,13 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
+import xyz.nekobyte.nekobox.Key
 import xyz.nekobyte.nekobox.R
+import xyz.nekobyte.nekobox.database.DataStore
+import xyz.nekobyte.nekobox.fmt.ConfigBuilderTestEnv
+import xyz.nekobyte.nekobox.utils.Theme
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35], application = Application::class)
@@ -97,5 +102,52 @@ class GlassTest {
         assertEquals(Color.BLACK, canvas(R.style.ThemeOverlay_NekoBox_Palette_DarkHighContrast))
         assertEquals(0xFF1E1E2E.toInt(), canvas(R.style.ThemeOverlay_NekoBox_Palette_Catppuccin))
         assertEquals(Color.BLACK, canvas(R.style.ThemeOverlay_NekoBox_Palette_Amoled))
+    }
+
+    @Test
+    fun opacityScalesTheTunedTint() {
+        val activity = Robolectric.buildActivity(Activity::class.java).setup().get()
+        fun alpha(palette: Int, percent: Int): Int {
+            Glass.setStyle(activity.resources, percent, Glass.DEFAULT_BLUR_DP)
+            return Color.alpha(Glass.tint(ContextThemeWrapper(activity, R.style.Theme_NekoBox).apply { theme.applyStyle(palette, true) }))
+        }
+        try {
+            // A dark surface takes 0.24 as tuned at the default, half of it at the clearest choice and double at the densest.
+            val amoled = R.style.ThemeOverlay_NekoBox_Palette_Amoled
+            assertEquals((0.24f * 255).toInt(), alpha(amoled, 50))
+            assertEquals((0.24f * 0.5f * 255).toInt(), alpha(amoled, 25))
+            assertEquals((0.24f * 1.5f * 255).toInt(), alpha(amoled, 75))
+            assertEquals((0.24f * 2 * 255).toInt(), alpha(amoled, 100))
+            assertTrue(alpha(R.style.ThemeOverlay_NekoBox_Palette_Pink, 100) < 0xFF)
+        } finally {
+            Glass.setStyle(activity.resources, Glass.DEFAULT_OPACITY, Glass.DEFAULT_BLUR_DP)
+        }
+    }
+
+    @Test
+    fun theStyleChoicesReadAsTheirDefaultsUnlessThePickersOfferThem() {
+        ConfigBuilderTestEnv.reset()
+        val app = RuntimeEnvironment.getApplication()
+        fun read(): Pair<Float, Int> {
+            Theme.apply(ContextThemeWrapper(app, R.style.Theme_NekoBox))
+            return Glass.opacity to Glass.blurDp
+        }
+        fun store(opacity: String, blur: String): Pair<Float, Int> {
+            DataStore.configurationStore.putString(Key.GLASS_OPACITY, opacity)
+            DataStore.configurationStore.putString(Key.GLASS_BLUR, blur)
+            return read()
+        }
+        try {
+            // An install or backup from before the choices: today's look.
+            assertEquals(1f to 12, read())
+            assertEquals(0.5f to 0, store("25", "0"))
+            assertEquals(1.5f to 6, store("75", "6"))
+            assertEquals(2f to 20, store("100", "20"))
+            // Values no picker offers, as from an edited backup.
+            assertEquals(1f to 12, store("33", "13"))
+            assertEquals(1f to 12, store("dense", ""))
+        } finally {
+            store("${Glass.DEFAULT_OPACITY}", "${Glass.DEFAULT_BLUR_DP}")
+        }
     }
 }

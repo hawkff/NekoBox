@@ -47,6 +47,10 @@ object Key {
     const val NIGHT_THEME = "nightTheme"
     const val LIQUID_GLASS = "liquidGlass"
 
+    // Liquid glass style, stored as the picker's value: the tint in % (50 = as tuned) and the in-app blur in dp.
+    const val GLASS_OPACITY = "glassOpacity"
+    const val GLASS_BLUR = "glassBlur"
+
     // Where dynamic color exists: accents follow the wallpaper on every theme.
     const val MATERIAL_YOU = "materialYou"
 

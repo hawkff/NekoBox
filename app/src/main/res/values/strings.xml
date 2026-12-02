@@ -744,6 +744,15 @@
     <string name="show_bottom_bar">Bottom bar on every screen</string>
     <string name="show_bottom_bar_sum">Keep the connect button and speeds on every screen</string>
     <string name="liquid_glass">Liquid glass</string>
+    <string name="glass_opacity">Glass opacity</string>
+    <string name="glass_opacity_clearer">Clearer</string>
+    <string name="glass_opacity_standard">Standard</string>
+    <string name="glass_opacity_denser">Denser</string>
+    <string name="glass_opacity_densest">Densest</string>
+    <string name="glass_blur">In-app blur</string>
+    <string name="glass_blur_light">Light</string>
+    <string name="glass_blur_standard">Standard</string>
+    <string name="glass_blur_strong">Strong</string>
     <string name="utls_fingerprint">uTLS fingerprint</string>
     <string name="custom_outbound_json">Custom outbound JSON</string>
     <string name="custom_config_json">Custom config JSON</string>
