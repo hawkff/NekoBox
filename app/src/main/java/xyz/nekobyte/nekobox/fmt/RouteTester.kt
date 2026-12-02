@@ -217,17 +217,26 @@ class RouteTester(private val settings: RouteSettings, private val matchDestinat
                 ),
             )
         }
-        // The core gives such an address back its name before any rule; which name, only the running core knows. The
-        // VPN routes the range in use, also beside Bypass LAN, so it comes before that.
-        if (fakeAddress(probe)) return answer(RouteDecision.TailcatName(TailcatOutcome.FakeAddress))
+        // The core gives such an address back its name before any rule; which name, only the running core knows. Bypass
+        // LAN leaves a private range out of the VPN unless the VPN routes it, as it does Tailcat's IPv6 range in
+        // IPv6-only mode.
+        val fake = fakeAddress(probe)
+        val routed = TailcatConfig.routesFakeIp6(settings.vpn && settings.tailcat.values.any { it.uids.isNotEmpty() }, settings.ipv6Only)
+        if (fake && routed) return answer(RouteDecision.TailcatName(TailcatOutcome.FakeAddress))
         if (settings.vpn && settings.bypassLan && local) return answer(RouteDecision.LocalOutsideVpn)
+        if (fake) return answer(RouteDecision.TailcatName(TailcatOutcome.FakeAddress))
         if (settings.globalMode) return answer(if (settings.bypassLan && local) RouteDecision.LocalNetwork else RouteDecision.GlobalMode)
         for ((index, rule) in rules.withIndex()) {
+            if (!rule.enabled) continue
+            // Custom JSON can replace any condition, the apps too: before any shortcut, such a rule can't be judged.
+            if (rule.config.isNotBlank()) {
+                verdicts[index] = RouteVerdict.Unknown(RouteUnknown.CustomJson)
+                continue
+            }
             // Outside the VPN the core can't tell which app a connection comes from, so app rules never match.
-            if (!rule.enabled || (!settings.vpn && rule.packages.isNotEmpty())) continue
+            if (!settings.vpn && rule.packages.isNotEmpty()) continue
             val verdict = judge(rule, probe)
             verdicts[index] = verdict
-            // Custom JSON can change any condition, a rule to a Tailcat profile's too: such a rule stays "can't tell".
             if (verdict == RouteVerdict.Catches) return answer(RouteDecision.Rule(index, tailcat(rule, probe)))
         }
         return answer(if (settings.bypassLanInCore && local) RouteDecision.LocalNetwork else RouteDecision.Proxy)

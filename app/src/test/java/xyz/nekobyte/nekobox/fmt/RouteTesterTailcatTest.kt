@@ -26,7 +26,7 @@ class RouteTesterTailcatTest {
     private val core = { json: String, host: String ->
         when {
             "198.18.0.0/30" in json -> host in setOf("198.18.0.0", "198.18.0.1", "198.18.0.2", "198.18.0.3")
-            "198.18.0.0/15" in json -> host.startsWith("198.18.") || host.startsWith("198.19.")
+            "198.18.0.0/15" in json -> host.startsWith("198.18.") || host.startsWith("198.19.") || host.startsWith("fc00:")
             "fc00::/126" in json -> host in setOf("fc00::", "fc00::1", "fc00::2", "fc00::3")
             "ip_is_private" in json -> host.startsWith("fc00:") || host.startsWith("192.168.")
             else -> json.contains("\"$host\"")
@@ -222,9 +222,22 @@ class RouteTesterTailcatTest {
         val v6 = tester(mac to bean("test.ssh"), ipv6Only = true, bypassLan = true)
         assertEquals(RouteDecision.TailcatName(TailcatOutcome.FakeAddress), v6.test(emptyList(), RouteProbe("fc00::1", 22)).decision)
         assertEquals(RouteDecision.LocalOutsideVpn, v6.test(emptyList(), RouteProbe("fc00::9", 22)).decision)
+        // Outside IPv6-only mode the VPN does not route that range: Bypass LAN leaves it out, FakeIP on or not.
+        val prefer = tester(mac to bean("test.ssh"), fakeDns = true, bypassLan = true)
+        assertEquals(RouteDecision.LocalOutsideVpn, prefer.test(emptyList(), RouteProbe("fc00::1", 22)).decision)
+        // Without Bypass LAN it is in the VPN, and FakeIP's.
+        assertEquals(RouteDecision.TailcatName(TailcatOutcome.FakeAddress), tester(mac to bean("test.ssh"), fakeDns = true).test(emptyList(), RouteProbe("fc00::1", 22)).decision)
         val full = tester(mac to bean("test.ssh"), fullConfig = true)
         assertEquals(RouteDecision.TailcatName(TailcatOutcome.FullConfig), full.test(emptyList(), RouteProbe(TailcatBean.SERVER_NAME, 53)).decision)
         assertEquals(RouteDecision.Dns, tester(mac to bean("test.ssh")).test(emptyList(), RouteProbe(TailcatBean.SERVER_NAME, 53)).decision)
+    }
+
+    // Custom JSON can replace the apps too ({"user_id":[]} drops them): checked before the proxy-mode app shortcut.
+    @Test
+    fun customJsonIsCheckedBeforeAnyShortcut() {
+        val rule = RuleEntity(enabled = true, packages = setOf("test.ssh"), domains = "exit.example", outbound = -1, config = """{"user_id":[]}""")
+        val answer = tester(mac to bean("test.ssh"), vpn = false).test(listOf(rule), RouteProbe("exit.example", 443))
+        assertEquals(RouteVerdict.Unknown(RouteUnknown.CustomJson), answer.verdicts[0])
     }
 
     // Android keeps an app out of the VPN by UID: test.shared is test.ssh to it.

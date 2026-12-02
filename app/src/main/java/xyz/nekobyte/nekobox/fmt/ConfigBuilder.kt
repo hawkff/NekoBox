@@ -2095,7 +2095,7 @@ fun buildConfig(proxy: ProxyEntity, forTest: Boolean = false, forExport: Boolean
             localProxyOf(configTree, ownSecret),
             tailcatSidecars = tailcatSidecars,
             // The IPv6 range of the FakeIP server D1 answers from, which the verifier kept as built.
-            vpnRoutes = if (tailcatGrants.isNotEmpty() && ipv6Mode == IPv6Mode.ONLY) {
+            vpnRoutes = if (TailcatConfig.routesFakeIp6(tailcatGrants.isNotEmpty(), ipv6Mode == IPv6Mode.ONLY)) {
                 built.getAsJsonObject("dns").getAsJsonArray("servers").map { it.asJsonObject }.filter { it["tag"]?.asString == TailcatConfig.FAKE_DNS_SERVER }.mapNotNull { it["inet6_range"]?.asString }
             } else {
                 emptyList()

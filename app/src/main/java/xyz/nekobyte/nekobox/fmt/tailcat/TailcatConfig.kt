@@ -98,6 +98,13 @@ object TailcatConfig {
         return Grants(byProfile, uids, conflicts, keyUnusable)
     }
 
+    /**
+     * Whether the VPN routes the IPv6 FakeIP range of server.tailcat itself: only in IPv6-only mode, where the range
+     * lies outside 2000::/3, while a profile has grants. The config builder hands it to VpnService then, and the Route
+     * tester asks the same.
+     */
+    fun routesFakeIp6(granted: Boolean, ipv6Only: Boolean) = granted && ipv6Only
+
     /** B1: the profile's own name, for its apps, from the tunnel. */
     fun serverRule(tag: String, uids: List<Int>) = Rule_DefaultOptions().apply {
         inbound = listOf(TUN_INBOUND)
