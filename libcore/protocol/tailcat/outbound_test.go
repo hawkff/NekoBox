@@ -1,9 +1,11 @@
 package tailcat
 
 import (
+	"bufio"
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	"os"
 	"strings"
@@ -15,6 +17,7 @@ import (
 	"github.com/sagernet/sing/common/logger"
 	M "github.com/sagernet/sing/common/metadata"
 	N "github.com/sagernet/sing/common/network"
+	"github.com/sagernet/sing/protocol/socks/socks5"
 
 	mDNS "github.com/miekg/dns"
 )
@@ -254,5 +257,110 @@ func TestHeldTagsUnderConcurrency(t *testing.T) {
 	wg.Wait()
 	if outbound.held() {
 		t.Fatal("held after every owner released it")
+	}
+}
+
+// A sidecar that accepts and then never answers fails every dial path within the handshake timeout, even under a
+// context without a deadline; a connection whose handshake finished stays open past it.
+func TestHandshakeTimeoutEndsOnlyTheHandshake(t *testing.T) {
+	t.Chdir(t.TempDir())
+	enable(t)
+	previous := handshakeTimeout
+	handshakeTimeout = 200 * time.Millisecond
+	defer func() { handshakeTimeout = previous }()
+	if err := os.Mkdir(socketDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	serve := func(path string, handle func(net.Conn)) {
+		listener, err := net.Listen("unix", path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { listener.Close() })
+		go func() {
+			for {
+				conn, err := listener.Accept()
+				if err != nil {
+					return
+				}
+				go handle(conn)
+			}
+		}()
+	}
+	outboundOn := func(tag, socket string) *Outbound {
+		created, err := NewOutbound(context.Background(), nil, &recordingLogger{}, tag, OutboundOptions{Socket: socket, DNSSocket: socket + "-dns", DNSServer: "dns-direct"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return created.(*Outbound)
+	}
+	destination := M.ParseSocksaddrHostPort("server.tailcat", 22)
+
+	// Holds every accepted socket open, unanswered, until the test ends.
+	stop := make(chan struct{})
+	defer close(stop)
+	serve("tailcat/silent.sock", func(conn net.Conn) {
+		<-stop
+		conn.Close()
+	})
+	silent := outboundOn("silent-tc", "tailcat/silent.sock")
+	dials := map[string]func() error{
+		"tcp": func() error {
+			_, err := silent.DialContext(context.Background(), N.NetworkTCP, destination)
+			return err
+		},
+		"udp": func() error {
+			_, err := silent.DialContext(context.Background(), N.NetworkUDP, destination)
+			return err
+		},
+		"packet": func() error {
+			_, err := silent.ListenPacket(context.Background(), destination)
+			return err
+		},
+	}
+	for name, dial := range dials {
+		start := time.Now()
+		done := make(chan error, 1)
+		go func() { done <- dial() }()
+		select {
+		case err := <-done:
+			if err == nil {
+				t.Fatalf("%s: a silent sidecar's handshake succeeded", name)
+			}
+			if time.Since(start) < handshakeTimeout {
+				t.Fatalf("%s: ended before the timeout: %v", name, err)
+			}
+		case <-time.After(5 * time.Second):
+			t.Fatalf("%s: the handshake with a silent sidecar did not end", name)
+		}
+	}
+
+	// A sidecar that answers the SOCKS5 handshake, then echoes.
+	serve("tailcat/echo.sock", func(conn net.Conn) {
+		reader := bufio.NewReader(conn)
+		if _, err := socks5.ReadAuthRequest(reader); err != nil {
+			return
+		}
+		socks5.WriteAuthResponse(conn, socks5.AuthResponse{Method: socks5.AuthTypeNotRequired})
+		if _, err := socks5.ReadRequest(reader); err != nil {
+			return
+		}
+		socks5.WriteResponse(conn, socks5.Response{ReplyCode: socks5.ReplyCodeSuccess})
+		io.Copy(conn, reader)
+		conn.Close()
+	})
+	conn, err := outboundOn("echo-tc", "tailcat/echo.sock").DialContext(context.Background(), N.NetworkTCP, destination)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	time.Sleep(3 * handshakeTimeout)
+	if _, err := conn.Write([]byte("ping")); err != nil {
+		t.Fatalf("write after the timeout: %v", err)
+	}
+	conn.SetReadDeadline(time.Now().Add(5 * time.Second))
+	answer := make([]byte, 4)
+	if _, err := io.ReadFull(conn, answer); err != nil || string(answer) != "ping" {
+		t.Fatalf("read after the timeout: %q %v", answer, err)
 	}
 }

@@ -369,6 +369,11 @@ func checkOwned(path string, directory bool, perm os.FileMode) error {
 	return nil
 }
 
+// handshakeTimeout bounds the sidecar's SOCKS handshake, which a sidecar that accepts and then freezes would hold
+// forever. sing's SOCKS client watches the dial context only until the handshake returns, and the UoT client reads it
+// only for that dial, so the deadline never ends an opened connection. A variable for the tests.
+var handshakeTimeout = C.TCPTimeout
+
 func (o *Outbound) DialContext(ctx context.Context, network string, destination M.Socksaddr) (net.Conn, error) {
 	if o.held() {
 		return nil, errHeld
@@ -376,6 +381,8 @@ func (o *Outbound) DialContext(ctx context.Context, network string, destination 
 	ctx, metadata := adapter.ExtendContext(ctx)
 	metadata.Outbound = o.Tag()
 	metadata.Destination = destination
+	ctx, cancel := context.WithTimeout(ctx, handshakeTimeout)
+	defer cancel()
 	switch N.NetworkName(network) {
 	case N.NetworkTCP:
 		o.logger.InfoContext(ctx, "outbound connection")
@@ -394,6 +401,8 @@ func (o *Outbound) ListenPacket(ctx context.Context, destination M.Socksaddr) (n
 	ctx, metadata := adapter.ExtendContext(ctx)
 	metadata.Outbound = o.Tag()
 	metadata.Destination = destination
+	ctx, cancel := context.WithTimeout(ctx, handshakeTimeout)
+	defer cancel()
 	o.logger.InfoContext(ctx, "outbound UoT packet connection")
 	return o.uotClient.ListenPacket(ctx, destination)
 }
