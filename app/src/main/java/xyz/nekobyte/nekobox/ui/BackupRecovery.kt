@@ -7,6 +7,7 @@ import kotlinx.coroutines.sync.withLock
 import org.json.JSONArray
 import org.json.JSONObject
 import xyz.nekobyte.nekobox.R
+import xyz.nekobyte.nekobox.api.ApiRuntime
 import xyz.nekobyte.nekobox.api.AppApi
 import xyz.nekobyte.nekobox.database.ProxyEntity
 import xyz.nekobyte.nekobox.ktx.Logs
@@ -52,6 +53,11 @@ internal class RestoreTooLargeException(private val size: Long, private val limi
     override fun getLocalizedMessage(): String = app.getString(if (current) R.string.restore_copy_too_large else R.string.restore_too_large, Formatter.formatFileSize(app, size), Formatter.formatFileSize(app, limit))
 }
 
+/** Refused before any change while a local API job still changes the configuration. */
+internal class ApiJobRunningException : IllegalStateException("A local API operation is still changing the configuration. Wait for it to finish and retry the restore.") {
+    override fun getLocalizedMessage(): String = app.getString(R.string.restore_api_job_running)
+}
+
 /** Refused while the app restarts to finish an earlier restore. */
 internal class RestartPendingException : IllegalStateException("The app is restarting to finish a restore. Try again after it restarts.")
 
@@ -77,14 +83,18 @@ internal class BackupRecovery(
     /**
      * A restore from the Backup screen: it holds the local API's command gate from its copy through its commit, so an
      * API write cannot land in between and be erased by the replacement; API commands meanwhile are answered busy.
-     * The API's own restore already runs under that gate.
+     * An API job admitted earlier that is still changing the configuration (a subscription refresh) refuses it before
+     * the copy is taken. The API's own restore already runs under that gate, and is refused while any API job runs.
      */
     suspend fun restoreFromScreen(
         content: JSONObject,
         selected: BackupSections,
         confirmStopped: suspend () -> Unit,
         beforeWrite: suspend () -> Unit,
-    ): String = AppApi.commandGate.withLock { restore(content, selected, restartAfter = true, confirmStopped, beforeWrite) }
+    ): String = AppApi.commandGate.withLock {
+        if (ApiRuntime.configurationJobRunning) throw ApiJobRunningException()
+        restore(content, selected, restartAfter = true, confirmStopped, beforeWrite)
+    }
 
     /**
      * Restores the [selected] sections of [content], in this order:

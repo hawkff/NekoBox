@@ -542,7 +542,7 @@ internal class AppApi(
             val group = group(it.positiveId())
             requireApi(group.type == GroupType.SUBSCRIPTION, "Group is not a subscription")
             val confirm = it.flag("confirm")
-            runtime.job {
+            runtime.job(writesConfiguration = true) {
                 var refused = false
                 var failed = false
                 val callbacks = object : GroupManager.Interface {
