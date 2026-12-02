@@ -55,7 +55,7 @@ class BackupRecoveryTest {
     @Test
     fun eachRestoreKeepsAVerifiedCopyOfAllDataAndOnlyTheNewestThreeStay() = runBlocking {
         val data = FakeData()
-        val recovery = BackupRecovery(context, data, data::document)
+        val recovery = BackupRecovery(context, data)
         recovery.directory.mkdirs()
         // Left by a restore that stopped while writing its copy, and the restore point of an earlier version.
         java.io.File(recovery.directory, "00000000-0000-0000-0000-000000000000.json.tmp").writeText("{}")
@@ -74,7 +74,7 @@ class BackupRecoveryTest {
     @Test
     fun aCopyRestoresLikeABackupWithTheSectionsThatArePicked() = runBlocking {
         val data = FakeData()
-        val recovery = BackupRecovery(context, data, data::document)
+        val recovery = BackupRecovery(context, data)
         val copy = recovery.restore(backup("a"), all)
         assertEquals(listOf("rule-a"), data.rules.map { it.name })
         // Made after the restore and not picked below: it stays.
@@ -91,7 +91,7 @@ class BackupRecoveryTest {
     }
 
     @Test
-    fun aFailedPreflightChangesNothingAndKeepsNoCopy() = runBlocking {
+    fun aRefusedImportOrCopyChangesNothingAndKeepsNoCopy() = runBlocking {
         val truncated = KeyValuePair("truncated").apply {
             valueType = KeyValuePair.TYPE_LONG
             value = byteArrayOf()
@@ -109,55 +109,40 @@ class BackupRecoveryTest {
             val data = FakeData()
             val before = data.state()
             var stopped = false
-            val copyOf: suspend () -> JSONObject = if (snapshot == null) {
-                { data.document() }
-            } else {
-                { snapshot(data) }
-            }
+            if (snapshot != null) data.snapshot = { snapshot(data) }
             // A copy limit small enough for the padding above; the others are far below it.
-            val recovery = BackupRecovery(context, data, copyOf, copyLimit = 2L * 1024 * 1024)
+            val recovery = BackupRecovery(context, data, copyLimit = 2L * 1024 * 1024)
             assertNotNull(name, runCatching { recovery.restore(content, all) { stopped = true } }.exceptionOrNull())
             assertEquals(name, emptyList<String>(), data.calls)
-            assertFalse(name, stopped)
+            // The import is checked before the VPN stops; the copy, inside the restore's transaction, after it.
+            assertEquals(name, snapshot != null, stopped)
             assertEquals(name, before, data.state())
             assertEquals(name, emptyList<String>(), recovery.directory.list().orEmpty().toList())
         }
     }
 
     @Test
-    fun aFailureAfterTheFirstWriteNamesTheCopyMadeBeforeIt() = runBlocking {
+    fun aFailureDuringTheReplacementRollsBackAndNamesItsCopy() = runBlocking {
         for (failure in listOf<suspend () -> Unit>({ error("rules failed") }, { throw kotlinx.coroutines.CancellationException("timed out") })) {
+            clean()
             val data = FakeData()
             data.onRules = failure
-            val recovery = BackupRecovery(context, data, data::document)
+            val recovery = BackupRecovery(context, data)
             val thrown = assertThrows(RestoreFailedException::class.java) { runBlocking { recovery.restore(backup("a"), all) } }
-            assertEquals(listOf("profile-a"), data.profiles.map { it.displayName() })
-            assertEquals(thrown.recoveryId, recovery.copies().first().id)
-            assertEquals(listOf("profile-original"), BackupFormatV2.decodeProfiles(recovery.readCopy(thrown.recoveryId).getJSONArray("profiles")).map { it.displayName() })
+            // The profiles replaced before the rules failed are rolled back with them.
+            assertEquals(listOf("profile-original"), data.profiles.map { it.displayName() })
+            assertEquals(listOf(thrown.recoveryId), recovery.copies().map { it.id })
+            assertFalse(recovery.directory.list()!!.any { it.endsWith(".tmp") })
+            // Unchanged data: its retries reuse that copy.
+            repeat(3) { assertEquals(thrown.recoveryId, assertThrows(RestoreFailedException::class.java) { runBlocking { recovery.restore(backup("a"), all) } }.recoveryId) }
+            assertEquals(listOf(thrown.recoveryId), recovery.copies().map { it.id })
         }
-    }
-
-    @Test
-    fun retriesOfAFailedRestoreReuseTheirCopySoTheCopyOfTheOriginalStays() = runBlocking {
-        val data = FakeData()
-        data.onRules = { error("rules failed") }
-        val recovery = BackupRecovery(context, data, data::document)
-        // The profiles are replaced, then the rules fail: the first copy holds the original profiles.
-        val first = assertThrows(RestoreFailedException::class.java) { runBlocking { recovery.restore(backup("a"), all) } }.recoveryId
-        val retries = (1..3).map { assertThrows(RestoreFailedException::class.java) { runBlocking { recovery.restore(backup("a"), all) } }.recoveryId }
-
-        // The first retry copies the mixed data; the others find it unchanged and reuse that copy.
-        assertEquals(1, retries.toSet().size)
-        assertEquals(listOf(retries[0], first), recovery.copies().map { it.id })
-        data.onRules = {}
-        recovery.restore(recovery.readCopy(first), BackupSections(profiles = true, rules = false, settings = false))
-        assertEquals(listOf("profile-original"), data.profiles.map { it.displayName() })
     }
 
     @Test
     fun aRestoreRefusedAtItsLastCheckKeepsTheCopiesAsTheyWere() = runBlocking {
         val data = FakeData()
-        val recovery = BackupRecovery(context, data, data::document)
+        val recovery = BackupRecovery(context, data)
         val ids = (1..3).map { recovery.restore(backup("restore-$it"), rulesOnly) }
         data.calls.clear()
         val before = data.state()
@@ -178,7 +163,7 @@ class BackupRecoveryTest {
         fun rules(mebibytes: Int) = backup("a").put("rules", BackupFormatV2.encodeRules(listOf(RuleEntity(id = 3L, name = "r".repeat(mebibytes * 1024 * 1024)))))
         val data = FakeData().apply { settings = listOf(big) }
         // With a 16 MiB copy limit, a restore may leave at most 15 MiB.
-        val recovery = BackupRecovery(context, data, data::document, copyLimit = MAX_BACKUP_BYTES)
+        val recovery = BackupRecovery(context, data, copyLimit = MAX_BACKUP_BYTES)
         val refused = rules(5)
         assertTrue(refused.toString().length < MAX_BACKUP_BYTES)
 
@@ -195,7 +180,7 @@ class BackupRecoveryTest {
     @Test
     fun aServiceThatDoesNotStopInTimeLeavesEveryCopy() = runBlocking {
         val data = FakeData()
-        val recovery = BackupRecovery(context, data, data::document)
+        val recovery = BackupRecovery(context, data)
         val ids = (1..3).map { recovery.restore(backup("restore-$it"), rulesOnly) }
         data.calls.clear()
         DataStore.serviceState = BaseService.State.Stopping
@@ -212,17 +197,18 @@ class BackupRecoveryTest {
     @Test
     fun aCopyThatCannotBeKeptAfterTheStopSaysTheVpnWasStopped() = runBlocking {
         val data = FakeData()
-        val recovery = BackupRecovery(context, data, data::document)
+        val recovery = BackupRecovery(context, data)
         val ids = (1..3).map { recovery.restore(backup("restore-$it"), rulesOnly) }
         data.calls.clear()
         var stopRequested = false
-        val failure = runCatching {
-            recovery.restore(backup("lost"), all) {
-                stopRequested = true
-                // The staged copy disappears before it is published.
-                recovery.directory.listFiles()!!.filter { it.name.endsWith(".tmp") }.forEach { it.delete() }
-            }
-        }.exceptionOrNull() as Exception
+        // Current data that would not restore: the copy is refused inside the transaction, after the stop.
+        val truncated = KeyValuePair("truncated").apply {
+            valueType = KeyValuePair.TYPE_LONG
+            value = byteArrayOf()
+        }
+        data.snapshot = { data.document().put("settings", JSONArray().put(BackupFormatV2.encodeSetting(truncated))) }
+        val failure = runCatching { recovery.restore(backup("lost"), all) { stopRequested = true } }.exceptionOrNull() as Exception
+        assertFalse(failure is RestoreFailedException)
 
         assertEquals(R.string.restore_stopped_nothing_restored, restoreFailureText(failure, stopRequested, stopped = true))
         // A stop that was asked for but not seen through, as when the wait for it timed out.
@@ -250,7 +236,8 @@ class BackupRecoveryTest {
         for ((padding, fits) in listOf(headroom to true, headroom + 1 to false)) {
             clean()
             val data = FakeData()
-            val recovery = BackupRecovery(context, data, { data.document().put("padding", "x".repeat(padding.toInt())) }, copyLimit = MAX_BACKUP_BYTES)
+            data.snapshot = { data.document().put("padding", "x".repeat(padding.toInt())) }
+            val recovery = BackupRecovery(context, data, copyLimit = MAX_BACKUP_BYTES)
             val result = runCatching { recovery.restore(incoming(""), restore) }.exceptionOrNull()
             if (fits) {
                 assertNull("$padding", result)
@@ -264,9 +251,9 @@ class BackupRecoveryTest {
     @Test
     fun aRefusedReplacementKeepsEveryCopyUntilARestoreSucceeds() = runBlocking {
         val data = FakeData()
-        val recovery = BackupRecovery(context, data, data::document)
+        val recovery = BackupRecovery(context, data)
         val ids = (1..3).map { recovery.restore(backup("restore-$it"), rulesOnly) }
-        // The replacement refuses before it changes anything: its copy is kept, and nothing is pruned.
+        // The replacement refuses and rolls back: its copy is kept, and nothing is pruned.
         data.refuseProfiles = true
         val refused = assertThrows(RestoreFailedException::class.java) { runBlocking { recovery.restore(backup("b"), all) } }.recoveryId
         assertEquals(listOf(refused) + ids.reversed(), recovery.copies().map { it.id })
@@ -299,7 +286,7 @@ class BackupRecoveryTest {
     fun aLeaseThatFailsToCloseAfterTheWriteStillReportsTheRestore() = runBlocking {
         val data = FakeData()
         data.leaseCloses = { throw java.io.IOException("lease release failed") }
-        val recovery = BackupRecovery(context, data, data::document)
+        val recovery = BackupRecovery(context, data)
         val logged = mutableListOf<String>()
         val sink = Logs.sink
         Logs.sink = { logged += it }
@@ -319,7 +306,7 @@ class BackupRecoveryTest {
     @Test
     fun aProfileRestoreRefusedByTheCallersStopCheckKeepsEveryCopy() = runBlocking {
         val data = FakeData()
-        val recovery = BackupRecovery(context, data, data::document)
+        val recovery = BackupRecovery(context, data)
         val ids = (1..3).map { recovery.restore(backup("restore-$it"), rulesOnly) }
         data.calls.clear()
 
@@ -335,7 +322,7 @@ class BackupRecoveryTest {
     @Test
     fun afterARestoreThatRestartsTheAppRestoresAreRefusedUntilItHas() = runBlocking {
         val data = FakeData()
-        val recovery = BackupRecovery(context, data, data::document)
+        val recovery = BackupRecovery(context, data)
         recovery.restore(backup("a"), rulesOnly, restartAfter = true)
         data.calls.clear()
 
@@ -347,8 +334,8 @@ class BackupRecoveryTest {
     @Test
     fun backupScreenAndLocalApiRestoresRunOneAfterTheOther() = runBlocking {
         val data = FakeData()
-        val screen = BackupRecovery(context, data, data::document)
-        val api = BackupRecovery(context, data, data::document)
+        val screen = BackupRecovery(context, data)
+        val api = BackupRecovery(context, data)
         val entered = CompletableDeferred<Unit>()
         val release = CompletableDeferred<Unit>()
         data.onRules = {
@@ -383,6 +370,7 @@ class BackupRecoveryTest {
         var leaseCloses: () -> Unit = {}
         var refuseProfiles = false
         var documents = 0
+        var snapshot: () -> JSONObject = { document() }
         var profiles = listOf(
             ProxyEntity(id = 1L, groupId = 2L).putBean(
                 SOCKSBean().apply {
@@ -413,22 +401,34 @@ class BackupRecoveryTest {
             return Closeable { leaseCloses() }
         }
 
-        override suspend fun replaceProfiles(profiles: List<ProxyEntity>, groups: List<ProxyGroup>, prepared: Closeable) {
-            calls += "profiles"
-            check(!refuseProfiles) { "profiles refused" }
-            this.profiles = profiles
-            this.groups = groups
-        }
-
-        override suspend fun replaceRules(rules: List<RuleEntity>) {
-            calls += "rules"
-            onRules()
-            this.rules = rules
-        }
-
-        override suspend fun replaceSettings(settings: List<KeyValuePair>) {
-            calls += "settings"
-            this.settings = settings
+        override suspend fun replace(decoded: DecodedBackup, prepared: Closeable?, copy: (current: JSONObject) -> Unit) {
+            copy(snapshot())
+            val (profiles0, groups0) = profiles to groups
+            val (rules0, settings0) = rules to settings
+            try {
+                decoded.profiles?.let {
+                    calls += "profiles"
+                    check(!refuseProfiles) { "profiles refused" }
+                    profiles = it
+                    groups = decoded.groups!!
+                }
+                decoded.rules?.let {
+                    calls += "rules"
+                    onRules()
+                    rules = it
+                }
+                decoded.settings?.let {
+                    calls += "settings"
+                    settings = it
+                }
+            } catch (e: Throwable) {
+                // As the transaction rolls back.
+                profiles = profiles0
+                groups = groups0
+                rules = rules0
+                settings = settings0
+                throw e
+            }
         }
     }
 }

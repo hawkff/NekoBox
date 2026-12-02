@@ -610,8 +610,9 @@ class BackupFragment : NamedFragment(R.layout.layout_backup) {
     }
 
     /**
-     * Restores behind a progress dialog. The VPN is asked to stop only once the sections decoded and the copy is
-     * verified, and the restore waits until it has; then the app restarts. A failure says what changed.
+     * Restores behind a progress dialog. The VPN is asked to stop only once the sections decoded, and the restore waits
+     * until it has; the copy is made in the restore's transaction after that. Then the app restarts. A failure says
+     * what changed.
      */
     private fun runRestore(activity: FragmentActivity, recovery: BackupRecovery, content: JSONObject, sections: BackupSections) {
         val binding = LayoutProgressBinding.inflate(layoutInflater)
@@ -624,7 +625,7 @@ class BackupFragment : NamedFragment(R.layout.layout_backup) {
             var stopRequested = false
             var stopped = false
             val failure = try {
-                recovery.restoreFromScreen(content, sections, confirmStopped = { awaitServiceStopped() }) {
+                recovery.restore(content, sections, restartAfter = true, confirmStopped = { awaitServiceStopped() }) {
                     stopRequested = true
                     onMainDispatcher { NekoBox.stopService() }
                     awaitServiceStopped()

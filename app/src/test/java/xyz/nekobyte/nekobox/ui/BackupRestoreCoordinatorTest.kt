@@ -113,37 +113,6 @@ class BackupRestoreCoordinatorTest {
     }
 
     @Test
-    fun rulesFailure_occursAfterProfilesCommitAndPreventsSettings() = runTest {
-        val operations = FakeOperations(failAt = "rules")
-        val initialRules = operations.rules
-        val initialSettings = operations.settings
-
-        val failure = restoreFailure(operations)
-
-        assertNotNull(failure)
-        assertEquals(listOf("profiles", "rules"), operations.calls)
-        assertEquals(listOf(10L), operations.profiles.map { it.id })
-        assertEquals(listOf(20L), operations.groups.map { it.id })
-        assertEquals(initialRules, operations.rules)
-        assertEquals(initialSettings, operations.settings)
-    }
-
-    @Test
-    fun settingsFailure_occursAfterProfilesAndRulesCommit() = runTest {
-        val operations = FakeOperations(failAt = "settings")
-        val initialSettings = operations.settings
-
-        val failure = restoreFailure(operations)
-
-        assertNotNull(failure)
-        assertEquals(listOf("profiles", "rules", "settings"), operations.calls)
-        assertEquals(listOf(10L), operations.profiles.map { it.id })
-        assertEquals(listOf(20L), operations.groups.map { it.id })
-        assertEquals(listOf("synthetic-rule"), operations.rules.map { it.name })
-        assertEquals(initialSettings, operations.settings)
-    }
-
-    @Test
     fun malformedSelectedProfilesGroupsRulesOrSettings_causeZeroOperations() = runTest {
         for (section in listOf("profiles", "groups", "rules", "settings")) {
             val operations = FakeOperations()
@@ -376,23 +345,23 @@ class BackupRestoreCoordinatorTest {
         var rules = listOf(RuleEntity(id = 902L, name = "existing-rule"))
         var settings = listOf(KeyValuePair("existing-setting").put("existing-value"))
 
-        override suspend fun replaceProfiles(profiles: List<ProxyEntity>, groups: List<ProxyGroup>, prepared: Closeable) {
-            calls += "profiles"
-            failIfRequested("profiles")
-            this.profiles = profiles
-            this.groups = groups
-        }
-
-        override suspend fun replaceRules(rules: List<RuleEntity>) {
-            calls += "rules"
-            failIfRequested("rules")
-            this.rules = rules
-        }
-
-        override suspend fun replaceSettings(settings: List<KeyValuePair>) {
-            calls += "settings"
-            failIfRequested("settings")
-            this.settings = settings
+        override suspend fun replace(decoded: DecodedBackup, prepared: Closeable?, copy: (current: JSONObject) -> Unit) {
+            decoded.profiles?.let {
+                calls += "profiles"
+                failIfRequested("profiles")
+                profiles = it
+                groups = decoded.groups!!
+            }
+            decoded.rules?.let {
+                calls += "rules"
+                failIfRequested("rules")
+                rules = it
+            }
+            decoded.settings?.let {
+                calls += "settings"
+                failIfRequested("settings")
+                settings = it
+            }
         }
 
         fun snapshot() = listOf(

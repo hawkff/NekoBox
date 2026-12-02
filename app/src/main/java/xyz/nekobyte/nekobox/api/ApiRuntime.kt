@@ -16,7 +16,6 @@ import xyz.nekobyte.nekobox.database.preference.OnPreferenceDataStoreChangeListe
 import xyz.nekobyte.nekobox.utils.JavaUtil
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
-import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
 
 private const val TAILSCALE_RESULT_TIMEOUT_MS = 60_000L
@@ -24,13 +23,6 @@ private const val TAILSCALE_RESULT_TIMEOUT_MS = 60_000L
 internal class ApiRuntime(private val context: Context) :
     NekoBoxConnection.Callback,
     OnPreferenceDataStoreChangeListener {
-    companion object {
-        // Every runtime of this process: jobs outlive the command gate that admitted them.
-        private val configurationJobs = AtomicInteger()
-
-        val configurationJobRunning get() = configurationJobs.get() > 0
-    }
-
     val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val connection = NekoBoxConnection(NekoBoxConnection.CONNECTION_ID_LOCAL_API, true)
 
@@ -165,16 +157,10 @@ internal class ApiRuntime(private val context: Context) :
         }
     }
 
-    /**
-     * Runs [action] as a polled job, after the command that started it returned. One that [writesConfiguration] counts
-     * in [configurationJobRunning] until it ends: a restore from the Backup screen must not copy and replace data such
-     * a job is still changing.
-     */
     @Synchronized
-    fun job(writesConfiguration: Boolean = false, action: suspend () -> Any): JSONObject {
+    fun job(action: suspend () -> Any): JSONObject {
         if (busy) reject("busy", "A background operation is running")
         busy = true
-        if (writesConfiguration) configurationJobs.incrementAndGet()
         val id = UUID.randomUUID().toString()
         synchronized(jobs) {
             while (jobs.size >= 16) jobs.remove(jobs.keys.first())
@@ -194,9 +180,6 @@ internal class ApiRuntime(private val context: Context) :
                 synchronized(jobs) { jobs[id] = outcome }
                 busy = false
             }
-        }.invokeOnCompletion {
-            // Also for a job cancelled before it started, which never reaches its finally.
-            if (writesConfiguration) configurationJobs.decrementAndGet()
         }
         return JSONObject().put("jobId", id)
     }

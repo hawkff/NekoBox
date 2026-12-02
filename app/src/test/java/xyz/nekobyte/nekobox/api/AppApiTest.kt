@@ -20,7 +20,6 @@ import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.shadows.ShadowAppTask
 import xyz.nekobyte.nekobox.GroupLayout
-import xyz.nekobyte.nekobox.GroupType
 import xyz.nekobyte.nekobox.Key
 import xyz.nekobyte.nekobox.bg.BaseService
 import xyz.nekobyte.nekobox.database.*
@@ -29,11 +28,7 @@ import xyz.nekobyte.nekobox.fmt.hysteria.HysteriaBean
 import xyz.nekobyte.nekobox.fmt.internal.ChainBean
 import xyz.nekobyte.nekobox.fmt.socks.SOCKSBean
 import xyz.nekobyte.nekobox.ktx.Logs
-import xyz.nekobyte.nekobox.ui.ApiJobRunningException
-import xyz.nekobyte.nekobox.ui.BackupFormatV2
 import xyz.nekobyte.nekobox.ui.BackupRecovery
-import xyz.nekobyte.nekobox.ui.BackupSections
-import xyz.nekobyte.nekobox.ui.RestoreCopy
 import xyz.nekobyte.nekobox.utils.Theme
 
 @RunWith(RobolectricTestRunner::class)
@@ -526,96 +521,6 @@ class AppApiTest {
             BackupRecovery.restartPending = false
         }
         assertEquals(0, (result("backup.recoveries") as JSONArray).length())
-    }
-
-    @Test
-    fun anApiWriteDuringAScreenRestoreIsAnsweredBusyAndNothingIsLost() {
-        objectResult("rules.create", params("values" to params("domains" to "full:before.invalid")))
-        val content = objectResult("backup.export", params("includeSecrets" to true))
-        val added = params("values" to params("domains" to "full:during.invalid"))
-        val stopping = CompletableDeferred<Unit>()
-        val stopped = CompletableDeferred<Unit>()
-        val screen = CoroutineScope(Dispatchers.IO).async {
-            BackupRecovery(RuntimeEnvironment.getApplication()).restoreFromScreen(content, BackupSections(profiles = false, rules = true, settings = false), confirmStopped = {}) {
-                stopping.complete(Unit)
-                stopped.await()
-            }
-        }
-        try {
-            runBlocking { withTimeout(10_000) { stopping.await() } }
-            // While the screen waits for the VPN to stop, between its copy and its replacement.
-            error("busy", "rules.create", added)
-            stopped.complete(Unit)
-            runBlocking { withTimeout(10_000) { screen.await() } }
-        } finally {
-            BackupRecovery.restartPending = false
-        }
-        // The refused write was never acknowledged; sent again after the restore, it stays with the restored rule.
-        objectResult("rules.create", added)
-        val domains = (result("rules.list") as JSONArray).let { list -> (0 until list.length()).map { list.getJSONObject(it).getString("domains") } }
-        assertEquals(listOf("full:before.invalid", "full:during.invalid"), domains)
-    }
-
-    @Test
-    fun aSubscriptionRefreshAdmittedBeforeAScreenRestoreRefusesItUntilItEnds() {
-        val context = RuntimeEnvironment.getApplication()
-        // A refresh whose response does not arrive until the test lets it.
-        val reading = java.util.concurrent.CountDownLatch(1)
-        val release = java.util.concurrent.CountDownLatch(1)
-        val response = "socks://192.0.2.7:1080#refreshed".byteInputStream()
-        val link = android.net.Uri.parse("content://backup.test/subscription")
-        shadowOf(context.contentResolver).registerInputStream(
-            link,
-            object : java.io.InputStream() {
-                override fun read(): Int = throw UnsupportedOperationException()
-
-                override fun read(b: ByteArray, off: Int, len: Int): Int {
-                    reading.countDown()
-                    release.await()
-                    return response.read(b, off, len)
-                }
-            },
-        )
-        val group = ConfigBuilderTestEnv.io {
-            ProfileDatabase.groupDao.createGroup(
-                ProxyGroup(name = "refreshing", type = GroupType.SUBSCRIPTION).apply {
-                    subscription = SubscriptionBean().apply {
-                        initializeDefaultValues()
-                        this.link = link.toString()
-                    }
-                },
-            )
-        }
-        objectResult("rules.create", params("values" to params("domains" to "full:before.invalid")))
-        val content = objectResult("backup.export", params("includeSecrets" to true))
-        val job = objectResult("subscriptions.update", params("id" to group, "confirm" to true)).getString("jobId")
-        assertTrue("the refresh did not start", reading.await(10, java.util.concurrent.TimeUnit.SECONDS))
-        val recovery = BackupRecovery(context)
-        try {
-            // Admitted before the screen took the gate, the refresh may still write: the restore refuses before its copy.
-            assertThrows(ApiJobRunningException::class.java) {
-                runBlocking(Dispatchers.IO) { recovery.restoreFromScreen(content, BackupSections(profiles = true, rules = true, settings = false), confirmStopped = {}) {} }
-            }
-            assertEquals(emptyList<RestoreCopy>(), recovery.copies())
-            assertFalse(BackupRecovery.restartPending)
-            // The API's own restore is refused while any API job runs.
-            error("busy", "backup.restore", params("content" to content, "profiles" to true, "rules" to true, "settings" to false, "confirm" to true))
-        } finally {
-            release.countDown()
-        }
-        val deadline = System.currentTimeMillis() + 10_000
-        while (objectResult("jobs.get", params("id" to job)).getString("state") == "running") {
-            assertTrue("the refresh did not end", System.currentTimeMillis() < deadline)
-            Thread.sleep(50)
-        }
-        assertEquals("succeeded", objectResult("jobs.get", params("id" to job)).getString("state"))
-        // Once it ended, the screen restore runs, with a copy that holds what the refresh wrote.
-        try {
-            val copy = runBlocking(Dispatchers.IO) { recovery.restoreFromScreen(content, BackupSections(profiles = false, rules = true, settings = false), confirmStopped = {}) {} }
-            assertEquals(listOf("refreshed"), BackupFormatV2.decodeProfiles(recovery.readCopy(copy).getJSONArray("profiles")).map { it.displayName() })
-        } finally {
-            BackupRecovery.restartPending = false
-        }
     }
 
     @Test

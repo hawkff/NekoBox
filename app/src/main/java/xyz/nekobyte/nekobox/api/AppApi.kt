@@ -19,7 +19,6 @@ import xyz.nekobyte.nekobox.bg.NetworkAutomation
 import xyz.nekobyte.nekobox.bg.proto.ConnectionTestFailure
 import xyz.nekobyte.nekobox.bg.proto.UrlTest
 import xyz.nekobyte.nekobox.database.*
-import xyz.nekobyte.nekobox.database.preference.KeyValuePair
 import xyz.nekobyte.nekobox.fmt.AbstractBean
 import xyz.nekobyte.nekobox.fmt.KryoConverters
 import xyz.nekobyte.nekobox.fmt.hysteria.isHysteria1
@@ -36,6 +35,7 @@ import xyz.nekobyte.nekobox.ui.BackupFormatV2
 import xyz.nekobyte.nekobox.ui.BackupRecovery
 import xyz.nekobyte.nekobox.ui.BackupRestoreOperations
 import xyz.nekobyte.nekobox.ui.BackupSections
+import xyz.nekobyte.nekobox.ui.DecodedBackup
 import xyz.nekobyte.nekobox.ui.RestartPendingException
 import xyz.nekobyte.nekobox.ui.RestoreFailedException
 import xyz.nekobyte.nekobox.ui.RestoreTooLargeException
@@ -51,9 +51,8 @@ internal class AppApi(
     // The core's matcher for the rule checks; tests run without the core.
     private val matchRoute: (json: String, host: String) -> Boolean = Libcore::matchRouteDestination,
 ) : LocalAPIHandler {
-    internal companion object {
-        // Listener replacement must not let a new token overlap an accepted command; a restore from the Backup screen
-        // holds it too (BackupRecovery.restoreFromScreen).
+    private companion object {
+        // Listener replacement must not let a new token overlap an accepted command.
         val commandGate = Mutex()
     }
 
@@ -251,14 +250,13 @@ internal class AppApi(
             requireApi(profiles || rules || settings, "Select at least one backup section")
             requireApi((!profiles || (content.has("profiles") && content.has("groups"))) && (!rules || content.has("rules")) && (!settings || content.has("settings")), "A selected section is missing")
             val validate = object : BackupRestoreOperations {
-                override suspend fun replaceProfiles(profiles: List<ProxyEntity>, groups: List<ProxyGroup>, prepared: Closeable) {
+                override suspend fun replace(decoded: DecodedBackup, prepared: Closeable?, copy: (current: JSONObject) -> Unit) {
+                    val profiles = decoded.profiles.orEmpty()
+                    val groups = decoded.groups.orEmpty()
                     requireApi(profiles.all { profile -> profile.id > 0 && groups.any { group -> group.id == profile.groupId } }, "Invalid profile/group references")
                     requireApi(profiles.map { it.id }.distinct().size == profiles.size && groups.map { it.id }.distinct().size == groups.size, "Duplicate backup identities")
                     profiles.forEach { profile -> KryoConverters.serialize(profile.requireBean()) }
-                }
-                override suspend fun replaceRules(rules: List<RuleEntity>) = Unit
-                override suspend fun replaceSettings(settings: List<KeyValuePair>) {
-                    settings.forEach { pair -> pair.boolean ?: pair.float ?: pair.long ?: pair.string ?: pair.stringSet }
+                    decoded.settings?.forEach { pair -> pair.boolean ?: pair.float ?: pair.long ?: pair.string ?: pair.stringSet }
                 }
             }
             restoreBackup(content, profiles, rules, settings, validate)
@@ -542,7 +540,7 @@ internal class AppApi(
             val group = group(it.positiveId())
             requireApi(group.type == GroupType.SUBSCRIPTION, "Group is not a subscription")
             val confirm = it.flag("confirm")
-            runtime.job(writesConfiguration = true) {
+            runtime.job {
                 var refused = false
                 var failed = false
                 val callbacks = object : GroupManager.Interface {

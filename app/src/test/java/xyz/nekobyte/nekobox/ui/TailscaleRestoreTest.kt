@@ -542,7 +542,7 @@ class TailscaleRestoreTest {
     private fun restore(node: ProxyEntity) = replace(listOf(node), listOf(ProxyGroup(id = 1, name = "restored")))
 
     private fun replace(profiles: List<ProxyEntity>, groups: List<ProxyGroup>) = ConfigBuilderTestEnv.io {
-        runBlocking { DatabaseBackupRestoreOperations.prepareProfiles(profiles).use { DatabaseBackupRestoreOperations.replaceProfiles(profiles, groups, it) } }
+        runBlocking { DatabaseBackupRestoreOperations.prepareProfiles(profiles).use { DatabaseBackupRestoreOperations.replace(DecodedBackup(profiles, groups, null, null), it) {} } }
     }
 
     private fun databaseRows() = ConfigBuilderTestEnv.io {

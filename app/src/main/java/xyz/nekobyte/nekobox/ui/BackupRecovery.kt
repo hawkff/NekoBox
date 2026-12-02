@@ -7,8 +7,6 @@ import kotlinx.coroutines.sync.withLock
 import org.json.JSONArray
 import org.json.JSONObject
 import xyz.nekobyte.nekobox.R
-import xyz.nekobyte.nekobox.api.ApiRuntime
-import xyz.nekobyte.nekobox.api.AppApi
 import xyz.nekobyte.nekobox.database.ProxyEntity
 import xyz.nekobyte.nekobox.ktx.Logs
 import xyz.nekobyte.nekobox.ktx.MAX_BACKUP_BYTES
@@ -53,11 +51,6 @@ internal class RestoreTooLargeException(private val size: Long, private val limi
     override fun getLocalizedMessage(): String = app.getString(if (current) R.string.restore_copy_too_large else R.string.restore_too_large, Formatter.formatFileSize(app, size), Formatter.formatFileSize(app, limit))
 }
 
-/** Refused before any change while a local API job still changes the configuration. */
-internal class ApiJobRunningException : IllegalStateException("A local API operation is still changing the configuration. Wait for it to finish and retry the restore.") {
-    override fun getLocalizedMessage(): String = app.getString(R.string.restore_api_job_running)
-}
-
 /** Refused while the app restarts to finish an earlier restore. */
 internal class RestartPendingException : IllegalStateException("The app is restarting to finish a restore. Try again after it restarts.")
 
@@ -68,7 +61,6 @@ internal class RestartPendingException : IllegalStateException("The app is resta
 internal class BackupRecovery(
     context: Context,
     private val operations: BackupRestoreOperations = DatabaseBackupRestoreOperations,
-    private val snapshot: suspend () -> JSONObject = { backupDocument(profiles = true, rules = true, settings = true, readOnly = true) },
     private val copyLimit: Long = COPY_LIMIT,
 ) {
     val directory = File(context.noBackupFilesDir, "api-recovery")
@@ -81,30 +73,16 @@ internal class BackupRecovery(
     fun readCopy(id: String) = JSONObject(copy(id).inputStream().use { it.readTextBounded(copyLimit) })
 
     /**
-     * A restore from the Backup screen: it holds the local API's command gate from its copy through its commit, so an
-     * API write cannot land in between and be erased by the replacement; API commands meanwhile are answered busy.
-     * An API job admitted earlier that is still changing the configuration (a subscription refresh) refuses it before
-     * the copy is taken. The API's own restore already runs under that gate, and is refused while any API job runs.
-     */
-    suspend fun restoreFromScreen(
-        content: JSONObject,
-        selected: BackupSections,
-        confirmStopped: suspend () -> Unit,
-        beforeWrite: suspend () -> Unit,
-    ): String = AppApi.commandGate.withLock {
-        if (ApiRuntime.configurationJobRunning) throw ApiJobRunningException()
-        restore(content, selected, restartAfter = true, confirmStopped, beforeWrite)
-    }
-
-    /**
      * Restores the [selected] sections of [content], in this order:
-     * 1. the sections decode; a copy of all current data is written under a staging name, read back and decoded. The
-     *    copy, and every state the restore can leave, must stay 1 MiB under the private-copy limit ([COPY_LIMIT],
-     *    above the 16 MiB of imported backups, so a copy made before a restore can always be restored again);
+     * 1. the sections decode;
      * 2. [beforeWrite] runs (the screen stops the VPN and waits for it, the API checks it is stopped), and a profile
      *    restore takes what it needs held after [confirmStopped] (the Tailscale node lease, until the end);
-     * 3. the copy is published, or the identical newest one reused;
-     * 4. the sections are replaced; only then is the oldest copy pruned, so a refused or failed restore keeps them all.
+     * 3. one write transaction ([BackupRestoreOperations.replace]) reads all current data, checks that it and every
+     *    state the restore can leave stay 1 MiB under the private-copy limit ([COPY_LIMIT], above the 16 MiB of
+     *    imported backups, so a copy made before a restore restores again), writes the copy under a staging name,
+     *    reads it back, decodes it and publishes it (or reuses the identical newest one), and replaces the sections.
+     *    Another writer lands before it, and is in the copy, or after it, on top of the restored data;
+     * 4. only after the commit is the oldest copy pruned, so a refused or failed restore keeps them all.
      * After a restore with [restartAfter], restores are refused until the process restarts. Returns the copy's id.
      */
     suspend fun restore(
@@ -120,38 +98,31 @@ internal class BackupRecovery(
         require((!selected.profiles || decoded.profiles != null) && (!selected.rules || decoded.rules != null) && (!selected.settings || decoded.settings != null)) {
             "A selected section is missing"
         }
-        val candidate = prepareCopy(decoded)
-        val prepared = try {
-            beforeWrite()
-            decoded.profiles?.let { operations.prepareProfiles(it, confirmStopped) }
-        } catch (e: Throwable) {
-            candidate.discard()
-            throw e
-        }
-        val id = try {
-            candidate.publish()
-        } catch (e: Throwable) {
-            prepared?.closeAfter(e)
-            throw e
-        }
+        check(directory.isDirectory || directory.mkdirs()) { "Cannot create $directory" }
+        // Left by a restore that stopped while writing its copy, and the restore point earlier versions kept.
+        directory.listFiles().orEmpty().filter { it.name.endsWith(".tmp") || it.name == "baseline" }.forEach { it.delete() }
+        beforeWrite()
+        val prepared = decoded.profiles?.let { operations.prepareProfiles(it, confirmStopped) }
+        var id: String? = null
         try {
-            decoded.commit(operations, prepared)
+            operations.replace(decoded, prepared) { current -> id = keepCopy(current, decoded) }
         } catch (e: Exception) {
             prepared?.closeAfter(e)
-            // Also a cancellation: whatever was replaced, the caller learns which copy holds the data from before.
-            throw RestoreFailedException(id, e)
+            // Also a cancellation. Once the copy is kept, the caller learns which one holds the data from before.
+            throw id?.let { RestoreFailedException(it, e) } ?: e
         }
         // Committed: nothing after this may report the restore as unwritten. Set before the lock opens: a restore that
         // started now could be cut off by the restart.
         if (restartAfter) restartPending = true
-        // Only a restore that replaced its sections pushes the oldest copy out; a refused one leaves one copy more.
-        candidate.pruneOlder()
+        // Only a restore that replaced its sections pushes the oldest copy out; also when it reused its copy, since a
+        // refused restore before it may have left one copy more.
+        copyFiles().drop(KEPT_COPIES).forEach { it.delete() }
         try {
             prepared?.close()
         } catch (e: Exception) {
             Logs.w("The restore was written; releasing its Tailscale node lease failed", e)
         }
-        id
+        checkNotNull(id)
     }
 
     private fun Closeable.closeAfter(failure: Throwable) {
@@ -162,36 +133,11 @@ internal class BackupRecovery(
         }
     }
 
-    /** A verified copy [id] that nothing lists yet: [staged] under a name no listing takes, or the newest copy itself. */
-    private inner class Candidate(val id: String, private val staged: File?) {
-        fun discard() {
-            staged?.delete()
-        }
-
-        fun publish(): String {
-            if (staged == null) return id
-            val kept = copy(id)
-            if (!staged.renameTo(kept)) {
-                staged.delete()
-                error("Cannot keep the copy of the current data")
-            }
-            // Times only count up, whatever the clock does (restores run one at a time), so the order of the copies is
-            // the order of the restores.
-            copyFiles().filter { it != kept }.maxOfOrNull { it.lastModified() }?.let { last ->
-                if (kept.lastModified() <= last) check(kept.setLastModified(last + 1000))
-            }
-            return id
-        }
-
-        // Also when this copy was reused: a refused restore before it may have left one copy more.
-        fun pruneOlder() = copyFiles().drop(KEPT_COPIES).forEach { it.delete() }
-    }
-
-    private suspend fun prepareCopy(decoded: DecodedBackup): Candidate {
-        check(directory.isDirectory || directory.mkdirs()) { "Cannot create $directory" }
-        // Left by a restore that stopped while writing its copy, and the restore point earlier versions kept.
-        directory.listFiles().orEmpty().filter { it.name.endsWith(".tmp") || it.name == "baseline" }.forEach { it.delete() }
-        val current = snapshot()
+    /**
+     * Inside the restore's transaction: the copy of [current], verified and published, or the identical newest copy.
+     * Refuses when it, or what the restore of [decoded] could leave, would not fit a copy.
+     */
+    private fun keepCopy(current: JSONObject, decoded: DecodedBackup): String {
         val bytes = current.toString().toByteArray(Charsets.UTF_8)
         val limit = copyLimit - COPY_HEADROOM
         if (bytes.size > limit) throw RestoreTooLargeException(bytes.size.toLong(), limit, current = true)
@@ -201,20 +147,26 @@ internal class BackupRecovery(
         runCatching { decodeBackup(JSONObject(bytes.toString(Charsets.UTF_8)), profile = true, rule = true, setting = true) }
             .onFailure { throw IllegalStateException("The copy of the current data does not restore: ${it.message}", it) }
         // A retry of a restore that failed without a change makes no new copy, so it cannot push an older one out.
-        copyFiles().firstOrNull()?.takeIf { it.length() == bytes.size.toLong() && it.readBytes().contentEquals(bytes) }?.let { return Candidate(it.nameWithoutExtension, null) }
+        copyFiles().firstOrNull()?.takeIf { it.length() == bytes.size.toLong() && it.readBytes().contentEquals(bytes) }?.let { return it.nameWithoutExtension }
         val id = UUID.randomUUID().toString()
         val staged = File(directory, "$id.json.tmp")
+        val kept = copy(id)
         try {
             staged.outputStream().use { output ->
                 output.write(bytes)
                 output.fd.sync()
             }
             check(staged.readBytes().contentEquals(bytes)) { "The copy of the current data did not read back" }
-        } catch (e: Exception) {
+            check(staged.renameTo(kept)) { "Cannot keep the copy of the current data" }
+        } finally {
             staged.delete()
-            throw e
         }
-        return Candidate(id, staged)
+        // Times only count up, whatever the clock does (restores run one at a time), so the order of the copies is the
+        // order of the restores.
+        copyFiles().filter { it != kept }.maxOfOrNull { it.lastModified() }?.let { last ->
+            if (kept.lastModified() <= last) check(kept.setLastModified(last + 1000))
+        }
+        return id
     }
 
     private fun copyFiles() = directory.listFiles().orEmpty().filter { it.isFile && COPY_NAME.matches(it.name) }.sortedByDescending { it.lastModified() }
@@ -228,8 +180,8 @@ internal class BackupRecovery(
          */
         const val COPY_LIMIT = 48L * 1024 * 1024
 
-        // Kept free below the copy limit: values Room rewrites (dirty flags, generated markers) and the traffic
-        // counters the stop flushes can make the next copy a little larger than the projection.
+        // Kept free below the copy limit: values Room rewrites (dirty flags, generated markers) can make the next copy a
+        // little larger than the projection.
         const val COPY_HEADROOM = 1L * 1024 * 1024
         private val COPY_NAME = Regex("[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\\.json")
 
