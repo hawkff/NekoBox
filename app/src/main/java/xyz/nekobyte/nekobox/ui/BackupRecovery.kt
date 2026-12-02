@@ -42,8 +42,8 @@ internal fun projectedCopyBytes(current: JSONObject, currentBytes: Int, decoded:
 }
 
 /** Refused before any change: the data a restore could leave would not fit a copy made before the next one. */
-internal class RestoreTooLargeException(private val size: Long) : IOException("After this restore the data could take $size bytes, over the $MAX_BACKUP_BYTES bytes a copy made before a restore can hold") {
-    override fun getLocalizedMessage(): String = app.getString(R.string.restore_too_large, Formatter.formatFileSize(app, size), Formatter.formatFileSize(app, MAX_BACKUP_BYTES))
+internal class RestoreTooLargeException(private val size: Long) : IOException("After this restore the data could take $size bytes, over the ${MAX_BACKUP_BYTES - BackupRecovery.RESTORE_HEADROOM} bytes a copy made before a restore can hold") {
+    override fun getLocalizedMessage(): String = app.getString(R.string.restore_too_large, Formatter.formatFileSize(app, size), Formatter.formatFileSize(app, MAX_BACKUP_BYTES - BackupRecovery.RESTORE_HEADROOM))
 }
 
 /** Refused while the app restarts to finish an earlier restore. */
@@ -137,7 +137,7 @@ internal class BackupRecovery(
         if (bytes.size > MAX_BACKUP_BYTES) throw BackupTooLargeException(bytes.size.toLong())
         // Whichever section the restore stops at, the data it leaves has to fit a copy, or no copy could restore it.
         val projected = projectedCopyBytes(current, bytes.size, decoded)
-        if (projected > MAX_BACKUP_BYTES) throw RestoreTooLargeException(projected)
+        if (projected > MAX_BACKUP_BYTES - RESTORE_HEADROOM) throw RestoreTooLargeException(projected)
         runCatching { decodeBackup(JSONObject(bytes.toString(Charsets.UTF_8)), profile = true, rule = true, setting = true) }
             .onFailure { throw IllegalStateException("The copy of the current data does not restore: ${it.message}", it) }
         // A retry of a restore that failed without a change makes no new copy, so it cannot push an older one out.
@@ -161,6 +161,10 @@ internal class BackupRecovery(
 
     companion object {
         const val KEPT_COPIES = 3
+
+        // Kept free below the copy limit: values Room rewrites (dirty flags, generated markers) and the traffic
+        // counters the stop flushes can make the next copy a little larger than the projection.
+        const val RESTORE_HEADROOM = 1L * 1024 * 1024
         private val COPY_NAME = Regex("[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\\.json")
 
         // One restore at a time across the Backup screen and the local API, which share the main process.

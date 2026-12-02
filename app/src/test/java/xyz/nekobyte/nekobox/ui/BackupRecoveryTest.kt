@@ -179,8 +179,8 @@ class BackupRecoveryTest {
         assertEquals(emptyList<String>(), data.calls)
         assertEquals(emptyList<String>(), recovery.directory.list().orEmpty().toList())
 
-        // Near the limit, but every state it can leave still fits a copy.
-        recovery.restore(rules(3), rulesOnly)
+        // Near the limit, but every state it can leave still fits a copy with its headroom.
+        recovery.restore(rules(2), rulesOnly)
         assertEquals(listOf("rules"), data.calls)
         assertTrue(data.document().toString().length < MAX_BACKUP_BYTES)
     }
@@ -224,7 +224,7 @@ class BackupRecoveryTest {
     }
 
     @Test
-    fun theSizeCheckCountsTheMarkerARestoredTailscaleRowGetsUpToTheLastByte() = runBlocking {
+    fun theSizeCheckCountsTheMarkerARestoredTailscaleRowGetsUpToTheHeadroomEdge() = runBlocking {
         fun node(uuid: String) = ProxyEntity(id = 5L, groupId = 2L, uuid = uuid).putBean(TailscaleBean().apply { initializeDefaultValues() })
         fun incoming(uuid: String) = FakeData("a").apply { profiles = profiles + node(uuid) }.document()
         fun decoded(content: JSONObject) = decodeBackup(content, profile = true, rule = false, setting = false)
@@ -235,7 +235,8 @@ class BackupRecoveryTest {
         // A blank marker gets a 36-character one at commit: it counts as if it were there already.
         val projected = projectedCopyBytes(current, currentBytes, decoded(incoming("")))
         assertEquals(projectedCopyBytes(current, currentBytes, decoded(incoming("0".repeat(36)))), projected)
-        val headroom = MAX_BACKUP_BYTES - projected
+        // Refused above the copy limit less its headroom; copies up to the full limit stay readable.
+        val headroom = MAX_BACKUP_BYTES - BackupRecovery.RESTORE_HEADROOM - projected
 
         for ((padding, fits) in listOf(headroom to true, headroom + 1 to false)) {
             clean()
