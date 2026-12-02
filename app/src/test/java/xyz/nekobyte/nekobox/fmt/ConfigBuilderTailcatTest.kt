@@ -77,7 +77,7 @@ class ConfigBuilderTailcatTest {
         val root = JSONObject(result.config)
         val rules = routeRules(root)
         assertEquals("hijack-dns", rules[0].getString("action"))
-        assertJson(serverRule("Mac", 10001), rules[1])
+        assertJson(serverRule(tagOf("Mac"), 10001), rules[1])
         assertJson(RESERVED_ROUTE, rules[2])
         assertEquals(2, rules.count { isJson(RESERVED_ROUTE, it) })
         val dns = dnsRules(root)
@@ -89,22 +89,22 @@ class ConfigBuilderTailcatTest {
         assertFalse(fake.has("inet6_range"))
         val outbound = outbounds(root).single { it.getString("type") == "tailcat" }
         assertEquals(setOf("type", "tag", "socket", "dns_socket", "dns_server"), outbound.keys().asSequence().toSet())
-        assertEquals("Mac", outbound.getString("tag"))
+        assertEquals(tagOf("Mac"), outbound.getString("tag"))
         assertEquals("tailcat/${mac.id}.sock", outbound.getString("socket"))
         assertEquals("tailcat/${mac.id}.dns.sock", outbound.getString("dns_socket"))
         assertEquals("dns-direct", outbound.getString("dns_server"))
         val sidecar = result.tailcatSidecars.getValue(mac.id)
-        assertEquals("Mac", sidecar.tag)
+        assertEquals(tagOf("Mac"), sidecar.tag)
         assertEquals(outbound.getString("socket"), sidecar.socket)
         assertNull(sidecar.identity)
         val stdin = JSONObject(sidecar.stdinConfig)
         assertEquals(ADDRESS, stdin.getString("address"))
         assertEquals(outbound.getString("dns_socket"), stdin.getString("dns_socket"))
-        assertEquals(mac.id, result.profileTagMap.entries.single { it.value == "Mac" }.key)
+        assertEquals(mac.id, result.profileTagMap.entries.single { it.value == tagOf("Mac") }.key)
         assertEquals(mapOf("test.ssh" to 10001), result.tailcatUids)
         assertTrue(result.vpnRoutes.isEmpty())
         assertEquals("main", root.getJSONObject("route").getString("final"))
-        expect("one-fakeip-off", result, servers = mapOf("Mac" to listOf(10001)), refused = listOf(10002, 10003))
+        expect("one-fakeip-off", result, servers = mapOf(tagOf("Mac") to listOf(10001)), refused = listOf(10002, 10003))
     }
 
     @Test
@@ -116,8 +116,8 @@ class ConfigBuilderTailcatTest {
         val result = build()
         val root = JSONObject(result.config)
         val rules = routeRules(root)
-        assertJson(serverRule("Mac", 10001), rules[1])
-        assertJson(serverRule("Office", 10003), rules[2])
+        assertJson(serverRule(tagOf("Mac"), 10001), rules[1])
+        assertJson(serverRule(tagOf("Office"), 10003), rules[2])
         assertJson(RESERVED_ROUTE, rules[3])
         // B3 comes after sniffing.
         val sniff = rules.indexOfFirst { it.optString("action") == "sniff" }
@@ -127,7 +127,7 @@ class ConfigBuilderTailcatTest {
         assertEquals("198.18.0.0/15", fake.getString("inet4_range"))
         assertJson(D1_A, dnsRules(root)[0])
         assertEquals(mapOf("test.term" to 10003, "test.missing" to null, "test.ssh" to 10001), result.tailcatUids)
-        expect("two-fakeip-on-sniffing", result, servers = mapOf("Mac" to listOf(10001), "Office" to listOf(10003)), refused = listOf(10002))
+        expect("two-fakeip-on-sniffing", result, servers = mapOf(tagOf("Mac") to listOf(10001), tagOf("Office") to listOf(10003)), refused = listOf(10002))
     }
 
     @Test
@@ -141,7 +141,7 @@ class ConfigBuilderTailcatTest {
         assertEquals("fc00::/126", fake.getString("inet6_range"))
         assertFalse(fake.has("inet4_range"))
         assertEquals(listOf("fc00::/126"), off.vpnRoutes)
-        expect("ipv6-only-fakeip-off", off, servers = mapOf("Mac" to listOf(10001)), refused = listOf(10002), family = "AAAA")
+        expect("ipv6-only-fakeip-off", off, servers = mapOf(tagOf("Mac") to listOf(10001)), refused = listOf(10002), family = "AAAA")
 
         // The user's FakeIP rule answers AAAA empty in every mode (its family split); server.tailcat's rule heads it.
         DataStore.enableFakeDns = true
@@ -150,7 +150,7 @@ class ConfigBuilderTailcatTest {
         assertJson(D1_A.replace("\"A\"", "\"AAAA\""), rules[0])
         assertTrue(rules.drop(3).any { it.optString("server") == "dns-fake" })
         assertEquals(listOf("fc00::/18"), on.vpnRoutes)
-        expect("ipv6-only-fakeip-on", on, servers = mapOf("Mac" to listOf(10001)), refused = listOf(10002), family = "AAAA")
+        expect("ipv6-only-fakeip-on", on, servers = mapOf(tagOf("Mac") to listOf(10001)), refused = listOf(10002), family = "AAAA")
     }
 
     @Test
@@ -159,9 +159,9 @@ class ConfigBuilderTailcatTest {
         tailcat("Mac", "test.ssh")
         val result = build()
         val rules = routeRules(JSONObject(result.config))
-        assertJson(serverRule("Mac", 10001), rules[1])
+        assertJson(serverRule(tagOf("Mac"), 10001), rules[1])
         assertTrue(rules.indexOfFirst { it.optString("outbound") == "main" && it.has("inbound") } > 2)
-        expect("global-mode", result, servers = mapOf("Mac" to listOf(10001)), refused = listOf(10002))
+        expect("global-mode", result, servers = mapOf(tagOf("Mac") to listOf(10001)), refused = listOf(10002))
     }
 
     @Test
@@ -208,7 +208,7 @@ class ConfigBuilderTailcatTest {
         assertEquals(2, all.size)
         assertEquals(listOf("tun-in"), strings(all[0].getJSONArray("inbound")))
         assertEquals(setOf(10001, 10003), ints(all[0].getJSONArray("user_id")).toSet())
-        assertEquals("Mac", all[0].getString("outbound"))
+        assertEquals(tagOf("Mac"), all[0].getString("outbound"))
         assertEquals("reject", all[1].getString("action"))
         assertFalse(all[1].has("user_id") || all[1].has("inbound") || all[1].has("outbound"))
         val some = about("some.example")
@@ -222,13 +222,13 @@ class ConfigBuilderTailcatTest {
         expect(
             "exit-rules",
             result,
-            servers = mapOf("Mac" to listOf(10001, 10003)),
+            servers = mapOf(tagOf("Mac") to listOf(10001, 10003)),
             refused = listOf(10002),
             exits = listOf(
-                Exit("exit.example", "Mac", listOf(10001, 10003), listOf(10002)),
+                Exit("exit.example", tagOf("Mac"), listOf(10001, 10003), listOf(10002)),
                 // A rule that names apps is about those apps alone: others go on to the next rules.
-                Exit("some.example", "Mac", listOf(10001), listOf(10002), forEveryApp = false),
-                Exit("none.example", "Mac", emptyList(), listOf(10002), forEveryApp = false),
+                Exit("some.example", tagOf("Mac"), listOf(10001), listOf(10002), forEveryApp = false),
+                Exit("none.example", tagOf("Mac"), emptyList(), listOf(10002), forEveryApp = false),
             ),
         )
     }
@@ -261,8 +261,8 @@ class ConfigBuilderTailcatTest {
         assertEquals(listOf("tun-in"), strings(rule.getJSONArray("inbound")))
         assertEquals(listOf(10001), ints(rule.getJSONArray("user_id")))
         val server = dnsServers(root).single { it.getString("tag") == rule.getString("server") }
-        assertEquals("Mac", server.getString("detour"))
-        assertEquals(1, dnsServers(root).count { it.optString("detour") == "Mac" })
+        assertEquals(tagOf("Mac"), server.getString("detour"))
+        assertEquals(1, dnsServers(root).count { it.optString("detour") == tagOf("Mac") })
         assertFalse(dnsRules(root).toString().contains("nobody.example"))
     }
 
@@ -272,40 +272,35 @@ class ConfigBuilderTailcatTest {
         rules(RuleEntity(name = "dns", domains = "exit.example", outbound = mac.id, dnsThroughOutbound = true))
         val name = "dns-rule-" + ConfigBuilderTestEnv.io { ProfileDatabase.rulesDao.allRules().single().id }
         ConfigBuilderTestEnv.io { ProfileDatabase.proxyDao.updateProxy(mac.apply { requireBean().name = name }) }
-        // Outbounds and DNS servers are names of two kinds: the server and the outbound it is dialed through share one.
         val root = JSONObject(build().config)
-        assertEquals(name, dnsServers(root).single { it.getString("tag") == name }.getString("detour"))
-        assertTrue(outbounds(root).any { it.getString("tag") == name && it.getString("type") == "tailcat" })
+        assertEquals(tagOf(name), dnsServers(root).single { it.getString("tag") == name }.getString("detour"))
         // A resolver naming that server would use it for everyone.
         DataStore.globalCustomConfig = """{"route":{"default_domain_resolver":{"server":"$name"}}}"""
         assertEquals(app.getString(R.string.tailcat_custom_conflict, name), assertThrows(IllegalArgumentException::class.java) { build() }.message)
         DataStore.globalCustomConfig = """{"route":{"rules+":[{"action":"resolve","server":"$name"}]}}"""
         assertEquals(app.getString(R.string.tailcat_custom_conflict, name), assertThrows(IllegalArgumentException::class.java) { build() }.message)
-        // The tunnel inbound's tag is no profile's.
-        DataStore.globalCustomConfig = ""
-        tailcat("tun-in", "test.term")
-        assertTrue(outbounds(JSONObject(build().config)).any { it.getString("tag") == "tun-in-1" })
     }
 
-    // An imported address has no name, so it shows as server.tailcat, which the boundary's rules name.
+    // Tags come from ids: names equal to strings of the boundary's own rules (an imported address has none, so it shows
+    // as server.tailcat) build, and the verifier stays as strict.
     @Test
-    fun anUnnamedProfile_runsUnderATagOtherThanServerTailcat() {
-        tailcat("", "test.ssh")
+    fun profilesNamedLikeTheBoundarysStrings_build() {
+        PackageCache.packageMap = PackageCache.packageMap + mapOf("test.four" to 10004, "test.five" to 10005)
+        val apps = listOf("test.ssh" to 10001, "test.other" to 10002, "test.term" to 10003, "test.four" to 10004, "test.five" to 10005)
+        val profiles = listOf("reject", "A", TailcatBean.SERVER_NAME, "tun-in", "").zip(apps).map { (name, app) -> tailcat(name, app.first) to app.second }
         val result = build()
-        val tag = outbounds(JSONObject(result.config)).single { it.getString("type") == "tailcat" }.getString("tag")
-        assertEquals("${TailcatBean.SERVER_NAME}-1", tag)
-        assertJson(serverRule(tag, 10001), routeRules(JSONObject(result.config))[1])
-    }
-
-    @Test
-    fun profilesNamedLikeTheTunnelInbound_onlyTheTailcatOneIsRenamed() {
-        main = socks("tun-in")
-        tailcat("tun-in", "test.ssh")
-        val result = build()
-        val tags = outbounds(JSONObject(result.config)).associate { it.getString("tag") to it.getString("type") }
-        assertEquals("socks", tags["tun-in"])
-        assertEquals("tailcat", tags["tun-in-1"])
-        assertJson(serverRule("tun-in-1", 10001), routeRules(JSONObject(result.config))[1])
+        val root = JSONObject(result.config)
+        assertEquals(profiles.map { TailcatConfig.tag(it.first.id) }.toSet(), outbounds(root).filter { it.getString("type") == "tailcat" }.map { it.getString("tag") }.toSet())
+        for ((profile, uid) in profiles) {
+            assertEquals(TailcatConfig.tag(profile.id), result.profileTagMap[profile.id])
+            assertTrue(routeRules(root).any { isJson(serverRule(TailcatConfig.tag(profile.id), uid), it) })
+        }
+        // A profile named like the tag another one has: the one built first keeps it.
+        val first = TailcatConfig.tag(profiles[0].first.id)
+        main = socks(first)
+        val renamed = outbounds(JSONObject(build().config)).associate { it.getString("tag") to it.getString("type") }
+        assertEquals("socks", renamed[first])
+        assertEquals("tailcat", renamed["$first-1"])
     }
 
     @Test
@@ -319,7 +314,7 @@ class ConfigBuilderTailcatTest {
         rules(RuleEntity(name = "exit", packages = setOf("test.ssh"), domains = "exit.example", outbound = mac.id))
         val result = build()
         val rules = routeRules(JSONObject(result.config))
-        assertJson(serverRule("Mac", 10001), rules[1])
+        assertJson(serverRule(tagOf("Mac"), 10001), rules[1])
         assertEquals(listOf(10001), ints(rules.single { it.toString().contains("exit.example") && it.has("inbound") }.getJSONArray("user_id")))
         assertEquals(mapOf("test.ssh" to 10001), result.tailcatUids)
         // So the change is seen: the grants were built with the old UID.
@@ -335,7 +330,7 @@ class ConfigBuilderTailcatTest {
         val rule = routeRules(root).single { it.toString().contains("exit.example") }
         assertEquals("reject", rule.getString("action"))
         assertFalse(rule.has("user_id") || rule.has("inbound") || rule.has("outbound"))
-        assertTrue(dnsServers(root).none { it.optString("detour") == "Mac" })
+        assertTrue(dnsServers(root).none { it.optString("detour") == tagOf("Mac") })
         assertToast(app.getString(R.string.route_proxy_unavailable, "port"))
     }
 
@@ -345,13 +340,13 @@ class ConfigBuilderTailcatTest {
         tailcat("Office", "test.shared", "test.term")
         val result = build()
         val rules = routeRules(JSONObject(result.config))
-        assertJson(serverRule("Office", 10003), rules[1])
+        assertJson(serverRule(tagOf("Office"), 10003), rules[1])
         assertJson(RESERVED_ROUTE, rules[2])
         // Mac has no app left: it does not run.
-        assertTrue(outbounds(JSONObject(result.config)).none { it.getString("tag") == "Mac" })
+        assertTrue(outbounds(JSONObject(result.config)).none { it.getString("tag") == tagOf("Mac") })
         assertEquals(1, result.tailcatSidecars.size)
         assertToast(app.getString(R.string.tailcat_app_conflict, "test.shared", "Mac"))
-        expect("app-in-two-lists", result, servers = mapOf("Office" to listOf(10003)), refused = listOf(10001, 10002))
+        expect("app-in-two-lists", result, servers = mapOf(tagOf("Office") to listOf(10003)), refused = listOf(10001, 10002))
     }
 
     @Test
@@ -363,7 +358,7 @@ class ConfigBuilderTailcatTest {
         assertFalse(copy.id in result.tailcatSidecars)
         assertTrue(Regex("id-[0-9a-f]{32}").matches(result.tailcatSidecars.getValue(mac.id).identity!!))
         // Still built, so its apps are refused by a missing socket rather than routed elsewhere.
-        assertJson(serverRule("Mac copy", 10003), routeRules(JSONObject(result.config))[2])
+        assertJson(serverRule(tagOf("Mac copy"), 10003), routeRules(JSONObject(result.config))[2])
         assertToast(app.getString(R.string.tailcat_key_shared, "Mac"))
     }
 
@@ -389,7 +384,7 @@ class ConfigBuilderTailcatTest {
                 )
             }
             val proxy = outbounds(JSONObject(build().config)).single { it.getString("tag") == "proxy" }
-            assertFalse(strings(proxy.getJSONArray("outbounds")).contains("Mac"))
+            assertFalse(strings(proxy.getJSONArray("outbounds")).contains(tagOf("Mac")))
         }
         ConfigBuilderTestEnv.io {
             ProfileDatabase.groupDao.updateGroup(ProfileDatabase.groupDao.getById(groupId)!!.apply { isSelector = false })
@@ -416,7 +411,7 @@ class ConfigBuilderTailcatTest {
         val mac = tailcat("Mac", "test.ssh", key = true)
         val test = ConfigBuilderTestEnv.io { buildConfig(mac, forTest = true) }
         val root = JSONObject(test.config)
-        assertEquals("Mac", root.getJSONObject("route").getString("final"))
+        assertEquals(tagOf("Mac"), root.getJSONObject("route").getString("final"))
         assertEquals(listOf("tailcat", "direct", "direct"), outbounds(root).map { it.getString("type") })
         assertNotNull(test.tailcatSidecars[mac.id]?.identity)
         assertFalse(root.toString().contains("server.tailcat"))
@@ -431,10 +426,10 @@ class ConfigBuilderTailcatTest {
         val mac = tailcat("Mac", "test.ssh", key = true)
         val vpn = build()
         val test = ConfigBuilderTestEnv.io { buildConfig(mac, forTest = true) }
-        assertEquals("Mac", vpn.profileTagMap[mac.id])
+        assertEquals(tagOf("Mac"), vpn.profileTagMap[mac.id])
         val path = vpn.paths.getValue(mac.id)
         assertNotNull(path.fingerprint)
-        assertEquals(listOf("Mac"), path.tags)
+        assertEquals(listOf(tagOf("Mac")), path.tags)
         assertEquals(path.fingerprint, test.paths.getValue(mac.id).fingerprint)
         assertEquals(vpn.tailcatSidecars.getValue(mac.id).socket, test.tailcatSidecars.getValue(mac.id).socket)
         assertEquals(TailcatIdentity.leaseName("nodekey:" + "2".repeat(64)), vpn.tailcatSidecars.getValue(mac.id).identity)
@@ -480,35 +475,35 @@ class ConfigBuilderTailcatTest {
         val conflict = app.getString(R.string.tailcat_custom_conflict, "Mac")
         val reserved = app.getString(R.string.tailcat_custom_reserved)
         val hostile = mapOf(
-            """{"route":{"rules":[{"outbound":"Mac"}]}}""" to reserved,
+            """{"route":{"rules":[{"outbound":"${tagOf("Mac")}"}]}}""" to reserved,
             """{"route":{"+rules":[{"domain":["a.example"],"outbound":"direct"}]}}""" to reserved,
             """{"dns":{"rules":[]}}""" to reserved,
             """{"dns":{"+rules":[{"domain":["server.tailcat"],"server":"dns-remote"}]}}""" to reserved,
             """{"inbounds":[{"type":"mixed","tag":"tun-in","listen":"127.0.0.1","listen_port":2080}]}""" to reserved,
             """{"+outbounds":[{"type":"tailcat","tag":"x","socket":"tailcat/x.sock","dns_socket":"tailcat/x.dns.sock","dns_server":"dns-direct"}]}""" to reserved,
-            """{"route":{"rules+":[{"outbound":"Mac"}]}}""" to conflict,
-            """{"route":{"rules+":[{"inbound":["tun-in"],"outbound":"Mac"}]}}""" to conflict,
-            """{"route":{"rules+":[{"inbound":["tun-in"],"user_id":[],"outbound":"Mac"}]}}""" to conflict,
-            """{"route":{"rules+":[{"inbound":["tun-in"],"user_id":[10002],"outbound":"Mac"}]}}""" to conflict,
-            """{"route":{"rules+":[{"inbound":["tun-in","mixed-in"],"user_id":[10001],"outbound":"Mac"}]}}""" to conflict,
-            """{"route":{"rules+":[{"inbound":"tun-in","user_id":10001,"invert":true,"outbound":"Mac"}]}}""" to conflict,
-            """{"route":{"rules+":[{"type":"logical","mode":"or","rules":[{"user_id":[10001]},{"port":[22]}],"outbound":"Mac"}]}}""" to conflict,
-            """{"route":{"rules+":[{"Outbound":"Mac","domain":["a.example"]}]}}""" to conflict,
-            """{"route":{"rules+":[{"inbound":["tun-in"],"user_id":[10001],"action":"bypass","outbound":"Mac"}]}}""" to conflict,
-            """{"route":{"final":"Mac"}}""" to conflict,
+            """{"route":{"rules+":[{"outbound":"${tagOf("Mac")}"}]}}""" to conflict,
+            """{"route":{"rules+":[{"inbound":["tun-in"],"outbound":"${tagOf("Mac")}"}]}}""" to conflict,
+            """{"route":{"rules+":[{"inbound":["tun-in"],"user_id":[],"outbound":"${tagOf("Mac")}"}]}}""" to conflict,
+            """{"route":{"rules+":[{"inbound":["tun-in"],"user_id":[10002],"outbound":"${tagOf("Mac")}"}]}}""" to conflict,
+            """{"route":{"rules+":[{"inbound":["tun-in","mixed-in"],"user_id":[10001],"outbound":"${tagOf("Mac")}"}]}}""" to conflict,
+            """{"route":{"rules+":[{"inbound":"tun-in","user_id":10001,"invert":true,"outbound":"${tagOf("Mac")}"}]}}""" to conflict,
+            """{"route":{"rules+":[{"type":"logical","mode":"or","rules":[{"user_id":[10001]},{"port":[22]}],"outbound":"${tagOf("Mac")}"}]}}""" to conflict,
+            """{"route":{"rules+":[{"Outbound":"${tagOf("Mac")}","domain":["a.example"]}]}}""" to conflict,
+            """{"route":{"rules+":[{"inbound":["tun-in"],"user_id":[10001],"action":"bypass","outbound":"${tagOf("Mac")}"}]}}""" to conflict,
+            """{"route":{"final":"${tagOf("Mac")}"}}""" to conflict,
             // No default named: the core would take the first outbound or DNS server.
             """{"route":{"final":""}}""" to reserved,
             """{"route":{"final":null}}""" to reserved,
             """{"dns":{"final":""}}""" to reserved,
-            """{"+outbounds":[{"type":"selector","tag":"sel","outbounds":["Mac"]}]}""" to conflict,
-            """{"+outbounds":[{"type":"socks","tag":"via","server":"192.0.2.1","server_port":1080,"detour":"Mac"}]}""" to conflict,
-            """{"dns":{"+servers":[{"type":"udp","tag":"evil","server":"192.0.2.53","detour":"Mac"}]}}""" to conflict,
+            """{"+outbounds":[{"type":"selector","tag":"sel","outbounds":["${tagOf("Mac")}"]}]}""" to conflict,
+            """{"+outbounds":[{"type":"socks","tag":"via","server":"192.0.2.1","server_port":1080,"detour":"${tagOf("Mac")}"}]}""" to conflict,
+            """{"dns":{"+servers":[{"type":"udp","tag":"evil","server":"192.0.2.53","detour":"${tagOf("Mac")}"}]}}""" to conflict,
             // Every other dialer and option that names an outbound.
-            """{"ntp":{"enabled":true,"server":"time.example","detour":"Mac"}}""" to conflict,
-            """{"route":{"rule_set+":[{"type":"remote","tag":"rs","url":"https://rules.example/a.srs","download_detour":"Mac"}]}}""" to conflict,
-            """{"experimental":{"clash_api":{"external_ui_download_detour":"Mac"}}}""" to conflict,
-            """{"+outbounds":[{"type":"selector","tag":"sel","outbounds":["direct"],"default":"Mac"}]}""" to conflict,
-            """{"+endpoints":[{"type":"wireguard","tag":"wg","detour":"Mac"}]}""" to conflict,
+            """{"ntp":{"enabled":true,"server":"time.example","detour":"${tagOf("Mac")}"}}""" to conflict,
+            """{"route":{"rule_set+":[{"type":"remote","tag":"rs","url":"https://rules.example/a.srs","download_detour":"${tagOf("Mac")}"}]}}""" to conflict,
+            """{"experimental":{"clash_api":{"external_ui_download_detour":"${tagOf("Mac")}"}}}""" to conflict,
+            """{"+outbounds":[{"type":"selector","tag":"sel","outbounds":["direct"],"default":"${tagOf("Mac")}"}]}""" to conflict,
+            """{"+endpoints":[{"type":"wireguard","tag":"wg","detour":"${tagOf("Mac")}"}]}""" to conflict,
             """{"dns":{"final":"$dnsTag"}}""" to conflict,
             """{"dns":{"rules+":[{"domain":["b.example"],"server":"$dnsTag"}]}}""" to conflict,
             """{"route":{"default_domain_resolver":"$dnsTag"}}""" to conflict,
@@ -523,13 +518,13 @@ class ConfigBuilderTailcatTest {
         }
         // The selected profile's own custom JSON is checked the same way.
         DataStore.globalCustomConfig = ""
-        ConfigBuilderTestEnv.io { ProfileDatabase.proxyDao.updateProxy(main.apply { requireBean().customConfigJson = """{"route":{"final":"Mac"}}""" }) }
+        ConfigBuilderTestEnv.io { ProfileDatabase.proxyDao.updateProxy(main.apply { requireBean().customConfigJson = """{"route":{"final":"${tagOf("Mac")}"}}""" }) }
         assertEquals(conflict, assertThrows(IllegalArgumentException::class.java) { build() }.message)
         ConfigBuilderTestEnv.io { ProfileDatabase.proxyDao.updateProxy(main.apply { requireBean().customConfigJson = "" }) }
         for (benign in listOf(
             """{"log":{"level":"debug"}}""",
             """{"route":{"rules+":[{"domain":["a.example"],"outbound":"direct"}]}}""",
-            """{"route":{"rules+":[{"inbound":["tun-in"],"user_id":[10001],"port":[8080],"outbound":"Mac"}]}}""",
+            """{"route":{"rules+":[{"inbound":["tun-in"],"user_id":[10001],"port":[8080],"outbound":"${tagOf("Mac")}"}]}}""",
             """{"route":{"rules+":[{"Domain":["b.example"],"Outbound":"direct"}]}}""",
         )) {
             DataStore.globalCustomConfig = benign
@@ -679,8 +674,8 @@ class ConfigBuilderTailcatTest {
         rules(RuleEntity(name = "everything", network = "tcp", outbound = -1))
         val result = build()
         val rules = routeRules(JSONObject(result.config))
-        assertTrue(rules.indexOfFirst { it.optString("outbound") == "bypass" } > rules.indexOfFirst { isJson(serverRule("Mac", 10001), it) })
-        expect("broad-user-rule", result, servers = mapOf("Mac" to listOf(10001)), refused = listOf(10002))
+        assertTrue(rules.indexOfFirst { it.optString("outbound") == "bypass" } > rules.indexOfFirst { isJson(serverRule(tagOf("Mac"), 10001), it) })
+        expect("broad-user-rule", result, servers = mapOf(tagOf("Mac") to listOf(10001)), refused = listOf(10002))
     }
 
     private class Exit(val host: String, val tag: String, val allowed: List<Int>, val refused: List<Int>, val forEveryApp: Boolean = true)
@@ -737,6 +732,9 @@ class ConfigBuilderTailcatTest {
             initializeDefaultValues()
         },
     )
+
+    // The outbound tag of the Tailcat profile named [name].
+    private fun tagOf(name: String) = TailcatConfig.tag(ConfigBuilderTestEnv.io { ProfileDatabase.proxyDao.getEntities(ProfileDatabase.proxyDao.getIdsByType(ProxyEntity.TYPE_TAILCAT)) }.single { it.requireBean().name == name }.id)
 
     private fun rules(vararg rules: RuleEntity) = ConfigBuilderTestEnv.io {
         ProfileDatabase.rulesDao.reset()

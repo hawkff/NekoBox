@@ -40,6 +40,12 @@ object TailcatConfig {
     // and each socket's path lock keeps two binders of one name apart.
     fun sockets(profileId: Long) = Sockets("tailcat/$profileId.sock", "tailcat/$profileId.dns.sock")
 
+    /**
+     * The outbound tag of profile [profileId], from its id: a name could equal a string the boundary's own rules hold
+     * (reject, A, server.tailcat, tun-in), which the verifier would read as a reference to the profile.
+     */
+    fun tag(profileId: Long) = "tailcat-$profileId"
+
     /** The sidecar's config line (I1 `run`). It holds the address and the device key: memory only. */
     fun stdinConfig(bean: TailcatBean, sockets: Sockets): String = JsonObject().apply {
         addProperty("v", 1)
