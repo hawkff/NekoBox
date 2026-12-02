@@ -284,7 +284,7 @@ class TailcatServiceDeviceTest {
             assertEquals(running, sidecars())
             assertTrue(File(context.noBackupFilesDir, "tailcat/$mac.sock").exists())
         } finally {
-            // The hold is the process's, past this test's profile: a later one named alike gets the same tag.
+            // The hold is the process's, past this test's profile: a later profile under the same id gets the same tag.
             assertEquals("open", gate("admission", mac, "open"))
         }
         await("the shell to reach the computer's port again") { shellGet("server.tailcat", 8080).contains("tailcat-w5-ok") }
