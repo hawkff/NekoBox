@@ -23,8 +23,7 @@ internal data class RestoreCopy(val id: String, val time: Long)
 internal class RestoreFailedException(val recoveryId: String, cause: Throwable) : Exception(cause.message, cause)
 
 /** Refused before any change: the data a restore could leave would not fit a copy made before the next one. */
-internal class RestoreTooLargeException(private val size: Long) :
-    IOException("After this restore the data could take $size bytes, over the $MAX_BACKUP_BYTES bytes a copy made before a restore can hold") {
+internal class RestoreTooLargeException(private val size: Long) : IOException("After this restore the data could take $size bytes, over the $MAX_BACKUP_BYTES bytes a copy made before a restore can hold") {
     override fun getLocalizedMessage(): String = app.getString(R.string.restore_too_large, Formatter.formatFileSize(app, size), Formatter.formatFileSize(app, MAX_BACKUP_BYTES))
 }
 
@@ -118,7 +117,9 @@ internal class BackupRecovery(
         val bytes = current.toString().toByteArray(Charsets.UTF_8)
         if (bytes.size > MAX_BACKUP_BYTES) throw BackupTooLargeException(bytes.size.toLong())
         // Whichever section the restore stops at, the data it leaves has to fit a copy, or no copy could restore it.
-        val projected = bytes.size + incomingSections(decoded).sumOf { (section, array) -> maxOf(0L, size(array) - size(current.optJSONArray(section))) }
+        val projected = bytes.size + incomingSections(decoded).sumOf { incoming ->
+            maxOf(0L, incoming.values.sumOf { size(it) } - incoming.keys.sumOf { size(current.optJSONArray(it)) })
+        }
         if (projected > MAX_BACKUP_BYTES) throw RestoreTooLargeException(projected)
         runCatching { decodeBackup(JSONObject(bytes.toString(Charsets.UTF_8)), profile = true, rule = true, setting = true) }
             .onFailure { throw IllegalStateException("The copy of the current data does not restore: ${it.message}", it) }
@@ -139,11 +140,11 @@ internal class BackupRecovery(
         return Candidate(id, staged)
     }
 
+    /** The arrays each section writes, one map per commit step: profiles and groups are replaced together. */
     private fun incomingSections(decoded: DecodedBackup) = listOfNotNull(
-        decoded.profiles?.let { "profiles" to BackupFormatV2.encodeProfiles(it) },
-        decoded.groups?.let { "groups" to BackupFormatV2.encodeGroups(it) },
-        decoded.rules?.let { "rules" to BackupFormatV2.encodeRules(it) },
-        decoded.settings?.let { "settings" to BackupFormatV2.encodeSettings(it) },
+        decoded.profiles?.let { mapOf("profiles" to BackupFormatV2.encodeProfiles(it), "groups" to BackupFormatV2.encodeGroups(decoded.groups!!)) },
+        decoded.rules?.let { mapOf("rules" to BackupFormatV2.encodeRules(it)) },
+        decoded.settings?.let { mapOf("settings" to BackupFormatV2.encodeSettings(it)) },
     )
 
     private fun size(array: JSONArray?) = array?.toString()?.toByteArray(Charsets.UTF_8)?.size?.toLong() ?: 0L

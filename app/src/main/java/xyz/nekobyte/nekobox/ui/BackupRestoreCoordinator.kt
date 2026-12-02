@@ -22,8 +22,8 @@ import xyz.nekobyte.nekobox.fmt.tailscale.tailscaleStateFile
 import xyz.nekobyte.nekobox.fmt.tailscale.tailscaleStateIds
 import xyz.nekobyte.nekobox.utils.Util
 import java.io.Closeable
-import java.util.concurrent.Callable
 import java.util.UUID
+import java.util.concurrent.Callable
 
 internal interface BackupRestoreOperations {
     suspend fun replaceProfiles(profiles: List<ProxyEntity>, groups: List<ProxyGroup>)
