@@ -4,6 +4,7 @@ import android.annotation.SuppressLint
 import android.app.Activity
 import android.content.Intent
 import android.os.Bundle
+import android.view.Menu
 import android.view.View
 import android.view.ViewGroup
 import android.widget.LinearLayout
@@ -18,6 +19,8 @@ import androidx.recyclerview.widget.ItemTouchHelper
 import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.runBlocking
 import me.zhanghai.android.fastscroll.FastScrollerBuilder
 import xyz.nekobyte.nekobox.R
 import xyz.nekobyte.nekobox.database.DataStore
@@ -57,16 +60,94 @@ class ChainSettingsActivity : ProfileSettingsActivity<ChainBean>(R.layout.layout
 
     override fun createEntity() = ChainBean()
 
+    // The hops on screen, made from the draft (DataStore.serverProtocol), the one source of the hops while the editor is
+    // open; every edit writes the draft at once, on the main thread.
     val proxyList = ArrayList<ProxyEntity>()
 
+    // The open whose draft this editor edits, kept across a recreation; and whether its hops are on screen, which a
+    // fresh open waits for before Add and Apply work.
+    @Volatile
+    private var draft = ""
+    private var shown = false
+
+    // The hop a pick replaces (its position), or 0 to add one; kept across a recreation while the picker is open.
+    private var replacing = 0
+
+    // Whether the shared draft is still this editor's: no other open has claimed it since (an open claims it before it
+    // writes anything into it).
+    private fun ownsDraft() = draft == draftOpen && DataStore.editingId == draftId
+
+    override suspend fun saveAndExit() {
+        // The draft as this editor owns it, taken on the main thread, where every open claims it and every edit happens;
+        // nothing is stored once another open owns it.
+        val owned = onMainDispatcher {
+            if (ownsDraft()) Triple(DataStore.editingId, DataStore.editingGroup, ChainBean().apply { serialize() }) else null
+        } ?: return finish()
+        val (id, group, edited) = owned
+        store(id, group) {
+            name = edited.name
+            proxies = edited.proxies
+            initializeDefaultValues()
+        }
+    }
+
+    override fun onCreateOptionsMenu(menu: Menu): Boolean {
+        super.onCreateOptionsMenu(menu)
+        menu.findItem(R.id.action_apply)?.isEnabled = shown
+        return true
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        outState.putString(DRAFT_OPEN, draft)
+        outState.putInt(REPLACING, replacing)
+    }
+
+    private fun storeHops() {
+        DataStore.serverProtocol = proxyList.joinToString(",") { it.id.toString() }
+    }
+
+    // A fresh open claims the draft on the main thread before anything is written into it: from then on an older editor's
+    // picked hop or Save leaves it alone.
+    private fun claimDraft() = synchronized(draftProfiles) {
+        draftProfiles.clear()
+        draftId = intent.getLongExtra(EXTRA_PROFILE_ID, 0L)
+        draftOpen = "$draftId:${++opens}"
+        draft = draftOpen
+    }
+
+    // A fresh open, off the main thread: the stored hops into the draft, and their profiles into memory to show them,
+    // while this open still owns it.
     override fun ChainBean.init() {
-        DataStore.profileName = name!!
-        DataStore.serverProtocol = proxies!!.joinToString(",")
+        val profiles = if (proxies!!.isEmpty()) emptyList() else ProfileManager.getProfiles(proxies!!)
+        synchronized(draftProfiles) {
+            if (draft != draftOpen) return
+            DataStore.profileName = name!!
+            DataStore.serverProtocol = proxies!!.joinToString(",")
+            profiles.forEach { draftProfiles[it.id] = it }
+        }
+    }
+
+    // The draft's hops on screen, from memory, at once; Add and Apply work from then on. A draft another editor has
+    // replaced is gone: the editor closes.
+    private fun showDraft() {
+        if (shown) return
+        val hops = synchronized(draftProfiles) {
+            if (!ownsDraft()) return finish()
+            DataStore.serverProtocol.split(",").mapNotNull { it.trim().toLongOrNull()?.let { id -> draftProfiles[id] } }
+        }
+        proxyList.clear()
+        proxyList.addAll(hops)
+        shown = true
+        @Suppress("NotifyDataSetChanged")
+        configurationAdapter.notifyDataSetChanged()
+        updateHint()
+        invalidateOptionsMenu()
     }
 
     override fun ChainBean.serialize() {
         name = DataStore.profileName
-        proxies = proxyList.map { it.id }
+        proxies = DataStore.serverProtocol.split(",").mapNotNull { it.trim().toLongOrNull() }
         initializeDefaultValues()
     }
 
@@ -116,6 +197,9 @@ class ChainSettingsActivity : ProfileSettingsActivity<ChainBean>(R.layout.layout
 
     @SuppressLint("InlinedApi")
     override fun onCreate(savedInstanceState: Bundle?) {
+        draft = savedInstanceState?.getString(DRAFT_OPEN).orEmpty()
+        replacing = savedInstanceState?.getInt(REPLACING) ?: 0
+        if (savedInstanceState == null) claimDraft()
         super.onCreate(savedInstanceState)
 
         supportActionBar!!.setTitle(R.string.chain_settings)
@@ -164,6 +248,8 @@ class ChainSettingsActivity : ProfileSettingsActivity<ChainBean>(R.layout.layout
                 configurationAdapter.remove(viewHolder.bindingAdapterPosition)
             }
         })
+        // A recreated editor shows its draft at once; a fresh one once the stored hops are read (viewCreated).
+        if (savedInstanceState != null && !isFinishing) showDraft()
     }
 
     override fun PreferenceFragmentCompat.viewCreated(view: View, savedInstanceState: Bundle?) {
@@ -177,31 +263,15 @@ class ChainSettingsActivity : ProfileSettingsActivity<ChainBean>(R.layout.layout
             }
         }
 
-        runOnDefaultDispatcher {
-            configurationAdapter.reload()
-        }
+        showDraft()
     }
 
     inner class ProxiesAdapter : RecyclerView.Adapter<RecyclerView.ViewHolder>() {
 
-        suspend fun reload() {
-            val idList = DataStore.serverProtocol.split(",")
-                .mapNotNull { it.takeIf { it.isNotBlank() }?.toLong() }
-            if (idList.isNotEmpty()) {
-                val profiles = ProfileManager.getProfiles(idList).map { it.id to it }.toMap()
-                for (id in idList) {
-                    proxyList.add(profiles[id] ?: continue)
-                }
-            }
-            onMainDispatcher {
-                notifyDataSetChanged()
-                updateHint()
-            }
-        }
-
         fun move(from: Int, to: Int) {
             proxyList.add(to - 1, proxyList.removeAt(from - 1))
             notifyItemMoved(from, to)
+            storeHops()
             DataStore.dirty = true
             updateHint()
         }
@@ -209,6 +279,7 @@ class ChainSettingsActivity : ProfileSettingsActivity<ChainBean>(R.layout.layout
         fun remove(index: Int) {
             proxyList.removeAt(index - 1)
             notifyItemRemoved(index)
+            storeHops()
             DataStore.dirty = true
             updateHint()
         }
@@ -234,50 +305,55 @@ class ChainSettingsActivity : ProfileSettingsActivity<ChainBean>(R.layout.layout
         override fun getItemCount(): Int = proxyList.size + 1
     }
 
-    // A hop may not be this chain or contain it at any depth: that is the loop the config
-    // builder rejects at connect time.
-    fun testProfileAllowed(profile: ProxyEntity): Boolean = !chainContains(profile, DataStore.editingId)
-
-    var replacing = 0
-
+    // A picked hop goes into the draft at once, on the main thread, and only while the draft is still this editor's:
+    // another open may have claimed it since the picker did.
     val selectProfileForAdd =
         registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { (resultCode, data) ->
-            if (resultCode == Activity.RESULT_OK) {
-                runOnDefaultDispatcher {
-                    DataStore.dirty = true
-
-                    val profile = ProfileManager.getProfile(
-                        data!!.getLongExtra(
-                            ProfileSelectActivity.EXTRA_PROFILE_ID,
-                            0,
-                        ),
-                    )!!
-
-                    if (!testProfileAllowed(profile)) {
-                        onMainDispatcher {
-                            MaterialAlertDialogBuilder(this@ChainSettingsActivity).setTitle(R.string.circular_reference)
-                                .setMessage(R.string.circular_reference_sum)
-                                .setPositiveButton(android.R.string.ok, null).show()
-                        }
-                    } else {
-                        configurationList.post {
-                            if (replacing != 0) {
-                                proxyList[replacing - 1] = profile
-                                configurationAdapter.notifyItemChanged(replacing)
-                            } else {
-                                proxyList.add(profile)
-                                configurationAdapter.notifyItemInserted(proxyList.size)
-                            }
-                            updateHint()
-                        }
-                    }
-                }
+            if (resultCode != Activity.RESULT_OK || !shown || !ownsDraft()) return@registerForActivityResult
+            val id = data?.getLongExtra(ProfileSelectActivity.EXTRA_PROFILE_ID, 0L) ?: return@registerForActivityResult
+            val chainId = DataStore.editingId
+            // shortcut: reads on the main thread, bounded by the chain's nesting depth; move off-thread with a pending-pick state if deep chains cause ANRs.
+            // A hop may not be this chain or contain it at any depth: that is the loop the config builder rejects.
+            val (profile, allowed) = runBlocking(Dispatchers.IO) { ProfileManager.getProfile(id)?.let { it to !chainContains(it, chainId) } }
+                ?: return@registerForActivityResult
+            if (!allowed) {
+                MaterialAlertDialogBuilder(this).setTitle(R.string.circular_reference)
+                    .setMessage(R.string.circular_reference_sum)
+                    .setPositiveButton(android.R.string.ok, null).show()
+                return@registerForActivityResult
             }
+            synchronized(draftProfiles) { draftProfiles[profile.id] = profile }
+            if (replacing != 0) {
+                proxyList[replacing - 1] = profile
+                configurationAdapter.notifyItemChanged(replacing)
+            } else {
+                proxyList.add(profile)
+                configurationAdapter.notifyItemInserted(proxyList.size)
+            }
+            storeHops()
+            DataStore.dirty = true
+            updateHint()
         }
+
+    companion object {
+        private const val DRAFT_OPEN = "chainDraftOpen"
+        private const val REPLACING = "chainReplacing"
+
+        // The open draft's hop profiles, to show them (the hop ids are in DataStore.serverProtocol), and which open the
+        // draft comes from: its profile id and the number of the open. Process memory, as the draft store is.
+        private val draftProfiles = HashMap<Long, ProxyEntity>()
+
+        @Volatile
+        private var draftOpen = ""
+        private var draftId = 0L
+        private var opens = 0L
+    }
 
     inner class AddHolder(val binding: LayoutAddEntityBinding) : RecyclerView.ViewHolder(binding.root) {
         fun bind() {
+            binding.root.isEnabled = shown
             binding.root.setOnClickListener {
+                if (!shown) return@setOnClickListener
                 replacing = 0
                 selectProfileForAdd.launch(
                     Intent(

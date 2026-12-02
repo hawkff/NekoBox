@@ -8,6 +8,7 @@ import xyz.nekobyte.nekobox.database.ProfileManager
 import xyz.nekobyte.nekobox.database.RuleEntity
 import xyz.nekobyte.nekobox.fmt.RouteCondition
 import xyz.nekobyte.nekobox.fmt.RouteUnknown
+import xyz.nekobyte.nekobox.fmt.TailcatOutcome
 import xyz.nekobyte.nekobox.ktx.getColorAttr
 import xyz.nekobyte.nekobox.utils.PackageCache
 import xyz.nekobyte.nekobox.utils.listByLineOrComma
@@ -126,6 +127,39 @@ object RuleWords {
     }
 
     fun conditions(context: Context, conditions: List<RouteCondition>) = conditions.joinToString(SEPARATOR) { condition(context, it) }
+
+    /**
+     * How Tailcat's boundary treats the probe, in a sentence. [app] names the probe's app, or the apps a rule names when
+     * the probe has none; [rule] is the rule's title. Reads the profiles.
+     */
+    fun tailcat(context: Context, outcome: TailcatOutcome, app: String, rule: String): String {
+        fun names(ids: List<Long>) = ids.joinToString(", ") { outbound(context, it) }
+        return when (outcome) {
+            // The rules allow it; a second profile with one device key still has no sidecar to reach.
+            is TailcatOutcome.Allowed -> listOfNotNull(
+                context.getString(R.string.tailcat_allowed_app, outbound(context, outcome.profileId), app),
+                outcome.sharedKeyWith?.let { context.getString(R.string.tailcat_key_shared, outbound(context, it)) },
+            ).joinToString("\n")
+
+            is TailcatOutcome.OnlyItsApps -> context.getString(R.string.tailcat_only_its_apps, names(outcome.profileIds))
+
+            is TailcatOutcome.NotListed -> context.getString(R.string.tailcat_refused_app, app, names(outcome.profileIds))
+
+            TailcatOutcome.Reserved -> context.getString(R.string.tailcat_refused_reserved)
+
+            TailcatOutcome.NeedsVpn -> context.getString(R.string.tailcat_needs_vpn)
+
+            is TailcatOutcome.NotRunning -> context.getString(R.string.tailcat_refused_not_running, outbound(context, outcome.profileId))
+
+            is TailcatOutcome.ExitOff -> context.getString(R.string.tailcat_exit_off, outbound(context, outcome.profileId))
+
+            TailcatOutcome.Unavailable -> context.getString(R.string.route_proxy_unavailable, rule)
+
+            TailcatOutcome.FullConfig -> context.getString(R.string.tailcat_full_config)
+
+            TailcatOutcome.FakeAddress -> context.getString(R.string.tailcat_fake_address)
+        }
+    }
 
     fun unknown(context: Context, unknown: RouteUnknown): String = when (unknown) {
         RouteUnknown.CustomJson -> context.getString(R.string.route_unknown_custom_json)

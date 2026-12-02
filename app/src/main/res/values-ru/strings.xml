@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
-<resources>
+<resources xmlns:tools="http://schemas.android.com/tools">
 <string name="acquire_wake_lock">Не усыплять процессор</string>
 <string name="acquire_wake_lock_summary">Соединения не рвутся при выключенном экране. Тратит больше батареи.</string>
 <string name="action_export_clipboard">Экспорт в буфер обмена</string>
@@ -801,6 +801,40 @@
     <string name="tailcat_unavailable">В этой сборке нет поддержки Tailcat, поэтому профили Tailcat создать нельзя.</string>
     <string name="tailcat_check_failed">Не удалось проверить адрес Tailcat. Попробуйте ещё раз.</string>
     <string name="tailcat_subscription_grants_dropped">У профилей Tailcat сменился адрес (%d): их приложения и ключи устройства удалены.</string>
+    <string name="tailcat_intro">Подключается к компьютеру, на котором запущен tailcat serve. Пользоваться им могут только выбранные приложения, по имени server.tailcat.</string>
+    <string name="tailcat_address">Адрес Tailcat</string>
+    <string name="tailcat_address_set">Задан. Любой, у кого он есть, может подключиться к компьютеру.</string>
+    <string name="tailcat_apps">Приложения, которым он доступен</string>
+    <string name="tailcat_apps_none">Приложений нет: профиль выключен.</string>
+    <string name="tailcat_apps_outside_vpn">%s: настройки VPN для приложений не пускают его в VPN, поэтому NekoBox не видит его трафик.</string>
+    <string name="tailcat_key">Ключ этого устройства</string>
+    <string name="tailcat_key_create">Создать ключ</string>
+    <string name="tailcat_key_create_sum">Без ключа Tailcat создаёт новый при каждом запуске.</string>
+    <string name="tailcat_key_sum" tools:ignore="TypographyDashes">%s\nДобавьте его в --allow на компьютере. Нажмите, чтобы скопировать.</string>
+    <string name="tailcat_key_copied">Открытый ключ скопирован.</string>
+    <string name="tailcat_key_remove">Удалить ключ</string>
+    <string name="tailcat_key_remove_confirm">Удалить ключ этого устройства? Компьютер, который допускает только этот ключ, перестанет пускать это устройство.</string>
+    <string name="tailcat_exit_node">Выходной узел</string>
+    <string name="tailcat_exit_node_sum">Выключен: только порты самого компьютера. Включён: правила маршрутизации могут направлять через компьютер и остальной трафик этих приложений.</string>
+    <string name="tailcat_exit_dns">DNS-сервер за выходным узлом</string>
+    <string name="tailcat_exit_dns_sum">IP-адрес. Пусто: 1.1.1.1.</string>
+    <string name="tailcat_relay_list">Адрес списка ретрансляторов</string>
+    <string name="tailcat_relay_list_sum">Пусто: стандартный список tailcat.</string>
+    <string name="tailcat_reload">Переподключитесь, чтобы применить изменения профиля.</string>
+    <string name="tailcat_allowed_app">%1$s: разрешено для %2$s</string>
+    <string name="tailcat_refused_app">Отказано: %1$s нет среди приложений профиля %2$s.</string>
+    <string name="tailcat_only_its_apps">Туда направляются только приложения профиля %s. Остальным отказано.</string>
+    <string name="tailcat_rule_helper">Туда направляются только приложения профиля %s. Остальному, что подходит под правило, отказано.</string>
+    <string name="tailcat_refused_reserved">Отказано: ни один профиль Tailcat не отвечает на это имя.</string>
+    <string name="tailcat_refused_not_running">Отказано: профиль %s не работает, потому что ни одно из его приложений не может им пользоваться.</string>
+    <string name="tailcat_rule_apps_outside">Туда можно направлять только приложения профиля %2$s, а %1$s среди них нет.</string>
+    <string name="tailcat_add_to_apps">Добавить в приложения профиля %s</string>
+    <string name="tailcat_exit_rule">Направлять весь трафик этих приложений через этот профиль…</string>
+    <string name="tailcat_fake_address">Не определить: FakeIP выдаёт этот адрес вместо имени, и какого, знает только работающий VPN. Спросите об имени.</string>
+    <string name="route_destination_unknown">Не определить</string>
+    <string name="tailcat_changed_meanwhile">Профиль изменился, пока вы его редактировали, поэтому ничего не сохранено. Теперь показаны сохранённые настройки.</string>
+    <string name="route_target_gone">Профиль, в который это правило направляет трафик, удалён. Выберите другой.</string>
+    <string name="tailcat_target_changed">Профиль %s изменился, пока это окно было открыто. Сохранить правило с ним в нынешнем виде?</string>
     <string name="kill_switch">Kill switch</string>
     <string name="kill_switch_summary">Блокировать трафик, пока VPN подключается, перезапускается или не работает. Со следующего запуска.</string>
     <string name="problem_report_title">Проверьте отчёт перед отправкой</string>

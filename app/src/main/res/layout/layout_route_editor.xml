@@ -103,6 +103,16 @@
 
             </com.google.android.material.chip.ChipGroup>
 
+            <!-- A Tailcat profile as the target: who it takes, or why Save refuses the rule. -->
+            <TextView
+                android:id="@+id/tailcat_note"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:accessibilityLiveRegion="polite"
+                android:textAppearance="?attr/textAppearanceBodySmall"
+                android:textColor="?android:attr/textColorSecondary"
+                android:visibility="gone" />
+
             <TextView
                 style="@style/Widget.NekoBox.Section"
                 android:accessibilityHeading="true"

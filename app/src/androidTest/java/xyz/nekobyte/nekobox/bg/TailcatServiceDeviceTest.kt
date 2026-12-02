@@ -37,9 +37,11 @@ import xyz.nekobyte.nekobox.api.LocalApiService
 import xyz.nekobyte.nekobox.bg.proto.UrlTest
 import xyz.nekobyte.nekobox.database.DataStore
 import xyz.nekobyte.nekobox.database.ProfileDatabase
+import xyz.nekobyte.nekobox.database.ProfileManager
 import xyz.nekobyte.nekobox.database.ProxyEntity
 import xyz.nekobyte.nekobox.debug.TailcatGateReceiver
 import xyz.nekobyte.nekobox.fmt.tailcat.TailcatTools
+import xyz.nekobyte.nekobox.proxy.config.ConfigBean
 import xyz.nekobyte.nekobox.ui.MainActivity
 import xyz.nekobyte.nekobox.ui.TailcatRowStates
 import java.io.File
@@ -407,17 +409,74 @@ class TailcatServiceDeviceTest {
             DataStore.killSwitch = true
             DataStore.configurationStore.awaitWrites()
         }
-        // No config ever runs: a Tailcat profile is not one to connect with, so the start fails and the kill switch
-        // keeps its bare tunnel.
-        val mac = tailcat("W5 Mac", listOf("com.android.shell"))
+        // No config ever runs: a full custom configuration that is not JSON fails its build, and the kill switch keeps its
+        // bare tunnel. A Tailcat profile is in the config builder's lists.
+        tailcat("W5 Mac", listOf("com.android.shell"))
+        val broken = runBlocking(Dispatchers.IO) {
+            ProfileManager.createProfile(
+                groupId,
+                ConfigBean().apply {
+                    name = "W6 broken"
+                    type = 0
+                    config = "{"
+                },
+            ).id
+        }
         val before = states.size
-        NekoBox.startService(mac, byUser = false)
+        NekoBox.startService(broken, byUser = false)
         var routes = emptyList<String>()
         await({ "the bare tunnel's routes, now: ${routes.joinToString("; ")}" }) {
             routes = shell("ip -6 route show table all").lines().filter { "tun" in it }
             routes.any { it.startsWith("fc00::/18 dev tun") }
         }
+        // The build failed long before this; the kill switch still holds the tunnel, blocking, with the same routes. Its
+        // retry passes through Stopping and Stopped with the tunnel kept, so the state is awaited.
+        SystemClock.sleep(2_000)
+        assertTrue(shell("ip -6 route show table all").lines().any { it.startsWith("fc00::/18 dev tun") })
+        await("the kill switch's hold") { DataStore.serviceState == BaseService.State.Connecting }
         assertFalse(states.drop(before).contains(BaseService.State.Connected))
+    }
+
+    // The VPN's tunnels by index and name ("12: tun0"); the emulator's tunl0 is none.
+    private fun tunnels() = shell("ip -o link").lines().mapNotNull { Regex("^(\\d+: tun\\d+)[:@]").find(it)?.groupValues?.get(1) }.toSet()
+
+    // A start naming a Tailcat profile is refused before anything changes, also with the kill switch: stopped, no
+    // tunnel appears and no state changes; running, the tunnel and the connection stay as they are. The selection stays.
+    @Test
+    fun aStartNamingATailcatProfileTouchesNoTraffic() {
+        runBlocking(Dispatchers.IO) {
+            DataStore.killSwitch = true
+            DataStore.configurationStore.awaitWrites()
+        }
+        val mac = tailcat("W6 Mac", listOf("com.android.shell"))
+        assertEquals(emptySet<String>(), tunnels())
+        // Automated and manual starts alike: a manual one would prepare the VPN, and ask for consent, before starting.
+        for (byUser in listOf(false, true)) {
+            val before = states.size
+            NekoBox.startService(mac, byUser = byUser)
+            repeat(25) {
+                assertEquals(emptySet<String>(), tunnels())
+                SystemClock.sleep(200)
+            }
+            assertEquals(emptyList<BaseService.State>(), states.drop(before))
+            assertEquals(BaseService.State.Stopped, DataStore.serviceState)
+            assertEquals(main, DataStore.selectedProxy)
+        }
+
+        startVpn()
+        val running = tunnels()
+        assertTrue(running.isNotEmpty())
+        for (byUser in listOf(false, true)) {
+            val before = states.size
+            NekoBox.startService(mac, byUser = byUser)
+            repeat(25) {
+                assertEquals(running, tunnels())
+                SystemClock.sleep(200)
+            }
+            assertEquals(emptyList<BaseService.State>(), states.drop(before))
+            assertEquals(BaseService.State.Connected, DataStore.serviceState)
+            assertEquals(main, DataStore.selectedProxy)
+        }
     }
 
     private fun call(operation: String, parameters: JSONObject = JSONObject()): JSONObject {

@@ -84,6 +84,9 @@
                             android:id="@+id/action_new_tailscale"
                             android:title="@string/action_tailscale" />
                         <item
+                            android:id="@+id/action_new_tailcat"
+                            android:title="@string/action_tailcat" />
+                        <item
                             android:id="@+id/action_new_config"
                             android:title="@string/custom_config" />
                         <item

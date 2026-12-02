@@ -478,7 +478,7 @@ class ProtocolRegistryDispatchTest {
             ProxyEntity.TYPE_WG to WireGuardSettingsActivity::class.java,
             ProxyEntity.TYPE_AWG to AmneziaWGSettingsActivity::class.java,
             ProxyEntity.TYPE_TAILSCALE to TailscaleSettingsActivity::class.java,
-            ProxyEntity.TYPE_TAILCAT to null,
+            ProxyEntity.TYPE_TAILCAT to TailcatSettingsActivity::class.java,
             ProxyEntity.TYPE_TUIC to TuicSettingsActivity::class.java,
             ProxyEntity.TYPE_JUICITY to JuicitySettingsActivity::class.java,
             ProxyEntity.TYPE_SHADOWTLS to ShadowTLSSettingsActivity::class.java,

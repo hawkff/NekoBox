@@ -298,7 +298,7 @@ object ProtocolRegistry {
             getBean = { it.tailcatBean },
             setBean = { e, b -> e.tailcatBean = b as TailcatBean? },
             displayType = { "Tailcat" },
-            settingsActivityClass = null,
+            settingsActivityClass = TailcatSettingsActivity::class.java,
             // The address itself is the link tailcat prints; never the device key or the app list.
             toStandardLink = { (it as TailcatBean).address!! },
             // It runs beside the selected profile for its own apps only.
