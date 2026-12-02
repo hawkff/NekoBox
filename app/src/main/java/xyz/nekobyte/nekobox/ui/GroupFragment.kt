@@ -77,14 +77,19 @@ class GroupFragment :
     // The group whose profiles go to the file being picked; kept for a screen rebuilt under the file picker.
     private var exportingGroup = 0L
 
+    // How many Tailcat addresses that export was confirmed with.
+    private var exportingTailcat = 0
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         exportingGroup = savedInstanceState?.getLong(KEY_EXPORTING_GROUP) ?: 0L
+        exportingTailcat = savedInstanceState?.getInt(KEY_EXPORTING_TAILCAT) ?: 0
     }
 
     override fun onSaveInstanceState(outState: Bundle) {
         super.onSaveInstanceState(outState)
         outState.putLong(KEY_EXPORTING_GROUP, exportingGroup)
+        outState.putInt(KEY_EXPORTING_TAILCAT, exportingTailcat)
     }
 
     override fun onViewCreated(view: View, savedInstanceState: Bundle?) {
@@ -265,21 +270,32 @@ class GroupFragment :
     private val exportProfiles =
         registerForActivityResult(ActivityResultContracts.CreateDocument()) { data ->
             val groupId = exportingGroup
+            val confirmed = exportingTailcat
             if (data != null && groupId > 0L) {
                 runOnDefaultDispatcher {
-                    try {
-                        val links = ProfileDatabase.proxyDao.getByGroup(groupId).joinToString("\n") { it.toStdLink(compact = true) }
-                        app.contentResolver.openOutputStream(data)!!.bufferedWriter().use {
-                            it.write(links)
+                    val profiles = ProfileDatabase.proxyDao.getByGroup(groupId)
+                    val tailcat = tailcatAddresses(profiles)
+                    fun write() = runOnDefaultDispatcher {
+                        try {
+                            val links = profiles.joinToString("\n") { it.toStdLink(compact = true) }
+                            app.contentResolver.openOutputStream(data)!!.bufferedWriter().use {
+                                it.write(links)
+                            }
+                            onMainDispatcher {
+                                if (isAdded) snackbar(getString(R.string.action_export_msg)).show()
+                            }
+                        } catch (e: Exception) {
+                            Logs.w(e)
+                            onMainDispatcher {
+                                if (isAdded) snackbar(e.readableMessage).show()
+                            }
                         }
-                        onMainDispatcher {
-                            if (isAdded) snackbar(getString(R.string.action_export_msg)).show()
-                        }
-                    } catch (e: Exception) {
-                        Logs.w(e)
-                        onMainDispatcher {
-                            if (isAdded) snackbar(e.readableMessage).show()
-                        }
+                    }
+                    // Tailcat addresses added while the file was picked were not in the confirmation: it asks again.
+                    if (tailcat <= confirmed) {
+                        write()
+                    } else {
+                        onMainDispatcher { if (isAdded) confirmTailcatShare(tailcat) { write() } }
                     }
                 }
             }
@@ -601,6 +617,7 @@ class GroupFragment :
                             if (isAdded) {
                                 confirmTailcatShare(tailcat) {
                                     exportingGroup = group.id
+                                    exportingTailcat = tailcat
                                     startFilesForResult(exportProfiles, "profiles_${group.displayName()}.txt")
                                 }
                             }
@@ -754,6 +771,7 @@ class GroupFragment :
 
     private companion object {
         const val KEY_EXPORTING_GROUP = "exportingGroup"
+        const val KEY_EXPORTING_TAILCAT = "exportingTailcat"
         const val OPEN = "open"
         const val SELECT = "select"
         const val OPEN_FADE = 200L

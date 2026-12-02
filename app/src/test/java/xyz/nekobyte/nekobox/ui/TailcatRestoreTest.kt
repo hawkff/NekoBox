@@ -19,6 +19,7 @@ import xyz.nekobyte.nekobox.database.ProfileDatabase
 import xyz.nekobyte.nekobox.database.ProxyEntity
 import xyz.nekobyte.nekobox.database.ProxyGroup
 import xyz.nekobyte.nekobox.database.preference.KeyValuePair
+import xyz.nekobyte.nekobox.database.preference.PublicDatabase
 import xyz.nekobyte.nekobox.fmt.ArchivedBean
 import xyz.nekobyte.nekobox.fmt.ConfigBuilderTestEnv
 import xyz.nekobyte.nekobox.fmt.KryoConverters
@@ -167,5 +168,15 @@ class TailcatRestoreTest {
         restoreBackup(document(listOf(socks(1), tailcat(2))), true, false, false, DatabaseBackupRestoreOperations)
         assertEquals(0L, DataStore.selectedProxy)
         assertEquals(derived, ProfileDatabase.proxyDao.getById(2)!!.tailcatBean!!.clientPublicKey)
+
+        // A stored selection that no longer reads selects nothing and stops no restore.
+        PublicDatabase.kvPairDao.put(
+            KeyValuePair(Key.PROFILE_ID).apply {
+                valueType = KeyValuePair.TYPE_LONG
+                value = byteArrayOf(1)
+            },
+        )
+        restoreBackup(document(listOf(socks(1), socks(4))), true, false, false, DatabaseBackupRestoreOperations)
+        assertEquals(listOf(1L, 4L), ProfileDatabase.proxyDao.getAll().map { it.id }.sorted())
     }
 }

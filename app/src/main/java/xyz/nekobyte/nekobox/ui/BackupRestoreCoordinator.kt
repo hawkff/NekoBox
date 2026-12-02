@@ -157,7 +157,8 @@ internal object DatabaseBackupRestoreOperations : BackupRestoreOperations {
      * that still can be, else to none. Returns whether it wrote.
      */
     private fun keepSelectionSelectable(before: List<KeyValuePair>, restored: List<KeyValuePair>?): Boolean {
-        fun selection(rows: List<KeyValuePair>) = rows.firstOrNull { it.key == Key.PROFILE_ID }?.long ?: 0L
+        // A stored row that no longer reads selects nothing; a restored one was checked when it decoded.
+        fun selection(rows: List<KeyValuePair>) = rows.firstOrNull { it.key == Key.PROFILE_ID }?.let { runCatching { it.long }.getOrNull() } ?: 0L
         if (ProfileDatabase.proxyDao.getById(selection(restored ?: before))?.isSelectable() != false) return false
         val previous = selection(before).takeIf { ProfileDatabase.proxyDao.getById(it)?.isSelectable() == true } ?: 0L
         PublicDatabase.kvPairDao.put(KeyValuePair(Key.PROFILE_ID).put(previous))
