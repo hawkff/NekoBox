@@ -861,6 +861,7 @@ internal class AppApi(
         put("landingProxy", group.landingProxy)
         if (secrets) group.subscription?.let { put("subscription", ApiBean.encode(it)) }
     }
+
     // A version restore reads, as restore checks it: an Int, so 4294967298 is not 2 truncated.
     private fun requireBackupVersion(content: JSONObject) = requireApi(content.opt("version").let { it is Int && BackupFormatV2.readable(it) }, "Only version-2 and version-3 backups are supported")
 
