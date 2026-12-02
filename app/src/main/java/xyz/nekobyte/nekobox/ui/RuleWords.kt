@@ -155,8 +155,6 @@ object RuleWords {
 
             TailcatOutcome.Unavailable -> context.getString(R.string.route_proxy_unavailable, rule)
 
-            is TailcatOutcome.CustomJson -> context.getString(R.string.tailcat_rule_custom_json, rule, outbound(context, outcome.profileId))
-
             TailcatOutcome.FullConfig -> context.getString(R.string.tailcat_full_config)
 
             TailcatOutcome.FakeAddress -> context.getString(R.string.tailcat_fake_address)

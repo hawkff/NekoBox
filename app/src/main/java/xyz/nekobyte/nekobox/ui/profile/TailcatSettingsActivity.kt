@@ -18,6 +18,7 @@ import xyz.nekobyte.nekobox.NekoBox
 import xyz.nekobyte.nekobox.R
 import xyz.nekobyte.nekobox.database.DataStore
 import xyz.nekobyte.nekobox.fmt.tailcat.TailcatBean
+import xyz.nekobyte.nekobox.fmt.tailcat.TailcatConfig
 import xyz.nekobyte.nekobox.fmt.tailcat.TailcatIngest
 import xyz.nekobyte.nekobox.fmt.tailcat.TailcatTools
 import xyz.nekobyte.nekobox.ktx.onMainDispatcher
@@ -182,11 +183,13 @@ class TailcatSettingsActivity : ProfileSettingsActivity<TailcatBean>() {
     }
 
     companion object {
-        /** The apps by name, or that there are none; then the first that the per-app VPN settings keep out. */
+        /** The apps by name, or that there are none; then the first that the per-app VPN settings keep out. Reads PackageCache. */
         fun appsSummary(context: Context, packages: List<String>): String {
             if (packages.isEmpty()) return context.getString(R.string.tailcat_apps_none)
             PackageCache.awaitLoadSync()
-            val outside = packages.firstOrNull { DataStore.proxyApps && (it in DataStore.individual.split('\n')) == DataStore.bypass }
+            // Android takes apps in or out of the VPN by UID: a package of a listed one's UID is listed too.
+            val listed = DataStore.individual.split('\n').filter { it.isNotBlank() }
+            val outside = packages.firstOrNull { DataStore.proxyApps && (TailcatConfig.sharedApp(listOf(it), listed, PackageCache.packageMap) != null) == DataStore.bypass }
             return listOfNotNull(
                 packages.joinToString(", ") { PackageCache.loadLabel(it) },
                 outside?.let { context.getString(R.string.tailcat_apps_outside_vpn, PackageCache.loadLabel(it)) },

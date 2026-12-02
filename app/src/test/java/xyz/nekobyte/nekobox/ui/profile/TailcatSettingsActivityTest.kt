@@ -138,6 +138,22 @@ class TailcatSettingsActivityTest {
         assertEquals(mac.id, started!!.getLongExtra(RouteSettingsActivity.EXTRA_TAILCAT_EXIT, 0L))
     }
 
+    // Android keeps apps out of the VPN by UID: the helper names an app whose UID the per-app list bypasses.
+    @Test
+    fun theHelperNamesAnAppThePerAppVpnKeepsOutByUid() {
+        DataStore.proxyApps = true
+        DataStore.bypass = true
+        DataStore.individual = "test.ssh"
+        try {
+            val context = RuntimeEnvironment.getApplication()
+            assertTrue(TailcatSettingsActivity.appsSummary(context, listOf("test.shared")).contains(app.getString(R.string.tailcat_apps_outside_vpn, "test.shared")))
+            assertFalse(TailcatSettingsActivity.appsSummary(context, listOf("test.term")).contains("\n"))
+        } finally {
+            DataStore.proxyApps = false
+            DataStore.individual = ""
+        }
+    }
+
     @Test
     fun aGoodProfileIsStoredWithItsAppsAndKey() {
         open()

@@ -109,9 +109,6 @@ sealed class TailcatOutcome {
     /** Refused: the rule's DNS through the profile cannot be routed. */
     object Unavailable : TailcatOutcome()
 
-    /** Refused: the rule to [profileId] has custom JSON, so what it catches is refused, as far as the JSON lets it catch. */
-    data class CustomJson(val profileId: Long) : TailcatOutcome()
-
     /** Can't tell: a full custom configuration is selected, and it has no Tailcat boundary at all. */
     object FullConfig : TailcatOutcome()
 
@@ -199,15 +196,17 @@ class RouteTester(private val settings: RouteSettings, private val matchDestinat
         // An app the VPN leaves out never reaches the boundary.
         fun answer(decision: RouteDecision) = RouteAnswer(verdicts, decision, server.takeIf { decision != RouteDecision.AppOutsideVpn })
         val local = probe.isAddress && runCatching { matchDestination(PRIVATE, probe.host!!) }.getOrDefault(false)
-        if (probe.port == 53) return answer(RouteDecision.Dns)
+        val reservedName = settings.tailcat.isNotEmpty() && probe.host?.endsWith(TailcatConfig.RESERVED_SUFFIX) == true
+        // A full custom config has no generated DNS rule either: what it does with the name is its own.
+        if (probe.port == 53 && !(reservedName && settings.fullConfig)) return answer(RouteDecision.Dns)
+        // Android takes apps in or out of the VPN by UID, as the core tells them apart.
         if (settings.vpn && probe.packageName != null && settings.perAppPackages != null &&
-            (probe.packageName in settings.perAppPackages) == settings.bypassApps
+            takesApp(settings.perAppPackages, probe.packageName) == settings.bypassApps
         ) {
             return answer(RouteDecision.AppOutsideVpn)
         }
-        if (settings.vpn && settings.bypassLan && local) return answer(RouteDecision.LocalOutsideVpn)
         // The reserved names are decided right after DNS, before global mode and every rule.
-        if (settings.tailcat.isNotEmpty() && probe.host?.endsWith(TailcatConfig.RESERVED_SUFFIX) == true) {
+        if (reservedName) {
             return answer(
                 RouteDecision.TailcatName(
                     when {
@@ -218,29 +217,26 @@ class RouteTester(private val settings: RouteSettings, private val matchDestinat
                 ),
             )
         }
-        // The core gives such an address back its name before any rule; which name, only the running core knows.
+        // The core gives such an address back its name before any rule; which name, only the running core knows. The
+        // VPN routes the range in use, also beside Bypass LAN, so it comes before that.
         if (fakeAddress(probe)) return answer(RouteDecision.TailcatName(TailcatOutcome.FakeAddress))
+        if (settings.vpn && settings.bypassLan && local) return answer(RouteDecision.LocalOutsideVpn)
         if (settings.globalMode) return answer(if (settings.bypassLan && local) RouteDecision.LocalNetwork else RouteDecision.GlobalMode)
         for ((index, rule) in rules.withIndex()) {
             // Outside the VPN the core can't tell which app a connection comes from, so app rules never match.
             if (!rule.enabled || (!settings.vpn && rule.packages.isNotEmpty())) continue
             val verdict = judge(rule, probe)
             verdicts[index] = verdict
+            // Custom JSON can change any condition, a rule to a Tailcat profile's too: such a rule stays "can't tell".
             if (verdict == RouteVerdict.Catches) return answer(RouteDecision.Rule(index, tailcat(rule, probe)))
-            // A rule to a Tailcat profile with custom JSON is built as a refusal of what it catches: its own conditions
-            // decide unless the JSON changes them.
-            if (verdict == RouteVerdict.Unknown(RouteUnknown.CustomJson) && rule.outbound in settings.tailcat &&
-                judge(rule.copy(config = ""), probe) == RouteVerdict.Catches
-            ) {
-                return answer(RouteDecision.Rule(index, tailcat(rule, probe)))
-            }
         }
         return answer(if (settings.bypassLanInCore && local) RouteDecision.LocalNetwork else RouteDecision.Proxy)
     }
 
     private fun uid(packageName: String) = TailcatConfig.appUid(settings.packageUids, packageName)
 
-    // Whether a rule's [packages] take [app]: the core matches UIDs, so another package of a listed UID is the same app.
+    // Whether [packages] (a rule's, or the per-app VPN list) take [app]: the core and Android go by UID, so another
+    // package of a listed UID is the same app.
     // Without the installed packages (the plain tests), by name.
     private fun takesApp(packages: Set<String>, app: String) = if (settings.packageUids.isEmpty()) {
         app in packages
@@ -286,7 +282,6 @@ class RouteTester(private val settings: RouteSettings, private val matchDestinat
         if (settings.fullConfig) return TailcatOutcome.FullConfig
         if (!settings.vpn) return TailcatOutcome.NeedsVpn
         if (target.uids.isEmpty()) return TailcatOutcome.NotRunning(id)
-        if (rule.config.isNotBlank()) return TailcatOutcome.CustomJson(id)
         if (!target.exitNode) return TailcatOutcome.ExitOff(id)
         val allowed = if (rule.packages.isEmpty()) target.uids else rule.packages.mapNotNull(::uid).filter { it in target.uids }.toSet()
         // Nobody left to send there: the builder writes the refusal alone, without the rule's DNS.
