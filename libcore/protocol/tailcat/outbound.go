@@ -125,7 +125,6 @@ func NewOutbound(ctx context.Context, router adapter.Router, logger log.ContextL
 	}
 	// The address is a placeholder: the dialer always opens the sidecar's socket.
 	client := socks.NewClient(unixDialer(options.Socket), M.ParseSocksaddrHostPort("localhost", 1080), socks.Version5, "", "")
-	client.SetHandshakeTimeout(C.TCPTimeout)
 	return &Outbound{
 		Adapter:   outbound.NewAdapter(TypeTailcat, tag, []string{N.NetworkTCP, N.NetworkUDP}, nil),
 		ctx:       ctx,
