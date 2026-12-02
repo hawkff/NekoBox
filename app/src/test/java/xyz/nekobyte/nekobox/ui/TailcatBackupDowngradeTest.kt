@@ -65,10 +65,15 @@ class TailcatBackupDowngradeTest {
         val version = BackupFormatV2.versionFor(listOf(socks, tailcat))
         assertFalse(version in readableBeforeTailcat)
 
-        // This app restores it whole.
+        // The copy made before a restore takes the same version.
+        val groups = listOf(ProxyGroup(id = 1, name = "group"))
+        assertEquals(version, backupDocumentOf(listOf(socks, tailcat), groups, emptyList(), emptyList()).getInt("version"))
+
+        // This app previews and restores it whole.
         val content = JSONObject().put("version", version)
             .put("profiles", BackupFormatV2.encodeProfiles(listOf(socks, tailcat)))
-            .put("groups", BackupFormatV2.encodeGroups(listOf(ProxyGroup(id = 1, name = "group"))))
+            .put("groups", BackupFormatV2.encodeGroups(groups))
+        assertEquals(BackupPreview(profiles = 2, groups = 1, rules = null, settings = null), previewBackup(content))
         val restored = Restored()
         restoreBackup(content, true, false, false, restored)
         assertEquals(tailcat.tailcatBean, restored.profiles.single { it.id == 1L }.tailcatBean)

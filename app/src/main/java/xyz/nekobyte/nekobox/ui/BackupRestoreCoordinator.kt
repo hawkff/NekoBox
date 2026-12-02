@@ -194,7 +194,7 @@ internal suspend fun backupDocument(profiles: Boolean, rules: Boolean, settings:
 }
 
 /** A backup document of all sections, as the copy made before a restore holds them. */
-internal fun backupDocumentOf(profiles: List<ProxyEntity>, groups: List<ProxyGroup>, rules: List<RuleEntity>, settings: List<KeyValuePair>): JSONObject = JSONObject().put("version", BackupFormatV2.VERSION)
+internal fun backupDocumentOf(profiles: List<ProxyEntity>, groups: List<ProxyGroup>, rules: List<RuleEntity>, settings: List<KeyValuePair>): JSONObject = JSONObject().put("version", BackupFormatV2.versionFor(profiles))
     .put("profiles", BackupFormatV2.encodeProfiles(profiles))
     .put("groups", BackupFormatV2.encodeGroups(groups))
     .put("rules", BackupFormatV2.encodeRules(rules))
