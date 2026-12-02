@@ -253,7 +253,7 @@ internal class AppApi(
             requireApi(profiles || rules || settings, "Select at least one backup section")
             requireApi((!profiles || (content.has("profiles") && content.has("groups"))) && (!rules || content.has("rules")) && (!settings || content.has("settings")), "A selected section is missing")
             val validate = object : BackupRestoreOperations {
-                override suspend fun replace(decoded: DecodedBackup, prepared: Closeable?, copy: (current: JSONObject) -> Unit): () -> Unit {
+                override suspend fun replace(decoded: DecodedBackup, prepared: Closeable?, copy: (current: JSONObject) -> Unit): suspend () -> Unit {
                     val profiles = decoded.profiles.orEmpty()
                     val groups = decoded.groups.orEmpty()
                     requireApi(profiles.all { profile -> profile.id > 0 && groups.any { group -> group.id == profile.groupId } }, "Invalid profile/group references")

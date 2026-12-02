@@ -51,7 +51,7 @@ internal interface BackupRestoreOperations {
      * either part. Another writer commits either before the transaction, and is in what [copy] gets, or after it.
      * Returns the work left after the commit, for the caller to run while [prepared] is still held.
      */
-    suspend fun replace(decoded: DecodedBackup, prepared: Closeable?, copy: (current: JSONObject) -> Unit): () -> Unit
+    suspend fun replace(decoded: DecodedBackup, prepared: Closeable?, copy: (current: JSONObject) -> Unit): suspend () -> Unit
 }
 
 /**
@@ -92,12 +92,12 @@ internal object DatabaseBackupRestoreOperations : BackupRestoreOperations {
 
     override suspend fun tailcatProfiles() = withContext(Dispatchers.IO) { storedTailcatProfiles() }
 
-    override suspend fun replace(decoded: DecodedBackup, prepared: Closeable?, copy: (current: JSONObject) -> Unit): () -> Unit {
+    override suspend fun replace(decoded: DecodedBackup, prepared: Closeable?, copy: (current: JSONObject) -> Unit): suspend () -> Unit {
         // Earlier write-through settings land before the transaction, so they are in the copy.
         DataStore.configurationStore.awaitWrites()
         val staged = ArrayList<Long>()
         var orphans = emptySet<Long>()
-        var selectedBefore = 0L
+        var selectedBefore: KeyValuePair? = null
         try {
             // The settings database nests inside the profile database's transaction when settings are replaced; both
             // stay open from the copy's read to the replacement.
@@ -118,9 +118,9 @@ internal object DatabaseBackupRestoreOperations : BackupRestoreOperations {
                         // One that no longer reads is not kept: the settings cache could not hold it.
                         PublicDatabase.kvPairDao.insert(it + settings.filter { row -> BackupFormatV2.isDeviceOnly(row.key) && runCatching { row.validateValue() }.isSuccess })
                     }
-                    selectedBefore = selection(settings)
+                    selectedBefore = settings.firstOrNull { it.key == Key.PROFILE_ID }
                     // Settings commit with the profiles here; a profiles-only restore checks the selection after its commit.
-                    decoded.settings?.let { keepSelectionSelectable(selectedBefore, selection(it)) }
+                    decoded.settings?.let { keepSelectionSelectable(selection(settings), selection(it)) }
                 }
                 if (decoded.settings != null) PublicDatabase.instance.runInTransaction(::copyAndReplace) else copyAndReplace()
             }
@@ -145,9 +145,8 @@ internal object DatabaseBackupRestoreOperations : BackupRestoreOperations {
             // The settings cache reloads what the transaction wrote; writes made meanwhile stay on top.
             if (decoded.settings != null) afterCommit("reloading the settings") { DataStore.configurationStore.refreshBlocking() }
             // A restored id can name a profile that is gone or can't be selected; a selection made since stays.
-            if (decoded.settings == null && decoded.profiles != null && selectedBefore != 0L) {
-                afterCommit("checking the selected profile") { if (!selectable(selectedBefore)) DataStore.configurationStore.putLongIf(Key.PROFILE_ID, selectedBefore, 0L) }
-            }
+            val before = selectedBefore
+            if (decoded.settings == null && decoded.profiles != null && before != null) afterCommit("checking the selected profile") { clearIneligibleSelection(before) }
             if (decoded.profiles != null) {
                 // Restored proxies took the backup's ids, which exits learned and picks made here may name for other
                 // proxies; a restore that fails before this keeps them.
@@ -181,7 +180,27 @@ internal object DatabaseBackupRestoreOperations : BackupRestoreOperations {
         PublicDatabase.kvPairDao.put(KeyValuePair(Key.PROFILE_ID).put(if (selectable(before)) before else 0L))
     }
 
-    private fun afterCommit(step: String, work: () -> Unit) = try {
+    /**
+     * After a profiles-only restore's commit: clears the selection [before] the restore held when the restored profiles
+     * make it ineligible, in one conditional update of the settings database after this process's pending writes, so
+     * a selection any process wrote meanwhile stays. Then the settings cache reads the database again.
+     */
+    private suspend fun clearIneligibleSelection(before: KeyValuePair) {
+        val id = runCatching { before.long }.getOrNull() ?: return
+        if (id == 0L || selectable(id)) return
+        DataStore.configurationStore.awaitWrites()
+        val none = KeyValuePair(Key.PROFILE_ID).put(0L)
+        // In a Room transaction, so other processes' settings caches learn of the change.
+        PublicDatabase.instance.runInTransaction {
+            PublicDatabase.instance.openHelper.writableDatabase.execSQL(
+                "UPDATE `KeyValuePair` SET `valueType` = ?, `value` = ? WHERE `key` = ? AND `valueType` = ? AND `value` = ?",
+                arrayOf<Any>(none.valueType, none.value, Key.PROFILE_ID, before.valueType, before.value),
+            )
+        }
+        DataStore.configurationStore.refreshBlocking()
+    }
+
+    private inline fun afterCommit(step: String, work: () -> Unit) = try {
         work()
     } catch (e: Exception) {
         Logs.w("The restore was written; $step failed", e)

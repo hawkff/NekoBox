@@ -432,7 +432,7 @@ class BackupRecoveryTest {
         var onRules: suspend () -> Unit = {}
         var leaseCloses: () -> Unit = {}
         var refuseProfiles = false
-        var afterCommit: () -> Unit = {}
+        var afterCommit: suspend () -> Unit = {}
         var documents = 0
         var snapshot: () -> JSONObject = { document() }
         var profiles = listOf(
@@ -465,7 +465,7 @@ class BackupRecoveryTest {
             return Closeable { leaseCloses() }
         }
 
-        override suspend fun replace(decoded: DecodedBackup, prepared: Closeable?, copy: (current: JSONObject) -> Unit): () -> Unit {
+        override suspend fun replace(decoded: DecodedBackup, prepared: Closeable?, copy: (current: JSONObject) -> Unit): suspend () -> Unit {
             copy(snapshot())
             val (profiles0, groups0) = profiles to groups
             val (rules0, settings0) = rules to settings

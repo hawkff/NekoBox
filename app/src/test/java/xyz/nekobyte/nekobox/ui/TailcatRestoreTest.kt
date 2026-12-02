@@ -78,7 +78,7 @@ class TailcatRestoreTest {
 
     private class Recorded : BackupRestoreOperations {
         var profiles: List<ProxyEntity>? = null
-        override suspend fun replace(decoded: DecodedBackup, prepared: Closeable?, copy: (current: JSONObject) -> Unit): () -> Unit {
+        override suspend fun replace(decoded: DecodedBackup, prepared: Closeable?, copy: (current: JSONObject) -> Unit): suspend () -> Unit {
             profiles = decoded.profiles
             return {}
         }
@@ -200,17 +200,33 @@ class TailcatRestoreTest {
         assertEquals(2L, PublicDatabase.kvPairDao[Key.PROFILE_ID]!!.long)
         assertTrue(ProfileDatabase.proxyDao.getById(2)!!.isSelectable())
 
-        val pickingMeanwhile = object : BackupRestoreOperations by DatabaseBackupRestoreOperations {
-            override suspend fun replace(decoded: DecodedBackup, prepared: Closeable?, copy: (current: JSONObject) -> Unit): () -> Unit {
+        // Between the commit and the check, another selection lands: through this process's settings cache, or straight
+        // in the settings database, as the background process's quick toggle writes it.
+        fun pickingMeanwhile(pick: () -> Unit) = object : BackupRestoreOperations by DatabaseBackupRestoreOperations {
+            override suspend fun replace(decoded: DecodedBackup, prepared: Closeable?, copy: (current: JSONObject) -> Unit): suspend () -> Unit {
                 val after = DatabaseBackupRestoreOperations.replace(decoded, prepared, copy)
                 return {
-                    DataStore.selectedProxy = 1
+                    pick()
                     after()
                 }
             }
         }
-        restoreBackup(document(listOf(socks(1), tailcat(2))), true, false, false, pickingMeanwhile)
+        restoreBackup(document(listOf(socks(1), tailcat(2))), true, false, false, pickingMeanwhile { DataStore.selectedProxy = 1 })
         assertEquals(1L, DataStore.selectedProxy)
+        assertEquals(1L, PublicDatabase.kvPairDao[Key.PROFILE_ID]!!.long)
+
+        restoreBackup(document(listOf(socks(1), socks(2))), true, false, false, DatabaseBackupRestoreOperations)
+        DataStore.selectedProxy = 2
+        restoreBackup(document(listOf(socks(1), tailcat(2))), true, false, false, pickingMeanwhile { PublicDatabase.kvPairDao.put(KeyValuePair(Key.PROFILE_ID).put(1L)) })
+        assertEquals(1L, PublicDatabase.kvPairDao[Key.PROFILE_ID]!!.long)
+        assertEquals(1L, DataStore.selectedProxy)
+
+        // Nobody selected anything meanwhile: the one the restored profiles make ineligible gives way to none.
+        restoreBackup(document(listOf(socks(1), socks(2))), true, false, false, DatabaseBackupRestoreOperations)
+        DataStore.selectedProxy = 2
+        restoreBackup(document(listOf(socks(1), tailcat(2))), true, false, false, DatabaseBackupRestoreOperations)
+        assertEquals(0L, PublicDatabase.kvPairDao[Key.PROFILE_ID]!!.long)
+        assertEquals(0L, DataStore.selectedProxy)
     }
 
     // The copy made before a restore holds the stored Tailcat profiles; one the current checks refuse stops the restore

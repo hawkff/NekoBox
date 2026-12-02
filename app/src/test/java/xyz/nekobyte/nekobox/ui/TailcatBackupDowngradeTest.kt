@@ -54,7 +54,7 @@ class TailcatBackupDowngradeTest {
 
     private class Restored : BackupRestoreOperations {
         var profiles = emptyList<ProxyEntity>()
-        override suspend fun replace(decoded: DecodedBackup, prepared: Closeable?, copy: (current: JSONObject) -> Unit): () -> Unit {
+        override suspend fun replace(decoded: DecodedBackup, prepared: Closeable?, copy: (current: JSONObject) -> Unit): suspend () -> Unit {
             profiles = decoded.profiles.orEmpty()
             return {}
         }

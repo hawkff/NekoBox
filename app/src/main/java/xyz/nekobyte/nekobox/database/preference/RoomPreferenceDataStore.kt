@@ -528,19 +528,6 @@ open class RoomPreferenceDataStore(
 
     fun putLong(key: String, value: Long?) = if (value == null) remove(key) else putLong(key, value)
 
-    /** [putLong] only while [key] still holds [expected] (0 when unset): a value written meanwhile is kept. */
-    fun putLongIf(key: String, expected: Long, value: Long): Boolean {
-        if (cached) ensureLoaded()
-        val wrote = synchronized(writeLock) {
-            val current = if (cached) (snapshot[key] as? CachedValue.Lng)?.v else kvPairDao[key]?.long
-            if ((current ?: 0L) != expected) return false
-            if (cached) writeThrough(key, CachedValue.Lng(value), KeyValuePair(key).put(value)) else kvPairDao.put(KeyValuePair(key).put(value))
-            true
-        }
-        if (wrote) fireChangeListener(key)
-        return wrote
-    }
-
     override fun putBoolean(key: String, value: Boolean) {
         if (cached) {
             writeThrough(key, CachedValue.Bool(value), KeyValuePair(key).put(value))
