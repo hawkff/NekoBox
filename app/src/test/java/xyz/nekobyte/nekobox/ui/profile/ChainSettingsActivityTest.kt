@@ -165,6 +165,57 @@ class ChainSettingsActivityTest {
         }
     }
 
+    // Apply waits for a picked hop; the editor is then closed without saving and another chain's editor opens. Once the
+    // load is released, neither the waiting hop nor the waiting Save writes anything: both chains stay as stored.
+    @Test
+    fun aClosedEditorsWaitingSaveAndHopWriteNothing() {
+        val hops = listOf(socks("a"), socks("b"), socks("c"))
+        val added = socks("d")
+        fun chain(name: String, proxies: List<Long>) = add(
+            ChainBean().apply {
+                this.name = name
+                this.proxies = proxies
+                initializeDefaultValues()
+            },
+        )
+        val first = chain("A", hops)
+        val second = chain("B", listOf(hops[2]))
+        fun stored(id: Long) = ConfigBuilderTestEnv.io { ProfileDatabase.proxyDao.getById(id) }!!.requireBean() as ChainBean
+        fun open(id: Long) = Robolectric.buildActivity(
+            ChainSettingsActivity::class.java,
+            Intent(RuntimeEnvironment.getApplication(), ChainSettingsActivity::class.java).putExtra(ProfileSettingsActivity.EXTRA_PROFILE_ID, id),
+        ).setup()
+        val gate = CompletableDeferred<Unit>()
+        ChainSettingsActivity.loadGate = { gate.await() }
+        try {
+            val a = open(first)
+            val activity = a.get()
+            activity.selectProfileForAdd.launch(Intent(activity, ProfileSelectActivity::class.java))
+            val picker = shadowOf(activity).nextStartedActivityForResult
+            shadowOf(activity).receiveResult(picker.intent, Activity.RESULT_OK, Intent().putExtra(ProfileSelectActivity.EXTRA_PROFILE_ID, added))
+            activity.onOptionsItemSelected(RoboMenuItem(R.id.action_apply))
+            // Close -> No: the editor goes without saving.
+            activity.finish()
+            a.pause().stop().destroy()
+            controller = open(second)
+            await("B's draft") { DataStore.editingId == second }
+            gate.complete(Unit)
+            await("B's hops") { controller.get().proxyList.size == 1 }
+            repeat(50) {
+                shadowOf(Looper.getMainLooper()).idle()
+                Thread.sleep(10)
+            }
+            assertEquals("A", stored(first).name)
+            assertEquals(hops, stored(first).proxies)
+            assertEquals("B", stored(second).name)
+            assertEquals(listOf(hops[2]), stored(second).proxies)
+            // B's draft has B's hops alone.
+            assertEquals(hops[2].toString(), DataStore.serverProtocol)
+        } finally {
+            ChainSettingsActivity.loadGate = null
+        }
+    }
+
     private fun await(what: String, condition: () -> Boolean) {
         val deadline = System.currentTimeMillis() + 10_000
         while (true) {

@@ -73,8 +73,17 @@ class ChainSettingsActivity : ProfileSettingsActivity<ChainBean>(R.layout.layout
     private val pendingHops = CopyOnWriteArrayList<Job>()
 
     override suspend fun saveAndExit() {
+        val id = DataStore.editingId
         pendingHops.joinAll()
+        // Closed without saving meanwhile, or the shared draft is another editor's now: this Save writes nothing.
+        if (onMainDispatcher { isFinishing || isDestroyed } || DataStore.editingId != id) return
         super.saveAndExit()
+    }
+
+    override fun onDestroy() {
+        // Closed for good: a picked hop still on its way must not write into the next editor's draft.
+        if (isFinishing) pendingHops.forEach { it.cancel() }
+        super.onDestroy()
     }
 
     // The hops in the draft store as they change, so a recreated editor reads them back as edited, not as stored.
