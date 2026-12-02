@@ -7,7 +7,10 @@ import kotlinx.coroutines.sync.withLock
 import org.json.JSONArray
 import org.json.JSONObject
 import xyz.nekobyte.nekobox.R
+import xyz.nekobyte.nekobox.bg.proto.tailcatLabel
 import xyz.nekobyte.nekobox.database.ProxyEntity
+import xyz.nekobyte.nekobox.fmt.tailcat.TailcatBean
+import xyz.nekobyte.nekobox.fmt.tailcat.TailcatIngest
 import xyz.nekobyte.nekobox.ktx.Logs
 import xyz.nekobyte.nekobox.ktx.MAX_BACKUP_BYTES
 import xyz.nekobyte.nekobox.ktx.app
@@ -50,6 +53,9 @@ internal fun projectedCopyBytes(current: JSONObject, currentBytes: Int, decoded:
 internal class RestoreTooLargeException(private val size: Long, private val limit: Long, private val current: Boolean = false) : IOException(if (current) "The current data takes $size bytes, over the $limit bytes a copy made before a restore can hold" else "After this restore the data could take $size bytes, over the $limit bytes a copy made before a restore can hold") {
     override fun getLocalizedMessage(): String = app.getString(if (current) R.string.restore_copy_too_large else R.string.restore_too_large, Formatter.formatFileSize(app, size), Formatter.formatFileSize(app, limit))
 }
+
+/** Refused before any change: a stored Tailcat profile fails the checks the restore of the copy would run. */
+internal class StoredTailcatInvalidException(message: String) : IllegalStateException(message)
 
 /** Refused while the app restarts to finish an earlier restore. */
 internal class RestartPendingException : IllegalStateException("The app is restarting to finish a restore. Try again after it restarts.")
@@ -104,6 +110,7 @@ internal class BackupRecovery(
         require((!selected.profiles || decoded.profiles != null) && (!selected.rules || decoded.rules != null) && (!selected.settings || decoded.settings != null)) {
             "A selected section is missing"
         }
+        val tailcat = checkStoredTailcat()
         check(directory.isDirectory || directory.mkdirs()) { "Cannot create $directory" }
         // Left by a restore that stopped while writing its copy, and the restore point earlier versions kept.
         directory.listFiles().orEmpty().filter { it.name.endsWith(".tmp") || it.name == "baseline" }.forEach { it.delete() }
@@ -111,7 +118,7 @@ internal class BackupRecovery(
         val prepared = decoded.profiles?.let { operations.prepareProfiles(it, confirmStopped) }
         var id: String? = null
         val afterCommit = try {
-            operations.replace(decoded, prepared) { current -> id = keepCopy(current, decoded) }
+            operations.replace(decoded, prepared) { current -> id = keepCopy(current, decoded, tailcat) }
         } catch (e: Throwable) {
             // The lease is released on an Error too, which goes on unchanged.
             prepared?.closeAfter(e)
@@ -147,10 +154,31 @@ internal class BackupRecovery(
     }
 
     /**
-     * Inside the restore's transaction: the copy of [current], verified and published, or the identical newest copy.
-     * Refuses when it, or what the restore of [decoded] could leave, would not fit a copy.
+     * The copy holds every stored Tailcat profile, and its restore checks each as an import does: one that fails would
+     * make a copy that cannot restore, so it refuses now, by name. Returns their records as checked, by id.
      */
-    private fun keepCopy(current: JSONObject, decoded: DecodedBackup): String {
+    private suspend fun checkStoredTailcat(): Map<Long, String> {
+        val profiles = operations.tailcatProfiles()
+        for (profile in profiles) {
+            try {
+                TailcatIngest.normalize((profile.requireBean() as TailcatBean).clone())
+            } catch (e: TailcatIngest.Refused) {
+                throw StoredTailcatInvalidException(app.getString(R.string.restore_tailcat_stored_invalid, tailcatLabel(profile), e.message))
+            }
+        }
+        return profiles.associate { it.id to BackupFormatV2.encodeProfile(it).getString("bean") }
+    }
+
+    /**
+     * Inside the restore's transaction: the copy of [current], verified and published, or the identical newest copy.
+     * Refuses when it, or what the restore of [decoded] could leave, would not fit a copy, and when its Tailcat profiles
+     * are not the [tailcat] ones checked before.
+     */
+    private fun keepCopy(current: JSONObject, decoded: DecodedBackup, tailcat: Map<Long, String>): String {
+        val profiles = current.optJSONArray("profiles")
+        val copied = (0 until (profiles?.length() ?: 0)).map { profiles!!.getJSONObject(it) }
+            .filter { it.getInt("type") == ProxyEntity.TYPE_TAILCAT && !it.optBoolean("archived") }.associate { it.getLong("id") to it.getString("bean") }
+        check(copied == tailcat) { "A Tailcat profile changed while the restore was prepared. Retry the restore." }
         // A stored setting that no longer reads could never be restored, and the settings cache cannot hold it: it stays
         // out of the copy, as device-only rows do, instead of refusing every restore.
         current.optJSONArray("settings")?.let { settings ->

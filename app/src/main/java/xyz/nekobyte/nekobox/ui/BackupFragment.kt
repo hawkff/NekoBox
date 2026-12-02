@@ -575,7 +575,7 @@ class BackupFragment : NamedFragment(R.layout.layout_backup) {
         val tailcatKeys = tailcatKeysIn(content)
         val tailcatWarning = listOfNotNull(
             app.resources.getQuantityString(R.plurals.tailcat_restore_keys, tailcatKeys, tailcatKeys).takeIf { tailcatKeys > 0 },
-            app.getString(R.string.tailcat_restore_archived_copies).takeIf { copyDropsTailcatGrants() },
+            app.getString(R.string.tailcat_restore_archived).takeIf { copyDropsTailcatGrants() },
         ).joinToString("\n\n")
         onMainDispatcher {
             if (!isAdded) {

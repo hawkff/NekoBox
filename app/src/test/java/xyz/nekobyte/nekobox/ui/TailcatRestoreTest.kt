@@ -14,10 +14,12 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import xyz.nekobyte.nekobox.Key
+import xyz.nekobyte.nekobox.R
 import xyz.nekobyte.nekobox.database.DataStore
 import xyz.nekobyte.nekobox.database.ProfileDatabase
 import xyz.nekobyte.nekobox.database.ProxyEntity
 import xyz.nekobyte.nekobox.database.ProxyGroup
+import xyz.nekobyte.nekobox.database.RuleEntity
 import xyz.nekobyte.nekobox.database.preference.KeyValuePair
 import xyz.nekobyte.nekobox.database.preference.PublicDatabase
 import xyz.nekobyte.nekobox.fmt.ArchivedBean
@@ -29,6 +31,7 @@ import xyz.nekobyte.nekobox.fmt.tailcat.TailcatBean
 import xyz.nekobyte.nekobox.fmt.tailcat.TailcatIngest
 import xyz.nekobyte.nekobox.fmt.tailcat.TailcatTools
 import xyz.nekobyte.nekobox.ktx.Logs
+import xyz.nekobyte.nekobox.ktx.app
 import java.io.Closeable
 
 /**
@@ -160,6 +163,8 @@ class TailcatRestoreTest {
         // When the previous one can't be selected either, none is.
         assertEquals(0L, restoreSettings(selected = 3, before = 3))
         assertEquals(0L, restoreSettings(selected = 3, before = 99))
+        // A selection of a profile that does not exist here counts as one that can't be selected.
+        assertEquals(1L, restoreSettings(selected = 99, before = 1))
         // A selectable one is restored as it is.
         assertEquals(2L, restoreSettings(selected = 2, before = 1))
 
@@ -178,5 +183,65 @@ class TailcatRestoreTest {
         )
         restoreBackup(document(listOf(socks(1), socks(4))), true, false, false, DatabaseBackupRestoreOperations)
         assertEquals(listOf(1L, 4L), ProfileDatabase.proxyDao.getAll().map { it.id }.sorted())
+    }
+
+    // A profiles-only restore checks the selection after its commit: a failed one changes nothing, and a selection made
+    // between the commit and the check is kept.
+    @Test
+    fun aProfilesOnlyRestoreTouchesTheSelectionOnlyAfterItsCommit() = runBlocking(Dispatchers.IO) {
+        ProfileDatabase.groupDao.createGroup(group)
+        ProfileDatabase.proxyDao.insert(listOf(socks(1), socks(2)))
+        DataStore.selectedProxy = 2
+        DataStore.configurationStore.awaitWrites()
+        // Profile 2 becomes a Tailcat one, then the rules (a repeated id) fail the transaction.
+        val failing = DecodedBackup(listOf(socks(1), tailcat(2)), listOf(group), listOf(RuleEntity(id = 1, name = "a"), RuleEntity(id = 1, name = "b")), null)
+        assertTrue(runCatching { failing.commit(DatabaseBackupRestoreOperations) }.isFailure)
+        assertEquals(2L, DataStore.selectedProxy)
+        assertEquals(2L, PublicDatabase.kvPairDao[Key.PROFILE_ID]!!.long)
+        assertTrue(ProfileDatabase.proxyDao.getById(2)!!.isSelectable())
+
+        val pickingMeanwhile = object : BackupRestoreOperations by DatabaseBackupRestoreOperations {
+            override suspend fun replace(decoded: DecodedBackup, prepared: Closeable?, copy: (current: JSONObject) -> Unit): () -> Unit {
+                val after = DatabaseBackupRestoreOperations.replace(decoded, prepared, copy)
+                return {
+                    DataStore.selectedProxy = 1
+                    after()
+                }
+            }
+        }
+        restoreBackup(document(listOf(socks(1), tailcat(2))), true, false, false, pickingMeanwhile)
+        assertEquals(1L, DataStore.selectedProxy)
+    }
+
+    // The copy made before a restore holds the stored Tailcat profiles; one the current checks refuse stops the restore
+    // before any change, by name, and a valid one comes back from the copy.
+    @Test
+    fun aStoredTailcatProfileTheChecksRefuseStopsTheRestoreFirst() = runBlocking(Dispatchers.IO) {
+        val context = xyz.nekobyte.nekobox.NekoBox.application
+        val recovery = BackupRecovery(context)
+        recovery.directory.deleteRecursively()
+        ProfileDatabase.groupDao.createGroup(group)
+        ProfileDatabase.proxyDao.insert(listOf(socks(1), tailcat(2).apply { requireBean().name = "Mac" }))
+        ProfileDatabase.rulesDao.insert(listOf(RuleEntity(id = 1, name = "before")))
+        val rulesOnly = BackupSections(profiles = false, rules = true, settings = false)
+        fun rules(name: String) = JSONObject().put("version", BackupFormatV2.VERSION).put("rules", BackupFormatV2.encodeRules(listOf(RuleEntity(id = 1, name = name))))
+
+        tools.parseCode = "malformed"
+        val refused = runCatching { recovery.restore(rules("refused"), rulesOnly) }.exceptionOrNull()
+        assertTrue("$refused", refused is StoredTailcatInvalidException)
+        assertEquals(app.getString(R.string.restore_tailcat_stored_invalid, "Mac", app.getString(R.string.tailcat_address_invalid)), refused!!.message)
+        assertEquals(listOf("before"), ProfileDatabase.rulesDao.allRules().map { it.name })
+        assertEquals(emptyList<RestoreCopy>(), recovery.copies())
+
+        tools.parseCode = null
+        val copy = recovery.restore(rules("after"), rulesOnly)
+        val stored = ProfileDatabase.proxyDao.getById(2)!!.tailcatBean!!
+        ProfileDatabase.proxyDao.deleteByIds(listOf(2L))
+        recovery.restore(recovery.readCopy(copy), BackupSections(profiles = true, rules = true, settings = false))
+        assertEquals(listOf("before"), ProfileDatabase.rulesDao.allRules().map { it.name })
+        val restored = ProfileDatabase.proxyDao.getById(2)!!.tailcatBean!!
+        assertEquals(listOf(stored.address, stored.clientPrivateKey, stored.apps), listOf(restored.address, restored.clientPrivateKey, restored.apps))
+        assertEquals(derived, restored.clientPublicKey)
+        check(recovery.directory.deleteRecursively())
     }
 }

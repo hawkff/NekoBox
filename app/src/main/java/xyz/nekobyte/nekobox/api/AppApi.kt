@@ -42,6 +42,7 @@ import xyz.nekobyte.nekobox.ui.RestartPendingException
 import xyz.nekobyte.nekobox.ui.RestoreFailedException
 import xyz.nekobyte.nekobox.ui.RestoreTooLargeException
 import xyz.nekobyte.nekobox.ui.RouteChecks
+import xyz.nekobyte.nekobox.ui.StoredTailcatInvalidException
 import xyz.nekobyte.nekobox.ui.backupDocument
 import xyz.nekobyte.nekobox.ui.restoreBackup
 import java.io.Closeable
@@ -268,6 +269,8 @@ internal class AppApi(
                 BackupRecovery(context).restore(content, BackupSections(profiles, rules, settings), confirmStopped = { requireStopped() }) { requireStopped() }
             } catch (e: RestartPendingException) {
                 reject("restart_pending", e.message.orEmpty())
+            } catch (e: StoredTailcatInvalidException) {
+                reject("invalid_parameters", e.message.orEmpty())
             } catch (e: RestoreTooLargeException) {
                 reject("invalid_parameters", "${e.message}; nothing was changed")
             } catch (e: RestoreFailedException) {

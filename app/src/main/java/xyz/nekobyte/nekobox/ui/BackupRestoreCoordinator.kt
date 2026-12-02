@@ -1,7 +1,9 @@
 package xyz.nekobyte.nekobox.ui
 
 import android.os.Parcel
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.parcelize.parcelableCreator
 import org.json.JSONArray
@@ -16,6 +18,7 @@ import xyz.nekobyte.nekobox.database.RuleEntity
 import xyz.nekobyte.nekobox.database.preference.KeyValuePair
 import xyz.nekobyte.nekobox.database.preference.PublicDatabase
 import xyz.nekobyte.nekobox.fmt.ArchivedBean
+import xyz.nekobyte.nekobox.fmt.storedTailcatProfiles
 import xyz.nekobyte.nekobox.fmt.tailcat.TailcatBean
 import xyz.nekobyte.nekobox.fmt.tailcat.TailcatIngest
 import xyz.nekobyte.nekobox.fmt.tailscale.acquireTailscaleState
@@ -36,6 +39,9 @@ internal interface BackupRestoreOperations {
      * service in the caller's own terms.
      */
     suspend fun prepareProfiles(profiles: List<ProxyEntity>, confirmStopped: suspend () -> Unit = serviceNotRunning): Closeable = Closeable {}
+
+    /** The stored Tailcat profiles, archives left out: the copy made before a restore holds them. */
+    suspend fun tailcatProfiles(): List<ProxyEntity> = emptyList()
 
     /**
      * Replaces the sections of [decoded] in one write transaction, while [prepared] (from [prepareProfiles]) is held.
@@ -84,12 +90,14 @@ internal object DatabaseBackupRestoreOperations : BackupRestoreOperations {
         return TailscaleRestoreLease(ids, acquireTailscaleState(ids))
     }
 
+    override suspend fun tailcatProfiles() = withContext(Dispatchers.IO) { storedTailcatProfiles() }
+
     override suspend fun replace(decoded: DecodedBackup, prepared: Closeable?, copy: (current: JSONObject) -> Unit): () -> Unit {
         // Earlier write-through settings land before the transaction, so they are in the copy.
         DataStore.configurationStore.awaitWrites()
         val staged = ArrayList<Long>()
         var orphans = emptySet<Long>()
-        var selectionChanged = false
+        var selectedBefore = 0L
         try {
             // The settings database nests inside the profile database's transaction when settings are replaced; both
             // stay open from the copy's read to the replacement.
@@ -110,7 +118,9 @@ internal object DatabaseBackupRestoreOperations : BackupRestoreOperations {
                         // One that no longer reads is not kept: the settings cache could not hold it.
                         PublicDatabase.kvPairDao.insert(it + settings.filter { row -> BackupFormatV2.isDeviceOnly(row.key) && runCatching { row.validateValue() }.isSuccess })
                     }
-                    selectionChanged = keepSelectionSelectable(settings, decoded.settings)
+                    selectedBefore = selection(settings)
+                    // Settings commit with the profiles here; a profiles-only restore checks the selection after its commit.
+                    decoded.settings?.let { keepSelectionSelectable(selectedBefore, selection(it)) }
                 }
                 if (decoded.settings != null) PublicDatabase.instance.runInTransaction(::copyAndReplace) else copyAndReplace()
             }
@@ -133,7 +143,11 @@ internal object DatabaseBackupRestoreOperations : BackupRestoreOperations {
         // The sections are written: from here each step that fails is logged, and the next one still runs.
         return {
             // The settings cache reloads what the transaction wrote; writes made meanwhile stay on top.
-            if (decoded.settings != null || selectionChanged) afterCommit("reloading the settings") { DataStore.configurationStore.refreshBlocking() }
+            if (decoded.settings != null) afterCommit("reloading the settings") { DataStore.configurationStore.refreshBlocking() }
+            // A restored id can name a profile that is gone or can't be selected; a selection made since stays.
+            if (decoded.settings == null && decoded.profiles != null && selectedBefore != 0L) {
+                afterCommit("checking the selected profile") { if (!selectable(selectedBefore)) DataStore.configurationStore.putLongIf(Key.PROFILE_ID, selectedBefore, 0L) }
+            }
             if (decoded.profiles != null) {
                 // Restored proxies took the backup's ids, which exits learned and picks made here may name for other
                 // proxies; a restore that fails before this keeps them.
@@ -151,18 +165,20 @@ internal object DatabaseBackupRestoreOperations : BackupRestoreOperations {
         }
     }
 
+    // The selected profile in [rows]; a stored row that no longer reads selects nothing.
+    private fun selection(rows: List<KeyValuePair>) = rows.firstOrNull { it.key == Key.PROFILE_ID }?.let { runCatching { it.long }.getOrNull() } ?: 0L
+
+    // A profile that can be the selected one: it exists and is not a Tailcat one.
+    private fun selectable(id: Long) = ProfileDatabase.proxyDao.getById(id)?.isSelectable() == true
+
     /**
-     * Inside the transaction, after the replacement: a selected profile that can't be the selected one (Tailcat, from
-     * another installation's settings or under a restored id) gives way to the one selected [before] the restore if
-     * that still can be, else to none. Returns whether it wrote.
+     * Inside a settings restore's transaction, after the replacement: a [restored] selection that is gone or can't be
+     * selected (Tailcat, from another installation's settings) gives way to the one selected [before] the restore if
+     * that still can be, else to none.
      */
-    private fun keepSelectionSelectable(before: List<KeyValuePair>, restored: List<KeyValuePair>?): Boolean {
-        // A stored row that no longer reads selects nothing; a restored one was checked when it decoded.
-        fun selection(rows: List<KeyValuePair>) = rows.firstOrNull { it.key == Key.PROFILE_ID }?.let { runCatching { it.long }.getOrNull() } ?: 0L
-        if (ProfileDatabase.proxyDao.getById(selection(restored ?: before))?.isSelectable() != false) return false
-        val previous = selection(before).takeIf { ProfileDatabase.proxyDao.getById(it)?.isSelectable() == true } ?: 0L
-        PublicDatabase.kvPairDao.put(KeyValuePair(Key.PROFILE_ID).put(previous))
-        return true
+    private fun keepSelectionSelectable(before: Long, restored: Long) {
+        if (restored == 0L || selectable(restored)) return
+        PublicDatabase.kvPairDao.put(KeyValuePair(Key.PROFILE_ID).put(if (selectable(before)) before else 0L))
     }
 
     private fun afterCommit(step: String, work: () -> Unit) = try {
