@@ -106,8 +106,9 @@ internal object DatabaseBackupRestoreOperations : BackupRestoreOperations {
     override suspend fun replaceSettings(settings: List<KeyValuePair>) {
         // Drain earlier write-through work, then replace settings through the store's ordered
         // durable path. This keeps approval merges and restore on one serialization boundary.
+        // What this device approved or measured stays; a backup never carries it.
         DataStore.configurationStore.awaitWrites()
-        DataStore.configurationStore.replaceAllDurable(settings)
+        DataStore.configurationStore.replaceAllDurable(settings, BackupFormatV2::isDeviceOnly)
     }
 }
 

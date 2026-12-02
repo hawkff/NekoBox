@@ -242,6 +242,28 @@ class CachedPreferenceDataStoreTest {
     }
 
     @Test
+    fun durableReplacementKeepsTheLocalRowsItIsToldToKeepAndNotTheIncomingOnes() {
+        for (cached in listOf(false, true)) {
+            val dao = FakeDao().apply {
+                put(KeyValuePair("approval").put(setOf("local")))
+                put(KeyValuePair("ordinary").put("old"))
+            }
+            val store = RoomPreferenceDataStore(dao, cached = cached, diskExecutor = directExecutor)
+            store.prime()
+
+            runBlocking {
+                store.addToStringSetDurable("approval", setOf("new"))
+                store.replaceAllDurable(listOf(KeyValuePair("ordinary").put("restored"), KeyValuePair("approval").put(setOf("imported")))) { it == "approval" }
+            }
+
+            assertEquals(setOf("local", "new"), dao.get("approval")?.stringSet)
+            assertEquals(setOf("local", "new"), store.getStringSet("approval", null))
+            assertEquals("restored", dao.get("ordinary")?.string)
+            assertEquals("restored", store.getString("ordinary", null))
+        }
+    }
+
+    @Test
     fun malformedReplacementNeverChangesRowsOrSnapshot() {
         for (cached in listOf(false, true)) {
             val dao = FakeDao().apply { put(KeyValuePair("kept").put("original")) }
