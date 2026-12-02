@@ -368,6 +368,28 @@ object ProfileManager {
         ruleIterator { onUpdated(rule) }
     }
 
+    /**
+     * Stores [rule], new or edited, while the profile it sends traffic to still exists (Proxy, Bypass and Block always
+     * do), checked in the write's own transaction. False, with nothing stored, when the profile is gone.
+     */
+    suspend fun saveRuleToExistingTarget(rule: RuleEntity): Boolean {
+        val created = rule.id == 0L
+        val stored = ProfileDatabase.instance.runInTransaction(
+            Callable {
+                if (rule.outbound > 0L && ProfileDatabase.proxyDao.getById(rule.outbound) == null) return@Callable false
+                if (created) {
+                    rule.userOrder = ProfileDatabase.rulesDao.nextOrder() ?: 1
+                    rule.id = ProfileDatabase.rulesDao.createRule(rule)
+                } else {
+                    ProfileDatabase.rulesDao.updateRule(rule)
+                }
+                true
+            },
+        )
+        if (stored) ruleIterator { if (created) onAdd(rule) else onUpdated(rule) }
+        return stored
+    }
+
     suspend fun deleteRule(ruleId: Long) {
         ProfileDatabase.rulesDao.deleteById(ruleId)
         ruleIterator { onRemoved(ruleId) }

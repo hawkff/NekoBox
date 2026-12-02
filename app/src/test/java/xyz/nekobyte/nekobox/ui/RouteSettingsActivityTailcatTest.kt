@@ -7,6 +7,8 @@ import android.content.Intent
 import android.os.Looper
 import android.widget.TextView
 import androidx.appcompat.app.AlertDialog
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -23,6 +25,7 @@ import org.robolectric.fakes.RoboMenuItem
 import org.robolectric.shadows.ShadowDialog
 import xyz.nekobyte.nekobox.R
 import xyz.nekobyte.nekobox.database.ProfileDatabase
+import xyz.nekobyte.nekobox.database.ProfileManager
 import xyz.nekobyte.nekobox.database.ProxyEntity
 import xyz.nekobyte.nekobox.database.ProxyGroup
 import xyz.nekobyte.nekobox.database.RuleEntity
@@ -57,8 +60,7 @@ class RouteSettingsActivityTailcatTest {
         TailcatTools.runner = originalRunner
     }
 
-    @Test
-    fun aTargetRemovedWhileTheRefusalShowsKeepsTheEditorOpen() {
+    private fun macAndRule(): Pair<Long, RuleEntity> {
         val group = ConfigBuilderTestEnv.io { ProfileDatabase.groupDao.createGroup(ProxyGroup()) }
         val mac = ConfigBuilderTestEnv.io {
             ProfileDatabase.proxyDao.addProxy(
@@ -77,22 +79,60 @@ class RouteSettingsActivityTailcatTest {
         val rule = ConfigBuilderTestEnv.io {
             RuleEntity(name = "Through Mac", enabled = true, packages = setOf("test.term"), outbound = mac).apply { id = ProfileDatabase.rulesDao.createRule(this) }
         }
+        return mac to rule
+    }
+
+    private fun openAndRefuse(rule: RuleEntity): AlertDialog {
         val intent = Intent(RuntimeEnvironment.getApplication(), RouteSettingsActivity::class.java).putExtra(RouteSettingsActivity.EXTRA_ROUTE_ID, rule.id)
         controller = Robolectric.buildActivity(RouteSettingsActivity::class.java, intent).setup()
         idle()
         controller.get().onOptionsItemSelected(RoboMenuItem(R.id.action_apply))
         await("the refusal") { (ShadowDialog.getLatestDialog() as? AlertDialog)?.getButton(DialogInterface.BUTTON_NEUTRAL)?.text == app.getString(R.string.tailcat_add_to_apps, "Mac") }
-        val refusal = ShadowDialog.getLatestDialog() as AlertDialog
+        return ShadowDialog.getLatestDialog() as AlertDialog
+    }
 
-        ConfigBuilderTestEnv.io { ProfileDatabase.proxyDao.deleteByIds(listOf(mac)) }
-        refusal.getButton(DialogInterface.BUTTON_NEUTRAL).performClick()
-        await("the editor to say the target is gone") {
-            (ShadowDialog.getLatestDialog() as? AlertDialog)?.findViewById<TextView>(android.R.id.message)?.text?.toString() == app.getString(R.string.route_target_gone)
-        }
+    private fun message(dialog: android.app.Dialog?) = (dialog as? AlertDialog)?.findViewById<TextView>(android.R.id.message)?.text?.toString()
+
+    // A new dialog saying [text], other than [after].
+    private fun awaitDialog(text: String, after: android.app.Dialog? = null) = await("\"$text\"") {
+        ShadowDialog.getLatestDialog().let { it !== after && message(it) == text }
+    }.let { ShadowDialog.getLatestDialog() as AlertDialog }
+
+    private fun assertRuleKept(rule: RuleEntity) {
         assertFalse(controller.get().isFinishing)
         val stored = ConfigBuilderTestEnv.io { ProfileDatabase.rulesDao.allRules() }
         assertEquals(listOf(rule.id), stored.map { it.id })
         assertEquals(setOf("test.term"), stored.single().packages)
+    }
+
+    @Test
+    fun aTargetRemovedWhileTheRefusalShowsKeepsTheEditorOpen() {
+        val (mac, rule) = macAndRule()
+        val refusal = openAndRefuse(rule)
+        ConfigBuilderTestEnv.io { ProfileDatabase.proxyDao.deleteByIds(listOf(mac)) }
+        refusal.getButton(DialogInterface.BUTTON_NEUTRAL).performClick()
+        val gone = awaitDialog(app.getString(R.string.route_target_gone), refusal)
+        assertRuleKept(rule)
+        // Dismissed, then Save again: the rule's write itself finds the target gone.
+        gone.dismiss()
+        controller.get().onOptionsItemSelected(RoboMenuItem(R.id.action_apply))
+        awaitDialog(app.getString(R.string.route_target_gone), gone)
+        assertRuleKept(rule)
+    }
+
+    // The target changed so that it takes the rule, and is removed while the question shows: OK finds it gone.
+    @Test
+    fun aTargetRemovedWhileTheReconfirmationShowsKeepsTheEditorOpen() {
+        val (mac, rule) = macAndRule()
+        val refusal = openAndRefuse(rule)
+        val bean = ConfigBuilderTestEnv.io { ProfileDatabase.proxyDao.getById(mac)!!.requireBean() as TailcatBean }.apply { apps = listOf("test.ssh", "test.term") }
+        runBlocking(Dispatchers.IO) { ProfileManager.updateBean(mac, bean) }
+        refusal.getButton(DialogInterface.BUTTON_NEUTRAL).performClick()
+        val question = awaitDialog(app.getString(R.string.tailcat_target_changed, "Mac"), refusal)
+        ConfigBuilderTestEnv.io { ProfileDatabase.proxyDao.deleteByIds(listOf(mac)) }
+        question.getButton(DialogInterface.BUTTON_POSITIVE).performClick()
+        awaitDialog(app.getString(R.string.route_target_gone), question)
+        assertRuleKept(rule)
     }
 
     private fun idle() = shadowOf(Looper.getMainLooper()).idle()

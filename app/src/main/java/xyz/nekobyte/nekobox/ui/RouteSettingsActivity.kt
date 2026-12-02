@@ -41,6 +41,7 @@ import xyz.nekobyte.nekobox.database.RoutingProfiles
 import xyz.nekobyte.nekobox.database.RuleEntity
 import xyz.nekobyte.nekobox.databinding.ItemRouteListChipBinding
 import xyz.nekobyte.nekobox.databinding.LayoutRouteEditorBinding
+import xyz.nekobyte.nekobox.fmt.KryoConverters
 import xyz.nekobyte.nekobox.fmt.RouteVerdict
 import xyz.nekobyte.nekobox.fmt.tailcat.TailcatBean
 import xyz.nekobyte.nekobox.fmt.tailcat.TailcatConfig
@@ -454,7 +455,11 @@ class RouteSettingsActivity : ThemedActivity() {
             runCatching { rule.validateDnsRouting() }.exceptionOrNull()?.let { return@launch tell(R.string.route_dns_error, it.readableMessage) }
             withContext(Dispatchers.Default) { RouteChecks.problem(this@RouteSettingsActivity, rule) }?.let { return@launch tell(R.string.error_title, getString(R.string.route_editor_broken, it)) }
             withContext(Dispatchers.IO) { tailcatCheck(rule) }?.takeIf { it.error != null }?.let { return@launch refuseForTailcat(it) }
-            withContext(Dispatchers.IO) { if (rule.id == 0L) ProfileManager.createRule(rule) else ProfileManager.updateRule(rule) }
+            // A target removed meanwhile (also after its warning was dismissed) keeps the rule here, for another target.
+            if (!withContext(Dispatchers.IO) { ProfileManager.saveRuleToExistingTarget(rule) }) {
+                showOutbound()
+                return@launch tell(R.string.error_title, getString(R.string.route_target_gone))
+            }
             if (intent.hasExtra(EXTRA_PACKAGE_NAME)) setResult(RESULT_OK, Intent())
             finish()
         }
@@ -534,14 +539,34 @@ class RouteSettingsActivity : ThemedActivity() {
                 changed.error != null -> refuseForTailcat(changed)
 
                 // It changed and now takes the rule as it is: asked again before the rule is saved.
-                else -> {
-                    saving = false
-                    MaterialAlertDialogBuilder(this@RouteSettingsActivity)
-                        .setMessage(getString(R.string.tailcat_target_changed, changed.profile.displayName()))
-                        .setPositiveButton(android.R.string.ok) { _, _ -> save() }
-                        .setNegativeButton(android.R.string.cancel, null)
-                        .show()
+                else -> reconfirm(changed)
+            }
+        }
+    }
+
+    // The target changed and now takes the rule: asked again, and on OK checked once more against what the question showed.
+    private fun reconfirm(shown: TailcatCheck) {
+        saving = false
+        MaterialAlertDialogBuilder(this)
+            .setMessage(getString(R.string.tailcat_target_changed, shown.profile.displayName()))
+            .setPositiveButton(android.R.string.ok) { _, _ -> saveIfStill(shown) }
+            .setNegativeButton(android.R.string.cancel, null)
+            .show()
+    }
+
+    private fun saveIfStill(shown: TailcatCheck) {
+        val rule = draft.copy()
+        lifecycleScope.launch {
+            val now = withContext(Dispatchers.IO) { tailcatCheck(rule) }
+            when {
+                now == null -> {
+                    showOutbound()
+                    tell(R.string.error_title, getString(R.string.route_target_gone))
                 }
+
+                !KryoConverters.serialize(now.bean).contentEquals(KryoConverters.serialize(shown.bean)) -> if (now.error != null) refuseForTailcat(now) else reconfirm(now)
+
+                else -> save()
             }
         }
     }
