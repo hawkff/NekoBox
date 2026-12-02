@@ -17,6 +17,8 @@ import kotlinx.coroutines.withContext
 import xyz.nekobyte.nekobox.NekoBox
 import xyz.nekobyte.nekobox.R
 import xyz.nekobyte.nekobox.database.DataStore
+import xyz.nekobyte.nekobox.database.ProfileManager
+import xyz.nekobyte.nekobox.fmt.KryoConverters
 import xyz.nekobyte.nekobox.fmt.tailcat.TailcatBean
 import xyz.nekobyte.nekobox.fmt.tailcat.TailcatConfig
 import xyz.nekobyte.nekobox.fmt.tailcat.TailcatIngest
@@ -52,7 +54,22 @@ class TailcatSettingsActivity : ProfileSettingsActivity<TailcatBean>() {
 
     private val pickApps = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { showApps() }
 
+    // The stored settings this form was filled from: Save writes over them only, never over a change made meanwhile (an
+    // app revoked through the API, a subscription refresh). Kept across a recreation.
+    private var openedAs: ByteArray? = null
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        openedAs = savedInstanceState?.getByteArray(OPENED_AS)
+        super.onCreate(savedInstanceState)
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        openedAs?.let { outState.putByteArray(OPENED_AS, it) }
+    }
+
     override fun TailcatBean.init() {
+        if (DataStore.editingId != 0L) openedAs = KryoConverters.serialize(this)
         pbm.writeToCacheAll(this)
         DataStore.routePackages = apps!!.joinToString("\n")
     }
@@ -63,15 +80,39 @@ class TailcatSettingsActivity : ProfileSettingsActivity<TailcatBean>() {
     }
 
     override suspend fun saveAndExit() {
-        // Storing checks the apps against the other Tailcat profiles and writes them in one step.
+        save()
+    }
+
+    /**
+     * Stores the form and closes; true when stored. Storing checks the apps against the other Tailcat profiles and writes
+     * them in one step. A stored profile that changed since the form was filled is not written over: the editor says so
+     * and opens again with the stored settings.
+     */
+    private suspend fun save(): Boolean {
+        val id = DataStore.editingId
+        val opened = openedAs
         val problem = try {
-            super.saveAndExit()
+            if (id == 0L || opened == null) {
+                super.saveAndExit()
+            } else {
+                val edited = ((proxyEntity?.requireBean() as? TailcatBean)?.clone() ?: createEntity()).apply { serialize() }
+                if (!ProfileManager.updateTailcatIfUnchanged(id, opened, edited)) {
+                    onMainDispatcher {
+                        Toast.makeText(NekoBox.application, R.string.tailcat_changed_meanwhile, Toast.LENGTH_LONG).show()
+                        startActivity(Intent(intent))
+                        finish()
+                    }
+                    return false
+                }
+                finish()
+            }
             if (DataStore.serviceState.started) onMainDispatcher { Toast.makeText(NekoBox.application, R.string.tailcat_reload, Toast.LENGTH_LONG).show() }
             null
         } catch (e: TailcatIngest.Refused) {
             e.message
         }
         if (problem != null) onMainDispatcher { Toast.makeText(this@TailcatSettingsActivity, problem, Toast.LENGTH_LONG).show() }
+        return problem == null
     }
 
     override fun onCreateOptionsMenu(menu: Menu): Boolean {
@@ -112,8 +153,8 @@ class TailcatSettingsActivity : ProfileSettingsActivity<TailcatBean>() {
         exitRule.setOnPreferenceClickListener {
             val id = DataStore.editingId
             lifecycleScope.launch {
-                if (DataStore.dirty) withContext(Dispatchers.Default) { saveAndExit() } else finish()
-                if (isFinishing) startActivity(Intent(this@TailcatSettingsActivity, RouteSettingsActivity::class.java).putExtra(RouteSettingsActivity.EXTRA_TAILCAT_EXIT, id))
+                val stored = if (DataStore.dirty) withContext(Dispatchers.Default) { save() } else true.also { finish() }
+                if (stored) startActivity(Intent(this@TailcatSettingsActivity, RouteSettingsActivity::class.java).putExtra(RouteSettingsActivity.EXTRA_TAILCAT_EXIT, id))
             }
             true
         }
@@ -183,6 +224,8 @@ class TailcatSettingsActivity : ProfileSettingsActivity<TailcatBean>() {
     }
 
     companion object {
+        private const val OPENED_AS = "tailcatOpenedAs"
+
         /** The apps by name, or that there are none; then the first that the per-app VPN settings keep out. Reads PackageCache. */
         fun appsSummary(context: Context, packages: List<String>): String {
             if (packages.isEmpty()) return context.getString(R.string.tailcat_apps_none)

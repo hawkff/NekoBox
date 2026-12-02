@@ -832,6 +832,9 @@
     <string name="tailcat_exit_rule">Направлять весь трафик этих приложений через этот профиль…</string>
     <string name="tailcat_fake_address">Не определить: FakeIP выдаёт этот адрес вместо имени, и какого, знает только работающий VPN. Спросите об имени.</string>
     <string name="route_destination_unknown">Не определить</string>
+    <string name="tailcat_changed_meanwhile">Профиль изменился, пока вы его редактировали, поэтому ничего не сохранено. Теперь показаны сохранённые настройки.</string>
+    <string name="route_target_gone">Профиль, в который это правило направляет трафик, удалён. Выберите другой.</string>
+    <string name="tailcat_target_changed">Профиль %s изменился, пока это окно было открыто. Сохранить правило с ним в нынешнем виде?</string>
     <string name="kill_switch">Kill switch</string>
     <string name="kill_switch_summary">Блокировать трафик, пока VPN подключается, перезапускается или не работает. Со следующего запуска.</string>
     <string name="problem_report_title">Проверьте отчёт перед отправкой</string>

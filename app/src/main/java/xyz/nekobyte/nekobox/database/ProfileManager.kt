@@ -180,20 +180,32 @@ object ProfileManager {
         }
     }
 
+    private fun storedTailcat(id: Long) = ProfileDatabase.proxyDao.getById(id)?.takeIf { it.type == ProxyEntity.TYPE_TAILCAT }?.requireBean() as? TailcatBean
+
+    /**
+     * Writes [edited] over the Tailcat profile [id] while it is still as [approved] (its serialized settings) was read:
+     * an API revocation or a subscription refresh meanwhile is never written over. False when it changed or is gone, and
+     * nothing is written.
+     */
+    suspend fun updateTailcatIfUnchanged(id: Long, approved: ByteArray, edited: TailcatBean): Boolean {
+        fun same() = storedTailcat(id)?.let { KryoConverters.serialize(it).contentEquals(approved) } == true
+        if (!same()) return false
+        val saved = ingested(edited, id) {
+            ProfileDatabase.instance.runInTransaction(Callable { if (same()) ProfileDatabase.proxyDao.updateBean(id, edited) else null })
+        } ?: return false
+        postUpdate(saved)
+        return true
+    }
+
     /**
      * Adds [apps] to the Tailcat profile [id] while it is still [approved], as a refusal showed it: the stored settings
      * with these apps more, never the approved copy. False when it changed or is gone, and nothing is written.
      */
     suspend fun addTailcatApps(id: Long, approved: TailcatBean, apps: List<String>): Boolean {
-        fun stored() = ProfileDatabase.proxyDao.getById(id)?.takeIf { it.type == ProxyEntity.TYPE_TAILCAT }?.requireBean() as? TailcatBean
-        fun same(bean: TailcatBean?) = bean != null && KryoConverters.serialize(bean).contentEquals(KryoConverters.serialize(approved))
-        val current = stored()?.takeIf(::same) ?: return false
-        val edited = current.clone().apply { this.apps = this.apps.orEmpty() + apps }
-        val saved = ingested(edited, id) {
-            ProfileDatabase.instance.runInTransaction(Callable { if (same(stored())) ProfileDatabase.proxyDao.updateBean(id, edited) else null })
-        } ?: return false
-        postUpdate(saved)
-        return true
+        val approvedAs = KryoConverters.serialize(approved)
+        // The copy the edit starts from must itself be the approved one: read and compared once more when written.
+        val current = storedTailcat(id)?.takeIf { KryoConverters.serialize(it).contentEquals(approvedAs) } ?: return false
+        return updateTailcatIfUnchanged(id, approvedAs, current.clone().apply { this.apps = this.apps.orEmpty() + apps })
     }
 
     suspend fun createProfiles(groupId: Long, beans: List<AbstractBean>) {

@@ -13,6 +13,8 @@ import androidx.preference.Preference
 import androidx.preference.PreferenceGroup
 import androidx.preference.SwitchPreference
 import com.google.android.material.textfield.TextInputLayout
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -32,6 +34,7 @@ import org.robolectric.shadows.ShadowToast
 import xyz.nekobyte.nekobox.R
 import xyz.nekobyte.nekobox.database.DataStore
 import xyz.nekobyte.nekobox.database.ProfileDatabase
+import xyz.nekobyte.nekobox.database.ProfileManager
 import xyz.nekobyte.nekobox.database.ProxyEntity
 import xyz.nekobyte.nekobox.database.ProxyGroup
 import xyz.nekobyte.nekobox.fmt.ConfigBuilderTestEnv
@@ -152,6 +155,21 @@ class TailcatSettingsActivityTest {
             DataStore.proxyApps = false
             DataStore.individual = ""
         }
+    }
+
+    // An app revoked through the API while the editor is open stays revoked: Save writes over nothing it did not read.
+    @Test
+    fun saveDoesNotWriteOverARevocationMadeMeanwhile() {
+        val mac = stored("Mac", "test.ssh", "test.term")
+        open(mac.id)
+        val revoked = (tailcatProfiles().single().requireBean() as TailcatBean).clone().apply { apps = listOf("test.ssh") }
+        runBlocking(Dispatchers.IO) { ProfileManager.updateBean(mac.id, revoked) }
+        (preference("name") as EditTextPreference).text = "Mac 2"
+        save()
+        awaitToast(app.getString(R.string.tailcat_changed_meanwhile))
+        val bean = tailcatProfiles().single().requireBean() as TailcatBean
+        assertEquals(listOf("test.ssh"), bean.apps)
+        assertEquals("Mac", bean.name)
     }
 
     @Test

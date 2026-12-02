@@ -721,6 +721,9 @@
     <string name="tailcat_exit_rule">Send all traffic of these apps through this profile…</string>
     <string name="tailcat_fake_address">Can\'t tell: FakeIP gives out this address for a name, and only the running VPN knows which. Ask about the name.</string>
     <string name="route_destination_unknown">Can\'t tell</string>
+    <string name="tailcat_changed_meanwhile">This profile changed while you were editing it, so nothing was saved. It shows the stored settings now.</string>
+    <string name="route_target_gone">The profile this rule sends traffic to was removed. Pick another one.</string>
+    <string name="tailcat_target_changed">%s changed while this was open. Save the rule with it as it is now?</string>
 
     <string name="tun_implementation">TUN implementation</string>
     <string name="resolve_destination">Resolve destination</string>
