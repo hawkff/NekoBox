@@ -525,9 +525,23 @@ class RouteSettingsActivity : ThemedActivity() {
                     save()
                 }
 
-                changed?.error != null -> refuseForTailcat(changed)
+                // The target is gone (or no longer a Tailcat profile): the rule stays open for another target.
+                changed == null -> {
+                    showOutbound()
+                    tell(R.string.error_title, getString(R.string.route_target_gone))
+                }
 
-                else -> save()
+                changed.error != null -> refuseForTailcat(changed)
+
+                // It changed and now takes the rule as it is: asked again before the rule is saved.
+                else -> {
+                    saving = false
+                    MaterialAlertDialogBuilder(this@RouteSettingsActivity)
+                        .setMessage(getString(R.string.tailcat_target_changed, changed.profile.displayName()))
+                        .setPositiveButton(android.R.string.ok) { _, _ -> save() }
+                        .setNegativeButton(android.R.string.cancel, null)
+                        .show()
+                }
             }
         }
     }
