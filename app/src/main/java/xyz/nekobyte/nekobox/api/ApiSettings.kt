@@ -22,6 +22,7 @@ import xyz.nekobyte.nekobox.database.DEFAULT_HTTP_PROXY_BYPASS
 import xyz.nekobyte.nekobox.database.DataStore
 import xyz.nekobyte.nekobox.ui.SettingsPages
 import xyz.nekobyte.nekobox.ui.applyHideFromRecentApps
+import xyz.nekobyte.nekobox.utils.Theme
 
 internal class ApiSettings(private val context: Context, private val serviceState: () -> BaseService.State) {
     private data class Setting(val type: String, val default: Any, val values: List<String> = emptyList())
@@ -148,7 +149,7 @@ internal class ApiSettings(private val context: Context, private val serviceStat
 
             Key.MTU -> requireApi((value as String).toIntOrNull() in 576..65535, "mtu must be 576..65535")
 
-            Key.APP_THEME -> requireApi(value as Int in 0..30, "Unknown theme")
+            Key.APP_THEME -> requireApi(value as Int in 0..Theme.LAST, "Unknown theme")
 
             Key.CONNECTION_TEST_TIMEOUT -> requireApi(value as Int in 100..60_000, "connectionTestTimeout must be 100..60000")
 

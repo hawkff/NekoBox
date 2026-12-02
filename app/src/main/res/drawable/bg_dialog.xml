@@ -7,6 +7,6 @@
 
     <shape android:shape="rectangle">
         <corners android:radius="@dimen/dialog_corner_radius" />
-        <solid android:color="?attr/colorSurface" />
+        <solid android:color="?attr/dialogSurfaceColor" />
     </shape>
 </inset>

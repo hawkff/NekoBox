@@ -13,14 +13,13 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import xyz.nekobyte.nekobox.database.ProxyEntity
 import xyz.nekobyte.nekobox.database.ProxyGroup
-import xyz.nekobyte.nekobox.database.RuleEntity
-import xyz.nekobyte.nekobox.database.preference.KeyValuePair
 import xyz.nekobyte.nekobox.fmt.ArchivedBean
 import xyz.nekobyte.nekobox.fmt.KryoConverters
 import xyz.nekobyte.nekobox.fmt.parseUniversal
 import xyz.nekobyte.nekobox.fmt.socks.SOCKSBean
 import xyz.nekobyte.nekobox.fmt.tailcat.TailcatBean
 import xyz.nekobyte.nekobox.utils.Util
+import java.io.Closeable
 import java.util.Base64
 
 /** A backup with a Tailcat profile, restored by an app without Tailcat, never lets a later share carry the grants. */
@@ -53,11 +52,10 @@ class TailcatBackupDowngradeTest {
 
     private class Restored : BackupRestoreOperations {
         var profiles = emptyList<ProxyEntity>()
-        override suspend fun replaceProfiles(profiles: List<ProxyEntity>, groups: List<ProxyGroup>) {
-            this.profiles = profiles
+        override suspend fun replace(decoded: DecodedBackup, prepared: Closeable?, copy: (current: JSONObject) -> Unit): () -> Unit {
+            profiles = decoded.profiles.orEmpty()
+            return {}
         }
-        override suspend fun replaceRules(rules: List<RuleEntity>) = Unit
-        override suspend fun replaceSettings(settings: List<KeyValuePair>) = Unit
     }
 
     @Test

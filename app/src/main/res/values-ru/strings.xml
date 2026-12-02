@@ -47,7 +47,7 @@
 <string name="backup">Бэкап</string>
 <string name="backup_groups_and_configurations">Группы и конфигурации</string>
 <string name="backup_import">Импортировать</string>
-<string name="backup_import_summary">При импорте существующие данные будут перезаписаны.</string>
+<string name="backup_import_summary">Импорт заменяет выбранные разделы. Сначала на этом устройстве сохраняется копия всех текущих данных, в разделе «Копии перед восстановлением».</string>
 <string name="backup_importing">Импортирование…</string>
 <string name="backup_not_file">Не файл резервной копии: ожидался .json или .zip, а не %s</string>
 <string name="backup_too_large">Эта резервная копия занимает %1$s, а восстановление читает не больше %2$s.</string>
@@ -330,6 +330,15 @@
 <string name="show_bottom_bar">Нижняя панель на всех экранах</string>
 <string name="show_bottom_bar_sum">Кнопка подключения и скорость на всех экранах</string>
 <string name="liquid_glass">Жидкое стекло</string>
+<string name="glass_opacity">Непрозрачность стекла</string>
+<string name="glass_opacity_clearer">Прозрачнее</string>
+<string name="glass_opacity_standard">Стандартная</string>
+<string name="glass_opacity_denser">Плотнее</string>
+<string name="glass_opacity_densest">Самая плотная</string>
+<string name="glass_blur">Размытие в приложении</string>
+<string name="glass_blur_light">Слабое</string>
+<string name="glass_blur_standard">Стандартное</string>
+<string name="glass_blur_strong">Сильное</string>
 <string name="show_direct_speed">Показать прямую скорость</string>
 <string name="show_direct_speed_sum">Также в уведомлении показывать скорость трафика без прокси</string>
 <string name="show_group_in_notification">Показывать название группы в уведомлении</string>
@@ -471,6 +480,24 @@
     <string name="backup_in_progress">Резервное копирование уже выполняется</string>
     <string name="restore_in_progress">Восстановление уже выполняется</string>
     <string name="restore_cancelled">Операция восстановления отменена</string>
+    <string name="backup_section_size">%1$s (%2$s)</string>
+    <string name="backup_profiles_in_groups">%1$s в %2$s</string>
+    <plurals name="backup_groups">
+        <item quantity="one">%d группе</item>
+        <item quantity="few">%d группах</item>
+        <item quantity="many">%d группах</item>
+        <item quantity="other">%d группах</item>
+    </plurals>
+    <string name="restore_nothing_changed">Ничего не восстановлено и не изменено: %s</string>
+    <string name="restore_stopped_nothing_restored">VPN остановлен для восстановления; ни один раздел резервной копии не восстановлен: %s</string>
+    <string name="restore_asked_stop_nothing_restored">VPN получил команду остановиться; ни один раздел резервной копии не восстановлен: %s</string>
+    <string name="restore_too_large">После этого восстановления данные могут занять %1$s, больше %2$s, которые вмещает копия перед восстановлением, и ни одна копия не смогла бы их восстановить. Восстановите меньше разделов или сначала удалите часть профилей или настроек.</string>
+    <string name="restore_copy_too_large">Текущие данные занимают %1$s, больше %2$s, которые вмещает копия перед восстановлением, поэтому восстановление не может начаться. Сначала удалите часть профилей, правил или настроек.</string>
+    <string name="restore_tailscale_identities">При замене профилей профили Tailscale могут потерять идентичность узла и снова войти как новые устройства. Копии, сделанные перед восстановлением, не хранят идентичность узлов.</string>
+    <string name="restore_copies">Копии перед восстановлением</string>
+    <string name="restore_copies_summary">Перед каждым восстановлением все профили, правила и настройки копируются сюда, только на этом устройстве. Каждая попытка восстановления добавляет копию, если данные изменились с прошлой; после успешного восстановления остаются только три последние. Копия восстанавливается так же, как файл резервной копии.</string>
+    <string name="restore_copy_made">Копия от %s</string>
+    <string name="restore_partial">Восстановление не завершилось: %1$s. Часть разделов может быть уже заменена; копия от %2$s, сделанная перед ним, есть в разделе «Копии перед восстановлением».</string>
     <string name="ruleset_update_interval">Интервал обновления набора правил</string>
     <string name="ruleset_update_interval_summary">Время между обновлениями удалённых наборов правил. Примеры: 1h, 30m; число без единицы означает часы. 0 оставляет обновление по умолчанию раз в сутки</string>
     <string name="ruleset_prefix_error">Ошибка формата набора правил: должен начинаться с rsip: или rssite:</string>
@@ -502,6 +529,7 @@
     <string name="snell_reuse_summary">Только v4/v5</string>
     <string name="theme_dynamic">Динамическая (Material You)</string>
     <string name="theme_dark_high_contrast">Тёмная контрастная</string>
+    <string name="theme_amoled">AMOLED (чистый чёрный)</string>
     <string name="theme_dracula_m3">Dracula</string>
     <string name="theme_nord">Nord</string>
     <string name="theme_monokai">Monokai</string>
@@ -528,6 +556,8 @@
     <string name="settings_notification_summary">Обновление скорости, статистика трафика, содержимое уведомления</string>
     <string name="settings_advanced">Дополнительно</string>
     <string name="settings_advanced_summary">Отчёты, журналы, своя конфигурация, сброс, кэш</string>
+    <string name="settings_search_hint">Поиск настроек</string>
+    <string name="settings_search_no_results">Нет подходящих настроек</string>
     <string name="lifetime_traffic">За всё время: %1$s↑ %2$s↓</string>
     <string name="profile_unsupported">Неподдерживаемый тип профиля</string>
     <string name="profile_archived">Архивный профиль</string>
@@ -1173,6 +1203,9 @@
     <string name="widget_chip_switch">Переключиться на %s</string>
     <string name="widget_chip_connect">Подключиться к %s</string>
     <string name="widget_chip_selected">%s, выбран</string>
+    <string name="material_you">Цвета Material You</string>
+    <string name="material_you_summary">Акценты берутся из обоев. Старые цвета выглядят как «Динамическая».</string>
+    <string name="material_you_dynamic">Динамическая тема всегда берёт цвета из обоев</string>
     <string name="widget_material_you">Цвета Material You для виджетов</string>
     <string name="widget_material_you_summary">Виджеты берут цвета из обоев</string>
 </resources>

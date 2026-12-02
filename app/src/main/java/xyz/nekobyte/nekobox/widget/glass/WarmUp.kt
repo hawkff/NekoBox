@@ -72,7 +72,7 @@ object WarmUp {
             val (blur, glass) = liveGlassEffects(context.resources)
             val frost = RenderNode("warm up frost").apply {
                 setPosition(0, 0, SIZE / 4, SIZE / 4)
-                setRenderEffect(blur)
+                setRenderEffect(blur) // null while In-app blur is off
                 val copy = beginRecording()
                 copy.scale(0.25f, 0.25f)
                 copy.drawRenderNode(scene)

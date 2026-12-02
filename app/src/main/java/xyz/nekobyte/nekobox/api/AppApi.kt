@@ -19,8 +19,6 @@ import xyz.nekobyte.nekobox.bg.NetworkAutomation
 import xyz.nekobyte.nekobox.bg.proto.ConnectionTestFailure
 import xyz.nekobyte.nekobox.bg.proto.UrlTest
 import xyz.nekobyte.nekobox.database.*
-import xyz.nekobyte.nekobox.database.preference.KeyValuePair
-import xyz.nekobyte.nekobox.database.preference.PublicDatabase
 import xyz.nekobyte.nekobox.fmt.AbstractBean
 import xyz.nekobyte.nekobox.fmt.KryoConverters
 import xyz.nekobyte.nekobox.fmt.hysteria.isHysteria1
@@ -28,7 +26,6 @@ import xyz.nekobyte.nekobox.fmt.internal.ChainBean
 import xyz.nekobyte.nekobox.fmt.internal.isUsableChainHop
 import xyz.nekobyte.nekobox.fmt.tailcat.TailcatBean
 import xyz.nekobyte.nekobox.fmt.tailcat.TailcatIngest
-import xyz.nekobyte.nekobox.fmt.tailscale.profilesForBackup
 import xyz.nekobyte.nekobox.fmt.validateDnsRouting
 import xyz.nekobyte.nekobox.fmt.wireguard.checkWireGuardLimits
 import xyz.nekobyte.nekobox.group.GroupUpdater
@@ -37,11 +34,17 @@ import xyz.nekobyte.nekobox.ktx.parseProxies
 import xyz.nekobyte.nekobox.ktx.readTextBounded
 import xyz.nekobyte.nekobox.ktx.readableMessage
 import xyz.nekobyte.nekobox.ui.BackupFormatV2
+import xyz.nekobyte.nekobox.ui.BackupRecovery
 import xyz.nekobyte.nekobox.ui.BackupRestoreOperations
-import xyz.nekobyte.nekobox.ui.DatabaseBackupRestoreOperations
+import xyz.nekobyte.nekobox.ui.BackupSections
+import xyz.nekobyte.nekobox.ui.DecodedBackup
+import xyz.nekobyte.nekobox.ui.RestartPendingException
+import xyz.nekobyte.nekobox.ui.RestoreFailedException
+import xyz.nekobyte.nekobox.ui.RestoreTooLargeException
 import xyz.nekobyte.nekobox.ui.RouteChecks
+import xyz.nekobyte.nekobox.ui.backupDocument
 import xyz.nekobyte.nekobox.ui.restoreBackup
-import java.io.File
+import java.io.Closeable
 import java.util.UUID
 
 internal class AppApi(
@@ -53,8 +56,6 @@ internal class AppApi(
     private companion object {
         // Listener replacement must not let a new token overlap an accepted command.
         val commandGate = Mutex()
-        const val KEPT_RECOVERY_BACKUPS = 3
-        private const val BASELINE_RECOVERY = "baseline"
     }
 
     private class Command(
@@ -174,7 +175,7 @@ internal class AppApi(
             val changes = it.objectValue("values")
             settings.patch(changes, it.flag("confirm"))
             JSONObject().put("changed", JSONArray(changes.keysSet().toList())).put("reloadRequired", true)
-                .put("restartRequired", changes.keysSet().any { key -> key in setOf(Key.APP_THEME, Key.NIGHT_THEME, Key.LIQUID_GLASS, Key.APP_LANGUAGE, Key.LOG_LEVEL, Key.LOG_BUF_SIZE, Key.TRUST_USER_CERTIFICATES) })
+                .put("restartRequired", changes.keysSet().any { key -> key in setOf(Key.APP_THEME, Key.NIGHT_THEME, Key.MATERIAL_YOU, Key.LIQUID_GLASS, Key.GLASS_OPACITY, Key.GLASS_BLUR, Key.APP_LANGUAGE, Key.LOG_LEVEL, Key.LOG_BUF_SIZE, Key.TRUST_USER_CERTIFICATES) })
         }
         automationCommands()
         tailscaleCommands()
@@ -187,7 +188,7 @@ internal class AppApi(
         command("webdav.upload", "Upload a full backup to the configured WebDAV server", "includeSecrets confirm") {
             it.secrets()
             it.confirm()
-            runtime.job { webdav.upload(backup()) }
+            runtime.job { webdav.upload(backupDocument(profiles = true, rules = true, settings = true)) }
         }
         command("webdav.download", "Download backup content without restoring it", "name includeSecrets") {
             it.secrets()
@@ -222,25 +223,25 @@ internal class AppApi(
         }
         command("backup.export", "Export the existing version-2 backup format, without local API credentials", "includeSecrets") {
             it.secrets()
-            backup()
+            backupDocument(profiles = true, rules = true, settings = true)
         }
-        command("backup.recoveries", "List private recovery backups created before API restores") {
-            val directory = File(context.noBackupFilesDir, "api-recovery")
+        command("backup.recoveries", "List the private copies of all data made before restores from the app or the API; the newest three stay") {
+            val recovery = BackupRecovery(context)
             jsonArray(
-                directory.listFiles().orEmpty().filter { it.isFile && it.extension == "json" }.map { file ->
-                    JSONObject().put("id", file.nameWithoutExtension).put("bytes", file.length()).put("modifiedAt", file.lastModified())
+                recovery.copies().map { copy ->
+                    JSONObject().put("id", copy.id).put("bytes", recovery.copy(copy.id).length()).put("modifiedAt", copy.time)
                 },
             )
         }
-        command("backup.recovery", "Read a private recovery backup without restoring it", "id includeSecrets") {
+        command("backup.recovery", "Read a private copy made before a restore without restoring it", "id includeSecrets") {
             it.secrets()
             val id = it.text("id")
             requireApi(runCatching { UUID.fromString(id).toString() == id }.getOrDefault(false), "Invalid recovery id")
-            val file = File(File(context.noBackupFilesDir, "api-recovery"), "$id.json")
+            val file = BackupRecovery(context).copy(id)
             if (!file.isFile) reject("not_found", "Recovery backup does not exist")
             JSONObject(file.inputStream().use { input -> input.readTextBounded(MAX_BACKUP_BYTES) })
         }
-        command("backup.restore", "Restore selected sections after saving a private recovery backup; requires a stopped service", "content profiles rules settings confirm") {
+        command("backup.restore", "Restore selected sections after saving and verifying a private copy of all data; requires a stopped service", "content profiles rules settings confirm") {
             it.confirm()
             requireStopped()
             val content = it.objectValue("content")
@@ -251,50 +252,27 @@ internal class AppApi(
             requireApi(profiles || rules || settings, "Select at least one backup section")
             requireApi((!profiles || (content.has("profiles") && content.has("groups"))) && (!rules || content.has("rules")) && (!settings || content.has("settings")), "A selected section is missing")
             val validate = object : BackupRestoreOperations {
-                override suspend fun replaceProfiles(profiles: List<ProxyEntity>, groups: List<ProxyGroup>) {
+                override suspend fun replace(decoded: DecodedBackup, prepared: Closeable?, copy: (current: JSONObject) -> Unit): () -> Unit {
+                    val profiles = decoded.profiles.orEmpty()
+                    val groups = decoded.groups.orEmpty()
                     requireApi(profiles.all { profile -> profile.id > 0 && groups.any { group -> group.id == profile.groupId } }, "Invalid profile/group references")
                     requireApi(profiles.map { it.id }.distinct().size == profiles.size && groups.map { it.id }.distinct().size == groups.size, "Duplicate backup identities")
                     profiles.forEach { profile -> KryoConverters.serialize(profile.requireBean()) }
-                }
-                override suspend fun replaceRules(rules: List<RuleEntity>) = Unit
-                override suspend fun replaceSettings(settings: List<KeyValuePair>) {
-                    settings.forEach { pair -> pair.boolean ?: pair.float ?: pair.long ?: pair.string ?: pair.stringSet }
+                    decoded.settings?.forEach { pair -> pair.boolean ?: pair.float ?: pair.long ?: pair.string ?: pair.stringSet }
+                    return {}
                 }
             }
             restoreBackup(content, profiles, rules, settings, validate)
-            val directory = File(context.noBackupFilesDir, "api-recovery").apply { check(isDirectory || mkdirs()) }
-            val recoveryId = UUID.randomUUID().toString()
-            val recovery = File(directory, "$recoveryId.json")
-            val bytes = backup().toString().toByteArray(Charsets.UTF_8)
-            // The safety copy has to be readable by backup.recovery before anything is replaced.
-            requireApi(bytes.size <= MAX_BACKUP_BYTES, "The current data is larger than a restore can read back; nothing was changed")
-            recovery.outputStream().use { output ->
-                output.write(bytes)
-                output.fd.sync()
+            val recoveryId = try {
+                // A screen restore may run first; the service still has to be stopped when this one writes.
+                BackupRecovery(context).restore(content, BackupSections(profiles, rules, settings), confirmStopped = { requireStopped() }) { requireStopped() }
+            } catch (e: RestartPendingException) {
+                reject("restart_pending", e.message.orEmpty())
+            } catch (e: RestoreTooLargeException) {
+                reject("invalid_parameters", "${e.message}; nothing was changed")
+            } catch (e: RestoreFailedException) {
+                reject("restore_failed", "Restore did not finish; read backup.recovery with id=${e.recoveryId} before retrying")
             }
-            check(recovery.readBytes().contentEquals(bytes))
-            // Each copy holds credentials, so only the newest ones stay. Their times only count up, whatever the clock does
-            // (restores run one at a time), so the order of the copies is the order of the restores.
-            val older = directory.listFiles().orEmpty().filter { it.isFile && it.extension == "json" && it != recovery }
-            older.maxOfOrNull { it.lastModified() }?.let { last ->
-                if (recovery.lastModified() <= last) check(recovery.setLastModified(last + 1000))
-            }
-            // A failed restore leaves a mix of old and new sections. The copy taken before the first of a run of failed
-            // restores is the last one of the data as it was: it stays until a restore finishes. Of the others, the newest
-            // ones stay.
-            val baseline = File(directory, BASELINE_RECOVERY)
-            val baselineCopy = baseline.takeIf { it.isFile }?.readText()?.let { File(directory, "$it.json") }
-            fun prune(keep: File?) = older.filter { it != keep }.sortedByDescending { it.lastModified() }
-                .drop(KEPT_RECOVERY_BACKUPS - 1).forEach { it.delete() }
-            try {
-                restoreBackup(content, profiles, rules, settings, DatabaseBackupRestoreOperations)
-            } catch (_: Exception) {
-                if (baselineCopy?.isFile != true) baseline.writeText(recoveryId)
-                prune(keep = baselineCopy)
-                reject("restore_failed", "Restore did not finish; read backup.recovery with id=$recoveryId before retrying")
-            }
-            baseline.delete()
-            prune(keep = null)
             ProfileManager.ruleIterator { onCleared() }
             ProfileDatabase.groupDao.allGroups().forEach { group -> GroupManager.postReload(group.id) }
             JSONObject().put("restored", true).put("recoveryId", recoveryId).put("restartRequired", true)
@@ -969,14 +947,5 @@ internal class AppApi(
                     saved.content.optJSONArray("rules")?.objects().orEmpty().any { it.optLong("outbound") in ids }
             }
         if (referenced) reject("referenced", "Remove references from chains, groups, routing or automation before deleting")
-    }
-    private suspend fun backup(): JSONObject {
-        DataStore.configurationStore.awaitWrites()
-        val profiles = profilesForBackup()
-        return JSONObject().put("version", BackupFormatV2.versionFor(profiles))
-            .put("profiles", BackupFormatV2.encodeProfiles(profiles))
-            .put("groups", BackupFormatV2.encodeGroups(ProfileDatabase.groupDao.allGroups()))
-            .put("rules", BackupFormatV2.encodeRules(ProfileDatabase.rulesDao.allRules()))
-            .put("settings", BackupFormatV2.encodeSettings(PublicDatabase.kvPairDao.all()))
     }
 }

@@ -1,19 +1,24 @@
 package xyz.nekobyte.nekobox.ui
 
+import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
 import android.provider.OpenableColumns
+import android.text.format.DateUtils
 import android.view.View
+import android.widget.Button
+import android.widget.CheckBox
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.annotation.StringRes
+import androidx.annotation.VisibleForTesting
 import androidx.appcompat.app.AlertDialog
 import androidx.core.content.FileProvider
 import androidx.core.view.isVisible
+import androidx.fragment.app.FragmentActivity
 import androidx.lifecycle.lifecycleScope
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.google.android.material.snackbar.Snackbar
-import com.jakewharton.processphoenix.ProcessPhoenix
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -35,17 +40,13 @@ import xyz.nekobyte.nekobox.BuildConfig
 import xyz.nekobyte.nekobox.NekoBox
 import xyz.nekobyte.nekobox.R
 import xyz.nekobyte.nekobox.database.*
-import xyz.nekobyte.nekobox.database.preference.PublicDatabase
 import xyz.nekobyte.nekobox.databinding.LayoutBackupBinding
 import xyz.nekobyte.nekobox.databinding.LayoutImportBinding
 import xyz.nekobyte.nekobox.databinding.LayoutProgressBinding
-import xyz.nekobyte.nekobox.fmt.tailscale.profilesForBackup
 import xyz.nekobyte.nekobox.ktx.*
-import java.io.BufferedInputStream
 import java.io.File
 import java.io.IOException
 import java.util.*
-import java.util.zip.ZipInputStream
 import kotlin.coroutines.resume
 
 private suspend fun Call.awaitResponse(): Response = suspendCancellableCoroutine { continuation ->
@@ -70,7 +71,25 @@ internal fun backupFileName(now: Date = Date()): String {
     return "nekobox_backup_$timestamp.json"
 }
 
+/**
+ * What a failed restore says: only a failure that began to write leaves sections replaced (and names the copy made
+ * before it); one after the VPN was asked to stop says so, since the stop changed something (the automation pause),
+ * and says it stopped only when it was seen Stopped.
+ */
+@StringRes
+internal fun restoreFailureText(failure: Exception, stopRequested: Boolean, stopped: Boolean) = when {
+    failure is RestoreFailedException -> R.string.restore_partial
+    stopped -> R.string.restore_stopped_nothing_restored
+    stopRequested -> R.string.restore_asked_stop_nothing_restored
+    else -> R.string.restore_nothing_changed
+}
+
 class BackupFragment : NamedFragment(R.layout.layout_backup) {
+    companion object {
+        // Device tests stay in the process a restore would restart.
+        @VisibleForTesting
+        internal var restartAfterRestore: (Context) -> Unit = ::triggerFullRestart
+    }
 
     private var pendingExportData: ByteArray? = null
     private var isBackupInProgress = false
@@ -97,6 +116,11 @@ class BackupFragment : NamedFragment(R.layout.layout_backup) {
     }
 
     override fun name0() = app.getString(R.string.backup)
+
+    override fun onResume() {
+        super.onResume()
+        showCopies()
+    }
 
     var content = ""
     private val exportSettings = registerForActivityResult(ActivityResultContracts.CreateDocument()) { data ->
@@ -486,86 +510,7 @@ class BackupFragment : NamedFragment(R.layout.layout_backup) {
 
                 Logs.d("WebDAV restore - Successfully downloaded backup file, size: ${content.size}")
 
-                // process the content based on file type
-                val backupContent = if (latestBackup.endsWith(".zip")) {
-                    // ZIP file handling
-                    ZipInputStream(content.inputStream()).use { zis ->
-                        zis.nextEntry?.let { entry ->
-                            if (entry.name.endsWith(".json")) {
-                                zis.readBytesBounded(MAX_BACKUP_BYTES).toString(Charsets.UTF_8)
-                            } else {
-                                throw Exception("Invalid backup file format")
-                            }
-                        } ?: throw Exception("Invalid backup file format")
-                    }
-                } else {
-                    // JSON file handling
-                    content.toString(Charsets.UTF_8)
-                }
-
-                // parse and import the backup data
-                val json = JSONObject(backupContent)
-                onMainDispatcher {
-                    // if the Fragment has been destroyed, cancel the restore operation
-                    if (!isAdded) {
-                        MessageStore.showMessage(activity, R.string.restore_cancelled)
-                        return@onMainDispatcher
-                    }
-
-                    val import = LayoutImportBinding.inflate(layoutInflater)
-                    if (!json.has("profiles")) {
-                        import.backupConfigurations.isVisible = false
-                    }
-                    if (!json.has("rules")) {
-                        import.backupRules.isVisible = false
-                    }
-                    if (!json.has("settings")) {
-                        import.backupSettings.isVisible = false
-                    }
-
-                    MaterialAlertDialogBuilder(requireContext()).setTitle(R.string.backup_import)
-                        .setView(import.root)
-                        .setPositiveButton(R.string.backup_import) { _, _ ->
-                            NekoBox.stopService()
-
-                            val binding = LayoutProgressBinding.inflate(layoutInflater)
-                            binding.content.text = getString(R.string.backup_importing)
-                            val dialog = AlertDialog.Builder(requireContext())
-                                .setView(binding.root)
-                                .setCancelable(false)
-                                .show()
-                            runOnDefaultDispatcher {
-                                runCatching {
-                                    // check again whether it has been canceled
-                                    if (!isAdded) {
-                                        MessageStore.showMessage(activity, R.string.restore_cancelled)
-                                        return@runOnDefaultDispatcher
-                                    }
-                                    finishImport(
-                                        json,
-                                        import.backupConfigurations.isChecked,
-                                        import.backupRules.isChecked,
-                                        import.backupSettings.isChecked,
-                                    )
-                                    ProcessPhoenix.triggerRebirth(
-                                        activity,
-                                        Intent(activity, MainActivity::class.java),
-                                    )
-                                }.onFailure {
-                                    Logs.w(it)
-                                    onMainDispatcher {
-                                        MessageStore.showMessage(activity, it.readableMessage)
-                                    }
-                                }
-
-                                onMainDispatcher {
-                                    dialog.dismiss()
-                                }
-                            }
-                        }
-                        .setNegativeButton(android.R.string.cancel, null)
-                        .show()
-                }
+                confirmRestore(decodeBackupArchive(content.inputStream(), latestBackup))
             } catch (e: Exception) {
                 Logs.w(e)
                 onMainDispatcher {
@@ -582,29 +527,7 @@ class BackupFragment : NamedFragment(R.layout.layout_backup) {
         rule: Boolean,
         setting: Boolean,
         format: BackupArchiveFormat,
-    ): ByteArray {
-        if (setting) {
-            // configurationStore writes are async write-through; drain pending commits so a
-            // just-changed setting is present in the backup rather than only in the live snapshot.
-            DataStore.configurationStore.awaitWrites()
-        }
-        val profiles = if (profile) profilesForBackup() else emptyList()
-        val out = JSONObject().apply {
-            put("version", BackupFormatV2.versionFor(profiles))
-            if (profile) {
-                put("profiles", BackupFormatV2.encodeProfiles(profiles))
-                put("groups", BackupFormatV2.encodeGroups(ProfileDatabase.groupDao.allGroups()))
-            }
-            if (rule) {
-                put("rules", BackupFormatV2.encodeRules(ProfileDatabase.rulesDao.allRules()))
-            }
-            if (setting) {
-                put("settings", BackupFormatV2.encodeSettings(PublicDatabase.kvPairDao.all()))
-            }
-        }
-
-        return encodeBackupArchive(out.toStringPretty(), format)
-    }
+    ): ByteArray = encodeBackupArchive(backupDocument(profile, rule, setting).toStringPretty(), format)
 
     val importFile = registerForActivityResult(ActivityResultContracts.GetContent()) { file ->
         if (file != null) {
@@ -633,67 +556,7 @@ class BackupFragment : NamedFragment(R.layout.layout_backup) {
         }
 
         try {
-            val content = requireContext().contentResolver.openInputStream(file)!!.use { input ->
-                if (fileName.endsWith(".zip")) {
-                    ZipInputStream(BufferedInputStream(input)).use { zis ->
-                        zis.nextEntry?.let { entry ->
-                            if (entry.name.endsWith(".json")) {
-                                zis.readBytesBounded(MAX_BACKUP_BYTES).toString(Charsets.UTF_8)
-                            } else {
-                                throw Exception("Invalid backup file format")
-                            }
-                        } ?: throw Exception("Invalid backup file format")
-                    }
-                } else {
-                    input.readBytesBounded(MAX_BACKUP_BYTES).toString(Charsets.UTF_8)
-                }
-            }
-
-            val json = JSONObject(content)
-            onMainDispatcher {
-                val import = LayoutImportBinding.inflate(layoutInflater)
-                if (!json.has("profiles")) {
-                    import.backupConfigurations.isVisible = false
-                }
-                if (!json.has("rules")) {
-                    import.backupRules.isVisible = false
-                }
-                if (!json.has("settings")) {
-                    import.backupSettings.isVisible = false
-                }
-                MaterialAlertDialogBuilder(requireContext()).setTitle(R.string.backup_import)
-                    .setView(import.root)
-                    .setPositiveButton(R.string.backup_import) { _, _ ->
-                        NekoBox.stopService()
-
-                        val binding = LayoutProgressBinding.inflate(layoutInflater)
-                        binding.content.text = getString(R.string.backup_importing)
-                        val dialog = AlertDialog.Builder(requireContext())
-                            .setView(binding.root)
-                            .setCancelable(false)
-                            .show()
-                        runOnDefaultDispatcher {
-                            runCatching {
-                                finishImport(
-                                    json,
-                                    import.backupConfigurations.isChecked,
-                                    import.backupRules.isChecked,
-                                    import.backupSettings.isChecked,
-                                )
-                                // The data is written: restart even if the screen was rebuilt meanwhile.
-                                triggerFullRestart(activity)
-                            }.onFailure {
-                                Logs.w(it)
-                                onMainDispatcher {
-                                    dialog.dismiss()
-                                    MessageStore.showMessage(activity, it.readableMessage)
-                                }
-                            }
-                        }
-                    }
-                    .setNegativeButton(android.R.string.cancel, null)
-                    .show()
-            }
+            confirmRestore(requireContext().contentResolver.openInputStream(file)!!.use { decodeBackupArchive(it, fileName) })
         } catch (e: Exception) {
             Logs.w(e)
             onMainDispatcher {
@@ -702,14 +565,124 @@ class BackupFragment : NamedFragment(R.layout.layout_backup) {
         }
     }
 
-    suspend fun finishImport(content: JSONObject, profile: Boolean, rule: Boolean, setting: Boolean) {
-        restoreBackup(
-            content,
-            profile,
-            rule,
-            setting,
-            DatabaseBackupRestoreOperations,
-        )
+    /**
+     * The restore dialog of files, WebDAV and copies made before a restore: each section the backup has, with its size,
+     * and what replacing profiles costs Tailscale profiles.
+     */
+    private suspend fun confirmRestore(content: JSONObject, title: String = app.getString(R.string.backup_import)) {
+        val activity = requireActivity()
+        val preview = previewBackup(content)
+        onMainDispatcher {
+            if (!isAdded) {
+                MessageStore.showMessage(activity, R.string.restore_cancelled)
+                return@onMainDispatcher
+            }
+            val import = LayoutImportBinding.inflate(layoutInflater)
+            fun section(box: CheckBox, size: String?) {
+                box.isVisible = size != null
+                if (size != null) box.text = getString(R.string.backup_section_size, box.text, size)
+            }
+            section(
+                import.backupConfigurations,
+                preview.profiles?.let { profiles ->
+                    val groups = preview.groups ?: 0
+                    getString(R.string.backup_profiles_in_groups, resources.getQuantityString(R.plurals.group_profiles, profiles, profiles), resources.getQuantityString(R.plurals.backup_groups, groups, groups))
+                },
+            )
+            section(import.backupRules, preview.rules?.toString())
+            section(import.backupSettings, preview.settings?.toString())
+            // Shown whenever profiles are replaced: another restore may add a Tailscale profile before this one runs.
+            fun showWarning() {
+                import.tailscaleWarning.isVisible = import.backupConfigurations.isVisible && import.backupConfigurations.isChecked
+            }
+            showWarning()
+            import.backupConfigurations.setOnCheckedChangeListener { _, _ -> showWarning() }
+            MaterialAlertDialogBuilder(requireContext()).setTitle(title)
+                .setView(import.root)
+                .setPositiveButton(R.string.backup_import) { _, _ ->
+                    fun CheckBox.selected() = isVisible && isChecked
+                    val sections = BackupSections(import.backupConfigurations.selected(), import.backupRules.selected(), import.backupSettings.selected())
+                    runRestore(activity, BackupRecovery(activity), content, sections)
+                }
+                .setNegativeButton(android.R.string.cancel, null)
+                .show()
+        }
+    }
+
+    /**
+     * Restores behind a progress dialog. The VPN is asked to stop only once the sections decoded, and the restore waits
+     * until it has; the copy is made in the restore's transaction after that. Then the app restarts. A failure says
+     * what changed.
+     */
+    private fun runRestore(activity: FragmentActivity, recovery: BackupRecovery, content: JSONObject, sections: BackupSections) {
+        val binding = LayoutProgressBinding.inflate(layoutInflater)
+        binding.content.text = getString(R.string.backup_importing)
+        val dialog = AlertDialog.Builder(activity)
+            .setView(binding.root)
+            .setCancelable(false)
+            .show()
+        runOnDefaultDispatcher {
+            var stopRequested = false
+            var stopped = false
+            val failure = try {
+                recovery.restore(content, sections, restartAfter = true, confirmStopped = { awaitServiceStopped() }) {
+                    stopRequested = true
+                    onMainDispatcher { NekoBox.stopService() }
+                    awaitServiceStopped()
+                    stopped = true
+                }
+                null
+            } catch (e: Exception) {
+                Logs.w(e)
+                e
+            }
+            // The data is written: restart first, whatever happens to the screen meanwhile.
+            if (failure == null) restartAfterRestore(activity)
+            val message = when (failure) {
+                null -> null
+
+                is RestoreFailedException -> {
+                    val made = recovery.copies().firstOrNull { it.id == failure.recoveryId }?.time ?: System.currentTimeMillis()
+                    activity.getString(R.string.restore_partial, failure.readableMessage, DateUtils.formatDateTime(activity, made, DateUtils.FORMAT_SHOW_DATE or DateUtils.FORMAT_SHOW_TIME))
+                }
+
+                else -> activity.getString(restoreFailureText(failure, stopRequested, stopped), failure.readableMessage)
+            }
+            onMainDispatcher {
+                dialog.dismiss()
+                showCopies()
+                message?.let { MessageStore.showMessage(activity, it) }
+            }
+        }
+    }
+
+    /** Lists the copies made before a restore, newest first; restoring one goes through [confirmRestore]. */
+    private fun showCopies() {
+        val root = view ?: return
+        val activity = requireActivity()
+        val recovery = BackupRecovery(activity)
+        viewLifecycleOwner.lifecycleScope.launch {
+            val copies = withContext(Dispatchers.IO) { recovery.copies() }
+            val binding = LayoutBackupBinding.bind(root)
+            binding.restoreCopies.isVisible = copies.isNotEmpty()
+            binding.restoreCopyList.removeAllViews()
+            for (copy in copies) {
+                val made = getString(R.string.restore_copy_made, DateUtils.formatDateTime(activity, copy.time, DateUtils.FORMAT_SHOW_DATE or DateUtils.FORMAT_SHOW_TIME))
+                val button = layoutInflater.inflate(R.layout.layout_restore_copy, binding.restoreCopyList, false) as Button
+                button.text = made
+                button.setOnClickListener {
+                    runOnDefaultDispatcher {
+                        try {
+                            confirmRestore(recovery.readCopy(copy.id), made)
+                        } catch (e: Exception) {
+                            Logs.w(e)
+                            onMainDispatcher { MessageStore.showMessage(activity, e.readableMessage) }
+                        }
+                    }
+                }
+                binding.restoreCopyList.addView(button)
+            }
+        }
     }
 
     private fun showMessage(message: String) {

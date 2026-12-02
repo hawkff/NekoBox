@@ -230,7 +230,7 @@ class GlassDrawable(
                 from,
                 0f,
                 to,
-                intArrayOf(ColorUtils.setAlphaComponent(canvasColor, 0xF0), ColorUtils.setAlphaComponent(canvasColor, 0xD6), Color.TRANSPARENT),
+                intArrayOf(ColorUtils.setAlphaComponent(canvasColor, SHARP_BAND_EDGE), ColorUtils.setAlphaComponent(canvasColor, SHARP_BAND_SOLID), Color.TRANSPARENT),
                 floatArrayOf(0f, solid, 1f),
                 Shader.TileMode.CLAMP,
             )
@@ -335,14 +335,19 @@ class GlassDrawable(
     }
 }
 
-/** The two effects live glass draws with, the frost's blur and the glass shader, for [WarmUp] to draw once ahead of a first frame. */
+/** The canvas over sharp content in the band, at the screen edge and at the end of the solid part: dense enough to read the status bar and controls over it. */
+private const val SHARP_BAND_EDGE = 0xF0
+private const val SHARP_BAND_SOLID = 0xD6
+
+/** The two effects live glass draws with, the frost's blur (none while In-app blur is off) and the glass shader, for [WarmUp] to draw once ahead of a first frame. */
 @RequiresApi(33)
-internal fun liveGlassEffects(res: Resources): List<RenderEffect> {
-    val blur = res.getDimension(R.dimen.glass_blur) * LiveGlass.FROST
-    return listOf(
-        RenderEffect.createBlurEffect(blur, blur, Shader.TileMode.CLAMP),
-        RenderEffect.createRuntimeShaderEffect(LiveGlass.shader(res), "content"),
-    )
+internal fun liveGlassEffects(res: Resources): Pair<RenderEffect?, RenderEffect> = frostBlur(res) to RenderEffect.createRuntimeShaderEffect(LiveGlass.shader(res), "content")
+
+/** The In-app blur at the frosted copy's scale; null at 0, where the copy is shown as it is. */
+@RequiresApi(33)
+private fun frostBlur(res: Resources): RenderEffect? {
+    val radius = Glass.blurDp * res.displayMetrics.density * LiveGlass.FROST
+    return if (radius > 0f) RenderEffect.createBlurEffect(radius, radius, Shader.TileMode.CLAMP) else null
 }
 
 /**
@@ -354,12 +359,12 @@ internal fun liveGlassEffects(res: Resources): List<RenderEffect> {
  */
 @RequiresApi(33)
 internal class SharedFrost(res: Resources) {
-    private val blur = res.getDimension(R.dimen.glass_blur) * LiveGlass.FROST
-    private val node = RenderNode("glass frost").apply {
-        setRenderEffect(RenderEffect.createBlurEffect(blur, blur, Shader.TileMode.CLAMP))
-    }
+    private val node = RenderNode("glass frost").apply { setRenderEffect(frostBlur(res)) }
     private val parts = HashMap<View, RectF>()
-    private var made = -1L
+
+    /** The backdrop's [GlassBackdrop.changes] when the frost was last recorded. */
+    var made = -1L
+        private set
     private val window = IntArray(4)
 
     /**
@@ -410,7 +415,7 @@ private class LiveGlass private constructor(
     private val node = RenderNode("glass")
 
     // The frost and the bend reach past the panes, so the copy covers that much more.
-    private val margin = res.getDimension(R.dimen.glass_blur) + res.getDimension(R.dimen.glass_refraction)
+    private val margin = Glass.blurDp * res.displayMetrics.density + res.getDimension(R.dimen.glass_refraction)
     private val hostInWindow = IntArray(2)
     private val backdropInWindow = IntArray(2)
     private val area = RectF()
@@ -531,7 +536,8 @@ private class LiveGlass private constructor(
         fun shader(res: Resources) = RuntimeShader(LIQUID).apply {
             setFloatUniform("bezel", res.getDimension(R.dimen.glass_bezel))
             setFloatUniform("refraction", res.getDimension(R.dimen.glass_refraction))
-            setFloatUniform("dims", 0.62f, 0.4f)
+            // Frosted content needs less canvas over it than content shown sharp while In-app blur is off.
+            if (Glass.blurDp > 0) setFloatUniform("dims", 0.62f, 0.4f) else setFloatUniform("dims", SHARP_BAND_EDGE / 255f, SHARP_BAND_SOLID / 255f)
         }
 
         /**

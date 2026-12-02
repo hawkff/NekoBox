@@ -8,7 +8,10 @@ import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertThrows
+import org.junit.Rule
 import org.junit.Test
+import org.junit.rules.TemporaryFolder
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
@@ -19,10 +22,53 @@ import xyz.nekobyte.nekobox.database.RuleEntity
 import xyz.nekobyte.nekobox.database.preference.KeyValuePair
 import xyz.nekobyte.nekobox.fmt.socks.SOCKSBean
 import xyz.nekobyte.nekobox.utils.Util
+import java.io.Closeable
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35], application = Application::class)
 class BackupRestoreCoordinatorTest {
+    @get:Rule
+    val files = TemporaryFolder()
+
+    @Test
+    fun v1JsonAndZipFilesPreviewTheirSectionsAndRestoreLikeV2() = runTest {
+        val expected = FakeOperations().also { restoreBackup(backup(BackupFormatV2.VERSION), true, true, true, it) }.snapshot()
+        for ((format, name) in listOf(BackupArchiveFormat.JSON to "nekobox_backup_20230101_000000.json", BackupArchiveFormat.ZIP to "nekobox_backup_1.4.3_20230101_000000.zip")) {
+            // Written as the releases before version 2 wrote them: Parcel strings, plain or as the one entry of a ZIP.
+            val file = files.newFile(name).apply { writeBytes(encodeBackupArchive(backup(1).toString(), format)) }
+            val content = file.inputStream().use { decodeBackupArchive(it, file.name) }
+
+            assertEquals(name, BackupPreview(profiles = 1, groups = 1, rules = 1, settings = 1), previewBackup(content))
+            val operations = FakeOperations()
+            restoreBackup(content, true, true, true, operations)
+            assertEquals(name, expected, operations.snapshot())
+        }
+    }
+
+    @Test
+    fun v2PreviewCountsEachSectionAndLeavesMissingOnesOut() {
+        val content = backup(BackupFormatV2.VERSION).apply {
+            getJSONArray("profiles").put(getJSONArray("profiles").getJSONObject(0))
+            getJSONArray("settings").put(BackupFormatV2.encodeSetting(KeyValuePair("second-setting").put("value")))
+            remove("rules")
+        }
+
+        assertEquals(BackupPreview(profiles = 2, groups = 1, rules = null, settings = 2), previewBackup(content))
+    }
+
+    @Test
+    fun anUnsupportedVersionIsRefusedByPreviewAndRestoreWithoutAnyWrite() = runTest {
+        // Only a missing version means version 1; one written as 2.5, "2" or null is not a version this app wrote.
+        for (version in listOf<Any>(0, 4, 99, 2.5, "2", JSONObject.NULL)) {
+            val content = backup(BackupFormatV2.VERSION).put("version", version)
+            assertThrows("$version", IllegalStateException::class.java) { previewBackup(content) }
+            val operations = FakeOperations()
+            val before = operations.snapshot()
+            assertNotNull("$version", runCatching { restoreBackup(content, true, true, true, operations) }.exceptionOrNull())
+            assertEquals("$version", emptyList<String>(), operations.calls)
+            assertEquals("$version", before, operations.snapshot())
+        }
+    }
 
     @Test
     fun allSelected_commitsProfilesRulesSettingsInOrder() = runTest {
@@ -67,37 +113,6 @@ class BackupRestoreCoordinatorTest {
     }
 
     @Test
-    fun rulesFailure_occursAfterProfilesCommitAndPreventsSettings() = runTest {
-        val operations = FakeOperations(failAt = "rules")
-        val initialRules = operations.rules
-        val initialSettings = operations.settings
-
-        val failure = restoreFailure(operations)
-
-        assertNotNull(failure)
-        assertEquals(listOf("profiles", "rules"), operations.calls)
-        assertEquals(listOf(10L), operations.profiles.map { it.id })
-        assertEquals(listOf(20L), operations.groups.map { it.id })
-        assertEquals(initialRules, operations.rules)
-        assertEquals(initialSettings, operations.settings)
-    }
-
-    @Test
-    fun settingsFailure_occursAfterProfilesAndRulesCommit() = runTest {
-        val operations = FakeOperations(failAt = "settings")
-        val initialSettings = operations.settings
-
-        val failure = restoreFailure(operations)
-
-        assertNotNull(failure)
-        assertEquals(listOf("profiles", "rules", "settings"), operations.calls)
-        assertEquals(listOf(10L), operations.profiles.map { it.id })
-        assertEquals(listOf(20L), operations.groups.map { it.id })
-        assertEquals(listOf("synthetic-rule"), operations.rules.map { it.name })
-        assertEquals(initialSettings, operations.settings)
-    }
-
-    @Test
     fun malformedSelectedProfilesGroupsRulesOrSettings_causeZeroOperations() = runTest {
         for (section in listOf("profiles", "groups", "rules", "settings")) {
             val operations = FakeOperations()
@@ -113,6 +128,25 @@ class BackupRestoreCoordinatorTest {
             assertNotNull("Expected malformed $section to fail", failure)
             assertEquals("No operation may run for malformed $section", emptyList<String>(), operations.calls)
             assertEquals(initialState, operations.snapshot())
+        }
+    }
+
+    @Test
+    fun aBackupWithoutAVersionIsVersion1() = runTest {
+        val operations = FakeOperations()
+        restoreBackup(backup(1).apply { remove("version") }, true, true, true, operations)
+        assertEquals(listOf("profiles", "rules", "settings"), operations.calls)
+    }
+
+    @Test
+    fun aRepeatedSettingFailsBeforeAnyWrite() = runTest {
+        // Both rows decode, but the second insert would fail after the profiles and rules were replaced.
+        for (version in listOf(1, BackupFormatV2.VERSION)) {
+            val settings = listOf(KeyValuePair("repeated").put("first"), KeyValuePair("repeated").put("second"))
+            val content = backup(version).put("settings", if (version == 1) encodeParcels(settings) else BackupFormatV2.encodeSettings(settings))
+            val operations = FakeOperations()
+            assertNotNull(runCatching { restoreBackup(content, true, true, true, operations) }.exceptionOrNull())
+            assertEquals(emptyList<String>(), operations.calls)
         }
     }
 
@@ -311,23 +345,24 @@ class BackupRestoreCoordinatorTest {
         var rules = listOf(RuleEntity(id = 902L, name = "existing-rule"))
         var settings = listOf(KeyValuePair("existing-setting").put("existing-value"))
 
-        override suspend fun replaceProfiles(profiles: List<ProxyEntity>, groups: List<ProxyGroup>) {
-            calls += "profiles"
-            failIfRequested("profiles")
-            this.profiles = profiles
-            this.groups = groups
-        }
-
-        override suspend fun replaceRules(rules: List<RuleEntity>) {
-            calls += "rules"
-            failIfRequested("rules")
-            this.rules = rules
-        }
-
-        override suspend fun replaceSettings(settings: List<KeyValuePair>) {
-            calls += "settings"
-            failIfRequested("settings")
-            this.settings = settings
+        override suspend fun replace(decoded: DecodedBackup, prepared: Closeable?, copy: (current: JSONObject) -> Unit): () -> Unit {
+            decoded.profiles?.let {
+                calls += "profiles"
+                failIfRequested("profiles")
+                profiles = it
+                groups = decoded.groups!!
+            }
+            decoded.rules?.let {
+                calls += "rules"
+                failIfRequested("rules")
+                rules = it
+            }
+            decoded.settings?.let {
+                calls += "settings"
+                failIfRequested("settings")
+                settings = it
+            }
+            return {}
         }
 
         fun snapshot() = listOf(

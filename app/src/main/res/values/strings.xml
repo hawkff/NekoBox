@@ -10,6 +10,7 @@
     <string name="theme">Theme</string>
     <string name="theme_dynamic">Dynamic (Material You)</string>
     <string name="theme_dark_high_contrast">Dark High Contrast</string>
+    <string name="theme_amoled">AMOLED (pure black)</string>
     <string name="theme_dracula_m3">Dracula</string>
     <string name="theme_nord">Nord</string>
     <string name="theme_monokai">Monokai</string>
@@ -93,6 +94,8 @@
     <string name="settings_notification_summary">Speed updates, traffic statistics, notification content</string>
     <string name="settings_advanced">Advanced</string>
     <string name="settings_advanced_summary">Reports, logging, custom config, reset, cache</string>
+    <string name="settings_search_hint">Search settings</string>
+    <string name="settings_search_no_results">No matching settings</string>
     <string name="cag_ws">WebSocket settings</string>
     <string name="ws_max_early_data" translatable="false">Max early data</string>
     <string name="speed_interval">Speed update interval</string>
@@ -780,7 +783,7 @@
     <string name="backup_not_file">Not a backup file: expected .json or .zip, not %s</string>
     <string name="backup_too_large">This backup is %1$s, larger than the %2$s a restore can read.</string>
     <string name="backup_import">Import</string>
-    <string name="backup_import_summary">Importing will overwrite the existing data.</string>
+    <string name="backup_import_summary">Importing replaces the selected sections. A copy of all current data is kept on this device first, under Copies made before a restore.</string>
     <string name="backup_importing">Importing…</string>
 
     <string name="packet_encoding">Packet encoding</string>
@@ -810,6 +813,15 @@
     <string name="show_bottom_bar">Bottom bar on every screen</string>
     <string name="show_bottom_bar_sum">Keep the connect button and speeds on every screen</string>
     <string name="liquid_glass">Liquid glass</string>
+    <string name="glass_opacity">Glass opacity</string>
+    <string name="glass_opacity_clearer">Clearer</string>
+    <string name="glass_opacity_standard">Standard</string>
+    <string name="glass_opacity_denser">Denser</string>
+    <string name="glass_opacity_densest">Densest</string>
+    <string name="glass_blur">In-app blur</string>
+    <string name="glass_blur_light">Light</string>
+    <string name="glass_blur_standard">Standard</string>
+    <string name="glass_blur_strong">Strong</string>
     <string name="utls_fingerprint">uTLS fingerprint</string>
     <string name="custom_outbound_json">Custom outbound JSON</string>
     <string name="custom_config_json">Custom config JSON</string>
@@ -906,6 +918,22 @@
     <string name="backup_in_progress">Backup is already in progress</string>
     <string name="restore_in_progress">Restore is already in progress</string>
     <string name="restore_cancelled">Restore operation canceled</string>
+    <string name="backup_section_size">%1$s (%2$s)</string>
+    <string name="backup_profiles_in_groups">%1$s in %2$s</string>
+    <plurals name="backup_groups">
+        <item quantity="one">%d group</item>
+        <item quantity="other">%d groups</item>
+    </plurals>
+    <string name="restore_nothing_changed">Nothing was restored or changed: %s</string>
+    <string name="restore_stopped_nothing_restored">The VPN was stopped for the restore; no backup sections were restored: %s</string>
+    <string name="restore_asked_stop_nothing_restored">The VPN was asked to stop; no backup sections were restored: %s</string>
+    <string name="restore_too_large">After this restore the data could take %1$s, more than the %2$s a copy made before a restore can hold, so no copy could restore it. Restore fewer sections, or remove profiles or settings first.</string>
+    <string name="restore_copy_too_large">The current data takes %1$s, more than the %2$s a copy made before a restore can hold, so no restore can start. Remove some profiles, rules or settings first.</string>
+    <string name="restore_tailscale_identities">Replacing profiles can cost Tailscale profiles their node identity: they then sign in again as new devices. Copies made before a restore do not hold node identities.</string>
+    <string name="restore_copies">Copies made before a restore</string>
+    <string name="restore_copies_summary">Before each restore, all profiles, rules and settings are copied here, on this device only. Each restore attempt adds a copy, unless nothing changed since the last one; after a restore that succeeds, only the newest three are kept. A copy restores like a backup file.</string>
+    <string name="restore_copy_made">Copy made %s</string>
+    <string name="restore_partial">The restore did not finish: %1$s. Some sections may already be replaced; the copy made %2$s, before it, is under Copies made before a restore.</string>
     <string name="ruleset_update_interval">Rule set update interval</string>
     <string name="ruleset_update_interval_summary">How often remote rule sets update, for example 1h or 30m; a bare number is hours. 0 keeps the default of once a day.</string>
     <string name="ruleset_prefix_error">Ruleset format error: must start with rsip: or rssite:</string>
@@ -1220,6 +1248,9 @@
     <string name="widget_chip_switch">Switch to %s</string>
     <string name="widget_chip_connect">Connect to %s</string>
     <string name="widget_chip_selected">%s, selected</string>
+    <string name="material_you">Material You colors</string>
+    <string name="material_you_summary">Accents follow your wallpaper. Legacy colors look like Dynamic.</string>
+    <string name="material_you_dynamic">Dynamic always uses your wallpaper\'s colors</string>
     <string name="widget_material_you">Material You colors for widgets</string>
     <string name="widget_material_you_summary">Widgets take their colors from your wallpaper</string>
 </resources>

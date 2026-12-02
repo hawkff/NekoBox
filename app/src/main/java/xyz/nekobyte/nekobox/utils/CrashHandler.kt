@@ -25,6 +25,7 @@ import kotlin.system.exitProcess
 private val diagnosticSettingKeys = listOf(
     Key.APP_THEME,
     Key.NIGHT_THEME,
+    Key.MATERIAL_YOU,
     Key.SERVICE_MODE,
     Key.METERED_NETWORK,
     Key.SPEED_INTERVAL,

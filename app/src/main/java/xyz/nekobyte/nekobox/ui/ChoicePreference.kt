@@ -48,9 +48,15 @@ open class ChoicePreference @JvmOverloads constructor(context: Context, attrs: A
     /** The row shown as picked. */
     protected open fun checkedIndex() = findIndexOfValue(value)
 
-    /** Saves a picked value; a subclass may ask for more first. */
+    /**
+     * Saves a picked value; a subclass may ask for more first. The row shown can stand in for a stored value no row
+     * offers (see the glass style in SettingsPreferenceFragment): picking it then saves it too.
+     */
     protected open fun choose(newValue: String) {
-        if (newValue != value && callChangeListener(newValue)) value = newValue
+        val stored = if (shouldPersist()) getPersistedString(value) else value
+        if ((newValue == value && newValue == stored) || !callChangeListener(newValue)) return
+        // setValue saves only a change from the value shown.
+        if (newValue != value) value = newValue else persistString(newValue)
     }
 }
 

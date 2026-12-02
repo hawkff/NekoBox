@@ -15,7 +15,9 @@ import android.view.View
 import android.view.inputmethod.EditorInfo
 import android.widget.Toast
 import androidx.core.app.ActivityCompat
+import androidx.core.view.doOnNextLayout
 import androidx.preference.*
+import androidx.recyclerview.widget.RecyclerView
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import xyz.nekobyte.nekobox.Key
@@ -34,6 +36,7 @@ import xyz.nekobyte.nekobox.utils.AppLocale
 import xyz.nekobyte.nekobox.utils.CORE_CRASH_FILE
 import xyz.nekobyte.nekobox.utils.Theme
 import xyz.nekobyte.nekobox.utils.UI_CRASH_FILE
+import xyz.nekobyte.nekobox.widget.glass.Glass
 import java.io.File
 
 /**
@@ -51,7 +54,23 @@ class SettingsPreferenceFragment : PreferenceFragmentCompat() {
         super.onViewCreated(view, savedInstanceState)
 
         listView.layoutManager = FixedLinearLayoutManager(listView)
+        if (savedInstanceState == null) arguments?.getString(ARG_HIGHLIGHT_KEY)?.let(::highlight)
     }
+
+    /** Scrolls to the row of [key] and flashes it; a row hidden here, such as one this Android lacks, is skipped. */
+    private fun highlight(key: String) {
+        if (position(key) == RecyclerView.NO_POSITION) return
+        scrollToPreference(key)
+        listView.doOnNextLayout {
+            // Rows can show above it meanwhile, such as the simulated-location removal on Protection, so look again.
+            val position = position(key).takeIf { it != RecyclerView.NO_POSITION } ?: return@doOnNextLayout
+            val row = listView.findViewHolderForAdapterPosition(position)?.itemView ?: return@doOnNextLayout
+            row.isPressed = true
+            row.postDelayed({ row.isPressed = false }, 1000)
+        }
+    }
+
+    private fun position(key: String) = (listView.adapter as? PreferenceGroup.PreferencePositionCallback)?.getPreferenceAdapterPosition(key) ?: RecyclerView.NO_POSITION
 
     private val reloadListener = Preference.OnPreferenceChangeListener { _, _ ->
         needReload()
@@ -91,6 +110,7 @@ class SettingsPreferenceFragment : PreferenceFragmentCompat() {
         preferenceManager.preferenceDataStore = DataStore.configurationStore
         DataStore.initGlobal()
         setPreferencesFromResource(rootKey?.let(SettingsPages.byKey::get) ?: R.xml.global_preferences, null)
+        for (key in SettingsPages.unavailableKeys()) findPreference<Preference>(key)?.remove()
 
         setupAppearance()
         setupConnection()
@@ -111,6 +131,15 @@ class SettingsPreferenceFragment : PreferenceFragmentCompat() {
             nightTheme?.isEnabled = false
             nightTheme?.summaryProvider = null
             nightTheme?.setSummary(R.string.night_mode_dark_only)
+        }
+        findPreference<SwitchPreference>(Key.MATERIAL_YOU)?.let { materialYou ->
+            if (DataStore.appTheme == Theme.DYNAMIC) {
+                // No switch to show, and the stored value is left alone: a checked state shown here would come back
+                // after the next theme's recreation and save itself there.
+                materialYou.widgetLayoutResource = 0
+                materialYou.isEnabled = false
+                materialYou.setSummary(R.string.material_you_dynamic)
+            }
         }
         findPreference<ThemePickerPreference>(Key.APP_THEME)?.setOnPreferenceChangeListener { _, newTheme ->
             if (DataStore.serviceState.started) {
@@ -160,16 +189,23 @@ class SettingsPreferenceFragment : PreferenceFragmentCompat() {
             Theme.applyNightTheme()
             true
         }
-        // The glass layers are set up when an activity starts, and the bottom bar and each list's room for it
-        // when a screen does; the change is saved before the recreation runs.
-        for (key in listOf(Key.LIQUID_GLASS, Key.SHOW_BOTTOM_BAR)) {
-            findPreference<SwitchPreference>(key)?.setOnPreferenceChangeListener { _, _ ->
+        // The theme's colors and the glass layers are set up when an activity starts, and the bottom bar and each
+        // list's room for it when a screen does; the change is saved before the recreation runs.
+        for (key in listOf(Key.MATERIAL_YOU, Key.LIQUID_GLASS, Key.GLASS_OPACITY, Key.GLASS_BLUR, Key.SHOW_BOTTOM_BAR)) {
+            findPreference<Preference>(key)?.setOnPreferenceChangeListener { _, _ ->
                 ActivityCompat.recreate(requireActivity())
                 true
             }
         }
-        // Wallpaper colors come with Android 12.
-        findPreference<Preference>(Key.WIDGET_MATERIAL_YOU)?.let { if (Build.VERSION.SDK_INT < 31) it.remove() }
+        // A stored glass style no picker offers draws as the default (Glass.setStyle), so its picker shows the default.
+        // The stored value is left alone: it may come from a newer version that offers it.
+        for ((key, default) in listOf(Key.GLASS_OPACITY to Glass.DEFAULT_OPACITY, Key.GLASS_BLUR to Glass.DEFAULT_BLUR_DP)) {
+            findPreference<ChoicePreference>(key)?.takeIf { it.findIndexOfValue(it.value) < 0 }?.apply {
+                isPersistent = false
+                value = "$default"
+                isPersistent = true
+            }
+        }
         findPreference<ChoicePreference>(Key.APP_LANGUAGE)?.setOnPreferenceChangeListener { _, newValue ->
             AppLocale.apply(newValue as String)
             true
@@ -184,10 +220,6 @@ class SettingsPreferenceFragment : PreferenceFragmentCompat() {
         findPreference<Preference>(Key.SERVICE_MODE)?.setOnPreferenceChangeListener { _, _ ->
             if (DataStore.serviceState.started) NekoBox.stopService()
             true
-        }
-        // Android takes a VPN's metered hint from Android 10.
-        findPreference<Preference>(Key.METERED_NETWORK)?.let {
-            if (Build.VERSION.SDK_INT < 29) it.remove()
         }
         findPreference<SwitchPreference>(Key.NETWORK_AUTOMATION)?.setOnPreferenceChangeListener { preference, newValue ->
             NetworkAutomation.onSwitched(preference.context.applicationContext, newValue as Boolean)
@@ -662,5 +694,10 @@ class SettingsPreferenceFragment : PreferenceFragmentCompat() {
             return true
         }
         return false
+    }
+
+    companion object {
+        /** The key of the setting a page opened from a search result scrolls to and highlights. */
+        const val ARG_HIGHLIGHT_KEY = "highlight_key"
     }
 }
