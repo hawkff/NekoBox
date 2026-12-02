@@ -96,5 +96,6 @@ class GlassTest {
         fun canvas(palette: Int) = Glass.canvasColor(ContextThemeWrapper(activity, R.style.Theme_NekoBox).apply { theme.applyStyle(palette, true) })
         assertEquals(Color.BLACK, canvas(R.style.ThemeOverlay_NekoBox_Palette_DarkHighContrast))
         assertEquals(0xFF1E1E2E.toInt(), canvas(R.style.ThemeOverlay_NekoBox_Palette_Catppuccin))
+        assertEquals(Color.BLACK, canvas(R.style.ThemeOverlay_NekoBox_Palette_Amoled))
     }
 }

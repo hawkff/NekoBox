@@ -32,7 +32,6 @@ import androidx.work.ExistingPeriodicWorkPolicy
 import androidx.work.PeriodicWorkRequest
 import androidx.work.WorkManager
 import androidx.work.WorkerParameters
-import com.google.android.material.color.DynamicColors
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.DelicateCoroutinesApi
 import kotlinx.coroutines.Dispatchers
@@ -113,6 +112,7 @@ internal object ConnectWidgets : OnPreferenceDataStoreChangeListener {
         Key.APP_THEME,
         Key.NIGHT_THEME,
         Key.WIDGET_MATERIAL_YOU,
+        Key.MATERIAL_YOU,
         Key.SPEED_INTERVAL,
     )
 
@@ -411,9 +411,9 @@ internal object ConnectWidgets : OnPreferenceDataStoreChangeListener {
             themed.theme.apply {
                 applyStyle(R.style.Theme_NekoBox, true)
                 applyStyle(R.style.ThemeOverlay_NekoBox_Common, true)
-                applyStyle(Theme.palette(theme), true)
             }
-            if (materialYou) DynamicColors.wrapContextIfAvailable(themed) else themed
+            Theme.applyColors(themed.theme, theme, materialYou)
+            themed
         }
         private fun color(attr: Int) = context.getColorAttr(attr)
         val canvas = ColorUtils.setAlphaComponent(color(android.R.attr.colorBackground), 0xFF)
@@ -462,8 +462,9 @@ internal object ConnectWidgets : OnPreferenceDataStoreChangeListener {
     private fun systemNight() = (Resources.getSystem().configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES
 
     private fun looks(app: Context): Looks {
-        val materialYou = Build.VERSION.SDK_INT >= 31 && DataStore.widgetMaterialYou
-        val theme = if (materialYou) Theme.DYNAMIC else DataStore.appTheme
+        // The widgets' own switch picks Dynamic for them; otherwise they follow the app, wallpaper colors included.
+        val theme = if (Build.VERSION.SDK_INT >= 31 && DataStore.widgetMaterialYou) Theme.DYNAMIC else DataStore.appTheme
+        val materialYou = Theme.materialYou(theme)
         val night = when {
             Theme.darkOnly(theme) -> true
 

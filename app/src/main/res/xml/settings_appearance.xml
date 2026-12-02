@@ -6,6 +6,11 @@
         android:title="@string/theme"
         app:icon="@drawable/ic_palette"
         app:key="appTheme" />
+    <SwitchPreference
+        app:defaultValue="false"
+        app:key="materialYou"
+        app:summary="@string/material_you_summary"
+        app:title="@string/material_you" />
     <xyz.nekobyte.nekobox.ui.ChoicePreference
         app:defaultValue="0"
         app:entries="@array/night_mode"

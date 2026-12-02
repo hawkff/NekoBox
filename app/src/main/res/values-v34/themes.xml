@@ -1,0 +1,17 @@
+<resources>
+    <!-- The system's dark accent roles, which follow its contrast setting (Android 14 and later). -->
+    <style name="ThemeOverlay.NekoBox.DynamicAccents" parent="Base.ThemeOverlay.NekoBox.DynamicAccents">
+        <item name="colorPrimary">@android:color/system_primary_dark</item>
+        <item name="colorOnPrimary">@android:color/system_on_primary_dark</item>
+        <item name="colorPrimaryContainer">@android:color/system_primary_container_dark</item>
+        <item name="colorOnPrimaryContainer">@android:color/system_on_primary_container_dark</item>
+        <item name="colorSecondary">@android:color/system_secondary_dark</item>
+        <item name="colorOnSecondary">@android:color/system_on_secondary_dark</item>
+        <item name="colorSecondaryContainer">@android:color/system_secondary_container_dark</item>
+        <item name="colorOnSecondaryContainer">@android:color/system_on_secondary_container_dark</item>
+        <item name="colorTertiary">@android:color/system_tertiary_dark</item>
+        <item name="colorOnTertiary">@android:color/system_on_tertiary_dark</item>
+        <item name="colorTertiaryContainer">@android:color/system_tertiary_container_dark</item>
+        <item name="colorOnTertiaryContainer">@android:color/system_on_tertiary_container_dark</item>
+    </style>
+</resources>

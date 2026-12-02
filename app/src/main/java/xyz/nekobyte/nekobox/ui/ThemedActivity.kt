@@ -18,10 +18,8 @@ import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.updateLayoutParams
 import androidx.core.view.updatePadding
-import com.google.android.material.color.DynamicColors
 import com.google.android.material.snackbar.Snackbar
 import xyz.nekobyte.nekobox.R
-import xyz.nekobyte.nekobox.database.DataStore
 import xyz.nekobyte.nekobox.ktx.getColorAttr
 import xyz.nekobyte.nekobox.utils.Theme
 import xyz.nekobyte.nekobox.widget.glass.Glass
@@ -84,15 +82,7 @@ abstract class ThemedActivity : AppCompatActivity {
     }
 
     private fun applyTheme() {
-        if (isDialog) {
-            Theme.applyDialog(this)
-        } else {
-            Theme.apply(this)
-            // Only the explicit Dynamic (Material You) theme should use wallpaper colors.
-            // The hand-picked themes keep their legacy palettes instead of being reseeded
-            // into Material 3's generated tonal roles.
-            applyDynamicColors()
-        }
+        if (isDialog) Theme.applyDialog(this) else Theme.apply(this)
     }
 
     private val wideSwipe by lazy { WideSwipeBack(this) }
@@ -130,18 +120,6 @@ abstract class ThemedActivity : AppCompatActivity {
         super.onContentChanged()
         // findViewById: the app bar comes from whichever layout the subclass set.
         findViewById<View>(R.id.appbar)?.let(Glass::styleAppBar)
-    }
-
-    /**
-     * Apply Material 3 dynamic color ONLY when the user explicitly picks the Dynamic
-     * (Material You) theme, and only on Android 12+ where a wallpaper palette exists.
-     * The hand-designed themes keep their own colors untouched - forcing a content-based
-     * reseed on them mangled their palettes into arbitrary M3 tones.
-     */
-    private fun applyDynamicColors() {
-        if (DataStore.appTheme == Theme.DYNAMIC) {
-            DynamicColors.applyToActivityIfAvailable(this)
-        }
     }
 
     override fun onConfigurationChanged(newConfig: Configuration) {

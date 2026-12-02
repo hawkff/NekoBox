@@ -11800,7 +11800,6 @@ SPLxyz/nekobyte/nekobox/ui/ThemedActivity$$ExternalSyntheticLambda2;-><init>(Lan
 SPLxyz/nekobyte/nekobox/ui/ThemedActivity$$ExternalSyntheticLambda2;->invoke(Ljava/lang/Object;)Ljava/lang/Object;
 SPLxyz/nekobyte/nekobox/ui/ThemedActivity;->$r8$lambda$vvSvZFAnJOQYVqagHuCDY0nHO2o(Landroidx/core/graphics/Insets;Landroid/view/View;)Lkotlin/Unit;
 SPLxyz/nekobyte/nekobox/ui/ThemedActivity;-><init>()V
-SPLxyz/nekobyte/nekobox/ui/ThemedActivity;->applyDynamicColors()V
 SPLxyz/nekobyte/nekobox/ui/ThemedActivity;->applyTheme()V
 SPLxyz/nekobyte/nekobox/ui/ThemedActivity;->onContentChanged()V
 SPLxyz/nekobyte/nekobox/ui/ThemedActivity;->onCreate(Landroid/os/Bundle;)V

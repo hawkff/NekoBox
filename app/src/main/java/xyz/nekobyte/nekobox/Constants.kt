@@ -47,6 +47,9 @@ object Key {
     const val NIGHT_THEME = "nightTheme"
     const val LIQUID_GLASS = "liquidGlass"
 
+    // Where dynamic color exists: accents follow the wallpaper on every theme.
+    const val MATERIAL_YOU = "materialYou"
+
     // Android 12 and later: the widgets take the wallpaper's colors instead of the app's palette.
     const val WIDGET_MATERIAL_YOU = "widgetMaterialYou"
 
