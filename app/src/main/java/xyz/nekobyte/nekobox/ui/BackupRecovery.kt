@@ -88,6 +88,10 @@ internal class BackupRecovery(
         } else {
             RecoveryPoint(id, sections, System.currentTimeMillis(), finished = false)
         }
+        // Restore previous has to be able to put the point's sections back: a copy they do not decode from stops here.
+        val pointCopy = if (point.id == id) JSONObject(bytes.toString(Charsets.UTF_8)) else readCopy(point.id)
+        runCatching { decodeBackup(pointCopy, point.sections.profiles, point.sections.rules, point.sections.settings) }
+            .onFailure { throw IllegalStateException("The copy of the current data does not restore: ${it.message}", it) }
         writePoint(point)
         fun prune() = older.filter { it != copy(point.id) }.sortedByDescending { it.lastModified() }
             .drop(KEPT_COPIES - 1).forEach { it.delete() }

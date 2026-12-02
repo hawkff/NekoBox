@@ -7,6 +7,7 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
+import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -95,6 +96,13 @@ class BackupRecoveryTest {
         tooLarge.directory.writeText("not a directory")
         assertThrows(IllegalStateException::class.java) { runBlocking { BackupRecovery(context, data, data::document).restore(backup("a"), all) } }
         tooLarge.directory.delete()
+        // A copy whose settings would not restore: Restore previous could not put them back.
+        val truncated = KeyValuePair("truncated").apply {
+            valueType = KeyValuePair.TYPE_LONG
+            value = byteArrayOf()
+        }
+        val unreadable = BackupRecovery(context, data) { data.document().put("settings", JSONArray().put(BackupFormatV2.encodeSetting(truncated))) }
+        assertThrows(IllegalStateException::class.java) { runBlocking { unreadable.restore(backup("a"), all) } }
 
         assertEquals(emptyList<String>(), data.calls)
         assertEquals(before, data.state())
