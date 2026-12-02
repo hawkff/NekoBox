@@ -230,7 +230,7 @@ class GlassDrawable(
                 from,
                 0f,
                 to,
-                intArrayOf(ColorUtils.setAlphaComponent(canvasColor, 0xF0), ColorUtils.setAlphaComponent(canvasColor, 0xD6), Color.TRANSPARENT),
+                intArrayOf(ColorUtils.setAlphaComponent(canvasColor, SHARP_BAND_EDGE), ColorUtils.setAlphaComponent(canvasColor, SHARP_BAND_SOLID), Color.TRANSPARENT),
                 floatArrayOf(0f, solid, 1f),
                 Shader.TileMode.CLAMP,
             )
@@ -334,6 +334,10 @@ class GlassDrawable(
         const val SWELL = 0.1f
     }
 }
+
+/** The canvas over sharp content in the band, at the screen edge and at the end of the solid part: dense enough to read the status bar and controls over it. */
+private const val SHARP_BAND_EDGE = 0xF0
+private const val SHARP_BAND_SOLID = 0xD6
 
 /** The two effects live glass draws with, the frost's blur (none while In-app blur is off) and the glass shader, for [WarmUp] to draw once ahead of a first frame. */
 @RequiresApi(33)
@@ -529,7 +533,8 @@ private class LiveGlass private constructor(
         fun shader(res: Resources) = RuntimeShader(LIQUID).apply {
             setFloatUniform("bezel", res.getDimension(R.dimen.glass_bezel))
             setFloatUniform("refraction", res.getDimension(R.dimen.glass_refraction))
-            setFloatUniform("dims", 0.62f, 0.4f)
+            // Frosted content needs less canvas over it than content shown sharp while In-app blur is off.
+            if (Glass.blurDp > 0) setFloatUniform("dims", 0.62f, 0.4f) else setFloatUniform("dims", SHARP_BAND_EDGE / 255f, SHARP_BAND_SOLID / 255f)
         }
 
         /**
