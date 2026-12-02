@@ -217,7 +217,7 @@ class BackupRecoveryTest {
             }
         }.exceptionOrNull() as Exception
 
-        assertEquals(R.string.restore_stopped_nothing_changed, restoreFailureText(failure, stopRequested))
+        assertEquals(R.string.restore_stopped_nothing_restored, restoreFailureText(failure, stopRequested))
         assertEquals(R.string.restore_nothing_changed, restoreFailureText(failure, stopRequested = false))
         assertEquals(ids.reversed(), recovery.copies().map { it.id })
         assertEquals(emptyList<String>(), data.calls)

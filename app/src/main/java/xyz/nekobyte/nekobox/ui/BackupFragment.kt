@@ -73,12 +73,12 @@ internal fun backupFileName(now: Date = Date()): String {
 
 /**
  * What a failed restore says: only a failure that began to write leaves sections replaced (and names the copy made
- * before it); one after the VPN was asked to stop says so, since that stop was a change.
+ * before it); one after the VPN was asked to stop says so, since the stop changed something (the automation pause).
  */
 @StringRes
 internal fun restoreFailureText(failure: Exception, stopRequested: Boolean) = when {
     failure is RestoreFailedException -> R.string.restore_partial
-    stopRequested -> R.string.restore_stopped_nothing_changed
+    stopRequested -> R.string.restore_stopped_nothing_restored
     else -> R.string.restore_nothing_changed
 }
 

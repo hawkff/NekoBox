@@ -477,7 +477,7 @@
         <item quantity="other">%d группах</item>
     </plurals>
     <string name="restore_nothing_changed">Ничего не восстановлено и не изменено: %s</string>
-    <string name="restore_stopped_nothing_changed">VPN получил команду остановиться для восстановления, но данные не изменены: %s</string>
+    <string name="restore_stopped_nothing_restored">VPN остановлен для восстановления; ни один раздел резервной копии не восстановлен: %s</string>
     <string name="restore_too_large">После этого восстановления данные могут занять %1$s, больше %2$s, которые вмещает копия перед восстановлением, и ни одна копия не смогла бы их восстановить. Восстановите меньше разделов или сначала удалите часть профилей или настроек.</string>
     <string name="restore_tailscale_identities">При замене профилей профили Tailscale могут потерять идентичность узла и снова войти как новые устройства. Копии, сделанные перед восстановлением, не хранят идентичность узлов.</string>
     <string name="restore_copies">Копии перед восстановлением</string>
