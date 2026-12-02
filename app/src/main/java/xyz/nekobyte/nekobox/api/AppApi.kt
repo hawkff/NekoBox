@@ -36,7 +36,6 @@ import xyz.nekobyte.nekobox.ui.BackupFormatV2
 import xyz.nekobyte.nekobox.ui.BackupRecovery
 import xyz.nekobyte.nekobox.ui.BackupRestoreOperations
 import xyz.nekobyte.nekobox.ui.BackupSections
-import xyz.nekobyte.nekobox.ui.BackupTooLargeException
 import xyz.nekobyte.nekobox.ui.RestartPendingException
 import xyz.nekobyte.nekobox.ui.RestoreFailedException
 import xyz.nekobyte.nekobox.ui.RestoreTooLargeException
@@ -52,8 +51,9 @@ internal class AppApi(
     // The core's matcher for the rule checks; tests run without the core.
     private val matchRoute: (json: String, host: String) -> Boolean = Libcore::matchRouteDestination,
 ) : LocalAPIHandler {
-    private companion object {
-        // Listener replacement must not let a new token overlap an accepted command.
+    internal companion object {
+        // Listener replacement must not let a new token overlap an accepted command; a restore from the Backup screen
+        // holds it too (BackupRecovery.restoreFromScreen).
         val commandGate = Mutex()
     }
 
@@ -269,8 +269,6 @@ internal class AppApi(
                 reject("restart_pending", e.message.orEmpty())
             } catch (e: RestoreTooLargeException) {
                 reject("invalid_parameters", "${e.message}; nothing was changed")
-            } catch (_: BackupTooLargeException) {
-                reject("invalid_parameters", "The current data is larger than a restore can read back; nothing was changed")
             } catch (e: RestoreFailedException) {
                 reject("restore_failed", "Restore did not finish; read backup.recovery with id=${e.recoveryId} before retrying")
             }

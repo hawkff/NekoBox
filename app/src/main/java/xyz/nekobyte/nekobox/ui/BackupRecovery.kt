@@ -7,6 +7,7 @@ import kotlinx.coroutines.sync.withLock
 import org.json.JSONArray
 import org.json.JSONObject
 import xyz.nekobyte.nekobox.R
+import xyz.nekobyte.nekobox.api.AppApi
 import xyz.nekobyte.nekobox.database.ProxyEntity
 import xyz.nekobyte.nekobox.ktx.Logs
 import xyz.nekobyte.nekobox.ktx.MAX_BACKUP_BYTES
@@ -43,9 +44,12 @@ internal fun projectedCopyBytes(current: JSONObject, currentBytes: Int, decoded:
     ).sum()
 }
 
-/** Refused before any change: the data a restore could leave would not fit a copy made before the next one. */
-internal class RestoreTooLargeException(private val size: Long) : IOException("After this restore the data could take $size bytes, over the ${MAX_BACKUP_BYTES - BackupRecovery.RESTORE_HEADROOM} bytes a copy made before a restore can hold") {
-    override fun getLocalizedMessage(): String = app.getString(R.string.restore_too_large, Formatter.formatFileSize(app, size), Formatter.formatFileSize(app, MAX_BACKUP_BYTES - BackupRecovery.RESTORE_HEADROOM))
+/**
+ * Refused before any change: the [current] data, or what a restore could leave, is [size] bytes, over the [limit] of
+ * the copy made before a restore.
+ */
+internal class RestoreTooLargeException(private val size: Long, private val limit: Long, private val current: Boolean = false) : IOException(if (current) "The current data takes $size bytes, over the $limit bytes a copy made before a restore can hold" else "After this restore the data could take $size bytes, over the $limit bytes a copy made before a restore can hold") {
+    override fun getLocalizedMessage(): String = app.getString(if (current) R.string.restore_copy_too_large else R.string.restore_too_large, Formatter.formatFileSize(app, size), Formatter.formatFileSize(app, limit))
 }
 
 /** Refused while the app restarts to finish an earlier restore. */
@@ -59,6 +63,7 @@ internal class BackupRecovery(
     context: Context,
     private val operations: BackupRestoreOperations = DatabaseBackupRestoreOperations,
     private val snapshot: suspend () -> JSONObject = { backupDocument(profiles = true, rules = true, settings = true, readOnly = true) },
+    private val copyLimit: Long = COPY_LIMIT,
 ) {
     val directory = File(context.noBackupFilesDir, "api-recovery")
 
@@ -67,14 +72,30 @@ internal class BackupRecovery(
     /** Newest first. */
     fun copies(): List<RestoreCopy> = copyFiles().map { RestoreCopy(it.nameWithoutExtension, it.lastModified()) }
 
-    fun readCopy(id: String) = JSONObject(copy(id).inputStream().use { it.readTextBounded(MAX_BACKUP_BYTES) })
+    fun readCopy(id: String) = JSONObject(copy(id).inputStream().use { it.readTextBounded(copyLimit) })
 
     /**
-     * Restores the [selected] sections of [content]. They decode, a copy of all current data is verified, and every
-     * state the restore can leave must fit a copy with room to spare. Then [beforeWrite] runs and a profile restore
-     * takes what it needs held (the service stopped, the Tailscale node lease); only after both the copy is kept and
-     * the oldest one pruned, before the first section is replaced. After a restore with [restartAfter], restores are
-     * refused until the process restarts. Returns the copy's id.
+     * A restore from the Backup screen: it holds the local API's command gate from its copy through its commit, so an
+     * API write cannot land in between and be erased by the replacement; API commands meanwhile are answered busy.
+     * The API's own restore already runs under that gate.
+     */
+    suspend fun restoreFromScreen(
+        content: JSONObject,
+        selected: BackupSections,
+        confirmStopped: suspend () -> Unit,
+        beforeWrite: suspend () -> Unit,
+    ): String = AppApi.commandGate.withLock { restore(content, selected, restartAfter = true, confirmStopped, beforeWrite) }
+
+    /**
+     * Restores the [selected] sections of [content], in this order:
+     * 1. the sections decode; a copy of all current data is written under a staging name, read back and decoded. The
+     *    copy, and every state the restore can leave, must stay 1 MiB under the private-copy limit ([COPY_LIMIT],
+     *    above the 16 MiB of imported backups, so a copy made before a restore can always be restored again);
+     * 2. [beforeWrite] runs (the screen stops the VPN and waits for it, the API checks it is stopped), and a profile
+     *    restore takes what it needs held after [confirmStopped] (the Tailscale node lease, until the end);
+     * 3. the copy is published, or the identical newest one reused;
+     * 4. the sections are replaced; only then is the oldest copy pruned, so a refused or failed restore keeps them all.
+     * After a restore with [restartAfter], restores are refused until the process restarts. Returns the copy's id.
      */
     suspend fun restore(
         content: JSONObject,
@@ -162,11 +183,11 @@ internal class BackupRecovery(
         directory.listFiles().orEmpty().filter { it.name.endsWith(".tmp") || it.name == "baseline" }.forEach { it.delete() }
         val current = snapshot()
         val bytes = current.toString().toByteArray(Charsets.UTF_8)
-        if (bytes.size > MAX_BACKUP_BYTES) throw BackupTooLargeException(bytes.size.toLong())
-        // Whichever section the restore stops at, the data it leaves has to fit a copy, or no copy could restore it. Only
-        // growth has to leave the headroom: a restore that does not grow the data, such as going back, stays allowed.
+        val limit = copyLimit - COPY_HEADROOM
+        if (bytes.size > limit) throw RestoreTooLargeException(bytes.size.toLong(), limit, current = true)
+        // Whichever section the restore stops at, the data it leaves has to fit a copy, or no copy could restore it.
         val projected = projectedCopyBytes(current, bytes.size, decoded)
-        if (projected > bytes.size && projected > MAX_BACKUP_BYTES - RESTORE_HEADROOM) throw RestoreTooLargeException(projected)
+        if (projected > limit) throw RestoreTooLargeException(projected, limit)
         runCatching { decodeBackup(JSONObject(bytes.toString(Charsets.UTF_8)), profile = true, rule = true, setting = true) }
             .onFailure { throw IllegalStateException("The copy of the current data does not restore: ${it.message}", it) }
         // A retry of a restore that failed without a change makes no new copy, so it cannot push an older one out.
@@ -191,9 +212,15 @@ internal class BackupRecovery(
     companion object {
         const val KEPT_COPIES = 3
 
+        /**
+         * What the app's own copies may take: far above the [MAX_BACKUP_BYTES] of imported backups, so a copy of data
+         * that came within that bound, or grew past it through earlier restores, restores again.
+         */
+        const val COPY_LIMIT = 48L * 1024 * 1024
+
         // Kept free below the copy limit: values Room rewrites (dirty flags, generated markers) and the traffic
         // counters the stop flushes can make the next copy a little larger than the projection.
-        const val RESTORE_HEADROOM = 1L * 1024 * 1024
+        const val COPY_HEADROOM = 1L * 1024 * 1024
         private val COPY_NAME = Regex("[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\\.json")
 
         // One restore at a time across the Backup screen and the local API, which share the main process.

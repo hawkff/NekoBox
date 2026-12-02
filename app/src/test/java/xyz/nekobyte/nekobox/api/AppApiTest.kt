@@ -29,6 +29,7 @@ import xyz.nekobyte.nekobox.fmt.internal.ChainBean
 import xyz.nekobyte.nekobox.fmt.socks.SOCKSBean
 import xyz.nekobyte.nekobox.ktx.Logs
 import xyz.nekobyte.nekobox.ui.BackupRecovery
+import xyz.nekobyte.nekobox.ui.BackupSections
 import xyz.nekobyte.nekobox.utils.Theme
 
 @RunWith(RobolectricTestRunner::class)
@@ -521,6 +522,34 @@ class AppApiTest {
             BackupRecovery.restartPending = false
         }
         assertEquals(0, (result("backup.recoveries") as JSONArray).length())
+    }
+
+    @Test
+    fun anApiWriteDuringAScreenRestoreIsAnsweredBusyAndNothingIsLost() {
+        objectResult("rules.create", params("values" to params("domains" to "full:before.invalid")))
+        val content = objectResult("backup.export", params("includeSecrets" to true))
+        val added = params("values" to params("domains" to "full:during.invalid"))
+        val stopping = CompletableDeferred<Unit>()
+        val stopped = CompletableDeferred<Unit>()
+        val screen = CoroutineScope(Dispatchers.IO).async {
+            BackupRecovery(RuntimeEnvironment.getApplication()).restoreFromScreen(content, BackupSections(profiles = false, rules = true, settings = false), confirmStopped = {}) {
+                stopping.complete(Unit)
+                stopped.await()
+            }
+        }
+        try {
+            runBlocking { withTimeout(10_000) { stopping.await() } }
+            // While the screen waits for the VPN to stop, between its copy and its replacement.
+            error("busy", "rules.create", added)
+            stopped.complete(Unit)
+            runBlocking { withTimeout(10_000) { screen.await() } }
+        } finally {
+            BackupRecovery.restartPending = false
+        }
+        // The refused write was never acknowledged; sent again after the restore, it stays with the restored rule.
+        objectResult("rules.create", added)
+        val domains = (result("rules.list") as JSONArray).let { list -> (0 until list.length()).map { list.getJSONObject(it).getString("domains") } }
+        assertEquals(listOf("full:before.invalid", "full:during.invalid"), domains)
     }
 
     @Test

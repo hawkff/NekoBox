@@ -624,7 +624,7 @@ class BackupFragment : NamedFragment(R.layout.layout_backup) {
             var stopRequested = false
             var stopped = false
             val failure = try {
-                recovery.restore(content, sections, restartAfter = true, confirmStopped = { awaitServiceStopped() }) {
+                recovery.restoreFromScreen(content, sections, confirmStopped = { awaitServiceStopped() }) {
                     stopRequested = true
                     onMainDispatcher { NekoBox.stopService() }
                     awaitServiceStopped()

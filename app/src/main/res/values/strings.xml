@@ -859,6 +859,7 @@
     <string name="restore_stopped_nothing_restored">The VPN was stopped for the restore; no backup sections were restored: %s</string>
     <string name="restore_asked_stop_nothing_restored">The VPN was asked to stop; no backup sections were restored: %s</string>
     <string name="restore_too_large">After this restore the data could take %1$s, more than the %2$s a copy made before a restore can hold, so no copy could restore it. Restore fewer sections, or remove profiles or settings first.</string>
+    <string name="restore_copy_too_large">The current data takes %1$s, more than the %2$s a copy made before a restore can hold, so no restore can start. Remove some profiles, rules or settings first.</string>
     <string name="restore_tailscale_identities">Replacing profiles can cost Tailscale profiles their node identity: they then sign in again as new devices. Copies made before a restore do not hold node identities.</string>
     <string name="restore_copies">Copies made before a restore</string>
     <string name="restore_copies_summary">Before each restore, all profiles, rules and settings are copied here, on this device only. Each restore attempt adds a copy, unless nothing changed since the last one; after a restore that succeeds, only the newest three are kept. A copy restores like a backup file.</string>

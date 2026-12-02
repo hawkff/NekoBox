@@ -22,13 +22,16 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
+import xyz.nekobyte.nekobox.NekoBox
 import xyz.nekobyte.nekobox.R
 import xyz.nekobyte.nekobox.bg.BaseService
 import xyz.nekobyte.nekobox.database.DataStore
+import xyz.nekobyte.nekobox.database.ProfileDatabase
 import xyz.nekobyte.nekobox.database.ProxyEntity
 import xyz.nekobyte.nekobox.database.ProxyGroup
 import xyz.nekobyte.nekobox.database.RuleEntity
 import xyz.nekobyte.nekobox.database.preference.KeyValuePair
+import xyz.nekobyte.nekobox.fmt.ConfigBuilderTestEnv
 import xyz.nekobyte.nekobox.fmt.socks.SOCKSBean
 import xyz.nekobyte.nekobox.fmt.tailscale.TailscaleBean
 import xyz.nekobyte.nekobox.ktx.Logs
@@ -99,7 +102,7 @@ class BackupRecoveryTest {
             Triple("version \"2\"", backup("a").put("version", "2"), null),
             Triple("missing section", backup("a").apply { remove("rules") }, null),
             Triple("repeated setting", backup("a").apply { getJSONArray("settings").put(getJSONArray("settings").get(0)) }, null),
-            Triple("copy over the limit", backup("a"), { _ -> JSONObject().put("version", 2).put("padding", "x".repeat(MAX_BACKUP_BYTES.toInt())) }),
+            Triple("copy over the limit", backup("a"), { _ -> JSONObject().put("version", 2).put("padding", "x".repeat(2 * 1024 * 1024)) }),
             Triple("copy that would not restore", backup("a"), { data -> data.document().put("settings", JSONArray().put(BackupFormatV2.encodeSetting(truncated))) }),
         )
         for ((name, content, snapshot) in cases) {
@@ -111,7 +114,8 @@ class BackupRecoveryTest {
             } else {
                 { snapshot(data) }
             }
-            val recovery = BackupRecovery(context, data, copyOf)
+            // A copy limit small enough for the padding above; the others are far below it.
+            val recovery = BackupRecovery(context, data, copyOf, copyLimit = 2L * 1024 * 1024)
             assertNotNull(name, runCatching { recovery.restore(content, all) { stopped = true } }.exceptionOrNull())
             assertEquals(name, emptyList<String>(), data.calls)
             assertFalse(name, stopped)
@@ -173,7 +177,8 @@ class BackupRecoveryTest {
         val big = KeyValuePair("big").put("x".repeat(9 * 1024 * 1024))
         fun rules(mebibytes: Int) = backup("a").put("rules", BackupFormatV2.encodeRules(listOf(RuleEntity(id = 3L, name = "r".repeat(mebibytes * 1024 * 1024)))))
         val data = FakeData().apply { settings = listOf(big) }
-        val recovery = BackupRecovery(context, data, data::document)
+        // With a 16 MiB copy limit, a restore may leave at most 15 MiB.
+        val recovery = BackupRecovery(context, data, data::document, copyLimit = MAX_BACKUP_BYTES)
         val refused = rules(5)
         assertTrue(refused.toString().length < MAX_BACKUP_BYTES)
 
@@ -181,7 +186,7 @@ class BackupRecoveryTest {
         assertEquals(emptyList<String>(), data.calls)
         assertEquals(emptyList<String>(), recovery.directory.list().orEmpty().toList())
 
-        // Near the limit, but every state it can leave still fits a copy with its headroom.
+        // Near the limit, but every state it can leave still fits a copy with room to spare.
         recovery.restore(rules(2), rulesOnly)
         assertEquals(listOf("rules"), data.calls)
         assertTrue(data.document().toString().length < MAX_BACKUP_BYTES)
@@ -239,13 +244,13 @@ class BackupRecoveryTest {
         // A blank marker gets a 36-character one at commit: it counts as if it were there already.
         val projected = projectedCopyBytes(current, currentBytes, decoded(incoming("")))
         assertEquals(projectedCopyBytes(current, currentBytes, decoded(incoming("0".repeat(36)))), projected)
-        // Refused above the copy limit less its headroom; copies up to the full limit stay readable.
-        val headroom = MAX_BACKUP_BYTES - BackupRecovery.RESTORE_HEADROOM - projected
+        // Refused above the copy limit less 1 MiB; here a copy limit of 16 MiB.
+        val headroom = MAX_BACKUP_BYTES - BackupRecovery.COPY_HEADROOM - projected
 
         for ((padding, fits) in listOf(headroom to true, headroom + 1 to false)) {
             clean()
             val data = FakeData()
-            val recovery = BackupRecovery(context, data) { data.document().put("padding", "x".repeat(padding.toInt())) }
+            val recovery = BackupRecovery(context, data, { data.document().put("padding", "x".repeat(padding.toInt())) }, copyLimit = MAX_BACKUP_BYTES)
             val result = runCatching { recovery.restore(incoming(""), restore) }.exceptionOrNull()
             if (fits) {
                 assertNull("$padding", result)
@@ -273,18 +278,21 @@ class BackupRecoveryTest {
     }
 
     @Test
-    fun aRestoreThatDoesNotGrowTheDataNeedsNoHeadroom() = runBlocking {
-        val data = FakeData()
-        val base = data.document().put("padding", "").toString().toByteArray().size
-        // The current data is just over the 15 MiB a growing restore may reach, and still under the 16 MiB a copy holds.
-        val padding = (MAX_BACKUP_BYTES - BackupRecovery.RESTORE_HEADROOM - base + 100).toInt()
-        val recovery = BackupRecovery(context, data) { data.document().put("padding", "x".repeat(padding)) }
+    fun rulesOverTheImportLimitGoAndComeBackThroughTheirCopy() {
+        ConfigBuilderTestEnv.reset()
+        // About 15.5 MiB of rules in the database: under the 16 MiB of an imported backup, and their copy is near it.
+        val rules = (1L..155L).map { RuleEntity(id = it, name = "r$it-" + "x".repeat(100 * 1024), userOrder = it) }
+        ConfigBuilderTestEnv.io { ProfileDatabase.rulesDao.insert(rules) }
+        val recovery = BackupRecovery(NekoBox.application).apply { directory.deleteRecursively() }
+        fun names() = ConfigBuilderTestEnv.io { ProfileDatabase.rulesDao.allRules().map { it.name } }
 
-        // Rules that take more room are refused; going back to smaller rules is not.
-        assertThrows(RestoreTooLargeException::class.java) { runBlocking { recovery.restore(backup("a" + "a".repeat(200)), rulesOnly) } }
-        assertEquals(emptyList<String>(), data.calls)
-        recovery.restore(backup("a"), rulesOnly)
-        assertEquals(listOf("rule-a"), data.rules.map { it.name })
+        val copy = ConfigBuilderTestEnv.io { runBlocking { recovery.restore(JSONObject().put("version", BackupFormatV2.VERSION).put("rules", JSONArray()), rulesOnly) } }
+        assertEquals(emptyList<String>(), names())
+        assertTrue(recovery.copy(copy).length() > 15L * 1024 * 1024)
+
+        // Going back grows the rules past 15 MiB again; the copy limit leaves room for it.
+        ConfigBuilderTestEnv.io { runBlocking { recovery.restore(recovery.readCopy(copy), rulesOnly) } }
+        assertEquals(rules.map { it.name }, names())
     }
 
     @Test
