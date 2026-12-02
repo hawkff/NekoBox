@@ -129,17 +129,16 @@ class SettingsPreferenceFragment : PreferenceFragmentCompat() {
         if (Theme.darkOnly()) {
             nightTheme?.isEnabled = false
             nightTheme?.summaryProvider = null
-            nightTheme?.setSummary(R.string.set_by_theme)
+            nightTheme?.setSummary(R.string.night_mode_dark_only)
         }
         findPreference<SwitchPreference>(Key.MATERIAL_YOU)?.let { materialYou ->
             if (!DynamicColors.isDynamicColorAvailable()) {
                 materialYou.remove()
             } else if (DataStore.appTheme == Theme.DYNAMIC) {
-                // Dynamic is wallpaper colors: the switch shows on, unsaved, so the next theme keeps the choice.
-                materialYou.isPersistent = false
-                materialYou.isChecked = true
+                // Left as stored: a checked state shown here would come back after the next theme's recreation and
+                // save itself there.
                 materialYou.isEnabled = false
-                materialYou.setSummary(R.string.set_by_theme)
+                materialYou.setSummary(R.string.material_you_dynamic)
             }
         }
         findPreference<ThemePickerPreference>(Key.APP_THEME)?.setOnPreferenceChangeListener { _, newTheme ->

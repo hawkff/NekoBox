@@ -16,7 +16,9 @@ import org.junit.runner.RunWith
 import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
+import org.robolectric.android.controller.ActivityController
 import org.robolectric.annotation.Config
+import org.robolectric.shadows.ShadowBuild
 import xyz.nekobyte.nekobox.Key
 import xyz.nekobyte.nekobox.R
 import xyz.nekobyte.nekobox.database.DataStore
@@ -40,37 +42,40 @@ class ThemeMaterialYouTest {
 
     private fun color(theme: Int, attr: Int) = themed(theme).getColorAttr(attr)
 
-    /** The Material You switch of the Appearance page as it shows for the stored theme, or null when it is gone. */
-    private fun appearanceSwitch(): SwitchPreference? {
+    // The Material You switch of the Appearance page shown in [controller]'s activity.
+    private fun materialYouSwitch(controller: ActivityController<FragmentActivity>): SwitchPreference {
+        val page = controller.get().supportFragmentManager.findFragmentById(android.R.id.content) as SettingsPreferenceFragment
+        return page.findPreference(Key.MATERIAL_YOU)!!
+    }
+
+    /**
+     * Off, then Dynamic, then Nord, as the theme picker does it: it saves the theme and recreates the screen, which
+     * restores the page's saved state. The switch must come back off, and the setting must stay off.
+     */
+    @Test
+    fun leavingDynamicKeepsTheSwitchOff() {
+        DataStore.appTheme = Theme.DYNAMIC
         val controller = Robolectric.buildActivity(FragmentActivity::class.java).setup()
-        val activity = controller.get().apply { setTheme(R.style.Theme_NekoBox) }
-        val fragment = SettingsPreferenceFragment().apply {
-            arguments = Bundle().apply { putString(PreferenceFragmentCompat.ARG_PREFERENCE_ROOT, "screen_appearance") }
-        }
         try {
-            activity.supportFragmentManager.beginTransaction().add(android.R.id.content, fragment).commitNow()
-            return fragment.findPreference(Key.MATERIAL_YOU)
+            controller.get().setTheme(R.style.Theme_NekoBox)
+            val page = SettingsPreferenceFragment().apply {
+                arguments = Bundle().apply { putString(PreferenceFragmentCompat.ARG_PREFERENCE_ROOT, "screen_appearance") }
+            }
+            controller.get().supportFragmentManager.beginTransaction().add(android.R.id.content, page).commitNow()
+            val underDynamic = materialYouSwitch(controller)
+            assertFalse(underDynamic.isChecked)
+            assertFalse(underDynamic.isEnabled)
+
+            DataStore.appTheme = Theme.NORD
+            controller.recreate()
+            val underNord = materialYouSwitch(controller)
+            assertFalse(underNord.isChecked)
+            assertTrue(underNord.isEnabled)
+            assertFalse(DataStore.materialYou)
+            assertFalse(Theme.materialYou(Theme.NORD))
         } finally {
             controller.pause().stop().destroy()
         }
-    }
-
-    @Test
-    fun dynamicShowsTheSwitchOnWithoutSavingIt() {
-        assertFalse(appearanceSwitch()!!.isChecked)
-
-        DataStore.appTheme = Theme.DYNAMIC
-        val underDynamic = appearanceSwitch()!!
-        assertTrue(underDynamic.isChecked)
-        assertFalse(underDynamic.isEnabled)
-        assertFalse(DataStore.materialYou)
-
-        DataStore.appTheme = Theme.NORD
-        val underNord = appearanceSwitch()!!
-        assertFalse(underNord.isChecked)
-        assertTrue(underNord.isEnabled)
-        assertFalse(DataStore.materialYou)
-        assertFalse(Theme.materialYou(Theme.NORD))
     }
 
     @Test
@@ -114,11 +119,28 @@ class ThemeMaterialYouTest {
     // The Appearance page removes the switch on the same check; opening it here trips Room's multi-instance service.
     @Test
     @Config(sdk = [30])
-    fun withoutDynamicColorThemesKeepTheirColors() {
+    fun belowAndroid12ThemesKeepTheirColorsAndDynamicIsPink() {
         DataStore.materialYou = true
         assertFalse(Theme.materialYou(Theme.NORD))
         assertFalse(Theme.materialYou(Theme.DYNAMIC))
         assertEquals(app.getColor(R.color.material_red_500), color(Theme.RED, R.attr.colorPrimary))
         assertEquals(app.getColor(R.color.nord_primary), color(Theme.NORD, R.attr.colorPrimary))
+        assertEquals(app.getColor(R.color.material_pink_500), color(Theme.DYNAMIC, R.attr.colorPrimary))
+        assertEquals(app.getColor(R.color.material_pink_500), color(Theme.DYNAMIC, R.attr.appBarBackgroundColor))
+    }
+
+    // Android 12 and 12L have dynamic color only on the makers the Material library lists.
+    @Test
+    @Config(sdk = [31])
+    fun android12WithoutDynamicColorKeepsDynamicsNeutralChromeWithoutWallpaperAccents() {
+        ShadowBuild.setManufacturer("unlisted")
+        ShadowBuild.setBrand("unlisted")
+        DataStore.materialYou = true
+        assertFalse(Theme.materialYou(Theme.DYNAMIC))
+        assertFalse(Theme.materialYou(Theme.NORD))
+        assertEquals(app.getColor(R.color.material_pink_500), color(Theme.DYNAMIC, R.attr.colorPrimary))
+        assertEquals(app.getColor(android.R.color.system_neutral1_10), color(Theme.DYNAMIC, R.attr.appBarBackgroundColor))
+        assertEquals(app.getColor(R.color.nord_primary), color(Theme.NORD, R.attr.colorPrimary))
+        assertEquals(app.getColor(R.color.material_red_500), color(Theme.RED, R.attr.colorPrimary))
     }
 }
