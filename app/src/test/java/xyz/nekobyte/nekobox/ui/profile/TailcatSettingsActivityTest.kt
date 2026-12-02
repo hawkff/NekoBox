@@ -3,12 +3,16 @@ package xyz.nekobyte.nekobox.ui.profile
 import android.app.Application
 import android.content.ComponentName
 import android.content.DialogInterface
+import android.content.Intent
 import android.os.Looper
+import android.text.InputType
+import android.widget.EditText
 import androidx.appcompat.app.AlertDialog
 import androidx.preference.EditTextPreference
 import androidx.preference.Preference
 import androidx.preference.PreferenceGroup
 import androidx.preference.SwitchPreference
+import com.google.android.material.textfield.TextInputLayout
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -35,6 +39,7 @@ import xyz.nekobyte.nekobox.fmt.tailcat.FakeTailcatTools
 import xyz.nekobyte.nekobox.fmt.tailcat.TailcatBean
 import xyz.nekobyte.nekobox.fmt.tailcat.TailcatTools
 import xyz.nekobyte.nekobox.ktx.app
+import xyz.nekobyte.nekobox.ui.RouteSettingsActivity
 import xyz.nekobyte.nekobox.utils.PackageCache
 
 /** The Tailcat editor's rules: what Save refuses, the device key, the exit node's DNS field, names for screen readers. */
@@ -89,6 +94,48 @@ class TailcatSettingsActivityTest {
         save()
         awaitToast(app.getString(R.string.tailcat_app_conflict, "test.shared", "Mac"))
         assertEquals(1, tailcatProfiles().size)
+    }
+
+    // A pasted list keeps spaces; stored, the name is trimmed into the one Mac already has.
+    @Test
+    fun saveRefusesAPaddedPackageThatAnotherProfileLists() {
+        stored("Mac", "test.ssh")
+        open()
+        DataStore.profileCacheStore.putString("address", address)
+        DataStore.routePackages = "test.term\n test.ssh "
+        save()
+        awaitToast(app.getString(R.string.tailcat_app_conflict, "test.ssh", "Mac"))
+        assertEquals(1, tailcatProfiles().size)
+    }
+
+    // The address shows masked, with no way to reveal it, and a password field offers paste but no copy or cut.
+    @Test
+    fun theAddressFieldIsMaskedWithoutReveal() {
+        open()
+        click("address")
+        val edit = ShadowDialog.getLatestDialog().findViewById<EditText>(android.R.id.edit)
+        assertEquals(InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD, edit.inputType)
+        var parent = edit.parent
+        while (parent !is TextInputLayout) parent = parent.parent
+        assertEquals(TextInputLayout.END_ICON_NONE, parent.endIconMode)
+    }
+
+    // A recreated screen keeps its changes: Send all traffic... stores them first and opens the rule for the new apps.
+    @Test
+    fun changesSurviveRecreationAndTheExitRuleSavesThemFirst() {
+        val mac = stored("Mac", "test.ssh", exitNode = true)
+        open(mac.id)
+        DataStore.routePackages = "test.term"
+        await("the change to count") { DataStore.dirty }
+        controller.recreate()
+        await("the form again") { preferenceOrNull("tailcatExitRule") != null }
+        assertTrue(DataStore.dirty)
+        click("tailcatExitRule")
+        await("the profile to be stored") { (tailcatProfiles().single().requireBean() as TailcatBean).apps == listOf("test.term") }
+        var started: Intent? = null
+        await("the rule editor") { (shadowOf(controller.get()).nextStartedActivity ?: started)?.also { started = it } != null }
+        assertEquals(RouteSettingsActivity::class.java.name, started!!.component!!.className)
+        assertEquals(mac.id, started!!.getLongExtra(RouteSettingsActivity.EXTRA_TAILCAT_EXIT, 0L))
     }
 
     @Test
@@ -167,13 +214,14 @@ class TailcatSettingsActivityTest {
         assertFalse(addressSummary.contains("tcEXAMPLE"))
     }
 
-    private fun stored(name: String, vararg apps: String) = ConfigBuilderTestEnv.io {
+    private fun stored(name: String, vararg apps: String, exitNode: Boolean = false) = ConfigBuilderTestEnv.io {
         ProxyEntity(groupId = groupId).apply {
             putBean(
                 TailcatBean().apply {
                     this.name = name
                     this.address = this@TailcatSettingsActivityTest.address
                     this.apps = apps.toList()
+                    this.exitNode = exitNode
                     initializeDefaultValues()
                 },
             )
@@ -183,8 +231,9 @@ class TailcatSettingsActivityTest {
 
     private fun tailcatProfiles() = ConfigBuilderTestEnv.io { ProfileDatabase.proxyDao.getEntities(ProfileDatabase.proxyDao.getIdsByType(ProxyEntity.TYPE_TAILCAT)) }
 
-    private fun open() {
-        controller = Robolectric.buildActivity(TailcatSettingsActivity::class.java).setup()
+    private fun open(id: Long = 0L) {
+        val intent = Intent(RuntimeEnvironment.getApplication(), TailcatSettingsActivity::class.java).putExtra(ProfileSettingsActivity.EXTRA_PROFILE_ID, id)
+        controller = Robolectric.buildActivity(TailcatSettingsActivity::class.java, intent).setup()
         await("the form to show") { controller.get().supportFragmentManager.findFragmentById(R.id.settings) != null && preferenceOrNull("tailcatKey") != null }
     }
 

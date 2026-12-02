@@ -1,9 +1,12 @@
 package xyz.nekobyte.nekobox.fmt.tailcat
 
 import xyz.nekobyte.nekobox.R
+import xyz.nekobyte.nekobox.database.ProfileDatabase
+import xyz.nekobyte.nekobox.database.ProxyEntity
 import xyz.nekobyte.nekobox.fmt.AbstractBean
 import xyz.nekobyte.nekobox.ktx.app
 import xyz.nekobyte.nekobox.ktx.parseNumericAddress
+import xyz.nekobyte.nekobox.utils.PackageCache
 import java.net.URI
 import java.net.URISyntaxException
 
@@ -60,6 +63,24 @@ object TailcatIngest {
             refuse(R.string.tailcat_check_failed)
         }
         return bean
+    }
+
+    /**
+     * Why [apps] cannot be the apps of the Tailcat profile [profileId] (0 for a new one), or null: one of them, or an app
+     * of its UID, is already another Tailcat profile's, which leaves open which computer server.tailcat names for it.
+     * Reads the database; [apps] as [checkSyntax] leaves them. [unstored]: profiles stored in the same step, checked too.
+     */
+    fun appConflict(apps: List<String>, profileId: Long, unstored: List<TailcatBean> = emptyList()): String? {
+        if (apps.isEmpty()) return null
+        PackageCache.awaitLoadSync()
+        val packages = PackageCache.packageMap
+        val stored = ProfileDatabase.proxyDao.getEntities(ProfileDatabase.proxyDao.getIdsByType(ProxyEntity.TYPE_TAILCAT))
+            .filter { it.id != profileId }.mapNotNull { other -> (other.requireBean() as? TailcatBean)?.let { it to other.displayName() } }
+        for ((other, name) in stored + unstored.map { it to it.displayName() }) {
+            val shared = TailcatConfig.sharedApp(apps, other.apps.orEmpty(), packages) ?: continue
+            return app.getString(R.string.tailcat_app_conflict, PackageCache.loadLabel(shared), name)
+        }
+        return null
     }
 
     /** [normalize] for each Tailcat bean among [beans]; the others are left as they are. */

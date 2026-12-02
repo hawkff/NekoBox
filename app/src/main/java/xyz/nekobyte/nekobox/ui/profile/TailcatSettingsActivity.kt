@@ -17,10 +17,7 @@ import kotlinx.coroutines.withContext
 import xyz.nekobyte.nekobox.NekoBox
 import xyz.nekobyte.nekobox.R
 import xyz.nekobyte.nekobox.database.DataStore
-import xyz.nekobyte.nekobox.database.ProfileDatabase
-import xyz.nekobyte.nekobox.database.ProxyEntity
 import xyz.nekobyte.nekobox.fmt.tailcat.TailcatBean
-import xyz.nekobyte.nekobox.fmt.tailcat.TailcatConfig
 import xyz.nekobyte.nekobox.fmt.tailcat.TailcatIngest
 import xyz.nekobyte.nekobox.fmt.tailcat.TailcatTools
 import xyz.nekobyte.nekobox.ktx.onMainDispatcher
@@ -65,8 +62,8 @@ class TailcatSettingsActivity : ProfileSettingsActivity<TailcatBean>() {
     }
 
     override suspend fun saveAndExit() {
-        val apps = DataStore.routePackages.split('\n').filter { it.isNotBlank() }
-        val problem = withContext(Dispatchers.IO) { appConflict(this@TailcatSettingsActivity, apps, DataStore.editingId) } ?: try {
+        // Storing checks the apps against the other Tailcat profiles and writes them in one step.
+        val problem = try {
             super.saveAndExit()
             if (DataStore.serviceState.started) onMainDispatcher { Toast.makeText(NekoBox.application, R.string.tailcat_reload, Toast.LENGTH_LONG).show() }
             null
@@ -194,23 +191,6 @@ class TailcatSettingsActivity : ProfileSettingsActivity<TailcatBean>() {
                 packages.joinToString(", ") { PackageCache.loadLabel(it) },
                 outside?.let { context.getString(R.string.tailcat_apps_outside_vpn, PackageCache.loadLabel(it)) },
             ).joinToString("\n")
-        }
-
-        /**
-         * Why [apps] cannot be the apps of the Tailcat profile [profileId], or null: one of them, or an app that runs
-         * under its UID, is already another Tailcat profile's, which leaves open which computer server.tailcat names for
-         * it. Reads the database.
-         */
-        fun appConflict(context: Context, apps: List<String>, profileId: Long): String? {
-            if (apps.isEmpty()) return null
-            PackageCache.awaitLoadSync()
-            val others = ProfileDatabase.proxyDao.getEntities(ProfileDatabase.proxyDao.getIdsByType(ProxyEntity.TYPE_TAILCAT)).filter { it.id != profileId }
-            for (other in others) {
-                val theirs = (other.requireBean() as? TailcatBean)?.apps ?: continue
-                val shared = TailcatConfig.sharedApp(apps, theirs, PackageCache.packageMap) ?: continue
-                return context.getString(R.string.tailcat_app_conflict, PackageCache.loadLabel(shared), other.displayName())
-            }
-            return null
         }
     }
 }

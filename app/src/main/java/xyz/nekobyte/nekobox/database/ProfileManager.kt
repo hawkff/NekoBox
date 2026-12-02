@@ -1,6 +1,8 @@
 package xyz.nekobyte.nekobox.database
 
 import android.database.sqlite.SQLiteCantOpenDatabaseException
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import xyz.nekobyte.nekobox.GroupType
 import xyz.nekobyte.nekobox.NekoBox
 import xyz.nekobyte.nekobox.R
@@ -8,6 +10,7 @@ import xyz.nekobyte.nekobox.aidl.TrafficData
 import xyz.nekobyte.nekobox.fmt.AbstractBean
 import xyz.nekobyte.nekobox.fmt.KryoConverters
 import xyz.nekobyte.nekobox.fmt.buildConfig
+import xyz.nekobyte.nekobox.fmt.tailcat.TailcatBean
 import xyz.nekobyte.nekobox.fmt.tailcat.TailcatIngest
 import xyz.nekobyte.nekobox.fmt.tailscale.pruneTailscaleState
 import xyz.nekobyte.nekobox.ktx.Logs
@@ -148,29 +151,69 @@ object ProfileManager {
 
     suspend fun createProfile(groupId: Long, bean: AbstractBean): ProxyEntity {
         bean.applyDefaultValues()
-        TailcatIngest.normalizeAll(listOf(bean))
-
-        val profile = ProxyEntity(groupId = groupId).apply {
-            id = 0
-            putBean(bean)
-            userOrder = ProfileDatabase.proxyDao.nextOrder(groupId) ?: 1
+        val profile = ingested(bean, 0L) {
+            ProxyEntity(groupId = groupId).apply {
+                id = 0
+                putBean(bean)
+                userOrder = ProfileDatabase.proxyDao.nextOrder(groupId) ?: 1
+                id = ProfileDatabase.proxyDao.addProxy(this)
+            }
         }
-        profile.id = ProfileDatabase.proxyDao.addProxy(profile)
         iterator { onAdd(profile) }
         return profile
+    }
+
+    // Tailcat app lists are checked against the stored ones and written in one step each, so two saves cannot both pass.
+    private val tailcatGrants = Mutex()
+
+    /**
+     * Normalizes [bean] (TailcatIngest) and runs [write]. For a Tailcat bean, the check that no Tailcat profile other
+     * than [id] lists one of its apps, by name or UID, reads the list ingestion leaves, and it and [write] run under one
+     * lock. Refuses with TailcatIngest.Refused.
+     */
+    suspend fun <T> ingested(bean: AbstractBean, id: Long, write: suspend () -> T): T {
+        if (bean !is TailcatBean) return write()
+        return tailcatGrants.withLock {
+            TailcatIngest.normalize(bean)
+            TailcatIngest.appConflict(bean.apps!!, id)?.let { throw TailcatIngest.Refused(it) }
+            write()
+        }
+    }
+
+    /**
+     * Adds [apps] to the Tailcat profile [id] while it is still [approved], as a refusal showed it: the stored settings
+     * with these apps more, never the approved copy. False when it changed or is gone, and nothing is written.
+     */
+    suspend fun addTailcatApps(id: Long, approved: TailcatBean, apps: List<String>): Boolean {
+        fun stored() = ProfileDatabase.proxyDao.getById(id)?.takeIf { it.type == ProxyEntity.TYPE_TAILCAT }?.requireBean() as? TailcatBean
+        fun same(bean: TailcatBean?) = bean != null && KryoConverters.serialize(bean).contentEquals(KryoConverters.serialize(approved))
+        val current = stored()?.takeIf(::same) ?: return false
+        val edited = current.clone().apply { this.apps = this.apps.orEmpty() + apps }
+        val saved = ingested(edited, id) {
+            ProfileDatabase.instance.runInTransaction(Callable { if (same(stored())) ProfileDatabase.proxyDao.updateBean(id, edited) else null })
+        } ?: return false
+        postUpdate(saved)
+        return true
     }
 
     suspend fun createProfiles(groupId: Long, beans: List<AbstractBean>) {
         if (beans.isEmpty()) return
         TailcatIngest.normalizeAll(beans)
-        ProfileDatabase.instance.runInTransaction {
-            val firstOrder = ProfileDatabase.proxyDao.nextOrder(groupId) ?: 1L
-            ProfileDatabase.proxyDao.insert(
-                beans.mapIndexed { index, bean ->
-                    ProxyEntity(groupId = groupId, userOrder = firstOrder + index)
-                        .putBean(bean.applyDefaultValues())
-                },
-            )
+        tailcatGrants.withLock {
+            // Imports bring no app lists; any that come are checked against the stored ones and each other.
+            val granted = beans.filterIsInstance<TailcatBean>().filter { !it.apps.isNullOrEmpty() }
+            granted.forEachIndexed { index, bean ->
+                TailcatIngest.appConflict(bean.apps!!, 0L, granted.take(index))?.let { throw TailcatIngest.Refused(it) }
+            }
+            ProfileDatabase.instance.runInTransaction {
+                val firstOrder = ProfileDatabase.proxyDao.nextOrder(groupId) ?: 1L
+                ProfileDatabase.proxyDao.insert(
+                    beans.mapIndexed { index, bean ->
+                        ProxyEntity(groupId = groupId, userOrder = firstOrder + index)
+                            .putBean(bean.applyDefaultValues())
+                    },
+                )
+            }
         }
         GroupManager.postReload(groupId)
     }
@@ -179,10 +222,7 @@ object ProfileManager {
      * An editor's save: [bean] becomes the settings of the stored row [id], which keeps its traffic and test result.
      * Null when the row is gone.
      */
-    suspend fun updateBean(id: Long, bean: AbstractBean): ProxyEntity? {
-        TailcatIngest.normalizeAll(listOf(bean))
-        return ProfileDatabase.proxyDao.updateBean(id, bean)
-    }
+    suspend fun updateBean(id: Long, bean: AbstractBean): ProxyEntity? = ingested(bean, id) { ProfileDatabase.proxyDao.updateBean(id, bean) }
 
     // A probe may finish after an edit, subscription refresh or restore.
     internal suspend fun updateTestResults(results: List<ProfileTestResult>) {

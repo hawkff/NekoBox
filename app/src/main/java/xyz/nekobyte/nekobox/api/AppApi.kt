@@ -423,18 +423,22 @@ internal class AppApi(
             requireApi(profile.canBuild(), "Archived profiles are read-only")
             val bean = ApiBean.patch(profile.requireBean().clone(), it.objectValue("configuration"))
             validateBean(bean, profile.id)
-            ingesting { TailcatIngest.normalizeAll(listOf(bean)) }
             if (bean is xyz.nekobyte.nekobox.fmt.tailscale.TailscaleBean) {
                 if (bean != profile.requireBean()) requireStopped()
                 requireApi(bean.exitNode == profile.tailscaleBean?.exitNode, "Use tailscale.exit to change the saved exit node")
                 TailscaleProfileStore.saveEditor(profile.id, profile.uuid, profile.tailscaleBean?.exitNode.orEmpty(), bean, false)
             } else {
-                // Keep counters committed while the configuration was decoded.
-                ProfileDatabase.instance.runInTransaction {
-                    val current = profile(profile.id)
-                    requireApi(current.type == profile.type, "Profile type changed; read it again before updating")
-                    current.putBean(bean)
-                    ProfileDatabase.proxyDao.updateProxy(current)
+                // A Tailcat profile's apps are checked against the others and written in one step.
+                ingesting {
+                    ProfileManager.ingested(bean, profile.id) {
+                        // Keep counters committed while the configuration was decoded.
+                        ProfileDatabase.instance.runInTransaction {
+                            val current = profile(profile.id)
+                            requireApi(current.type == profile.type, "Profile type changed; read it again before updating")
+                            current.putBean(bean)
+                            ProfileDatabase.proxyDao.updateProxy(current)
+                        }
+                    }
                 }
             }
             ProfileManager.postUpdate(profile.id)

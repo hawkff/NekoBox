@@ -50,7 +50,6 @@ import xyz.nekobyte.nekobox.ktx.beginFold
 import xyz.nekobyte.nekobox.ktx.getColorAttr
 import xyz.nekobyte.nekobox.ktx.readableMessage
 import xyz.nekobyte.nekobox.ui.profile.ConfigEditActivity
-import xyz.nekobyte.nekobox.ui.profile.TailcatSettingsActivity
 import xyz.nekobyte.nekobox.utils.PackageCache
 import xyz.nekobyte.nekobox.utils.listByLineOrComma
 import java.util.Locale
@@ -502,21 +501,34 @@ class RouteSettingsActivity : ThemedActivity() {
         dialog.show()
     }
 
-    // Adds the rule's other apps to the profile's list, as its editor would, then saves the rule.
+    // Adds the rule's other apps to the profile's list as it stands, then saves the rule. A profile changed since the
+    // refusal showed it (a refresh, another editor) is checked again and asks again; nothing older is written back.
     private fun addToApps(check: TailcatCheck) {
+        val rule = draft.copy()
         lifecycleScope.launch {
-            val problem = withContext(Dispatchers.IO) {
-                TailcatSettingsActivity.appConflict(this@RouteSettingsActivity, check.outside, check.profile.id) ?: try {
-                    val bean = check.bean.clone().apply { apps = apps.orEmpty() + check.outside }
-                    ProfileManager.updateBean(check.profile.id, bean)?.let { ProfileManager.postUpdate(it) }
-                    null
+            var refusal: String? = null
+            var again: TailcatCheck? = null
+            val added = withContext(Dispatchers.IO) {
+                try {
+                    ProfileManager.addTailcatApps(check.profile.id, check.bean, check.outside).also { if (!it) again = tailcatCheck(rule) }
                 } catch (e: TailcatIngest.Refused) {
-                    e.message
+                    refusal = e.message
+                    false
                 }
             }
-            if (problem != null) return@launch tell(R.string.error_title, problem)
-            if (DataStore.serviceState.started) Toast.makeText(this@RouteSettingsActivity, R.string.tailcat_reload, Toast.LENGTH_LONG).show()
-            save()
+            val changed = again
+            when {
+                refusal != null -> tell(R.string.error_title, refusal!!)
+
+                added -> {
+                    if (DataStore.serviceState.started) Toast.makeText(this@RouteSettingsActivity, R.string.tailcat_reload, Toast.LENGTH_LONG).show()
+                    save()
+                }
+
+                changed?.error != null -> refuseForTailcat(changed)
+
+                else -> save()
+            }
         }
     }
 
