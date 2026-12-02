@@ -18,6 +18,7 @@ import androidx.recyclerview.widget.ItemTouchHelper
 import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
+import kotlinx.coroutines.CompletableDeferred
 import me.zhanghai.android.fastscroll.FastScrollerBuilder
 import xyz.nekobyte.nekobox.R
 import xyz.nekobyte.nekobox.database.DataStore
@@ -58,6 +59,10 @@ class ChainSettingsActivity : ProfileSettingsActivity<ChainBean>(R.layout.layout
     override fun createEntity() = ChainBean()
 
     val proxyList = ArrayList<ProxyEntity>()
+
+    // Completed on the main thread once the stored hops are on screen: a hop added before then would be stored over a
+    // list still loading.
+    private val hopsLoaded = CompletableDeferred<Unit>()
 
     // The hops in the draft store as they change, so a recreated editor reads them back as edited, not as stored.
     private fun storeHops() {
@@ -190,18 +195,18 @@ class ChainSettingsActivity : ProfileSettingsActivity<ChainBean>(R.layout.layout
 
     inner class ProxiesAdapter : RecyclerView.Adapter<RecyclerView.ViewHolder>() {
 
+        // Reads the hops off the main thread and puts them on screen on it, where every edit happens.
         suspend fun reload() {
             val idList = DataStore.serverProtocol.split(",")
                 .mapNotNull { it.takeIf { it.isNotBlank() }?.toLong() }
-            if (idList.isNotEmpty()) {
-                val profiles = ProfileManager.getProfiles(idList).map { it.id to it }.toMap()
-                for (id in idList) {
-                    proxyList.add(profiles[id] ?: continue)
-                }
-            }
+            val profiles = if (idList.isEmpty()) emptyMap() else ProfileManager.getProfiles(idList).associateBy { it.id }
+            val hops = idList.mapNotNull { profiles[it] }
             onMainDispatcher {
+                proxyList.clear()
+                proxyList.addAll(hops)
                 notifyDataSetChanged()
                 updateHint()
+                hopsLoaded.complete(Unit)
             }
         }
 
@@ -268,7 +273,8 @@ class ChainSettingsActivity : ProfileSettingsActivity<ChainBean>(R.layout.layout
                                 .setPositiveButton(android.R.string.ok, null).show()
                         }
                     } else {
-                        configurationList.post {
+                        hopsLoaded.await()
+                        onMainDispatcher {
                             if (replacing != 0) {
                                 proxyList[replacing - 1] = profile
                                 configurationAdapter.notifyItemChanged(replacing)

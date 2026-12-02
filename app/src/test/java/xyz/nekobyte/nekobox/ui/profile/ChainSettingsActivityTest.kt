@@ -1,5 +1,6 @@
 package xyz.nekobyte.nekobox.ui.profile
 
+import android.app.Activity
 import android.app.Application
 import android.content.ComponentName
 import android.content.Intent
@@ -25,6 +26,7 @@ import xyz.nekobyte.nekobox.fmt.AbstractBean
 import xyz.nekobyte.nekobox.fmt.ConfigBuilderTestEnv
 import xyz.nekobyte.nekobox.fmt.internal.ChainBean
 import xyz.nekobyte.nekobox.fmt.socks.SOCKSBean
+import xyz.nekobyte.nekobox.ui.ProfileSelectActivity
 
 /** The chain editor's hops live in the draft store: a recreated editor keeps a reorder, and Save stores it, loaded or not. */
 @RunWith(RobolectricTestRunner::class)
@@ -93,6 +95,33 @@ class ChainSettingsActivityTest {
         controller.get().onOptionsItemSelected(RoboMenuItem(R.id.action_apply))
         await("the chain to be stored") {
             (ConfigBuilderTestEnv.io { ProfileDatabase.proxyDao.getById(chain) }!!.requireBean() as ChainBean).proxies == listOf(hops[1], hops[0], hops[2])
+        }
+    }
+
+    // A hop picked while the stored hops are still loading joins them once they are on screen; Save stores all.
+    @Test
+    fun aHopAddedWhileTheHopsLoadJoinsThem() {
+        val hops = listOf(socks("a"), socks("b"), socks("c"))
+        val added = socks("d")
+        val chain = add(
+            ChainBean().apply {
+                name = "Chain"
+                proxies = hops
+                initializeDefaultValues()
+            },
+        )
+        val intent = Intent(RuntimeEnvironment.getApplication(), ChainSettingsActivity::class.java).putExtra(ProfileSettingsActivity.EXTRA_PROFILE_ID, chain)
+        controller = Robolectric.buildActivity(ChainSettingsActivity::class.java, intent).setup()
+        val activity = controller.get()
+        // The picker answers before the main thread has run the load's result.
+        activity.selectProfileForAdd.launch(Intent(activity, ProfileSelectActivity::class.java))
+        val picker = shadowOf(activity).nextStartedActivityForResult
+        shadowOf(activity).receiveResult(picker.intent, Activity.RESULT_OK, Intent().putExtra(ProfileSelectActivity.EXTRA_PROFILE_ID, added))
+        await("the hops and the new one") { activity.proxyList.size == 4 }
+        assertEquals(hops + added, activity.proxyList.map { it.id })
+        activity.onOptionsItemSelected(RoboMenuItem(R.id.action_apply))
+        await("the chain to be stored") {
+            (ConfigBuilderTestEnv.io { ProfileDatabase.proxyDao.getById(chain) }!!.requireBean() as ChainBean).proxies == hops + added
         }
     }
 
