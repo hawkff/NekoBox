@@ -78,7 +78,10 @@ class GlassScreensDeviceTest {
         }
     }
 
-    /** Content scrolling beneath live glass is copied and frosted again as it moves, with the blur off too. */
+    /**
+     * Content scrolls beneath the floating bars at every blur step. On Android 13+ live glass copies and frosts it
+     * again as it moves, with the blur off too; older versions draw flat glass, which has nothing to redraw.
+     */
     @Test
     fun scrollingBeneathTheBarsKeepsTheGlassDrawingAtEveryBlur() {
         DataStore.glassOpacity = "${Glass.DEFAULT_OPACITY}"
@@ -95,24 +98,32 @@ class GlassScreensDeviceTest {
                 }
                 settle()
                 lateinit var scroller: View
+                lateinit var bars: View
                 lateinit var content: GlassBackdropFrameLayout
-                var before = 0L
+                var frostMade = 0L
                 scenario.onActivity { activity ->
                     val settings = activity.currentScreen() as SettingsFragment
+                    bars = settings.requireView().findViewById(R.id.glass_bars)
                     content = settings.requireView().findViewById(R.id.glass_content)
                     scroller = (settings.childFragmentManager.findFragmentById(R.id.settings) as PreferenceFragmentCompat).listView
                     assertTrue("blur $blur: the page does not scroll", scroller.canScrollVertically(1))
-                    before = content.backdrop.changes
+                    if (live) {
+                        val frost = content.backdrop.frost
+                        assertNotNull("blur $blur: live glass did not draw", frost)
+                        frostMade = frost!!.made
+                    }
                 }
                 val step = (24 * resources.displayMetrics.density).toInt()
-                for (frame in 0 until 60) {
-                    scenario.onActivity { scroller.scrollBy(0, if (frame < 30) step else -step) }
+                for (frame in 0 until 30) {
+                    scenario.onActivity { scroller.scrollBy(0, step) }
                     Thread.sleep(16)
                 }
                 settle()
                 scenario.onActivity {
-                    assertTrue("blur $blur: the backdrop was not drawn again", content.backdrop.changes > before)
-                    if (live) assertNotNull("blur $blur: live glass did not draw", content.backdrop.frost)
+                    assertTrue("blur $blur: the page did not scroll", scroller.canScrollVertically(-1))
+                    assertTrue("blur $blur", bars.background is GlassDrawable)
+                    // The frost was recorded again from the scrolled content, not left from the first frame.
+                    if (live) assertTrue("blur $blur: the frost was not made again", content.backdrop.frost!!.made > frostMade)
                 }
             }
         }

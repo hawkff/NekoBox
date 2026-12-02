@@ -361,7 +361,10 @@ private fun frostBlur(res: Resources): RenderEffect? {
 internal class SharedFrost(res: Resources) {
     private val node = RenderNode("glass frost").apply { setRenderEffect(frostBlur(res)) }
     private val parts = HashMap<View, RectF>()
-    private var made = -1L
+
+    /** The backdrop's [GlassBackdrop.changes] when the frost was last recorded. */
+    var made = -1L
+        private set
     private val window = IntArray(4)
 
     /**
