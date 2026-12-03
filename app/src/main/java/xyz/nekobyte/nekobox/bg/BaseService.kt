@@ -913,7 +913,6 @@ class BaseService {
             if (data.closeReceiverRegistered) return
             val filter = IntentFilter().apply {
                 addAction(Action.RELOAD)
-                addAction(Action.TAILCAT_CHANGED)
                 addAction(Intent.ACTION_SHUTDOWN)
                 addAction(Action.CLOSE)
                 addAction(PowerManager.ACTION_DEVICE_IDLE_MODE_CHANGED)
@@ -921,6 +920,7 @@ class BaseService {
                 addAction(Action.CLEAR_TRAFFIC)
                 addAction(Action.WIDGET_REDRAWN)
                 addAction(NetworkAutomationService.ACTION_RECHECK)
+                addAction(Action.TAILCAT_CHANGED)
             }
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                 registerReceiver(

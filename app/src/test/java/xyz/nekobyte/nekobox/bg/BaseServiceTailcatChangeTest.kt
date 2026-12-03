@@ -2,6 +2,7 @@ package xyz.nekobyte.nekobox.bg
 
 import android.app.Application
 import android.content.Intent
+import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -54,11 +55,18 @@ class BaseServiceTailcatChangeTest {
         } as BaseService.Interface
         data = BaseService.Data(service)
         data.state = BaseService.State.Connected
-        val context = RuntimeEnvironment.getApplication()
-        data.receiver.onReceive(context, Intent(Action.TAILCAT_CHANGED))
-        assertEquals(0, reloads)
-        // The same receiver reloads when asked to.
-        data.receiver.onReceive(context, Intent(Action.RELOAD))
-        assertEquals(1, reloads)
+        try {
+            val context = RuntimeEnvironment.getApplication()
+            data.receiver.onReceive(context, Intent(Action.TAILCAT_CHANGED))
+            assertEquals(0, reloads)
+            // The same receiver reloads when asked to.
+            data.receiver.onReceive(context, Intent(Action.RELOAD))
+            assertEquals(1, reloads)
+        } finally {
+            // Every service's data is known to the process-wide Tailscale sessions: this one must not look connected.
+            data.state = BaseService.State.Stopped
+            runBlocking { data.tailscale.drain() }
+            data.binder.close()
+        }
     }
 }
