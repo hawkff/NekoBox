@@ -962,6 +962,7 @@
     <string name="webdav_url_parts">Use a WebDAV server address without a login, query or fragment; enter the login in the fields below it.</string>
     <string name="webdav_no_backups">No backups in the WebDAV folder</string>
     <string name="webdav_pick_backup">Choose a backup to restore</string>
+    <string name="webdav_settings_changed">WebDAV settings changed elsewhere; reopen to edit.</string>
     <string name="global_mode">Global mode</string>
     <string name="mux_preference">Multiplex</string>
     <string name="padding">Padding</string>

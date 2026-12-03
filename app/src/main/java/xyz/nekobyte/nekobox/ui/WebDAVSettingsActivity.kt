@@ -13,8 +13,36 @@ import kotlinx.coroutines.launch
 import xyz.nekobyte.nekobox.Key
 import xyz.nekobyte.nekobox.R
 import xyz.nekobyte.nekobox.database.DataStore
+import xyz.nekobyte.nekobox.database.preference.RoomPreferenceDataStore
 import xyz.nekobyte.nekobox.databinding.LayoutWebdavSettingsBinding
 import xyz.nekobyte.nekobox.ktx.onMainDispatcher
+
+/**
+ * The WebDAV settings screen's edits over the endpoint it opened with. They are saved as one complete endpoint, all four
+ * fields together, and only while the stored endpoint still is the one the editor opened with: an edit never lands on an
+ * endpoint changed elsewhere meanwhile (as `settings.set` switching the server).
+ */
+internal class WebDAVSettingsDraft(private val store: RoomPreferenceDataStore = DataStore.configurationStore) : PreferenceDataStore() {
+    private var opened = store.getStrings(WebDAVEndpoint.KEYS)
+    private val edits = HashMap<String, String?>()
+
+    val hasEdits get() = edits.isNotEmpty()
+
+    override fun getString(key: String, defValue: String?) = (if (key in edits) edits[key] else opened[key]) ?: defValue
+
+    override fun putString(key: String, value: String?) {
+        edits[key] = value
+    }
+
+    /** The complete endpoint saved, or null when the stored one changed since the editor opened: nothing is saved then. */
+    fun save(): Map<String, String?>? {
+        val complete = opened + edits
+        if (!store.putStringsIf(opened, complete)) return null
+        opened = complete
+        edits.clear()
+        return complete
+    }
+}
 
 class WebDAVSettingsActivity : ThemedActivity() {
 
@@ -63,29 +91,15 @@ class WebDAVSettingsActivity : ThemedActivity() {
             super.onDestroy()
         }
 
-        // The fields are saved together, when the screen goes or the connection is tested, never one by one: nothing
-        // pairs a new server with the old login.
-        private val edits = HashMap<String, String?>()
-        private val draft = object : PreferenceDataStore() {
-            override fun getString(key: String, defValue: String?) = if (key in edits) edits[key] ?: defValue else DataStore.configurationStore.getString(key, defValue)
-
-            override fun putString(key: String, value: String?) {
-                edits[key] = value
-            }
-        }
-
-        private fun saveEdits() {
-            if (edits.isEmpty()) return
-            DataStore.configurationStore.putStrings(edits.toMap())
-            edits.clear()
-        }
+        private lateinit var draft: WebDAVSettingsDraft
 
         override fun onPause() {
-            saveEdits()
+            if (draft.hasEdits && draft.save() == null) MessageStore.showMessage(requireActivity(), R.string.webdav_settings_changed)
             super.onPause()
         }
 
         override fun onCreatePreferences(savedInstanceState: Bundle?, rootKey: String?) {
+            draft = WebDAVSettingsDraft()
             preferenceManager.preferenceDataStore = draft
             addPreferencesFromResource(R.xml.webdav_preferences)
 
@@ -137,8 +151,9 @@ class WebDAVSettingsActivity : ThemedActivity() {
         private fun testWebDAV() {
             viewLifecycleOwner.lifecycleScope.launch {
                 try {
-                    saveEdits()
-                    WebDAVClient().check(WebDAVEndpoint.current())
+                    // Exactly the endpoint the editor shows, and only while it is still the stored one.
+                    val saved = draft.save() ?: throw Exception(getString(R.string.webdav_settings_changed))
+                    WebDAVClient().check(WebDAVEndpoint.of(saved))
 
                     onMainDispatcher {
                         if (!isFragmentAlive) return@onMainDispatcher

@@ -518,6 +518,7 @@
     <string name="webdav_url_parts">Укажите адрес WebDAV-сервера без логина, параметров запроса и фрагмента; логин введите в полях ниже.</string>
     <string name="webdav_no_backups">В папке WebDAV нет резервных копий</string>
     <string name="webdav_pick_backup">Выберите резервную копию для восстановления</string>
+    <string name="webdav_settings_changed">Настройки WebDAV изменены в другом месте; откройте их заново, чтобы изменить.</string>
     <string name="global_mode">Глобальный режим</string>
     <string name="backup_in_progress">Резервное копирование уже выполняется</string>
     <string name="restore_in_progress">Восстановление уже выполняется</string>

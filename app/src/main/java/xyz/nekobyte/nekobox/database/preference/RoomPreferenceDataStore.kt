@@ -612,6 +612,32 @@ open class RoomPreferenceDataStore(
         values.keys.forEach(::fireChangeListener)
     }
 
+    /**
+     * [putStrings], only while the stored values of [expected]'s keys still are [expected]; checked and written as one step.
+     * False saves nothing.
+     */
+    fun putStringsIf(expected: Map<String, String?>, values: Map<String, String?>): Boolean {
+        val written = if (cached) {
+            ensureLoaded()
+            synchronized(writeLock) {
+                val current = snapshot
+                if (expected.any { (key, value) -> (current[key] as? CachedValue.Str)?.v != value }) return false
+                writeThrough(values.map { (key, value) -> Write(key, value?.let { CachedValue.Str(it) }, value?.let { KeyValuePair(key).put(it) }) })
+                true
+            }
+        } else {
+            val check = {
+                val unchanged = expected.all { (key, value) -> kvPairDao[key]?.string == value }
+                if (unchanged) values.forEach { (key, value) -> if (value == null) kvPairDao.delete(key) else kvPairDao.put(KeyValuePair(key).put(value)) }
+                unchanged
+            }
+            val roomDatabase = database
+            if (roomDatabase == null) check() else roomDatabase.runInTransaction<Boolean> { check() }
+        }
+        if (written) values.keys.forEach(::fireChangeListener)
+        return written
+    }
+
     /** [keys] from one snapshot of the store, without waiting for pending writes. */
     fun getStrings(keys: Collection<String>): Map<String, String?> = if (cached) {
         ensureLoaded()
