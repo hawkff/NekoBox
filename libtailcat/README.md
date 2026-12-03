@@ -3,7 +3,7 @@
 NekoBox's Tailcat sidecar: one [tailcat](https://github.com/tailscale/tailcat) client behind a SOCKS5 server on
 a private unix socket. Built by `buildScript/lib/tailcat.sh` into `app/executableSo/<abi>/libtailcat.so`, with
 `buildScript/lib/tailcat-android.patch` applied to the tailcat module (Android keeps `netns` enabled, so every
-socket goes through the protect hook). The core side is the `tailcat` outbound in `libcore/protocol/tailcat`.
+socket goes through the protect hook, and `NetMonHook` hands the sidecar the client's network monitor). The core side is the `tailcat` outbound in `libcore/protocol/tailcat`.
 
 The outbound is off unless the process turns it on: `libcore.SetTailcatOutboundEnabled(enabled bool)` (from Kotlin
 `Libcore.setTailcatOutboundEnabled(Boolean)`), process-wide, default false. While it is off any configuration with a
@@ -57,9 +57,19 @@ Config line (`v` 1; `socket` and `dns_socket` required; paths relative to the wo
   socket inode (not descriptor number), and UDP datagrams over 1232 bytes dropped so far (requests and replies).
   The ledger of protected inodes stays locked from the scan to the count; a socket whose protection is still in
   flight counts as unprotected. When `/proc/self/fd` cannot be read completely the answer is
-  `{"event":"audit","error":"incomplete"}`. A request line over 4 KiB is skipped with
-  `{"event":"error","code":"command_too_long"}` and the sidecar keeps running; other lines are ignored. The sidecar stops when stdin closes or on
-  SIGTERM.
+  `{"event":"audit","error":"incomplete"}`.
+  `{"cmd":"interfaces","default":"wlan0","interfaces":[{"name":"wlan0","index":3,"mtu":1500,"up":true,"loopback":false,"pointToPoint":false,"multicast":true,"addresses":["192.0.2.10/24"]}]}`
+  replaces the device's interface list (the shape libcore's Tailscale getter reads; `default` is the default
+  network's interface) and has the client's network monitor compare it with the last one, so a changed network
+  reaches the tunnel at once; it prints nothing. A list with an empty or repeated name or an address that is not a
+  prefix is ignored whole; an empty list is a device without networks. The app sends one at every start and after
+  every change of the network under the VPN, without the VPN's own interface. In the Android build the list is
+  netmon's only interface source once the first one came (before that, netmon's own: `net.Interfaces`, whose netlink
+  bind Android denies, then tailcat's fallback), so magicsock advertises its local addresses; the addresses are data,
+  nothing binds or dials them. tailcat-android.patch adds `tailcat.NetMonHook` for the client's monitor. The host
+  build keeps `net.Interfaces`. A request line over 64 KiB is skipped with
+  `{"event":"error","code":"command_too_long"}` and the sidecar keeps running; other lines are ignored. The sidecar
+  stops when stdin closes or on SIGTERM.
 - `diag.socket_events` (debug builds only, like all of `diag`): `{"event":"socket","inode":N,"state":"protected"}`
   or `"refused"` as each INET socket is handed to the protect server, and `"closed"` when a protected socket is
   seen gone (checked every 500 ms), so a test can match every socket's inode, short-lived ones included, with

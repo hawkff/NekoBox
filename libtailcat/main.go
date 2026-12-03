@@ -39,7 +39,7 @@ const (
 	lockWait         = 3 * time.Second
 	defaultExitDNS   = "1.1.1.1"
 	maxConfigLength  = 64 << 10
-	maxCommandLength = 4 << 10
+	maxCommandLength = 64 << 10
 	lockDir          = "tailcat-locks" // the app's identity leases
 )
 
@@ -218,6 +218,8 @@ func run(stdin io.Reader, stdout io.Writer) int {
 	if protect.trace {
 		go protect.traceClosed()
 	}
+	interfaces := &interfaceList{}
+	installInterfaces(interfaces)
 	if cfg.Diag.RelayOnly {
 		envknob.Setenv("TS_DEBUG_ALWAYS_USE_DERP", "true")
 	}
@@ -275,12 +277,18 @@ func run(stdin io.Reader, stdout io.Writer) int {
 			var request struct {
 				Cmd string `json:"cmd"`
 			}
-			if json.Unmarshal(line, &request) == nil && request.Cmd == "audit" {
+			if json.Unmarshal(line, &request) != nil {
+				continue
+			}
+			switch request.Cmd {
+			case "audit":
 				if inet, unprotected, err := protect.audit(); err != nil {
 					ev.emit(map[string]any{"event": "audit", "error": "incomplete"})
 				} else {
 					ev.emit(map[string]any{"event": "audit", "inet": inet, "unprotected": unprotected, "oversize": s.oversize.Load()})
 				}
+			case "interfaces":
+				interfaces.update(line) // a malformed list is ignored like any other unreadable line
 			}
 		}
 		exit <- exitStop
