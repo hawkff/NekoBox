@@ -24,6 +24,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
 import xyz.nekobyte.nekobox.R
+import xyz.nekobyte.nekobox.database.DataStore
 import xyz.nekobyte.nekobox.database.ProxyEntity
 import xyz.nekobyte.nekobox.database.ProxyGroup
 import xyz.nekobyte.nekobox.database.RuleEntity
@@ -413,10 +414,17 @@ class AutoBackupsTest {
         File(context.noBackupFilesDir, "local-api.json").writeText(JSONObject().put("token", token).toString())
         stateFile = File(context.noBackupFilesDir, "auto-backup.json")
         io { AutoBackups(stateFile, folder, keys, deriveKey = ::derive).enable(treeA, "long passphrase one") }
+        // A setting that is exported, as the control that values are read where they are.
+        DataStore.webdavUsername = "positive-control-user"
         val saved = state()
-        val exported = io { backupDocument(profiles = true, rules = true, settings = true) }.toString()
-        for (secret in listOf(treeA, token, saved.getJSONObject("epoch").getString("salt"), saved.getJSONObject("epoch").getString("wrapped"), "long passphrase one")) {
-            assertFalse(secret, exported.contains(secret))
+        val document = io { backupDocument(profiles = true, rules = true, settings = true) }
+        // Setting values are Base64url in the file: look in the values as they decode, and in the file as written.
+        val exported = BackupFormatV2.decodeSettings(document.getJSONArray("settings")).flatMap { setting ->
+            listOfNotNull(setting.key, setting.value.toString(Charsets.UTF_8), setting.string) + setting.stringSet.orEmpty()
+        } + document.toString()
+        assertTrue(exported.any { it.contains("positive-control-user") })
+        for (secret in listOf(treeA, token, saved.getJSONObject("epoch").getString("salt"), saved.getJSONObject("epoch").getString("wrapped"), saved.getJSONObject("epoch").getString("alias"), "long passphrase one")) {
+            assertFalse(secret, exported.any { it.contains(secret) })
         }
         stateFile.delete()
     }
