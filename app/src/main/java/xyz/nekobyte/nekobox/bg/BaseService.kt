@@ -757,7 +757,8 @@ class BaseService {
         suspend fun preInit() {
             DefaultNetworkListener.start(this) {
                 NetworkAutomation.onNetwork(it)
-                NekoBox.connectivity.getLinkProperties(it)?.also { link ->
+                val link = NekoBox.connectivity.getLinkProperties(it)
+                if (link != null) {
                     NekoBox.underlyingNetwork = it
                     DataStore.vpnService?.updateUnderlyingNetwork()
                     //
@@ -772,6 +773,8 @@ class BaseService {
                         }
                     }
                 }
+                // The Tailcat sidecars cannot watch the network themselves; a lost network changes their list too.
+                data.proxy?.sendTailcatInterfaces(link?.interfaceName)
             }
         }
 

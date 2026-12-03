@@ -9,12 +9,16 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.job
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeoutOrNull
+import org.json.JSONArray
 import org.json.JSONException
 import org.json.JSONObject
+import xyz.nekobyte.nekobox.NekoBox
 import xyz.nekobyte.nekobox.bg.GuardedProcessPool
+import xyz.nekobyte.nekobox.bg.VpnService
 import xyz.nekobyte.nekobox.database.DataStore
 import xyz.nekobyte.nekobox.fmt.ConfigBuildResult.TailcatSidecar
 import xyz.nekobyte.nekobox.ktx.Logs
+import xyz.nekobyte.nekobox.networkInterfaceList
 import xyz.nekobyte.nekobox.plugin.PluginManager
 import java.io.IOException
 
@@ -22,6 +26,28 @@ const val TAILCAT_PLUGIN = "tailcat-plugin"
 
 /** The core's protect server, which this process runs while the VPN runs; null without the VPN. */
 internal fun vpnProtectPath() = if (DataStore.vpnService != null) "protect_path" else null
+
+/**
+ * The sidecar's `interfaces` command (I1): [interfaces] in [networkInterfaceList]'s shape, without the VPN's own tun
+ * (the interface with the VPN's client address), and [defaultInterface], the interface of the network under the VPN.
+ */
+internal fun tailcatInterfacesCommand(interfaces: JSONArray, defaultInterface: String?): String {
+    val kept = JSONArray()
+    for (i in 0 until interfaces.length()) {
+        val nif = interfaces.getJSONObject(i)
+        val addresses = nif.optJSONArray("addresses") ?: JSONArray()
+        if ((0 until addresses.length()).none { addresses.getString(it).substringBefore('/') == VpnService.PRIVATE_VLAN4_CLIENT }) kept.put(nif)
+    }
+    return JSONObject().put("cmd", "interfaces").put("default", defaultInterface.orEmpty()).put("interfaces", kept).toString()
+}
+
+/** [tailcatInterfacesCommand] for now; null when the interfaces cannot be listed, so a sidecar keeps the list it has. */
+internal fun currentTailcatInterfaces(defaultInterface: String? = NekoBox.underlyingNetwork?.let { NekoBox.connectivity.getLinkProperties(it)?.interfaceName }) = try {
+    tailcatInterfacesCommand(networkInterfaceList(), defaultInterface)
+} catch (e: IOException) {
+    Logs.w("Tailcat sidecar: interfaces not listed", e)
+    null
+}
 
 /**
  * One libtailcat.so child (I1 `run`) under [GuardedProcessPool.Restart.Backoff], or run once for a connection test,
@@ -76,6 +102,22 @@ class TailcatSidecarProcess(private val sidecar: TailcatSidecar, private val onC
     @Volatile
     var problem: Problem? = null
         private set
+
+    // The last `interfaces` command, which every generation gets as it starts.
+    private var interfaces: String? = null
+
+    /** Sends [command] ([tailcatInterfacesCommand]) to the running child, unless it is the last one, and to every later generation. */
+    @Synchronized
+    fun sendInterfaces(command: String) {
+        if (command == interfaces) return
+        interfaces = command
+        guard?.writeLine(command)
+    }
+
+    @Synchronized
+    private fun resendInterfaces() {
+        interfaces?.let { guard?.writeLine(it) }
+    }
 
     // [replacing]: only that problem gives way, any other stays.
     @Synchronized
@@ -144,6 +186,8 @@ class TailcatSidecarProcess(private val sidecar: TailcatSidecar, private val onC
             report(Problem.Down)
             null
         }
+        // The first generation may say it listens before guard is set; a second copy of the list changes nothing.
+        resendInterfaces()
     }
 
     // Readiness only from a live generation; an error is kept whenever it arrives, since the child prints its exit
@@ -158,6 +202,7 @@ class TailcatSidecarProcess(private val sidecar: TailcatSidecar, private val onC
             "listening" -> if (live) {
                 mutableState.compareAndSet(State.Starting, State.Listening)
                 report(null)
+                resendInterfaces()
             }
 
             "error" -> {

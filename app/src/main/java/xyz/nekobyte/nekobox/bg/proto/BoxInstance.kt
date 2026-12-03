@@ -201,7 +201,18 @@ abstract class BoxInstance(val profile: ProxyEntity) : Closeable {
     /** TAILCAT_PROTECT_PATH of this core's sidecars: a test's own protect server, which [close] closes after them. */
     internal open fun tailcatProtectPath(): String? = (tailcatProtect ?: TailcatProbeProtect(tailcatTestProtection(::vpnStopped)).also { tailcatProtect = it }).name
 
-    internal open fun startSidecar(process: TailcatSidecarProcess, protectPath: String?) = process.start(protectPath = protectPath, restart = if (isConnectionTest) GuardedProcessPool.Restart.Once else GuardedProcessPool.Restart.Backoff, onExited = onSidecarExit)
+    internal open fun startSidecar(process: TailcatSidecarProcess, protectPath: String?) {
+        currentTailcatInterfaces()?.let(process::sendInterfaces)
+        process.start(protectPath = protectPath, restart = if (isConnectionTest) GuardedProcessPool.Restart.Once else GuardedProcessPool.Restart.Backoff, onExited = onSidecarExit)
+    }
+
+    /** Sends the device's interfaces to every sidecar again: the network under the VPN changed, now [defaultInterface]'s. */
+    internal fun sendTailcatInterfaces(defaultInterface: String?) {
+        val processes = synchronized(tailcatProcesses) { tailcatProcesses.values.toList() }
+        if (processes.isEmpty()) return
+        val command = currentTailcatInterfaces(defaultInterface) ?: return
+        for (process in processes) process.sendInterfaces(command)
+    }
 
     /** Runs when a sidecar's [TailcatSidecarProcess.problem] may have changed. */
     internal open fun onTailcatChanged() = Unit

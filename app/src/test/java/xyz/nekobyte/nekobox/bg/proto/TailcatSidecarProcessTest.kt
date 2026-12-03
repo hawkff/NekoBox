@@ -5,6 +5,8 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
+import org.json.JSONArray
+import org.json.JSONObject
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -24,6 +26,7 @@ import xyz.nekobyte.nekobox.bg.fakeChild
 import xyz.nekobyte.nekobox.fmt.ConfigBuildResult.TailcatSidecar
 import xyz.nekobyte.nekobox.fmt.ConfigBuilderTestEnv
 import xyz.nekobyte.nekobox.ktx.Logs
+import xyz.nekobyte.nekobox.networkInterfaceList
 import java.io.File
 import java.net.ProtocolFamily
 import java.net.SocketAddress
@@ -408,6 +411,65 @@ class TailcatSidecarProcessTest {
         // The state and the problem are published one after the other on the looper's thread.
         process.awaitProblem(TailcatSidecarProcess.Problem.GaveUp)
         assertEquals(5, File(out, "starts").readLines().size)
+        assertTrue(process.stop())
+    }
+
+    private val wlan = """{"name":"wlan0","index":3,"mtu":1500,"up":true,"loopback":false,"pointToPoint":false,"multicast":true,"addresses":["192.0.2.10/24","2001:db8::10/64"]}"""
+
+    @Test
+    fun theInterfacesCommandLeavesOutTheVpnsOwnInterfaceAndNamesTheDefaultOne() {
+        val interfaces = JSONArray(
+            """[{"name":"lo","index":1,"mtu":65536,"up":true,"loopback":true,"addresses":["127.0.0.1/8","::1/128"]},
+            {"name":"tun0","index":9,"mtu":1500,"up":true,"pointToPoint":true,"addresses":["172.19.0.1/30","fdfe:dcba:9876::1/126"]},
+            $wlan]""",
+        )
+        val line = tailcatInterfacesCommand(interfaces, "wlan0")
+        assertFalse(line.contains('\n'))
+        val command = JSONObject(line)
+        assertEquals("interfaces", command.getString("cmd"))
+        assertEquals("wlan0", command.getString("default"))
+        val kept = command.getJSONArray("interfaces")
+        assertEquals(listOf("lo", "wlan0"), (0 until kept.length()).map { kept.getJSONObject(it).getString("name") })
+        assertEquals(JSONObject(wlan).toString(), kept.getJSONObject(1).toString())
+        // A lost network: no default interface.
+        assertEquals("", JSONObject(tailcatInterfacesCommand(JSONArray(), null)).getString("default"))
+        // This host's own list has the same shape.
+        val host = JSONObject(tailcatInterfacesCommand(networkInterfaceList(), null)).getJSONArray("interfaces")
+        for (i in 0 until host.length()) {
+            val nif = host.getJSONObject(i)
+            assertTrue(nif.getString("name").isNotEmpty())
+            assertTrue(nif.has("index") && nif.has("mtu") && nif.has("up") && nif.getJSONArray("addresses").length() >= 0)
+        }
+    }
+
+    @Test
+    fun theInterfacesGoToTheRunningChildOnceAndToEachLaterGeneration() = runBlocking {
+        // The first generation records its commands in gen1 and exits on the second list; the next one records in gen2.
+        val (script, out) = folder.fakeChild(
+            """
+            read -r line
+            if [ -e "${'$'}OUT/gen1" ]; then f=gen2; else f=gen1; : > "${'$'}OUT/gen1"; fi
+            echo '{"event":"listening"}'
+            while read -r line; do
+              printf '%s\n' "${'$'}line" >> "${'$'}OUT/${'$'}f"
+              case "${'$'}line" in *rmnet0*) [ "${'$'}f" = gen1 ] && exit 1 ;; esac
+            done
+            """.trimIndent(),
+        )
+        val first = tailcatInterfacesCommand(JSONArray("[$wlan]"), "wlan0")
+        val second = tailcatInterfacesCommand(JSONArray("""[{"name":"rmnet0","index":7,"mtu":1400,"up":true,"addresses":["198.51.100.7/32"]}]"""), "rmnet0")
+        val process = TailcatSidecarProcess(sidecar)
+        process.sendInterfaces(first)
+        process.start(script.path, "protect_path")
+        assertTrue(process.awaitListening())
+        withTimeout(5_000L) { while (File(out, "gen1").readLines().isEmpty()) delay(20) }
+        process.sendInterfaces(first)
+        process.sendInterfaces(second)
+        val gen2 = out.awaitFile("gen2", 10_000L)
+        withTimeout(5_000L) { while (gen2.readLines().isEmpty()) delay(20) }
+        // The same list again is not sent; each generation gets the list that is current when it starts.
+        assertEquals(listOf(first, second), File(out, "gen1").readLines().distinct())
+        assertEquals(listOf(second), gen2.readLines().distinct())
         assertTrue(process.stop())
     }
 }
