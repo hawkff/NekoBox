@@ -59,7 +59,8 @@ internal class WebDAVEndpoint(val server: HttpUrl, val folder: HttpUrl, val auth
                 throw WebDAVException("invalid_parameters", app.getString(R.string.webdav_url_parts))
             }
             val path = (text(Key.WEBDAV_PATH) ?: "NekoBox").trim('/').takeIf { it.isNotEmpty() } ?: "Nekobox"
-            val folder = url.newBuilder().apply { path.split('/').filter { it.isNotEmpty() }.forEach { addPathSegment(it) } }.build()
+            // A collection's URL ends with a slash (RFC 4918); without it a server may redirect, which this client refuses.
+            val folder = url.newBuilder().apply { path.split('/').filter { it.isNotEmpty() }.forEach { addPathSegment(it) } }.addPathSegment("").build()
             return WebDAVEndpoint(url, folder, Credentials.basic(text(Key.WEBDAV_USERNAME).orEmpty(), text(Key.WEBDAV_PASSWORD).orEmpty()))
         }
     }

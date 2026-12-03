@@ -51,7 +51,7 @@ class WebDAVSettingsDraftTest {
         assertEquals(serverA + (Key.WEBDAV_PASSWORD to "edited-for-a"), saved)
         assertEquals(saved, stored())
         val endpoint = WebDAVEndpoint.of(saved)
-        assertEquals("https://a.example/dav/A", endpoint.folder.toString())
+        assertEquals("https://a.example/dav/A/", endpoint.folder.toString())
         assertEquals(Credentials.basic("a-user", "edited-for-a"), endpoint.authorization)
         // Later edits compare with what was saved.
         draft.putString(Key.WEBDAV_PATH, "A2")

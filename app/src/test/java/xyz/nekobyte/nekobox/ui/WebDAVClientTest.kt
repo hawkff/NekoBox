@@ -113,14 +113,14 @@ class WebDAVClientTest {
             KeyValuePair(Key.WEBDAV_PASSWORD).put("first-password"),
         )
         val endpoint = WebDAVEndpoint.of(rows)
-        assertEquals("https://first.example/dav/NekoBox", endpoint.folder.toString())
+        assertEquals("https://first.example/dav/NekoBox/", endpoint.folder.toString())
         assertEquals(Credentials.basic("first-user", "first-password"), endpoint.authorization)
 
         val (uploadTo, document) = io { webdavBackup() }
         val uploaded = BackupFormatV2.decodeSettings(document.getJSONArray("settings")).associate { it.key to it.string }
         assertEquals(uploadTo.server.toString().trimEnd('/'), uploaded[Key.WEBDAV_SERVER]!!.trimEnd('/'))
         assertEquals(Credentials.basic(uploaded[Key.WEBDAV_USERNAME]!!, uploaded[Key.WEBDAV_PASSWORD]!!), uploadTo.authorization)
-        assertEquals("https://dav.example/remote/NekoBox/backups", uploadTo.folder.toString())
+        assertEquals("https://dav.example/remote/NekoBox/backups/", uploadTo.folder.toString())
     }
 
     @Test
@@ -138,7 +138,7 @@ class WebDAVClientTest {
             listOf("nekobox_backup_20261204_101010.json", "nekobox_backup_2.0.1_20261203_090000.zip", "nekobox_backup_20261201_000000.zip"),
             io { client(server).list(WebDAVEndpoint.current()) },
         )
-        assertEquals("PROPFIND https://dav.example/remote/NekoBox/backups", server.seen.single().let { "${it.method} ${it.url}" })
+        assertEquals("PROPFIND https://dav.example/remote/NekoBox/backups/", server.seen.single().let { "${it.method} ${it.url}" })
     }
 
     @Test
