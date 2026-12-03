@@ -323,6 +323,12 @@ internal class AutoBackups(
         }
         val documents = state.getJSONArray("documents")
         val ordered = (0 until documents.length()).map { documents.getJSONObject(it) }.sortedByDescending { it.getLong("sequence") }
+        // Nothing goes unless the backup just written is still there, as written, in this listing.
+        val newest = ordered.firstOrNull { it.getString("name") == kept }
+        if (newest == null || find(newest, listing) !is Found.Ours) {
+            Logs.w("The automatic backup just written is not in the folder listing; nothing is pruned this time")
+            return
+        }
         val remaining = JSONArray()
         val names = HashSet<String>()
         var counted = 0

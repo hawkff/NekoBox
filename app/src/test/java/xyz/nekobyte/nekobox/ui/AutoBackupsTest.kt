@@ -61,10 +61,11 @@ class AutoBackupsTest {
         var reuseDocuments = false
         val unreadable = mutableSetOf<String>()
         val deleted = mutableListOf<String>()
+        var beforeList: () -> Unit = {}
         private var next = 0
         override fun canWrite(tree: String) = writable
         override fun create(tree: String, name: String): String {
-            if (list(tree).containsKey(name)) throw IOException("exists")
+            if (listedNames(tree).containsKey(name)) throw IOException("exists")
             val uri = if (reuseDocuments) generateSequence(1) { it + 1 }.map { "$tree/doc$it" }.first { it !in files } else "$tree/doc${++next}"
             files[uri] = ByteArray(0)
             names[uri] = name
@@ -77,7 +78,8 @@ class AutoBackupsTest {
             if (document in unreadable) throw IOException("The provider did not answer")
             return files.getValue(document).let { if (damageReads) it.copyOf(it.size - 1) else it }
         }
-        override fun list(tree: String) = names.filterKeys { it.startsWith("$tree/") }.entries
+        override fun list(tree: String) = beforeList().let { listedNames(tree) }
+        fun listedNames(tree: String) = names.filterKeys { it.startsWith("$tree/") }.entries
             .groupBy({ it.value }, { it.key }).filterValues { it.size == 1 }.mapValues { it.value.single() }
         override fun delete(document: String) {
             remove(document)
@@ -252,6 +254,19 @@ class AutoBackupsTest {
         assertEquals(setOf(a, b, d), folder.inTree(treeA).toSet())
         assertEquals(emptyList<String>(), folder.deleted)
         assertEquals(3, state().getJSONArray("documents").length())
+    }
+
+    @Test
+    fun nothingIsPrunedWhenTheNewBackupIsGoneFromTheListing() {
+        io { backups().enable(treeA, "long passphrase one", keep = 1) }
+        val a = (io { backups().run(force = true) } as AutoBackupOutcome.Written).document
+        // The new file goes after it read back and before the folder is listed for pruning.
+        folder.beforeList = { folder.inTree(treeA).filter { it != a }.forEach(folder::remove) }
+        now += 1000
+        assertTrue(io { backups().run(force = true) } is AutoBackupOutcome.Written)
+        assertEquals(listOf(a), folder.inTree(treeA))
+        assertEquals(emptyList<String>(), folder.deleted)
+        assertEquals(2, state().getJSONArray("documents").length())
     }
 
     @Test
