@@ -14,6 +14,7 @@ import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
+import org.junit.After
 import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
@@ -29,6 +30,7 @@ import xyz.nekobyte.nekobox.database.RuleEntity
 import xyz.nekobyte.nekobox.database.preference.KeyValuePair
 import xyz.nekobyte.nekobox.fmt.ConfigBuilderTestEnv
 import xyz.nekobyte.nekobox.fmt.socks.SOCKSBean
+import xyz.nekobyte.nekobox.ktx.Logs
 import java.io.File
 import java.io.IOException
 import java.security.MessageDigest
@@ -132,12 +134,21 @@ class AutoBackupsTest {
 
     private fun state() = JSONObject(stateFile.readText())
 
+    private val logSink = Logs.sink
+
     @Before
     fun setup() {
+        // Logs go to libcore, which JVM tests do not load.
+        Logs.sink = {}
         ConfigBuilderTestEnv.reset()
         folder = FakeFolder()
         keys = FakeKeys()
         stateFile = File(temporary.root, "auto-backup.json")
+    }
+
+    @After
+    fun cleanup() {
+        Logs.sink = logSink
     }
 
     @Test

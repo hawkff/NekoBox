@@ -18,7 +18,6 @@ import androidx.core.content.FileProvider
 import androidx.core.view.isVisible
 import androidx.fragment.app.FragmentActivity
 import androidx.lifecycle.lifecycleScope
-import com.google.android.material.color.MaterialColors
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.google.android.material.snackbar.Snackbar
 import kotlinx.coroutines.CancellationException
@@ -380,9 +379,7 @@ class BackupFragment : NamedFragment(R.layout.layout_backup) {
             else -> getString(R.string.auto_backup_none)
         }
         binding.autoBackupStatus.text = "$folder\n$result"
-        binding.autoBackupStatus.setTextColor(
-            MaterialColors.getColor(binding.autoBackupStatus, if (status.failure != null) com.google.android.material.R.attr.colorError else android.R.attr.textColorSecondary),
-        )
+        binding.autoBackupStatus.setTextColor(requireContext().getColorAttr(if (status.failure != null) R.attr.colorError else android.R.attr.textColorSecondary))
         binding.autoBackupKeep.text = resources.getQuantityString(R.plurals.auto_backup_keep, status.keep, status.keep)
     }
 
