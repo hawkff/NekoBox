@@ -73,8 +73,8 @@ class FormatsTailcatTest {
         for (text in nearMisses) {
             val report = ImportReport()
             assertEquals(text, emptyList<Any>(), parseProxies(text, report))
-            // Not a node: nothing failed to import.
-            assertEquals(text, emptyList<String?>(), report.failed)
+            // Not shaped like an address: no Tailcat node failed to import (a link with a scheme reports that scheme).
+            assertEquals(text, if ("://" in text) listOf("tailcat") else emptyList(), report.failed)
         }
         // None of them reached the parser: the shape alone refuses them.
         assertEquals(emptyList<String>(), tools.commands)
