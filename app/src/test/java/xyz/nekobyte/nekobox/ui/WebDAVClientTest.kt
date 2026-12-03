@@ -11,8 +11,12 @@ import okhttp3.OkHttpClient
 import okhttp3.Protocol
 import okhttp3.Request
 import okhttp3.Response
+import okhttp3.ResponseBody.Companion.asResponseBody
 import okhttp3.ResponseBody.Companion.toResponseBody
 import okio.Buffer
+import okio.Source
+import okio.Timeout
+import okio.buffer
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertThrows
@@ -28,6 +32,7 @@ import xyz.nekobyte.nekobox.database.preference.KeyValuePair
 import xyz.nekobyte.nekobox.fmt.ConfigBuilderTestEnv
 import xyz.nekobyte.nekobox.ktx.ImportTooLargeException
 import xyz.nekobyte.nekobox.ktx.MAX_BACKUP_BYTES
+import java.io.IOException
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
@@ -180,6 +185,45 @@ class WebDAVClientTest {
         runBlocking {
             val job = async(Dispatchers.IO) { WebDAVClient(okhttp).list(WebDAVEndpoint.fromSettings()) }
             assertTrue(entered.await(5, TimeUnit.SECONDS))
+            job.cancel()
+        }
+        assertTrue(finished.await(10, TimeUnit.SECONDS))
+        assertTrue(sawCancel)
+    }
+
+    @Test
+    fun cancellingWhileTheBodyIsReadCancelsTheCall() {
+        val reading = CountDownLatch(1)
+        val finished = CountDownLatch(1)
+        var sawCancel = false
+        // The headers come at once; the listing's body stalls like a slow server until its call is cancelled, or 5 s.
+        val okhttp = OkHttpClient.Builder().addInterceptor { chain ->
+            val stalled = object : Source {
+                override fun read(sink: Buffer, byteCount: Long): Long {
+                    reading.countDown()
+                    repeat(100) {
+                        if (chain.call().isCanceled()) {
+                            sawCancel = true
+                            finished.countDown()
+                            throw IOException("Canceled")
+                        }
+                        Thread.sleep(50)
+                    }
+                    finished.countDown()
+                    return -1
+                }
+
+                override fun timeout() = Timeout.NONE
+
+                override fun close() = Unit
+            }
+            Response.Builder().request(chain.request()).protocol(Protocol.HTTP_1_1).code(207).message("fake")
+                .body(stalled.buffer().asResponseBody()).build()
+        }.build()
+        val endpoint = io { WebDAVEndpoint.fromSettings() }
+        runBlocking {
+            val job = async(Dispatchers.IO) { WebDAVClient(okhttp).list(endpoint) }
+            assertTrue(reading.await(5, TimeUnit.SECONDS))
             job.cancel()
         }
         assertTrue(finished.await(10, TimeUnit.SECONDS))

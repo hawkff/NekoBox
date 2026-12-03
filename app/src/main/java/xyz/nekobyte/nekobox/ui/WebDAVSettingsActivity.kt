@@ -2,16 +2,18 @@ package xyz.nekobyte.nekobox.ui
 
 import android.os.Bundle
 import android.text.InputType
+import androidx.lifecycle.lifecycleScope
 import androidx.preference.EditTextPreference
 import androidx.preference.Preference
 import androidx.preference.PreferenceFragmentCompat
 import com.google.android.material.snackbar.Snackbar
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.launch
 import xyz.nekobyte.nekobox.Key
 import xyz.nekobyte.nekobox.R
 import xyz.nekobyte.nekobox.database.DataStore
 import xyz.nekobyte.nekobox.databinding.LayoutWebdavSettingsBinding
 import xyz.nekobyte.nekobox.ktx.onMainDispatcher
-import xyz.nekobyte.nekobox.ktx.runOnDefaultDispatcher
 
 class WebDAVSettingsActivity : ThemedActivity() {
 
@@ -108,8 +110,9 @@ class WebDAVSettingsActivity : ThemedActivity() {
             }
         }
 
+        // Ends with the screen: leaving it cancels the requests, also while a response is read.
         private fun testWebDAV() {
-            runOnDefaultDispatcher {
+            viewLifecycleOwner.lifecycleScope.launch {
                 try {
                     WebDAVClient().check(WebDAVEndpoint.fromSettings())
 
@@ -121,6 +124,8 @@ class WebDAVSettingsActivity : ThemedActivity() {
                             Snackbar.LENGTH_SHORT,
                         ).show()
                     }
+                } catch (e: CancellationException) {
+                    throw e
                 } catch (e: Exception) {
                     onMainDispatcher {
                         if (!isFragmentAlive) return@onMainDispatcher

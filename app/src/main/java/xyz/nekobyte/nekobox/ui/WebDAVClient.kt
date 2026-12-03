@@ -21,7 +21,6 @@ import xyz.nekobyte.nekobox.ktx.readBytesBounded
 import xyz.nekobyte.nekobox.ktx.readTextBounded
 import java.io.IOException
 import java.util.concurrent.TimeUnit
-import kotlin.coroutines.resume
 
 /** A WebDAV failure with a readable message. [code] is the local API's error code for it. */
 internal class WebDAVException(val code: String, message: String) : IOException(message)
@@ -75,7 +74,7 @@ internal class WebDAVClient(private val client: OkHttpClient = defaultClient) {
 
     /** Signs in at the server, then makes sure the backup folder exists. */
     suspend fun check(endpoint: WebDAVEndpoint) {
-        execute(request(endpoint, endpoint.server).method("PROPFIND", "".toRequestBody()).header("Depth", "0").build()).use { response ->
+        call(request(endpoint, endpoint.server).method("PROPFIND", "".toRequestBody()).header("Depth", "0").build()) { response ->
             if (response.code != 207 && !response.isSuccessful) throw failure(response)
         }
         ensureFolder(endpoint)
@@ -83,7 +82,7 @@ internal class WebDAVClient(private val client: OkHttpClient = defaultClient) {
 
     /** The folder is created on first use: PROPFIND finds it missing (404), MKCOL creates it. */
     suspend fun ensureFolder(endpoint: WebDAVEndpoint) {
-        val missing = execute(request(endpoint, endpoint.folder).method("PROPFIND", "".toRequestBody()).header("Depth", "0").build()).use { response ->
+        val missing = call(request(endpoint, endpoint.folder).method("PROPFIND", "".toRequestBody()).header("Depth", "0").build()) { response ->
             when {
                 response.code == 404 -> true
                 response.code == 207 || response.isSuccessful -> false
@@ -91,7 +90,7 @@ internal class WebDAVClient(private val client: OkHttpClient = defaultClient) {
             }
         }
         if (missing) {
-            execute(request(endpoint, endpoint.folder).method("MKCOL", null).build()).use { response ->
+            call(request(endpoint, endpoint.folder).method("MKCOL", null).build()) { response ->
                 if (!response.isSuccessful) throw WebDAVException("remote_error", app.getString(R.string.webdav_create_dir_failed))
             }
         }
@@ -99,7 +98,7 @@ internal class WebDAVClient(private val client: OkHttpClient = defaultClient) {
 
     /** Backup names in the folder, newest first. */
     suspend fun list(endpoint: WebDAVEndpoint): List<String> {
-        val body = execute(request(endpoint, endpoint.folder).method("PROPFIND", "".toRequestBody()).header("Depth", "1").build()).use { response ->
+        val body = call(request(endpoint, endpoint.folder).method("PROPFIND", "".toRequestBody()).header("Depth", "1").build()) { response ->
             if (response.code != 207) throw failure(response)
             response.body.byteStream().use { it.readTextBounded(2L * 1024 * 1024) }
         }
@@ -117,7 +116,7 @@ internal class WebDAVClient(private val client: OkHttpClient = defaultClient) {
         ensureFolder(endpoint)
         val type = if (name.endsWith(".zip")) "application/zip" else "application/json"
         val url = endpoint.folder.newBuilder().addPathSegment(name).build()
-        execute(request(endpoint, url).header("If-None-Match", "*").put(bytes.toRequestBody(type.toMediaType())).build()).use { response ->
+        call(request(endpoint, url).header("If-None-Match", "*").put(bytes.toRequestBody(type.toMediaType())).build()) { response ->
             if (!response.isSuccessful) throw failure(response)
         }
     }
@@ -126,7 +125,7 @@ internal class WebDAVClient(private val client: OkHttpClient = defaultClient) {
     suspend fun download(endpoint: WebDAVEndpoint, name: String): ByteArray {
         if (!WebDAVSecurity.isBackupName(name)) throw WebDAVException("invalid_parameters", "Invalid backup filename")
         val url = endpoint.folder.newBuilder().addPathSegment(name).build()
-        return execute(request(endpoint, url).get().build()).use { response ->
+        return call(request(endpoint, url).get().build()) { response ->
             if (!response.isSuccessful) throw failure(response)
             response.body.byteStream().use { it.readBytesBounded(if (name.endsWith(".json")) MAX_ENVELOPE_BYTES else MAX_BACKUP_BYTES) }
         }
@@ -145,8 +144,11 @@ internal class WebDAVClient(private val client: OkHttpClient = defaultClient) {
         },
     )
 
-    // Cancelling the caller cancels the request.
-    private suspend fun execute(request: Request): Response = suspendCancellableCoroutine { continuation ->
+    /**
+     * Sends [request] and reads its response with [consume], body included, on the client's thread. Cancelling the caller
+     * cancels the call at any point, also while the body is still being read.
+     */
+    private suspend fun <T> call(request: Request, consume: (Response) -> T): T = suspendCancellableCoroutine { continuation ->
         val call = client.newCall(request)
         continuation.invokeOnCancellation { call.cancel() }
         call.enqueue(
@@ -156,7 +158,7 @@ internal class WebDAVClient(private val client: OkHttpClient = defaultClient) {
                 }
 
                 override fun onResponse(call: Call, response: Response) {
-                    continuation.resume(response) { _, undelivered, _ -> undelivered.close() }
+                    continuation.resumeWith(runCatching { response.use(consume) })
                 }
             },
         )
