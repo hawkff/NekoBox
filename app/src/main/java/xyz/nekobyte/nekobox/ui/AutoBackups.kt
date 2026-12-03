@@ -7,6 +7,7 @@ import android.provider.DocumentsContract
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyPermanentlyInvalidatedException
 import android.security.keystore.KeyProperties
+import androidx.core.net.toUri
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -304,7 +305,7 @@ internal class SafAutoBackupFolder(private val resolver: ContentResolver) : Auto
     override fun canWrite(tree: String) = resolver.persistedUriPermissions.any { it.uri.toString() == tree && it.isReadPermission && it.isWritePermission }
 
     override fun create(tree: String, name: String): String {
-        val treeUri = Uri.parse(tree)
+        val treeUri = tree.toUri()
         val parent = DocumentsContract.buildDocumentUriUsingTree(treeUri, DocumentsContract.getTreeDocumentId(treeUri))
         val created = DocumentsContract.createDocument(resolver, parent, "application/json", name) ?: throw IOException(app.getString(R.string.auto_backup_folder_lost))
         // A provider that finds the name taken picks another (" (1)"): that file is not one this run can account for.
@@ -316,13 +317,13 @@ internal class SafAutoBackupFolder(private val resolver: ContentResolver) : Auto
     }
 
     override fun write(document: String, bytes: ByteArray) {
-        (resolver.openOutputStream(Uri.parse(document), "wt") ?: throw IOException("Cannot write $document")).use { it.write(bytes) }
+        (resolver.openOutputStream(document.toUri(), "wt") ?: throw IOException("Cannot write $document")).use { it.write(bytes) }
     }
 
-    override fun read(document: String, limit: Long): ByteArray = (resolver.openInputStream(Uri.parse(document)) ?: throw IOException("Cannot read $document")).use { it.readBytesBounded(limit) }
+    override fun read(document: String, limit: Long): ByteArray = (resolver.openInputStream(document.toUri()) ?: throw IOException("Cannot read $document")).use { it.readBytesBounded(limit) }
 
     override fun isFile(document: String): Boolean = try {
-        resolver.query(Uri.parse(document), arrayOf(DocumentsContract.Document.COLUMN_MIME_TYPE), null, null, null)?.use { cursor ->
+        resolver.query(document.toUri(), arrayOf(DocumentsContract.Document.COLUMN_MIME_TYPE), null, null, null)?.use { cursor ->
             cursor.moveToFirst() && cursor.getString(0).let { it != null && it != DocumentsContract.Document.MIME_TYPE_DIR }
         } == true
     } catch (e: Exception) {
@@ -332,7 +333,7 @@ internal class SafAutoBackupFolder(private val resolver: ContentResolver) : Auto
     }
 
     override fun delete(document: String) {
-        if (!DocumentsContract.deleteDocument(resolver, Uri.parse(document))) throw IOException("Cannot delete $document")
+        if (!DocumentsContract.deleteDocument(resolver, document.toUri())) throw IOException("Cannot delete $document")
     }
 
     private fun displayName(document: Uri): String? = resolver.query(document, arrayOf(DocumentsContract.Document.COLUMN_DISPLAY_NAME), null, null, null)?.use { cursor ->

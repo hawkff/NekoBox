@@ -15,6 +15,7 @@ import androidx.annotation.StringRes
 import androidx.annotation.VisibleForTesting
 import androidx.appcompat.app.AlertDialog
 import androidx.core.content.FileProvider
+import androidx.core.net.toUri
 import androidx.core.view.isVisible
 import androidx.fragment.app.FragmentActivity
 import androidx.lifecycle.lifecycleScope
@@ -282,7 +283,7 @@ class BackupFragment : NamedFragment(R.layout.layout_backup) {
 
     private fun releaseFolder(tree: String) {
         runCatching {
-            app.contentResolver.releasePersistableUriPermission(Uri.parse(tree), Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
+            app.contentResolver.releasePersistableUriPermission(tree.toUri(), Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
         }.onFailure { Logs.w(it) }
     }
 
@@ -373,7 +374,7 @@ class BackupFragment : NamedFragment(R.layout.layout_backup) {
         binding.autoBackupStatus.isVisible = status != null
         if (status == null) return
         fun at(time: Long) = DateUtils.getRelativeTimeSpanString(time, System.currentTimeMillis(), DateUtils.MINUTE_IN_MILLIS)
-        val folder = getString(R.string.auto_backup_in_folder, runCatching { DocumentsContract.getTreeDocumentId(Uri.parse(status.folder)) }.getOrDefault(status.folder))
+        val folder = getString(R.string.auto_backup_in_folder, runCatching { DocumentsContract.getTreeDocumentId(status.folder.toUri()) }.getOrDefault(status.folder))
         val result = when {
             status.failure != null -> getString(R.string.auto_backup_last_failed, at(status.failureTime ?: 0), status.failure)
             status.lastSuccess != null -> getString(R.string.auto_backup_last, at(status.lastSuccess))

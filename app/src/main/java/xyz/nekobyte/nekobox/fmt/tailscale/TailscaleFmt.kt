@@ -137,8 +137,10 @@ internal fun recoverTailscaleRestore(profileId: Long) {
 internal fun retainsTailscaleIdentity(previous: ProxyEntity?, restored: ProxyEntity): Boolean = previous?.type == ProxyEntity.TYPE_TAILSCALE && restored.type == ProxyEntity.TYPE_TAILSCALE &&
     previous.uuid.isNotBlank() && previous.uuid == restored.uuid && previous.requireBean() == restored.requireBean()
 
-// Adding provenance to a legacy local node does not change or remove its credentials.
-/** All profiles for a backup, legacy Tailscale rows given their markers first. [alsoRead] runs in the same transaction. */
+/**
+ * All profiles for a backup, legacy Tailscale rows given their markers first; adding provenance to a legacy local node
+ * does not change or remove its credentials. [alsoRead] runs in the same transaction.
+ */
 internal fun profilesForBackup(alsoRead: () -> Unit = {}): List<ProxyEntity> {
     val legacyIds = ProfileDatabase.proxyDao.getAll()
         .filter { it.type == ProxyEntity.TYPE_TAILSCALE && it.uuid.isBlank() }.map { it.id }.toSet()

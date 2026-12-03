@@ -8,13 +8,13 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
+import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
-import org.junit.After
 import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
@@ -108,6 +108,7 @@ class AutoBackupsTest {
     private lateinit var stateFile: File
     private var document = document("first-rule")
     private var now = 1_800_000_000_000L
+
     // Stands in for libcore's scrypt.
     private fun derive(password: String, salt: ByteArray): ByteArray = MessageDigest.getInstance("SHA-256").digest(password.toByteArray() + salt)
 
@@ -121,7 +122,14 @@ class AutoBackupsTest {
             BackupFormatV2.encodeProfiles(
                 listOf(
                     ProxyEntity(id = 10L, groupId = 20L, tx = traffic, rx = traffic, ping = traffic.toInt()).apply {
-                        putBean(SOCKSBean().apply { serverAddress = "192.0.2.10"; serverPort = 1080; name = "fixture"; initializeDefaultValues() })
+                        putBean(
+                            SOCKSBean().apply {
+                                serverAddress = "192.0.2.10"
+                                serverPort = 1080
+                                name = "fixture"
+                                initializeDefaultValues()
+                            },
+                        )
                     },
                 ),
             ),
@@ -302,7 +310,14 @@ class AutoBackupsTest {
 
     @Test
     fun aSettingThatNoLongerReadsStaysOutAndDataThatWouldNotRestoreWritesNothing() {
-        document.getJSONArray("settings").put(BackupFormatV2.encodeSetting(KeyValuePair("truncated").apply { valueType = KeyValuePair.TYPE_LONG; value = byteArrayOf() }))
+        document.getJSONArray("settings").put(
+            BackupFormatV2.encodeSetting(
+                KeyValuePair("truncated").apply {
+                    valueType = KeyValuePair.TYPE_LONG
+                    value = byteArrayOf()
+                },
+            ),
+        )
         io { backups().enable(treeA, "long passphrase one") }
         val written = (io { backups().run() } as AutoBackupOutcome.Written).document
         assertEquals(listOf("ordinary-setting"), open(written, "long passphrase one").getJSONArray("settings").let { (0 until it.length()).map { i -> it.getJSONObject(i).getString("key") } })

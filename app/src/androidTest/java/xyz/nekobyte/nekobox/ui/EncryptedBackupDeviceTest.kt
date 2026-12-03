@@ -95,7 +95,10 @@ class EncryptedBackupDeviceTest {
 
     @Test
     fun anAutomaticBackupWrappedByTheKeystoreOpensWithThePasswordAlone() {
-        val dir = File(context.cacheDir, "auto-backup-device-test").apply { deleteRecursively(); mkdirs() }
+        val dir = File(context.cacheDir, "auto-backup-device-test").apply {
+            deleteRecursively()
+            mkdirs()
+        }
         val folder = object : AutoBackupFolder {
             override fun canWrite(tree: String) = true
             override fun create(tree: String, name: String) = File(dir, name).also { if (!it.createNewFile()) throw IOException("exists") }.path
