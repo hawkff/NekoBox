@@ -145,9 +145,10 @@ class ChainSettingsActivity : ProfileSettingsActivity<ChainBean>(R.layout.layout
         invalidateOptionsMenu()
     }
 
+    // The hops on screen: a deleted hop, which the draft still names but the screen leaves out, is dropped.
     override fun ChainBean.serialize() {
         name = DataStore.profileName
-        proxies = DataStore.serverProtocol.split(",").mapNotNull { it.trim().toLongOrNull() }
+        proxies = proxyList.map { it.id }
         initializeDefaultValues()
     }
 
