@@ -729,11 +729,13 @@ object RawUpdater : GroupUpdater() {
                 }
                 currentCoroutineContext().ensureActive()
                 if (notice != previousWarning) {
-                    val noted = KryoConverters.deserialize(SubscriptionBean(), KryoConverters.serialize(subscription))
-                    noted.importWarning = notice
-                    // The row as stored now: settings saved while the update ran stay.
+                    // Only the warning changes, on the row as stored now, and only while it is the subscription fetched.
                     ProfileDatabase.instance.runInTransaction {
-                        ProfileDatabase.groupDao.getById(proxyGroup.id)?.let { ProfileDatabase.groupDao.updateGroup(it.copy(subscription = noted)) }
+                        ProfileDatabase.groupDao.getById(proxyGroup.id)?.let { stored ->
+                            requireSameSubscription(stored, subscription)
+                            stored.subscription!!.importWarning = notice
+                            ProfileDatabase.groupDao.updateGroup(stored)
+                        }
                     }
                     subscription.importWarning = notice
                 }

@@ -360,6 +360,43 @@ class RawUpdaterTransactionTest {
         }
     }
 
+    // A refused format change records its warning, and nothing else, on the subscription it fetched.
+    @Test
+    fun aRefusedFormatChange_writesOnlyItsWarningAndNeverOverARestoredSubscription() = runTest {
+        withContext(Dispatchers.IO) {
+            val raw = singBoxOutbounds(listOf("raw1" to "198.51.100.1"))
+            val notice = app.getString(R.string.subscription_representation_kept, 3, app.getString(R.string.subscription_representation_raw))
+            fun afterTheUpdatePlanned(action: () -> Unit) {
+                var done = false
+                Logs.sink = { message ->
+                    if (!done && "Unique profiles:" in message) {
+                        done = true
+                        action()
+                    }
+                }
+            }
+
+            // A reminder stamps the stored row meanwhile: the stamp stays next to the warning.
+            afterTheUpdatePlanned {
+                val stored = ProfileDatabase.groupDao.getById(group.id)!!
+                ProfileDatabase.groupDao.updateGroup(stored.apply { subscription!!.expiryNotifiedAt = 99 })
+            }
+            assertEquals(notice, runCatching { RawUpdater.updateFromContent(group, subscription, raw) }.exceptionOrNull()?.message)
+            val noted = ProfileDatabase.groupDao.getById(group.id)!!.subscription!!
+            assertEquals(notice, noted.importWarning)
+            assertEquals(99, noted.expiryNotifiedAt)
+
+            // The same link restored with other settings meanwhile: nothing is written over it.
+            subscription.importWarning = ""
+            ProfileDatabase.groupDao.updateGroup(group)
+            val restored = KryoConverters.deserialize(SubscriptionBean(), KryoConverters.serialize(subscription)).apply { customUserAgent = "restored/1.0" }
+            afterTheUpdatePlanned { ProfileDatabase.groupDao.updateGroup(group.copy(subscription = restored)) }
+            val failure = runCatching { RawUpdater.updateFromContent(group, subscription, raw) }.exceptionOrNull()
+            assertEquals("The subscription changed during the update; nothing was stored", failure?.message)
+            assertArrayEquals(KryoConverters.serialize(restored), KryoConverters.serialize(ProfileDatabase.groupDao.getById(group.id)!!.subscription))
+        }
+    }
+
     @Test
     fun groupSettingsSavedAfterTheUpdateWasQueued_stay() = runTest {
         withContext(Dispatchers.IO) {
