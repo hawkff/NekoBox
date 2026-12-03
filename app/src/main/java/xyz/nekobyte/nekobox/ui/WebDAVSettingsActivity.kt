@@ -15,7 +15,11 @@ import xyz.nekobyte.nekobox.R
 import xyz.nekobyte.nekobox.database.DataStore
 import xyz.nekobyte.nekobox.database.preference.RoomPreferenceDataStore
 import xyz.nekobyte.nekobox.databinding.LayoutWebdavSettingsBinding
+import xyz.nekobyte.nekobox.ktx.Logs
+import xyz.nekobyte.nekobox.ktx.app
 import xyz.nekobyte.nekobox.ktx.onMainDispatcher
+import xyz.nekobyte.nekobox.ktx.readableMessage
+import xyz.nekobyte.nekobox.ktx.runOnDefaultDispatcher
 
 /**
  * The WebDAV settings screen's edits over the endpoint it opened with. They are saved as one complete endpoint, all four
@@ -35,7 +39,7 @@ internal class WebDAVSettingsDraft(private val store: RoomPreferenceDataStore = 
     }
 
     /** The complete endpoint saved, or null when the stored one changed since the editor opened: nothing is saved then. */
-    fun save(): Map<String, String?>? {
+    suspend fun save(): Map<String, String?>? {
         val complete = opened + edits
         if (!store.putStringsIf(opened, complete)) return null
         opened = complete
@@ -94,7 +98,19 @@ class WebDAVSettingsActivity : ThemedActivity() {
         private lateinit var draft: WebDAVSettingsDraft
 
         override fun onPause() {
-            if (draft.hasEdits && draft.save() == null) MessageStore.showMessage(requireActivity(), R.string.webdav_settings_changed)
+            if (draft.hasEdits) {
+                val edited = draft
+                // Saved even as the screen closes; the result is said on whichever screen shows then.
+                runOnDefaultDispatcher {
+                    val failure = try {
+                        if (edited.save() == null) app.getString(R.string.webdav_settings_changed) else null
+                    } catch (e: Exception) {
+                        Logs.w(e)
+                        e.readableMessage
+                    }
+                    if (failure != null) onMainDispatcher { MessageStore.showMessage(failure) }
+                }
+            }
             super.onPause()
         }
 

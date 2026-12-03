@@ -613,26 +613,58 @@ open class RoomPreferenceDataStore(
     }
 
     /**
-     * [putStrings], only while the stored values of [expected]'s keys still are [expected]; checked and written as one step.
-     * False saves nothing.
+     * [putStrings], only while the stored values of [expected]'s keys still are [expected]. Checked against the database and
+     * committed in one transaction on the ordered disk executor, after every write and durable replacement scheduled
+     * before it, and only then made visible; a failed commit is rethrown and changes nothing. False saves nothing.
      */
-    fun putStringsIf(expected: Map<String, String?>, values: Map<String, String?>): Boolean {
-        val written = if (cached) {
-            ensureLoaded()
-            synchronized(writeLock) {
-                val current = snapshot
-                if (expected.any { (key, value) -> (current[key] as? CachedValue.Str)?.v != value }) return false
-                writeThrough(values.map { (key, value) -> Write(key, value?.let { CachedValue.Str(it) }, value?.let { KeyValuePair(key).put(it) }) })
-                true
-            }
-        } else {
-            val check = {
-                val unchanged = expected.all { (key, value) -> kvPairDao[key]?.string == value }
-                if (unchanged) values.forEach { (key, value) -> if (value == null) kvPairDao.delete(key) else kvPairDao.put(KeyValuePair(key).put(value)) }
-                unchanged
-            }
+    suspend fun putStringsIf(expected: Map<String, String?>, values: Map<String, String?>): Boolean {
+        val checkAndWrite = {
+            val unchanged = expected.all { (key, value) -> kvPairDao[key]?.string == value }
+            if (unchanged) values.forEach { (key, value) -> if (value == null) kvPairDao.delete(key) else kvPairDao.put(KeyValuePair(key).put(value)) }
+            unchanged
+        }
+        val inTransaction = {
             val roomDatabase = database
-            if (roomDatabase == null) check() else roomDatabase.runInTransaction<Boolean> { check() }
+            if (roomDatabase == null) checkAndWrite() else roomDatabase.runInTransaction<Boolean> { checkAndWrite() }
+        }
+        val written = if (!cached) {
+            withContext(Dispatchers.IO) { synchronized(writeLock) { inTransaction() } }
+        } else {
+            ensureLoadedSuspend()
+            val latch = CountDownLatch(1)
+            val result = arrayOfNulls<Boolean>(1)
+            val error = arrayOfNulls<Throwable>(1)
+            synchronized(writeLock) {
+                val resetGenAtSchedule = resetGeneration.get()
+                val genAtSchedule = generation.get()
+                diskExecutor.execute {
+                    try {
+                        if (resetGeneration.get() != resetGenAtSchedule) throw IOException("preference reset interrupted a conditional write")
+                        val committed = inTransaction()
+                        if (committed) {
+                            synchronized(writeLock) {
+                                if (resetGeneration.get() == resetGenAtSchedule) {
+                                    val next = HashMap(snapshot)
+                                    for ((key, value) in values) {
+                                        // A write of the key made after this one was scheduled keeps its value.
+                                        if (synchronized(pendingLock) { pendingWrites[key]?.gen ?: 0 } > genAtSchedule) continue
+                                        if (value == null) next.remove(key) else next[key] = CachedValue.Str(value)
+                                    }
+                                    snapshot = next
+                                }
+                            }
+                        }
+                        result[0] = committed
+                    } catch (t: Throwable) {
+                        error[0] = t
+                    } finally {
+                        latch.countDown()
+                    }
+                }
+            }
+            withContext(Dispatchers.IO) { latch.await() }
+            error[0]?.let { throw it }
+            result[0] == true
         }
         if (written) values.keys.forEach(::fireChangeListener)
         return written
