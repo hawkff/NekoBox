@@ -1,0 +1,54 @@
+package xyz.nekobyte.nekobox.ui.compose
+
+import android.app.Application
+import androidx.compose.ui.test.junit4.v2.createComposeRule
+import androidx.compose.ui.unit.dp
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
+import org.robolectric.annotation.Config
+import xyz.nekobyte.nekobox.widget.glass.Glass
+
+/** Compose glass follows the same settings and tiers as the View glass: live from Android 13, flat below, off when off. */
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [33], application = Application::class)
+class NekoGlassTest {
+    @get:Rule
+    val compose = createComposeRule()
+
+    @After
+    fun tearDown() {
+        Glass.enabled = false
+        Glass.setStyle(RuntimeEnvironment.getApplication().resources, "${Glass.DEFAULT_OPACITY}", "${Glass.DEFAULT_BLUR_DP}")
+    }
+
+    private fun host(enabled: Boolean, blur: String = "12"): GlassHost? {
+        Glass.enabled = enabled
+        Glass.setStyle(RuntimeEnvironment.getApplication().resources, "50", blur)
+        var host: GlassHost? = null
+        compose.setContent { host = rememberGlassHost() }
+        compose.waitForIdle()
+        return host
+    }
+
+    @Test
+    fun offDrawsNoGlass() = assertNull(host(enabled = false))
+
+    @Test
+    fun android13RecordsTheContentWithTheChosenBlur() {
+        val glass = host(enabled = true, blur = "20")!!
+        assertTrue(glass.live)
+        assertEquals(20.dp, glass.blur)
+    }
+
+    @Test
+    @Config(sdk = [31])
+    fun android12DrawsFlatGlass() = assertFalse(host(enabled = true)!!.live)
+}
