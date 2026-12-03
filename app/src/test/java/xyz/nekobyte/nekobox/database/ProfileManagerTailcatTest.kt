@@ -143,6 +143,38 @@ class ProfileManagerTailcatTest {
         assertEquals(emptyList<String>(), stored(mac.id).apps)
     }
 
+    // An editor's save that removes an app tells the service, which drops its permit; another profile's save says nothing.
+    @Test
+    fun removingAnAppWhileConnectedTellsTheService() {
+        val app = RuntimeEnvironment.getApplication()
+        fun told() = shadowOf(app).broadcastIntents.count { it.action == Action.TAILCAT_CHANGED }
+        val mac = runBlocking(Dispatchers.IO) { ProfileManager.createProfile(groupId, bean("test.ssh", "test.term")) }
+        val socks = runBlocking(Dispatchers.IO) {
+            ProfileManager.createProfile(
+                groupId,
+                SOCKSBean().apply {
+                    serverAddress = "192.0.2.1"
+                    serverPort = 1080
+                    initializeDefaultValues()
+                },
+            )
+        }
+        DataStore.serviceState = BaseService.State.Connected
+        try {
+            val opened = stored(mac.id).digest()
+            assertTrue(runBlocking(Dispatchers.IO) { ProfileManager.updateTailcatIfUnchanged(mac.id, opened, stored(mac.id).apply { apps = listOf("test.ssh") }) })
+            assertEquals(1, told())
+            // A save refused because the profile changed meanwhile writes nothing and says nothing.
+            assertFalse(runBlocking(Dispatchers.IO) { ProfileManager.updateTailcatIfUnchanged(mac.id, opened, stored(mac.id).apply { apps = emptyList() }) })
+            assertEquals(1, told())
+            val edited = ConfigBuilderTestEnv.io { ProfileDatabase.proxyDao.getById(socks.id)!!.requireBean() as SOCKSBean }.apply { serverPort = 1081 }
+            runBlocking(Dispatchers.IO) { ProfileManager.updateBean(socks.id, edited) }
+            assertEquals(1, told())
+        } finally {
+            DataStore.serviceState = BaseService.State.Stopped
+        }
+    }
+
     // Deleting a Tailcat profile tells the service, whatever this process last heard of its state (which can be old:
     // the VPN started from Quick Settings while the app was closed): a row, a selection, a group, or a group's profiles.
     // The service decides (BaseServiceTailcatChangeTest).

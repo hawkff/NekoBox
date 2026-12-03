@@ -331,6 +331,33 @@ class AppApiTest {
         }
     }
 
+    // A running VPN drops an app removed through the API (ProfileManager.revokingTailcatChanges); other updates say nothing.
+    @Test
+    fun removingATailcatAppWhileConnectedTellsTheService() {
+        val original = TailcatTools.runner
+        TailcatTools.runner = FakeTailcatTools()
+        fun told() = shadowOf(RuntimeEnvironment.getApplication()).broadcastIntents.count { it.action == xyz.nekobyte.nekobox.Action.TAILCAT_CHANGED }
+        try {
+            val group = group()
+            val configuration = params(
+                "name" to "Mac",
+                "address" to "tcEXAMPLEonlyNOTaREALaddress" + "Fictional0123456789_-".repeat(3),
+                "apps" to JSONArray(listOf("com.termux", "dev.example.herdr")),
+            )
+            val id = objectResult("profiles.create", params("groupId" to group, "type" to ProxyEntity.TYPE_TAILCAT, "configuration" to configuration)).getLong("id")
+            val socks = profile(group).getLong("id")
+            DataStore.serviceState = BaseService.State.Connected
+            objectResult("profiles.update", params("id" to id, "configuration" to params("apps" to JSONArray(listOf("com.termux")))))
+            assertEquals(listOf("com.termux"), ConfigBuilderTestEnv.io { ProfileDatabase.proxyDao.getById(id)!!.tailcatBean!! }.apps)
+            assertEquals(1, told())
+            objectResult("profiles.update", params("id" to socks, "configuration" to params("name" to "renamed")))
+            assertEquals(1, told())
+        } finally {
+            DataStore.serviceState = BaseService.State.Stopped
+            TailcatTools.runner = original
+        }
+    }
+
     @Test
     fun enabledRulesTheCoreWouldRefuseAreRefused() {
         for (values in listOf(

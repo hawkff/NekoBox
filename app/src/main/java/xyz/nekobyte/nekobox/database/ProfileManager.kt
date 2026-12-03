@@ -169,14 +169,15 @@ object ProfileManager {
     /**
      * Normalizes [bean] (TailcatIngest) and runs [write]. For a Tailcat bean, the check that no Tailcat profile other
      * than [id] lists one of its apps, by name or UID, reads the list ingestion leaves, and it and [write] run under one
-     * lock. Refuses with TailcatIngest.Refused.
+     * lock. Refuses with TailcatIngest.Refused. A Tailcat profile's settings [write] changed tell the service
+     * (revokingTailcatChanges), so a running VPN drops an app removed from it.
      */
     suspend fun <T> ingested(bean: AbstractBean, id: Long, write: suspend () -> T): T {
         if (bean !is TailcatBean) return write()
         return tailcatGrants.withLock {
             TailcatIngest.normalize(bean)
             TailcatIngest.appConflict(bean.apps!!, id)?.let { throw TailcatIngest.Refused(it) }
-            write()
+            revokingTailcatChanges { write() }
         }
     }
 
