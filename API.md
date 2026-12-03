@@ -84,6 +84,12 @@ The app retains the latest 16 jobs until the API service stops. During a job, st
 
 `profiles.list` returns metadata without protocol credentials. Its optional `groupId`, `offset` and `limit` arguments support pagination; the default limit is 200 and the maximum is 1,000. `profiles.get` includes the configuration only with `includeSecrets: true`. Profile exports and backup exports require that flag too.
 
+`profiles.export` with `format: "config"` refuses a Tailcat profile with
+`invalid_parameters`, because the configuration would carry the device key. For
+any other profile it fails with `operation_failed` while a route rule sends
+traffic to a Tailcat profile. The `link` format of a Tailcat profile is its
+address, without the device key or the app list.
+
 Saved Hysteria 1 profiles report `canBuild: false`. You can read their configuration with `includeSecrets: true` and export their share links or backups. Creation, editing, cloning, selection, and connection attempts are not supported. Hysteria 2 requires a compatible server; changing a version field cannot upgrade a Hysteria 1 server.
 
 Create a group, then use the returned ID to create a profile. Supply JSON through files or stdin rather than putting credentials in command arguments:
