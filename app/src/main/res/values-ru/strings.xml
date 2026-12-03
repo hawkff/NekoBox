@@ -51,6 +51,8 @@
 <string name="backup_importing">Импортирование…</string>
 <string name="backup_not_file">Не файл резервной копии: ожидался .json или .zip, а не %s</string>
 <string name="backup_too_large">Эта резервная копия занимает %1$s, а восстановление читает не больше %2$s.</string>
+<string name="backup_wrong_password">Неверный пароль, или резервная копия повреждена. Ничего не изменено.</string>
+<string name="backup_envelope_invalid">Это не зашифрованная резервная копия NekoBox, которую может прочитать эта версия.</string>
 <string name="backup_rules">Правила маршрутизации</string>
 <string name="backup_settings">Настройки</string>
 <string name="backup_summary">Если правила маршрутизации резервируются без конфигураций, то пользовательские исходящие соединения будут потеряны.</string>

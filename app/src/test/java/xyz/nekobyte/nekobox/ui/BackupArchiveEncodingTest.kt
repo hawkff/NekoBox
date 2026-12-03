@@ -11,6 +11,7 @@ import org.junit.Assert.assertThrows
 import org.junit.Test
 import xyz.nekobyte.nekobox.ktx.ImportTooLargeException
 import xyz.nekobyte.nekobox.ktx.MAX_BACKUP_BYTES
+import xyz.nekobyte.nekobox.ktx.MAX_ENVELOPE_BYTES
 import java.io.ByteArrayOutputStream
 import java.io.IOException
 import java.util.zip.ZipEntry
@@ -103,8 +104,10 @@ class BackupArchiveEncodingTest {
 
     @Test
     fun jsonOverTheRestoreLimitIsRefusedZippedOrNot() {
+        // A JSON file may be an encrypted backup, which is larger; a plain one over MAX_BACKUP_BYTES: BackupEnvelopeTest.
+        val overEnvelope = "x".repeat((MAX_ENVELOPE_BYTES + 1).toInt())
+        assertThrows(ImportTooLargeException::class.java) { decodeBackupArchive(overEnvelope.byteInputStream(), "nekobox_backup.json") }
         val tooLarge = "x".repeat((MAX_BACKUP_BYTES + 1).toInt())
-        assertThrows(ImportTooLargeException::class.java) { decodeBackupArchive(tooLarge.byteInputStream(), "nekobox_backup.json") }
         // The archive itself is small; its JSON is not.
         val archive = ByteArrayOutputStream().also { output ->
             ZipOutputStream(output).use { zip ->

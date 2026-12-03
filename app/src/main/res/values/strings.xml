@@ -794,6 +794,8 @@
         then custom outbounds will be lost.</string>
     <string name="backup_not_file">Not a backup file: expected .json or .zip, not %s</string>
     <string name="backup_too_large">This backup is %1$s, larger than the %2$s a restore can read.</string>
+    <string name="backup_wrong_password">Wrong password, or the backup is damaged. Nothing was changed.</string>
+    <string name="backup_envelope_invalid">This is not an encrypted NekoBox backup this version can read.</string>
     <string name="backup_import">Import</string>
     <string name="backup_import_summary">Importing replaces the selected sections. A copy of all current data is kept on this device first, under Copies made before a restore.</string>
     <string name="backup_importing">Importing…</string>
