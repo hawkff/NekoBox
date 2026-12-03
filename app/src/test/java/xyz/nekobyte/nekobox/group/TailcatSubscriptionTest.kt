@@ -176,6 +176,27 @@ class TailcatSubscriptionTest {
     }
 
     @Test
+    fun aBareAddressThatDidNotImportKeepsTheStoredProfile() {
+        val tools = FakeTailcatTools()
+        TailcatTools.runner = tools
+        val id = store(first) {
+            clientPrivateKey = key
+            apps = mutableListOf("com.termux")
+        }
+        // Refused by upstream's parser, then uncheckable: either way the refresh is partial, next to a node that imports.
+        for (refuse in listOf<() -> Unit>({ tools.parseCode = "malformed" }, { tools.parseCode = null; tools.available = false })) {
+            refuse()
+            val warning = update("socks5://192.0.2.2:1080#nearby", second)
+            val kept = profiles().single { it.id == id }.tailcatBean!!
+            assertEquals(first, kept.address)
+            assertEquals(key, kept.clientPrivateKey)
+            assertEquals(listOf("com.termux"), kept.apps)
+            assertTrue(warning, warning.contains("tailcat 1"))
+            assertFalse(warning.contains(second))
+        }
+    }
+
+    @Test
     fun aSubscriptionOfRefusedTailcatNodesSaysWhy() {
         val failure = runCatching { update(bean("Broken", "tcSHORT").toUniversalLink()) }.exceptionOrNull()
         assertEquals(app.getString(R.string.tailcat_address_invalid), failure?.message)

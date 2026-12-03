@@ -85,12 +85,15 @@ object TailcatIngest {
         return null
     }
 
+    /** [text] has the alphabet and length of a Tailcat address; upstream's parser may still refuse it. */
+    fun isAddressShaped(text: String) = ADDRESS.matches(text)
+
     /**
      * A new profile for [text] when it is a bare Tailcat address that upstream's parser accepts, as `tailcat serve`
      * prints it and its --qr code holds it; else null, also when the parser cannot run.
      */
     suspend fun parseAddress(text: String): TailcatBean? {
-        if (!ADDRESS.matches(text)) return null
+        if (!isAddressShaped(text)) return null
         val refusal = try {
             TailcatTools.addressRefusal(text)
         } catch (_: IOException) {
