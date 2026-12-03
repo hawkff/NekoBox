@@ -18,8 +18,10 @@ import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import xyz.nekobyte.nekobox.Action
+import xyz.nekobyte.nekobox.Key
 import xyz.nekobyte.nekobox.bg.BaseService
 import xyz.nekobyte.nekobox.fmt.ConfigBuilderTestEnv
+import xyz.nekobyte.nekobox.fmt.socks.SOCKSBean
 import xyz.nekobyte.nekobox.fmt.KryoConverters
 import xyz.nekobyte.nekobox.fmt.tailcat.FakeTailcatTools
 import xyz.nekobyte.nekobox.fmt.tailcat.TailcatBean
@@ -142,9 +144,10 @@ class ProfileManagerTailcatTest {
         assertEquals(emptyList<String>(), stored(mac.id).apps)
     }
 
-    // A running Tailcat profile is revoked when it is deleted: a row, a selection, a group, or a group's profiles.
+    // A running Tailcat profile is revoked when it is deleted while the VPN runs: a row, a selection, a group, or a
+    // group's profiles.
     @Test
-    fun deletingATailcatProfileWithAppsReloadsTheRunningService() {
+    fun deletingATailcatProfileReloadsTheRunningVpn() {
         val app = RuntimeEnvironment.getApplication()
         fun reloads() = shadowOf(app).broadcastIntents.count { it.action == Action.RELOAD }
         fun tailcat(vararg apps: String, group: Long = groupId) = runBlocking(Dispatchers.IO) { ProfileManager.createProfile(group, bean(*apps).apply { name = "Mac ${apps.size}" }) }
@@ -156,10 +159,21 @@ class ProfileManagerTailcatTest {
             assertEquals(0, reloads())
 
             DataStore.serviceState = BaseService.State.Connected
-            // Without apps it does not run.
-            io { ProfileManager.deleteProfile(groupId, tailcat().id) }
-            assertEquals(0, reloads())
+            // Proxy-only mode runs none.
+            DataStore.serviceMode = Key.MODE_PROXY
             io { ProfileManager.deleteProfile(groupId, tailcat("test.ssh").id) }
+            assertEquals(0, reloads())
+            DataStore.serviceMode = Key.MODE_VPN
+            // Its apps may have been cleared since the VPN started with them.
+            io { ProfileManager.deleteProfile(groupId, tailcat().id) }
+            assertEquals(1, reloads())
+            // Another profile's deletion leaves the VPN alone.
+            val socks = SOCKSBean().apply {
+                serverAddress = "192.0.2.1"
+                serverPort = 1080
+                initializeDefaultValues()
+            }
+            io { ProfileManager.deleteProfile(groupId, ProfileManager.createProfile(groupId, socks).id) }
             assertEquals(1, reloads())
             val selection = listOf(tailcat("test.term"))
             io { ProfileManager.deleteProfiles(selection) }
@@ -175,6 +189,7 @@ class ProfileManagerTailcatTest {
             assertEquals(5, reloads())
         } finally {
             DataStore.serviceState = BaseService.State.Stopped
+            DataStore.serviceMode = Key.MODE_PROXY
         }
     }
 }

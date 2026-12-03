@@ -4,6 +4,7 @@ import android.database.sqlite.SQLiteCantOpenDatabaseException
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import xyz.nekobyte.nekobox.GroupType
+import xyz.nekobyte.nekobox.Key
 import xyz.nekobyte.nekobox.NekoBox
 import xyz.nekobyte.nekobox.R
 import xyz.nekobyte.nekobox.aidl.TrafficData
@@ -11,6 +12,7 @@ import xyz.nekobyte.nekobox.fmt.AbstractBean
 import xyz.nekobyte.nekobox.fmt.KryoConverters
 import xyz.nekobyte.nekobox.fmt.buildConfig
 import xyz.nekobyte.nekobox.fmt.tailcat.TailcatBean
+import xyz.nekobyte.nekobox.fmt.tailcat.TailcatConfig
 import xyz.nekobyte.nekobox.fmt.tailcat.TailcatIngest
 import xyz.nekobyte.nekobox.fmt.tailscale.pruneTailscaleState
 import xyz.nekobyte.nekobox.ktx.Logs
@@ -286,17 +288,17 @@ object ProfileManager {
     }
 
     /**
-     * Runs [delete]. A Tailcat profile with apps runs beside the selected profile whenever the VPN does: when [delete]
-     * removed one while the service runs, the service reloads, which drops its UID permits and its sidecar at once.
+     * Runs [delete]. A Tailcat profile runs beside the selected profile whenever the VPN does, with the apps it had when
+     * the VPN started: when [delete] removed one while the VPN runs, the service reloads, which drops its UID permits
+     * and its sidecar at once. Proxy-only mode runs none, and is left alone.
      */
     internal inline fun <T> revokingDeletedTailcat(delete: () -> T): T {
-        if (!DataStore.serviceState.canStop) return delete()
-        val withApps = ProfileDatabase.proxyDao.getEntities(ProfileDatabase.proxyDao.getIdsByType(ProxyEntity.TYPE_TAILCAT))
-            .filter { !(it.requireBean() as? TailcatBean)?.apps.isNullOrEmpty() }.map { it.id }
+        if (!DataStore.serviceState.canStop || TailcatConfig.unservedReason(DataStore.serviceMode == Key.MODE_VPN) != null) return delete()
+        val before = ProfileDatabase.proxyDao.getIdsByType(ProxyEntity.TYPE_TAILCAT)
         val result = delete()
-        if (withApps.isNotEmpty()) {
+        if (before.isNotEmpty()) {
             val left = ProfileDatabase.proxyDao.getIdsByType(ProxyEntity.TYPE_TAILCAT).toSet()
-            if (withApps.any { it !in left }) NekoBox.reloadService()
+            if (before.any { it !in left }) NekoBox.reloadService()
         }
         return result
     }
