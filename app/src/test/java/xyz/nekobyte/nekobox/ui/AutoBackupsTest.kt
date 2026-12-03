@@ -207,7 +207,10 @@ class AutoBackupsTest {
     @Test
     fun aBackupRemovedOutsideTheAppDoesNotCountTowardKeep() {
         io { backups().enable(treeA, "long passphrase one", keep = 3) }
-        val (first, second, _) = (1..3).map { now += 1000; (io { backups().run(force = true) } as AutoBackupOutcome.Written).document }
+        val (first, second, _) = (1..3).map {
+            now += 1000
+            (io { backups().run(force = true) } as AutoBackupOutcome.Written).document
+        }
         folder.files.remove(second)
         now += 1000
         val fourth = (io { backups().run(force = true) } as AutoBackupOutcome.Written).document
@@ -260,7 +263,10 @@ class AutoBackupsTest {
     @Test
     fun aLowerKeepOrTheSameFolderAgainPrunesWhatThisInstallationWrote() {
         io { backups().enable(treeA, "long passphrase one", keep = 5) }
-        val written = (1..4).map { now += 1000; (io { backups().run(force = true) } as AutoBackupOutcome.Written).document }
+        val written = (1..4).map {
+            now += 1000
+            (io { backups().run(force = true) } as AutoBackupOutcome.Written).document
+        }
         // The same folder picked again keeps the record of what was written there.
         assertEquals(treeA, io { backups().changeFolder(treeA) })
         assertEquals(4, state().getJSONArray("documents").length())

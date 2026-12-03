@@ -493,11 +493,9 @@ class BackupFragment : NamedFragment(R.layout.layout_backup) {
         protection: ExportProtection,
     ): ByteArray = backupFile(backupDocument(profile, rule, setting), protection, BackupArchiveFormat.JSON)
 
-    private fun backupFile(document: JSONObject, protection: ExportProtection, plainFormat: BackupArchiveFormat): ByteArray {
-        return when (protection) {
-            is ExportProtection.Password -> encryptBackup(document, protection.password).toString().toByteArray(Charsets.UTF_8)
-            ExportProtection.Unencrypted -> encodeBackupArchive(document.toStringPretty(), plainFormat)
-        }
+    private fun backupFile(document: JSONObject, protection: ExportProtection, plainFormat: BackupArchiveFormat): ByteArray = when (protection) {
+        is ExportProtection.Password -> encryptBackup(document, protection.password).toString().toByteArray(Charsets.UTF_8)
+        ExportProtection.Unencrypted -> encodeBackupArchive(document.toStringPretty(), plainFormat)
     }
 
     /**
