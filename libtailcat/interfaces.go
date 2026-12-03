@@ -32,11 +32,13 @@ func (l *interfaceList) get() ([]netmon.Interface, error) {
 	return list, nil
 }
 
-// watch keeps the client's network monitor, which update asks to look again.
+// watch keeps the client's network monitor, which update asks to look again. The monitor read its first state before
+// it got here, so it looks again now: a list that came in between is not missed.
 func (l *interfaceList) watch(monitor *netmon.Monitor) {
 	l.mu.Lock()
 	l.monitor = monitor
 	l.mu.Unlock()
+	monitor.Poll()
 }
 
 // update replaces the list with the command's, sets the default route interface and asks the monitor to compare:

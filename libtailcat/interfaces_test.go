@@ -80,7 +80,8 @@ func TestInterfaceListUsesTheSystemUntilTheFirstList(t *testing.T) {
 	}
 }
 
-// A new list reaches the client's network monitor at once; the same list again and a malformed one change nothing.
+// A new list reaches the client's network monitor at once, also one that came while the monitor was being made; the
+// same list again and a malformed one change nothing.
 func TestInterfaceListTellsTheMonitorAboutChanges(t *testing.T) {
 	l := &interfaceList{}
 	netmon.RegisterInterfaceGetter(l.get)
@@ -95,7 +96,6 @@ func TestInterfaceListTellsTheMonitorAboutChanges(t *testing.T) {
 	changes := make(chan *netmon.State, 8)
 	monitor.RegisterChangeCallback(func(delta *netmon.ChangeDelta) { changes <- delta.CurrentState() })
 	monitor.Start()
-	l.watch(monitor)
 
 	next := func(want bool) *netmon.State {
 		t.Helper()
@@ -116,9 +116,11 @@ func TestInterfaceListTellsTheMonitorAboutChanges(t *testing.T) {
 			return nil
 		}
 	}
+	// The monitor has read its first state, and tailcat has not handed it over yet.
 	if err := l.update([]byte(wlanList)); err != nil {
 		t.Fatal(err)
 	}
+	l.watch(monitor)
 	state := next(true)
 	if !slices.Contains(state.InterfaceIPs["wlan0"], netip.MustParsePrefix("192.0.2.10/24")) || !state.AnyInterfaceUp() {
 		t.Fatalf("state %v", state)
