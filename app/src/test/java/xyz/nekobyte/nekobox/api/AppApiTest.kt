@@ -279,6 +279,7 @@ class AppApiTest {
             assertEquals("invalid_parameters", config.getString("code"))
             assertEquals(RuntimeEnvironment.getApplication().getString(xyz.nekobyte.nekobox.R.string.tailcat_export_refused), config.getString("message"))
 
+            error("invalid_parameters", "profiles.create", params("groupId" to group, "type" to ProxyEntity.TYPE_CHAIN, "configuration" to params("proxies" to JSONArray(listOf(id)))))
             error("invalid_parameters", "profiles.select", params("id" to id))
             error("invalid_parameters", "automation.set", params("rules" to JSONArray().put(params("kind" to "WIFI", "action" to "CONNECT", "profileId" to id))))
             // An archive under Tailcat's type id counts as selectable, and still cannot run.

@@ -86,6 +86,7 @@ import xyz.nekobyte.nekobox.fmt.AbstractBean
 import xyz.nekobyte.nekobox.fmt.ProxyLines
 import xyz.nekobyte.nekobox.fmt.internal.ChainBean
 import xyz.nekobyte.nekobox.fmt.internal.chainContains
+import xyz.nekobyte.nekobox.fmt.internal.chainHopRefusal
 import xyz.nekobyte.nekobox.fmt.internal.chainHops
 import xyz.nekobyte.nekobox.group.GroupUpdater
 import xyz.nekobyte.nekobox.group.ImportPreview
@@ -1199,6 +1200,10 @@ open class ConfigurationFragment @JvmOverloads constructor(
             val group = ProfileDatabase.groupDao.getById(groupId) ?: return@runOnDefaultDispatcher
             val previous = group.landingProxy
             val proxy = if (profileId > 0L) ProfileManager.getProfile(profileId) else null
+            proxy?.chainHopRefusal()?.let {
+                onMainDispatcher { snackbar(it).show() }
+                return@runOnDefaultDispatcher
+            }
             GroupManager.updateGroup(group.apply { landingProxy = proxy?.id ?: -1L })
             reloadIfRunningIn(groupId)
             onMainDispatcher {

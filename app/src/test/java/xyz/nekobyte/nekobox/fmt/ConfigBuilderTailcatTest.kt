@@ -29,6 +29,9 @@ import xyz.nekobyte.nekobox.database.ProxyEntity
 import xyz.nekobyte.nekobox.database.ProxyGroup
 import xyz.nekobyte.nekobox.database.RuleEntity
 import xyz.nekobyte.nekobox.fmt.internal.ChainBean
+import xyz.nekobyte.nekobox.fmt.internal.chainHopRefusal
+import xyz.nekobyte.nekobox.fmt.internal.chainHops
+import xyz.nekobyte.nekobox.fmt.internal.isUsableChainHop
 import xyz.nekobyte.nekobox.fmt.socks.SOCKSBean
 import xyz.nekobyte.nekobox.fmt.tailcat.TailcatBean
 import xyz.nekobyte.nekobox.fmt.tailcat.TailcatConfig
@@ -432,6 +435,11 @@ class ConfigBuilderTailcatTest {
         )
         val refused = assertThrows(IllegalArgumentException::class.java) { ConfigBuilderTestEnv.io { buildConfig(chain) } }
         assertEquals(app.getString(R.string.tailcat_chain_hop, "Mac"), refused.message)
+        // The shared hop check, which Add exit proxy, a group's exit and the API's chains ask before anything is saved.
+        assertFalse(mac.isUsableChainHop())
+        assertEquals(app.getString(R.string.tailcat_chain_hop, "Mac"), mac.chainHopRefusal())
+        assertEquals(app.getString(R.string.tailcat_chain_hop, "Mac"), assertThrows(IllegalArgumentException::class.java) { ConfigBuilderTestEnv.io { chainHops(mac) } }.message)
+        assertNull(main.chainHopRefusal())
         val front = ConfigBuilderTestEnv.io { ProfileDatabase.groupDao.createGroup(ProxyGroup(frontProxy = mac.id)) }
         val behind = socks("behind", group = front)
         assertThrows(IllegalArgumentException::class.java) { ConfigBuilderTestEnv.io { buildConfig(behind) } }
