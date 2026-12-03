@@ -23,6 +23,12 @@ import xyz.nekobyte.nekobox.ktx.Logs
 import xyz.nekobyte.nekobox.networkInterfaceList
 import xyz.nekobyte.nekobox.plugin.PluginManager
 import java.io.IOException
+import java.util.concurrent.CopyOnWriteArraySet
+import java.util.concurrent.ExecutionException
+import java.util.concurrent.Executors
+import java.util.concurrent.Future
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.TimeoutException
 
 const val TAILCAT_PLUGIN = "tailcat-plugin"
 
@@ -53,6 +59,49 @@ internal fun currentTailcatInterfaces(defaultInterface: String? = NekoBox.underl
 }
 
 /**
+ * The only reader of the device's interfaces for the Tailcat sidecars of a process ([tailcatInterfaceRefresher]). One
+ * thread runs every refresh in the order they were asked for and is the only writer of [snapshot], so the snapshot only
+ * moves to a later read: a network callback asked after a start always has the last word. A read that fails (null)
+ * keeps the last snapshot; a new one is announced to every watching sidecar's writer. Nothing is read while no sidecar
+ * watches.
+ */
+class TailcatInterfaceRefresher(private val read: () -> JSONObject?) {
+    private val thread = Executors.newSingleThreadExecutor { Thread(it, "tailcat-interfaces").apply { isDaemon = true } }
+    private val watchers = CopyOnWriteArraySet<Channel<Unit>>()
+
+    /** The newest interfaces ([tailcatInterfaces], as JSON text); no networks until a read succeeds. */
+    @Volatile
+    var snapshot: String = tailcatInterfaces(JSONArray(), null).toString()
+        private set
+
+    fun watch(changes: Channel<Unit>) = watchers.add(changes)
+
+    fun unwatch(changes: Channel<Unit>) = watchers.remove(changes)
+
+    /** Asks for a read after every one asked for before; returns at once. */
+    fun refresh(): Future<*> = thread.submit {
+        if (watchers.isEmpty()) return@submit
+        val fresh = read()?.toString() ?: return@submit
+        if (fresh == snapshot) return@submit
+        snapshot = fresh
+        for (changes in watchers) changes.trySend(Unit)
+    }
+
+    /** Waits up to [timeoutMillis] for a [refresh] asked for now, then gives the snapshot of that moment. */
+    fun refreshed(timeoutMillis: Long = 5_000L): String {
+        try {
+            refresh().get(timeoutMillis, TimeUnit.MILLISECONDS)
+        } catch (_: TimeoutException) {
+        } catch (_: ExecutionException) {
+        }
+        return snapshot
+    }
+}
+
+/** This process's [TailcatInterfaceRefresher]: the network callback and every sidecar generation's start ask it. */
+internal val tailcatInterfaceRefresher = TailcatInterfaceRefresher { currentTailcatInterfaces() }
+
+/**
  * One libtailcat.so child (I1 `run`) under [GuardedProcessPool.Restart.Backoff], or run once for a connection test,
  * with its own pool so [stop] can wait for this child's exit alone. The socket path and its directory are the child's: it creates the 0700 directory and
  * removes a stale socket only under its per-path lock, so the launcher never touches them. [State.Inert] when it
@@ -62,8 +111,7 @@ internal fun currentTailcatInterfaces(defaultInterface: String? = NekoBox.underl
 class TailcatSidecarProcess(
     private val sidecar: TailcatSidecar,
     private val onChange: () -> Unit = {},
-    // Read as each generation starts, on the pool's thread; null (cannot be listed) keeps the last list.
-    private val readInterfaces: () -> JSONObject? = { currentTailcatInterfaces() },
+    private val interfaces: TailcatInterfaceRefresher = tailcatInterfaceRefresher,
 ) {
     enum class State { Starting, Listening, Inert, Stopped }
 
@@ -111,35 +159,33 @@ class TailcatSidecarProcess(
     var problem: Problem? = null
         private set
 
-    // The device's interfaces ([tailcatInterfaces]) as the child last got them or is about to: each generation's config
-    // carries them as read for it, and the writer sends a change to the running one. None until read: no networks.
-    @Volatile
-    private var interfaces = tailcatInterfaces(JSONArray(), null).toString()
-
-    // Each signal: the interfaces changed. Conflated, so the writer sends only the newest.
+    // Signalled by [interfaces] at each new snapshot. Conflated, so the writer sends only the newest.
     private val interfaceChanges = Channel<Unit>(Channel.CONFLATED)
 
-    /**
-     * Hands [snapshot] ([tailcatInterfaces]) to the child: in every later generation's config, and to the running one as
-     * an `interfaces` command from a writer of its own on an I/O thread, newest last. Never waits; a repeat is dropped.
-     */
-    fun sendInterfaces(snapshot: JSONObject) {
-        val text = snapshot.toString()
-        synchronized(interfaceChanges) {
-            if (text == interfaces) return
-            interfaces = text
+    // The interfaces the current or starting generation got last, in its config or a command; under the stdin lock.
+    private var interfacesSent: String? = null
+
+    // The config line of the generation starting now: [interfaces] refreshed for this start, as they are once that
+    // refresh is done. Made under the stdin lock, on the pool's thread. A config that is not JSON goes as it is: the
+    // child refuses it.
+    private fun configLine(): String {
+        val sent = interfaces.refreshed()
+        interfacesSent = sent
+        return try {
+            val snapshot = JSONObject(sent)
+            JSONObject(sidecar.stdinConfig).put("default_interface", snapshot.getString("default_interface")).put("interfaces", snapshot.getJSONArray("interfaces")).toString()
+        } catch (_: JSONException) {
+            sidecar.stdinConfig
         }
-        interfaceChanges.trySend(Unit)
     }
 
-    // The config line of the generation starting now, with the interfaces read for it. A config that is not JSON goes
-    // as it is: the child refuses it.
-    private fun configLine() = try {
-        readInterfaces()?.let { fresh -> synchronized(interfaceChanges) { interfaces = fresh.toString() } }
-        val snapshot = JSONObject(interfaces)
-        JSONObject(sidecar.stdinConfig).put("default_interface", snapshot.getString("default_interface")).put("interfaces", snapshot.getJSONArray("interfaces")).toString()
-    } catch (_: JSONException) {
-        sidecar.stdinConfig
+    // The `interfaces` command for the running generation, made under the stdin lock: the newest snapshot, or nothing
+    // when the generation already has it.
+    private fun interfacesCommand(): String? {
+        val now = interfaces.snapshot
+        if (now == interfacesSent) return null
+        interfacesSent = now
+        return JSONObject(now).put("cmd", "interfaces").toString()
     }
 
     // [replacing]: only that problem gives way, any other stays.
@@ -174,8 +220,7 @@ class TailcatSidecarProcess(
             report(Problem.Down)
             return
         }
-        // The first generation's config carries the interfaces handed over so far.
-        interfaceChanges.tryReceive()
+        interfaces.watch(interfaceChanges)
         guard = try {
             pool.start(
                 listOf(executable, "run"),
@@ -207,13 +252,13 @@ class TailcatSidecarProcess(
         } catch (_: IOException) {
             // Fixed text: logs may be shared, and a profile name or an exception's text can identify the computer.
             Logs.w("Tailcat sidecar: start failed")
+            interfaces.unwatch(interfaceChanges)
             mutableState.value = State.Inert
             report(Problem.Down)
             null
         }
-        // A change from here on, before a generation's config or after it, ends in the newest list for the child.
-        // The command is made under the lock a start writes its config under, so it is never older than that config.
-        if (guard != null) pool.launch { for (change in interfaceChanges) guard?.writeLine { JSONObject(interfaces).put("cmd", "interfaces").toString() } }
+        // Each new snapshot goes to the running generation; one that came while a generation started is in its config.
+        if (guard != null) pool.launch { for (change in interfaceChanges) guard?.writeLine(::interfacesCommand) }
     }
 
     // Readiness only from a live generation; an error is kept whenever it arrives, since the child prints its exit
@@ -267,6 +312,7 @@ class TailcatSidecarProcess(
      * is not: the caller keeps ownership, and [state] becomes [State.Stopped] only when the exit is confirmed.
      */
     suspend fun stop(confirmMillis: Long = 5_000L): Boolean {
+        interfaces.unwatch(interfaceChanges)
         pool.coroutineContext.job.cancelAndJoin()
         val guard = guard
         if (guard != null && !guard.awaitExit(confirmMillis)) {

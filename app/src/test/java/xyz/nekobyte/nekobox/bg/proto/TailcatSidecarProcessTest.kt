@@ -458,9 +458,10 @@ class TailcatSidecarProcessTest {
         )
         val first = tailcatInterfaces(JSONArray("[$wlan]"), "wlan0")
         val second = tailcatInterfaces(JSONArray("""[{"name":"rmnet0","index":7,"mtu":1400,"up":true,"addresses":["198.51.100.7/32"]}]"""), "rmnet0")
-        // No reading of its own: only what it is handed.
-        val process = TailcatSidecarProcess(sidecar, readInterfaces = { null })
-        process.sendInterfaces(first)
+        // What the refresher reads: the test changes it, then asks for a refresh as a network callback does.
+        var current = first
+        val refresher = TailcatInterfaceRefresher { current }
+        val process = TailcatSidecarProcess(sidecar, interfaces = refresher)
         process.start(script.path, "protect_path")
         assertTrue(process.awaitListening())
         // The config line keeps the profile's fields and adds the interfaces; nothing else was written yet.
@@ -468,8 +469,9 @@ class TailcatSidecarProcessTest {
         assertEquals("tcEXAMPLEonlyNOTaREALaddress", config.getString("address"))
         assertEquals("wlan0", config.getString("default_interface"))
         assertEquals(listOf("wlan0"), names(config))
-        process.sendInterfaces(first)
-        process.sendInterfaces(second)
+        refresher.refresh().get()
+        current = second
+        refresher.refresh().get()
         val gen2 = out.awaitFile("gen2", 10_000L)
         withTimeout(5_000L) { while (gen2.readLines().isEmpty()) delay(20) }
         // The running generation got the change once, as a command; the next one's config has it.
@@ -498,8 +500,9 @@ class TailcatSidecarProcessTest {
             """.trimIndent(),
         )
         val reads = AtomicInteger()
-        // The first read fails, as the enumeration can; the next one, at the restart, works.
-        val process = TailcatSidecarProcess(sidecar, readInterfaces = { if (reads.getAndIncrement() == 0) null else tailcatInterfaces(JSONArray("[$wlan]"), "wlan0") })
+        // The first read fails, as the enumeration can; the next one, at the restart, works; later ones fail again.
+        val refresher = TailcatInterfaceRefresher { if (reads.incrementAndGet() == 2) tailcatInterfaces(JSONArray("[$wlan]"), "wlan0") else null }
+        val process = TailcatSidecarProcess(sidecar, interfaces = refresher)
         process.start(script.path, "protect_path")
         assertTrue(process.awaitListening(timeoutMillis = 5_000L))
         assertEquals(emptyList<String>(), names(JSONObject(File(out, "gen1").readLines().single())))
@@ -507,6 +510,55 @@ class TailcatSidecarProcessTest {
         assertEquals(listOf("wlan0"), names(second))
         assertEquals("wlan0", second.getString("default_interface"))
         assertEquals(2, reads.get())
+        // A failed read keeps the last good list.
+        assertEquals(listOf("wlan0"), names(JSONObject(refresher.refreshed())))
+        assertTrue(process.stop())
+    }
+
+    @Test
+    fun aNetworkChangeAskedForDuringAStartsReadHasTheLastWord() = runBlocking {
+        // The generation writes its config line and then its commands to gen1.
+        val (script, out) = folder.fakeChild(
+            """
+            read -r line
+            printf '%s\n' "${'$'}line" > "${'$'}OUT/gen1"
+            echo '{"event":"listening"}'
+            while read -r line; do printf '%s\n' "${'$'}line" >> "${'$'}OUT/gen1"; done
+            """.trimIndent(),
+        )
+        val offline = tailcatInterfaces(JSONArray("""[{"name":"lo","index":1,"mtu":65536,"up":true,"loopback":true,"addresses":["127.0.0.1/8"]}]"""), null)
+        val healthy = tailcatInterfaces(JSONArray("[$wlan]"), "wlan0")
+        val reading = CountDownLatch(1)
+        val resume = CountDownLatch(1)
+        val reads = AtomicInteger()
+        // The start's read sees no network and pauses; the read the network callback asks for sees Wi-Fi back.
+        val refresher = TailcatInterfaceRefresher {
+            if (reads.incrementAndGet() == 1) {
+                reading.countDown()
+                resume.await()
+                offline
+            } else {
+                healthy
+            }
+        }
+        val process = TailcatSidecarProcess(sidecar, interfaces = refresher)
+        val starting = thread { process.start(script.path, "protect_path") }
+        assertTrue(reading.await(5, TimeUnit.SECONDS))
+        val callback = refresher.refresh()
+        resume.countDown()
+        starting.join()
+        callback.get(5, TimeUnit.SECONDS)
+        assertTrue(process.awaitListening())
+        assertEquals(healthy.toString(), refresher.snapshot)
+        // The child's last word is the callback's read: as a command after the config that has the start's read, or in
+        // the config itself when that refresh ran before the start's wait ended. Nothing older follows.
+        val gen1 = out.awaitFile("gen1")
+        withTimeout(5_000L) { while (gen1.readLines().lastOrNull()?.let { names(JSONObject(it)) } != listOf("wlan0")) delay(20) }
+        delay(500)
+        val lines = gen1.readLines().map(::JSONObject)
+        assertEquals(listOf("wlan0"), names(lines.last()))
+        assertEquals("wlan0", lines.last().getString("default_interface"))
+        assertTrue(lines.size == 1 || (lines.last().getString("cmd") == "interfaces" && names(lines.first()) == listOf("lo")))
         assertTrue(process.stop())
     }
 }

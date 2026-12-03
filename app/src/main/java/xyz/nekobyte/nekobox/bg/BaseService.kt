@@ -30,6 +30,7 @@ import xyz.nekobyte.nekobox.bg.proto.TailcatAccess
 import xyz.nekobyte.nekobox.bg.proto.TailcatInertBoard
 import xyz.nekobyte.nekobox.bg.proto.TestOutcome
 import xyz.nekobyte.nekobox.bg.proto.inertTailcatProfiles
+import xyz.nekobyte.nekobox.bg.proto.tailcatInterfaceRefresher
 import xyz.nekobyte.nekobox.bg.proto.tailcatStatesJson
 import xyz.nekobyte.nekobox.bg.proto.testRunningPath
 import xyz.nekobyte.nekobox.database.DataStore
@@ -774,7 +775,7 @@ class BaseService {
                     }
                 }
                 // The Tailcat sidecars cannot watch the network themselves; a lost network changes their list too.
-                data.proxy?.sendTailcatInterfaces(link?.interfaceName)
+                tailcatInterfaceRefresher.refresh()
             }
         }
 
