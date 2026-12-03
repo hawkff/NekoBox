@@ -138,6 +138,8 @@ class ChainSettingsActivity : ProfileSettingsActivity<ChainBean>(R.layout.layout
         }
         proxyList.clear()
         proxyList.addAll(hops)
+        // A hop whose profile was deleted is not shown, and leaves the draft too: Apply stores the hops on screen.
+        storeHops()
         shown = true
         @Suppress("NotifyDataSetChanged")
         configurationAdapter.notifyDataSetChanged()
@@ -145,10 +147,9 @@ class ChainSettingsActivity : ProfileSettingsActivity<ChainBean>(R.layout.layout
         invalidateOptionsMenu()
     }
 
-    // The hops on screen: a deleted hop, which the draft still names but the screen leaves out, is dropped.
     override fun ChainBean.serialize() {
         name = DataStore.profileName
-        proxies = proxyList.map { it.id }
+        proxies = DataStore.serverProtocol.split(",").mapNotNull { it.trim().toLongOrNull() }
         initializeDefaultValues()
     }
 
