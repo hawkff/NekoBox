@@ -96,6 +96,38 @@ class GroupSettingsTailcatTest {
         await("the group to be stored") { ConfigBuilderTestEnv.io { ProfileDatabase.groupDao.getById(group)!!.landingProxy } == socks }
     }
 
+    // A's picker answers after B's editor claimed the shared draft: the pick goes nowhere, and B's exit stays B's.
+    @Test
+    fun aPickForAnEditorWhoseDraftWasTakenIsIgnored() {
+        fun group(name: String) = ConfigBuilderTestEnv.io { ProfileDatabase.groupDao.createGroup(ProxyGroup(name = name, userOrder = 1L)) }
+        val first = group("A")
+        val second = group("B")
+        val socks = add(
+            first,
+            SOCKSBean().apply {
+                name = "Exit"
+                serverAddress = "192.0.2.1"
+                serverPort = 1080
+            },
+        )
+        fun open(id: Long) = Robolectric.buildActivity(
+            GroupSettingsActivity::class.java,
+            Intent(RuntimeEnvironment.getApplication(), GroupSettingsActivity::class.java).putExtra(GroupSettingsActivity.EXTRA_GROUP_ID, id),
+        ).setup()
+        val a = open(first)
+        await("A's form") { DataStore.editingId == first && DataStore.groupName == "A" && a.get().findViewById<View>(R.id.last).hasOnClickListeners() }
+        a.get().findViewById<View>(R.id.last).performClick()
+        var request: Int? = null
+        await("A's picker") { shadowOf(a.get()).nextStartedActivityForResult?.also { request = it.requestCode } != null }
+        controller = open(second)
+        await("B's form") { DataStore.editingId == second && DataStore.groupName == "B" }
+        a.get().activityResultRegistry.dispatchResult(request!!, Activity.RESULT_OK, Intent().putExtra(ProfileSelectActivity.EXTRA_PROFILE_ID, socks))
+        await("A's answer") { true }
+        assertEquals(-1L, DataStore.landingProxy)
+        assertEquals(0, DataStore.landingProxyTmp)
+        a.pause().stop().destroy()
+    }
+
     private fun await(what: String, condition: () -> Boolean) {
         val deadline = System.currentTimeMillis() + 10_000
         while (true) {
