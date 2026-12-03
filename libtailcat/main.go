@@ -59,6 +59,9 @@ type config struct {
 		ExitAfterMs    int  `json:"exit_after_ms"`
 		SocketEvents   bool `json:"socket_events"`
 	} `json:"diag"`
+	// The device's interfaces when the app started this generation; required on Android (interfacesRequired).
+	DefaultInterface string               `json:"default_interface"`
+	Interfaces       *[]platformInterface `json:"interfaces"`
 }
 
 func main() {
@@ -158,6 +161,15 @@ func run(stdin io.Reader, stdout io.Writer) int {
 	if protectSet && protectPath == "" || !protectSet && protectPathRequired {
 		return exitConfig
 	}
+	// The list is netmon's only source on Android from before anything is served: a config without a valid one is
+	// refused there.
+	interfaces := &interfaceList{}
+	if cfg.Interfaces != nil || interfacesRequired {
+		if err := interfaces.set(cfg.DefaultInterface, cfg.Interfaces); err != nil {
+			return exitConfig
+		}
+	}
+	installInterfaces(interfaces)
 	var clientKey key.NodePrivate
 	if cfg.ClientKey != "" {
 		if err := clientKey.UnmarshalText([]byte(cfg.ClientKey)); err != nil {
@@ -218,8 +230,6 @@ func run(stdin io.Reader, stdout io.Writer) int {
 	if protect.trace {
 		go protect.traceClosed()
 	}
-	interfaces := &interfaceList{}
-	installInterfaces(interfaces)
 	if cfg.Diag.RelayOnly {
 		envknob.Setenv("TS_DEBUG_ALWAYS_USE_DERP", "true")
 	}

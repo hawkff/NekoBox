@@ -28,6 +28,8 @@ import (
 func TestMain(m *testing.M) {
 	switch os.Getenv("LIBTAILCAT_TEST_MODE") {
 	case "main":
+		// As the Android build sets it, without its other differences.
+		interfacesRequired = os.Getenv("LIBTAILCAT_TEST_INTERFACES") == "required"
 		os.Args = []string{os.Args[0], "run"}
 		main()
 	case "dial":
@@ -104,12 +106,12 @@ func (c *child) wait(t *testing.T) int {
 	return c.cmd.ProcessState.ExitCode()
 }
 
-// startChild runs the sidecar in dir with the config line.
-func startChild(t *testing.T, dir string, config map[string]any) *child {
+// startChild runs the sidecar in dir with the config line and the extra environment variables env.
+func startChild(t *testing.T, dir string, config map[string]any, env ...string) *child {
 	t.Helper()
 	c := &child{cmd: exec.Command(os.Args[0]), lines: make(chan map[string]any, 16), exited: make(chan error, 1)}
 	c.cmd.Dir = dir
-	c.cmd.Env = append(os.Environ(), "LIBTAILCAT_TEST_MODE=main")
+	c.cmd.Env = append(append(os.Environ(), "LIBTAILCAT_TEST_MODE=main"), env...)
 	c.cmd.Stderr = &c.stderr
 	c.stdin, _ = c.cmd.StdinPipe()
 	stdout, _ := c.cmd.StdoutPipe()

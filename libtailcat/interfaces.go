@@ -10,29 +10,36 @@ import (
 	"tailscale.com/net/netmon"
 )
 
-// interfaceList is the device's network interfaces as the app last sent them ({"cmd":"interfaces"}). The Android build
-// serves it to netmon in place of net.Interfaces, whose netlink bind SELinux denies to apps. The addresses are data:
-// netmon and magicsock read them, nothing here binds or dials them.
-type interfaceList struct {
-	mu       sync.Mutex
-	received bool
-	list     []netmon.Interface
-	monitor  *netmon.Monitor // the client's, once it made one
+// platformInterface is one interface as the app lists them: the shape libcore's Tailscale getter reads.
+type platformInterface struct {
+	Name         string   `json:"name"`
+	Index        int      `json:"index"`
+	MTU          int      `json:"mtu"`
+	Up           bool     `json:"up"`
+	Loopback     bool     `json:"loopback"`
+	PointToPoint bool     `json:"pointToPoint"`
+	Multicast    bool     `json:"multicast"`
+	Addresses    []string `json:"addresses"`
 }
 
-// get is the interface getter: the last list, or netmon's own source until the first list came. An empty list would
-// tell magicsock the network is down.
+// interfaceList is the device's network interfaces as the app last sent them: in the config line, then in each
+// {"cmd":"interfaces"}. The Android build serves it to netmon in place of net.Interfaces, whose netlink bind SELinux
+// denies to apps, from before the sidecar serves anything (the config must carry a list there), and never asks the
+// system. The addresses are data: netmon and magicsock read them, nothing here binds or dials them.
+type interfaceList struct {
+	mu      sync.Mutex
+	list    []netmon.Interface
+	monitor *netmon.Monitor // the client's, once it made one
+}
+
+// get is the interface getter: the last list.
 func (l *interfaceList) get() ([]netmon.Interface, error) {
 	l.mu.Lock()
-	received, list := l.received, l.list
-	l.mu.Unlock()
-	if !received {
-		return systemInterfaces()
-	}
-	return list, nil
+	defer l.mu.Unlock()
+	return l.list, nil
 }
 
-// watch keeps the client's network monitor, which update asks to look again. The monitor read its first state before
+// watch keeps the client's network monitor, which set asks to look again. The monitor read its first state before
 // it got here, so it looks again now: a list that came in between is not missed.
 func (l *interfaceList) watch(monitor *netmon.Monitor) {
 	l.mu.Lock()
@@ -41,53 +48,31 @@ func (l *interfaceList) watch(monitor *netmon.Monitor) {
 	monitor.Poll()
 }
 
-// update replaces the list with the command's, sets the default route interface and asks the monitor to compare:
-// it tells the client only when something changed. A malformed command changes nothing.
+// update takes an {"cmd":"interfaces","default_interface":"wlan0","interfaces":[...]} command. A malformed one changes
+// nothing.
 func (l *interfaceList) update(command []byte) error {
-	list, defaultName, err := parseInterfaces(command)
-	if err != nil {
-		return err
-	}
-	l.mu.Lock()
-	l.received, l.list = true, list
-	monitor := l.monitor
-	l.mu.Unlock()
-	setDefaultRouteInterface(defaultName)
-	if monitor != nil {
-		monitor.Poll()
-	}
-	return nil
-}
-
-// parseInterfaces reads {"cmd":"interfaces","default":"wlan0","interfaces":[{"name":"wlan0","index":3,"mtu":1500,
-// "up":true,"loopback":false,"pointToPoint":false,"multicast":true,"addresses":["192.0.2.10/24"]}]}, the element
-// shape libcore's Tailscale getter reads. Every name must be set and unique and every address a prefix, or the
-// whole list is refused; an empty list is a device without networks.
-func parseInterfaces(command []byte) (list []netmon.Interface, defaultName string, err error) {
 	var request struct {
-		Default    string `json:"default"`
-		Interfaces *[]struct {
-			Name         string   `json:"name"`
-			Index        int      `json:"index"`
-			MTU          int      `json:"mtu"`
-			Up           bool     `json:"up"`
-			Loopback     bool     `json:"loopback"`
-			PointToPoint bool     `json:"pointToPoint"`
-			Multicast    bool     `json:"multicast"`
-			Addresses    []string `json:"addresses"`
-		} `json:"interfaces"`
+		DefaultInterface string               `json:"default_interface"`
+		Interfaces       *[]platformInterface `json:"interfaces"`
 	}
 	if err := json.Unmarshal(command, &request); err != nil {
-		return nil, "", err
+		return err
 	}
-	if request.Interfaces == nil {
-		return nil, "", errors.New("interfaces: no list")
+	return l.set(request.DefaultInterface, request.Interfaces)
+}
+
+// set replaces the list, sets the default route interface and asks the monitor to compare: it tells the client only
+// when something changed. Every name must be set and unique and every address a prefix, or the whole list is refused;
+// no list at all is refused too, and an empty list is a device without networks.
+func (l *interfaceList) set(defaultName string, interfaces *[]platformInterface) error {
+	if interfaces == nil {
+		return errors.New("interfaces: no list")
 	}
-	list = make([]netmon.Interface, 0, len(*request.Interfaces))
+	list := make([]netmon.Interface, 0, len(*interfaces))
 	names := map[string]bool{}
-	for _, it := range *request.Interfaces {
+	for _, it := range *interfaces {
 		if it.Name == "" || names[it.Name] {
-			return nil, "", errors.New("interfaces: a name is empty or repeated")
+			return errors.New("interfaces: a name is empty or repeated")
 		}
 		names[it.Name] = true
 		var flags net.Flags
@@ -108,7 +93,7 @@ func parseInterfaces(command []byte) (list []netmon.Interface, defaultName strin
 		for _, address := range it.Addresses {
 			prefix, err := netip.ParsePrefix(address)
 			if err != nil {
-				return nil, "", err
+				return err
 			}
 			addresses = append(addresses, &net.IPNet{IP: prefix.Addr().AsSlice(), Mask: net.CIDRMask(prefix.Bits(), prefix.Addr().BitLen())})
 		}
@@ -117,23 +102,13 @@ func parseInterfaces(command []byte) (list []netmon.Interface, defaultName strin
 			AltAddrs:  addresses,
 		})
 	}
-	return list, request.Default, nil
-}
-
-// systemInterfaces is netmon's own source: net.Interfaces, else tailcat's Android fallback.
-func systemInterfaces() ([]netmon.Interface, error) {
-	interfaces, err := net.Interfaces()
-	if err != nil {
-		if fallback, ok := netmon.HookInterfacesFallback.GetOk(); ok {
-			if list, fallbackErr := fallback(); fallbackErr == nil {
-				return list, nil
-			}
-		}
-		return nil, err
+	l.mu.Lock()
+	l.list = list
+	monitor := l.monitor
+	l.mu.Unlock()
+	setDefaultRouteInterface(defaultName)
+	if monitor != nil {
+		monitor.Poll()
 	}
-	list := make([]netmon.Interface, len(interfaces))
-	for i := range interfaces {
-		list[i].Interface = &interfaces[i]
-	}
-	return list, nil
+	return nil
 }

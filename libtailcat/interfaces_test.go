@@ -4,6 +4,7 @@ import (
 	"io"
 	"net"
 	"net/netip"
+	"os"
 	"slices"
 	"strings"
 	"testing"
@@ -13,7 +14,7 @@ import (
 	"tailscale.com/util/eventbus"
 )
 
-const wlanList = `{"cmd":"interfaces","default":"wlan0","interfaces":[
+const wlanList = `{"cmd":"interfaces","default_interface":"wlan0","interfaces":[
 	{"name":"lo","index":1,"mtu":65536,"up":true,"loopback":true,"addresses":["127.0.0.1/8","::1/128"]},
 	{"name":"wlan0","index":3,"mtu":1500,"up":true,"multicast":true,"addresses":["192.0.2.10/24","2001:db8::10/64"]},
 	{"name":"rmnet0","index":7,"mtu":1400,"pointToPoint":true,"addresses":[]}]}`
@@ -70,13 +71,20 @@ func TestInterfaceListKeepsTheLastValidList(t *testing.T) {
 	}
 }
 
-// Until the first list, netmon's own source answers: an empty list would mean no network.
-func TestInterfaceListUsesTheSystemUntilTheFirstList(t *testing.T) {
+// The getter never asks the system: before a list and with an empty one netmon sees no interface at all, where the
+// host's own (net.Interfaces, or tailcat's fallback) would show some.
+func TestInterfaceGetterNeverAsksTheSystem(t *testing.T) {
 	l := &interfaceList{}
-	got, gotErr := l.get()
-	want, wantErr := systemInterfaces()
-	if (gotErr == nil) != (wantErr == nil) || len(got) != len(want) {
-		t.Fatalf("before the first list: %d %v, system %d %v", len(got), gotErr, len(want), wantErr)
+	netmon.RegisterInterfaceGetter(l.get)
+	t.Cleanup(func() { netmon.RegisterInterfaceGetter(nil) })
+	if list, err := netmon.GetInterfaceList(); err != nil || len(list) != 0 {
+		t.Fatalf("before a list: %d %v", len(list), err)
+	}
+	if err := l.update([]byte(`{"cmd":"interfaces","interfaces":[]}`)); err != nil {
+		t.Fatal(err)
+	}
+	if list, err := netmon.GetInterfaceList(); err != nil || len(list) != 0 {
+		t.Fatalf("empty list: %d %v", len(list), err)
 	}
 }
 
@@ -129,7 +137,7 @@ func TestInterfaceListTellsTheMonitorAboutChanges(t *testing.T) {
 	l.update([]byte(`{"cmd":"interfaces","interfaces":[{"name":"wlan0","addresses":["bogus"]}]}`))
 	next(false)
 
-	moved := `{"cmd":"interfaces","default":"wlan0","interfaces":[{"name":"wlan0","index":3,"mtu":1500,"up":true,"addresses":["198.51.100.7/24"]}]}`
+	moved := `{"cmd":"interfaces","default_interface":"wlan0","interfaces":[{"name":"wlan0","index":3,"mtu":1500,"up":true,"addresses":["198.51.100.7/24"]}]}`
 	if err := l.update([]byte(moved)); err != nil {
 		t.Fatal(err)
 	}
@@ -148,6 +156,36 @@ func TestRunTakesInterfaceLists(t *testing.T) {
 	io.WriteString(c.stdin, strings.ReplaceAll(wlanList, "\n", "")+"\n")
 	io.WriteString(c.stdin, "{\"cmd\":\"interfaces\",\"interfaces\":7}\n{\"cmd\":\"audit\"}\n")
 	if event := c.next(t); event["event"] != "audit" {
+		t.Fatalf("event %v", event)
+	}
+	c.stdin.Close()
+	if code := c.wait(t); code != exitStop {
+		t.Fatalf("exit %d", code)
+	}
+}
+
+// The Android build (here through the switch it sets) serves nothing until the config brings a valid list: without
+// one, or with a malformed one, the start is refused before it touches anything; with an empty one it listens.
+func TestRunNeedsTheInterfacesInTheConfigOnAndroid(t *testing.T) {
+	for _, interfaces := range []any{nil, []any{map[string]any{"name": ""}}, "wlan0"} {
+		dir := shortDir(t)
+		config := baseConfig(t)
+		if interfaces != nil {
+			config["interfaces"] = interfaces
+		}
+		c := startChild(t, dir, config, "LIBTAILCAT_TEST_INTERFACES=required")
+		if code := c.wait(t); code != exitConfig {
+			t.Fatalf("%v: exit %d", interfaces, code)
+		}
+		if entries, _ := os.ReadDir(dir); len(entries) != 0 {
+			t.Fatalf("%v: a refused start changed its directory", interfaces)
+		}
+	}
+	config := baseConfig(t)
+	config["default_interface"] = ""
+	config["interfaces"] = []any{}
+	c := startChild(t, shortDir(t), config, "LIBTAILCAT_TEST_INTERFACES=required")
+	if event := c.next(t); event["event"] != "listening" {
 		t.Fatalf("event %v", event)
 	}
 	c.stdin.Close()

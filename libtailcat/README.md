@@ -31,12 +31,23 @@ Config line (`v` 1; `socket` and `dns_socket` required; paths relative to the wo
 {"v":1,"address":"tcEXAMPLEonlyNOTaREALaddress","client_key":"","derp_map_url":"","exit_node":false,
  "exit_dns":"1.1.1.1","socket":"tailcat/7-k3f9.sock","dns_socket":"tailcat/7-k3f9.dns.sock",
  "cache_dir":"../cache/tailcat",
- "diag":{"relay_only":false,"relay_websocket":false,"exit_after_ms":0}}
+ "diag":{"relay_only":false,"relay_websocket":false,"exit_after_ms":0},
+ "default_interface":"wlan0","interfaces":[{"name":"wlan0","index":3,"mtu":1500,"up":true,"loopback":false,
+ "pointToPoint":false,"multicast":true,"addresses":["192.0.2.10/24"]}]}
 ```
 
 - `client_key`: `privkey:...`, or empty for one key generated at start and kept for the run. `exit_dns`: an IPv4 or
   IPv6 literal, default `1.1.1.1`. `cache_dir`: accepted and unused: no relay list is kept, in memory or on disk; each
   connection's list is fetched fresh, so its relays named only by host are always resolved again (see below).
+- `interfaces` and `default_interface`: the device's interfaces when the app started this generation, in the shape
+  libcore's Tailscale getter reads, without the VPN's own interface, and the default network's interface (empty
+  without one). A list with an empty or repeated name or an address that is not a prefix refuses the start with
+  exit 2; an empty list is a device without networks. The Android build requires the list (absent: exit 2, before
+  anything is touched) and makes it netmon's only interface source before anything is served: netmon then never
+  tries `net.Interfaces`, whose netlink bind Android denies, nor tailcat's fallback, whose UDP dial is unprotected.
+  So magicsock advertises the local addresses; they are data, nothing binds or dials them. tailcat-android.patch
+  adds `tailcat.NetMonHook` for the client's network monitor. The host build accepts the fields and keeps
+  `net.Interfaces`.
 - Identity lock (no config field; a `lock_file` field is refused with exit 2): with a saved `client_key` the
   sidecar locks `tailcat-locks/id-<first 32 hex digits of SHA-256 of the 32-byte node public key>.lock`, so one key
   cannot run under two socket names; a keyless run locks `tailcat/<socket name>.lock`. `tailcat-locks/` is created
@@ -58,16 +69,10 @@ Config line (`v` 1; `socket` and `dns_socket` required; paths relative to the wo
   The ledger of protected inodes stays locked from the scan to the count; a socket whose protection is still in
   flight counts as unprotected. When `/proc/self/fd` cannot be read completely the answer is
   `{"event":"audit","error":"incomplete"}`.
-  `{"cmd":"interfaces","default":"wlan0","interfaces":[{"name":"wlan0","index":3,"mtu":1500,"up":true,"loopback":false,"pointToPoint":false,"multicast":true,"addresses":["192.0.2.10/24"]}]}`
-  replaces the device's interface list (the shape libcore's Tailscale getter reads; `default` is the default
-  network's interface) and has the client's network monitor compare it with the last one, so a changed network
-  reaches the tunnel at once; it prints nothing. A list with an empty or repeated name or an address that is not a
-  prefix is ignored whole; an empty list is a device without networks. The app sends one at every start and after
-  every change of the network under the VPN, without the VPN's own interface. In the Android build the list is
-  netmon's only interface source once the first one came (before that, netmon's own: `net.Interfaces`, whose netlink
-  bind Android denies, then tailcat's fallback), so magicsock advertises its local addresses; the addresses are data,
-  nothing binds or dials them. tailcat-android.patch adds `tailcat.NetMonHook` for the client's monitor. The host
-  build keeps `net.Interfaces`. A request line over 64 KiB is skipped with
+  `{"cmd":"interfaces","default_interface":"wlan0","interfaces":[...]}` replaces the list as the config's fields do
+  and has the client's network monitor compare it with the last one, so a changed network reaches the tunnel at
+  once; it prints nothing, and a malformed one is ignored whole. The app sends one whenever the network under the VPN
+  changes, is lost or changes its addresses. A request line over 64 KiB is skipped with
   `{"event":"error","code":"command_too_long"}` and the sidecar keeps running; other lines are ignored. The sidecar
   stops when stdin closes or on SIGTERM.
 - `diag.socket_events` (debug builds only, like all of `diag`): `{"event":"socket","inode":N,"state":"protected"}`
