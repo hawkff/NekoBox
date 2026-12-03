@@ -346,7 +346,8 @@ object ProfileManager {
         }
     }
 
-    fun getProfiles(profileIds: List<Long>): List<ProxyEntity> {
+    /** The profiles of [profileIds] that exist; null when they could not be read. */
+    fun getProfiles(profileIds: List<Long>): List<ProxyEntity>? {
         if (profileIds.isEmpty()) return listOf()
         return try {
             ProfileDatabase.proxyDao.getEntities(profileIds)
@@ -354,7 +355,7 @@ object ProfileManager {
             throw IOException(ex)
         } catch (ex: SQLException) {
             Logs.w(ex)
-            listOf()
+            null
         }
     }
 
