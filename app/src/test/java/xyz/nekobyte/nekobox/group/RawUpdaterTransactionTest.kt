@@ -342,6 +342,24 @@ class RawUpdaterTransactionTest {
         }
     }
 
+    // The same link with other settings restored meanwhile: the refresh keeps neither its response nor its old settings.
+    @Test
+    fun aRefreshOfASubscriptionRestoredWithOtherSettings_storesNothing() = runTest {
+        withContext(Dispatchers.IO) {
+            val profiles = snapshot()[0]
+            val restored = KryoConverters.deserialize(SubscriptionBean(), KryoConverters.serialize(subscription)).apply {
+                filterMode = SubscriptionFilterMode.INCLUDE
+                filterRegex = "restored"
+                outputFormat = SubscriptionFormat.SING_BOX
+            }
+            afterTheUpdateReadTheProfiles { ProfileDatabase.groupDao.updateGroup(group.copy(subscription = restored)) }
+            val failure = runCatching { RawUpdater.updateFromContent(group, subscription, validContent) }.exceptionOrNull()
+            assertEquals("The subscription changed during the update; nothing was stored", failure?.message)
+            assertEquals(profiles, snapshot()[0])
+            assertArrayEquals(KryoConverters.serialize(restored), KryoConverters.serialize(ProfileDatabase.groupDao.getById(group.id)!!.subscription))
+        }
+    }
+
     @Test
     fun groupSettingsSavedAfterTheUpdateWasQueued_stay() = runTest {
         withContext(Dispatchers.IO) {
@@ -813,6 +831,7 @@ class RawUpdaterTransactionTest {
     fun providerProposedLinks_areStoredAsHttpsOffersWithoutTouchingTheLink() = runTest {
         withContext(Dispatchers.IO) {
             subscription.backupLinks = "https://backup.example/list"
+            ProfileDatabase.groupDao.updateGroup(group)
             RawUpdater.updateFromContent(
                 group,
                 subscription,
@@ -963,6 +982,7 @@ class RawUpdaterTransactionTest {
             // The user's schedule survives an unchanged provider interval and applies again on a new one.
             subscription.autoUpdate = false
             subscription.autoUpdateDelay = 45
+            ProfileDatabase.groupDao.updateGroup(group)
             RawUpdater.updateFromContent(group, subscription, body, httpMeta = mapOf("profile-update-interval" to "12"), reconfigureUpdater = { reconfigured++ })
             assertEquals(false, subscription.autoUpdate)
             assertEquals(45, subscription.autoUpdateDelay)

@@ -68,6 +68,15 @@ object RawUpdater : GroupUpdater() {
     private const val PROFILES_CHANGED = "Profiles of the group changed during the update"
     private const val SUBSCRIPTION_CHANGED = "The subscription changed during the update; nothing was stored"
 
+    // What a refresh runs with, as the editor, the API and a restore set it; not what refreshes and reminders record.
+    private fun SubscriptionBean.settings() = listOf(
+        type, link, forceResolve, deduplication, updateWhenConnectedOnly, customUserAgent, autoUpdate, autoUpdateDelay,
+        filterMode, filterRegex, customDnsResolver, sendDeviceId, outputFormat, backupLinks,
+    )
+
+    /** Refuses [stored] unless it is still the subscription with the settings this refresh fetched with. */
+    private fun requireSameSubscription(stored: ProxyGroup, subscription: SubscriptionBean) = check(stored.type == GroupType.SUBSCRIPTION && stored.subscription?.settings() == subscription.settings()) { SUBSCRIPTION_CHANGED }
+
     internal data class ReconciliationResult(
         val contentChanged: Boolean,
         val orderChanged: Boolean,
@@ -859,8 +868,8 @@ object RawUpdater : GroupUpdater() {
             retested.clear()
             // A group deleted while the update ran takes no profiles: the update fails and stores nothing.
             val stored = checkNotNull(ProfileDatabase.groupDao.getById(proxyGroup.id)) { "Group deleted during the update" }
-            // A restore can give this group another subscription, or its rows other settings under the same ids.
-            check(stored.type == GroupType.SUBSCRIPTION && stored.subscription?.link == subscription.link) { SUBSCRIPTION_CHANGED }
+            // A restore can give this group another subscription, or other settings, or its rows other settings under the same ids.
+            requireSameSubscription(stored, subscription)
             val plannedChanges = (toUpdate.map { it.id } + toDelete.map { it.id }).filterNot { it in tailcatMerges }
             for (now in ProfileDatabase.proxyDao.getEntities(plannedChanges)) {
                 if (now.groupId != proxyGroup.id) continue
