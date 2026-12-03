@@ -455,7 +455,7 @@ class BackupFragment : NamedFragment(R.layout.layout_backup) {
         val activity = requireActivity()
         restoreJob = viewLifecycleOwner.lifecycleScope.launch {
             try {
-                val endpoint = withContext(Dispatchers.IO) { WebDAVEndpoint.fromSettings() }
+                val endpoint = withContext(Dispatchers.IO) { WebDAVEndpoint.current() }
                 val names = withContext(Dispatchers.IO) { webdav.list(endpoint) }
                 if (names.isEmpty()) {
                     showMessage(R.string.webdav_no_backups)

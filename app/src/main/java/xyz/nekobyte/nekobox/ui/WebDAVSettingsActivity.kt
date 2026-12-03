@@ -5,6 +5,7 @@ import android.text.InputType
 import androidx.lifecycle.lifecycleScope
 import androidx.preference.EditTextPreference
 import androidx.preference.Preference
+import androidx.preference.PreferenceDataStore
 import androidx.preference.PreferenceFragmentCompat
 import com.google.android.material.snackbar.Snackbar
 import kotlinx.coroutines.CancellationException
@@ -62,8 +63,30 @@ class WebDAVSettingsActivity : ThemedActivity() {
             super.onDestroy()
         }
 
+        // The fields are saved together, when the screen goes or the connection is tested, never one by one: nothing
+        // pairs a new server with the old login.
+        private val edits = HashMap<String, String?>()
+        private val draft = object : PreferenceDataStore() {
+            override fun getString(key: String, defValue: String?) = if (key in edits) edits[key] ?: defValue else DataStore.configurationStore.getString(key, defValue)
+
+            override fun putString(key: String, value: String?) {
+                edits[key] = value
+            }
+        }
+
+        private fun saveEdits() {
+            if (edits.isEmpty()) return
+            DataStore.configurationStore.putStrings(edits.toMap())
+            edits.clear()
+        }
+
+        override fun onPause() {
+            saveEdits()
+            super.onPause()
+        }
+
         override fun onCreatePreferences(savedInstanceState: Bundle?, rootKey: String?) {
-            preferenceManager.preferenceDataStore = DataStore.configurationStore
+            preferenceManager.preferenceDataStore = draft
             addPreferencesFromResource(R.xml.webdav_preferences)
 
             findPreference<EditTextPreference>(Key.WEBDAV_SERVER)?.apply {
@@ -114,7 +137,8 @@ class WebDAVSettingsActivity : ThemedActivity() {
         private fun testWebDAV() {
             viewLifecycleOwner.lifecycleScope.launch {
                 try {
-                    WebDAVClient().check(WebDAVEndpoint.fromSettings())
+                    saveEdits()
+                    WebDAVClient().check(WebDAVEndpoint.current())
 
                     onMainDispatcher {
                         if (!isFragmentAlive) return@onMainDispatcher

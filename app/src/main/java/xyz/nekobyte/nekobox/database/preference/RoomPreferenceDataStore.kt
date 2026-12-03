@@ -441,30 +441,37 @@ open class RoomPreferenceDataStore(
     // executor submission order consistent with `generation`, so an awaitWrites() barrier or a
     // reset() (which also submit under writeLock) can never be enqueued between the pending-overlay
     // update and the DB write (which would break the durability/ordering guarantees).
-    private fun writeThrough(key: String, value: CachedValue?, kv: KeyValuePair?) {
+    private fun writeThrough(key: String, value: CachedValue?, kv: KeyValuePair?) = writeThrough(listOf(Write(key, value, kv)))
+
+    private class Write(val key: String, val value: CachedValue?, val kv: KeyValuePair?)
+
+    // [writes] land together: one snapshot swap, one database transaction.
+    private fun writeThrough(writes: List<Write>) {
         synchronized(writeLock) {
             val gen = generation.incrementAndGet()
             val next = HashMap(snapshot)
-            if (value == null) next.remove(key) else next[key] = value
+            for (write in writes) if (write.value == null) next.remove(write.key) else next[write.key] = write.value
             snapshot = next
-            synchronized(pendingLock) { pendingWrites[key] = Pending(value, gen) }
+            synchronized(pendingLock) { writes.forEach { pendingWrites[it.key] = Pending(it.value, gen) } }
             diskExecutor.execute {
                 var persisted = false
                 try {
-                    if (kv == null) kvPairDao.delete(key) else kvPairDao.put(kv)
+                    val persist = { writes.forEach { if (it.kv == null) kvPairDao.delete(it.key) else kvPairDao.put(it.kv) } }
+                    val roomDatabase = database
+                    if (roomDatabase == null || writes.size == 1) persist() else roomDatabase.runInTransaction { persist() }
                     persisted = true
                 } catch (t: Throwable) {
                     // Record the first write-through failure so awaitWrites() can surface a cause.
                     writeThroughError.compareAndSet(null, t)
                 } finally {
-                    // Drop the pending overlay entry only after a SUCCESSFUL DB write and only if no
-                    // newer write for this key superseded it. On failure the overlay is kept so a
+                    // Drop the pending overlay entries only after a SUCCESSFUL DB write and only if no
+                    // newer write for the key superseded them. On failure the overlay is kept so a
                     // later refresh can't roll the snapshot back to the un-persisted value, and
                     // awaitWrites() (which checks for leftover pending entries) still fails.
                     if (persisted) {
                         writeThroughError.set(null)
                         synchronized(pendingLock) {
-                            if (pendingWrites[key]?.gen == gen) pendingWrites.remove(key)
+                            writes.forEach { if (pendingWrites[it.key]?.gen == gen) pendingWrites.remove(it.key) }
                         }
                     }
                 }
@@ -587,6 +594,32 @@ open class RoomPreferenceDataStore(
             kvPairDao.put(KeyValuePair(key).put(values))
         }
         fireChangeListener(key)
+    }
+
+    /**
+     * Saves [values] together, a null value removing its key: a reader of this store, or of the table, sees all of them or
+     * none, never a mix of old and new (as a WebDAV server with another server's login).
+     */
+    fun putStrings(values: Map<String, String?>) {
+        if (values.isEmpty()) return
+        if (cached) {
+            writeThrough(values.map { (key, value) -> Write(key, value?.let { CachedValue.Str(it) }, value?.let { KeyValuePair(key).put(it) }) })
+        } else {
+            val persist = { values.forEach { (key, value) -> if (value == null) kvPairDao.delete(key) else kvPairDao.put(KeyValuePair(key).put(value)) } }
+            val roomDatabase = database
+            if (roomDatabase == null) persist() else roomDatabase.runInTransaction { persist() }
+        }
+        values.keys.forEach(::fireChangeListener)
+    }
+
+    /** [keys] from one snapshot of the store, without waiting for pending writes. */
+    fun getStrings(keys: Collection<String>): Map<String, String?> = if (cached) {
+        ensureLoaded()
+        val current = snapshot
+        keys.associateWith { (current[it] as? CachedValue.Str)?.v }
+    } else {
+        val rows = kvPairDao.all().associateBy { it.key }
+        keys.associateWith { rows[it]?.string }
     }
 
     fun remove(key: String) {

@@ -21,6 +21,7 @@ import xyz.nekobyte.nekobox.bg.parseMockCoordinates
 import xyz.nekobyte.nekobox.database.DEFAULT_HTTP_PROXY_BYPASS
 import xyz.nekobyte.nekobox.database.DataStore
 import xyz.nekobyte.nekobox.ui.SettingsPages
+import xyz.nekobyte.nekobox.ui.WebDAVEndpoint
 import xyz.nekobyte.nekobox.ui.applyHideFromRecentApps
 import xyz.nekobyte.nekobox.utils.Theme
 
@@ -112,7 +113,11 @@ internal class ApiSettings(private val context: Context, private val serviceStat
             if (state != BaseService.State.Stopped) reject("service_running", "Stop the service before changing serviceMode")
         }
         val store = DataStore.configurationStore
+        // The WebDAV server, folder and login of one patch are saved together: no reader pairs one server with another login.
+        val webdav = changes.keysSet().filter { it in WebDAVEndpoint.KEYS }
+        store.putStrings(webdav.associateWith { changes.getString(it) })
         changes.keysSet().forEach { key ->
+            if (key in webdav) return@forEach
             // The tabs' layout goes as the menu sets it, in turn with the menu's changes, so Favorites keeps the layout it
             // shows while it holds a favorite.
             if (key == Key.GROUP_LAYOUT_MODE) return@forEach withContext(DataStore.layoutChanges) { DataStore.setTabsLayout(changes.getString(key).toInt()) }

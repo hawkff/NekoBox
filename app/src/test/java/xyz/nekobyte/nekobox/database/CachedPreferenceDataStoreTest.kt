@@ -320,6 +320,47 @@ class CachedPreferenceDataStoreTest {
     }
 
     @Test
+    fun putStrings_landTogetherAndAreReadFromOneSnapshotWithoutWaitingForAFailedWrite() {
+        // DAO that fails to persist key "bad"; the disk work waits until released, as a slow disk does.
+        val dao = FakeDao()
+        val failing = object : KeyValuePair.Dao by dao {
+            override fun put(value: KeyValuePair): Long = if (value.key == "bad") throw IllegalStateException("disk full for bad") else dao.put(value)
+        }
+        val queued = ArrayList<Runnable>()
+        var hold = true
+        val store = RoomPreferenceDataStore(failing, cached = true, database = null, diskExecutor = { if (hold) queued += it else it.run() })
+        dao.put(KeyValuePair("server").put("https://old.example"))
+        dao.put(KeyValuePair("password").put("old"))
+        hold = false
+        store.prime()
+        hold = true
+        val changed = ArrayList<String>()
+        store.registerChangeListener(
+            object : OnPreferenceDataStoreChangeListener {
+                override fun onPreferenceDataStoreChanged(store: PreferenceDataStore, key: String) {
+                    changed += key
+                }
+            },
+        )
+
+        store.putStrings(mapOf("server" to "https://new.example", "password" to "new", "user" to null))
+        // Readers see both new values at once, before the disk has them; the table gets them in one task.
+        assertEquals(mapOf("server" to "https://new.example", "password" to "new", "user" to null), store.getStrings(listOf("server", "password", "user")))
+        assertEquals("old", dao.get("password")?.string)
+        assertEquals(1, queued.size)
+        queued.removeAt(0).run()
+        assertEquals("https://new.example", dao.get("server")?.string)
+        assertEquals("new", dao.get("password")?.string)
+        assertEquals(listOf("server", "password", "user"), changed)
+
+        // An unrelated write that failed keeps awaitWrites failing, but not a read of one snapshot.
+        hold = false
+        store.putString("bad", "v")
+        assertThrows(Exception::class.java) { runBlocking { store.awaitWrites() } }
+        assertEquals("new", store.getStrings(listOf("password"))["password"])
+    }
+
+    @Test
     fun uncachedMode_passesThroughToDao() {
         val dao = FakeDao()
         val store = RoomPreferenceDataStore(dao) // cached = false

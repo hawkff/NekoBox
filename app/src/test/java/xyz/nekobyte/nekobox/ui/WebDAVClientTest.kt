@@ -79,7 +79,7 @@ class WebDAVClientTest {
                 else -> 201 to ByteArray(0)
             }
         }
-        val endpoint = io { WebDAVEndpoint.fromSettings() }
+        val endpoint = WebDAVEndpoint.current()
         io { client(server).upload(endpoint, "nekobox_backup_20261204_101010.json", byteArrayOf(1, 2, 3)) }
         assertEquals(listOf("PROPFIND", "MKCOL", "PUT"), server.seen.map { it.method })
         assertTrue(server.seen.all { it.url.startsWith("https://dav.example/remote/NekoBox/backups") })
@@ -95,7 +95,7 @@ class WebDAVClientTest {
     @Test
     fun anOperationKeepsTheEndpointItBeganWith() {
         val server = FakeServer { request -> (if (request.method == "PROPFIND") 207 else 201) to ByteArray(0) }
-        val endpoint = io { WebDAVEndpoint.fromSettings() }
+        val endpoint = WebDAVEndpoint.current()
         DataStore.webdavServer = "https://other.example/dav"
         DataStore.webdavPassword = "new-password"
         io { client(server).upload(endpoint, "nekobox_backup_20261204_101010.zip", byteArrayOf(1)) }
@@ -136,7 +136,7 @@ class WebDAVClientTest {
         val server = FakeServer { 207 to listing }
         assertEquals(
             listOf("nekobox_backup_20261204_101010.json", "nekobox_backup_2.0.1_20261203_090000.zip", "nekobox_backup_20261201_000000.zip"),
-            io { client(server).list(WebDAVEndpoint.fromSettings()) },
+            io { client(server).list(WebDAVEndpoint.current()) },
         )
         assertEquals("PROPFIND https://dav.example/remote/NekoBox/backups", server.seen.single().let { "${it.method} ${it.url}" })
     }
@@ -145,7 +145,7 @@ class WebDAVClientTest {
     fun failuresAreReadableAndCarryTheApiCode() {
         for ((code, contains) in listOf(401 to "Authentication", 403 to "Permission", 302 to "302", 500 to "Server error")) {
             val server = FakeServer { code to ByteArray(0) }
-            val failure = assertThrows(WebDAVException::class.java) { io { client(server).list(WebDAVEndpoint.fromSettings()) } }
+            val failure = assertThrows(WebDAVException::class.java) { io { client(server).list(WebDAVEndpoint.current()) } }
             assertEquals("remote_error", failure.code)
             assertTrue("$code: ${failure.message}", failure.message!!.contains(contains))
             assertEquals(1, server.seen.size)
@@ -155,7 +155,7 @@ class WebDAVClientTest {
     @Test
     fun downloadsAreBoundedAndOnlyOfBackupNames() {
         val server = FakeServer { 200 to ByteArray(MAX_BACKUP_BYTES.toInt() + 1) }
-        val endpoint = io { WebDAVEndpoint.fromSettings() }
+        val endpoint = WebDAVEndpoint.current()
         assertThrows(ImportTooLargeException::class.java) { io { client(server).download(endpoint, "nekobox_backup_20261204_101010.zip") } }
         // A JSON name may be an encrypted backup, which is larger.
         assertEquals(MAX_BACKUP_BYTES.toInt() + 1, io { client(server).download(endpoint, "nekobox_backup_20261204_101010.json") }.size)
@@ -183,7 +183,7 @@ class WebDAVClientTest {
             Response.Builder().request(chain.request()).protocol(Protocol.HTTP_1_1).code(500).message("fake").body(ByteArray(0).toResponseBody()).build()
         }.build()
         runBlocking {
-            val job = async(Dispatchers.IO) { WebDAVClient(okhttp).list(WebDAVEndpoint.fromSettings()) }
+            val job = async(Dispatchers.IO) { WebDAVClient(okhttp).list(WebDAVEndpoint.current()) }
             assertTrue(entered.await(5, TimeUnit.SECONDS))
             job.cancel()
         }
@@ -220,7 +220,7 @@ class WebDAVClientTest {
             Response.Builder().request(chain.request()).protocol(Protocol.HTTP_1_1).code(207).message("fake")
                 .body(stalled.buffer().asResponseBody()).build()
         }.build()
-        val endpoint = io { WebDAVEndpoint.fromSettings() }
+        val endpoint = WebDAVEndpoint.current()
         runBlocking {
             val job = async(Dispatchers.IO) { WebDAVClient(okhttp).list(endpoint) }
             assertTrue(reading.await(5, TimeUnit.SECONDS))
@@ -233,10 +233,10 @@ class WebDAVClientTest {
     @Test
     fun theSavedServerHasToBeAnHttpsAddressWithoutLoginOrQuery() {
         DataStore.webdavServer = ""
-        assertEquals("not_configured", assertThrows(WebDAVException::class.java) { io { WebDAVEndpoint.fromSettings() } }.code)
+        assertEquals("not_configured", assertThrows(WebDAVException::class.java) { WebDAVEndpoint.current() }.code)
         for (url in listOf("http://dav.example/remote", "https://user:pass@dav.example/remote", "https://dav.example/remote?token=x", "https://dav.example/remote#x")) {
             DataStore.webdavServer = url
-            assertEquals(url, "invalid_parameters", assertThrows(WebDAVException::class.java) { io { WebDAVEndpoint.fromSettings() } }.code)
+            assertEquals(url, "invalid_parameters", assertThrows(WebDAVException::class.java) { WebDAVEndpoint.current() }.code)
         }
     }
 }

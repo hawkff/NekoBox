@@ -198,7 +198,7 @@ internal class AppApi(
         command("ui.navigate", "Navigate to a named app screen without opening a browser", "screen") { ApiUi.navigate(it.text("screen")) }
         command("ui.recreate", "Apply saved appearance settings and recreate the current screen") { ApiUi.recreate() }
         val webdav = WebDAVClient()
-        command("webdav.list", "List backups on the configured HTTPS WebDAV server, newest first") { runtime.job { webdavCall { JSONArray(webdav.list(WebDAVEndpoint.fromSettings())) } } }
+        command("webdav.list", "List backups on the configured HTTPS WebDAV server, newest first") { runtime.job { webdavCall { JSONArray(webdav.list(WebDAVEndpoint.current())) } } }
         command("webdav.upload", "Upload a full unencrypted backup to the configured WebDAV server", "includeSecrets confirm") {
             it.secrets()
             it.confirm()
@@ -218,7 +218,7 @@ internal class AppApi(
             requireApi(WebDAVSecurity.isBackupName(name), "Invalid backup filename")
             runtime.job {
                 webdavCall {
-                    val bytes = webdav.download(WebDAVEndpoint.fromSettings(), name)
+                    val bytes = webdav.download(WebDAVEndpoint.current(), name)
                     val content = try {
                         decodeBackupArchive(bytes.inputStream(), name)
                     } catch (e: Exception) {

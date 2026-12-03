@@ -13,6 +13,7 @@ import okhttp3.Response
 import org.json.JSONObject
 import xyz.nekobyte.nekobox.Key
 import xyz.nekobyte.nekobox.R
+import xyz.nekobyte.nekobox.database.DataStore
 import xyz.nekobyte.nekobox.database.preference.KeyValuePair
 import xyz.nekobyte.nekobox.ktx.MAX_BACKUP_BYTES
 import xyz.nekobyte.nekobox.ktx.MAX_ENVELOPE_BYTES
@@ -28,16 +29,25 @@ internal class WebDAVException(val code: String, message: String) : IOException(
 /**
  * The saved WebDAV server, folder and login, from one read of the settings: every request of one operation (check and
  * upload, or list, pick and download) goes to the endpoint it began with, with the login saved for that server, even if
- * the settings change meanwhile.
+ * the settings change meanwhile. They are saved together too ([RoomPreferenceDataStore.putStrings]).
  */
 internal class WebDAVEndpoint(val server: HttpUrl, val folder: HttpUrl, val authorization: String) {
     companion object {
-        suspend fun fromSettings() = of(savedSettings())
+        /** The settings an endpoint is made of, saved and read together. */
+        val KEYS = listOf(Key.WEBDAV_SERVER, Key.WEBDAV_USERNAME, Key.WEBDAV_PASSWORD, Key.WEBDAV_PATH)
+
+        /**
+         * For reading the server (check, list, download): one snapshot of the settings as they are now, without waiting for
+         * pending writes, so an unrelated settings write that failed cannot keep a restore from its server.
+         */
+        fun current() = of(DataStore.configurationStore.getStrings(KEYS))
+
+        /** The endpoint saved [settings] name, as an upload reads them with the settings it backs up. */
+        fun of(settings: List<KeyValuePair>) = of(settings.filter { it.key in KEYS }.associate { it.key to it.string })
 
         /** The endpoint [settings] name. An empty folder keeps the one backups have used for it. */
-        fun of(settings: List<KeyValuePair>): WebDAVEndpoint {
-            val saved = settings.associateBy { it.key }
-            fun text(key: String) = saved[key]?.string
+        fun of(settings: Map<String, String?>): WebDAVEndpoint {
+            fun text(key: String) = settings[key]
             val server = text(Key.WEBDAV_SERVER)?.takeIf { it.isNotBlank() }
                 ?: throw WebDAVException("not_configured", app.getString(R.string.webdav_server_empty))
             val url = try {
