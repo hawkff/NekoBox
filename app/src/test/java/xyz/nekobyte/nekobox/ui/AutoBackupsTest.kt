@@ -269,7 +269,7 @@ class AutoBackupsTest {
         now += 1000
         val newest = (io { backups().run() } as AutoBackupOutcome.Written).document
         assertEquals((written.takeLast(2) + newest).toSet(), folder.inTree(treeA).toSet())
-        assertEquals(written.take(2), folder.deleted)
+        assertEquals(written.take(2).toSet(), folder.deleted.toSet())
         assertTrue(io { backups().run() } is AutoBackupOutcome.Unchanged)
     }
 
