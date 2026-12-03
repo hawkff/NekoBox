@@ -344,17 +344,20 @@ abstract class BoxInstance(val profile: ProxyEntity) : Closeable {
      */
     internal suspend fun startTailcat() {
         val started = HashSet<String>()
-        for ((id, sidecar) in config.tailcatSidecars) {
-            // One child per identity: a second would only find the key busy.
-            val identity = sidecar.identity
-            val reserved = identity == null || synchronized(tailcatReservations) { identity in tailcatReservations }
-            if (!reserved || (identity != null && !started.add(identity))) {
-                Logs.w("Tailcat sidecar: device key in use, not started")
-                continue
+        // Off the caller's thread, the service's main one: a start looks for the executable and spawns the child.
+        withContext(Dispatchers.IO) {
+            for ((id, sidecar) in config.tailcatSidecars) {
+                // One child per identity: a second would only find the key busy.
+                val identity = sidecar.identity
+                val reserved = identity == null || synchronized(tailcatReservations) { identity in tailcatReservations }
+                if (!reserved || (identity != null && !started.add(identity))) {
+                    Logs.w("Tailcat sidecar: device key in use, not started")
+                    continue
+                }
+                if (tailcatHeld.containsKey(id)) continue
+                // Into an empty place only: a release that ran first may have started this profile's child already.
+                installTailcatSidecar(id, TailcatSidecarProcess(sidecar, ::onTailcatChanged), replacing = null)
             }
-            if (tailcatHeld.containsKey(id)) continue
-            // Into an empty place only: a release that ran first may have started this profile's child already.
-            installTailcatSidecar(id, TailcatSidecarProcess(sidecar, ::onTailcatChanged), replacing = null)
         }
         // The children started here: a release may put another in the map meanwhile, on another thread.
         val processes = synchronized(tailcatProcesses) { tailcatProcesses.values.toList() }
