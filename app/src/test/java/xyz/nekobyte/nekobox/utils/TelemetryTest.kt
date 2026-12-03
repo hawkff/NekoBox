@@ -42,6 +42,7 @@ import xyz.nekobyte.nekobox.database.ProxyEntity
 import xyz.nekobyte.nekobox.database.preference.PublicDatabase
 import xyz.nekobyte.nekobox.database.preference.RoomPreferenceDataStore
 import xyz.nekobyte.nekobox.fmt.ConfigBuilderTestEnv
+import xyz.nekobyte.nekobox.fmt.tailcat.TailcatBean
 import xyz.nekobyte.nekobox.fmt.v2ray.VMessBean
 import xyz.nekobyte.nekobox.ktx.applyDefaultValues
 import java.io.File
@@ -170,6 +171,17 @@ class TelemetryTest {
         assertEquals(ProfileKind("vless", "tcp", "reality"), kind("tls", "fictional-reality-public-key"))
         assertEquals(ProfileKind("vless", "tcp", "tls"), kind("tls"))
         assertEquals(ProfileKind("vless", "tcp", "none"), kind(""))
+    }
+
+    @Test
+    fun aTailcatProfileIsReportedByItsProtocolNameOnly() {
+        val bean = TailcatBean().applyDefaultValues().apply {
+            address = "tcEXAMPLEonlyNOTaREALaddress" + "Fictional0123456789_-".repeat(3)
+            apps = mutableListOf("com.termux")
+        }
+        assertEquals(ProfileKind("tailcat"), profileKind(ProxyEntity().putBean(bean)))
+        assertTrue("tailcat" in REPORTED_PROTOCOLS)
+        assertEquals("tailcat", reportedRefusedProtocol("Tailcat"))
     }
 
     @Test

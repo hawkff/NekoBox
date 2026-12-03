@@ -26,6 +26,8 @@ import com.google.android.material.chip.Chip
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.google.android.material.radiobutton.MaterialRadioButton
 import com.google.android.material.snackbar.Snackbar
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.runBlocking
 import kotlinx.parcelize.Parcelize
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import xyz.nekobyte.nekobox.GroupType
@@ -43,6 +45,7 @@ import xyz.nekobyte.nekobox.database.preference.OnPreferenceDataStoreChangeListe
 import xyz.nekobyte.nekobox.databinding.ItemGroupChainBinding
 import xyz.nekobyte.nekobox.databinding.ItemGroupOfferBinding
 import xyz.nekobyte.nekobox.databinding.LayoutGroupEditorBinding
+import xyz.nekobyte.nekobox.fmt.internal.chainHopRefusal
 import xyz.nekobyte.nekobox.group.GroupUpdater
 import xyz.nekobyte.nekobox.group.SubscriptionFormat
 import xyz.nekobyte.nekobox.group.SubscriptionRecovery
@@ -77,6 +80,12 @@ class GroupSettingsActivity :
     // Set once the form shows the settings; a profile picked before that waits for them, as they would overwrite it.
     private var started = false
     private var pendingPick: Pair<Long, Boolean>? = null
+
+    // The open whose draft this editor edits, kept across a recreation. A fresh open claims the shared draft first; a
+    // pick for an editor whose draft another open has claimed since goes nowhere.
+    private var draft = ""
+
+    private fun ownsDraft() = draft == draftOpen && DataStore.editingId == intent.getLongExtra(EXTRA_GROUP_ID, 0L)
 
     fun ProxyGroup.init() {
         DataStore.groupName = name ?: ""
@@ -193,6 +202,7 @@ class GroupSettingsActivity :
             // The settings store still holds the draft; the offers and the flag come back from the state.
             pendingLinkOffer = savedInstanceState.getString(LINK_OFFER).orEmpty()
             pendingBackupOffer = savedInstanceState.getString(BACKUP_OFFER).orEmpty()
+            draft = savedInstanceState.getString(DRAFT_OPEN).orEmpty()
             start(open = savedInstanceState.getBoolean(MORE))
             DataStore.profileCacheStore.registerChangeListener(this)
             runOnDefaultDispatcher {
@@ -205,6 +215,8 @@ class GroupSettingsActivity :
             return
         }
         val subscriptionLink = intent.getStringExtra(EXTRA_GROUP_SUBSCRIPTION_LINK)
+        draftOpen = "$editingId:${++opens}"
+        draft = draftOpen
         DataStore.editingId = editingId
         runOnDefaultDispatcher {
             var prefilled = false
@@ -253,6 +265,7 @@ class GroupSettingsActivity :
         outState.putString(LINK_OFFER, pendingLinkOffer)
         outState.putString(BACKUP_OFFER, pendingBackupOffer)
         outState.putString(DRAFT_STORE, DataStore.profileCacheStoreId)
+        outState.putString(DRAFT_OPEN, draft)
         if (::binding.isInitialized) outState.putBoolean(MORE, binding.more.isVisible)
     }
 
@@ -730,7 +743,13 @@ class GroupSettingsActivity :
         if (started) pick(id, front) else pendingPick = id to front
     }
 
+    // A profile that cannot be dialed as a hop (a Tailcat profile, a full custom configuration) is refused here and
+    // never stored: the running group would stop at its next build. Only into the draft of this editor.
     private fun pick(id: Long, front: Boolean) {
+        if (!ownsDraft()) return
+        // shortcut: reads one profile on the main thread, an indexed lookup; move off-thread with a pending-pick state if it causes ANRs.
+        val refusal = runBlocking(Dispatchers.IO) { ProfileManager.getProfile(id)?.chainHopRefusal() }
+        if (refusal != null) return snackbar(refusal).show()
         if (front) {
             DataStore.frontProxy = id
             DataStore.frontProxyTmp = PROXY_PROFILE
@@ -767,6 +786,12 @@ class GroupSettingsActivity :
         private const val BACKUP_OFFER = "backupOffer"
         private const val MORE = "more"
         private const val DRAFT_STORE = "draftStore"
+        private const val DRAFT_OPEN = "draftOpen"
+
+        // The open the shared draft belongs to: the group's id and the number of the open. Process memory, as the draft.
+        @Volatile
+        private var draftOpen = ""
+        private var opens = 0L
 
         /** Quick picks for the update interval, in minutes: an hour, six and twelve hours, a day. */
         private val INTERVALS = listOf(60, 360, 720, 1440)

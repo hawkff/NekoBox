@@ -153,6 +153,8 @@ class ProxyRuleSafetyTest {
             .substringBefore("func nekoboxAndroidEndpointRegistry()")
         val types = Regex("(\\w+)\\.RegisterOutbound\\(registry\\)").findAll(registry)
             .map { it.groupValues[1] }.filterNot { it == "protocolDns" }
+            // Tailcat profiles build their own outbound; a custom outbound of that type is refused.
+            .filterNot { it == "tailcat" }
             .map { if (it == "snellprotocol") "snell" else it }.toSet() + setOf("selector", "urltest")
         assertTrue(types.containsAll(listOf("socks", "shadowsocksr", "juicity", "amneziawg")))
         for (type in types) {

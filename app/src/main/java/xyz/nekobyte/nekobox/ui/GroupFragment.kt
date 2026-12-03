@@ -24,6 +24,7 @@ import xyz.nekobyte.nekobox.NekoBox
 import xyz.nekobyte.nekobox.R
 import xyz.nekobyte.nekobox.database.GroupManager
 import xyz.nekobyte.nekobox.database.ProfileDatabase
+import xyz.nekobyte.nekobox.database.ProxyEntity
 import xyz.nekobyte.nekobox.database.ProxyGroup
 import xyz.nekobyte.nekobox.databinding.LayoutGroupBinding
 import xyz.nekobyte.nekobox.databinding.LayoutGroupItemBinding
@@ -47,7 +48,15 @@ import xyz.nekobyte.nekobox.widget.SubscriptionQrDialog
 import xyz.nekobyte.nekobox.widget.UndoSnackbarManager
 import xyz.nekobyte.nekobox.widget.attachItemTouch
 import xyz.nekobyte.nekobox.widget.subscriptionLink
+import java.security.MessageDigest
 import kotlin.math.abs
+
+/**
+ * A SHA-256 of the Tailcat links among [profiles], as an export writes them: the file export checks that it writes the
+ * addresses that were confirmed without keeping them.
+ */
+internal fun tailcatExportDigest(profiles: List<ProxyEntity>): ByteArray = MessageDigest.getInstance("SHA-256")
+    .digest(profiles.filter { it.type == ProxyEntity.TYPE_TAILCAT }.joinToString("\n") { it.toStdLink(compact = true) }.toByteArray())
 
 /**
  * The groups, one compact row each: the name, how many profiles, the quota left and an update
@@ -76,14 +85,19 @@ class GroupFragment :
     // The group whose profiles go to the file being picked; kept for a screen rebuilt under the file picker.
     private var exportingGroup = 0L
 
+    // The Tailcat addresses that export was confirmed with (tailcatExportDigest).
+    private var exportingTailcat: ByteArray? = null
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         exportingGroup = savedInstanceState?.getLong(KEY_EXPORTING_GROUP) ?: 0L
+        exportingTailcat = savedInstanceState?.getByteArray(KEY_EXPORTING_TAILCAT)
     }
 
     override fun onSaveInstanceState(outState: Bundle) {
         super.onSaveInstanceState(outState)
         outState.putLong(KEY_EXPORTING_GROUP, exportingGroup)
+        outState.putByteArray(KEY_EXPORTING_TAILCAT, exportingTailcat)
     }
 
     override fun onViewCreated(view: View, savedInstanceState: Bundle?) {
@@ -248,24 +262,49 @@ class GroupFragment :
 
     private fun newGroup() = showNewGroupChoices(requireContext())
 
+    // Archives under Tailcat's type id count too: their links carry the address.
+    private fun tailcatAddresses(profiles: List<ProxyEntity>) = profiles.count { it.type == ProxyEntity.TYPE_TAILCAT }
+
+    // Whoever gets a Tailcat address can connect to that computer: a list with [count] of them asks first.
+    private fun confirmTailcatShare(count: Int, share: () -> Unit) {
+        if (count == 0) return share()
+        MaterialAlertDialogBuilder(requireContext())
+            .setMessage(resources.getQuantityString(R.plurals.tailcat_bulk_share, count, count))
+            .setPositiveButton(R.string.share) { _, _ -> share() }
+            .setNegativeButton(android.R.string.cancel, null)
+            .show()
+    }
+
     private val exportProfiles =
         registerForActivityResult(ActivityResultContracts.CreateDocument()) { data ->
             val groupId = exportingGroup
+            val confirmed = exportingTailcat
             if (data != null && groupId > 0L) {
                 runOnDefaultDispatcher {
-                    try {
-                        val links = ProfileDatabase.proxyDao.getByGroup(groupId).joinToString("\n") { it.toStdLink(compact = true) }
-                        app.contentResolver.openOutputStream(data)!!.bufferedWriter().use {
-                            it.write(links)
+                    val profiles = ProfileDatabase.proxyDao.getByGroup(groupId)
+                    val tailcat = tailcatAddresses(profiles)
+                    fun write() = runOnDefaultDispatcher {
+                        try {
+                            val links = profiles.joinToString("\n") { it.toStdLink(compact = true) }
+                            app.contentResolver.openOutputStream(data)!!.bufferedWriter().use {
+                                it.write(links)
+                            }
+                            onMainDispatcher {
+                                if (isAdded) snackbar(getString(R.string.action_export_msg)).show()
+                            }
+                        } catch (e: Exception) {
+                            Logs.w(e)
+                            onMainDispatcher {
+                                if (isAdded) snackbar(e.readableMessage).show()
+                            }
                         }
-                        onMainDispatcher {
-                            if (isAdded) snackbar(getString(R.string.action_export_msg)).show()
-                        }
-                    } catch (e: Exception) {
-                        Logs.w(e)
-                        onMainDispatcher {
-                            if (isAdded) snackbar(e.readableMessage).show()
-                        }
+                    }
+                    // Tailcat addresses that changed while the file was picked were not in the confirmation: it asks again,
+                    // for the profiles it writes.
+                    if (tailcat == 0 || tailcatExportDigest(profiles).contentEquals(confirmed)) {
+                        write()
+                    } else {
+                        onMainDispatcher { if (isAdded) confirmTailcatShare(tailcat) { write() } }
                     }
                 }
             }
@@ -565,17 +604,36 @@ class GroupFragment :
                 R.id.action_export_clipboard -> {
                     val groupId = proxyGroup.id
                     runOnDefaultDispatcher {
-                        val links = ProfileDatabase.proxyDao.getByGroup(groupId).joinToString("\n") { it.toStdLink(compact = true) }
+                        val profiles = ProfileDatabase.proxyDao.getByGroup(groupId)
+                        val links = profiles.joinToString("\n") { it.toStdLink(compact = true) }
+                        val tailcat = tailcatAddresses(profiles)
                         onMainDispatcher {
-                            NekoBox.trySetPrimaryClip(links)
-                            if (isAdded) snackbar(getString(R.string.copy_toast_msg)).show()
+                            if (isAdded) {
+                                confirmTailcatShare(tailcat) {
+                                    NekoBox.trySetPrimaryClip(links, sensitive = tailcat > 0)
+                                    snackbar(getString(R.string.copy_toast_msg)).show()
+                                }
+                            }
                         }
                     }
                 }
 
                 R.id.action_export_file -> {
-                    exportingGroup = proxyGroup.id
-                    startFilesForResult(exportProfiles, "profiles_${proxyGroup.displayName()}.txt")
+                    val group = proxyGroup
+                    runOnDefaultDispatcher {
+                        val profiles = ProfileDatabase.proxyDao.getByGroup(group.id)
+                        val tailcat = tailcatAddresses(profiles)
+                        val digest = tailcatExportDigest(profiles)
+                        onMainDispatcher {
+                            if (isAdded) {
+                                confirmTailcatShare(tailcat) {
+                                    exportingGroup = group.id
+                                    exportingTailcat = digest
+                                    startFilesForResult(exportProfiles, "profiles_${group.displayName()}.txt")
+                                }
+                            }
+                        }
+                    }
                 }
 
                 R.id.action_support_url -> requireContext().launchCustomTab(proxyGroup.subscription!!.supportUrl!!)
@@ -724,6 +782,7 @@ class GroupFragment :
 
     private companion object {
         const val KEY_EXPORTING_GROUP = "exportingGroup"
+        const val KEY_EXPORTING_TAILCAT = "exportingTailcat"
         const val OPEN = "open"
         const val SELECT = "select"
         const val OPEN_FADE = 200L

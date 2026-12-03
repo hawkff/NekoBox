@@ -83,6 +83,12 @@ abstract class AbstractBean : Serializable() {
 
     abstract fun clone(): AbstractBean
 
+    /** What a share link carries, and what an incoming link may bring: by default everything. */
+    open fun forSharing(): AbstractBean = this
+
+    /** The settings of a new profile copied from this one. */
+    open fun cloneForNewProfile(): AbstractBean = clone()
+
     /**
      * Copies the settings the user owns from [from], the stored profile this bean refreshes, so a
      * subscription update keeps them. Everything else belongs to the provider; by default nothing

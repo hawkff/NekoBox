@@ -24,12 +24,16 @@ import xyz.nekobyte.nekobox.Key
 import xyz.nekobyte.nekobox.bg.BaseService
 import xyz.nekobyte.nekobox.database.*
 import xyz.nekobyte.nekobox.fmt.ConfigBuilderTestEnv
+import xyz.nekobyte.nekobox.fmt.KryoConverters
 import xyz.nekobyte.nekobox.fmt.hysteria.HysteriaBean
 import xyz.nekobyte.nekobox.fmt.internal.ChainBean
 import xyz.nekobyte.nekobox.fmt.socks.SOCKSBean
+import xyz.nekobyte.nekobox.fmt.tailcat.FakeTailcatTools
+import xyz.nekobyte.nekobox.fmt.tailcat.TailcatTools
 import xyz.nekobyte.nekobox.ktx.Logs
 import xyz.nekobyte.nekobox.ui.BackupRecovery
 import xyz.nekobyte.nekobox.utils.Theme
+import xyz.nekobyte.nekobox.utils.Util
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35], application = Application::class)
@@ -227,6 +231,134 @@ class AppApiTest {
     }
 
     @Test
+    fun tailcatProfilesAreCheckedClonedWithoutGrantsAndNeverSelected() {
+        val tools = FakeTailcatTools()
+        val original = TailcatTools.runner
+        TailcatTools.runner = tools
+        try {
+            val group = group()
+            val address = "tcEXAMPLEonlyNOTaREALaddress" + "Fictional0123456789_-".repeat(3)
+            val key = "privkey:" + "0123456789abcdef".repeat(4)
+            fun configuration(vararg extra: Pair<String, Any>) = params(
+                "address" to address,
+                "clientPrivateKey" to key,
+                "clientPublicKey" to "nodekey:" + "f".repeat(64),
+                "apps" to JSONArray(listOf("com.termux")),
+                *extra,
+            )
+            fun secrets(id: Long) = objectResult("profiles.get", params("id" to id, "includeSecrets" to true)).getJSONObject("configuration")
+            val id = objectResult("profiles.create", params("groupId" to group, "type" to ProxyEntity.TYPE_TAILCAT, "configuration" to configuration())).getLong("id")
+            assertEquals("nodekey:" + "0123456789abcdef".repeat(4).reversed(), secrets(id).getString("clientPublicKey"))
+            val listed = objectResult("profiles.list").toString()
+            assertFalse(listed.contains(address) || listed.contains(key))
+
+            error("invalid_parameters", "profiles.create", params("groupId" to group, "type" to ProxyEntity.TYPE_TAILCAT, "configuration" to configuration("address" to "tc")))
+            error("invalid_parameters", "profiles.update", params("id" to id, "configuration" to params("exitDns" to "dns.google")))
+            tools.parseCode = "legacy"
+            val legacy = response("profiles.create", params("groupId" to group, "type" to ProxyEntity.TYPE_TAILCAT, "configuration" to configuration())).getJSONObject("error")
+            assertEquals("invalid_parameters", legacy.getString("code"))
+            assertFalse(legacy.getString("message").contains(address))
+            tools.parseCode = null
+
+            val clone = objectResult("profiles.clone", params("id" to id, "groupId" to group)).getLong("id")
+            assertEquals("", secrets(clone).getString("clientPrivateKey"))
+            assertEquals("", secrets(clone).getString("clientPublicKey"))
+            assertEquals(0, secrets(clone).getJSONArray("apps").length())
+            assertEquals(address, secrets(clone).getString("address"))
+            assertEquals(key, secrets(id).getString("clientPrivateKey"))
+
+            // An imported link never brings a key or apps, even one made to carry them.
+            val full = ConfigBuilderTestEnv.io { ProfileDatabase.proxyDao.getById(id)!!.tailcatBean!! }
+            val crafted = "sn://tailcat?" + Util.b64EncodeUrlSafe(Util.zlibCompress(KryoConverters.serialize(full), 9))
+            objectResult("profiles.import", params("groupId" to group, "text" to crafted))
+            val imported = ConfigBuilderTestEnv.io { ProfileDatabase.proxyDao.getByGroup(group).last().tailcatBean!! }
+            assertFalse(imported.hasGrants())
+            assertEquals(address, imported.address)
+            assertEquals(address, objectResult("profiles.export", params("id" to id, "includeSecrets" to true)).getString("text"))
+            val config = response("profiles.export", params("id" to id, "includeSecrets" to true, "format" to "config")).getJSONObject("error")
+            assertEquals("invalid_parameters", config.getString("code"))
+            assertEquals(RuntimeEnvironment.getApplication().getString(xyz.nekobyte.nekobox.R.string.tailcat_export_refused), config.getString("message"))
+
+            error("invalid_parameters", "profiles.create", params("groupId" to group, "type" to ProxyEntity.TYPE_CHAIN, "configuration" to params("proxies" to JSONArray(listOf(id)))))
+            error("invalid_parameters", "profiles.select", params("id" to id))
+            error("invalid_parameters", "automation.set", params("rules" to JSONArray().put(params("kind" to "WIFI", "action" to "CONNECT", "profileId" to id))))
+            // An archive under Tailcat's type id counts as selectable, and still cannot run.
+            val archive = ConfigBuilderTestEnv.io { ProfileDatabase.proxyDao.addProxy(ProxyEntity(groupId = group).putBean(xyz.nekobyte.nekobox.fmt.ArchivedBean(ProxyEntity.TYPE_TAILCAT, byteArrayOf(1, 2, 3)))) }
+            error("invalid_parameters", "automation.set", params("rules" to JSONArray().put(params("kind" to "WIFI", "action" to "CONNECT", "profileId" to archive))))
+            error("invalid_parameters", "service.start", params("id" to id))
+            DataStore.serviceState = BaseService.State.Connected
+            error("invalid_parameters", "service.reload", params("id" to id))
+            DataStore.serviceState = BaseService.State.Stopped
+            assertNotEquals(id, DataStore.selectedProxy)
+        } finally {
+            TailcatTools.runner = original
+        }
+    }
+
+    @Test
+    fun aTailcatUpdateNeverUndoesAnAppRemovedMeanwhile() {
+        val original = TailcatTools.runner
+        val tools = FakeTailcatTools()
+        // Runs while the update checks the patched copy, after it was read.
+        var meanwhile = {}
+        TailcatTools.runner = TailcatTools.Runner { command, input ->
+            if (command == "parse") meanwhile()
+            tools.run(command, input)
+        }
+        try {
+            val configuration = params(
+                "name" to "Mac",
+                "address" to "tcEXAMPLEonlyNOTaREALaddress" + "Fictional0123456789_-".repeat(3),
+                "apps" to JSONArray(listOf("com.termux", "dev.example.herdr")),
+            )
+            val id = objectResult("profiles.create", params("groupId" to group(), "type" to ProxyEntity.TYPE_TAILCAT, "configuration" to configuration)).getLong("id")
+            fun stored() = ConfigBuilderTestEnv.io { ProfileDatabase.proxyDao.getById(id)!!.tailcatBean!! }
+
+            objectResult("profiles.update", params("id" to id, "configuration" to params("name" to "Laptop")))
+            assertEquals("Laptop", stored().name)
+            assertEquals(listOf("com.termux", "dev.example.herdr"), stored().apps)
+
+            meanwhile = {
+                meanwhile = {}
+                // An editor's save that removes an app, on the update's own thread.
+                ProfileDatabase.proxyDao.updateBean(id, ProfileDatabase.proxyDao.getById(id)!!.tailcatBean!!.apply { apps = mutableListOf("com.termux") })
+            }
+            error("conflict", "profiles.update", params("id" to id, "configuration" to params("name" to "Desk")))
+            assertEquals("Laptop", stored().name)
+            assertEquals(listOf("com.termux"), stored().apps)
+        } finally {
+            TailcatTools.runner = original
+        }
+    }
+
+    // A running VPN drops an app removed through the API (ProfileManager.revokingTailcatChanges); other updates say nothing.
+    @Test
+    fun removingATailcatAppWhileConnectedTellsTheService() {
+        val original = TailcatTools.runner
+        TailcatTools.runner = FakeTailcatTools()
+        fun told() = shadowOf(RuntimeEnvironment.getApplication()).broadcastIntents.count { it.action == xyz.nekobyte.nekobox.Action.TAILCAT_CHANGED }
+        try {
+            val group = group()
+            val configuration = params(
+                "name" to "Mac",
+                "address" to "tcEXAMPLEonlyNOTaREALaddress" + "Fictional0123456789_-".repeat(3),
+                "apps" to JSONArray(listOf("com.termux", "dev.example.herdr")),
+            )
+            val id = objectResult("profiles.create", params("groupId" to group, "type" to ProxyEntity.TYPE_TAILCAT, "configuration" to configuration)).getLong("id")
+            val socks = profile(group).getLong("id")
+            DataStore.serviceState = BaseService.State.Connected
+            objectResult("profiles.update", params("id" to id, "configuration" to params("apps" to JSONArray(listOf("com.termux")))))
+            assertEquals(listOf("com.termux"), ConfigBuilderTestEnv.io { ProfileDatabase.proxyDao.getById(id)!!.tailcatBean!! }.apps)
+            assertEquals(1, told())
+            objectResult("profiles.update", params("id" to socks, "configuration" to params("name" to "renamed")))
+            assertEquals(1, told())
+        } finally {
+            DataStore.serviceState = BaseService.State.Stopped
+            TailcatTools.runner = original
+        }
+    }
+
+    @Test
     fun enabledRulesTheCoreWouldRefuseAreRefused() {
         for (values in listOf(
             params("port" to "http"),
@@ -399,6 +531,13 @@ class AppApiTest {
         assertEquals(1, inspect.getInt("groups"))
         error("confirmation_required", "backup.restore", params("content" to content, "profiles" to true, "rules" to false, "settings" to false, "confirm" to false))
         error("invalid_parameters", "backup.restore", params("content" to params("version" to 2), "profiles" to true, "rules" to false, "settings" to false, "confirm" to true))
+        // Only versions 2 and 3, as integers: one that truncates to 2 is refused like any other.
+        for (version in listOf<Any>(4294967298L, 1, 4, 2.5, "2")) {
+            val unreadable = JSONObject(content.toString()).put("version", version)
+            error("invalid_parameters", "backup.inspect", params("content" to unreadable))
+            error("invalid_parameters", "backup.restore", params("content" to unreadable, "profiles" to true, "rules" to false, "settings" to false, "confirm" to true))
+        }
+        assertEquals(1, objectResult("backup.inspect", params("content" to JSONObject(content.toString()).put("version", 3))).getInt("profiles"))
         assertEquals(1, objectResult("profiles.list").getInt("total"))
     }
 

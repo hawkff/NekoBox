@@ -1408,6 +1408,15 @@ class SingBoxOptions {
         @JvmField var tls: OutboundTLSOptions? = null
     }
 
+    // libcore/protocol/tailcat: dials only its sidecar's socket, so it takes no dial options.
+    class Outbound_TailcatOptions : Outbound() {
+        @JvmField var socket: String? = null
+
+        @JvmField var dns_socket: String? = null
+
+        @JvmField var dns_server: String? = null
+    }
+
     class Outbound_Hysteria2Options : Outbound() {
         @JvmField var detour: String? = null
 

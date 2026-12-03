@@ -26,11 +26,17 @@ import xyz.nekobyte.nekobox.aidl.TrafficData
 import xyz.nekobyte.nekobox.bg.proto.ProxyInstance
 import xyz.nekobyte.nekobox.bg.proto.RunningCore
 import xyz.nekobyte.nekobox.bg.proto.TAILSCALE_READY_TIMEOUT_MS
+import xyz.nekobyte.nekobox.bg.proto.TailcatAccess
+import xyz.nekobyte.nekobox.bg.proto.TailcatInertBoard
 import xyz.nekobyte.nekobox.bg.proto.TestOutcome
+import xyz.nekobyte.nekobox.bg.proto.inertTailcatProfiles
+import xyz.nekobyte.nekobox.bg.proto.tailcatInterfaceRefresher
+import xyz.nekobyte.nekobox.bg.proto.tailcatStatesJson
 import xyz.nekobyte.nekobox.bg.proto.testRunningPath
 import xyz.nekobyte.nekobox.database.DataStore
 import xyz.nekobyte.nekobox.database.ProfileDatabase
 import xyz.nekobyte.nekobox.database.ProxyEntity
+import xyz.nekobyte.nekobox.fmt.tailcat.TailcatConfig
 import xyz.nekobyte.nekobox.fmt.tailscale.pruneTailscaleState
 import xyz.nekobyte.nekobox.fmt.wireguard.wireGuardServiceStatus
 import xyz.nekobyte.nekobox.ktx.*
@@ -58,6 +64,28 @@ const val PROFILE_NOT_RUNNING = "profile not in running configuration"
 
 // Binder error while the service has no running core: it is starting, stopping or stopped.
 const val CORE_NOT_STARTED = "core not started"
+
+/** Whether the VPN is stopped for good: stopped, no tunnel kept by the kill switch, no restart on its way. */
+internal fun vpnStoppedWithoutTunnel(state: BaseService.State, restarting: Boolean, gate: ServiceStopGate) = state == BaseService.State.Stopped && !restarting && !gate.holdTun && !gate.pendingRestart
+
+/** What a start, a switch or a shortcut does with the profile it names. */
+internal enum class NamedProfile { NONE, SELECT, REFUSE }
+
+/**
+ * The profile [id] a start, a switch or a shortcut names, [profile] as stored: none (none named, or gone), one to
+ * select, or one that is never the selected profile (Tailcat), which is refused and changes nothing.
+ */
+internal fun namedProfile(id: Long, profile: ProxyEntity?) = when {
+    id <= 0L || profile == null -> NamedProfile.NONE
+    profile.isSelectable() -> NamedProfile.SELECT
+    else -> NamedProfile.REFUSE
+}
+
+/**
+ * Whether a service in [state] reloads for Action.TAILCAT_CHANGED, which any process sends after it deleted or changed a
+ * Tailcat profile: only a running VPN serves Tailcat profiles, and only where apps can be told apart.
+ */
+internal fun reloadsForTailcatChange(vpn: Boolean, state: BaseService.State) = state.canStop && TailcatConfig.unservedReason(vpn) == null
 
 class BaseService {
 
@@ -107,6 +135,8 @@ class BaseService {
                 Action.RELOAD -> service.reload(
                     intent.getLongExtra(Action.EXTRA_PROFILE_ID, -1L),
                 )
+
+                Action.TAILCAT_CHANGED -> if (reloadsForTailcatChange(service is VpnService, state)) service.reload()
 
                 PowerManager.ACTION_DEVICE_IDLE_MODE_CHANGED -> {
                     // Only act once fully Connected: the close receiver is now registered during
@@ -194,6 +224,20 @@ class BaseService {
             binder.broadcast { it.cbTrafficUpdateList(now) }
         }
 
+        private val tailcatBoard = TailcatInertBoard({ binder.tailcatStatesChanged(it) }) { inert ->
+            notification?.postNotificationTailcat(inert.map { app.getString(R.string.tailcat_inert_line, it.name, it.reason) })
+        }
+
+        // Why each Tailcat profile of the connected service does not serve its apps; empty while it is not connected.
+        val tailcatInert get() = tailcatBoard.current
+
+        /** Tells the notification and the screens what [tailcatInert] is now, from the main thread. */
+        fun postTailcatInert() = runOnMainDispatcher {
+            val proxy = proxy?.takeIf { state == State.Connected && it.isInitialized() }
+            // A copy: a held sidecar is replaced on another thread.
+            tailcatBoard.publish(proxy?.let { inertTailcatProfiles(it.config, synchronized(it.tailcatProcesses) { HashMap(it.tailcatProcesses) }, it.tailcatUnserved, it.tailcatHeld) }.orEmpty())
+        }
+
         fun changeState(s: State, msg: String? = null) {
             if (state == s && msg == null) return
             if (s == State.Stopping || s == State.Stopped) {
@@ -204,6 +248,7 @@ class BaseService {
             if (s == State.Connected || s == State.Stopped) TailscaleSessionController.resumeAllAdmission()
             DataStore.serviceState = s
             binder.stateChanged(s, msg)
+            postTailcatInert()
             ConnectWidgets.requestRefresh()
             // Network automation decides only on a settled service: not during a teardown, nor once
             // stopped while a restart is on its way. A kill switch block ends a teardown in Connecting.
@@ -357,9 +402,11 @@ class BaseService {
             val tag = proxy.config.profileTagMap[profileId]
                 ?: proxy.config.tailscaleEndpoints[profileId]?.tag
                 ?: error(PROFILE_NOT_RUNNING)
+            // A Tailcat outbound answers only its status responder and the computer's own ports.
+            val link = if (profileId in proxy.config.tailcatSidecars) TailcatAccess.STATUS_URL else DataStore.connectionTestURL
             return try {
                 awaitTailscaleNodes(proxy, profileId)
-                Libcore.urlTestOutbound(proxy.box, tag, DataStore.connectionTestURL, DataStore.connectionTestTimeout)
+                Libcore.urlTestOutbound(proxy.box, tag, link, DataStore.connectionTestTimeout)
             } catch (e: Exception) {
                 error(Protocols.genFriendlyMsg(e.readableMessage))
             }
@@ -397,6 +444,12 @@ class BaseService {
             return testRunningPath(proxy.config, core, profileId, fingerprint, answerUrl).toString()
         }
 
+        // Read on the main thread, where the service changes them; a service already gone answers false.
+        override fun stoppedWithoutTunnel(): Boolean {
+            fun read() = data?.let { vpnStoppedWithoutTunnel(it.state, it.restarting, it.stopGate) } == true
+            return if (Looper.getMainLooper().isCurrentThread) read() else runBlocking(Dispatchers.Main.immediate) { read() }
+        }
+
         override fun tailscalePeers(profileId: Long): String {
             val proxy = runningProxy()
             val endpoint = proxy.config.tailscaleEndpoints[profileId] ?: error(PROFILE_NOT_RUNNING)
@@ -425,6 +478,10 @@ class BaseService {
             val profileName = profileName
             broadcast { it.stateChanged(s.ordinal, profileName, msg) }
         }
+
+        override fun tailcatStates(): String = tailcatStatesJson(data?.tailcatInert.orEmpty())
+
+        fun tailcatStatesChanged(json: String) = launch { broadcast { it.cbTailcatStates(json) } }
 
         fun missingPlugin(pluginName: String) = launch {
             val profileName = profileName
@@ -464,11 +521,13 @@ class BaseService {
                     // Apply the IPC-carried selection authoritatively: 0L means "no profile"
                     // (explicit empty selection), a positive id must resolve to a real profile;
                     // a negative/absent id leaves selectedProxy as the refreshed snapshot value.
-                    when {
-                        profileId == 0L -> DataStore.selectedProxy = 0L
+                    when (namedProfile(profileId, profileId.takeIf { it > 0L }?.let { ProfileDatabase.proxyDao.getById(it) })) {
+                        // A switch to a profile that is never the selected one (Tailcat) leaves the service as it is.
+                        NamedProfile.REFUSE -> return@runOnDefaultDispatcher
 
-                        profileId > 0L && ProfileDatabase.proxyDao.getById(profileId) != null ->
-                            DataStore.selectedProxy = profileId
+                        NamedProfile.SELECT -> DataStore.selectedProxy = profileId
+
+                        NamedProfile.NONE -> if (profileId == 0L) DataStore.selectedProxy = 0L
                     }
                     // Compute the in-place selector decision here (off the main thread) so
                     // reloadInner() does no DAO reads on the UI thread. null tag =>
@@ -708,7 +767,8 @@ class BaseService {
         suspend fun preInit() {
             DefaultNetworkListener.start(this) {
                 NetworkAutomation.onNetwork(it)
-                NekoBox.connectivity.getLinkProperties(it)?.also { link ->
+                val link = NekoBox.connectivity.getLinkProperties(it)
+                if (link != null) {
                     NekoBox.underlyingNetwork = it
                     DataStore.vpnService?.updateUnderlyingNetwork()
                     //
@@ -723,6 +783,8 @@ class BaseService {
                         }
                     }
                 }
+                // The Tailcat sidecars cannot watch the network themselves; a lost network changes their list too.
+                tailcatInterfaceRefresher.refresh()
             }
         }
 
@@ -746,11 +808,39 @@ class BaseService {
         // Blocks traffic until the core takes over, where a kill switch can do that.
         fun blockWhileConnecting() = Unit
 
+        /**
+         * Whether [intent] starts the service naming a profile that is never the selected one (Tailcat): then nothing
+         * changes, not the state, no tunnel, no kill-switch hold, no VPN preparation or consent, and a stopped service
+         * stops again. One row read by its key, so it waits here; a read that fails leaves it to the start's own reading,
+         * which reports the failure.
+         */
+        fun refusesStart(intent: Intent?): Boolean {
+            val id = intent?.getLongExtra(Action.EXTRA_PROFILE_ID, -1L) ?: -1L
+            if (id <= 0L) return false
+            val named = runCatching { runBlocking(Dispatchers.IO) { ProfileDatabase.proxyDao.getById(id) } }.getOrNull()
+            if (namedProfile(id, named) != NamedProfile.REFUSE) return false
+            this as Service
+            Toast.makeText(this, R.string.tailcat_not_selectable, Toast.LENGTH_LONG).show()
+            // A running service carries on as it is.
+            if (data.state == State.Stopped) {
+                // Android ends the process of a service started this way that stops before startForeground.
+                ServiceNotification.enterForeground(this, if (this is VpnService) "service-vpn" else "service-proxy")
+                stopForeground(Service.STOP_FOREGROUND_REMOVE)
+                stopSelf()
+            }
+            return true
+        }
+
         fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+            if (refusesStart(intent)) return Service.START_NOT_STICKY
             DataStore.baseService = this
 
             val data = data
             if (data.state != State.Stopped) return Service.START_NOT_STICKY
+            // The IPC-carried profile id (when >= 0) is authoritative for a cold start triggered
+            // right after a UI profile selection, so :bg does not depend on the UI's async
+            // write-through DB commit having landed. -1 / absent => read selectedProxy from store.
+            val ipcProfileId = intent?.getLongExtra(Action.EXTRA_PROFILE_ID, -1L) ?: -1L
             val attempt = ConnectionAttempt()
             this as Context
             // This start ends the gap of a restart, if there was one.
@@ -758,11 +848,6 @@ class BaseService {
             // Only NekoBox.startService marks a manual start: a start without the mark, such as a
             // restart, is not manual.
             NetworkAutomation.onServiceStart(byUser = intent?.getBooleanExtra(Action.EXTRA_AUTOMATED, true) == false)
-
-            // The IPC-carried profile id (when >= 0) is authoritative for a cold start triggered
-            // right after a UI profile selection, so :bg does not depend on the UI's async
-            // write-through DB commit having landed. -1 / absent => read selectedProxy from store.
-            val ipcProfileId = intent?.getLongExtra(Action.EXTRA_PROFILE_ID, -1L) ?: -1L
 
             data.ownedSince = data.startSaw
             data.changeState(State.Connecting)
@@ -788,10 +873,11 @@ class BaseService {
                 try {
                     TailscaleSessionController.drainAll()
                     DataStore.configurationStore.refreshSuspend()
+                    // A named profile that can be selected becomes the selection; a refused one never got here.
                     when {
                         ipcProfileId == 0L -> DataStore.selectedProxy = 0L
 
-                        ipcProfileId > 0L && ProfileDatabase.proxyDao.getById(ipcProfileId) != null ->
+                        ipcProfileId > 0L && namedProfile(ipcProfileId, ProfileDatabase.proxyDao.getById(ipcProfileId)) == NamedProfile.SELECT ->
                             DataStore.selectedProxy = ipcProfileId
                     }
                     val proxy = ProfileDatabase.proxyDao.getById(DataStore.selectedProxy)?.let {
@@ -834,6 +920,7 @@ class BaseService {
                 addAction(Action.CLEAR_TRAFFIC)
                 addAction(Action.WIDGET_REDRAWN)
                 addAction(NetworkAutomationService.ACTION_RECHECK)
+                addAction(Action.TAILCAT_CHANGED)
             }
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                 registerReceiver(

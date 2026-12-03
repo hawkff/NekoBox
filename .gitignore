@@ -27,6 +27,7 @@ jniLibs/
 /libcore/version_gen.go
 /.mieru-build/
 /.naive-build/
+/.tailcat-build/
 /app/executableSo/
 
 # Local config / generated app artifacts

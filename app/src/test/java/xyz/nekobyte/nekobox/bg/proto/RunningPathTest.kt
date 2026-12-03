@@ -136,6 +136,18 @@ class RunningPathTest {
     }
 
     @Test
+    fun aCoreThatStopsBeforeItsMissingPathIsAnsweredSaysStoppingNotNotRunning() {
+        // Not running lets the caller start a core of its own; a stop or replacement that began meanwhile is not raced.
+        val stopped = Core().apply { running = false }
+        assertEquals("stopping", testRunningPath(config(), stopped, 9, "path-7", "").getString("result"))
+        // A path whose profile has no tag in the config.
+        val untagged = ConfigBuildResult("{}", emptyList(), 7, emptyMap(), emptyMap(), -1, paths = mapOf(10L to ConfigBuildResult.PathSnapshot("path-10", listOf("tailcat-10"))))
+        assertEquals("not_running", testRunningPath(untagged, Core(), 10, "path-10", "").getString("result"))
+        assertEquals("stopping", testRunningPath(untagged, stopped, 10, "path-10", "").getString("result"))
+        assertEquals(emptyList<String>(), calls)
+    }
+
+    @Test
     fun aTimeoutOnAServerThatSendsAndHearsNothingIsANoHandshakeFailure() {
         // The test ran out of time after 3 s; the retry window takes the rest of 5.5 s.
         assertEquals("no_handshake", testRunningPath(config(), DeadServer("wg-7", 3_000), 7, "path-7", "").getString("result"))

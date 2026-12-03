@@ -3,33 +3,59 @@ package xyz.nekobyte.nekobox.ui
 import android.content.Context
 import libcore.Libcore
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
+import xyz.nekobyte.nekobox.IPv6Mode
 import xyz.nekobyte.nekobox.Key
 import xyz.nekobyte.nekobox.R
 import xyz.nekobyte.nekobox.database.DataStore
+import xyz.nekobyte.nekobox.database.ProfileDatabase
+import xyz.nekobyte.nekobox.database.ProxyEntity
 import xyz.nekobyte.nekobox.database.RuleEntity
 import xyz.nekobyte.nekobox.fmt.RouteProbe
 import xyz.nekobyte.nekobox.fmt.RouteSettings
 import xyz.nekobyte.nekobox.fmt.RouteTester
+import xyz.nekobyte.nekobox.fmt.remoteDnsServers
+import xyz.nekobyte.nekobox.fmt.storedTailcatProfiles
+import xyz.nekobyte.nekobox.fmt.tailcat.TailcatBean
 import xyz.nekobyte.nekobox.ktx.app
 import xyz.nekobyte.nekobox.ktx.readableMessage
+import xyz.nekobyte.nekobox.proxy.config.ConfigBean
 import xyz.nekobyte.nekobox.utils.PackageCache
 import xyz.nekobyte.nekobox.utils.listByLineOrComma
 import java.io.File
 import java.util.Locale
 
-/** The route tester on this phone, for the rule list and the rule editor. Call off the main thread. */
+/** The route tester on this phone, for the rule list and the rule editor. Call off the main thread: it reads the profiles. */
 object RouteChecks {
     fun tester() = RouteTester(settings()) { json, host -> Libcore.matchRouteDestination(json, host) }
 
-    fun settings() = RouteSettings(
-        globalMode = DataStore.globalMode,
-        vpn = DataStore.serviceMode == Key.MODE_VPN,
-        bypassLan = DataStore.bypassLan,
-        bypassLanInCore = DataStore.bypassLanInCore,
-        perAppPackages = DataStore.individual.split('\n').filter { it.isNotBlank() }.toSet().takeIf { DataStore.proxyApps },
-        bypassApps = DataStore.bypass,
-        listsLoaded = listOf("geosite.db", "geoip.db").all { File(app.externalAssets, it).exists() },
-    )
+    fun settings(): RouteSettings {
+        // One reading of the installed packages for the rules and the grants, as the config builder takes one.
+        val packageUids = packageUids()
+        val selected = ProfileDatabase.proxyDao.getById(DataStore.selectedProxy)
+        return RouteSettings(
+            globalMode = DataStore.globalMode,
+            vpn = DataStore.serviceMode == Key.MODE_VPN,
+            bypassLan = DataStore.bypassLan,
+            bypassLanInCore = DataStore.bypassLanInCore,
+            perAppPackages = DataStore.individual.split('\n').filter { it.isNotBlank() }.toSet().takeIf { DataStore.proxyApps },
+            bypassApps = DataStore.bypass,
+            listsLoaded = listsLoaded(),
+            tailcat = RouteTester.tailcatTargets(storedTailcatProfiles().map { it.id to it.requireBean() as TailcatBean }, packageUids),
+            packageUids = packageUids,
+            fullConfig = selected?.type == ProxyEntity.TYPE_CONFIG && (selected.requireBean() as? ConfigBean)?.type == 0,
+            fakeDns = DataStore.enableFakeDns,
+            ipv6Only = DataStore.ipv6Mode == IPv6Mode.ONLY,
+            ipv6 = DataStore.ipv6Mode != IPv6Mode.DISABLE,
+            remoteDns = remoteDnsServers().firstOrNull().orEmpty(),
+        )
+    }
+
+    private fun listsLoaded() = listOf("geosite.db", "geoip.db").all { File(app.externalAssets, it).exists() }
+
+    private fun packageUids(): Map<String, Int> {
+        PackageCache.awaitLoadSync()
+        return PackageCache.packageMap
+    }
 
     /**
      * What [text] asks about: a site or an address, or else an app by the name the launcher shows; with the
@@ -56,7 +82,7 @@ object RouteChecks {
     fun problem(
         context: Context,
         rule: RuleEntity,
-        listsLoaded: Boolean = settings().listsLoaded,
+        listsLoaded: Boolean = listsLoaded(),
         match: (json: String, host: String) -> Boolean = Libcore::matchRouteDestination,
     ): String? {
         for (entry in rule.port.listByLineOrComma() + rule.sourcePort.listByLineOrComma()) {

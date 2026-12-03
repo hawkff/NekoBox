@@ -567,11 +567,16 @@ class BackupFragment : NamedFragment(R.layout.layout_backup) {
 
     /**
      * The restore dialog of files, WebDAV and copies made before a restore: each section the backup has, with its size,
-     * and what replacing profiles costs Tailscale profiles.
+     * and what replacing profiles costs Tailscale and Tailcat profiles.
      */
     private suspend fun confirmRestore(content: JSONObject, title: String = app.getString(R.string.backup_import)) {
         val activity = requireActivity()
         val preview = previewBackup(content)
+        val tailcatKeys = tailcatKeysIn(content)
+        val tailcatWarning = listOfNotNull(
+            app.resources.getQuantityString(R.plurals.tailcat_restore_keys, tailcatKeys, tailcatKeys).takeIf { tailcatKeys > 0 },
+            app.getString(R.string.tailcat_restore_archived).takeIf { copyDropsTailcatGrants() },
+        ).joinToString("\n\n")
         onMainDispatcher {
             if (!isAdded) {
                 MessageStore.showMessage(activity, R.string.restore_cancelled)
@@ -591,9 +596,11 @@ class BackupFragment : NamedFragment(R.layout.layout_backup) {
             )
             section(import.backupRules, preview.rules?.toString())
             section(import.backupSettings, preview.settings?.toString())
+            import.tailcatWarning.text = tailcatWarning
             // Shown whenever profiles are replaced: another restore may add a Tailscale profile before this one runs.
             fun showWarning() {
                 import.tailscaleWarning.isVisible = import.backupConfigurations.isVisible && import.backupConfigurations.isChecked
+                import.tailcatWarning.isVisible = import.tailscaleWarning.isVisible && tailcatWarning.isNotEmpty()
             }
             showWarning()
             import.backupConfigurations.setOnCheckedChangeListener { _, _ -> showWarning() }

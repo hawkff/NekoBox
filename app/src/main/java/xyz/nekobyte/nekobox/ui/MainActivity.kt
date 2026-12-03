@@ -417,7 +417,7 @@ class MainActivity :
     private suspend fun finishImportProfile(profile: AbstractBean) {
         val targetId = DataStore.selectedGroupForImport()
 
-        ProfileManager.createProfile(targetId, profile)
+        storeOrExplain({ onMainDispatcher { alert(it).show() } }) { ProfileManager.createProfile(targetId, profile) } ?: return
         val group = ProfileDatabase.groupDao.getById(targetId)?.displayName().orEmpty()
 
         onMainDispatcher {
@@ -773,19 +773,35 @@ class MainActivity :
     }
 
     val connection = NekoBoxConnection(NekoBoxConnection.CONNECTION_ID_MAIN_ACTIVITY_FOREGROUND, true)
-    override fun onServiceConnected(service: INekoBoxService) = changeState(
-        try {
-            BaseService.State.values()[service.state]
-        } catch (_: RemoteException) {
-            BaseService.State.Idle
-        },
-    )
+    override fun onServiceConnected(service: INekoBoxService) {
+        changeState(
+            try {
+                BaseService.State.values()[service.state]
+            } catch (_: RemoteException) {
+                BaseService.State.Idle
+            },
+        )
+        TailcatRowStates.update(
+            try {
+                service.tailcatStates()
+            } catch (_: RemoteException) {
+                null
+            },
+        )
+    }
 
-    override fun onServiceDisconnected() = changeState(BaseService.State.Idle)
+    override fun onServiceDisconnected() {
+        changeState(BaseService.State.Idle)
+        TailcatRowStates.update(null)
+    }
+
     override fun onBinderDied() {
+        TailcatRowStates.update(null)
         connection.disconnect(this)
         connection.connect(this, this)
     }
+
+    override fun cbTailcatStates(json: String) = TailcatRowStates.update(json)
 
     /** Starts the service for the selected profile, asking for the VPN permission first where needed. */
     fun startConnecting() = connect.launch(null)
@@ -883,6 +899,8 @@ class MainActivity :
         GroupManager.userInterface = null
         DataStore.configurationStore.unregisterChangeListener(this)
         connection.disconnect(this)
+        // No callback tells a connection given up: its rows' states end here.
+        TailcatRowStates.update(null)
     }
 
     override fun onKeyDown(keyCode: Int, event: KeyEvent): Boolean {

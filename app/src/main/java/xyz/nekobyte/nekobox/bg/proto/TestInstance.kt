@@ -45,6 +45,9 @@ open class ConnectionTestFailure(val code: String, message: String, cause: Throw
 /** A test's core could not take its config's WireGuard sessions: a core holds one of them, or they cannot be read. */
 class WireGuardSessionsUnavailable(code: String, message: String) : ConnectionTestFailure(code, message)
 
+/** A test's sidecar cannot run: the VPN or another test runs a sidecar with the profile's device key. */
+internal fun tailcatKeyInUse() = ConnectionTestFailure("tailcat_key_in_use", app.getString(R.string.connection_test_tailcat_key_in_use))
+
 /** Why a test cannot tell the WireGuard sessions of [identities]; null when it can. */
 internal fun unreadableWireGuard(identities: WireGuardIdentities): WireGuardSessionsUnavailable? = when {
     identities.malformed -> WireGuardSessionsUnavailable("invalid_config", app.getString(R.string.wireguard_config_unreadable))
@@ -71,7 +74,11 @@ class TestInstance(
     private val answerUrl: String? = null,
     // Whether the VPN is starting or stopping, read as the request is sent.
     private val vpnChanging: () -> Boolean = { false },
+    // Whether the service says the VPN is stopped with no tunnel held, for the protect server of a Tailcat sidecar.
+    private val serviceStopped: () -> Boolean = { false },
 ) : BoxInstance(profile) {
+
+    override fun vpnStopped() = serviceStopped()
 
     /** What [answerUrl] said, after [doTest]; null when it was not asked or could not be read. */
     var answer: String? = null
@@ -112,7 +119,7 @@ class TestInstance(
         return runProbe { lookUpServer() }
     }
 
-    override fun launch() {
+    override suspend fun launch() {
         if (lookupOnly) box.start() else super.launch()
     }
 

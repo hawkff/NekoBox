@@ -69,12 +69,12 @@ internal fun widgetChipOrder(favorites: List<Long>, recentPicks: Map<Long, List<
 }
 
 /**
- * The chips' profiles: those of [order] that exist and that this version can connect with (not archived), in its
- * order, at most [WIDGET_MAX_CHIPS].
+ * The chips' profiles: those of [order] that exist and that this version can connect with (not archived, and one that
+ * can be the selected profile), in its order, at most [WIDGET_MAX_CHIPS].
  */
 internal fun widgetChipProfiles(order: List<Long>, profiles: List<ProxyEntity>): List<ProxyEntity> {
     val byId = profiles.associateBy { it.id }
-    return order.mapNotNull(byId::get).filter { it.canBuild() }.take(WIDGET_MAX_CHIPS)
+    return order.mapNotNull(byId::get).filter { it.canBuild() && it.isSelectable() }.take(WIDGET_MAX_CHIPS)
 }
 
 /** The live speed's line: upload first, as the end of a narrow line is what "…" takes. */

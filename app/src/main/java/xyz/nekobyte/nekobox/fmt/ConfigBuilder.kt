@@ -2,11 +2,13 @@ package xyz.nekobyte.nekobox.fmt
 
 import android.os.Build
 import android.widget.Toast
+import androidx.annotation.VisibleForTesting
 import com.google.gson.JsonArray
 import com.google.gson.JsonElement
 import com.google.gson.JsonObject
 import com.google.gson.JsonParser
 import com.google.gson.JsonPrimitive
+import libcore.Libcore
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import xyz.nekobyte.nekobox.*
 import xyz.nekobyte.nekobox.GroupType
@@ -39,6 +41,8 @@ import xyz.nekobyte.nekobox.fmt.socks.SOCKSBean
 import xyz.nekobyte.nekobox.fmt.socks.buildSingBoxOutboundSocksBean
 import xyz.nekobyte.nekobox.fmt.ssh.SSHBean
 import xyz.nekobyte.nekobox.fmt.ssh.buildSingBoxOutboundSSHBean
+import xyz.nekobyte.nekobox.fmt.tailcat.TailcatBean
+import xyz.nekobyte.nekobox.fmt.tailcat.TailcatConfig
 import xyz.nekobyte.nekobox.fmt.tailscale.TailscaleBean
 import xyz.nekobyte.nekobox.fmt.tailscale.buildSingBoxEndpointTailscaleBean
 import xyz.nekobyte.nekobox.fmt.tuic.TuicBean
@@ -75,6 +79,10 @@ import java.util.UUID
 import java.util.concurrent.atomic.AtomicInteger
 
 private fun sanitizeDnsEntry(value: String): String = value.filterNot { it.isISOControl() }.trim()
+
+/** The remote DNS servers of the settings, as a config takes them; the Route tester reads them here too. */
+internal fun remoteDnsServers() = DataStore.remoteDns.split("\n")
+    .mapNotNull { dns -> sanitizeDnsEntry(dns).takeIf { it.isNotBlank() && !it.startsWith("#") } }
 
 // Validate a hosts address token strictly enough for sing-box's netip-based
 // parser: the app-wide isIpAddress() regex is looser (it allows IPv4 leading
@@ -183,15 +191,55 @@ const val TAG_DNS_HOSTS = "dns-hosts"
 
 const val LOCALHOST = "127.0.0.1"
 
+// server.tailcat's FakeIP range in IPv6-only mode with FakeIP off, which the VPN must route.
+private const val TAILCAT_FAKEIP6_ONLY = "fc00::/126"
+
 // Outbounds whose TLS handshake the core cannot split: QUIC carries its own, and naive refuses the option.
 private val UNFRAGMENTED_TLS_TYPES = setOf("hysteria", "hysteria2", "tuic", "juicity", "naive")
 
-// Mirrors libcore/box_include.go, except the legacy DNS type rejected by the core decoder.
+// Mirrors libcore/box_include.go, except the legacy DNS type rejected by the core decoder and "tailcat", which only
+// Tailcat profiles build.
 private val coreOutboundTypes = setOf(
     "direct", "block", "selector", "urltest", "socks", "http", "shadowsocks", "shadowsocksr",
     "vmess", "trojan", "tor", "ssh", "shadowtls", "vless", "anytls", "snell",
     "tuic", "hysteria2", "juicity", "wireguard", "amneziawg",
 )
+
+/**
+ * The core builds a `tailcat` outbound only while this switch is on. [apply] turns it on in every build, since Tailcat
+ * profiles build one; outside debug builds [requireNoTailcatOutside] keeps every other one out. Applied once at core
+ * init, before any config is built.
+ */
+internal object TailcatOutboundSwitch {
+    // JVM tests have no core.
+    @VisibleForTesting
+    internal var native: (Boolean) -> Unit = { Libcore.setTailcatOutboundEnabled(it) }
+
+    fun apply() = native(true)
+}
+
+/**
+ * Outside debug builds, refuses a `tailcat` type among the root outbounds or endpoints that is not one of [generated],
+ * the outbounds the builder made for Tailcat profiles, exactly as made: full custom configs and custom JSON merges can
+ * bring others past the per-hop type check. Keys match ignoring case, as the core's decoder matches them; other fields
+ * are data.
+ */
+internal fun requireNoTailcatOutside(debug: Boolean, config: JsonElement, generated: List<JsonElement> = emptyList()) {
+    if (debug || !config.isJsonObject) return
+    fun JsonObject.member(name: String) = entrySet().filter { (key, _) -> key.equals(name, ignoreCase = true) }.map { it.value }
+    val typed = config.asJsonObject.let { it.member("outbounds") + it.member("endpoints") }
+        .filter { it.isJsonArray }.flatMap { it.asJsonArray }.filter { it.isJsonObject }
+    val tailcat = typed.any { item ->
+        item !in generated && item.asJsonObject.member("type").any { it.isJsonPrimitive && it.asString.equals("tailcat", ignoreCase = true) }
+    }
+    require(!tailcat) { NekoBox.application.getString(R.string.tailcat_outbound_hand_written) }
+}
+
+private fun buildNotice(text: String) = runOnMainDispatcher { Toast.makeText(NekoBox.application, text, Toast.LENGTH_LONG).show() }
+
+// Every Tailcat profile by id; archives kept under its type id are not ones.
+internal fun storedTailcatProfiles() = ProfileDatabase.proxyDao.getEntities(ProfileDatabase.proxyDao.getIdsByType(ProxyEntity.TYPE_TAILCAT))
+    .filter { it.requireBean() is TailcatBean }.sortedBy { it.id }
 
 // IANA STUN/TURN ports (plain and TLS) plus Google's 19302-19309 STUN/TURN range. Only
 // the fallback for what the STUN sniffer cannot see: TURN over TCP or TLS.
@@ -225,12 +273,22 @@ class ConfigBuildResult(
     // The local mixed inbound the config runs, for the app's own requests, or null without one: VPN mode leaves it
     // out unless a setting asks for it, and custom JSON can remove it.
     val localProxy: LocalProxy? = null,
+    // Tailcat profile id -> what the service must start for it. stdinConfig holds the address and key: memory only.
+    val tailcatSidecars: Map<Long, TailcatSidecar> = emptyMap(),
+    // Networks the VPN must route besides its usual ones (the IPv6 FakeIP range in IPv6-only mode).
+    val vpnRoutes: List<String> = emptyList(),
+    // Package -> the UID the Tailcat permits were built with, null for one not installed then; a change makes the
+    // config stale (TailcatConfig.grantsStale).
+    val tailcatUids: Map<String, Int?> = emptyMap(),
     // The WireGuard sessions of the config as it runs, which its core leases for its life.
     val wireGuardIdentities: WireGuardIdentities = WireGuardIdentities.NONE,
     // Profile id -> its path as built, for every profile the config runs on its own tag; none in a full custom config.
     val paths: Map<Long, PathSnapshot> = emptyMap(),
 ) {
     data class IndexEntity(var chain: LinkedHashMap<Int, ProxyEntity>)
+
+    // socket: the sidecar's listener, relative to noBackupFilesDir. identity: the lease name, null without a saved key.
+    class TailcatSidecar(val tag: String, val socket: String, val stdinConfig: String, val identity: String?)
 
     data class TailscaleEndpoint(val tag: String, val waitForExitNode: Boolean)
 
@@ -497,9 +555,18 @@ fun buildConfig(proxy: ProxyEntity, forTest: Boolean = false, forExport: Boolean
     require(proxy.canBuild()) {
         NekoBox.application.getString(if (proxy.isHysteria1()) R.string.hysteria1_retired else R.string.profile_unsupported)
     }
+    // Every way of selecting a profile ends here; a test of the profile alone still builds it.
+    require(forTest || proxy.isSelectable()) { NekoBox.application.getString(R.string.tailcat_not_selectable) }
     if (proxy.type == TYPE_CONFIG) {
         val bean = proxy.requireBean() as ConfigBean
         if (bean.type == 0) {
+            // What the app cannot read it refuses rather than forward unchecked; the core would refuse it too.
+            val tree = requireNotNull(runCatching { JsonParser.parseString(bean.config) }.getOrNull()) { "Custom configuration is not valid JSON" }
+            requireNoTailcatOutside(BuildConfig.DEBUG, tree)
+            // A full config runs as written: nothing could keep Tailcat's boundary in it.
+            if (!forTest && storedTailcatProfiles().any { !(it.requireBean() as TailcatBean).apps.isNullOrEmpty() }) {
+                buildNotice(NekoBox.application.getString(R.string.tailcat_full_config))
+            }
             val tagProxy = proxy.displayName()
             val identities = wireGuardIdentities(bean.config!!)
             return ConfigBuildResult(
@@ -512,7 +579,7 @@ fun buildConfig(proxy: ProxyEntity, forTest: Boolean = false, forExport: Boolean
                 // A full config runs as written. One that kept the inbound's tag and asks for no login, as an
                 // exported config has it, still takes the app's own requests.
                 localProxy = try {
-                    localProxyOf(JsonParser.parseString(bean.config).asJsonObject, null)
+                    localProxyOf(tree.asJsonObject, null)
                 } catch (_: RuntimeException) {
                     null
                 },
@@ -551,13 +618,22 @@ fun buildConfig(proxy: ProxyEntity, forTest: Boolean = false, forExport: Boolean
     // Read once: a switch made while this config builds must not leave rules without the targets they name.
     val globalMode = !forTest && DataStore.globalMode
     val extraRules = if (forTest || globalMode) listOf() else ProfileDatabase.rulesDao.enabledRules()
+    // Every Tailcat profile reserves its names; those whose apps are installed run beside the selected profile, and
+    // rules that name one are rewritten rather than built as a chain. A test builds only the profile it tests.
+    val tailcatProfiles = if (forTest) emptyList() else storedTailcatProfiles()
+    val tailcatById = tailcatProfiles.associateBy { it.id }
+    if (forExport) {
+        extraRules.firstOrNull { it.outbound in tailcatById }?.let { rule ->
+            throw IllegalArgumentException(NekoBox.application.getString(R.string.tailcat_export_dependent, rule.displayName(), tailcatById.getValue(rule.outbound).displayName()))
+        }
+    }
     val extraProxies =
         if (forTest) {
             mapOf()
         } else {
             ProfileDatabase.proxyDao.getEntities(
                 extraRules.mapNotNull { rule ->
-                    rule.outbound.takeIf { it > 0 && it != proxy.id }
+                    rule.outbound.takeIf { it > 0 && it != proxy.id && it !in tailcatById }
                 }.toHashSet().toList(),
             ).associateBy { it.id }
         }
@@ -613,8 +689,7 @@ fun buildConfig(proxy: ProxyEntity, forTest: Boolean = false, forExport: Boolean
             DataStore.allowAccess ||
             (DataStore.appendHttpProxy && Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q)
         )
-    val remoteDns = DataStore.remoteDns.split("\n")
-        .mapNotNull { dns -> sanitizeDnsEntry(dns).takeIf { it.isNotBlank() && !it.startsWith("#") } }
+    val remoteDns = remoteDnsServers()
     val directDNS = DataStore.directDns.split("\n")
         .mapNotNull { dns -> sanitizeDnsEntry(dns).takeIf { it.isNotBlank() && !it.startsWith("#") } }
     val dnsHosts = if (forTest) emptyMap() else parseDnsHosts(DataStore.dnsHosts)
@@ -635,6 +710,32 @@ fun buildConfig(proxy: ProxyEntity, forTest: Boolean = false, forExport: Boolean
     val pluginHops = HashMap<String, String?>()
     val ipv6Mode = if (forTest) IPv6Mode.ENABLE else DataStore.ipv6Mode
 
+    // Tailcat grants: the UIDs of each profile's apps (TailcatConfig.grants). Only the VPN tells apps apart, and an
+    // exported config runs elsewhere: neither runs a Tailcat profile.
+    // One reading of the installed packages for the whole build: a reinstall while it runs must not leave the grants,
+    // the rules' apps and tailcatUids on different UIDs.
+    val packageUids by lazy {
+        PackageCache.awaitLoadSync()
+        PackageCache.packageMap
+    }
+    val tailcatUids = LinkedHashMap<String, Int?>()
+    val tailcatGrants = LinkedHashMap<Long, List<Int>>()
+    val tailcatWithApps = tailcatProfiles.filter { !(it.requireBean() as TailcatBean).apps.isNullOrEmpty() }
+    if (tailcatWithApps.isNotEmpty() && !forExport) {
+        val unserved = TailcatConfig.unservedReason(isVPN)
+        if (unserved != null) {
+            buildNotice(NekoBox.application.getString(unserved))
+        } else {
+            val grants = TailcatConfig.grants(tailcatWithApps.map { it.id to it.requireBean() as TailcatBean }, packageUids)
+            tailcatUids.putAll(grants.uids)
+            for ((app, first) in grants.conflicts) {
+                buildNotice(NekoBox.application.getString(R.string.tailcat_app_conflict, app, tailcatById.getValue(first).displayName()))
+            }
+            repeat(grants.keyUnusable.size) { buildNotice(NekoBox.application.getString(R.string.tailcat_key_invalid)) }
+            tailcatGrants.putAll(grants.byProfile)
+        }
+    }
+
     fun genDomainStrategy(noAsIs: Boolean): String = genDomainStrategy(noAsIs, ipv6Mode)
 
     val routeRules = mutableListOf<Rule>()
@@ -644,6 +745,16 @@ fun buildConfig(proxy: ProxyEntity, forTest: Boolean = false, forExport: Boolean
     val outboundHosts = linkedMapOf<SingBoxOption, String?>()
     val mappingResolvers = linkedMapOf<Rule_DefaultOptions, String?>()
     val directStrategy = autoDnsDomainStrategy(SingBoxOptionsUtil.domainStrategy("dns-direct"), ipv6Mode)
+    val tailcatSidecars = LinkedHashMap<Long, ConfigBuildResult.TailcatSidecar>()
+    // The tags of the Tailcat profiles this config runs, by profile id.
+    val tailcatTags = LinkedHashMap<Long, String>()
+    // DNS servers of rules to a Tailcat profile -> its tag.
+    val tailcatDnsPermits = HashMap<String, String>()
+    // How many route and DNS rules lead the config as the boundary needs them.
+    var tailcatRouteHead = 0
+    // The route rules made of user rules that name a Tailcat profile: the permit and the refusal after it.
+    val tailcatExitRules = mutableListOf<Rule>()
+    var tailcatDnsHead = 0
     val remoteStrategy = autoDnsDomainStrategy(SingBoxOptionsUtil.domainStrategy("dns-remote"), ipv6Mode)
 
     return MyOptions().apply {
@@ -833,11 +944,17 @@ fun buildConfig(proxy: ProxyEntity, forTest: Boolean = false, forExport: Boolean
                 )
             }
         }.also { route = it }
+        // B3: a reserved name only sniffing found, on whatever address, never reaches a user rule.
+        val tailcatAfterSniffing = TailcatConfig.reservedRouteRule().takeIf { tailcatProfiles.isNotEmpty() }?.also { routeRules.add(it) }
 
         // returns outbound tag; selected: the main profile or a selector member, not a rule outbound
         @Suppress("UNCHECKED_CAST")
         fun buildChain(chainId: Long, entity: ProxyEntity, selected: Boolean, changes: ChainBuildChanges): String {
             val profileList = entity.resolveChain()
+            // A Tailcat profile is built on its own, only for its apps; nothing may dial through it or reach it by a hop.
+            profileList.firstOrNull { it.requireBean() is TailcatBean }?.let {
+                throw IllegalArgumentException(NekoBox.application.getString(R.string.tailcat_chain_hop, it.displayName()))
+            }
             // Validate before touching the shared lists: a chain skipped halfway would leave
             // outbounds with a detour to a tag that is never created. The first dialed hop is
             // shared through globalOutbounds, so a Tailscale profile already built there is reused.
@@ -1226,9 +1343,35 @@ fun buildConfig(proxy: ProxyEntity, forTest: Boolean = false, forExport: Boolean
             return alias
         }
 
+        // A Tailcat profile's outbound, which dials only its sidecar's socket; [sidecar]: the service starts one for it.
+        fun buildTailcat(entity: ProxyEntity, sidecar: Boolean): String {
+            val bean = entity.requireBean() as TailcatBean
+            // Other profiles were given their tags before: one named like this tag keeps it, and this one moves aside.
+            // shortcut: a rule value that literally contains this tag still makes the verifier refuse the build; acceptable, it cannot be a hostname.
+            val tag = readableTag(TailcatConfig.tag(entity.id), ChainBuildChanges())
+            val sockets = TailcatConfig.sockets(entity.id)
+            outbounds.add(
+                Outbound_TailcatOptions().apply {
+                    type = "tailcat"
+                    this.tag = tag
+                    socket = sockets.socket
+                    dns_socket = sockets.dnsSocket
+                    dns_server = TailcatConfig.DNS_SERVER
+                },
+            )
+            trafficMap[tag] = listOf(entity)
+            tagMap[entity.id] = tag
+            tailcatTags[entity.id] = tag
+            // A test of the profile while the VPN runs it goes through the VPN's core when the paths match.
+            pathParts[entity.id] = PathParts(entity, listOf(entity), listOf(tag))
+            if (sidecar) tailcatSidecars[entity.id] = ConfigBuildResult.TailcatSidecar(tag, sockets.socket, TailcatConfig.stdinConfig(bean, sockets), TailcatConfig.identity(bean))
+            return tag
+        }
+
         // build outbounds
         if (buildSelector) {
-            val list = ProfileDatabase.proxyDao.getByGroup(group.id).filter { it.canBuild() }
+            // A Tailcat profile is no group's choice: it serves its own apps beside whatever the group picks.
+            val list = ProfileDatabase.proxyDao.getByGroup(group.id).filter { it.canBuild() && it.isSelectable() }
             list.forEach { member ->
                 val tag = buildChainOrSkip(member.id, member, true) ?: return@forEach
                 val holder = tagHolders.put(tag, member)
@@ -1267,6 +1410,10 @@ fun buildConfig(proxy: ProxyEntity, forTest: Boolean = false, forExport: Boolean
                     }
                 },
             )
+        } else if (proxy.requireBean() is TailcatBean) {
+            // Only a test builds one as its profile, alone: the selected profile never is one.
+            require(TailcatConfig.keyUsable(proxy.requireBean() as TailcatBean)) { NekoBox.application.getString(R.string.tailcat_key_invalid) }
+            buildTailcat(proxy, sidecar = true)
         } else {
             val mainTag = buildChain(0, proxy, true, ChainBuildChanges())
             tagMap[proxy.id] = mainTag
@@ -1274,6 +1421,15 @@ fun buildConfig(proxy: ProxyEntity, forTest: Boolean = false, forExport: Boolean
         // build outbounds from route item
         extraProxies.forEach { (key, p) ->
             if (key !in tagMap) buildChainOrSkip(key, p, false)?.let { tagMap[key] = if (buildSelector && tagHolders.putIfAbsent(it, p) != null) alias(p, it) else it }
+        }
+        // One running copy of a device key: the peer would flip between two. The first profile with it keeps it; the
+        // other is built without a sidecar, so its apps are refused.
+        val tailcatIdentities = HashMap<String, ProxyEntity>()
+        for ((id, _) in tailcatGrants) {
+            val profile = tailcatById.getValue(id)
+            val first = TailcatConfig.identity(profile.requireBean() as TailcatBean)?.let { tailcatIdentities.putIfAbsent(it, profile) }
+            if (first != null) buildNotice(NekoBox.application.getString(R.string.tailcat_key_shared, first.displayName()))
+            buildTailcat(profile, sidecar = first == null)
         }
 
         // Profile DNS for all queries follows the selected profile, which a selector can switch
@@ -1392,7 +1548,6 @@ fun buildConfig(proxy: ProxyEntity, forTest: Boolean = false, forExport: Boolean
             // apply user rules
             for (rule in extraRules) {
                 if (rule.packages.isNotEmpty()) {
-                    PackageCache.awaitLoadSync()
                     if (!isVPN) {
                         runOnMainDispatcher {
                             Toast.makeText(
@@ -1404,7 +1559,7 @@ fun buildConfig(proxy: ProxyEntity, forTest: Boolean = false, forExport: Boolean
                     }
                 }
                 val uidList = rule.packages.map {
-                    PackageCache[it]?.takeIf { uid -> uid >= 1000 }
+                    packageUids[it]?.takeIf { uid -> uid >= 1000 }
                 }.toHashSet().filterNotNull()
                 // Dropping an unresolved app condition would turn an app rule into a broader rule.
                 if (rule.packages.isNotEmpty() && uidList.isEmpty()) {
@@ -1424,8 +1579,28 @@ fun buildConfig(proxy: ProxyEntity, forTest: Boolean = false, forExport: Boolean
                     else -> tagMap[rule.outbound]
                 }
                 var unavailable = targetTag == null
+                // A rule to a Tailcat profile sends only that profile's apps there, from the tunnel, and refuses the
+                // rest of what it matches; [tailcatAllowed] are the UIDs it sends. Refused whole without an exit node,
+                // with custom JSON, which can invert or replace conditions, or when the profile does not run.
+                val tailcatTarget = tailcatById[rule.outbound]
+                val tailcatRefusal = tailcatTarget?.let { target ->
+                    when {
+                        targetTag == null -> NekoBox.application.getString(R.string.route_proxy_unavailable, rule.displayName())
+                        rule.config.isNotBlank() -> NekoBox.application.getString(R.string.tailcat_rule_custom_json, rule.displayName(), target.displayName())
+                        (target.requireBean() as TailcatBean).exitNode != true -> NekoBox.application.getString(R.string.tailcat_exit_off, target.displayName())
+                        else -> null
+                    }
+                }
+                if (tailcatRefusal != null) unavailable = true
+                val tailcatAllowed = tailcatTarget?.takeIf { tailcatRefusal == null }?.let { target ->
+                    val granted = tailcatGrants[target.id].orEmpty()
+                    if (uidList.any { it !in granted }) {
+                        buildNotice(NekoBox.application.getString(R.string.tailcat_rule_refused, rule.displayName(), target.displayName()))
+                    }
+                    if (uidList.isEmpty()) granted else uidList.filter { it in granted }
+                }
                 val ruleDnsTag = "dns-rule-${rule.id}"
-                if (rule.dnsThroughOutbound && !unavailable) {
+                if (rule.dnsThroughOutbound && !unavailable && tailcatAllowed?.isEmpty() != true) {
                     try {
                         rule.validateDnsRouting()
                         dnsServers += proxyRuleDnsServer(
@@ -1441,10 +1616,7 @@ fun buildConfig(proxy: ProxyEntity, forTest: Boolean = false, forExport: Boolean
                 val ruleSets = mutableListOf<RuleSet>()
 
                 val ruleObj = Rule_DefaultOptions().apply {
-                    if (uidList.isNotEmpty()) {
-                        PackageCache.awaitLoadSync()
-                        user_id = uidList
-                    }
+                    if (uidList.isNotEmpty()) user_id = uidList
                     var domainList: List<String>? = null
                     if (rule.domains.isNotBlank()) {
                         domainList = rule.domains.listByLineOrComma()
@@ -1549,6 +1721,15 @@ fun buildConfig(proxy: ProxyEntity, forTest: Boolean = false, forExport: Boolean
                                 dnsRule.rcode = "NOERROR"
                             }
                         }
+                        if (tailcatAllowed != null && dnsRule.server == ruleDnsTag) {
+                            if (tailcatAllowed.isEmpty()) {
+                                dnsRule.server = null
+                            } else {
+                                dnsRule.inbound = listOf(TailcatConfig.TUN_INBOUND)
+                                dnsRule.user_id = tailcatAllowed
+                                tailcatDnsPermits[ruleDnsTag] = targetTag!!
+                            }
+                        }
                         if ((enableDnsRouting || rule.dnsThroughOutbound || unavailable) &&
                             (dnsRule.server != null || dnsRule.action != null)
                         ) {
@@ -1566,7 +1747,7 @@ fun buildConfig(proxy: ProxyEntity, forTest: Boolean = false, forExport: Boolean
                         runOnMainDispatcher {
                             Toast.makeText(
                                 NekoBox.application,
-                                NekoBox.application.getString(R.string.route_proxy_unavailable, rule.displayName()),
+                                tailcatRefusal ?: NekoBox.application.getString(R.string.route_proxy_unavailable, rule.displayName()),
                                 Toast.LENGTH_LONG,
                             ).show()
                         }
@@ -1576,11 +1757,24 @@ fun buildConfig(proxy: ProxyEntity, forTest: Boolean = false, forExport: Boolean
                             addProperty("action", "reject")
                         }.toString()
                     }
+                    // A rule its DNS check made unavailable is the plain refusal above, with no permit.
+                    if (tailcatAllowed != null && !unavailable) {
+                        if (tailcatAllowed.isNotEmpty()) {
+                            val permit = gson.fromJson(SingBoxOptions.toJsonTree(ruleObj), Rule_DefaultOptions::class.java).apply {
+                                inbound = listOf(TailcatConfig.TUN_INBOUND)
+                                user_id = tailcatAllowed
+                            }
+                            routeRules.add(permit)
+                            tailcatExitRules.add(permit)
+                        }
+                        ruleObj.outbound = TAG_BLOCK
+                    }
                     if (ruleObj.outbound == TAG_BLOCK) {
                         ruleObj.outbound = null
                         ruleObj.action = "reject"
                     }
                     routeRules.add(ruleObj)
+                    if (tailcatTarget != null) tailcatExitRules.add(ruleObj)
                     routeRuleSets.addAll(ruleSets)
                 }
             }
@@ -1703,6 +1897,15 @@ fun buildConfig(proxy: ProxyEntity, forTest: Boolean = false, forExport: Boolean
                     action = "hijack-dns"
                 },
             )
+            // B1 for each Tailcat profile that runs, then B2: decided before anything reads the connection, on the
+            // name its FakeIP address stands for.
+            if (tailcatProfiles.isNotEmpty()) {
+                val head: List<Rule> = tailcatGrants.map { (id, uids) -> TailcatConfig.serverRule(tailcatTags.getValue(id), uids) } + TailcatConfig.reservedRouteRule()
+                routeRules.addAll(1, head)
+                // Through the last rule made of one naming a profile: a refusal custom JSON dropped or moved would let
+                // what it refuses reach the rules after it.
+                tailcatRouteHead = maxOf(routeRules.indexOfFirst { it === tailcatAfterSniffing }, routeRules.indexOfLast { rule -> tailcatExitRules.any { it === rule } }) + 1
+            }
             if (DataStore.bypassLanInCore) {
                 routeRules.add(
                     Rule_DefaultOptions().apply {
@@ -1736,6 +1939,16 @@ fun buildConfig(proxy: ProxyEntity, forTest: Boolean = false, forExport: Boolean
                         server = "dns-fake"
                         disable_cache = true
                         query_type = listOf("A", "AAAA")
+                    },
+                )
+            } else if (tailcatGrants.isNotEmpty()) {
+                // For server.tailcat alone: four addresses of one family, the least the core takes; other addresses in
+                // the usual FakeIP ranges stay what they are.
+                dnsServers.add(
+                    DNSServerOptions().apply {
+                        type = "fakeip"
+                        tag = "dns-fake"
+                        if (ipv6Mode == IPv6Mode.ONLY) inet6_range = TAILCAT_FAKEIP6_ONLY else inet4_range = "198.18.0.0/30"
                     },
                 )
             }
@@ -1833,6 +2046,13 @@ fun buildConfig(proxy: ProxyEntity, forTest: Boolean = false, forExport: Boolean
             }
             dnsFamilyRules(rule, strategy)
         }
+        // The D block heads the DNS rules after the split by family, which would answer server.tailcat's own family
+        // empty in IPv6-only mode.
+        if (tailcatProfiles.isNotEmpty()) {
+            val head: List<SingBoxOption> = (if (tailcatGrants.isEmpty()) emptyList<DNSRule_DefaultOptions>() else TailcatConfig.serverDnsRules(if (ipv6Mode == IPv6Mode.ONLY) "AAAA" else "A")) + TailcatConfig.reservedDnsRule()
+            dns.rules = head + dns.rules!!
+            tailcatDnsHead = head.size
+        }
 
         if (endpointList.isNotEmpty()) endpoints = endpointList
     }.let {
@@ -1841,6 +2061,22 @@ fun buildConfig(proxy: ProxyEntity, forTest: Boolean = false, forExport: Boolean
         // Merged into the finished tree: on the root option it would shift arrays before their items' own settings apply.
         if (!forTest) Util.mergeJsonElement(configTree, DataStore.globalCustomConfig)
         Util.mergeJsonElement(configTree, proxy.requireBean().customConfigJson!!)
+        // The outbounds buildTailcat made, by their tags: a custom outbound of that type is no profile's.
+        val tailcatOutbounds = built.getAsJsonArray("outbounds").map { it.asJsonObject }.filter { it["type"]?.asString == "tailcat" && it["tag"]?.asString in tailcatTags.values }
+        if (tailcatProfiles.isNotEmpty()) {
+            val permits = tailcatGrants.entries.associate { (id, uids) -> tailcatTags.getValue(id) to uids.toSet() }
+            TailcatConfig.boundaryBreak(configTree, built, tailcatRouteHead, tailcatDnsHead, tailcatOutbounds, permits, tailcatDnsPermits)?.let { tag ->
+                val profile = tailcatTags.entries.firstOrNull { it.value == tag }?.key?.let(tailcatById::get)
+                throw IllegalArgumentException(
+                    if (profile == null) {
+                        NekoBox.application.getString(R.string.tailcat_custom_reserved)
+                    } else {
+                        NekoBox.application.getString(R.string.tailcat_custom_conflict, profile.displayName())
+                    },
+                )
+            }
+        }
+        requireNoTailcatOutside(BuildConfig.DEBUG, configTree, tailcatOutbounds)
         val config = SingBoxOptions.treeToJson(configTree)
         val identities = wireGuardIdentities(config)
         ConfigBuildResult(
@@ -1857,8 +2093,16 @@ fun buildConfig(proxy: ProxyEntity, forTest: Boolean = false, forExport: Boolean
             wireguardInstances,
             joinNebula,
             localProxyOf(configTree, ownSecret),
-            identities,
-            ConfigIndex(configTree.asJsonObject, built, hopCustomFields).let { index -> pathParts.mapValues { (id, parts) -> parts.snapshot(identities, index, tagMap[id], pluginHops, forTest && id == proxy.id) } },
+            tailcatSidecars = tailcatSidecars,
+            // The IPv6 range of the FakeIP server D1 answers from, which the verifier kept as built.
+            vpnRoutes = if (TailcatConfig.routesFakeIp6(tailcatGrants.isNotEmpty(), ipv6Mode == IPv6Mode.ONLY)) {
+                built.getAsJsonObject("dns").getAsJsonArray("servers").map { it.asJsonObject }.filter { it["tag"]?.asString == TailcatConfig.FAKE_DNS_SERVER }.mapNotNull { it["inet6_range"]?.asString }
+            } else {
+                emptyList()
+            },
+            tailcatUids = tailcatUids,
+            wireGuardIdentities = identities,
+            paths = ConfigIndex(configTree.asJsonObject, built, hopCustomFields).let { index -> pathParts.mapValues { (id, parts) -> parts.snapshot(identities, index, tagMap[id], pluginHops, forTest && id == proxy.id) } },
         )
     }
 }

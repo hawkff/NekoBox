@@ -1746,5 +1746,52 @@
       "pinnedPeerCertSha256": "java.lang.String",
       "verifyPeerCertByName": "java.lang.String"
     }
+  },
+  {
+    "class": "xyz.nekobyte.nekobox.fmt.tailcat.TailcatBean",
+    "fresh": {
+      "address": null,
+      "clientPrivateKey": null,
+      "clientPublicKey": null,
+      "derpMapUrl": null,
+      "exitNode": null,
+      "exitDns": null,
+      "apps": null,
+      "serverAddress": null,
+      "serverPort": null,
+      "name": null,
+      "customOutboundJson": null,
+      "customConfigJson": null
+    },
+    "defaults": {
+      "address": "",
+      "clientPrivateKey": "",
+      "clientPublicKey": "",
+      "derpMapUrl": "",
+      "exitNode": false,
+      "exitDns": "",
+      "apps": [],
+      "serverAddress": "127.0.0.1",
+      "serverPort": 1080,
+      "name": "",
+      "customOutboundJson": "",
+      "customConfigJson": ""
+    },
+    "fields": {
+      "address": "java.lang.String",
+      "clientPrivateKey": "java.lang.String",
+      "clientPublicKey": "java.lang.String",
+      "derpMapUrl": "java.lang.String",
+      "exitNode": "java.lang.Boolean",
+      "exitDns": "java.lang.String",
+      "apps": "java.util.List",
+      "serverAddress": "java.lang.String",
+      "serverPort": "java.lang.Integer",
+      "name": "java.lang.String",
+      "customOutboundJson": "java.lang.String",
+      "customConfigJson": "java.lang.String",
+      "finalAddress": "java.lang.String",
+      "finalPort": "int"
+    }
   }
 ]

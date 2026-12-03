@@ -24,6 +24,8 @@ import xyz.nekobyte.nekobox.fmt.KryoConverters
 import xyz.nekobyte.nekobox.fmt.hysteria.isHysteria1
 import xyz.nekobyte.nekobox.fmt.internal.ChainBean
 import xyz.nekobyte.nekobox.fmt.internal.isUsableChainHop
+import xyz.nekobyte.nekobox.fmt.tailcat.TailcatBean
+import xyz.nekobyte.nekobox.fmt.tailcat.TailcatIngest
 import xyz.nekobyte.nekobox.fmt.validateDnsRouting
 import xyz.nekobyte.nekobox.fmt.wireguard.checkWireGuardLimits
 import xyz.nekobyte.nekobox.group.GroupUpdater
@@ -40,6 +42,7 @@ import xyz.nekobyte.nekobox.ui.RestartPendingException
 import xyz.nekobyte.nekobox.ui.RestoreFailedException
 import xyz.nekobyte.nekobox.ui.RestoreTooLargeException
 import xyz.nekobyte.nekobox.ui.RouteChecks
+import xyz.nekobyte.nekobox.ui.StoredTailcatInvalidException
 import xyz.nekobyte.nekobox.ui.backupDocument
 import xyz.nekobyte.nekobox.ui.restoreBackup
 import java.io.Closeable
@@ -243,14 +246,14 @@ internal class AppApi(
             it.confirm()
             requireStopped()
             val content = it.objectValue("content")
-            requireApi(content.integer("version") == BackupFormatV2.VERSION.toLong(), "Only version-2 backups are supported")
+            requireBackupVersion(content)
             val profiles = it.flag("profiles")
             val rules = it.flag("rules")
             val settings = it.flag("settings")
             requireApi(profiles || rules || settings, "Select at least one backup section")
             requireApi((!profiles || (content.has("profiles") && content.has("groups"))) && (!rules || content.has("rules")) && (!settings || content.has("settings")), "A selected section is missing")
             val validate = object : BackupRestoreOperations {
-                override suspend fun replace(decoded: DecodedBackup, prepared: Closeable?, copy: (current: JSONObject) -> Unit): () -> Unit {
+                override suspend fun replace(decoded: DecodedBackup, prepared: Closeable?, copy: (current: JSONObject) -> Unit): suspend () -> Unit {
                     val profiles = decoded.profiles.orEmpty()
                     val groups = decoded.groups.orEmpty()
                     requireApi(profiles.all { profile -> profile.id > 0 && groups.any { group -> group.id == profile.groupId } }, "Invalid profile/group references")
@@ -260,12 +263,14 @@ internal class AppApi(
                     return {}
                 }
             }
-            restoreBackup(content, profiles, rules, settings, validate)
+            ingesting { restoreBackup(content, profiles, rules, settings, validate) }
             val recoveryId = try {
                 // A screen restore may run first; the service still has to be stopped when this one writes.
                 BackupRecovery(context).restore(content, BackupSections(profiles, rules, settings), confirmStopped = { requireStopped() }) { requireStopped() }
             } catch (e: RestartPendingException) {
                 reject("restart_pending", e.message.orEmpty())
+            } catch (e: StoredTailcatInvalidException) {
+                reject("invalid_parameters", e.message.orEmpty())
             } catch (e: RestoreTooLargeException) {
                 reject("invalid_parameters", "${e.message}; nothing was changed")
             } catch (e: RestoreFailedException) {
@@ -277,7 +282,7 @@ internal class AppApi(
         }
         command("backup.inspect", "Decode and validate backup sections without restoring or replacing data", "content") {
             val content = it.objectValue("content")
-            requireApi(content.integer("version") == BackupFormatV2.VERSION.toLong(), "Only version-2 backups are supported")
+            requireBackupVersion(content)
             JSONObject().put("profiles", content.optJSONArray("profiles")?.let(BackupFormatV2::decodeProfiles)?.size ?: 0)
                 .put("groups", content.optJSONArray("groups")?.let(BackupFormatV2::decodeGroups)?.size ?: 0)
                 .put("rules", content.optJSONArray("rules")?.let(BackupFormatV2::decodeRules)?.size ?: 0)
@@ -392,7 +397,7 @@ internal class AppApi(
             val bean = descriptor.beanClass.getDeclaredConstructor().newInstance().apply { initializeDefaultValues() }
             ApiBean.patch(bean, it.objectValue("configuration"))
             validateBean(bean)
-            profileJson(ProfileManager.createProfile(target.id, bean), false)
+            profileJson(ingesting { ProfileManager.createProfile(target.id, bean) }, false)
         }
         command("profiles.update", "Patch protocol fields without replacing identity or traffic counters", "id configuration") {
             val profile = profile(it.positiveId())
@@ -403,6 +408,10 @@ internal class AppApi(
                 if (bean != profile.requireBean()) requireStopped()
                 requireApi(bean.exitNode == profile.tailscaleBean?.exitNode, "Use tailscale.exit to change the saved exit node")
                 TailscaleProfileStore.saveEditor(profile.id, profile.uuid, profile.tailscaleBean?.exitNode.orEmpty(), bean, false)
+            } else if (bean is TailcatBean) {
+                // Written only while the row is as it was read, as the editor saves: an app removed meanwhile stays removed.
+                val written = ingesting { ProfileManager.updateTailcatIfUnchanged(profile.id, (profile.requireBean() as TailcatBean).digest(), bean) }
+                if (!written) reject("conflict", "Profile changed; read it again before updating")
             } else {
                 // Keep counters committed while the configuration was decoded.
                 ProfileDatabase.instance.runInTransaction {
@@ -420,9 +429,9 @@ internal class AppApi(
             requireApi(source.canBuild(), "Archived profiles cannot be cloned")
             val target = group(it.positiveId("groupId"))
             requireApi(target.type == GroupType.BASIC, "Copy into a basic group")
-            val bean = source.requireBean().clone()
+            val bean = source.requireBean().cloneForNewProfile()
             if (it.has("name")) bean.name = it.text("name")
-            profileJson(ProfileManager.createProfile(target.id, bean), false)
+            profileJson(ingesting { ProfileManager.createProfile(target.id, bean) }, false)
         }
         command("profiles.import", "Parse share links and import their profiles as one batch", "groupId text") {
             val target = group(it.positiveId("groupId"))
@@ -430,7 +439,7 @@ internal class AppApi(
             val beans = parseProxies(it.text("text"))
             requireApi(beans.isNotEmpty() && beans.size <= 1000, "Import must contain 1..1000 profiles")
             beans.forEach { bean -> validateBean(bean) }
-            ProfileManager.createProfiles(target.id, beans)
+            ingesting { ProfileManager.createProfiles(target.id, beans) }
             JSONObject().put("created", beans.size).put("groupId", target.id)
         }
         command("profiles.export", "Export a profile share link or generated configuration", "id includeSecrets", "format") {
@@ -442,7 +451,10 @@ internal class AppApi(
                     JSONObject().put("text", profile.toStdLink())
                 }
 
-                "config" -> profile.exportConfig().let { (content, name) -> JSONObject().put("text", content).put("name", name) }
+                "config" -> {
+                    requireApi(profile.type != ProxyEntity.TYPE_TAILCAT, context.getString(R.string.tailcat_export_refused))
+                    profile.exportConfig().let { (content, name) -> JSONObject().put("text", content).put("name", name) }
+                }
 
                 else -> reject("invalid_parameters", "format must be link or config")
             }
@@ -450,6 +462,7 @@ internal class AppApi(
         command("profiles.select", "Select a profile, optionally switching the running service", "id", "apply") {
             val profile = profile(it.positiveId())
             requireApi(profile.canBuild(), "Archived profiles cannot run")
+            requireSelectable(profile)
             val old = DataStore.selectedProxy
             DataStore.selectedProxy = profile.id
             DataStore.configurationStore.awaitWrites()
@@ -637,6 +650,7 @@ internal class AppApi(
             requireStopped()
             val profile = profile(if (it.has("id")) it.positiveId() else DataStore.selectedProxy)
             requireApi(profile.canBuild(), "Archived profiles cannot run")
+            requireSelectable(profile)
             NetworkAutomation.unattendedStartBlocked()?.let { blocked -> reject("permission_required", blocked.name) }
             DataStore.selectedProxy = profile.id
             DataStore.configurationStore.awaitWrites()
@@ -652,7 +666,10 @@ internal class AppApi(
             if (state == BaseService.State.Idle) reject("service_unavailable", "The service connection is not ready")
             if (!state.canStop) reject("service_stopped", "Start the service before reloading it")
             val id = if (it.has("id")) {
-                profile(it.positiveId()).also { target -> requireApi(target.canBuild(), "Unsupported profiles cannot run") }.id
+                profile(it.positiveId()).also { target ->
+                    requireApi(target.canBuild(), "Unsupported profiles cannot run")
+                    requireSelectable(target)
+                }.id
             } else {
                 -1L
             }
@@ -690,7 +707,11 @@ internal class AppApi(
                 val ssid = if (json.has("ssid")) json.text("ssid") else ""
                 requireApi(kind != NetworkAutomation.Kind.SSID || ssid.isNotBlank(), "SSID rules need a name")
                 val id = if (json.has("profileId")) json.integer("profileId") else -1L
-                if (id > 0) profile(id)
+                if (id > 0) {
+                    val target = profile(id)
+                    requireApi(target.canBuild(), "Unsupported profiles cannot run")
+                    requireSelectable(target)
+                }
                 requireApi(id == -1L || id > 0, "Invalid automation profileId")
                 NetworkAutomation.Rule(kind, ssid, action, id)
             }
@@ -842,6 +863,19 @@ internal class AppApi(
         put("landingProxy", group.landingProxy)
         if (secrets) group.subscription?.let { put("subscription", ApiBean.encode(it)) }
     }
+
+    // A version restore reads, as restore checks it: an Int, so 4294967298 is not 2 truncated.
+    private fun requireBackupVersion(content: JSONObject) = requireApi(content.opt("version").let { it is Int && BackupFormatV2.readable(it) }, "Only version-2 and version-3 backups are supported")
+
+    private fun requireSelectable(profile: ProxyEntity) = requireApi(profile.isSelectable(), context.getString(R.string.tailcat_not_selectable))
+
+    // Ingestion refusals have fixed texts without the address or the key, so the caller may see them.
+    private inline fun <T> ingesting(store: () -> T): T = try {
+        store()
+    } catch (e: TailcatIngest.Refused) {
+        reject("invalid_parameters", e.message.orEmpty())
+    }
+
     internal fun validateBean(bean: AbstractBean, editingId: Long = 0L, lookup: (Long) -> ProxyEntity = ::profile) {
         requireApi(!bean.isHysteria1(), context.getString(R.string.hysteria1_retired))
         requireApi(bean.serverPort in 1..65535, "serverPort must be 1..65535")
@@ -866,6 +900,8 @@ internal class AppApi(
         }
         // The WireGuard and AmneziaWG bounds that imports and the editor apply, so the API stores nothing they refuse.
         runCatching { bean.checkWireGuardLimits() }.exceptionOrNull()?.let { reject("invalid_parameters", it.readableMessage) }
+        // What needs no sidecar; storing the profile runs the rest of the Tailcat checks.
+        if (bean is TailcatBean) ingesting { TailcatIngest.checkSyntax(bean) }
         // Exercise the persisted format before accepting a bean, without starting a core.
         KryoConverters.serialize(bean)
     }

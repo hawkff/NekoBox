@@ -111,6 +111,7 @@ class NekoBoxConnection(
         fun cbSelectorUpdate(id: Long) {}
         fun cbTailscaleStatus(sessionId: Long, sequence: Long, json: String) {}
         fun cbTailscaleResult(sessionId: Long, requestId: Long, json: String) {}
+        fun cbTailcatStates(json: String) {}
 
         fun stateChanged(state: BaseService.State, profileName: String?, msg: String?)
 
@@ -175,6 +176,8 @@ class NekoBoxConnection(
         override fun missingPlugin(profileName: String, pluginName: String) {
             deliver { it.missingPlugin(profileName, pluginName) }
         }
+
+        override fun cbTailcatStates(json: String) = deliver { it.cbTailcatStates(json) }
     }
 
     private var binder: IBinder? = null

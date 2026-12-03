@@ -19,6 +19,7 @@ import xyz.nekobyte.nekobox.fmt.shadowsocks.parseShadowsocks
 import xyz.nekobyte.nekobox.fmt.shadowsocksr.parseShadowsocksR
 import xyz.nekobyte.nekobox.fmt.snell.parseSnell
 import xyz.nekobyte.nekobox.fmt.socks.parseSOCKS
+import xyz.nekobyte.nekobox.fmt.tailcat.TailcatIngest
 import xyz.nekobyte.nekobox.fmt.trojan.parseTrojan
 import xyz.nekobyte.nekobox.fmt.tuic.parseTuic
 import xyz.nekobyte.nekobox.fmt.v2ray.carriesCertificateChecks
@@ -215,7 +216,7 @@ suspend fun parseProxies(text: String, report: ImportReport? = null): List<Abstr
     // treat the input as a subscription if NO profiles parsed at all.
     var subscriptionCandidate: String? = null
 
-    fun String.parseLink(entities: ArrayList<AbstractBean>, pass: ImportReport) {
+    suspend fun String.parseLink(entities: ArrayList<AbstractBean>, pass: ImportReport) {
         if (startsWith("clash://install-config?") || startsWith("sn://subscription?")) {
             throw SubscriptionFoundException(this)
         }
@@ -364,9 +365,13 @@ suspend fun parseProxies(text: String, report: ImportReport? = null): List<Abstr
             }.onFailure {
                 Logs.w("AmneziaVPN parser rejected input")
             }
+        } else {
+            // A bare Tailcat address has no scheme; one that upstream's parser refuses stays unparsed.
+            TailcatIngest.parseAddress(this)?.let(entities::add)
         }
         if (entities.size == parsed) {
-            linkNodeScheme(this)?.let { pass.failed += it }
+            // A bare Tailcat address that did not import is a failed node, counted without its text.
+            (linkNodeScheme(this) ?: "tailcat".takeIf { TailcatIngest.isAddressShaped(this) })?.let { pass.failed += it }
         } else if (dropsFragmentMask(this, entities.last())) {
             pass.dropped += ImportPreview.Section.FRAGMENT
         }

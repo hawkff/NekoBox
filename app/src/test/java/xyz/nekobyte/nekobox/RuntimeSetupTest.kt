@@ -5,6 +5,7 @@ import android.app.NotificationManager
 import android.content.ComponentName
 import android.content.Context
 import android.content.pm.PackageManager
+import android.net.LinkProperties
 import android.net.Network
 import android.os.Build
 import kotlinx.coroutines.runBlocking
@@ -90,6 +91,12 @@ class RuntimeSetupTest {
                 val callback = manager.networkCallbacks.single()
                 callback.onAvailable(network)
                 assertEquals(network, received.last())
+                // Address changes of the current network are passed on; another network's are not.
+                val seen = received.size
+                callback.onLinkPropertiesChanged(network, LinkProperties())
+                assertEquals(listOf(network), received.drop(seen))
+                callback.onLinkPropertiesChanged(ShadowNetwork.newInstance(43), LinkProperties())
+                assertEquals(seen + 1, received.size)
 
                 DefaultNetworkListener.start(second) { received += it }
                 assertEquals(1, manager.networkCallbacks.size)

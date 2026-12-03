@@ -12,4 +12,6 @@ oneway interface INekoBoxServiceCallback {
   void cbSelectorUpdate(long id);
   void cbTailscaleStatus(long sessionId, long sequence, String json);
   void cbTailscaleResult(long sessionId, long requestId, String json);
+  // Appended: INekoBoxService.tailcatStates() as it is now.
+  void cbTailcatStates(String json);
 }

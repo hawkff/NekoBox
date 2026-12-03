@@ -86,6 +86,7 @@ import xyz.nekobyte.nekobox.fmt.AbstractBean
 import xyz.nekobyte.nekobox.fmt.ProxyLines
 import xyz.nekobyte.nekobox.fmt.internal.ChainBean
 import xyz.nekobyte.nekobox.fmt.internal.chainContains
+import xyz.nekobyte.nekobox.fmt.internal.chainHopRefusal
 import xyz.nekobyte.nekobox.fmt.internal.chainHops
 import xyz.nekobyte.nekobox.group.GroupUpdater
 import xyz.nekobyte.nekobox.group.ImportPreview
@@ -125,6 +126,7 @@ import xyz.nekobyte.nekobox.ui.profile.ShadowsocksRSettingsActivity
 import xyz.nekobyte.nekobox.ui.profile.ShadowsocksSettingsActivity
 import xyz.nekobyte.nekobox.ui.profile.SnellSettingsActivity
 import xyz.nekobyte.nekobox.ui.profile.SocksSettingsActivity
+import xyz.nekobyte.nekobox.ui.profile.TailcatSettingsActivity
 import xyz.nekobyte.nekobox.ui.profile.TailscaleSettingsActivity
 import xyz.nekobyte.nekobox.ui.profile.TrojanSettingsActivity
 import xyz.nekobyte.nekobox.ui.profile.TuicSettingsActivity
@@ -160,6 +162,9 @@ open class ConfigurationFragment @JvmOverloads constructor(
 
     interface SelectCallback {
         fun returnProfile(profileId: Long)
+
+        /** Whether the picker lists [profile]. */
+        fun offers(profile: ProxyEntity) = true
     }
 
     private companion object {
@@ -867,7 +872,9 @@ open class ConfigurationFragment @JvmOverloads constructor(
             MaterialAlertDialogBuilder(requireContext())
                 .setTitle(R.string.import_preview_title)
                 .setMessage(describe(preview))
-                .setPositiveButton(R.string.import_preview_confirm) { _, _ -> runOnDefaultDispatcher { import(proxies) } }
+                .setPositiveButton(R.string.import_preview_confirm) { _, _ ->
+                    runOnDefaultDispatcher { storeOrExplain({ onMainDispatcher { snackbar(it).show() } }) { import(proxies) } }
+                }
                 .setNegativeButton(android.R.string.cancel, null)
                 .show()
         }
@@ -1193,6 +1200,10 @@ open class ConfigurationFragment @JvmOverloads constructor(
             val group = ProfileDatabase.groupDao.getById(groupId) ?: return@runOnDefaultDispatcher
             val previous = group.landingProxy
             val proxy = if (profileId > 0L) ProfileManager.getProfile(profileId) else null
+            proxy?.chainHopRefusal()?.let {
+                onMainDispatcher { snackbar(it).show() }
+                return@runOnDefaultDispatcher
+            }
             GroupManager.updateGroup(group.apply { landingProxy = proxy?.id ?: -1L })
             reloadIfRunningIn(groupId)
             onMainDispatcher {
@@ -1426,6 +1437,10 @@ open class ConfigurationFragment @JvmOverloads constructor(
 
             R.id.action_new_tailscale -> {
                 startActivity(Intent(requireActivity(), TailscaleSettingsActivity::class.java))
+            }
+
+            R.id.action_new_tailcat -> {
+                startActivity(Intent(requireActivity(), TailcatSettingsActivity::class.java))
             }
 
             R.id.action_new_shadowtls -> {

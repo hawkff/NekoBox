@@ -28,6 +28,9 @@ func TestGeneratedApplicationConfigs(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// As the app sets it at core init: Tailcat profiles build a tailcat outbound.
+	SetTailcatOutboundEnabled(true)
+	t.Cleanup(func() { SetTailcatOutboundEnabled(false) })
 	// geoip: and geosite: rule sets read the databases the app unpacks from its assets.
 	assets := os.Getenv("NEKOBOX_ASSETS_DIR")
 	if assets == "" {

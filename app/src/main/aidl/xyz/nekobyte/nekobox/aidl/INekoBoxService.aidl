@@ -49,11 +49,20 @@ interface INekoBoxService {
 
   // Appended: methods keep their transaction numbers.
   // Connection test of a profile with WireGuard or AmneziaWG hops through its running outbound, a server keeping one
-  // session per client key: for the path the caller was asked to test, by its fingerprint (ConfigBuildResult.paths of
+  // session per client key, or of a Tailcat profile, whose device key runs in one sidecar (testUrl its status
+  // responder): for the path the caller was asked to test, by its fingerprint (ConfigBuildResult.paths of
   // the caller's prepared config), with the caller's [testUrl] and [timeoutMs]. JSON {"result": ...}: "tested" with "latencyMs" and "answer" (answerUrl read
   // through that outbound, missing when it could not be read); "not_running" when the config has no path for the
   // profile; "other_settings" when it runs other saved settings of it; "unverifiable" when its path or the caller's
   // cannot be compared, or only how the path runs differs; "stopping" when the core is not running; "no_handshake"
   // when the test timed out on a server of the path that completed no handshake; "failed" with "error".
   String testWireGuardProfile(long profileId, String fingerprint, String answerUrl, String testUrl, int timeoutMs);
+
+  // Whether the VPN is stopped for good: no tunnel kept by the kill switch and no restart on its way. Only then may a
+  // Tailcat connection test's sidecar leave without socket protection.
+  boolean stoppedWithoutTunnel();
+
+  // Why each Tailcat profile of the connected service does not serve its apps, as JSON {"<profile id>": "<reason>"},
+  // fixed words without addresses or keys; {} while the service is not connected. cbTailcatStates tells each change.
+  String tailcatStates();
 }

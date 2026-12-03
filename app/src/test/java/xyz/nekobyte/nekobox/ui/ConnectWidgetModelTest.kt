@@ -9,6 +9,7 @@ import xyz.nekobyte.nekobox.bg.BaseService.State
 import xyz.nekobyte.nekobox.database.ProxyEntity
 import xyz.nekobyte.nekobox.fmt.ArchivedBean
 import xyz.nekobyte.nekobox.fmt.socks.SOCKSBean
+import xyz.nekobyte.nekobox.fmt.tailcat.TailcatBean
 
 class ConnectWidgetModelTest {
     @Test
@@ -44,6 +45,13 @@ class ConnectWidgetModelTest {
     fun archivedProfilesAreNotOffered() {
         val archived = ProxyEntity(id = 7).putBean(ArchivedBean(7, byteArrayOf()))
         assertEquals(listOf(5L), widgetChipProfiles(listOf(7L, 5L), listOf(archived, socks(5))).map { it.id })
+    }
+
+    @Test
+    fun tailcatProfilesAreNotOffered() {
+        // It runs beside the selected profile; a chip would make it the selected one.
+        val tailcat = ProxyEntity(id = 7).putBean(TailcatBean().apply { initializeDefaultValues() })
+        assertEquals(listOf(5L), widgetChipProfiles(listOf(7L, 5L), listOf(tailcat, socks(5))).map { it.id })
     }
 
     @Test

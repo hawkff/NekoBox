@@ -1,6 +1,8 @@
 package xyz.nekobyte.nekobox.database
 
 import android.database.sqlite.SQLiteCantOpenDatabaseException
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import xyz.nekobyte.nekobox.GroupType
 import xyz.nekobyte.nekobox.NekoBox
 import xyz.nekobyte.nekobox.R
@@ -8,6 +10,8 @@ import xyz.nekobyte.nekobox.aidl.TrafficData
 import xyz.nekobyte.nekobox.fmt.AbstractBean
 import xyz.nekobyte.nekobox.fmt.KryoConverters
 import xyz.nekobyte.nekobox.fmt.buildConfig
+import xyz.nekobyte.nekobox.fmt.tailcat.TailcatBean
+import xyz.nekobyte.nekobox.fmt.tailcat.TailcatIngest
 import xyz.nekobyte.nekobox.fmt.tailscale.pruneTailscaleState
 import xyz.nekobyte.nekobox.ktx.Logs
 import xyz.nekobyte.nekobox.ktx.app
@@ -147,30 +151,91 @@ object ProfileManager {
 
     suspend fun createProfile(groupId: Long, bean: AbstractBean): ProxyEntity {
         bean.applyDefaultValues()
-
-        val profile = ProxyEntity(groupId = groupId).apply {
-            id = 0
-            putBean(bean)
-            userOrder = ProfileDatabase.proxyDao.nextOrder(groupId) ?: 1
+        val profile = ingested(bean, 0L) {
+            ProxyEntity(groupId = groupId).apply {
+                id = 0
+                putBean(bean)
+                userOrder = ProfileDatabase.proxyDao.nextOrder(groupId) ?: 1
+                id = ProfileDatabase.proxyDao.addProxy(this)
+            }
         }
-        profile.id = ProfileDatabase.proxyDao.addProxy(profile)
         iterator { onAdd(profile) }
         return profile
     }
 
+    // Tailcat app lists are checked against the stored ones and written in one step each, so two saves cannot both pass.
+    private val tailcatGrants = Mutex()
+
+    /**
+     * Normalizes [bean] (TailcatIngest) and runs [write]. For a Tailcat bean, the check that no Tailcat profile other
+     * than [id] lists one of its apps, by name or UID, reads the list ingestion leaves, and it and [write] run under one
+     * lock. Refuses with TailcatIngest.Refused. A Tailcat profile's settings [write] changed tell the service
+     * (revokingTailcatChanges), so a running VPN drops an app removed from it.
+     */
+    suspend fun <T> ingested(bean: AbstractBean, id: Long, write: suspend () -> T): T {
+        if (bean !is TailcatBean) return write()
+        return tailcatGrants.withLock {
+            TailcatIngest.normalize(bean)
+            TailcatIngest.appConflict(bean.apps!!, id)?.let { throw TailcatIngest.Refused(it) }
+            revokingTailcatChanges { write() }
+        }
+    }
+
+    private fun storedTailcat(id: Long) = ProfileDatabase.proxyDao.getById(id)?.takeIf { it.type == ProxyEntity.TYPE_TAILCAT }?.requireBean() as? TailcatBean
+
+    /**
+     * Writes [edited] over the Tailcat profile [id] while it is still as [approved] (its settings' digest) was read:
+     * an API revocation or a subscription refresh meanwhile is never written over. False when it changed or is gone, and
+     * nothing is written.
+     */
+    suspend fun updateTailcatIfUnchanged(id: Long, approved: ByteArray, edited: TailcatBean): Boolean {
+        fun same() = storedTailcat(id)?.digest()?.contentEquals(approved) == true
+        if (!same()) return false
+        val saved = ingested(edited, id) {
+            ProfileDatabase.instance.runInTransaction(Callable { if (same()) ProfileDatabase.proxyDao.updateBean(id, edited) else null })
+        } ?: return false
+        postUpdate(saved)
+        return true
+    }
+
+    /**
+     * Adds [apps] to the Tailcat profile [id] while it is still [approved], as a refusal showed it: the stored settings
+     * with these apps more, never the approved copy. False when it changed or is gone, and nothing is written.
+     */
+    suspend fun addTailcatApps(id: Long, approved: TailcatBean, apps: List<String>): Boolean {
+        val approvedAs = approved.digest()
+        // The copy the edit starts from must itself be the approved one: read and compared once more when written.
+        val current = storedTailcat(id)?.takeIf { it.digest().contentEquals(approvedAs) } ?: return false
+        return updateTailcatIfUnchanged(id, approvedAs, current.clone().apply { this.apps = this.apps.orEmpty() + apps })
+    }
+
     suspend fun createProfiles(groupId: Long, beans: List<AbstractBean>) {
         if (beans.isEmpty()) return
-        ProfileDatabase.instance.runInTransaction {
-            val firstOrder = ProfileDatabase.proxyDao.nextOrder(groupId) ?: 1L
-            ProfileDatabase.proxyDao.insert(
-                beans.mapIndexed { index, bean ->
-                    ProxyEntity(groupId = groupId, userOrder = firstOrder + index)
-                        .putBean(bean.applyDefaultValues())
-                },
-            )
+        TailcatIngest.normalizeAll(beans)
+        tailcatGrants.withLock {
+            // Imports bring no app lists; any that come are checked against the stored ones and each other.
+            val granted = beans.filterIsInstance<TailcatBean>().filter { !it.apps.isNullOrEmpty() }
+            granted.forEachIndexed { index, bean ->
+                TailcatIngest.appConflict(bean.apps!!, 0L, granted.take(index))?.let { throw TailcatIngest.Refused(it) }
+            }
+            ProfileDatabase.instance.runInTransaction {
+                val firstOrder = ProfileDatabase.proxyDao.nextOrder(groupId) ?: 1L
+                ProfileDatabase.proxyDao.insert(
+                    beans.mapIndexed { index, bean ->
+                        ProxyEntity(groupId = groupId, userOrder = firstOrder + index)
+                            .putBean(bean.applyDefaultValues())
+                    },
+                )
+            }
         }
         GroupManager.postReload(groupId)
     }
+
+    /**
+     * An editor's save: [bean] becomes the settings of the stored row [id], which keeps its traffic and test result.
+     * Null when the row is gone.
+     */
+    suspend fun updateBean(id: Long, bean: AbstractBean): ProxyEntity? = ingested(bean, id) { ProfileDatabase.proxyDao.updateBean(id, bean) }
 
     // A probe may finish after an edit, subscription refresh or restore.
     internal suspend fun updateTestResults(results: List<ProfileTestResult>) {
@@ -221,12 +286,34 @@ object ProfileManager {
         ProfileDatabase.proxyDao.addLifetimeTraffic(profileId, rxDelta, txDelta)
     }
 
+    /**
+     * Runs [change]. A Tailcat profile runs beside the selected profile whenever the VPN does, with the settings it had
+     * when the VPN started: when [change] removed one, or changed its settings (its apps, or the computer, which clears
+     * them), the service is told (NekoBox.tailcatChanged), whatever this process last heard of its state, which can be
+     * old. A running VPN reloads, which drops the UID permits and the sidecar at once; anything else ignores it.
+     */
+    internal inline fun <T> revokingTailcatChanges(change: () -> T): T {
+        val before = tailcatDigests()
+        val result = change()
+        if (before.isNotEmpty()) {
+            val after = tailcatDigests()
+            if (before.any { (id, digest) -> id !in after || !(after[id] contentEquals digest) }) NekoBox.tailcatChanged()
+        }
+        return result
+    }
+
+    // The settings of each Tailcat profile (TailcatBean.digest), by id; an archive under its type has none.
+    internal fun tailcatDigests(): Map<Long, ByteArray?> = ProfileDatabase.proxyDao.getEntities(ProfileDatabase.proxyDao.getIdsByType(ProxyEntity.TYPE_TAILCAT))
+        .associate { it.id to (it.requireBean() as? TailcatBean)?.digest() }
+
     suspend fun deleteProfiles(profiles: List<ProxyEntity>) {
         if (profiles.isEmpty()) return
         val ids = profiles.map { it.id }
         var deleted = 0
-        ProfileDatabase.instance.runInTransaction {
-            ids.chunked(500).forEach { deleted += ProfileDatabase.proxyDao.deleteByIds(it) }
+        revokingTailcatChanges {
+            ProfileDatabase.instance.runInTransaction {
+                ids.chunked(500).forEach { deleted += ProfileDatabase.proxyDao.deleteByIds(it) }
+            }
         }
         if (deleted > 0 && DataStore.selectedProxy in ids) {
             DataStore.selectedProxy = 0L
@@ -237,7 +324,7 @@ object ProfileManager {
     }
 
     suspend fun deleteProfile(groupId: Long, profileId: Long) {
-        if (ProfileDatabase.proxyDao.deleteById(profileId) == 0) return
+        if (revokingTailcatChanges { ProfileDatabase.proxyDao.deleteById(profileId) } == 0) return
         if (DataStore.selectedProxy == profileId) {
             DataStore.selectedProxy = 0L
         }
@@ -260,7 +347,8 @@ object ProfileManager {
         }
     }
 
-    fun getProfiles(profileIds: List<Long>): List<ProxyEntity> {
+    /** The profiles of [profileIds] that exist; null when they could not be read. */
+    fun getProfiles(profileIds: List<Long>): List<ProxyEntity>? {
         if (profileIds.isEmpty()) return listOf()
         return try {
             ProfileDatabase.proxyDao.getEntities(profileIds)
@@ -268,7 +356,7 @@ object ProfileManager {
             throw IOException(ex)
         } catch (ex: SQLException) {
             Logs.w(ex)
-            listOf()
+            null
         }
     }
 
@@ -302,6 +390,33 @@ object ProfileManager {
     suspend fun updateRule(rule: RuleEntity) {
         ProfileDatabase.rulesDao.updateRule(rule)
         ruleIterator { onUpdated(rule) }
+    }
+
+    /** How [saveRuleToExistingTarget] ended. */
+    enum class RuleSave { STORED, TARGET_GONE, TARGET_CHANGED }
+
+    /**
+     * Stores [rule], new or edited, while the profile it sends traffic to still exists (Proxy, Bypass and Block always
+     * do) and, with [targetAs], still has those serialized settings, as the user confirmed them; checked in the write's
+     * own transaction. Nothing is stored otherwise.
+     */
+    suspend fun saveRuleToExistingTarget(rule: RuleEntity, targetAs: ByteArray? = null): RuleSave {
+        val created = rule.id == 0L
+        val result = ProfileDatabase.instance.runInTransaction(
+            Callable {
+                val target = if (rule.outbound > 0L) ProfileDatabase.proxyDao.getById(rule.outbound) ?: return@Callable RuleSave.TARGET_GONE else null
+                if (targetAs != null && target?.let { KryoConverters.serialize(it.requireBean()).contentEquals(targetAs) } != true) return@Callable RuleSave.TARGET_CHANGED
+                if (created) {
+                    rule.userOrder = ProfileDatabase.rulesDao.nextOrder() ?: 1
+                    rule.id = ProfileDatabase.rulesDao.createRule(rule)
+                } else {
+                    ProfileDatabase.rulesDao.updateRule(rule)
+                }
+                RuleSave.STORED
+            },
+        )
+        if (result == RuleSave.STORED) ruleIterator { if (created) onAdd(rule) else onUpdated(rule) }
+        return result
     }
 
     suspend fun deleteRule(ruleId: Long) {

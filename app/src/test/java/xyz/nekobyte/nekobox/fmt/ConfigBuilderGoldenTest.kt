@@ -1053,7 +1053,8 @@ class ConfigBuilderGoldenTest {
         // A login written into the config is the same at every start.
         assertNull(local("""{"inbounds":[{"type":"mixed","tag":"$TAG_MIXED","listen":"127.0.0.1","listen_port":2091,"users":[{"username":"${Key.MIXED_USERNAME}","password":"mine"}]}]}"""))
         assertNull(local("{}"))
-        assertNull(local("not a config"))
+        // What the app cannot read is refused, not forwarded unchecked.
+        assertTrue(assertThrows(IllegalArgumentException::class.java) { local("not a config") }.message!!.contains("not valid JSON"))
     }
 
     private fun addGroup(isSelector: Boolean = false, autoSelect: Boolean = false) = ConfigBuilderTestEnv.io {

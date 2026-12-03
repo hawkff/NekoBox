@@ -59,7 +59,7 @@ class BackupRestoreCoordinatorTest {
     @Test
     fun anUnsupportedVersionIsRefusedByPreviewAndRestoreWithoutAnyWrite() = runTest {
         // Only a missing version means version 1; one written as 2.5, "2" or null is not a version this app wrote.
-        for (version in listOf<Any>(0, 3, 4, 99, 2.5, "2", JSONObject.NULL)) {
+        for (version in listOf<Any>(0, 4, 99, 2.5, "2", JSONObject.NULL)) {
             val content = backup(BackupFormatV2.VERSION).put("version", version)
             assertThrows("$version", IllegalStateException::class.java) { previewBackup(content) }
             val operations = FakeOperations()
@@ -345,7 +345,7 @@ class BackupRestoreCoordinatorTest {
         var rules = listOf(RuleEntity(id = 902L, name = "existing-rule"))
         var settings = listOf(KeyValuePair("existing-setting").put("existing-value"))
 
-        override suspend fun replace(decoded: DecodedBackup, prepared: Closeable?, copy: (current: JSONObject) -> Unit): () -> Unit {
+        override suspend fun replace(decoded: DecodedBackup, prepared: Closeable?, copy: (current: JSONObject) -> Unit): suspend () -> Unit {
             decoded.profiles?.let {
                 calls += "profiles"
                 failIfRequested("profiles")

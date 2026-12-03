@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
-<resources>
+<resources xmlns:tools="http://schemas.android.com/tools">
     <string name="app_name" translatable="false">NekoBox</string>
     <string name="github">Source code</string>
     <string name="app_version">Version</string>
@@ -260,6 +260,7 @@
     <string name="action_wireguard" translatable="false">WireGuard</string>
     <string name="action_amneziawg" translatable="false">AmneziaWG</string>
     <string name="action_tailscale" translatable="false">Tailscale</string>
+    <string name="action_tailcat" translatable="false">Tailcat</string>
     <string name="action_tuic" translatable="false">TUIC</string>
     <string name="action_juicity" translatable="false">Juicity</string>
     <string name="proxy_chain">Proxy chain</string>
@@ -479,6 +480,9 @@
     <string name="connection_test_disconnect">Disconnect the VPN to test this profile separately</string>
     <string name="connection_test_wireguard_in_use">The VPN or another connection test uses a WireGuard key pair of this profile. Try again when it ends</string>
     <string name="connection_test_wireguard_unknown_key">A WireGuard key of this profile cannot be read, so it cannot be tested</string>
+    <string name="connection_test_tailcat_key_in_use">The VPN or another connection test uses this profile\'s device key. Try again when it ends</string>
+    <string name="connection_test_tailcat_not_started">Tailcat could not start for this test</string>
+    <string name="connection_test_tailcat_stopped">Tailcat stopped during this test</string>
     <string name="vpn_wireguard_test_running">A connection test uses a WireGuard key pair of this profile. Connect again when it ends</string>
     <string name="vpn_wireguard_unknown_key">A WireGuard key in this configuration cannot be read. Check the keys of the profile and its custom JSON</string>
     <string name="wireguard_config_unreadable">The outbounds of this configuration cannot be read. Check its custom JSON</string>
@@ -658,6 +662,83 @@
     <string name="tailscale_amnezia_wg_sum">Paste the JSON that tailscale awg get prints on a node of this tailnet. Every node this one reaches needs the same settings. Empty keeps plain WireGuard.</string>
     <string name="tailscale_amnezia_wg_invalid">Invalid AmneziaWG settings: %s</string>
     <string name="tailscale_only_tcp_443_sum">Relay all peer traffic over TCP 443 and send no UDP. Required for a chain in front of Tailscale, otherwise direct peer connections leave from this device.</string>
+    <string name="tailcat_not_selectable">Tailcat works beside the selected profile. Its apps reach it by themselves.</string>
+    <string name="tailcat_needs_vpn">Tailcat needs VPN mode: on the local proxy port apps cannot be told apart.</string>
+    <string name="tailcat_needs_android_10">Tailcat needs Android 10 or later: older versions cannot tell which app owns a connection.</string>
+    <string name="tailcat_full_config">Tailcat profiles do not run beside a full custom configuration.</string>
+    <string name="tailcat_app_conflict">%1$s is already in %2$s\'s apps.</string>
+    <string name="tailcat_key_shared">This device\'s key is already used by profile %s.</string>
+    <string name="tailcat_inert_line">Tailcat %1$s: %2$s</string>
+    <string name="tailcat_sidecar_missing">This build has no Tailcat support.</string>
+    <string name="tailcat_sidecar_down">Tailcat is not running, so its apps cannot reach the computer.</string>
+    <string name="tailcat_key_busy">This device\'s key is in use by a test. Reconnect to use the profile.</string>
+    <string name="tailcat_stopped">Stopped after repeated failures. Reconnect to try again.</string>
+    <string name="tailcat_relay_list_unavailable">Relay list unavailable. Tailcat tries again with the next connection.</string>
+    <string name="tailcat_apps_changing">One of its apps changed. Applying the change.</string>
+    <string name="tailcat_apps_unavailable">The installed apps cannot be read. Tailcat stays off until they can.</string>
+    <string name="tailcat_rule_refused">Rule %1$s: %2$s only accepts its own apps. The rest of what this rule matches is refused.</string>
+    <string name="tailcat_rule_custom_json">Rule %1$s: custom JSON cannot be combined with the Tailcat profile %2$s, so what this rule matches is refused.</string>
+    <string name="tailcat_exit_off">%s has Exit node off: only server.tailcat is reachable.</string>
+    <string name="tailcat_chain_hop">The Tailcat profile %s cannot be a hop of a chain, nor a group\'s first hop or exit.</string>
+    <string name="tailcat_export_refused">A Tailcat profile cannot be exported as a configuration.</string>
+    <string name="tailcat_export_dependent">Rule %1$s sends traffic to the Tailcat profile %2$s, which an exported configuration cannot carry.</string>
+    <string name="tailcat_custom_conflict">Custom configuration conflicts with the app list of the Tailcat profile %s. Remove the custom JSON that refers to it, or clear the profile\'s app list.</string>
+    <string name="tailcat_custom_reserved">Custom configuration changes what Tailcat keeps as built: the first route and DNS rules, the rules that name a Tailcat profile, the defaults, the FakeIP server or the tailcat outbounds. Remove that custom JSON, or remove the Tailcat profiles.</string>
+    <string name="tailcat_outbound_hand_written">Hand-written outbounds of type tailcat run only in debug builds. Tailcat profiles build their own.</string>
+    <string name="tailcat_address_invalid">This is not a Tailcat address.</string>
+    <string name="tailcat_address_legacy">This Tailcat address comes from an older tailcat. Use the address a current tailcat serve prints.</string>
+    <string name="tailcat_key_invalid">This device\'s key is not a valid Tailcat key.</string>
+    <string name="tailcat_relay_list_invalid">The relay list URL must be an https address without a user name or a fragment, at most 2048 characters long.</string>
+    <string name="tailcat_exit_dns_invalid">The DNS server behind the exit node must be an IP address.</string>
+    <string name="tailcat_app_invalid">An entry in the app list is not a package name.</string>
+    <string name="tailcat_unavailable">This build has no Tailcat support, so it cannot create Tailcat profiles.</string>
+    <string name="tailcat_check_failed">The Tailcat address could not be checked. Try again.</string>
+    <string name="tailcat_subscription_grants_dropped">Tailcat profiles with a new address (%d): their apps and device keys were removed.</string>
+    <string name="tailcat_intro">Reaches a computer that runs tailcat serve. Only the apps you pick can use it, by the name server.tailcat.</string>
+    <string name="tailcat_address">Tailcat address</string>
+    <string name="tailcat_address_set">Set. Whoever has it can connect to the computer.</string>
+    <string name="tailcat_apps">Apps that may use it</string>
+    <string name="tailcat_apps_none">No apps: this profile is off.</string>
+    <string name="tailcat_apps_outside_vpn">%s: the per-app VPN settings keep it out of the VPN, so NekoBox never sees its traffic.</string>
+    <string name="tailcat_key">This device\'s key</string>
+    <string name="tailcat_key_create">Create key</string>
+    <string name="tailcat_key_create_sum">Without a key, Tailcat makes a new one at each start.</string>
+    <string name="tailcat_key_sum" tools:ignore="TypographyDashes">%s\nAdd it to --allow on the computer. Tap to copy.</string>
+    <string name="tailcat_key_copied">Public key copied.</string>
+    <string name="tailcat_key_remove">Remove key</string>
+    <string name="tailcat_key_remove_confirm">Remove this device\'s key? A computer that allows only this key will refuse this device.</string>
+    <string name="tailcat_exit_node">Exit node</string>
+    <string name="tailcat_exit_node_sum">Off: only the computer\'s own ports. On: route rules may send these apps\' other traffic through the computer.</string>
+    <string name="tailcat_exit_dns">DNS server behind the exit node</string>
+    <string name="tailcat_exit_dns_sum">An IP address. Empty: 1.1.1.1.</string>
+    <string name="tailcat_relay_list">Relay list URL</string>
+    <string name="tailcat_relay_list_sum">Empty: tailcat\'s default list.</string>
+    <string name="tailcat_reload">Reconnect to apply this profile\'s changes.</string>
+    <string name="tailcat_allowed_app">%1$s: allowed for %2$s</string>
+    <string name="tailcat_refused_app">Refused: %1$s is not among %2$s\'s apps.</string>
+    <string name="tailcat_only_its_apps">Only %s\'s apps are sent there. Others are refused.</string>
+    <string name="tailcat_rule_helper">Only %s\'s apps are sent there. Others are refused for what this rule matches.</string>
+    <string name="tailcat_refused_reserved">Refused: no Tailcat profile answers this name.</string>
+    <string name="tailcat_refused_not_running">Refused: %s does not run, as none of its apps can use it.</string>
+    <string name="tailcat_rule_apps_outside">Only %2$s\'s apps can be sent there, and %1$s is not among them.</string>
+    <string name="tailcat_add_to_apps">Add to %s\'s apps</string>
+    <string name="tailcat_exit_rule">Send all traffic of these apps through this profile…</string>
+    <string name="tailcat_fake_address">Can\'t tell: FakeIP gives out this address for a name, and only the running VPN knows which. Ask about the name.</string>
+    <string name="route_destination_unknown">Can\'t tell</string>
+    <string name="tailcat_changed_meanwhile">This profile changed while you were editing it, so nothing was saved. It shows the stored settings now.</string>
+    <string name="route_target_gone">The profile this rule sends traffic to was removed. Pick another one.</string>
+    <string name="tailcat_target_changed">%s changed while this was open. Save the rule with it as it is now?</string>
+    <string name="tailcat_share_confirm">Anyone who gets this address can connect to your computer. Share it?</string>
+    <plurals name="tailcat_bulk_share">
+        <item quantity="one">This list contains %d Tailcat address. Anyone who gets it can connect to your computer. Share?</item>
+        <item quantity="other">This list contains %d Tailcat addresses. Anyone who gets them can connect to your computers. Share?</item>
+    </plurals>
+    <plurals name="tailcat_restore_keys">
+        <item quantity="one">This backup holds the device key of %d Tailcat profile. If the device it came from still uses it, the two will keep cutting each other off. Create a new key in the profile to avoid that.</item>
+        <item quantity="other">This backup holds the device keys of %d Tailcat profiles. If the device it came from still uses them, the two will keep cutting each other off. Create a new key in each profile to avoid that.</item>
+    </plurals>
+    <string name="tailcat_restore_archived">Archived Tailcat profiles lose their device keys and apps in every backup and export, the copy made before this restore included.</string>
+    <string name="restore_tailcat_stored_invalid">This device\'s Tailcat profile %1$s fails the current checks, so the copy made before the restore could not bring it back: %2$s Fix or delete it, then restore again.</string>
 
     <string name="tun_implementation">TUN implementation</string>
     <string name="resolve_destination">Resolve destination</string>

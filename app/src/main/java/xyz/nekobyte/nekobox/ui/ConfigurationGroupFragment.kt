@@ -30,6 +30,7 @@ import androidx.recyclerview.widget.GridLayoutManager
 import androidx.recyclerview.widget.ItemTouchHelper
 import androidx.recyclerview.widget.RecyclerView
 import com.google.android.material.card.MaterialCardView
+import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
@@ -53,6 +54,7 @@ import xyz.nekobyte.nekobox.databinding.LayoutProfileActionsBinding
 import xyz.nekobyte.nekobox.databinding.LayoutProfileBinding
 import xyz.nekobyte.nekobox.databinding.LayoutProfileListBinding
 import xyz.nekobyte.nekobox.databinding.LayoutProfileSectionBinding
+import xyz.nekobyte.nekobox.fmt.tailcat.TailcatBean
 import xyz.nekobyte.nekobox.fmt.toUniversalLink
 import xyz.nekobyte.nekobox.group.MullvadRelays
 import xyz.nekobyte.nekobox.ktx.EaseOut
@@ -72,6 +74,7 @@ import xyz.nekobyte.nekobox.ktx.runOnDefaultDispatcher
 import xyz.nekobyte.nekobox.ktx.scrollTo
 import xyz.nekobyte.nekobox.ktx.showAllowingStateLoss
 import xyz.nekobyte.nekobox.ktx.tryToShow
+import xyz.nekobyte.nekobox.utils.PackageCache
 import xyz.nekobyte.nekobox.widget.CardHighlight
 import xyz.nekobyte.nekobox.widget.QRCodeDialog
 import xyz.nekobyte.nekobox.widget.UndoSnackbarManager
@@ -572,6 +575,7 @@ class ConfigurationGroupFragment : Fragment() {
             rowAddress(profile),
             rowList(profile),
             profile.id in DataStore.favoriteSet,
+            TailcatRowStates.reasons[profile.id],
         )
 
         private fun profileStateStamp(contentStamp: Int, profileId: Long): Int {
@@ -1251,8 +1255,11 @@ class ConfigurationGroupFragment : Fragment() {
             }
         }
 
+        // A picker lists only what it offers, also for profiles added or changed while it is open.
+        private fun offered(profile: ProxyEntity) = !select || (activity as? ConfigurationFragment.SelectCallback)?.offers(profile) != false
+
         override suspend fun onAdd(profile: ProxyEntity) {
-            if (profile.groupId != proxyGroup.id) return
+            if (profile.groupId != proxyGroup.id || !onMainDispatcher { offered(profile) }) return
             onDefaultDispatcher { ServerCountries.lookUp(listOf(ProfileWords.serverIp(profile))) }
             onMainDispatcher {
                 if (disposed) return@onMainDispatcher
@@ -1264,7 +1271,7 @@ class ConfigurationGroupFragment : Fragment() {
         }
 
         override suspend fun onUpdated(profile: ProxyEntity, noTraffic: Boolean) {
-            if (profile.groupId != proxyGroup.id && !isFavorites) return
+            if ((profile.groupId != proxyGroup.id && !isFavorites) || !onMainDispatcher { offered(profile) }) return
             onDefaultDispatcher { ServerCountries.lookUp(listOf(ProfileWords.serverIp(profile))) }
             onMainDispatcher {
                 if (disposed || profile.id in pendingRemovalIds) return@onMainDispatcher
@@ -1408,6 +1415,7 @@ class ConfigurationGroupFragment : Fragment() {
             val groupId = proxyGroup.id
             val order = proxyGroup.order
             var answers = 0L
+            val picker = onMainDispatcher { activity as? ConfigurationFragment.SelectCallback }?.takeIf { select }
             val (newProfiles, newProfileIds, baseStamps) = onDefaultDispatcher {
                 var profiles = if (isFavorites) {
                     val ids = DataStore.favoriteProfiles
@@ -1416,6 +1424,7 @@ class ConfigurationGroupFragment : Fragment() {
                 } else {
                     ProfileDatabase.proxyDao.getByGroup(groupId)
                 }
+                if (picker != null) profiles = profiles.filter(picker::offers)
                 // The countries of where checked proxies leave from too, so their rows have them on the first bind.
                 val exits = DataStore.proxyExits.let { known -> profiles.mapNotNull { known[it.id] } }
                 ServerCountries.lookUp(profiles.map(ProfileWords::serverIp) + exits)
@@ -1464,8 +1473,8 @@ class ConfigurationGroupFragment : Fragment() {
     val reloadAccess = Mutex()
 
     /** Copies [text] and says whether it worked, on Home, the Proxies screen and in a picker alike. */
-    internal fun copyToClipboard(text: String) {
-        snackbar(if (NekoBox.trySetPrimaryClip(text)) R.string.action_export_msg else R.string.action_export_err).show()
+    internal fun copyToClipboard(text: String, sensitive: Boolean = false) {
+        snackbar(if (NekoBox.trySetPrimaryClip(text, sensitive)) R.string.action_export_msg else R.string.action_export_err).show()
     }
 
     /**
@@ -1502,9 +1511,20 @@ class ConfigurationGroupFragment : Fragment() {
     }
 
     // The address under the name, when settings ask for it; a nameless profile already shows it as its name. A
-    // checked proxy shows the address it leaves from instead.
-    private fun rowAddress(profile: ProxyEntity) = exitOf(profile)?.let { exit -> exitLabels.getOrPut(exit) { app.getString(R.string.proxies_exit, exit) } } ?: profile.displayAddress().takeIf {
+    // checked proxy shows the address it leaves from instead, and a Tailcat profile its name and apps.
+    private fun rowAddress(profile: ProxyEntity) = (profile.requireBean() as? TailcatBean)?.let(::tailcatLine) ?: exitOf(profile)?.let { exit -> exitLabels.getOrPut(exit) { app.getString(R.string.proxies_exit, exit) } } ?: profile.displayAddress().takeIf {
         (parentFragment as? ConfigurationFragment)?.alwaysShowAddress == true && !profile.requireBean().name.isNullOrBlank()
+    }
+
+    // server.tailcat and who may use it: one app by its name (once the installed apps are read), or how many.
+    private fun tailcatLine(bean: TailcatBean): String {
+        val apps = bean.apps.orEmpty()
+        val who = when {
+            apps.isEmpty() -> app.getString(R.string.tailcat_apps_none)
+            apps.size == 1 -> if (PackageCache.loaded.isLocked) apps.single() else PackageCache.loadLabel(apps.single())
+            else -> app.resources.getQuantityString(R.plurals.route_words_apps, apps.size, apps.size)
+        }
+        return "${TailcatBean.SERVER_NAME} · $who"
     }
 
     // Under the name: the country of the server's address, and the address.
@@ -1600,8 +1620,9 @@ class ConfigurationGroupFragment : Fragment() {
                 }
             }
 
-            if (!profile.canBuild()) {
-                // No config can be made of it. The exports sit in this submenu, out of reach of a removal by their own ids.
+            if (!profile.canBuild() || profile.type == ProxyEntity.TYPE_TAILCAT) {
+                // No config can be made of it, or none is exported (Tailcat's would carry the device key). The exports sit
+                // in this submenu, out of reach of a removal by their own ids.
                 popup.menu.removeItem(R.id.action_group_configuration)
             } else if (select) {
                 // A picker copies and shows codes. Rebuilt by Android, it puts a new list in place of the one that asked,
@@ -1642,15 +1663,19 @@ class ConfigurationGroupFragment : Fragment() {
         init {
             view.setOnClickListener {
                 val profileId = entity.id
-                if (select) {
-                    (requireActivity() as ConfigurationFragment.SelectCallback).returnProfile(profileId)
-                } else {
-                    selectProfile(profileId)
+                when {
+                    select -> (requireActivity() as ConfigurationFragment.SelectCallback).let { if (it.offers(entity)) it.returnProfile(profileId) }
+
+                    // A Tailcat profile runs beside the selected one for its own apps: a tap offers its editor.
+                    !entity.isSelectable() -> snackbar(R.string.tailcat_not_selectable).setAction(R.string.edit) { openSettings(it, profileId) }.show()
+
+                    else -> selectProfile(profileId)
                 }
             }
             profileStatus.setOnClickListener {
                 val profile = adapter?.profileById(entity.id) ?: return@setOnClickListener
-                if (profile.status == 3) alert(profile.error ?: "<?>").tryToShow()
+                // An inert reason in its place: the last test's error is not what the line shows.
+                if (profile.status == 3 && TailcatRowStates.reasons[profile.id] == null) alert(profile.error ?: "<?>").tryToShow()
             }
             profileStatus.isFocusable = false
             editButton?.setOnClickListener { openSettings(it, entity.id) }
@@ -1720,6 +1745,8 @@ class ConfigurationGroupFragment : Fragment() {
             }
             // In Favorites, Remove unpins, with Undo.
             if (isFavorites) popup.menu.removeItem(R.id.action_favorite)
+            val profile = adapter?.profileById(profileId)
+            if (profile?.isSelectable() == false) popup.menu.removeItem(R.string.proxies_connect)
             popup.menu.findItem(R.id.action_favorite)?.setTitle(favoriteTitle(profileId))
             val running = host.isRunningProfile(profileId)
             popup.menu.findItem(R.id.action_edit)?.isVisible = adapter?.profileById(profileId)?.haveSettings() == true
@@ -1784,9 +1811,11 @@ class ConfigurationGroupFragment : Fragment() {
             }
         }
 
-        private fun selectProfile(profileId: Long, connect: Boolean = false) {
+        // Selects the profile, and connects with [connect]; one that can't be the selected profile (Tailcat) is never written.
+        internal fun selectProfile(profileId: Long, connect: Boolean = false) {
             val host = parentFragment as? ConfigurationFragment ?: return
             val profile = adapter?.profileById(profileId) ?: return
+            if (!profile.isSelectable()) return snackbar(R.string.tailcat_not_selectable).show()
             runOnDefaultDispatcher {
                 if (DataStore.serviceState.canStop && runningGroupSelectsAutomatically(profile.groupId)) {
                     onMainDispatcher { if (host.isAdded) host.snackbar(R.string.auto_select_active).show() }
@@ -1934,6 +1963,11 @@ class ConfigurationGroupFragment : Fragment() {
                 val msg = Protocols.genFriendlyMsg(err)
                 profileStatus.text = if (msg != err) msg else getString(R.string.unavailable)
             }
+            // While the service runs, why a Tailcat profile does not serve its apps outweighs its last test.
+            TailcatRowStates.reasons[proxyEntity.id]?.let {
+                profileStatus.text = it
+                profileStatus.setTextColor(requireContext().getColorAttr(R.attr.testFailColor))
+            }
             // A screen reader hears a line's whole name, the country and city it leaves to the headers included.
             card.contentDescription = if (line) {
                 listOfNotNull(proxyEntity.displayName(), getString(R.string.favorite_mark).takeIf { favorite }, profileStatus.text?.toString()?.ifEmpty { null }).joinToString(", ")
@@ -1941,7 +1975,7 @@ class ConfigurationGroupFragment : Fragment() {
                 null
             }
             // Only a failed test has more to show, its error; the short line then answers a 48 dp tap.
-            val failed = proxyEntity.status == 3
+            val failed = proxyEntity.status == 3 && TailcatRowStates.reasons[proxyEntity.id] == null
             profileStatus.isClickable = failed
             card.touchDelegate = null
             if (failed) profileStatus.post { card.touchDelegate = statusTarget() }
@@ -1978,20 +2012,31 @@ class ConfigurationGroupFragment : Fragment() {
             highlight.breathe(connecting)
         }
 
-        private fun showCode(link: String, name: String) {
-            QRCodeDialog(link, name).showAllowingStateLoss(parentFragmentManager)
+        private fun showCode(link: String, name: String, secure: Boolean) {
+            QRCodeDialog(link, name, secure).showAllowingStateLoss(parentFragmentManager)
         }
 
         private fun handleShareMenu(item: MenuItem, profileId: Long): Boolean {
             val profile = adapter?.profileById(profileId) ?: return true
+            // Whoever gets a Tailcat address can connect to the computer: its codes and copies ask first, and a copy is
+            // sensitive. Archives under its type id count too, as their links carry the address.
+            val tailcat = profile.type == ProxyEntity.TYPE_TAILCAT
+            fun share(action: () -> Unit) {
+                if (!tailcat) return action()
+                MaterialAlertDialogBuilder(requireContext())
+                    .setMessage(R.string.tailcat_share_confirm)
+                    .setPositiveButton(R.string.share) { _, _ -> action() }
+                    .setNegativeButton(android.R.string.cancel, null)
+                    .show()
+            }
             try {
                 val name = profile.displayName().orEmpty()
                 when (item.itemId) {
                     R.id.action_favorite -> toggleFavorite(profileId)
-                    R.id.action_standard_qr -> showCode(profile.toStdLink(), name)
-                    R.id.action_standard_clipboard -> copyToClipboard(profile.toStdLink())
-                    R.id.action_universal_qr -> showCode(profile.requireBean().toUniversalLink(), name)
-                    R.id.action_universal_clipboard -> copyToClipboard(profile.requireBean().toUniversalLink())
+                    R.id.action_standard_qr -> profile.toStdLink().let { share { showCode(it, name, tailcat) } }
+                    R.id.action_standard_clipboard -> profile.toStdLink().let { share { copyToClipboard(it, tailcat) } }
+                    R.id.action_universal_qr -> profile.requireBean().toUniversalLink().let { share { showCode(it, name, tailcat) } }
+                    R.id.action_universal_clipboard -> profile.requireBean().toUniversalLink().let { share { copyToClipboard(it, tailcat) } }
                     R.id.action_config_export_clipboard -> exportProfileConfig(profileId, toFile = false)
                     R.id.action_config_export_file -> exportProfileConfig(profileId, toFile = true)
                 }

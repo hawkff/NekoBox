@@ -1,11 +1,14 @@
 package xyz.nekobyte.nekobox.ui
 
 import android.os.Parcel
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.parcelize.parcelableCreator
 import org.json.JSONArray
 import org.json.JSONObject
+import xyz.nekobyte.nekobox.Key
 import xyz.nekobyte.nekobox.bg.BaseService
 import xyz.nekobyte.nekobox.database.DataStore
 import xyz.nekobyte.nekobox.database.ProfileDatabase
@@ -14,6 +17,10 @@ import xyz.nekobyte.nekobox.database.ProxyGroup
 import xyz.nekobyte.nekobox.database.RuleEntity
 import xyz.nekobyte.nekobox.database.preference.KeyValuePair
 import xyz.nekobyte.nekobox.database.preference.PublicDatabase
+import xyz.nekobyte.nekobox.fmt.ArchivedBean
+import xyz.nekobyte.nekobox.fmt.storedTailcatProfiles
+import xyz.nekobyte.nekobox.fmt.tailcat.TailcatBean
+import xyz.nekobyte.nekobox.fmt.tailcat.TailcatIngest
 import xyz.nekobyte.nekobox.fmt.tailscale.acquireTailscaleState
 import xyz.nekobyte.nekobox.fmt.tailscale.profilesForBackup
 import xyz.nekobyte.nekobox.fmt.tailscale.recoverTailscaleRestore
@@ -33,6 +40,9 @@ internal interface BackupRestoreOperations {
      */
     suspend fun prepareProfiles(profiles: List<ProxyEntity>, confirmStopped: suspend () -> Unit = serviceNotRunning): Closeable = Closeable {}
 
+    /** The stored Tailcat profiles, archives left out: the copy made before a restore holds them. */
+    suspend fun tailcatProfiles(): List<ProxyEntity> = emptyList()
+
     /**
      * Replaces the sections of [decoded] in one write transaction, while [prepared] (from [prepareProfiles]) is held.
      * [copy] runs first inside it with all current data and may refuse by throwing. A failure before the commit rolls
@@ -41,7 +51,7 @@ internal interface BackupRestoreOperations {
      * either part. Another writer commits either before the transaction, and is in what [copy] gets, or after it.
      * Returns the work left after the commit, for the caller to run while [prepared] is still held.
      */
-    suspend fun replace(decoded: DecodedBackup, prepared: Closeable?, copy: (current: JSONObject) -> Unit): () -> Unit
+    suspend fun replace(decoded: DecodedBackup, prepared: Closeable?, copy: (current: JSONObject) -> Unit): suspend () -> Unit
 }
 
 /**
@@ -80,11 +90,14 @@ internal object DatabaseBackupRestoreOperations : BackupRestoreOperations {
         return TailscaleRestoreLease(ids, acquireTailscaleState(ids))
     }
 
-    override suspend fun replace(decoded: DecodedBackup, prepared: Closeable?, copy: (current: JSONObject) -> Unit): () -> Unit {
+    override suspend fun tailcatProfiles() = withContext(Dispatchers.IO) { storedTailcatProfiles() }
+
+    override suspend fun replace(decoded: DecodedBackup, prepared: Closeable?, copy: (current: JSONObject) -> Unit): suspend () -> Unit {
         // Earlier write-through settings land before the transaction, so they are in the copy.
         DataStore.configurationStore.awaitWrites()
         val staged = ArrayList<Long>()
         var orphans = emptySet<Long>()
+        var selectedBefore: KeyValuePair? = null
         try {
             // The settings database nests inside the profile database's transaction when settings are replaced; both
             // stay open from the copy's read to the replacement.
@@ -105,6 +118,9 @@ internal object DatabaseBackupRestoreOperations : BackupRestoreOperations {
                         // One that no longer reads is not kept: the settings cache could not hold it.
                         PublicDatabase.kvPairDao.insert(it + settings.filter { row -> BackupFormatV2.isDeviceOnly(row.key) && runCatching { row.validateValue() }.isSuccess })
                     }
+                    selectedBefore = settings.firstOrNull { it.key == Key.PROFILE_ID }
+                    // Settings commit with the profiles here; a profiles-only restore checks the selection after its commit.
+                    decoded.settings?.let { keepSelectionSelectable(selection(settings), selection(it)) }
                 }
                 if (decoded.settings != null) PublicDatabase.instance.runInTransaction(::copyAndReplace) else copyAndReplace()
             }
@@ -128,6 +144,9 @@ internal object DatabaseBackupRestoreOperations : BackupRestoreOperations {
         return {
             // The settings cache reloads what the transaction wrote; writes made meanwhile stay on top.
             if (decoded.settings != null) afterCommit("reloading the settings") { DataStore.configurationStore.refreshBlocking() }
+            // A restored id can name a profile that is gone or can't be selected; a selection made since stays.
+            val before = selectedBefore
+            if (decoded.settings == null && decoded.profiles != null && before != null) afterCommit("checking the selected profile") { clearIneligibleSelection(before) }
             if (decoded.profiles != null) {
                 // Restored proxies took the backup's ids, which exits learned and picks made here may name for other
                 // proxies; a restore that fails before this keeps them.
@@ -145,7 +164,43 @@ internal object DatabaseBackupRestoreOperations : BackupRestoreOperations {
         }
     }
 
-    private fun afterCommit(step: String, work: () -> Unit) = try {
+    // The selected profile in [rows]; a stored row that no longer reads selects nothing.
+    private fun selection(rows: List<KeyValuePair>) = rows.firstOrNull { it.key == Key.PROFILE_ID }?.let { runCatching { it.long }.getOrNull() } ?: 0L
+
+    // A profile that can be the selected one: it exists and is not a Tailcat one.
+    private fun selectable(id: Long) = ProfileDatabase.proxyDao.getById(id)?.isSelectable() == true
+
+    /**
+     * Inside a settings restore's transaction, after the replacement: a [restored] selection that is gone or can't be
+     * selected (Tailcat, from another installation's settings) gives way to the one selected [before] the restore if
+     * that still can be, else to none.
+     */
+    private fun keepSelectionSelectable(before: Long, restored: Long) {
+        if (restored == 0L || selectable(restored)) return
+        PublicDatabase.kvPairDao.put(KeyValuePair(Key.PROFILE_ID).put(if (selectable(before)) before else 0L))
+    }
+
+    /**
+     * After a profiles-only restore's commit: clears the selection [before] the restore held when the restored profiles
+     * make it ineligible, in one conditional update of the settings database after this process's pending writes, so
+     * a selection any process wrote meanwhile stays. Then the settings cache reads the database again.
+     */
+    private suspend fun clearIneligibleSelection(before: KeyValuePair) {
+        val id = runCatching { before.long }.getOrNull() ?: return
+        if (id == 0L || selectable(id)) return
+        DataStore.configurationStore.awaitWrites()
+        val none = KeyValuePair(Key.PROFILE_ID).put(0L)
+        // In a Room transaction, so other processes' settings caches learn of the change.
+        PublicDatabase.instance.runInTransaction {
+            PublicDatabase.instance.openHelper.writableDatabase.execSQL(
+                "UPDATE `KeyValuePair` SET `valueType` = ?, `value` = ? WHERE `key` = ? AND `valueType` = ? AND `value` = ?",
+                arrayOf<Any>(none.valueType, none.value, Key.PROFILE_ID, before.valueType, before.value),
+            )
+        }
+        DataStore.configurationStore.refreshBlocking()
+    }
+
+    private inline fun afterCommit(step: String, work: () -> Unit) = try {
         work()
     } catch (e: Exception) {
         Logs.w("The restore was written; $step failed", e)
@@ -181,10 +236,11 @@ internal suspend fun backupDocument(profiles: Boolean, rules: Boolean, settings:
         // just-changed setting is present in the backup rather than only in the live snapshot.
         DataStore.configurationStore.awaitWrites()
     }
+    val list = if (profiles) profilesForBackup() else emptyList()
     return JSONObject().apply {
-        put("version", BackupFormatV2.VERSION)
+        put("version", BackupFormatV2.versionFor(list))
         if (profiles) {
-            put("profiles", BackupFormatV2.encodeProfiles(profilesForBackup()))
+            put("profiles", BackupFormatV2.encodeProfiles(list))
             put("groups", BackupFormatV2.encodeGroups(ProfileDatabase.groupDao.allGroups()))
         }
         if (rules) put("rules", BackupFormatV2.encodeRules(ProfileDatabase.rulesDao.allRules()))
@@ -193,7 +249,7 @@ internal suspend fun backupDocument(profiles: Boolean, rules: Boolean, settings:
 }
 
 /** A backup document of all sections, as the copy made before a restore holds them. */
-internal fun backupDocumentOf(profiles: List<ProxyEntity>, groups: List<ProxyGroup>, rules: List<RuleEntity>, settings: List<KeyValuePair>): JSONObject = JSONObject().put("version", BackupFormatV2.VERSION)
+internal fun backupDocumentOf(profiles: List<ProxyEntity>, groups: List<ProxyGroup>, rules: List<RuleEntity>, settings: List<KeyValuePair>): JSONObject = JSONObject().put("version", BackupFormatV2.versionFor(profiles))
     .put("profiles", BackupFormatV2.encodeProfiles(profiles))
     .put("groups", BackupFormatV2.encodeGroups(groups))
     .put("rules", BackupFormatV2.encodeRules(rules))
@@ -203,11 +259,24 @@ internal fun backupDocumentOf(profiles: List<ProxyEntity>, groups: List<ProxyGro
 internal fun restorableVersion(content: JSONObject): Int {
     // Only a missing version means the first format; 2.5 or "2" is not a version this app wrote.
     val version = if (content.has("version")) content.get("version") else 1
-    if (version != 1 && version != BackupFormatV2.VERSION) {
+    if (version != 1 && (version !is Int || !BackupFormatV2.readable(version))) {
         error("Unsupported backup version: $version")
     }
     return version as Int
 }
+
+/** Active Tailcat profiles in [content] that hold a device key. One that does not decode counts none: restore refuses it. */
+internal fun tailcatKeysIn(content: JSONObject): Int {
+    if (restorableVersion(content) == 1) return 0
+    val profiles = content.optJSONArray("profiles") ?: return 0
+    return (0 until profiles.length()).count { index ->
+        runCatching { (BackupFormatV2.decodeProfile(profiles.getJSONObject(index)).requireBean() as? TailcatBean)?.clientPrivateKey?.isNotEmpty() == true }.getOrDefault(false)
+    }
+}
+
+/** Whether the copy made before a restore loses the device key or apps of an archived Tailcat row here. Reads the profiles. */
+internal fun copyDropsTailcatGrants() = ProfileDatabase.proxyDao.getEntities(ProfileDatabase.proxyDao.getIdsByType(ProxyEntity.TYPE_TAILCAT))
+    .any { profile -> profile.requireBean().let { it is ArchivedBean && it.forSharing() != it } }
 
 /** Section sizes a restore shows before it asks; null for a section the backup does not have. */
 internal data class BackupPreview(val profiles: Int?, val groups: Int?, val rules: Int?, val settings: Int?)
@@ -245,14 +314,23 @@ internal suspend fun restoreBackup(
     operations: BackupRestoreOperations,
 ) = decodeBackup(content, profile, rule, setting).commit(operations)
 
-internal fun decodeBackup(content: JSONObject, profile: Boolean, rule: Boolean, setting: Boolean): DecodedBackup {
+/**
+ * [decodeSections], then every Tailcat profile through the checks of an import ([TailcatIngest.normalize]), which
+ * derives its public key again: one place for files, WebDAV, the local API and copies made before a restore.
+ */
+internal suspend fun decodeBackup(content: JSONObject, profile: Boolean, rule: Boolean, setting: Boolean): DecodedBackup = decodeSections(content, profile, rule, setting).also { decoded ->
+    decoded.profiles?.let { profiles -> TailcatIngest.normalizeAll(profiles.map(ProxyEntity::requireBean)) }
+}
+
+/** The selected sections of [content], decoded and checked as data; [decodeBackup] checks the Tailcat profiles too. */
+internal fun decodeSections(content: JSONObject, profile: Boolean, rule: Boolean, setting: Boolean): DecodedBackup {
     // Validate-then-commit: decode every selected section before the first destructive write.
     val version = restorableVersion(content)
 
     val importConfigs = profile && content.has("profiles")
     val profiles = if (importConfigs) {
         when (version) {
-            BackupFormatV2.VERSION -> BackupFormatV2.decodeProfiles(content.getJSONArray("profiles"))
+            BackupFormatV2.VERSION, BackupFormatV2.TAILCAT_VERSION -> BackupFormatV2.decodeProfiles(content.getJSONArray("profiles"))
             else -> decodeArray(content.getJSONArray("profiles")) { ProxyEntity.CREATOR.createFromParcel(it) }
         }
     } else {
@@ -260,7 +338,7 @@ internal fun decodeBackup(content: JSONObject, profile: Boolean, rule: Boolean, 
     }
     val groups = if (importConfigs) {
         when (version) {
-            BackupFormatV2.VERSION -> BackupFormatV2.decodeGroups(content.getJSONArray("groups"))
+            BackupFormatV2.VERSION, BackupFormatV2.TAILCAT_VERSION -> BackupFormatV2.decodeGroups(content.getJSONArray("groups"))
             else -> decodeArray(content.getJSONArray("groups")) { ProxyGroup.CREATOR.createFromParcel(it) }
         }
     } else {
@@ -268,7 +346,7 @@ internal fun decodeBackup(content: JSONObject, profile: Boolean, rule: Boolean, 
     }
     val rules = if (rule && content.has("rules")) {
         when (version) {
-            BackupFormatV2.VERSION -> BackupFormatV2.decodeRules(content.getJSONArray("rules"))
+            BackupFormatV2.VERSION, BackupFormatV2.TAILCAT_VERSION -> BackupFormatV2.decodeRules(content.getJSONArray("rules"))
             else -> decodeArray(content.getJSONArray("rules")) { parcelableCreator<RuleEntity>().createFromParcel(it) }
         }
     } else {
@@ -278,7 +356,7 @@ internal fun decodeBackup(content: JSONObject, profile: Boolean, rule: Boolean, 
         // Local plugin signer approvals are never accepted from imported material.
         BackupFormatV2.sanitizeSettings(
             when (version) {
-                BackupFormatV2.VERSION -> BackupFormatV2.decodeSettings(content.getJSONArray("settings"))
+                BackupFormatV2.VERSION, BackupFormatV2.TAILCAT_VERSION -> BackupFormatV2.decodeSettings(content.getJSONArray("settings"))
 
                 else -> decodeArray(content.getJSONArray("settings")) {
                     KeyValuePair.CREATOR.createFromParcel(it)

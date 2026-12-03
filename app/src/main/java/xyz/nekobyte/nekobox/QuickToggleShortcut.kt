@@ -25,6 +25,7 @@ import android.content.Intent
 import android.content.pm.ShortcutManager
 import android.os.Build
 import android.os.Bundle
+import android.widget.Toast
 import androidx.appcompat.app.AlertDialog
 import androidx.core.content.getSystemService
 import androidx.core.content.pm.ShortcutInfoCompat
@@ -32,7 +33,9 @@ import androidx.core.content.pm.ShortcutManagerCompat
 import androidx.core.graphics.drawable.IconCompat
 import xyz.nekobyte.nekobox.aidl.INekoBoxService
 import xyz.nekobyte.nekobox.bg.BaseService
+import xyz.nekobyte.nekobox.bg.NamedProfile
 import xyz.nekobyte.nekobox.bg.NekoBoxConnection
+import xyz.nekobyte.nekobox.bg.namedProfile
 import xyz.nekobyte.nekobox.database.DataStore
 import xyz.nekobyte.nekobox.database.ProfileDatabase
 import xyz.nekobyte.nekobox.ktx.runOnDefaultDispatcher
@@ -92,25 +95,27 @@ class QuickToggleShortcut :
         // DB off the main thread, then apply the service action on the main thread. Only honor
         // a profile id that resolves to a real profile; otherwise fall back to a plain toggle
         // of the current profile, so a crafted intent cannot pin the user to an arbitrary id.
+        // One that is never the selected profile (Tailcat) leaves the service as it is.
         val requestedId = profileId
         runOnDefaultDispatcher {
-            val validProfileId =
-                requestedId.takeIf { it >= 0L && ProfileDatabase.proxyDao.getById(it) != null } ?: -1L
+            val named = namedProfile(requestedId, requestedId.takeIf { it > 0L }?.let { ProfileDatabase.proxyDao.getById(it) })
             runOnMainDispatcher {
-                when {
-                    state.canStop -> {
-                        if (validProfileId == DataStore.selectedProxy || validProfileId == -1L) {
-                            NekoBox.stopService()
-                        } else {
-                            DataStore.selectedProxy = validProfileId
-                            NekoBox.reloadService(validProfileId)
-                        }
+                when (shortcutAction(state, named, requestedId, DataStore.selectedProxy)) {
+                    ShortcutAction.STOP -> NekoBox.stopService()
+
+                    ShortcutAction.SWITCH -> {
+                        DataStore.selectedProxy = requestedId
+                        NekoBox.reloadService(requestedId)
                     }
 
-                    state == BaseService.State.Stopped -> {
-                        if (validProfileId >= 0L) DataStore.selectedProxy = validProfileId
-                        NekoBox.startService(validProfileId)
+                    ShortcutAction.START -> {
+                        if (named == NamedProfile.SELECT) DataStore.selectedProxy = requestedId
+                        NekoBox.startService(if (named == NamedProfile.SELECT) requestedId else -1L)
                     }
+
+                    ShortcutAction.REFUSE -> Toast.makeText(this@QuickToggleShortcut, R.string.tailcat_not_selectable, Toast.LENGTH_LONG).show()
+
+                    ShortcutAction.NONE -> Unit
                 }
                 finish()
             }
@@ -124,4 +129,19 @@ class QuickToggleShortcut :
         connection.disconnect(this)
         super.onDestroy()
     }
+}
+
+/** What a shortcut does. */
+internal enum class ShortcutAction { STOP, SWITCH, START, REFUSE, NONE }
+
+/**
+ * What a shortcut naming [namedId] ([named] as stored) does in [state] with [selected] the selected profile: a running
+ * service stops for its own or no profile and switches to another; a stopped one starts. A profile that is never the
+ * selected one (Tailcat) is refused, and the service stays as it is.
+ */
+internal fun shortcutAction(state: BaseService.State, named: NamedProfile, namedId: Long, selected: Long) = when {
+    named == NamedProfile.REFUSE -> ShortcutAction.REFUSE
+    state.canStop -> if (named == NamedProfile.NONE || namedId == selected) ShortcutAction.STOP else ShortcutAction.SWITCH
+    state == BaseService.State.Stopped -> ShortcutAction.START
+    else -> ShortcutAction.NONE
 }

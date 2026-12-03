@@ -300,7 +300,8 @@ class AppListActivity : ThemedActivity() {
                 if (!proxiedAppString.isNullOrEmpty()) {
                     val i = proxiedAppString.indexOf('\n')
                     try {
-                        val apps = if (i < 0) "" else proxiedAppString.substring(i + 1)
+                        // One package a line, as the lists keep them: pasted text brings spaces and blank lines.
+                        val apps = if (i < 0) "" else proxiedAppString.substring(i + 1).lineSequence().map { it.trim() }.filter { it.isNotEmpty() }.joinToString("\n")
                         DataStore.routePackages = apps
                         Snackbar.make(
                             binding.list,

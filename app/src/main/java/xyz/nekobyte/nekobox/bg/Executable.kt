@@ -13,6 +13,7 @@ object Executable {
         "libnaive.so",
         "libhysteria.so",
         "libmieru.so",
+        "libtailcat.so",
     )
 
     fun killAll(alsoKillBg: Boolean = false) {

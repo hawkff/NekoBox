@@ -11,6 +11,7 @@ import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.os.Process
+import androidx.annotation.VisibleForTesting
 import androidx.core.content.ContextCompat
 import org.json.JSONArray
 import org.json.JSONObject
@@ -19,6 +20,7 @@ import xyz.nekobyte.nekobox.Key
 import xyz.nekobyte.nekobox.NekoBox
 import xyz.nekobyte.nekobox.R
 import xyz.nekobyte.nekobox.database.DataStore
+import xyz.nekobyte.nekobox.database.ProfileDatabase
 import xyz.nekobyte.nekobox.ktx.Logs
 import xyz.nekobyte.nekobox.ktx.onMainDispatcher
 import xyz.nekobyte.nekobox.ktx.runOnDefaultDispatcher
@@ -435,7 +437,26 @@ object NetworkAutomation {
             Command.Stop -> NekoBox.stopService(byUser = false)
 
             // A service started at boot while a manual stop paused connect rules runs as it is.
-            is Command.Switch -> if (!DataStore.automationPaused) NekoBox.reloadService(command.profileId)
+            is Command.Switch -> if (!DataStore.automationPaused) {
+                val generation = tracker.generation
+                runOnDefaultDispatcher {
+                    val connectable = connectable(command.profileId, required = true)
+                    queuedSwitchChecked(command.profileId, connectable)
+                    if (!connectable) return@runOnDefaultDispatcher
+                    // As before a start: the app's other process may have turned automation off meanwhile.
+                    try {
+                        DataStore.configurationStore.refreshSuspend()
+                    } catch (e: Exception) {
+                        Logs.w("network automation: settings unreadable", e)
+                        return@runOnDefaultDispatcher
+                    }
+                    onMainDispatcher {
+                        if (generation == tracker.generation && DataStore.networkAutomation && !DataStore.automationPaused) {
+                            NekoBox.reloadService(command.profileId)
+                        }
+                    }
+                }
+            }
 
             is Command.Start -> {
                 val generation = tracker.generation
@@ -456,6 +477,8 @@ object NetworkAutomation {
             return
         }
         val id = profileId.takeIf { it > 0 } ?: DataStore.selectedProxy
+        // A rule's own profile must exist; for the selected one the service reports a missing profile itself.
+        if (!connectable(id, required = profileId > 0)) return
         // Checked on the main thread, where stops and state changes happen, so none slips in between.
         onMainDispatcher {
             if (generation != tracker.generation || !DataStore.networkAutomation || DataStore.automationPaused) return@onMainDispatcher
@@ -489,6 +512,23 @@ object NetworkAutomation {
                 appOps.checkOpNoThrow(OPSTR_ACTIVATE_VPN, Process.myUid(), context.packageName)
             }
         }.getOrNull() == AppOpsManager.MODE_ALLOWED
+    }
+
+    /** Runs off the main thread once a queued switch checked its profile, before it reads the settings again. */
+    @VisibleForTesting
+    internal var queuedSwitchChecked: (profileId: Long, connectable: Boolean) -> Unit = { _, _ -> }
+
+    // A connect target the builder would refuse (missing, an archive, a Tailcat profile) is skipped: a switch would stop
+    // the running service before the builder refuses it. Read off the main thread.
+    private fun connectable(profileId: Long, required: Boolean): Boolean {
+        val profile = ProfileDatabase.proxyDao.getById(profileId)
+        if (profile == null) {
+            if (required) Logs.w("network automation: the rule's profile is gone; skipped")
+            return !required
+        }
+        if (profile.canBuild() && profile.isSelectable()) return true
+        Logs.w("network automation: the rule's profile cannot run as the selected one; skipped")
+        return false
     }
 
     // AppOpsManager.OPSTR_ACTIVATE_VPN, which the SDK does not expose.
