@@ -14,7 +14,11 @@ import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
+import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
+import xyz.nekobyte.nekobox.Action
+import xyz.nekobyte.nekobox.bg.BaseService
 import xyz.nekobyte.nekobox.fmt.ConfigBuilderTestEnv
 import xyz.nekobyte.nekobox.fmt.KryoConverters
 import xyz.nekobyte.nekobox.fmt.tailcat.FakeTailcatTools
@@ -136,5 +140,41 @@ class ProfileManagerTailcatTest {
         ConfigBuilderTestEnv.io { ProfileDatabase.proxyDao.updateBean(mac.id, revoked) }
         assertFalse(runBlocking(Dispatchers.IO) { ProfileManager.addTailcatApps(mac.id, approved, listOf("test.term")) })
         assertEquals(emptyList<String>(), stored(mac.id).apps)
+    }
+
+    // A running Tailcat profile is revoked when it is deleted: a row, a selection, a group, or a group's profiles.
+    @Test
+    fun deletingATailcatProfileWithAppsReloadsTheRunningService() {
+        val app = RuntimeEnvironment.getApplication()
+        fun reloads() = shadowOf(app).broadcastIntents.count { it.action == Action.RELOAD }
+        fun tailcat(vararg apps: String, group: Long = groupId) = runBlocking(Dispatchers.IO) { ProfileManager.createProfile(group, bean(*apps).apply { name = "Mac ${apps.size}" }) }
+        fun group() = ConfigBuilderTestEnv.io { ProfileDatabase.groupDao.createGroup(ProxyGroup()) }
+        fun io(block: suspend () -> Unit) = runBlocking(Dispatchers.IO) { block() }
+        try {
+            // Stopped: nothing runs.
+            io { ProfileManager.deleteProfile(groupId, tailcat("test.ssh").id) }
+            assertEquals(0, reloads())
+
+            DataStore.serviceState = BaseService.State.Connected
+            // Without apps it does not run.
+            io { ProfileManager.deleteProfile(groupId, tailcat().id) }
+            assertEquals(0, reloads())
+            io { ProfileManager.deleteProfile(groupId, tailcat("test.ssh").id) }
+            assertEquals(1, reloads())
+            val selection = listOf(tailcat("test.term"))
+            io { ProfileManager.deleteProfiles(selection) }
+            assertEquals(2, reloads())
+            val one = group().also { tailcat("test.ssh", group = it) }
+            io { GroupManager.deleteGroup(one) {} }
+            assertEquals(3, reloads())
+            val two = group().also { tailcat("test.term", group = it) }
+            io { GroupManager.deleteGroup(listOf(ConfigBuilderTestEnv.io { ProfileDatabase.groupDao.getById(two)!! })) {} }
+            assertEquals(4, reloads())
+            val three = group().also { tailcat("test.ssh", group = it) }
+            io { GroupManager.clearGroup(three) }
+            assertEquals(5, reloads())
+        } finally {
+            DataStore.serviceState = BaseService.State.Stopped
+        }
     }
 }

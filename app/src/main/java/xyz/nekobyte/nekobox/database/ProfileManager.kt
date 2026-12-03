@@ -285,12 +285,30 @@ object ProfileManager {
         ProfileDatabase.proxyDao.addLifetimeTraffic(profileId, rxDelta, txDelta)
     }
 
+    /**
+     * Runs [delete]. A Tailcat profile with apps runs beside the selected profile whenever the VPN does: when [delete]
+     * removed one while the service runs, the service reloads, which drops its UID permits and its sidecar at once.
+     */
+    internal inline fun <T> revokingDeletedTailcat(delete: () -> T): T {
+        if (!DataStore.serviceState.canStop) return delete()
+        val withApps = ProfileDatabase.proxyDao.getEntities(ProfileDatabase.proxyDao.getIdsByType(ProxyEntity.TYPE_TAILCAT))
+            .filter { !(it.requireBean() as? TailcatBean)?.apps.isNullOrEmpty() }.map { it.id }
+        val result = delete()
+        if (withApps.isNotEmpty()) {
+            val left = ProfileDatabase.proxyDao.getIdsByType(ProxyEntity.TYPE_TAILCAT).toSet()
+            if (withApps.any { it !in left }) NekoBox.reloadService()
+        }
+        return result
+    }
+
     suspend fun deleteProfiles(profiles: List<ProxyEntity>) {
         if (profiles.isEmpty()) return
         val ids = profiles.map { it.id }
         var deleted = 0
-        ProfileDatabase.instance.runInTransaction {
-            ids.chunked(500).forEach { deleted += ProfileDatabase.proxyDao.deleteByIds(it) }
+        revokingDeletedTailcat {
+            ProfileDatabase.instance.runInTransaction {
+                ids.chunked(500).forEach { deleted += ProfileDatabase.proxyDao.deleteByIds(it) }
+            }
         }
         if (deleted > 0 && DataStore.selectedProxy in ids) {
             DataStore.selectedProxy = 0L
@@ -301,7 +319,7 @@ object ProfileManager {
     }
 
     suspend fun deleteProfile(groupId: Long, profileId: Long) {
-        if (ProfileDatabase.proxyDao.deleteById(profileId) == 0) return
+        if (revokingDeletedTailcat { ProfileDatabase.proxyDao.deleteById(profileId) } == 0) return
         if (DataStore.selectedProxy == profileId) {
             DataStore.selectedProxy = 0L
         }

@@ -60,7 +60,7 @@ object GroupManager {
         if (selected != 0L && ProfileDatabase.proxyDao.getById(selected)?.groupId == groupId) {
             DataStore.selectedProxy = 0L
         }
-        ProfileDatabase.proxyDao.deleteAll(groupId)
+        ProfileManager.revokingDeletedTailcat { ProfileDatabase.proxyDao.deleteAll(groupId) }
         iterator { groupUpdated(groupId) }
     }
 
@@ -104,9 +104,11 @@ object GroupManager {
         val selected = DataStore.selectedProxy
         val clearSelected =
             selected != 0L && ProfileDatabase.proxyDao.getById(selected)?.groupId == groupId
-        ProfileDatabase.instance.runInTransaction {
-            ProfileDatabase.proxyDao.deleteByGroup(groupId)
-            ProfileDatabase.groupDao.deleteById(groupId)
+        ProfileManager.revokingDeletedTailcat {
+            ProfileDatabase.instance.runInTransaction {
+                ProfileDatabase.proxyDao.deleteByGroup(groupId)
+                ProfileDatabase.groupDao.deleteById(groupId)
+            }
         }
         clearDeletedSelection(selected, clearSelected)
         RoutingProfiles.deleteBySource(RoutingProfiles.subscriptionSource(groupId))
@@ -122,9 +124,11 @@ object GroupManager {
         val selected = DataStore.selectedProxy
         val clearSelected =
             selected != 0L && ProfileDatabase.proxyDao.getById(selected)?.groupId in ids
-        ProfileDatabase.instance.runInTransaction {
-            ProfileDatabase.proxyDao.deleteByGroup(ids.toLongArray())
-            ProfileDatabase.groupDao.deleteGroup(group)
+        ProfileManager.revokingDeletedTailcat {
+            ProfileDatabase.instance.runInTransaction {
+                ProfileDatabase.proxyDao.deleteByGroup(ids.toLongArray())
+                ProfileDatabase.groupDao.deleteGroup(group)
+            }
         }
         clearDeletedSelection(selected, clearSelected)
         for (id in ids) RoutingProfiles.deleteBySource(RoutingProfiles.subscriptionSource(id))
