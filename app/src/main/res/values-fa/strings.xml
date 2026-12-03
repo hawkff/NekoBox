@@ -120,8 +120,8 @@
     <string name="enable_mux">فعال کردن مالتی‌پلکسر</string>
     <string name="mux_sum">باید سرور هم امکان پشتیبانی از مالتی‌پلکسر را داشته باشد. مالتی‌پلکسر برای کاهش زمان تأخیر در اتصال TCP طراحی شده است و نه برای افزایش توان اتصال. استفاده از مالتی‌پلکسر برای تماشای فیلم، دانلود فایل یا آزمایش سرعت معمولاً نتیجه‌ای ندارد.</string>
     <string name="mux_concurrency">تعداد اتصال همزمان با مالتی‌پلکسر</string>
-    <string name="proxied_apps">تانل‌کردن اپلیکیشن‌ها</string>
-    <string name="proxied_apps_summary">انتخاب اپلیکیشن‌های مورد نظر برای پراکسی شدن</string>
+    <string name="split_tunneling">تانل‌کردن اپلیکیشن‌ها</string>
+    <string name="split_tunneling_summary">انتخاب اپلیکیشن‌های مورد نظر برای پراکسی شدن</string>
     <string name="off">خاموش</string>
     <string name="search_apps">در حال جستجو...</string>
     <string name="invert_selections">برعکس‌کردن گزینه‌های انتخاب‌شده</string>

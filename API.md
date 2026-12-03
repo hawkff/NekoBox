@@ -68,7 +68,7 @@ The app retains the latest 16 jobs until the API service stops. During a job, st
 | VPN and proxy service | `service.start`, `service.stop`, `service.reload`, `service.traffic`, `service.connections`, `service.resetconnections`, `service.test` |
 | Routing rules | `rules.list`, `rules.create`, `rules.update`, `rules.delete`, `rules.reorder` |
 | Saved routing profiles | `routing.list`, `routing.save`, `routing.select`, `routing.rename`, `routing.delete`, `routing.export`, `routing.import` |
-| Settings and per-app routing | `settings.describe`, `settings.get`, `settings.set`, `apps.list` |
+| Settings and split tunneling | `settings.describe`, `settings.get`, `settings.set`, `apps.list` |
 | Network automation and location | `automation.get`, `automation.set`, `location.clear` |
 | Tailscale and WireGuard | `tailscale.running`, `tailscale.open`, `tailscale.status`, `tailscale.close`, `tailscale.ping`, `tailscale.exit`, `tailscale.result`, `tailscale.cancel`, `wireguard.status` |
 | Routing assets | `assets.list`, `assets.import`, `assets.download`, `assets.delete` |
@@ -113,7 +113,7 @@ Example profile creation body, with `groupId` replaced by that result:
 }
 ```
 
-`profiles.update` patches `configuration`; it does not replace the profile's identity or counters. `profiles.import` accepts share-link text and imports into a basic group. `profiles.clone` also requires a basic target group. Reorder commands require a complete, duplicate-free list of the current IDs.
+`profiles.update` patches `configuration`; it does not replace the profile's identity or counters. `profiles.import` accepts share-link text and imports into a basic group. If a restore deletes the group, or changes its type, before the profiles are written, the import returns `not_found` or `conflict` and adds nothing. `profiles.clone` also requires a basic target group. Reorder commands require a complete, duplicate-free list of the current IDs.
 
 To create a subscription, supply a `subscription` object to `groups.create`. Use `subscriptions.describe` for its field types. Provider metadata is read-only; the writable fields cover the URL, approved backup URLs, response format, filtering, DNS resolution, automatic updates, User-Agent and device-ID transmission. `subscriptions.update` runs without app dialogs. A warning that needs approval returns `confirmation_required`; `confirm: true` authorizes the update warnings.
 
@@ -133,11 +133,13 @@ Requests for a `closed` or `error` session fail with `session_closed`. If the se
 
 `settings.describe` lists writable settings with their storage types and choices. Several numeric preference values, including ports and enum selections, use strings because the existing preference store does. `settings.set` accepts a `values` object and validates the whole patch before writing. Internal state and plugin approval keys are not generic writable settings.
 
+Split tunneling is three settings: `proxyApps` turns it on or off, `bypassMode` true leaves the listed apps out of the VPN and false sends only them through it, and `individual` lists the package names, one per line. `apps.list` names the installed packages. `ui.navigate` to `apps` opens the app list without turning split tunneling on.
+
 The API requires confirmation before enabling LAN sharing, insecure TLS options, trust in certificates installed in Android Settings, unauthenticated system HTTP proxying or mock location, and before setting a non-blank `globalCustomConfig`, which can replace every certificate the core trusts. Android permissions remain necessary. `sharing.get` reveals the shared proxy credential only with `includeSecrets: true`; `sharing.rotate` changes that credential and requires a subsequent reload.
 
 Settings and routing changes report whether a reload or restart is needed. Use `service.reload` to apply core configuration, `ui.recreate` for appearance, or `app.restart` for process-level settings such as logging and `trustUserCertificates`. Restart requires `confirm: true` and a stopped service. Changes to `hideFromRecentApps` take effect at once for both true and false.
 
-`rules.create` and `rules.update` refuse an enabled rule that the core would refuse to start with, and say why: a port that is not a number or a range, a downloaded list without `rssite:` or `rsip:` and a link, an address list that is not a country code, a broken pattern or address, a site list the bundled lists lack, or rule DNS the rule can't use. A disabled rule is stored as given and checked when it is turned on.
+`rules.create` and `rules.update` refuse an enabled rule that the core would refuse to start with, and say why: a port that is not a number or a range, a downloaded list without `rssite:` or `rsip:` and a link, an address list that is not a country code, a broken pattern or address, a site list the bundled lists lack, or rule DNS the rule can't use. A disabled rule is stored as given and checked when it is turned on. `rules.update` reads, patches and writes the rule in one transaction; a rule a restore removed returns `not_found`.
 
 Use `automation.set` to replace the network-rule list. Each rule has `kind`, `action`, and optional `ssid` and `profileId`. Kinds are `MOBILE`, `WIFI`, `SSID` and `ETHERNET`; actions are `CONNECT` and `DISCONNECT`. Enable or disable automation through `settings.set`.
 

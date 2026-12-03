@@ -232,16 +232,19 @@ class AppManagerActivity : ThemedActivity() {
 
         setSupportActionBar(binding.toolbar)
         supportActionBar?.apply {
-            setTitle(R.string.proxied_apps)
+            setTitle(R.string.split_tunneling)
             setDisplayHomeAsUpEnabled(true)
             setHomeAsUpIndicator(R.drawable.ic_close)
         }
 
-        if (!DataStore.proxyApps) {
-            DataStore.proxyApps = true
-        }
-
-        binding.bypassGroup.check(if (DataStore.bypass) R.id.appProxyModeBypass else R.id.appProxyModeOn)
+        // Opening the list changes nothing: Off stays off until a mode is picked here or the switch turns it on.
+        binding.bypassGroup.check(
+            when {
+                !DataStore.proxyApps -> R.id.appProxyModeDisable
+                DataStore.bypass -> R.id.appProxyModeBypass
+                else -> R.id.appProxyModeOn
+            },
+        )
         binding.bypassGroup.setOnCheckedChangeListener { _, checkedId ->
             when (checkedId) {
                 R.id.appProxyModeDisable -> {
@@ -249,9 +252,15 @@ class AppManagerActivity : ThemedActivity() {
                     finish()
                 }
 
-                R.id.appProxyModeOn -> DataStore.bypass = false
+                R.id.appProxyModeOn -> {
+                    DataStore.bypass = false
+                    DataStore.proxyApps = true
+                }
 
-                R.id.appProxyModeBypass -> DataStore.bypass = true
+                R.id.appProxyModeBypass -> {
+                    DataStore.bypass = true
+                    DataStore.proxyApps = true
+                }
             }
         }
         binding.autoSelectProxyApps.setOnClickListener { selectProxyApp() }

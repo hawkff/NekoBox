@@ -91,12 +91,24 @@ class LauncherIconTest {
     @Test
     fun withoutANoteSeveralAliasesOrNoneLeaveClassic() {
         set(LauncherIcon.BLACK, PackageManager.COMPONENT_ENABLED_STATE_ENABLED)
-        set(LauncherIcon.FULL_BLEED, PackageManager.COMPONENT_ENABLED_STATE_ENABLED)
+        set(LauncherIcon.NO_PLATE, PackageManager.COMPONENT_ENABLED_STATE_ENABLED)
         assertEquals(LauncherIcon.CLASSIC, LauncherIcon.current(context))
         LauncherIcon.reconcile(context)
         only(LauncherIcon.CLASSIC)
         for (icon in LauncherIcon.entries) set(icon, PackageManager.COMPONENT_ENABLED_STATE_DISABLED)
         assertTrue(launcherEntries().isEmpty())
+        LauncherIcon.reconcile(context)
+        only(LauncherIcon.CLASSIC)
+    }
+
+    @Test
+    fun anUpdateWithoutThePickedIconsAliasShowsClassic() {
+        // Full-bleed was picked, then removed: the update leaves every remaining alias disabled, and the note of a pick of
+        // it cut short names an icon that no longer exists.
+        for (icon in LauncherIcon.entries) set(icon, PackageManager.COMPONENT_ENABLED_STATE_DISABLED)
+        LauncherIcon.pendingFile(context).writeText("FULL_BLEED")
+        assertTrue(launcherEntries().isEmpty())
+        assertEquals(LauncherIcon.CLASSIC, LauncherIcon.current(context))
         LauncherIcon.reconcile(context)
         only(LauncherIcon.CLASSIC)
     }
@@ -114,13 +126,13 @@ class LauncherIconTest {
     @Test
     fun aRefusedSwitchIsReportedAndFinishedAtTheNextStart() {
         RefusingPackageManagerShadow.refuse = true
-        assertFalse(LauncherIcon.FULL_BLEED.trySelect(context))
+        assertFalse(LauncherIcon.NO_PLATE.trySelect(context))
         assertEquals(listOf(LauncherIcon.CLASSIC.component(context).className), launcherEntries())
         // The pick stays noted, so the app shows it and the next start carries it out.
-        assertEquals(LauncherIcon.FULL_BLEED, LauncherIcon.current(context))
+        assertEquals(LauncherIcon.NO_PLATE, LauncherIcon.current(context))
         RefusingPackageManagerShadow.refuse = false
         LauncherIcon.reconcile(context)
-        only(LauncherIcon.FULL_BLEED)
+        only(LauncherIcon.NO_PLATE)
     }
 
     @Test
@@ -153,7 +165,7 @@ class LauncherIconTest {
     fun aSwitchThatCannotBeNotedLeavesTheAliasesAlone() {
         // A directory where the note goes: writing the note fails with an IOException.
         assertTrue(LauncherIcon.pendingFile(context).mkdirs())
-        assertFalse(LauncherIcon.FULL_BLEED.trySelect(context))
+        assertFalse(LauncherIcon.NO_PLATE.trySelect(context))
         assertEquals(listOf(LauncherIcon.CLASSIC.component(context).className), launcherEntries())
     }
 

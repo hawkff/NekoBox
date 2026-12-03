@@ -57,6 +57,7 @@ import xyz.nekobyte.nekobox.ui.restoreBackup
 import xyz.nekobyte.nekobox.ui.webdavBackup
 import java.io.Closeable
 import java.util.UUID
+import java.util.concurrent.Callable
 
 // A job result has to fit, with the job around it, the local API's 16 MiB response limit.
 private const val API_RESULT_BYTES = (16 shl 20) - (64 shl 10)
@@ -473,7 +474,12 @@ internal class AppApi(
             val beans = parseProxies(it.text("text"))
             requireApi(beans.isNotEmpty() && beans.size <= 1000, "Import must contain 1..1000 profiles")
             beans.forEach { bean -> validateBean(bean) }
-            ingesting { ProfileManager.createProfiles(target.id, beans) }
+            try {
+                ingesting { ProfileManager.createProfiles(target.id, beans) }
+            } catch (_: ProfileManager.TargetGroupChanged) {
+                group(target.id)
+                reject("conflict", "Group changed; nothing was imported")
+            }
             JSONObject().put("created", beans.size).put("groupId", target.id)
         }
         command("profiles.export", "Export a profile share link or generated configuration", "id includeSecrets", "format") {
@@ -617,9 +623,18 @@ internal class AppApi(
             BackupFormatV2.encodeRule(ProfileManager.createRule(rule))
         }
         command("rules.update", "Patch a routing rule without changing its identity", "id values") {
-            val rule = ProfileDatabase.rulesDao.getById(it.positiveId()) ?: reject("not_found", "Rule does not exist")
-            val updated = rulePatch(rule, it.objectValue("values"))
-            ProfileManager.updateRule(updated)
+            val id = it.positiveId()
+            val values = it.objectValue("values")
+            // Read, patched and written in one transaction: a restore cannot remove the rule in between.
+            val updated = ProfileDatabase.instance.runInTransaction(
+                Callable {
+                    val rule = ProfileDatabase.rulesDao.getById(id) ?: reject("not_found", "Rule does not exist")
+                    rulePatch(rule, values).also { patched ->
+                        if (ProfileDatabase.rulesDao.updateRule(patched) != 1) reject("conflict", "Rule changed; read it again before updating")
+                    }
+                },
+            )
+            ProfileManager.ruleIterator { onUpdated(updated) }
             BackupFormatV2.encodeRule(updated)
         }
         command("rules.delete", "Delete one routing rule", "id confirm") {
@@ -813,7 +828,7 @@ internal class AppApi(
                 JSONObject().put("latencyMs", latency)
             }
         }
-        command("apps.list", "List installed packages for per-app routing") {
+        command("apps.list", "List installed packages for split tunneling and app rules") {
             @Suppress("DEPRECATION")
             val apps = context.packageManager.getInstalledApplications(0)
             jsonArray(apps.sortedBy { it.packageName }.map { app -> JSONObject().put("package", app.packageName).put("label", context.packageManager.getApplicationLabel(app).toString()) })

@@ -46,7 +46,7 @@ import java.io.File
  */
 class SettingsPreferenceFragment : PreferenceFragmentCompat() {
 
-    private var isProxyApps: SwitchPreference? = null
+    private var isProxyApps: TwoTargetSwitchPreference? = null
 
     private var globalCustomConfig: EditConfigPreference? = null
 
@@ -427,11 +427,19 @@ class SettingsPreferenceFragment : PreferenceFragmentCompat() {
     }
 
     private fun setupRoute() {
-        isProxyApps = findPreference<SwitchPreference>(Key.PROXY_APPS)?.apply {
-            setOnPreferenceChangeListener { _, newValue ->
+        isProxyApps = findPreference<TwoTargetSwitchPreference>(Key.PROXY_APPS)?.apply {
+            bodyActionLabel = getString(R.string.split_tunneling_choose_apps)
+            setOnPreferenceClickListener {
                 startActivity(Intent(activity, AppManagerActivity::class.java))
-                if (newValue as Boolean) DataStore.dirty = true
-                newValue
+                true
+            }
+            // The switch only toggles, both ways; turning it on with no apps chosen opens the list to pick some.
+            setOnPreferenceChangeListener { _, newValue ->
+                if (newValue as Boolean) {
+                    DataStore.dirty = true
+                    if (DataStore.individual.isBlank()) startActivity(Intent(activity, AppManagerActivity::class.java))
+                }
+                true
             }
         }
         for (key in listOf(
