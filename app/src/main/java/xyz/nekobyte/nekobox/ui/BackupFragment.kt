@@ -268,9 +268,10 @@ class BackupFragment : NamedFragment(R.layout.layout_backup) {
                     if (old != null && old != tree.toString()) releaseFolder(old)
                     AutoBackupWorker.runNow(activity, force = false)
                 }
-            } catch (e: CancellationException) {
-                throw e
             } catch (e: Exception) {
+                // Not turned on: the folder is not kept either.
+                if (enable && AutoBackups.of(activity).status() == null) releaseFolder(tree.toString())
+                if (e is CancellationException) throw e
                 Logs.w(e)
                 MessageStore.showMessage(activity, e.readableMessage)
             } finally {
