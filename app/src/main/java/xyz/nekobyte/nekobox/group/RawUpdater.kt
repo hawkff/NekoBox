@@ -914,7 +914,8 @@ object RawUpdater : GroupUpdater() {
             updatedSubscription.importWarning = importWarning
             beforeCommit()
             try {
-                commit()
+                // A Tailcat row deleted, or moved to another computer, which clears its apps, is revoked at once.
+                ProfileManager.revokingTailcatChanges { commit() }
                 break
             } catch (_: TailcatRowChanged) {
                 check(attempt < 3) { PROFILES_CHANGED }

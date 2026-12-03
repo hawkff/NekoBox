@@ -10,9 +10,15 @@ import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
+import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
+import xyz.nekobyte.nekobox.Action
 import xyz.nekobyte.nekobox.GroupType
+import xyz.nekobyte.nekobox.Key
 import xyz.nekobyte.nekobox.R
+import xyz.nekobyte.nekobox.bg.BaseService
+import xyz.nekobyte.nekobox.database.DataStore
 import xyz.nekobyte.nekobox.database.ProfileDatabase
 import xyz.nekobyte.nekobox.database.ProxyEntity
 import xyz.nekobyte.nekobox.database.ProxyGroup
@@ -194,6 +200,40 @@ class TailcatSubscriptionTest {
             assertEquals(listOf("com.termux"), kept.apps)
             assertTrue(warning, warning.contains("tailcat 1"))
             assertFalse(warning.contains(second))
+        }
+    }
+
+    // A refresh that deletes a Tailcat row, or moves it to another computer, which clears its apps, revokes it in the
+    // running VPN at once, as a delete in the app does; one that leaves the row as it was, or runs in proxy-only mode,
+    // does not.
+    @Test
+    fun aRefreshThatRevokesARowReloadsTheRunningVpn() {
+        fun reloads() = shadowOf(RuntimeEnvironment.getApplication()).broadcastIntents.count { it.action == Action.RELOAD }
+        store(first) { apps = mutableListOf("com.termux") }
+        DataStore.serviceState = BaseService.State.Connected
+        DataStore.serviceMode = Key.MODE_VPN
+        try {
+            update(bean("Mac", first).toUniversalLink())
+            assertEquals(listOf("com.termux"), profiles().single().tailcatBean!!.apps)
+            assertEquals(0, reloads())
+            update(bean("Mac", second).toUniversalLink())
+            assertFalse(profiles().single().tailcatBean!!.hasGrants())
+            assertEquals(1, reloads())
+            // Its apps were cleared already: the running VPN may still have them, for the other computer.
+            update(bean("Mac", first).toUniversalLink())
+            assertEquals(2, reloads())
+            update("socks5://192.0.2.2:1080#nearby")
+            assertTrue(profiles().none { it.type == ProxyEntity.TYPE_TAILCAT })
+            assertEquals(3, reloads())
+
+            DataStore.serviceMode = Key.MODE_PROXY
+            store(first) { apps = mutableListOf("com.termux") }
+            update("socks5://192.0.2.2:1080#nearby")
+            assertTrue(profiles().none { it.type == ProxyEntity.TYPE_TAILCAT })
+            assertEquals(3, reloads())
+        } finally {
+            DataStore.serviceState = BaseService.State.Stopped
+            DataStore.serviceMode = Key.MODE_PROXY
         }
     }
 

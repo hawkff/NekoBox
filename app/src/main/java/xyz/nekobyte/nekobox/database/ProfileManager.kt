@@ -8,6 +8,7 @@ import xyz.nekobyte.nekobox.Key
 import xyz.nekobyte.nekobox.NekoBox
 import xyz.nekobyte.nekobox.R
 import xyz.nekobyte.nekobox.aidl.TrafficData
+import xyz.nekobyte.nekobox.bg.BaseService
 import xyz.nekobyte.nekobox.fmt.AbstractBean
 import xyz.nekobyte.nekobox.fmt.KryoConverters
 import xyz.nekobyte.nekobox.fmt.buildConfig
@@ -288,26 +289,33 @@ object ProfileManager {
     }
 
     /**
-     * Runs [delete]. A Tailcat profile runs beside the selected profile whenever the VPN does, with the apps it had when
-     * the VPN started: when [delete] removed one while the VPN runs, the service reloads, which drops its UID permits
-     * and its sidecar at once. Proxy-only mode runs none, and is left alone.
+     * Runs [change]. A Tailcat profile runs beside the selected profile whenever the VPN does, with the apps it had when
+     * the VPN started: when [change] removed one, or changed its settings (its apps, or the computer, which clears
+     * them), the running VPN reloads, which drops its UID permits and its sidecar at once. Proxy-only mode runs none, and is left alone. A process that has not heard from
+     * the service (Idle, as a background subscription update) asks too: a service that does not run hears nothing.
      */
-    internal inline fun <T> revokingDeletedTailcat(delete: () -> T): T {
-        if (!DataStore.serviceState.canStop || TailcatConfig.unservedReason(DataStore.serviceMode == Key.MODE_VPN) != null) return delete()
-        val before = ProfileDatabase.proxyDao.getIdsByType(ProxyEntity.TYPE_TAILCAT)
-        val result = delete()
+    internal inline fun <T> revokingTailcatChanges(change: () -> T): T {
+        val state = DataStore.serviceState
+        if (state == BaseService.State.Stopped || state == BaseService.State.Stopping) return change()
+        if (TailcatConfig.unservedReason(DataStore.serviceMode == Key.MODE_VPN) != null) return change()
+        val before = tailcatDigests()
+        val result = change()
         if (before.isNotEmpty()) {
-            val left = ProfileDatabase.proxyDao.getIdsByType(ProxyEntity.TYPE_TAILCAT).toSet()
-            if (before.any { it !in left }) NekoBox.reloadService()
+            val after = tailcatDigests()
+            if (before.any { (id, digest) -> id !in after || !(after[id] contentEquals digest) }) NekoBox.reloadService()
         }
         return result
     }
+
+    // The settings of each Tailcat profile (TailcatBean.digest), by id; an archive under its type has none.
+    internal fun tailcatDigests(): Map<Long, ByteArray?> = ProfileDatabase.proxyDao.getEntities(ProfileDatabase.proxyDao.getIdsByType(ProxyEntity.TYPE_TAILCAT))
+        .associate { it.id to (it.requireBean() as? TailcatBean)?.digest() }
 
     suspend fun deleteProfiles(profiles: List<ProxyEntity>) {
         if (profiles.isEmpty()) return
         val ids = profiles.map { it.id }
         var deleted = 0
-        revokingDeletedTailcat {
+        revokingTailcatChanges {
             ProfileDatabase.instance.runInTransaction {
                 ids.chunked(500).forEach { deleted += ProfileDatabase.proxyDao.deleteByIds(it) }
             }
@@ -321,7 +329,7 @@ object ProfileManager {
     }
 
     suspend fun deleteProfile(groupId: Long, profileId: Long) {
-        if (revokingDeletedTailcat { ProfileDatabase.proxyDao.deleteById(profileId) } == 0) return
+        if (revokingTailcatChanges { ProfileDatabase.proxyDao.deleteById(profileId) } == 0) return
         if (DataStore.selectedProxy == profileId) {
             DataStore.selectedProxy = 0L
         }

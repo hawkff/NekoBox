@@ -155,6 +155,7 @@ class ProfileManagerTailcatTest {
         fun io(block: suspend () -> Unit) = runBlocking(Dispatchers.IO) { block() }
         try {
             // Stopped: nothing runs.
+            DataStore.serviceState = BaseService.State.Stopped
             io { ProfileManager.deleteProfile(groupId, tailcat("test.ssh").id) }
             assertEquals(0, reloads())
 
