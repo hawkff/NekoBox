@@ -184,8 +184,9 @@ class TailcatSubscriptionTest {
             apps = mutableListOf("com.termux")
         }
         // Refused by upstream's parser, then uncheckable: either way the refresh is partial, next to a node that imports.
-        for (refuse in listOf<() -> Unit>({ tools.parseCode = "malformed" }, { tools.parseCode = null; tools.available = false })) {
-            refuse()
+        for (uncheckable in listOf(false, true)) {
+            tools.parseCode = "malformed".takeUnless { uncheckable }
+            tools.available = !uncheckable
             val warning = update("socks5://192.0.2.2:1080#nearby", second)
             val kept = profiles().single { it.id == id }.tailcatBean!!
             assertEquals(first, kept.address)

@@ -151,6 +151,7 @@ class TailcatScreensDeviceTest {
                 val holder = list.getChildViewHolder(row(list, name)!!) as ConfigurationGroupFragment.ConfigurationHolder
                 holder.shareMenu(holder.view, id)!!.menu.performIdentifierAction(R.id.action_standard_qr, 0)
             }
+
             // Whether the code showing now has a secure window; null while none shows.
             fun codeSecure(): Boolean? {
                 var secure: Boolean? = null
