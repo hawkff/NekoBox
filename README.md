@@ -14,6 +14,7 @@
 - [Protocols](#protocols)
   - [Tailscale](#tailscale)
   - [Nebula](#nebula)
+  - [Tailcat](#tailcat)
 - [Subscriptions](#subscriptions)
   - [Provider metadata](#provider-metadata)
 - [Routing](#routing)
@@ -46,6 +47,7 @@ Once installed, the app checks GitHub for a newer release once a day, through th
 | TLS and multiplexing | AnyTLS, ShadowTLS, Snell 1 to 5 |
 | QUIC | Hysteria 2, TUIC 5, Juicity |
 | WireGuard | WireGuard, AmneziaWG, Tailscale |
+| Your own computer | Tailcat, for the apps you pick |
 | Bundled clients | NaïveProxy, Mieru |
 | Custom | A sing-box outbound or a complete sing-box configuration, in a Custom Config profile |
 
@@ -82,6 +84,14 @@ The Nebula screen joins one [Nebula](https://github.com/slackhq/nebula) network 
 Import a `config.yml` whose `pki` section holds the CA, this device's certificate and its key inline rather than as file paths. The app saves it only if the CA signed the certificate and the key belongs to it. Overlay addresses and `tun.unsafe_routes` go through Nebula, private ranges included when Bypass LAN is on. Each unsafe route takes a single `via` gateway, and that gateway's firewall needs `default_local_cidr_any: true` or a `local_cidr` rule to let the traffic in.
 
 The app turns off the config's SSH server, metrics and lighthouse DNS. Exports and full custom configs leave the network out.
+
+### Tailcat
+
+A Tailcat profile lets the apps you pick reach one computer that runs [tailcat](https://github.com/tailscale/tailcat) `serve`, with no account or coordination server. Those apps connect to `server.tailcat` and a port. Other apps on the phone cannot use it.
+
+The profile runs beside the selected profile while the VPN runs, so you never select it. Import the computer's address from its QR code or the clipboard, pick the apps under Apps that may use it, and create this device's key for the computer's `--allow` list. With Exit node on, route rules can also send those apps' other traffic through the computer.
+
+Tailcat needs Android 10 or later and VPN mode. The computer's ports take TCP only, and UDP through an exit node takes datagrams up to 1232 bytes. The sidecar adds 6 to 7 MiB to the download and about 16 to 18 MiB to the installed app. Backups hold the device key. [TAILCAT.md](TAILCAT.md) covers setup, the limits and what the address and key give access to.
 
 ## Subscriptions
 
