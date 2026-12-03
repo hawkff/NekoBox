@@ -7,11 +7,13 @@ import android.graphics.Bitmap
 import android.os.Build
 import android.os.SystemClock
 import android.view.View
+import android.view.WindowManager
 import android.view.accessibility.AccessibilityNodeInfo
 import android.widget.Button
 import android.widget.TextView
 import androidx.appcompat.app.AppCompatDelegate
 import androidx.appcompat.widget.PopupMenu
+import androidx.fragment.app.FragmentManager
 import androidx.recyclerview.widget.RecyclerView
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -45,6 +47,7 @@ import xyz.nekobyte.nekobox.ui.profile.ProfileSettingsActivity
 import xyz.nekobyte.nekobox.ui.profile.TailcatSettingsActivity
 import xyz.nekobyte.nekobox.utils.PackageCache
 import xyz.nekobyte.nekobox.utils.Theme
+import xyz.nekobyte.nekobox.widget.QRCodeDialog
 import java.io.File
 
 /**
@@ -142,6 +145,33 @@ class TailcatScreensDeviceTest {
             }
             confirm(context.getString(R.string.tailcat_share_confirm), "row-share-confirm.png")
             await("the copied address") { clip() == (mac.tailcatBean!!.address to true) }
+
+            // Its code is shown in a secure window, kept out of Recents and screenshots; other codes are not.
+            fun showCode(name: String, id: Long) = instrumentation.runOnMainSync {
+                val holder = list.getChildViewHolder(row(list, name)!!) as ConfigurationGroupFragment.ConfigurationHolder
+                holder.shareMenu(holder.view, id)!!.menu.performIdentifierAction(R.id.action_standard_qr, 0)
+            }
+            // Whether the code showing now has a secure window; null while none shows.
+            fun codeSecure(): Boolean? {
+                var secure: Boolean? = null
+                scenario.onActivity { activity ->
+                    codeIn(activity.supportFragmentManager)?.dialog?.takeIf { it.isShowing }?.let { secure = it.window!!.attributes.flags and WindowManager.LayoutParams.FLAG_SECURE != 0 }
+                }
+                return secure
+            }
+            fun closeCode() {
+                scenario.onActivity { codeIn(it.supportFragmentManager)?.dismiss() }
+                await("the code closed") { codeSecure() == null }
+            }
+            showCode("Mac", mac.id)
+            confirm(context.getString(R.string.tailcat_share_confirm), "row-code-confirm.png")
+            await("the Tailcat code") { codeSecure() != null }
+            assertEquals(true, codeSecure())
+            closeCode()
+            showCode("Tailcat test main", selected)
+            await("the other code") { codeSecure() != null }
+            assertEquals(false, codeSecure())
+            closeCode()
 
             // While the service runs, why the profile serves no app takes the latency's place.
             TailcatRowStates.update(JSONObject().put(mac.id.toString(), context.getString(R.string.tailcat_stopped)).toString())
@@ -286,6 +316,8 @@ class TailcatScreensDeviceTest {
             look(savedTheme, savedNight)
         }
     }
+
+    private fun codeIn(manager: FragmentManager): QRCodeDialog? = manager.fragments.firstNotNullOfOrNull { it as? QRCodeDialog ?: codeIn(it.childFragmentManager) }
 
     // Waits for the dialog that says [message], shoots it to [shot] and taps its positive button.
     private fun confirm(message: String, shot: String) {

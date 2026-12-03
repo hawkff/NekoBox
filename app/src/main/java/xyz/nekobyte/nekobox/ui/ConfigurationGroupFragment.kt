@@ -2012,8 +2012,8 @@ class ConfigurationGroupFragment : Fragment() {
             highlight.breathe(connecting)
         }
 
-        private fun showCode(link: String, name: String) {
-            QRCodeDialog(link, name).showAllowingStateLoss(parentFragmentManager)
+        private fun showCode(link: String, name: String, secure: Boolean) {
+            QRCodeDialog(link, name, secure).showAllowingStateLoss(parentFragmentManager)
         }
 
         private fun handleShareMenu(item: MenuItem, profileId: Long): Boolean {
@@ -2033,9 +2033,9 @@ class ConfigurationGroupFragment : Fragment() {
                 val name = profile.displayName().orEmpty()
                 when (item.itemId) {
                     R.id.action_favorite -> toggleFavorite(profileId)
-                    R.id.action_standard_qr -> profile.toStdLink().let { share { showCode(it, name) } }
+                    R.id.action_standard_qr -> profile.toStdLink().let { share { showCode(it, name, tailcat) } }
                     R.id.action_standard_clipboard -> profile.toStdLink().let { share { copyToClipboard(it, tailcat) } }
-                    R.id.action_universal_qr -> profile.requireBean().toUniversalLink().let { share { showCode(it, name) } }
+                    R.id.action_universal_qr -> profile.requireBean().toUniversalLink().let { share { showCode(it, name, tailcat) } }
                     R.id.action_universal_clipboard -> profile.requireBean().toUniversalLink().let { share { copyToClipboard(it, tailcat) } }
                     R.id.action_config_export_clipboard -> exportProfileConfig(profileId, toFile = false)
                     R.id.action_config_export_file -> exportProfileConfig(profileId, toFile = true)

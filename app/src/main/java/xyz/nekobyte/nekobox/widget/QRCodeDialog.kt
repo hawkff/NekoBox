@@ -7,6 +7,7 @@ import android.util.DisplayMetrics
 import android.view.Gravity
 import android.view.LayoutInflater
 import android.view.ViewGroup
+import android.view.WindowManager
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.TextView
@@ -30,14 +31,21 @@ class QRCodeDialog() : DialogFragment() {
     companion object {
         private const val KEY_URL = "xyz.nekobyte.nekobox.QRCodeDialog.KEY_URL"
         private const val KEY_NAME = "xyz.nekobyte.nekobox.QRCodeDialog.KEY_NAME"
+        private const val KEY_SECURE = "xyz.nekobyte.nekobox.QRCodeDialog.KEY_SECURE"
         private val iso88591 = StandardCharsets.ISO_8859_1.newEncoder()
     }
 
-    constructor(url: String, displayName: String) : this() {
+    /** [secure]: the code grants access, so its window stays out of Recents and screenshots. */
+    constructor(url: String, displayName: String, secure: Boolean = false) : this() {
         arguments = bundleOf(
             Pair(KEY_URL, url),
             Pair(KEY_NAME, displayName),
+            Pair(KEY_SECURE, secure),
         )
+    }
+
+    override fun onCreateDialog(savedInstanceState: Bundle?) = super.onCreateDialog(savedInstanceState).apply {
+        if (requireArguments().getBoolean(KEY_SECURE)) window?.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
     }
 
     /**
