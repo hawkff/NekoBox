@@ -329,6 +329,10 @@ class NekoBox :
             },
         )
 
+        // A Tailcat profile was deleted or its settings changed (ProfileManager.revokingTailcatChanges): a running VPN
+        // reloads; a stopped service has no receiver.
+        fun tailcatChanged() = application.sendBroadcast(Intent(Action.TAILCAT_CHANGED).setPackage(application.packageName))
+
         fun stopService(byUser: Boolean = true) = application.sendBroadcast(
             Intent(Action.CLOSE).setPackage(application.packageName).putExtra(Action.EXTRA_AUTOMATED, !byUser),
         )

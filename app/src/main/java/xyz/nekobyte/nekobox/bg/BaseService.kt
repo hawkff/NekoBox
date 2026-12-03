@@ -36,6 +36,7 @@ import xyz.nekobyte.nekobox.bg.proto.testRunningPath
 import xyz.nekobyte.nekobox.database.DataStore
 import xyz.nekobyte.nekobox.database.ProfileDatabase
 import xyz.nekobyte.nekobox.database.ProxyEntity
+import xyz.nekobyte.nekobox.fmt.tailcat.TailcatConfig
 import xyz.nekobyte.nekobox.fmt.tailscale.pruneTailscaleState
 import xyz.nekobyte.nekobox.fmt.wireguard.wireGuardServiceStatus
 import xyz.nekobyte.nekobox.ktx.*
@@ -79,6 +80,12 @@ internal fun namedProfile(id: Long, profile: ProxyEntity?) = when {
     profile.isSelectable() -> NamedProfile.SELECT
     else -> NamedProfile.REFUSE
 }
+
+/**
+ * Whether a service in [state] reloads for Action.TAILCAT_CHANGED, which any process sends after it deleted or changed a
+ * Tailcat profile: only a running VPN serves Tailcat profiles, and only where apps can be told apart.
+ */
+internal fun reloadsForTailcatChange(vpn: Boolean, state: BaseService.State) = state.canStop && TailcatConfig.unservedReason(vpn) == null
 
 class BaseService {
 
@@ -128,6 +135,8 @@ class BaseService {
                 Action.RELOAD -> service.reload(
                     intent.getLongExtra(Action.EXTRA_PROFILE_ID, -1L),
                 )
+
+                Action.TAILCAT_CHANGED -> if (reloadsForTailcatChange(service is VpnService, state)) service.reload()
 
                 PowerManager.ACTION_DEVICE_IDLE_MODE_CHANGED -> {
                     // Only act once fully Connected: the close receiver is now registered during
@@ -904,6 +913,7 @@ class BaseService {
             if (data.closeReceiverRegistered) return
             val filter = IntentFilter().apply {
                 addAction(Action.RELOAD)
+                addAction(Action.TAILCAT_CHANGED)
                 addAction(Intent.ACTION_SHUTDOWN)
                 addAction(Action.CLOSE)
                 addAction(PowerManager.ACTION_DEVICE_IDLE_MODE_CHANGED)

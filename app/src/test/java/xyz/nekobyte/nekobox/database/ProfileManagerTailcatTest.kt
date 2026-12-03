@@ -18,7 +18,6 @@ import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import xyz.nekobyte.nekobox.Action
-import xyz.nekobyte.nekobox.Key
 import xyz.nekobyte.nekobox.bg.BaseService
 import xyz.nekobyte.nekobox.fmt.ConfigBuilderTestEnv
 import xyz.nekobyte.nekobox.fmt.KryoConverters
@@ -144,53 +143,46 @@ class ProfileManagerTailcatTest {
         assertEquals(emptyList<String>(), stored(mac.id).apps)
     }
 
-    // A running Tailcat profile is revoked when it is deleted while the VPN runs: a row, a selection, a group, or a
-    // group's profiles.
+    // Deleting a Tailcat profile tells the service, whatever this process last heard of its state (which can be old:
+    // the VPN started from Quick Settings while the app was closed): a row, a selection, a group, or a group's profiles.
+    // The service decides (BaseServiceTailcatChangeTest).
     @Test
-    fun deletingATailcatProfileReloadsTheRunningVpn() {
+    fun deletingATailcatProfileTellsTheService() {
         val app = RuntimeEnvironment.getApplication()
-        fun reloads() = shadowOf(app).broadcastIntents.count { it.action == Action.RELOAD }
+        fun told() = shadowOf(app).broadcastIntents.count { it.action == Action.TAILCAT_CHANGED }
         fun tailcat(vararg apps: String, group: Long = groupId) = runBlocking(Dispatchers.IO) { ProfileManager.createProfile(group, bean(*apps).apply { name = "Mac ${apps.size}" }) }
         fun group() = ConfigBuilderTestEnv.io { ProfileDatabase.groupDao.createGroup(ProxyGroup()) }
         fun io(block: suspend () -> Unit) = runBlocking(Dispatchers.IO) { block() }
+        DataStore.serviceState = BaseService.State.Stopped
         try {
-            // Stopped: nothing runs.
-            DataStore.serviceState = BaseService.State.Stopped
             io { ProfileManager.deleteProfile(groupId, tailcat("test.ssh").id) }
-            assertEquals(0, reloads())
-
-            DataStore.serviceState = BaseService.State.Connected
-            // Proxy-only mode runs none.
-            DataStore.serviceMode = Key.MODE_PROXY
-            io { ProfileManager.deleteProfile(groupId, tailcat("test.ssh").id) }
-            assertEquals(0, reloads())
-            DataStore.serviceMode = Key.MODE_VPN
+            assertEquals(1, told())
             // Its apps may have been cleared since the VPN started with them.
             io { ProfileManager.deleteProfile(groupId, tailcat().id) }
-            assertEquals(1, reloads())
-            // Another profile's deletion leaves the VPN alone.
+            assertEquals(2, told())
+            // Another profile's deletion says nothing.
             val socks = SOCKSBean().apply {
                 serverAddress = "192.0.2.1"
                 serverPort = 1080
                 initializeDefaultValues()
             }
             io { ProfileManager.deleteProfile(groupId, ProfileManager.createProfile(groupId, socks).id) }
-            assertEquals(1, reloads())
+            assertEquals(2, told())
             val selection = listOf(tailcat("test.term"))
             io { ProfileManager.deleteProfiles(selection) }
-            assertEquals(2, reloads())
+            assertEquals(3, told())
             val one = group().also { tailcat("test.ssh", group = it) }
             io { GroupManager.deleteGroup(one) {} }
-            assertEquals(3, reloads())
+            assertEquals(4, told())
             val two = group().also { tailcat("test.term", group = it) }
             io { GroupManager.deleteGroup(listOf(ConfigBuilderTestEnv.io { ProfileDatabase.groupDao.getById(two)!! })) {} }
-            assertEquals(4, reloads())
+            assertEquals(5, told())
             val three = group().also { tailcat("test.ssh", group = it) }
             io { GroupManager.clearGroup(three) }
-            assertEquals(5, reloads())
+            assertEquals(6, told())
+            assertEquals(0, shadowOf(app).broadcastIntents.count { it.action == Action.RELOAD })
         } finally {
             DataStore.serviceState = BaseService.State.Stopped
-            DataStore.serviceMode = Key.MODE_PROXY
         }
     }
 }
