@@ -244,13 +244,15 @@ class BackupFragment : NamedFragment(R.layout.layout_backup) {
         setupAutoBackup(binding)
     }
 
-    // What the folder picker was opened for: turning automatic backups on, or moving them.
-    private var pickingFolderToEnable = false
-    private val autoBackupFolder = registerForActivityResult(ActivityResultContracts.OpenDocumentTree()) { tree ->
-        val enable = pickingFolderToEnable
+    // One picker per purpose: the purpose survives the screen being recreated while the picker is open.
+    private val enableFolder = registerForActivityResult(ActivityResultContracts.OpenDocumentTree()) { tree -> onFolderPicked(tree, enable = true) }
+    private val moveFolder = registerForActivityResult(ActivityResultContracts.OpenDocumentTree()) { tree -> onFolderPicked(tree, enable = false) }
+
+    /** Takes the folder's grant and turns automatic backups on there, or moves them there; a grant not adopted is released. */
+    private fun onFolderPicked(tree: Uri?, enable: Boolean) {
         if (tree == null) {
             showAutoBackup()
-            return@registerForActivityResult
+            return
         }
         val activity = requireActivity()
         viewLifecycleOwner.lifecycleScope.launch {
@@ -269,9 +271,14 @@ class BackupFragment : NamedFragment(R.layout.layout_backup) {
                     }
                 } else {
                     withContext(Dispatchers.IO) {
+                        // Null when they were turned off meanwhile: the new folder is not adopted.
                         val old = AutoBackups.of(activity).changeFolder(tree.toString())
-                        AutoBackupWorker.runNow(activity, force = false)
-                        if (old != null && old != tree.toString()) releaseFolder(old)
+                        if (old == null) {
+                            releaseFolder(tree.toString())
+                        } else {
+                            AutoBackupWorker.runNow(activity, force = false)
+                            if (old != tree.toString()) releaseFolder(old)
+                        }
                     }
                 }
             } catch (e: Exception) {
@@ -308,8 +315,7 @@ class BackupFragment : NamedFragment(R.layout.layout_backup) {
     private fun onAutoBackupSwitch(on: Boolean) {
         val activity = requireActivity()
         if (on) {
-            pickingFolderToEnable = true
-            autoBackupFolder.launch(null)
+            enableFolder.launch(null)
         } else {
             viewLifecycleOwner.lifecycleScope.launch {
                 val tree = withContext(Dispatchers.IO) { AutoBackups.of(activity).disable() }
@@ -323,8 +329,7 @@ class BackupFragment : NamedFragment(R.layout.layout_backup) {
     private fun setupAutoBackup(binding: LayoutBackupBinding) {
         val activity = requireActivity()
         binding.autoBackupFolder.setOnClickListener {
-            pickingFolderToEnable = false
-            autoBackupFolder.launch(null)
+            moveFolder.launch(null)
         }
         binding.autoBackupNow.setOnClickListener {
             AutoBackupWorker.runNow(activity, force = true)
