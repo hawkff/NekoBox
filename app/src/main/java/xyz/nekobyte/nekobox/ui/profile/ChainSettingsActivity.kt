@@ -138,8 +138,9 @@ class ChainSettingsActivity : ProfileSettingsActivity<ChainBean>(R.layout.layout
         }
         proxyList.clear()
         proxyList.addAll(hops)
-        // A hop whose profile was deleted is not shown, and leaves the draft too: Apply stores the hops on screen.
-        storeHops()
+        // A hop whose profile was deleted is not shown, and leaves the draft too: Apply stores the hops on screen. None
+        // shown can also be profiles that could not be read: the draft keeps its hops then.
+        if (hops.isNotEmpty()) storeHops()
         shown = true
         @Suppress("NotifyDataSetChanged")
         configurationAdapter.notifyDataSetChanged()
