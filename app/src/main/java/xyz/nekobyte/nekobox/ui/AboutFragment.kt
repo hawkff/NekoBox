@@ -241,8 +241,9 @@ private fun PartsTable(rows: List<Pair<String, String>>, modifier: Modifier = Mo
         layout(labelWidth + placed.maxOf { it.second.width }, rowHeights.sum() + gap * (placed.size - 1)) {
             var y = 0
             placed.forEachIndexed { i, (label, value) ->
-                label.place(0, y)
-                value.place(labelWidth, y)
+                // Mirrored in right-to-left layouts: the label stays on the reading side, its padding between the columns.
+                label.placeRelative(0, y)
+                value.placeRelative(labelWidth, y)
                 y += rowHeights[i] + gap
             }
         }
