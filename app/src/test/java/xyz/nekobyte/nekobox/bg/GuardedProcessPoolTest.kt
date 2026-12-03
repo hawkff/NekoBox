@@ -11,6 +11,7 @@ import kotlinx.coroutines.job
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.setMain
+import kotlinx.coroutines.withTimeout
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -33,6 +34,7 @@ import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
 import kotlin.concurrent.thread
 
 /** A /bin/sh child for supervision tests; [body] may use $OUT, a directory for what the child reports. */
@@ -212,6 +214,49 @@ class GuardedProcessPoolTest {
             writer.join()
         }
         assertEquals(List(3) { config }, File(out, "first").readLines())
+        pool.coroutineContext.job.cancelAndJoin()
+    }
+
+    @Test
+    fun aCommandIsMadeUnderTheLockAStartWritesItsConfigUnder() = runBlocking {
+        val (script, out) = folder.fakeChild(
+            """
+            read -r line
+            if [ ! -e "${'$'}OUT/crashed" ]; then : > "${'$'}OUT/crashed"; exit 1; fi
+            printf '%s\n' "${'$'}line" > "${'$'}OUT/stdin"
+            while read -r line; do printf '%s\n' "${'$'}line" >> "${'$'}OUT/stdin"; done
+            """.trimIndent(),
+        )
+        val pool = GuardedProcessPool(Dispatchers.IO) {}
+        val configs = AtomicInteger()
+        val restarting = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        // The restart's config write waits, holding the lock, until the test lets it go.
+        pool.beforeConfigWrite = {
+            if (configs.getAndIncrement() == 1) {
+                restarting.countDown()
+                release.await()
+            }
+        }
+        var version = "old"
+        val guard = pool.start(listOf(script.path), restart = GuardedProcessPool.Restart.Backoff, stdin = { "config $version" })
+        assertTrue(restarting.await(5, TimeUnit.SECONDS))
+        val made = AtomicBoolean(false)
+        val writer = thread {
+            guard.writeLine {
+                made.set(true)
+                "command $version"
+            }
+        }
+        Thread.sleep(300)
+        // Not made while the start holds the lock; once it is made, it sees what the config saw.
+        assertFalse(made.get())
+        version = "new"
+        release.countDown()
+        writer.join()
+        assertTrue(made.get())
+        withTimeout(5_000L) { while (File(out, "stdin").let { !it.exists() || it.readLines().size < 2 }) delay(20) }
+        assertEquals(listOf("config new", "command new"), File(out, "stdin").readLines())
         pool.coroutineContext.job.cancelAndJoin()
     }
 

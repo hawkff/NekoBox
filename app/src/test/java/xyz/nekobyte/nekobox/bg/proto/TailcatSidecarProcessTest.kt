@@ -353,7 +353,7 @@ class TailcatSidecarProcessTest {
             """.trimIndent(),
         )
         val changes = AtomicInteger()
-        val process = TailcatSidecarProcess(sidecar) { changes.incrementAndGet() }
+        val process = TailcatSidecarProcess(sidecar, onChange = { changes.incrementAndGet() })
         process.start(script.path, "protect_path")
         assertTrue(process.awaitListening())
         process.awaitProblem(TailcatSidecarProcess.Problem.RelayList)
@@ -439,6 +439,8 @@ class TailcatSidecarProcessTest {
         }
     }
 
+    private fun names(line: JSONObject) = line.getJSONArray("interfaces").let { list -> (0 until list.length()).map { list.getJSONObject(it).getString("name") } }
+
     @Test
     fun eachGenerationsConfigCarriesTheNewestInterfacesAndTheRunningOneGetsEachChange() = runBlocking {
         // A generation writes its config line and then its commands to gen1 or gen2; the first exits on the second list.
@@ -456,8 +458,8 @@ class TailcatSidecarProcessTest {
         )
         val first = tailcatInterfaces(JSONArray("[$wlan]"), "wlan0")
         val second = tailcatInterfaces(JSONArray("""[{"name":"rmnet0","index":7,"mtu":1400,"up":true,"addresses":["198.51.100.7/32"]}]"""), "rmnet0")
-        fun names(line: JSONObject) = line.getJSONArray("interfaces").let { list -> (0 until list.length()).map { list.getJSONObject(it).getString("name") } }
-        val process = TailcatSidecarProcess(sidecar)
+        // No reading of its own: only what it is handed.
+        val process = TailcatSidecarProcess(sidecar, readInterfaces = { null })
         process.sendInterfaces(first)
         process.start(script.path, "protect_path")
         assertTrue(process.awaitListening())
@@ -479,6 +481,32 @@ class TailcatSidecarProcessTest {
         val next = JSONObject(gen2.readLines().single())
         assertEquals("rmnet0", next.getString("default_interface"))
         assertEquals(listOf("rmnet0"), names(next))
+        assertTrue(process.stop())
+    }
+
+    @Test
+    fun aGenerationReadsTheInterfacesAsItStartsSoAFailedFirstReadDoesNotLast() = runBlocking {
+        // Each generation writes its config line to gen1 or gen2; the first exits at once.
+        val (script, out) = folder.fakeChild(
+            """
+            read -r line
+            if [ -e "${'$'}OUT/gen1" ]; then f=gen2; else f=gen1; fi
+            printf '%s\n' "${'$'}line" > "${'$'}OUT/${'$'}f"
+            [ "${'$'}f" = gen1 ] && exit 1
+            echo '{"event":"listening"}'
+            while read -r line; do :; done
+            """.trimIndent(),
+        )
+        val reads = AtomicInteger()
+        // The first read fails, as the enumeration can; the next one, at the restart, works.
+        val process = TailcatSidecarProcess(sidecar, readInterfaces = { if (reads.getAndIncrement() == 0) null else tailcatInterfaces(JSONArray("[$wlan]"), "wlan0") })
+        process.start(script.path, "protect_path")
+        assertTrue(process.awaitListening(timeoutMillis = 5_000L))
+        assertEquals(emptyList<String>(), names(JSONObject(File(out, "gen1").readLines().single())))
+        val second = JSONObject(out.awaitFile("gen2").readLines().single())
+        assertEquals(listOf("wlan0"), names(second))
+        assertEquals("wlan0", second.getString("default_interface"))
+        assertEquals(2, reads.get())
         assertTrue(process.stop())
     }
 }

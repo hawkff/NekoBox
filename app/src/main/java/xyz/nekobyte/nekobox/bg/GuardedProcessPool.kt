@@ -115,11 +115,14 @@ class GuardedProcessPool(
         }
 
         /** Writes one line to the running child's stdin; false when it is not running. */
-        fun writeLine(line: String) = synchronized(stdinLock) {
+        fun writeLine(line: String) = writeLine { line }
+
+        /** Writes the line [line] makes to the running child's stdin, made under the lock a start writes its config under. */
+        fun writeLine(line: () -> String) = synchronized(stdinLock) {
             val target = commands ?: return@synchronized false
             try {
                 target.apply {
-                    write("$line\n".toByteArray())
+                    write("${line()}\n".toByteArray())
                     flush()
                 }
                 true

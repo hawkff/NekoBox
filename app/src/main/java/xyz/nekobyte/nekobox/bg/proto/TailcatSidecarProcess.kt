@@ -59,7 +59,12 @@ internal fun currentTailcatInterfaces(defaultInterface: String? = NekoBox.underl
  * cannot start or supervision gave up: its socket stays absent, so connections to the profile are refused.
  * [onChange] runs whenever [problem] may have changed.
  */
-class TailcatSidecarProcess(private val sidecar: TailcatSidecar, private val onChange: () -> Unit = {}) {
+class TailcatSidecarProcess(
+    private val sidecar: TailcatSidecar,
+    private val onChange: () -> Unit = {},
+    // Read as each generation starts, on the pool's thread; null (cannot be listed) keeps the last list.
+    private val readInterfaces: () -> JSONObject? = { currentTailcatInterfaces() },
+) {
     enum class State { Starting, Listening, Inert, Stopped }
 
     /** Why the child does not serve the profile's apps now (plan 4.6). */
@@ -107,7 +112,7 @@ class TailcatSidecarProcess(private val sidecar: TailcatSidecar, private val onC
         private set
 
     // The device's interfaces ([tailcatInterfaces]) as the child last got them or is about to: each generation's config
-    // carries them, and the writer sends a change to the running one. None until told: a device without networks.
+    // carries them as read for it, and the writer sends a change to the running one. None until read: no networks.
     @Volatile
     private var interfaces = tailcatInterfaces(JSONArray(), null).toString()
 
@@ -127,9 +132,10 @@ class TailcatSidecarProcess(private val sidecar: TailcatSidecar, private val onC
         interfaceChanges.trySend(Unit)
     }
 
-    // The config line of the generation starting now, with the interfaces of this moment. A config that is not JSON
-    // goes as it is: the child refuses it.
+    // The config line of the generation starting now, with the interfaces read for it. A config that is not JSON goes
+    // as it is: the child refuses it.
     private fun configLine() = try {
+        readInterfaces()?.let { fresh -> synchronized(interfaceChanges) { interfaces = fresh.toString() } }
         val snapshot = JSONObject(interfaces)
         JSONObject(sidecar.stdinConfig).put("default_interface", snapshot.getString("default_interface")).put("interfaces", snapshot.getJSONArray("interfaces")).toString()
     } catch (_: JSONException) {
@@ -206,7 +212,8 @@ class TailcatSidecarProcess(private val sidecar: TailcatSidecar, private val onC
             null
         }
         // A change from here on, before a generation's config or after it, ends in the newest list for the child.
-        if (guard != null) pool.launch { for (change in interfaceChanges) guard?.writeLine(JSONObject(interfaces).put("cmd", "interfaces").toString()) }
+        // The command is made under the lock a start writes its config under, so it is never older than that config.
+        if (guard != null) pool.launch { for (change in interfaceChanges) guard?.writeLine { JSONObject(interfaces).put("cmd", "interfaces").toString() } }
     }
 
     // Readiness only from a live generation; an error is kept whenever it arrives, since the child prints its exit

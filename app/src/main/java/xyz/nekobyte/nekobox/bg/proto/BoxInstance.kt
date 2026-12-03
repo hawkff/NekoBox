@@ -202,11 +202,7 @@ abstract class BoxInstance(val profile: ProxyEntity) : Closeable {
     /** TAILCAT_PROTECT_PATH of this core's sidecars: a test's own protect server, which [close] closes after them. */
     internal open fun tailcatProtectPath(): String? = (tailcatProtect ?: TailcatProbeProtect(tailcatTestProtection(::vpnStopped)).also { tailcatProtect = it }).name
 
-    internal open fun startSidecar(process: TailcatSidecarProcess, protectPath: String?) {
-        // Interfaces that cannot be listed leave the child's list empty, a device without networks, until a change.
-        currentTailcatInterfaces()?.let(process::sendInterfaces)
-        process.start(protectPath = protectPath, restart = if (isConnectionTest) GuardedProcessPool.Restart.Once else GuardedProcessPool.Restart.Backoff, onExited = onSidecarExit)
-    }
+    internal open fun startSidecar(process: TailcatSidecarProcess, protectPath: String?) = process.start(protectPath = protectPath, restart = if (isConnectionTest) GuardedProcessPool.Restart.Once else GuardedProcessPool.Restart.Backoff, onExited = onSidecarExit)
 
     // The newest default interface the network callback reported, and a signal per report: conflated, so the watch
     // lists the interfaces once for any number of reports that came meanwhile.
