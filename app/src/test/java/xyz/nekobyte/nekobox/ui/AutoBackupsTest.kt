@@ -361,10 +361,12 @@ class AutoBackupsTest {
         val unsaved = io { backups().run() } as AutoBackupOutcome.Failed
         assertTrue(unsaved.retry)
         assertEquals(app().getString(R.string.auto_backup_state_failed), unsaved.reason)
-        // Storage back: the next run saves, and the failure is gone.
+        // Storage back, data unchanged since: the failure in memory still makes the run write, verify, and clear it.
         staged.delete()
+        document = document("first-rule")
         assertTrue(io { backups().run() } is AutoBackupOutcome.Written)
         assertNull(backups().status()!!.failure)
+        assertTrue(io { backups().run() } is AutoBackupOutcome.Unchanged)
         // An unreadable state is reported too.
         stateFile.writeText("{not json")
         assertTrue((io { backups().run() } as AutoBackupOutcome.Failed).retry)

@@ -242,7 +242,8 @@ internal class AutoBackups(
                 val documents = state.getJSONArray("documents")
                 val last = state.optJSONObject("last")
                 val newest = (0 until documents.length()).map { documents.getJSONObject(it) }.maxByOrNull { it.getLong("sequence") }
-                val unchanged = !force && !state.optBoolean("forceWrite") && !state.has("failure") && last != null &&
+                // A failure, saved or only in memory, is not cleared by skipping: the run writes and verifies again.
+                val unchanged = !force && !state.optBoolean("forceWrite") && !state.has("failure") && unsavedFailures[stateFile.path] == null && last != null &&
                     last.getString("fingerprint") == fingerprint && last.getString("folder") == tree && last.getString("epoch") == epoch.getString("id") &&
                     newest != null && newest.getString("name") == last.getString("name") && newestStillThere(tree, newest)
                 if (unchanged) return@withLock AutoBackupOutcome.Unchanged
