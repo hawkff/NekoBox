@@ -15,6 +15,7 @@ import org.yaml.snakeyaml.LoaderOptions
 import org.yaml.snakeyaml.Yaml
 import org.yaml.snakeyaml.constructor.SafeConstructor
 import org.yaml.snakeyaml.error.YAMLException
+import xyz.nekobyte.nekobox.GroupType
 import xyz.nekobyte.nekobox.Protocols
 import xyz.nekobyte.nekobox.R
 import xyz.nekobyte.nekobox.SubscriptionFilterMode
@@ -65,6 +66,7 @@ import java.nio.ByteBuffer
 object RawUpdater : GroupUpdater() {
 
     private const val PROFILES_CHANGED = "Profiles of the group changed during the update"
+    private const val SUBSCRIPTION_CHANGED = "The subscription changed during the update; nothing was stored"
 
     internal data class ReconciliationResult(
         val contentChanged: Boolean,
@@ -618,6 +620,8 @@ object RawUpdater : GroupUpdater() {
 
         val exists = ProfileDatabase.proxyDao.getByGroup(proxyGroup.id)
         requireUpdatableProfiles(exists)
+        // The settings the plan below is made from; the commit writes only onto rows that still hold them.
+        val plannedFrom = exists.associate { it.id to it.requireBean().clone() }
         val duplicate = ArrayList<String>()
         if (subscription.deduplication!!) {
             Logs.d("Before deduplication: ${proxies.size}")
@@ -855,6 +859,14 @@ object RawUpdater : GroupUpdater() {
             retested.clear()
             // A group deleted while the update ran takes no profiles: the update fails and stores nothing.
             val stored = checkNotNull(ProfileDatabase.groupDao.getById(proxyGroup.id)) { "Group deleted during the update" }
+            // A restore can give this group another subscription, or its rows other settings under the same ids.
+            check(stored.type == GroupType.SUBSCRIPTION && stored.subscription?.link == subscription.link) { SUBSCRIPTION_CHANGED }
+            val plannedChanges = (toUpdate.map { it.id } + toDelete.map { it.id }).filterNot { it in tailcatMerges }
+            for (now in ProfileDatabase.proxyDao.getEntities(plannedChanges)) {
+                if (now.groupId != proxyGroup.id) continue
+                // Local overrides saved meanwhile are kept by the refresh, as refreshBean keeps them.
+                check(!refreshBean(now.requireBean(), plannedFrom.getValue(now.id).clone())) { PROFILES_CHANGED }
+            }
             // The row as stored now: settings saved while the update ran (exit, order, sorting) stay.
             updatedGroup = stored.copy(subscription = updatedSubscription)
             if (stored.name?.startsWith("Subscription #") == true && remoteName != null) {
