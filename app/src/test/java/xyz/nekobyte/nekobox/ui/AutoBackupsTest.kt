@@ -367,10 +367,12 @@ class AutoBackupsTest {
         assertTrue(io { backups().run() } is AutoBackupOutcome.Written)
         assertNull(backups().status()!!.failure)
         assertTrue(io { backups().run() } is AutoBackupOutcome.Unchanged)
-        // An unreadable state is reported too.
+        // An unreadable state is reported too, and a new Keep is refused with the error the screen shows, nothing written.
         stateFile.writeText("{not json")
         assertTrue((io { backups().run() } as AutoBackupOutcome.Failed).retry)
         assertNotNull(backups().status()!!.failure)
+        assertThrows(AutoBackupStateException::class.java) { io { backups().setKeep(1) } }
+        assertEquals("{not json", stateFile.readText())
         stateFile.delete()
     }
 

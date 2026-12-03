@@ -342,9 +342,18 @@ class BackupFragment : NamedFragment(R.layout.layout_backup) {
                 .setSingleChoiceItems(choices.map { resources.getQuantityString(R.plurals.auto_backup_keep, it, it) }.toTypedArray(), choices.indexOf(current)) { dialog, which ->
                     dialog.dismiss()
                     viewLifecycleOwner.lifecycleScope.launch {
-                        withContext(Dispatchers.IO) { AutoBackups.of(activity).setKeep(choices[which]) }
-                        AutoBackupWorker.runNow(activity, force = false)
-                        showAutoBackup()
+                        try {
+                            withContext(Dispatchers.IO) { AutoBackups.of(activity).setKeep(choices[which]) }
+                            AutoBackupWorker.runNow(activity, force = false)
+                        } catch (e: CancellationException) {
+                            throw e
+                        } catch (e: Exception) {
+                            // The state could not be read or saved: Keep stays as it was.
+                            Logs.w(e)
+                            MessageStore.showMessage(activity, e.readableMessage)
+                        } finally {
+                            showAutoBackup()
+                        }
                     }
                 }
                 .setNegativeButton(android.R.string.cancel, null)
