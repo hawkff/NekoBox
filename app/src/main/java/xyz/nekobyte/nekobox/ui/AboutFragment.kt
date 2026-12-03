@@ -39,6 +39,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
@@ -213,7 +214,8 @@ fun AboutScreen(
                         importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
                     }
                 },
-                modifier = Modifier.padding(top = 32.dp).fillMaxWidth().height(120.dp).testTag(ABOUT_CAT),
+                // Its own layer: the steam redraws every frame, and only the cat needs drawing again, not the page.
+                modifier = Modifier.padding(top = 32.dp).fillMaxWidth().height(120.dp).graphicsLayer().testTag(ABOUT_CAT),
             )
         }
     }
