@@ -23,6 +23,7 @@ import java.io.File
 import java.io.IOException
 import java.security.KeyStore
 import java.security.MessageDigest
+import java.security.SecureRandom
 import java.security.UnrecoverableKeyException
 import java.text.SimpleDateFormat
 import java.util.Base64
@@ -58,8 +59,8 @@ internal interface AutoBackupFolder {
     fun write(document: String, bytes: ByteArray)
     fun read(document: String, limit: Long): ByteArray
 
-    /** [document] still exists as a file (not a folder). */
-    fun isFile(document: String): Boolean
+    /** The files in [tree] now, by name: their documents. A name the folder holds twice is left out. */
+    fun list(tree: String): Map<String, String>
     fun delete(document: String)
 }
 
@@ -139,10 +140,13 @@ internal class AutoBackups(
             return encoder.encodeToString(MessageDigest.getInstance("SHA-256").digest(copy.toString().toByteArray(Charsets.UTF_8)))
         }
 
-        fun fileName(time: Long, sequence: Long): String {
+        /** A name no other file has: time, write sequence and a random 64-bit token. Records find their files by it. */
+        fun fileName(time: Long, sequence: Long, token: Long = random.nextLong()): String {
             val format = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).apply { timeZone = TimeZone.getTimeZone("UTC") }
-            return "nekobox_backup_auto_${format.format(Date(time))}_$sequence.json"
+            return "nekobox_backup_auto_${format.format(Date(time))}_${sequence}_${"%016x".format(token)}.json"
         }
+
+        private val random = SecureRandom()
     }
 
     fun status(): AutoBackupStatus? {
@@ -240,7 +244,7 @@ internal class AutoBackups(
                 val newest = (0 until documents.length()).map { documents.getJSONObject(it) }.maxByOrNull { it.getLong("sequence") }
                 val unchanged = !force && !state.optBoolean("forceWrite") && !state.has("failure") && last != null &&
                     last.getString("fingerprint") == fingerprint && last.getString("folder") == tree && last.getString("epoch") == epoch.getString("id") &&
-                    newest != null && newest.getString("uri") == last.getString("uri") && stillOurs(newest)
+                    newest != null && newest.getString("name") == last.getString("name") && newestStillThere(tree, newest)
                 if (unchanged) return@withLock AutoBackupOutcome.Unchanged
                 // Counted before the nonce is used, so a crash cannot reuse the count.
                 epoch.put("encryptions", epoch.getLong("encryptions") + 1)
@@ -249,7 +253,8 @@ internal class AutoBackups(
                 val sequence = state.getLong("nextSequence")
                 state.put("nextSequence", sequence + 1)
                 write(state)
-                val created = folder.create(tree, fileName(clock(), sequence))
+                val name = fileName(clock(), sequence)
+                val created = folder.create(tree, name)
                 try {
                     folder.write(created, bytes)
                     if (!folder.read(created, MAX_ENVELOPE_BYTES).contentEquals(bytes)) throw IOException("The backup file did not read back as written")
@@ -257,13 +262,13 @@ internal class AutoBackups(
                     runCatching { folder.delete(created) }.onFailure { Logs.w(it) }
                     throw e
                 }
-                documents.put(JSONObject().put("uri", created).put("sequence", sequence).put("sha256", digest(bytes)))
-                state.put("last", JSONObject().put("time", clock()).put("fingerprint", fingerprint).put("folder", tree).put("epoch", epoch.getString("id")).put("uri", created))
+                documents.put(JSONObject().put("name", name).put("uri", created).put("sequence", sequence).put("sha256", digest(bytes)))
+                state.put("last", JSONObject().put("time", clock()).put("fingerprint", fingerprint).put("folder", tree).put("epoch", epoch.getString("id")).put("name", name))
                 state.remove("failure")
                 state.remove("forceWrite")
                 write(state)
                 unsavedFailures.remove(stateFile.path)
-                prune(state, created)
+                prune(state, tree, name)
                 AutoBackupOutcome.Written(created)
             } finally {
                 key.fill(0)
@@ -276,46 +281,83 @@ internal class AutoBackups(
         }
     }
 
+    /** What a record's file is now: the file with the recorded name and bytes, gone or replaced, or unknown this time. */
+    private sealed interface Found {
+        class Ours(val document: String) : Found
+        object Gone : Found
+        object Unreadable : Found
+    }
+
+    /** Finds [record] by its unique name in [listing] and checks the bytes there against the digest recorded with it. */
+    private fun find(record: JSONObject, listing: Map<String, String>): Found {
+        val document = listing[record.getString("name")] ?: return Found.Gone
+        return try {
+            if (digest(folder.read(document, MAX_ENVELOPE_BYTES)) == record.getString("sha256")) Found.Ours(document) else Found.Gone
+        } catch (e: Exception) {
+            Logs.w(e)
+            Found.Unreadable
+        }
+    }
+
+    private fun newestStillThere(tree: String, newest: JSONObject): Boolean = try {
+        find(newest, folder.list(tree)) is Found.Ours
+    } catch (e: Exception) {
+        Logs.w(e)
+        false
+    }
+
     /**
-     * Deletes the documents this installation wrote into this folder beyond the newest Keep, by write order (never by name
-     * or clock), and never [kept], the one just verified. Only a file that still holds the bytes written there counts or
-     * is deleted: one that is gone or was replaced is forgotten and left alone, so it never makes a backup of ours go.
+     * Deletes the files this installation wrote into this folder beyond the newest Keep, by write order (never by clock),
+     * and never [kept], the one just verified. A record finds its file by its unique name in a fresh listing (one record per
+     * name, the newest), and only a file whose bytes still match the record counts or is deleted. A file that is gone or was
+     * replaced is forgotten and left alone; one that cannot be read now keeps its record for a later run, neither counted
+     * nor deleted.
      */
-    private fun prune(state: JSONObject, kept: String) {
+    private fun prune(state: JSONObject, tree: String, kept: String) {
+        val listing = try {
+            folder.list(tree)
+        } catch (e: Exception) {
+            Logs.w(e)
+            return
+        }
         val documents = state.getJSONArray("documents")
         val ordered = (0 until documents.length()).map { documents.getJSONObject(it) }.sortedByDescending { it.getLong("sequence") }
         val remaining = JSONArray()
+        val names = HashSet<String>()
         var counted = 0
-        for (entry in ordered) {
-            val uri = entry.getString("uri")
-            when {
-                uri == kept -> {
-                    remaining.put(entry)
+        for (record in ordered) {
+            val name = record.getString("name")
+            if (!names.add(name)) continue
+            if (name == kept) {
+                remaining.put(record)
+                counted++
+                continue
+            }
+            when (val found = find(record, listing)) {
+                Found.Unreadable -> remaining.put(record)
+
+                Found.Gone -> Logs.w("An automatic backup this app wrote is gone or was replaced; it is no longer counted or pruned")
+
+                is Found.Ours -> if (counted < state.getInt("keep")) {
+                    remaining.put(record)
                     counted++
-                }
-
-                !stillOurs(entry) -> Logs.w("An automatic backup this app wrote is gone or was replaced; it is no longer counted or pruned")
-
-                counted < state.getInt("keep") -> {
-                    remaining.put(entry)
-                    counted++
-                }
-
-                else -> try {
-                    folder.delete(uri)
-                } catch (e: Exception) {
-                    Logs.w(e)
-                    remaining.put(entry)
+                } else if (!deleteIfUnchanged(record, found.document)) {
+                    remaining.put(record)
                 }
             }
         }
         write(state.put("documents", remaining))
     }
 
-    /** [entry] still is the file this installation wrote: a regular file with the bytes it verified then. */
-    private fun stillOurs(entry: JSONObject): Boolean = try {
-        val uri = entry.getString("uri")
-        folder.isFile(uri) && digest(folder.read(uri, MAX_ENVELOPE_BYTES)) == entry.optString("sha256")
+    /** Deletes [document] if it still holds [record]'s bytes, read again right before. False keeps the record for later. */
+    private fun deleteIfUnchanged(record: JSONObject, document: String): Boolean = try {
+        if (digest(folder.read(document, MAX_ENVELOPE_BYTES)) == record.getString("sha256")) {
+            // shortcut: SAF has no conditional delete; a third party replacing a uniquely named file between the digest read and delete is accepted.
+            folder.delete(document)
+        } else {
+            Logs.w("An automatic backup this app wrote was replaced; it is left alone")
+        }
+        true
     } catch (e: Exception) {
         Logs.w(e)
         false
@@ -411,14 +453,20 @@ internal class SafAutoBackupFolder(private val resolver: ContentResolver) : Auto
 
     override fun read(document: String, limit: Long): ByteArray = (resolver.openInputStream(document.toUri()) ?: throw IOException("Cannot read $document")).use { it.readBytesBounded(limit) }
 
-    override fun isFile(document: String): Boolean = try {
-        resolver.query(document.toUri(), arrayOf(DocumentsContract.Document.COLUMN_MIME_TYPE), null, null, null)?.use { cursor ->
-            cursor.moveToFirst() && cursor.getString(0).let { it != null && it != DocumentsContract.Document.MIME_TYPE_DIR }
-        } == true
-    } catch (e: Exception) {
-        // A document that is gone may throw instead of returning nothing.
-        Logs.w(e)
-        false
+    override fun list(tree: String): Map<String, String> {
+        val treeUri = tree.toUri()
+        val children = DocumentsContract.buildChildDocumentsUriUsingTree(treeUri, DocumentsContract.getTreeDocumentId(treeUri))
+        val columns = arrayOf(DocumentsContract.Document.COLUMN_DOCUMENT_ID, DocumentsContract.Document.COLUMN_DISPLAY_NAME, DocumentsContract.Document.COLUMN_MIME_TYPE)
+        val files = HashMap<String, String>()
+        val repeated = HashSet<String>()
+        (resolver.query(children, columns, null, null, null) ?: throw IOException("Cannot list the backup folder")).use { cursor ->
+            while (cursor.moveToNext()) {
+                val name = cursor.getString(1) ?: continue
+                if (cursor.getString(2) == DocumentsContract.Document.MIME_TYPE_DIR) continue
+                if (files.put(name, DocumentsContract.buildDocumentUriUsingTree(treeUri, cursor.getString(0)).toString()) != null) repeated += name
+            }
+        }
+        return files - repeated
     }
 
     override fun delete(document: String) {

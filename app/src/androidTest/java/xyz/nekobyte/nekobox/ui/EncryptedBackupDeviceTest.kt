@@ -104,7 +104,7 @@ class EncryptedBackupDeviceTest {
             override fun create(tree: String, name: String) = File(dir, name).also { if (!it.createNewFile()) throw IOException("exists") }.path
             override fun write(document: String, bytes: ByteArray) = File(document).writeBytes(bytes)
             override fun read(document: String, limit: Long) = File(document).readBytes()
-            override fun isFile(document: String) = File(document).isFile
+            override fun list(tree: String) = dir.listFiles().orEmpty().filter { it.isFile }.associate { it.name to it.path }
             override fun delete(document: String) {
                 File(document).delete()
             }

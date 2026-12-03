@@ -53,25 +53,41 @@ class AutoBackupsTest {
     /** A picked folder: documents by uri, in creation order; another installation may write into it too. */
     private class FakeFolder : AutoBackupFolder {
         val files = linkedMapOf<String, ByteArray>()
+        val names = mutableMapOf<String, String>()
         var writable = true
         var damageReads = false
+
+        // A provider whose documents are paths: a removed file's document goes to the next new file.
+        var reuseDocuments = false
+        val unreadable = mutableSetOf<String>()
         val deleted = mutableListOf<String>()
+        private var next = 0
         override fun canWrite(tree: String) = writable
         override fun create(tree: String, name: String): String {
-            val uri = "$tree/$name"
-            if (uri in files) throw IOException("exists")
+            if (list(tree).containsKey(name)) throw IOException("exists")
+            val uri = if (reuseDocuments) generateSequence(1) { it + 1 }.map { "$tree/doc$it" }.first { it !in files } else "$tree/doc${++next}"
             files[uri] = ByteArray(0)
+            names[uri] = name
             return uri
         }
         override fun write(document: String, bytes: ByteArray) {
             files[document] = bytes
         }
-        override fun read(document: String, limit: Long): ByteArray = files.getValue(document).let { if (damageReads) it.copyOf(it.size - 1) else it }
-        override fun isFile(document: String) = document in files
+        override fun read(document: String, limit: Long): ByteArray {
+            if (document in unreadable) throw IOException("The provider did not answer")
+            return files.getValue(document).let { if (damageReads) it.copyOf(it.size - 1) else it }
+        }
+        override fun list(tree: String) = names.filterKeys { it.startsWith("$tree/") }.entries
+            .groupBy({ it.value }, { it.key }).filterValues { it.size == 1 }.mapValues { it.value.single() }
         override fun delete(document: String) {
-            files.remove(document)
+            remove(document)
             deleted += document
         }
+        fun remove(document: String) {
+            files.remove(document)
+            names.remove(document)
+        }
+        fun put(tree: String, name: String, bytes: ByteArray) = create(tree, name).also { files[it] = bytes }
         fun inTree(tree: String) = files.keys.filter { it.startsWith("$tree/") }
     }
 
@@ -192,8 +208,7 @@ class AutoBackupsTest {
     @Test
     fun pruningDeletesOnlyThisInstallationsOldestFilesInWriteOrder() {
         // Another installation's file, named as this one would name it, in the same folder.
-        val foreign = "$treeA/${AutoBackups.fileName(now - 10_000_000L, 1)}"
-        folder.files[foreign] = byteArrayOf(1)
+        val foreign = folder.put(treeA, AutoBackups.fileName(now - 10_000_000L, 1), byteArrayOf(1))
         io { backups().enable(treeA, "long passphrase one", keep = 3) }
         val written = (1..5).map {
             now += 1000
@@ -211,7 +226,7 @@ class AutoBackupsTest {
             now += 1000
             (io { backups().run(force = true) } as AutoBackupOutcome.Written).document
         }
-        folder.files.remove(second)
+        folder.remove(second)
         now += 1000
         val fourth = (io { backups().run(force = true) } as AutoBackupOutcome.Written).document
         // Three backups still exist: the oldest stays.
@@ -219,6 +234,41 @@ class AutoBackupsTest {
         assertTrue(fourth in folder.files)
         assertEquals(emptyList<String>(), folder.deleted)
         assertEquals(3, state().getJSONArray("documents").length())
+    }
+
+    @Test
+    fun aDocumentReusedForANewBackupIsCountedOnceAndNoGoodBackupGoes() {
+        folder.reuseDocuments = true
+        io { backups().enable(treeA, "long passphrase one", keep = 3) }
+        val (a, b, c) = (1..3).map {
+            now += 1000
+            (io { backups().run(force = true) } as AutoBackupOutcome.Written).document
+        }
+        folder.remove(c)
+        now += 1000
+        val d = (io { backups().run(force = true) } as AutoBackupOutcome.Written).document
+        // The provider gave D the document C had: C's record no longer finds a file of its name.
+        assertEquals(c, d)
+        assertEquals(setOf(a, b, d), folder.inTree(treeA).toSet())
+        assertEquals(emptyList<String>(), folder.deleted)
+        assertEquals(3, state().getJSONArray("documents").length())
+    }
+
+    @Test
+    fun aBackupThatCannotBeReadNowKeepsItsRecordAndIsNeitherCountedNorDeleted() {
+        io { backups().enable(treeA, "long passphrase one", keep = 1) }
+        val a = (io { backups().run(force = true) } as AutoBackupOutcome.Written).document
+        folder.unreadable += a
+        now += 1000
+        val b = (io { backups().run(force = true) } as AutoBackupOutcome.Written).document
+        assertTrue(a in folder.files)
+        assertEquals(2, state().getJSONArray("documents").length())
+        // Readable again: a later run prunes it.
+        folder.unreadable.clear()
+        now += 1000
+        val c = (io { backups().run(force = true) } as AutoBackupOutcome.Written).document
+        assertEquals(setOf(a, b), folder.deleted.toSet())
+        assertEquals(listOf(c), folder.inTree(treeA))
     }
 
     @Test
@@ -234,7 +284,7 @@ class AutoBackupsTest {
         assertTrue(second in folder.files)
         assertEquals(emptyList<String>(), folder.deleted)
         // A newest backup removed outside the app is written again as well.
-        folder.files.remove(second)
+        folder.remove(second)
         now += 1000
         assertTrue(io { backups().run() } is AutoBackupOutcome.Written)
     }
