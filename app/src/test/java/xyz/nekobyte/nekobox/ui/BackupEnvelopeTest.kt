@@ -165,4 +165,11 @@ class BackupEnvelopeTest {
         // 32 levels, the object included, still read.
         parseBackupJson(("{\"a\":" + "[".repeat(31) + "]".repeat(31) + "}").toByteArray())
     }
+
+    @Test
+    fun aNewPasswordNeedsEightCharactersTypedTheSameTwice() {
+        assertEquals(xyz.nekobyte.nekobox.R.string.backup_password_too_short, newBackupPasswordProblem("1234567", "1234567"))
+        assertEquals(xyz.nekobyte.nekobox.R.string.backup_password_mismatch, newBackupPasswordProblem("12345678", "12345679"))
+        assertEquals(null, newBackupPasswordProblem("пароль-ключ", "пароль-ключ"))
+    }
 }

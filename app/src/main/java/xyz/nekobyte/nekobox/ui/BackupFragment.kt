@@ -25,6 +25,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
+import libcore.Libcore
 import org.json.JSONObject
 import xyz.nekobyte.nekobox.BuildConfig
 import xyz.nekobyte.nekobox.NekoBox
@@ -37,6 +38,20 @@ import xyz.nekobyte.nekobox.ktx.*
 import java.io.File
 import java.util.*
 import kotlin.coroutines.resume
+
+/** [document] encrypted under [password]: a fresh salt and nonce for every file. */
+internal fun encryptBackup(document: JSONObject, password: String): JSONObject {
+    val salt = BackupEnvelope.newSalt()
+    val key = Libcore.backupKey(password, salt)
+    try {
+        return BackupEnvelope.encrypt(document, key, salt)
+    } finally {
+        key.fill(0)
+    }
+}
+
+/** The document inside an encrypted backup, with the key scrypt derives from [password] and the file's salt. */
+internal fun decryptBackup(envelope: JSONObject, password: String): JSONObject = BackupEnvelope.decrypt(envelope) { salt -> Libcore.backupKey(password, salt) }
 
 internal fun backupFileName(now: Date = Date()): String {
     val timestamp = java.text.SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(now)
@@ -146,13 +161,9 @@ class BackupFragment : NamedFragment(R.layout.layout_backup) {
             backupJob = viewLifecycleOwner.lifecycleScope.launch {
                 var destinationPending = false
                 try {
+                    val protection = BackupPasswordDialog.askNew(requireContext(), R.string.backup_export_title, allowUnencrypted = true) ?: return@launch
                     val exportData = withContext(Dispatchers.IO) {
-                        doBackup(
-                            backupConfigurations,
-                            backupRules,
-                            backupSettings,
-                            BackupArchiveFormat.JSON,
-                        )
+                        doBackup(backupConfigurations, backupRules, backupSettings, protection)
                     }
                     pendingExportData = exportData
                     startFilesForResult(
@@ -185,13 +196,9 @@ class BackupFragment : NamedFragment(R.layout.layout_backup) {
             isBackupInProgress = true
             backupJob = viewLifecycleOwner.lifecycleScope.launch {
                 try {
+                    val protection = BackupPasswordDialog.askNew(requireContext(), R.string.backup_export_title, allowUnencrypted = true) ?: return@launch
                     val cacheFile = withContext(Dispatchers.IO) {
-                        val shareData = doBackup(
-                            backupConfigurations,
-                            backupRules,
-                            backupSettings,
-                            BackupArchiveFormat.JSON,
-                        )
+                        val shareData = doBackup(backupConfigurations, backupRules, backupSettings, protection)
                         val shareDir = File(app.cacheDir, "share").apply { mkdirs() }
                         File(
                             shareDir,
@@ -262,10 +269,12 @@ class BackupFragment : NamedFragment(R.layout.layout_backup) {
         val activity = requireActivity()
         backupJob = viewLifecycleOwner.lifecycleScope.launch {
             try {
+                val protection = BackupPasswordDialog.askNew(activity, R.string.backup_export_title, allowUnencrypted = true) ?: return@launch
                 withContext(Dispatchers.IO) {
                     val endpoint = WebDAVEndpoint.fromSettings()
-                    val name = backupFileName().removeSuffix(".json") + ".zip"
-                    webdav.upload(endpoint, name, doBackup(true, true, true, BackupArchiveFormat.ZIP))
+                    // Encrypted backups are JSON; unencrypted uploads stay zipped.
+                    val name = if (protection is ExportProtection.Password) backupFileName() else backupFileName().removeSuffix(".json") + ".zip"
+                    webdav.upload(endpoint, name, doBackup(true, true, true, protection, BackupArchiveFormat.ZIP))
                 }
                 MessageStore.showMessage(activity, R.string.webdav_backup_success)
             } catch (e: CancellationException) {
@@ -310,20 +319,53 @@ class BackupFragment : NamedFragment(R.layout.layout_backup) {
     }
 
     private suspend fun pickWebDAVBackup(names: List<String>): String? = suspendCancellableCoroutine { continuation ->
-        val dialog = MaterialAlertDialogBuilder(requireContext()).setTitle(R.string.webdav_pick_backup)
+        val context = requireContext()
+        val dialog = MaterialAlertDialogBuilder(context).setTitle(R.string.webdav_pick_backup)
             .setItems(names.toTypedArray()) { _, which -> if (continuation.isActive) continuation.resume(names[which]) }
             .setNegativeButton(android.R.string.cancel, null)
             .setOnDismissListener { if (continuation.isActive) continuation.resume(null) }
             .show()
-        continuation.invokeOnCancellation { dialog.dismiss() }
+        continuation.invokeOnCancellation { dialog.window?.decorView?.post { dialog.dismiss() } }
     }
 
+    /** The backup file: encrypted under the chosen password, or unencrypted in [plainFormat]. */
     private suspend fun doBackup(
         profile: Boolean,
         rule: Boolean,
         setting: Boolean,
-        format: BackupArchiveFormat,
-    ): ByteArray = encodeBackupArchive(backupDocument(profile, rule, setting).toStringPretty(), format)
+        protection: ExportProtection,
+        plainFormat: BackupArchiveFormat = BackupArchiveFormat.JSON,
+    ): ByteArray {
+        val document = backupDocument(profile, rule, setting)
+        return when (protection) {
+            is ExportProtection.Password -> encryptBackup(document, protection.password).toString().toByteArray(Charsets.UTF_8)
+            ExportProtection.Unencrypted -> encodeBackupArchive(document.toStringPretty(), plainFormat)
+        }
+    }
+
+    /**
+     * Asks for the password of an encrypted backup and decrypts it behind a progress dialog, asking again after a wrong
+     * one. A header this app does not write is refused before the prompt. Null when cancelled.
+     */
+    private suspend fun openEncrypted(envelope: JSONObject): JSONObject? {
+        val activity = requireActivity()
+        BackupEnvelope.salt(envelope)
+        while (true) {
+            val password = BackupPasswordDialog.askExisting(activity) ?: return null
+            val progress = onMainDispatcher {
+                val binding = LayoutProgressBinding.inflate(layoutInflater)
+                binding.content.setText(R.string.backup_decrypting)
+                AlertDialog.Builder(activity).setView(binding.root).setCancelable(false).show()
+            }
+            try {
+                return withContext(Dispatchers.Default) { decryptBackup(envelope, password) }
+            } catch (e: WrongBackupPasswordException) {
+                onMainDispatcher { MessageStore.showMessage(activity, e.readableMessage) }
+            } finally {
+                onMainDispatcher { progress.dismiss() }
+            }
+        }
+    }
 
     val importFile = registerForActivityResult(ActivityResultContracts.GetContent()) { file ->
         if (file != null) {
@@ -365,8 +407,9 @@ class BackupFragment : NamedFragment(R.layout.layout_backup) {
      * The restore dialog of files, WebDAV and copies made before a restore: each section the backup has, with its size,
      * and what replacing profiles costs Tailscale and Tailcat profiles.
      */
-    private suspend fun confirmRestore(content: JSONObject, title: String = app.getString(R.string.backup_import)) {
+    private suspend fun confirmRestore(file: JSONObject, title: String = app.getString(R.string.backup_import)) {
         val activity = requireActivity()
+        val content = if (BackupEnvelope.isEnvelope(file)) openEncrypted(file) ?: return else file
         val preview = previewBackup(content)
         val tailcatKeys = tailcatKeysIn(content)
         val tailcatWarning = listOfNotNull(
