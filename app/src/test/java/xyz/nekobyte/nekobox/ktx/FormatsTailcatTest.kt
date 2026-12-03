@@ -81,7 +81,7 @@ class FormatsTailcatTest {
 
         // Shaped like one, but upstream's parser refuses it, or cannot run: a Tailcat node that did not import, counted
         // without its text.
-        fun refused(text: String): ImportReport {
+        suspend fun refused(text: String): ImportReport {
             val report = ImportReport()
             assertEquals(emptyList<Any>(), parseProxies(text, report).filterIsInstance<TailcatBean>())
             return report
