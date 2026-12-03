@@ -257,6 +257,22 @@ class AutoBackupsTest {
     }
 
     @Test
+    fun aLowerKeepOrTheSameFolderAgainPrunesWhatThisInstallationWrote() {
+        io { backups().enable(treeA, "long passphrase one", keep = 5) }
+        val written = (1..4).map { now += 1000; (io { backups().run(force = true) } as AutoBackupOutcome.Written).document }
+        // The same folder picked again keeps the record of what was written there.
+        assertEquals(treeA, io { backups().changeFolder(treeA) })
+        assertEquals(4, state().getJSONArray("documents").length())
+        // A lower count is not left waiting for a change of data: the next ordinary run writes and prunes.
+        io { backups().setKeep(3) }
+        now += 1000
+        val newest = (io { backups().run() } as AutoBackupOutcome.Written).document
+        assertEquals((written.takeLast(2) + newest).toSet(), folder.inTree(treeA).toSet())
+        assertEquals(written.take(2), folder.deleted)
+        assertTrue(io { backups().run() } is AutoBackupOutcome.Unchanged)
+    }
+
+    @Test
     fun aFailureStaysUntilAVerifiedBackupAndAFileThatDidNotReadBackIsRemoved() {
         io { backups().enable(treeA, "long passphrase one") }
         folder.damageReads = true

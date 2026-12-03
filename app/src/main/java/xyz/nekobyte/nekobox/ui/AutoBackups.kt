@@ -183,7 +183,9 @@ internal class AutoBackups(
     suspend fun changeFolder(tree: String): String? = lock.withLock {
         val state = read() ?: return@withLock null
         val old = state.getString("folder")
-        write(state.put("folder", tree).put("documents", JSONArray()).put("forceWrite", true))
+        // The same folder again keeps what this installation wrote there.
+        if (old != tree) state.put("documents", JSONArray())
+        write(state.put("folder", tree).put("forceWrite", true))
         old
     }
 
@@ -193,10 +195,11 @@ internal class AutoBackups(
         commitEpoch(state, password, state.getJSONObject("epoch").getString("alias"))
     }
 
+    /** A new count takes effect at once: the next run writes a verified backup and prunes to it. */
     suspend fun setKeep(keep: Int) = lock.withLock {
         require(keep in KEEP_CHOICES)
         val state = read() ?: return@withLock
-        write(state.put("keep", keep))
+        if (state.getInt("keep") != keep) write(state.put("keep", keep).put("forceWrite", true))
     }
 
     /**
