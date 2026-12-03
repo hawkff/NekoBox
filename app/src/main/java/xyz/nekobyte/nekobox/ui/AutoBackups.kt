@@ -210,7 +210,7 @@ internal class AutoBackups(
                 val newest = (0 until documents.length()).map { documents.getJSONObject(it) }.maxByOrNull { it.getLong("sequence") }
                 val unchanged = !force && !state.optBoolean("forceWrite") && !state.has("failure") && last != null &&
                     last.getString("fingerprint") == fingerprint && last.getString("folder") == tree && last.getString("epoch") == epoch.getString("id") &&
-                    newest != null && newest.getString("uri") == last.getString("uri") && folder.isFile(newest.getString("uri"))
+                    newest != null && newest.getString("uri") == last.getString("uri") && stillOurs(newest)
                 if (unchanged) return@withLock AutoBackupOutcome.Unchanged
                 // Counted before the nonce is used, so a crash cannot reuse the count.
                 epoch.put("encryptions", epoch.getLong("encryptions") + 1)
@@ -227,7 +227,7 @@ internal class AutoBackups(
                     runCatching { folder.delete(created) }.onFailure { Logs.w(it) }
                     throw e
                 }
-                documents.put(JSONObject().put("uri", created).put("sequence", sequence))
+                documents.put(JSONObject().put("uri", created).put("sequence", sequence).put("sha256", digest(bytes)))
                 state.put("last", JSONObject().put("time", clock()).put("fingerprint", fingerprint).put("folder", tree).put("epoch", epoch.getString("id")).put("uri", created))
                 state.remove("failure")
                 state.remove("forceWrite")
@@ -247,27 +247,50 @@ internal class AutoBackups(
 
     /**
      * Deletes the documents this installation wrote into this folder beyond the newest Keep, by write order (never by name
-     * or clock), and never [kept], the one just verified. A document that is gone, or is no longer a file, is forgotten.
+     * or clock), and never [kept], the one just verified. Only a file that still holds the bytes written there counts or
+     * is deleted: one that is gone or was replaced is forgotten and left alone, so it never makes a backup of ours go.
      */
     private fun prune(state: JSONObject, kept: String) {
         val documents = state.getJSONArray("documents")
         val ordered = (0 until documents.length()).map { documents.getJSONObject(it) }.sortedByDescending { it.getLong("sequence") }
         val remaining = JSONArray()
-        for ((index, entry) in ordered.withIndex()) {
+        var counted = 0
+        for (entry in ordered) {
             val uri = entry.getString("uri")
-            if (uri == kept || index < state.getInt("keep")) {
-                remaining.put(entry)
-                continue
-            }
-            try {
-                if (folder.isFile(uri)) folder.delete(uri)
-            } catch (e: Exception) {
-                Logs.w(e)
-                remaining.put(entry)
+            when {
+                uri == kept -> {
+                    remaining.put(entry)
+                    counted++
+                }
+
+                !stillOurs(entry) -> Logs.w("An automatic backup this app wrote is gone or was replaced; it is no longer counted or pruned")
+
+                counted < state.getInt("keep") -> {
+                    remaining.put(entry)
+                    counted++
+                }
+
+                else -> try {
+                    folder.delete(uri)
+                } catch (e: Exception) {
+                    Logs.w(e)
+                    remaining.put(entry)
+                }
             }
         }
         write(state.put("documents", remaining))
     }
+
+    /** [entry] still is the file this installation wrote: a regular file with the bytes it verified then. */
+    private fun stillOurs(entry: JSONObject): Boolean = try {
+        val uri = entry.getString("uri")
+        folder.isFile(uri) && digest(folder.read(uri, MAX_ENVELOPE_BYTES)) == entry.optString("sha256")
+    } catch (e: Exception) {
+        Logs.w(e)
+        false
+    }
+
+    private fun digest(bytes: ByteArray) = encoder.encodeToString(MessageDigest.getInstance("SHA-256").digest(bytes))
 
     private fun fail(state: JSONObject, reason: String, retry: Boolean): AutoBackupOutcome {
         write(state.put("failure", JSONObject().put("time", clock()).put("reason", reason)))

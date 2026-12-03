@@ -204,6 +204,38 @@ class AutoBackupsTest {
     }
 
     @Test
+    fun aBackupRemovedOutsideTheAppDoesNotCountTowardKeep() {
+        io { backups().enable(treeA, "long passphrase one", keep = 3) }
+        val (first, second, _) = (1..3).map { now += 1000; (io { backups().run(force = true) } as AutoBackupOutcome.Written).document }
+        folder.files.remove(second)
+        now += 1000
+        val fourth = (io { backups().run(force = true) } as AutoBackupOutcome.Written).document
+        // Three backups still exist: the oldest stays.
+        assertTrue(first in folder.files)
+        assertTrue(fourth in folder.files)
+        assertEquals(emptyList<String>(), folder.deleted)
+        assertEquals(3, state().getJSONArray("documents").length())
+    }
+
+    @Test
+    fun aFileReplacedAtARecordedPlaceIsNeitherCountedNorDeleted() {
+        io { backups().enable(treeA, "long passphrase one", keep = 1) }
+        val first = (io { backups().run() } as AutoBackupOutcome.Written).document
+        // A provider that names files by path may give the place to another file.
+        folder.files[first] = "someone else's file".toByteArray()
+        now += 1000
+        // Nothing changed, but the newest backup is not there any more: a new one is written.
+        val second = (io { backups().run() } as AutoBackupOutcome.Written).document
+        assertEquals("someone else's file", folder.files.getValue(first).toString(Charsets.UTF_8))
+        assertTrue(second in folder.files)
+        assertEquals(emptyList<String>(), folder.deleted)
+        // A newest backup removed outside the app is written again as well.
+        folder.files.remove(second)
+        now += 1000
+        assertTrue(io { backups().run() } is AutoBackupOutcome.Written)
+    }
+
+    @Test
     fun aClockSetBackNeverPrunesTheBackupJustWritten() {
         io { backups().enable(treeA, "long passphrase one", keep = 1) }
         val first = (io { backups().run(force = true) } as AutoBackupOutcome.Written).document
