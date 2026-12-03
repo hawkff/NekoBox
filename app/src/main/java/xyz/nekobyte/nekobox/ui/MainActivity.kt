@@ -883,7 +883,9 @@ class MainActivity :
 
     private fun home() = currentScreen() as? ConfigurationFragment
 
-    override fun canSwipeBack() = home().let { wideSwipeAllowed(binding.drawerLayout.isOpen, it?.searchOpen, it?.atFirstGroup == true) }
+    // Compose screens take the system's Back gesture only.
+    override fun canSwipeBack() = currentScreen() !is ComposeToolbarFragment &&
+        home().let { wideSwipeAllowed(binding.drawerLayout.isOpen, it?.searchOpen, it?.atFirstGroup == true) }
 
     // On the first group nothing lies to the left, so a swipe from anywhere on the list opens the drawer.
     override fun wideSwipeZone() = if (home()?.let { it.atFirstGroup && !it.searchOpen } == true) 1f else super.wideSwipeZone()

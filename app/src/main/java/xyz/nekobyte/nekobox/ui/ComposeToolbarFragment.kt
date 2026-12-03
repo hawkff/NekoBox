@@ -1,0 +1,50 @@
+package xyz.nekobyte.nekobox.ui
+
+import android.os.Bundle
+import android.view.LayoutInflater
+import android.view.View
+import android.view.ViewGroup
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.platform.ComposeView
+import androidx.compose.ui.platform.ViewCompositionStrategy
+import androidx.compose.ui.res.dimensionResource
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.unit.dp
+import androidx.core.view.GravityCompat
+import xyz.nekobyte.nekobox.R
+import xyz.nekobyte.nekobox.database.DataStore
+import xyz.nekobyte.nekobox.ui.compose.NekoScaffold
+import xyz.nekobyte.nekobox.ui.compose.NekoTheme
+
+/**
+ * A drawer screen drawn in Compose, shown by [MainActivity.displayFragment] like the View screens. Its bar's button
+ * opens the View drawer; Back goes through [MainActivity] as for every drawer screen (drawer, then Home); and its
+ * content keeps clear of the connect button and the stats bar while they show over it.
+ */
+abstract class ComposeToolbarFragment : ToolbarFragment() {
+
+    /** The screen's title in its top bar. */
+    abstract val title: Int
+
+    /** The screen below the bar; [padding] keeps it clear of the bar and what floats over the screen's bottom. */
+    @Composable
+    abstract fun Content(padding: PaddingValues)
+
+    override fun onCreateView(inflater: LayoutInflater, container: ViewGroup?, savedInstanceState: Bundle?): View = ComposeView(requireContext()).apply {
+        setViewCompositionStrategy(ViewCompositionStrategy.DisposeOnViewTreeLifecycleDestroyed)
+        // shortcut: read when the screen is built, which each visit does; read it on resume once a Compose screen keepsAlive.
+        val bottomBar = DataStore.showBottomBar
+        setContent {
+            NekoTheme {
+                val bottomRoom = if (bottomBar) dimensionResource(R.dimen.bottom_bar_room) else 0.dp
+                NekoScaffold(stringResource(title), ::openDrawer, bottomRoom) { Content(it) }
+            }
+        }
+    }
+
+    // The View toolbar, glass bars and list padding of ToolbarFragment do not apply: NekoScaffold draws its own.
+    override fun onViewCreated(view: View, savedInstanceState: Bundle?) = Unit
+
+    private fun openDrawer() = (requireActivity() as MainActivity).binding.drawerLayout.openDrawer(GravityCompat.START)
+}
