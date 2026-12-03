@@ -1056,7 +1056,7 @@ open class ConfigurationFragment @JvmOverloads constructor(
                 runOnDefaultDispatcher {
                     val list = open ?: createProxyList(name)
                     try {
-                        ProfileManager.createProfiles(list.id, found)
+                        ProfileManager.createProfiles(list.id, found, list.type)
                     } catch (e: Exception) {
                         Logs.w(e)
                         if (open == null) GroupManager.deleteGroup(listOf(list))

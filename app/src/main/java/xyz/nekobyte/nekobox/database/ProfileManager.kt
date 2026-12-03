@@ -209,7 +209,11 @@ object ProfileManager {
         return updateTailcatIfUnchanged(id, approvedAs, current.clone().apply { this.apps = this.apps.orEmpty() + apps })
     }
 
-    suspend fun createProfiles(groupId: Long, beans: List<AbstractBean>) {
+    /** [createProfiles] found its group deleted, or of another type, when it was about to write. */
+    class TargetGroupChanged : IllegalStateException("The group was deleted or changed before the profiles were added")
+
+    /** Adds [beans] to the group [groupId] while it still exists with the [groupType] the caller checked. */
+    suspend fun createProfiles(groupId: Long, beans: List<AbstractBean>, groupType: Int = GroupType.BASIC) {
         if (beans.isEmpty()) return
         TailcatIngest.normalizeAll(beans)
         tailcatGrants.withLock {
@@ -219,6 +223,8 @@ object ProfileManager {
                 TailcatIngest.appConflict(bean.apps!!, 0L, granted.take(index))?.let { throw TailcatIngest.Refused(it) }
             }
             ProfileDatabase.instance.runInTransaction {
+                // The caller's check can be older than a restore that removed the group or changed its type.
+                if (ProfileDatabase.groupDao.getById(groupId)?.type != groupType) throw TargetGroupChanged()
                 val firstOrder = ProfileDatabase.proxyDao.nextOrder(groupId) ?: 1L
                 ProfileDatabase.proxyDao.insert(
                     beans.mapIndexed { index, bean ->
