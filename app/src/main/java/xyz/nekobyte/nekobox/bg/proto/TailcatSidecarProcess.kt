@@ -3,10 +3,12 @@ package xyz.nekobyte.nekobox.bg.proto
 import androidx.annotation.VisibleForTesting
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.job
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONArray
@@ -28,22 +30,23 @@ const val TAILCAT_PLUGIN = "tailcat-plugin"
 internal fun vpnProtectPath() = if (DataStore.vpnService != null) "protect_path" else null
 
 /**
- * The sidecar's `interfaces` command (I1): [interfaces] in [networkInterfaceList]'s shape, without the VPN's own tun
- * (the interface with the VPN's client address), and [defaultInterface], the interface of the network under the VPN.
+ * The device's interfaces for a sidecar (I1: the config's and the `interfaces` command's `interfaces` and
+ * `default_interface`): [interfaces] in [networkInterfaceList]'s shape without the VPN's own tun (the interface with the
+ * VPN's client address), and [defaultInterface], the interface of the network under the VPN.
  */
-internal fun tailcatInterfacesCommand(interfaces: JSONArray, defaultInterface: String?): String {
+internal fun tailcatInterfaces(interfaces: JSONArray, defaultInterface: String?): JSONObject {
     val kept = JSONArray()
     for (i in 0 until interfaces.length()) {
         val nif = interfaces.getJSONObject(i)
         val addresses = nif.optJSONArray("addresses") ?: JSONArray()
         if ((0 until addresses.length()).none { addresses.getString(it).substringBefore('/') == VpnService.PRIVATE_VLAN4_CLIENT }) kept.put(nif)
     }
-    return JSONObject().put("cmd", "interfaces").put("default", defaultInterface.orEmpty()).put("interfaces", kept).toString()
+    return JSONObject().put("default_interface", defaultInterface.orEmpty()).put("interfaces", kept)
 }
 
-/** [tailcatInterfacesCommand] for now; null when the interfaces cannot be listed, so a sidecar keeps the list it has. */
+/** [tailcatInterfaces] for now; null when the interfaces cannot be listed. */
 internal fun currentTailcatInterfaces(defaultInterface: String? = NekoBox.underlyingNetwork?.let { NekoBox.connectivity.getLinkProperties(it)?.interfaceName }) = try {
-    tailcatInterfacesCommand(networkInterfaceList(), defaultInterface)
+    tailcatInterfaces(networkInterfaceList(), defaultInterface)
 } catch (e: IOException) {
     Logs.w("Tailcat sidecar: interfaces not listed", e)
     null
@@ -103,20 +106,34 @@ class TailcatSidecarProcess(private val sidecar: TailcatSidecar, private val onC
     var problem: Problem? = null
         private set
 
-    // The last `interfaces` command, which every generation gets as it starts.
-    private var interfaces: String? = null
+    // The device's interfaces ([tailcatInterfaces]) as the child last got them or is about to: each generation's config
+    // carries them, and the writer sends a change to the running one. None until told: a device without networks.
+    @Volatile
+    private var interfaces = tailcatInterfaces(JSONArray(), null).toString()
 
-    /** Sends [command] ([tailcatInterfacesCommand]) to the running child, unless it is the last one, and to every later generation. */
-    @Synchronized
-    fun sendInterfaces(command: String) {
-        if (command == interfaces) return
-        interfaces = command
-        guard?.writeLine(command)
+    // Each signal: the interfaces changed. Conflated, so the writer sends only the newest.
+    private val interfaceChanges = Channel<Unit>(Channel.CONFLATED)
+
+    /**
+     * Hands [snapshot] ([tailcatInterfaces]) to the child: in every later generation's config, and to the running one as
+     * an `interfaces` command from a writer of its own on an I/O thread, newest last. Never waits; a repeat is dropped.
+     */
+    fun sendInterfaces(snapshot: JSONObject) {
+        val text = snapshot.toString()
+        synchronized(interfaceChanges) {
+            if (text == interfaces) return
+            interfaces = text
+        }
+        interfaceChanges.trySend(Unit)
     }
 
-    @Synchronized
-    private fun resendInterfaces() {
-        interfaces?.let { guard?.writeLine(it) }
+    // The config line of the generation starting now, with the interfaces of this moment. A config that is not JSON
+    // goes as it is: the child refuses it.
+    private fun configLine() = try {
+        val snapshot = JSONObject(interfaces)
+        JSONObject(sidecar.stdinConfig).put("default_interface", snapshot.getString("default_interface")).put("interfaces", snapshot.getJSONArray("interfaces")).toString()
+    } catch (_: JSONException) {
+        sidecar.stdinConfig
     }
 
     // [replacing]: only that problem gives way, any other stays.
@@ -151,13 +168,15 @@ class TailcatSidecarProcess(private val sidecar: TailcatSidecar, private val onC
             report(Problem.Down)
             return
         }
+        // The first generation's config carries the interfaces handed over so far.
+        interfaceChanges.tryReceive()
         guard = try {
             pool.start(
                 listOf(executable, "run"),
                 mapOf("TAILCAT_PROTECT_PATH" to protect),
                 restart = restart,
                 clearEnvironment = true,
-                stdin = sidecar.stdinConfig,
+                stdin = ::configLine,
                 // Not listening from the moment the exit is confirmed until the next generation says so.
                 onExit = { code ->
                     lastExitCode = code
@@ -186,8 +205,8 @@ class TailcatSidecarProcess(private val sidecar: TailcatSidecar, private val onC
             report(Problem.Down)
             null
         }
-        // The first generation may say it listens before guard is set; a second copy of the list changes nothing.
-        resendInterfaces()
+        // A change from here on, before a generation's config or after it, ends in the newest list for the child.
+        if (guard != null) pool.launch { for (change in interfaceChanges) guard?.writeLine(JSONObject(interfaces).put("cmd", "interfaces").toString()) }
     }
 
     // Readiness only from a live generation; an error is kept whenever it arrives, since the child prints its exit
@@ -202,7 +221,6 @@ class TailcatSidecarProcess(private val sidecar: TailcatSidecar, private val onC
             "listening" -> if (live) {
                 mutableState.compareAndSet(State.Starting, State.Listening)
                 report(null)
-                resendInterfaces()
             }
 
             "error" -> {

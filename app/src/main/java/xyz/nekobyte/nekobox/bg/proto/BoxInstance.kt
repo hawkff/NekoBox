@@ -2,6 +2,7 @@ package xyz.nekobyte.nekobox.bg.proto
 
 import android.os.SystemClock
 import kotlinx.coroutines.*
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.selects.select
 import libcore.BoxInstance
@@ -202,16 +203,37 @@ abstract class BoxInstance(val profile: ProxyEntity) : Closeable {
     internal open fun tailcatProtectPath(): String? = (tailcatProtect ?: TailcatProbeProtect(tailcatTestProtection(::vpnStopped)).also { tailcatProtect = it }).name
 
     internal open fun startSidecar(process: TailcatSidecarProcess, protectPath: String?) {
+        // Interfaces that cannot be listed leave the child's list empty, a device without networks, until a change.
         currentTailcatInterfaces()?.let(process::sendInterfaces)
         process.start(protectPath = protectPath, restart = if (isConnectionTest) GuardedProcessPool.Restart.Once else GuardedProcessPool.Restart.Backoff, onExited = onSidecarExit)
     }
 
-    /** Sends the device's interfaces to every sidecar again: the network under the VPN changed, now [defaultInterface]'s. */
+    // The newest default interface the network callback reported, and a signal per report: conflated, so the watch
+    // lists the interfaces once for any number of reports that came meanwhile.
+    @Volatile
+    private var tailcatDefaultInterface: String? = null
+    private val tailcatNetworkChanges = Channel<Unit>(Channel.CONFLATED)
+
+    @OptIn(DelicateCoroutinesApi::class)
+    private val tailcatNetworkWatch by lazy {
+        GlobalScope.launch(Dispatchers.IO) {
+            for (change in tailcatNetworkChanges) {
+                val processes = synchronized(tailcatProcesses) { tailcatProcesses.values.toList() }
+                if (processes.isEmpty()) continue
+                val snapshot = currentTailcatInterfaces(tailcatDefaultInterface) ?: continue
+                for (process in processes) process.sendInterfaces(snapshot)
+            }
+        }
+    }
+
+    /**
+     * The network under the VPN changed, now [defaultInterface]'s, or its addresses did: every sidecar gets the device's
+     * interfaces again. Returns at once; the list is made and sent on an I/O thread, and the newest report wins.
+     */
     internal fun sendTailcatInterfaces(defaultInterface: String?) {
-        val processes = synchronized(tailcatProcesses) { tailcatProcesses.values.toList() }
-        if (processes.isEmpty()) return
-        val command = currentTailcatInterfaces(defaultInterface) ?: return
-        for (process in processes) process.sendInterfaces(command)
+        tailcatDefaultInterface = defaultInterface
+        tailcatNetworkWatch.start()
+        tailcatNetworkChanges.trySend(Unit)
     }
 
     /** Runs when a sidecar's [TailcatSidecarProcess.problem] may have changed. */
@@ -479,6 +501,7 @@ abstract class BoxInstance(val profile: ProxyEntity) : Closeable {
     @OptIn(DelicateCoroutinesApi::class)
     private fun stopTailcat() {
         tailcatStopping = true
+        tailcatNetworkChanges.close()
         val processes = synchronized(tailcatProcesses) {
             tailcatClosing = true
             LinkedHashMap(tailcatProcesses).also { tailcatProcesses.clear() }

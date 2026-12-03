@@ -174,7 +174,7 @@ class GuardedProcessPoolTest {
             mapOf("TAILCAT_PROTECT_PATH" to "protect_path"),
             restart = GuardedProcessPool.Restart.Backoff,
             clearEnvironment = true,
-            stdin = """{"v":1}""",
+            stdin = { """{"v":1}""" },
         )
         val pid = out.awaitFile("pid").readText().trim()
         assertEquals(listOf("""{"v":1}""", """{"v":1}"""), File(out, "stdin").readLines())
@@ -202,7 +202,7 @@ class GuardedProcessPoolTest {
         )
         val config = """{"v":1}"""
         val pool = GuardedProcessPool(Dispatchers.IO) {}
-        val guard = pool.start(listOf(script.path), restart = GuardedProcessPool.Restart.Backoff, stdin = config)
+        val guard = pool.start(listOf(script.path), restart = GuardedProcessPool.Restart.Backoff, stdin = { config })
         val writing = AtomicBoolean(true)
         val writer = thread { while (writing.get()) guard.writeLine("""{"cmd":"audit"}""") }
         try {
@@ -225,7 +225,7 @@ class GuardedProcessPoolTest {
         )
         val pool = GuardedProcessPool(Dispatchers.IO) {}
         pool.beforeConfigWrite = { throw IOException("simulated failed config write") }
-        val guard = pool.start(listOf(script.path), restart = GuardedProcessPool.Restart.Backoff, stdin = """{"v":1}""")
+        val guard = pool.start(listOf(script.path), restart = GuardedProcessPool.Restart.Backoff, stdin = { """{"v":1}""" })
         val pid = out.awaitFile("pid").readText().trim()
         // The child is alive and its pipe is fine, but nothing may follow a config that was not written.
         assertFalse(guard.writeLine("""{"cmd":"audit"}"""))

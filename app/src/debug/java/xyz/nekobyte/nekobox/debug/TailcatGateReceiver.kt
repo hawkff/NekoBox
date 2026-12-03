@@ -18,6 +18,7 @@ import xyz.nekobyte.nekobox.NekoBox
 import xyz.nekobyte.nekobox.bg.GuardedProcessPool
 import xyz.nekobyte.nekobox.bg.proto.BoxInstance
 import xyz.nekobyte.nekobox.bg.proto.TailcatSidecarProcess
+import xyz.nekobyte.nekobox.bg.proto.currentTailcatInterfaces
 import xyz.nekobyte.nekobox.bg.proto.vpnProtectPath
 import xyz.nekobyte.nekobox.database.DataStore
 import xyz.nekobyte.nekobox.fmt.ConfigBuildResult.TailcatSidecar
@@ -190,6 +191,7 @@ internal object TailcatGate {
         val started = TailcatSidecarProcess(TailcatSidecar("gate", spec.getString("socket"), config, null))
         sidecar = started
         val executable = spec.optString("executable").ifEmpty { null }
+        currentTailcatInterfaces()?.let(started::sendInterfaces)
         if (executable == null) started.start(protectPath = protectPath) else started.start(executable, protectPath)
         started.awaitListening()
         return if (marker.isEmpty()) describe() else "${describe()}; $marker"
@@ -228,7 +230,12 @@ internal object TailcatGate {
         val restarted = TailcatSidecarProcess(TailcatSidecar(sidecar.tag, sidecar.socket, config, sidecar.identity), core::onTailcatChanged)
         val executable = spec.optString("executable").ifEmpty { null }
         val installed = core.installTailcatSidecar(id, restarted, replacing = running) {
-            if (executable == null) core.startSidecar(it, protectPath) else it.start(executable, protectPath, GuardedProcessPool.Restart.Backoff, core.onSidecarExit)
+            if (executable == null) {
+                core.startSidecar(it, protectPath)
+            } else {
+                currentTailcatInterfaces()?.let(it::sendInterfaces)
+                it.start(executable, protectPath, GuardedProcessPool.Restart.Backoff, core.onSidecarExit)
+            }
         }
         check(installed) { "the VPN is stopping, or the profile is held for a package change" }
         core.onTailcatChanged()

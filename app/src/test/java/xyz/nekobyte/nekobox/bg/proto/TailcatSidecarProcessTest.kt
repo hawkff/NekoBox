@@ -417,24 +417,21 @@ class TailcatSidecarProcessTest {
     private val wlan = """{"name":"wlan0","index":3,"mtu":1500,"up":true,"loopback":false,"pointToPoint":false,"multicast":true,"addresses":["192.0.2.10/24","2001:db8::10/64"]}"""
 
     @Test
-    fun theInterfacesCommandLeavesOutTheVpnsOwnInterfaceAndNamesTheDefaultOne() {
+    fun theInterfacesLeaveOutTheVpnsOwnInterfaceAndNameTheDefaultOne() {
         val interfaces = JSONArray(
             """[{"name":"lo","index":1,"mtu":65536,"up":true,"loopback":true,"addresses":["127.0.0.1/8","::1/128"]},
             {"name":"tun0","index":9,"mtu":1500,"up":true,"pointToPoint":true,"addresses":["172.19.0.1/30","fdfe:dcba:9876::1/126"]},
             $wlan]""",
         )
-        val line = tailcatInterfacesCommand(interfaces, "wlan0")
-        assertFalse(line.contains('\n'))
-        val command = JSONObject(line)
-        assertEquals("interfaces", command.getString("cmd"))
-        assertEquals("wlan0", command.getString("default"))
-        val kept = command.getJSONArray("interfaces")
+        val snapshot = tailcatInterfaces(interfaces, "wlan0")
+        assertEquals("wlan0", snapshot.getString("default_interface"))
+        val kept = snapshot.getJSONArray("interfaces")
         assertEquals(listOf("lo", "wlan0"), (0 until kept.length()).map { kept.getJSONObject(it).getString("name") })
         assertEquals(JSONObject(wlan).toString(), kept.getJSONObject(1).toString())
         // A lost network: no default interface.
-        assertEquals("", JSONObject(tailcatInterfacesCommand(JSONArray(), null)).getString("default"))
+        assertEquals("", tailcatInterfaces(JSONArray(), null).getString("default_interface"))
         // This host's own list has the same shape.
-        val host = JSONObject(tailcatInterfacesCommand(networkInterfaceList(), null)).getJSONArray("interfaces")
+        val host = tailcatInterfaces(networkInterfaceList(), null).getJSONArray("interfaces")
         for (i in 0 until host.length()) {
             val nif = host.getJSONObject(i)
             assertTrue(nif.getString("name").isNotEmpty())
@@ -443,12 +440,13 @@ class TailcatSidecarProcessTest {
     }
 
     @Test
-    fun theInterfacesGoToTheRunningChildOnceAndToEachLaterGeneration() = runBlocking {
-        // The first generation records its commands in gen1 and exits on the second list; the next one records in gen2.
+    fun eachGenerationsConfigCarriesTheNewestInterfacesAndTheRunningOneGetsEachChange() = runBlocking {
+        // A generation writes its config line and then its commands to gen1 or gen2; the first exits on the second list.
         val (script, out) = folder.fakeChild(
             """
             read -r line
-            if [ -e "${'$'}OUT/gen1" ]; then f=gen2; else f=gen1; : > "${'$'}OUT/gen1"; fi
+            if [ -e "${'$'}OUT/gen1" ]; then f=gen2; else f=gen1; fi
+            printf '%s\n' "${'$'}line" > "${'$'}OUT/${'$'}f"
             echo '{"event":"listening"}'
             while read -r line; do
               printf '%s\n' "${'$'}line" >> "${'$'}OUT/${'$'}f"
@@ -456,20 +454,31 @@ class TailcatSidecarProcessTest {
             done
             """.trimIndent(),
         )
-        val first = tailcatInterfacesCommand(JSONArray("[$wlan]"), "wlan0")
-        val second = tailcatInterfacesCommand(JSONArray("""[{"name":"rmnet0","index":7,"mtu":1400,"up":true,"addresses":["198.51.100.7/32"]}]"""), "rmnet0")
+        val first = tailcatInterfaces(JSONArray("[$wlan]"), "wlan0")
+        val second = tailcatInterfaces(JSONArray("""[{"name":"rmnet0","index":7,"mtu":1400,"up":true,"addresses":["198.51.100.7/32"]}]"""), "rmnet0")
+        fun names(line: JSONObject) = line.getJSONArray("interfaces").let { list -> (0 until list.length()).map { list.getJSONObject(it).getString("name") } }
         val process = TailcatSidecarProcess(sidecar)
         process.sendInterfaces(first)
         process.start(script.path, "protect_path")
         assertTrue(process.awaitListening())
-        withTimeout(5_000L) { while (File(out, "gen1").readLines().isEmpty()) delay(20) }
+        // The config line keeps the profile's fields and adds the interfaces; nothing else was written yet.
+        val config = JSONObject(out.awaitFile("gen1").readLines().single())
+        assertEquals("tcEXAMPLEonlyNOTaREALaddress", config.getString("address"))
+        assertEquals("wlan0", config.getString("default_interface"))
+        assertEquals(listOf("wlan0"), names(config))
         process.sendInterfaces(first)
         process.sendInterfaces(second)
         val gen2 = out.awaitFile("gen2", 10_000L)
         withTimeout(5_000L) { while (gen2.readLines().isEmpty()) delay(20) }
-        // The same list again is not sent; each generation gets the list that is current when it starts.
-        assertEquals(listOf(first, second), File(out, "gen1").readLines().distinct())
-        assertEquals(listOf(second), gen2.readLines().distinct())
+        // The running generation got the change once, as a command; the next one's config has it.
+        val gen1 = File(out, "gen1").readLines().map(::JSONObject)
+        assertEquals(2, gen1.size)
+        assertEquals("interfaces", gen1[1].getString("cmd"))
+        assertEquals("rmnet0", gen1[1].getString("default_interface"))
+        assertEquals(listOf("rmnet0"), names(gen1[1]))
+        val next = JSONObject(gen2.readLines().single())
+        assertEquals("rmnet0", next.getString("default_interface"))
+        assertEquals(listOf("rmnet0"), names(next))
         assertTrue(process.stop())
     }
 }
