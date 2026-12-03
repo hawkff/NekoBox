@@ -68,6 +68,7 @@
 <string name="auto_backup_folder_lost">Выберите папку для резервных копий заново: приложение больше не может в неё записывать.</string>
 <string name="auto_backup_key_lost">Введите пароль резервных копий заново: ключ автоматических копий на этом устройстве утрачен.</string>
 <string name="auto_backup_key_unavailable">Хранилище ключей Android не ответило; копия будет повторена позже.</string>
+<string name="auto_backup_state_failed">Приложению не удалось сохранить состояние автоматических копий; освободите место. Копия будет повторена позже.</string>
 <string name="auto_backup_channel">Автоматические резервные копии</string>
 <string name="auto_backup_failed_title">Не удалось сделать автоматическую резервную копию</string>
 <string name="auto_backup">Автоматические резервные копии</string>

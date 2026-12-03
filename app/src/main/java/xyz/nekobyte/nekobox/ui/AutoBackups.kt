@@ -30,6 +30,7 @@ import java.util.Date
 import java.util.Locale
 import java.util.TimeZone
 import java.util.UUID
+import java.util.concurrent.ConcurrentHashMap
 import javax.crypto.AEADBadTagException
 import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
@@ -38,6 +39,11 @@ import javax.crypto.spec.GCMParameterSpec
 
 /** The device key that unwraps the automatic backup key is gone: the password has to be entered again. */
 internal class AutoBackupKeyLostException(cause: Throwable?) : IOException("The automatic backup key is gone", cause)
+
+/** The state file could not be read or saved, as when private storage is full. Worth retrying. */
+internal class AutoBackupStateException(cause: Throwable) : IOException("Cannot read or save the automatic backup state", cause) {
+    override fun getLocalizedMessage(): String = app.getString(R.string.auto_backup_state_failed)
+}
 
 /** The Android Keystore did not answer this time; the key may still be there. */
 internal class AutoBackupKeyUnavailableException(cause: Throwable) : IOException("The Android Keystore is unavailable", cause)
@@ -105,6 +111,9 @@ internal class AutoBackups(
 
         private val lock = Mutex()
 
+        // A failure that could not be saved, by state file: shown and reported until a run saves its state again.
+        private val unsavedFailures = ConcurrentHashMap<String, Pair<Long, String>>()
+
         /** This installation's automatic backups: state in no_backup, the picked folder, the Keystore, libcore's scrypt. */
         fun of(context: Context) = AutoBackups(
             File(context.noBackupFilesDir, "auto-backup.json"),
@@ -136,9 +145,21 @@ internal class AutoBackups(
         }
     }
 
-    fun status(): AutoBackupStatus? = read()?.let { state ->
+    fun status(): AutoBackupStatus? {
+        val unsaved = unsavedFailures[stateFile.path]
+        val state = try {
+            read()
+        } catch (e: AutoBackupStateException) {
+            Logs.w(e)
+            return AutoBackupStatus("", DEFAULT_KEEP, null, unsaved?.second ?: e.readableMessageOrName(), unsaved?.first ?: clock())
+        } ?: return null
         val failure = state.optJSONObject("failure")
-        AutoBackupStatus(state.getString("folder"), state.getInt("keep"), state.optJSONObject("last")?.getLong("time"), failure?.getString("reason"), failure?.getLong("time"))
+        val last = state.optJSONObject("last")?.getLong("time")
+        return if (unsaved != null) {
+            AutoBackupStatus(state.getString("folder"), state.getInt("keep"), last, unsaved.second, unsaved.first)
+        } else {
+            AutoBackupStatus(state.getString("folder"), state.getInt("keep"), last, failure?.getString("reason"), failure?.getLong("time"))
+        }
     }
 
     /** Turns automatic backups on: [tree] and a new key epoch from [password]. The next run writes. */
@@ -151,8 +172,9 @@ internal class AutoBackups(
 
     /** Turns them off: forgets the state and the device key. Files in the folder stay. Returns the folder it used. */
     suspend fun disable(): String? = lock.withLock {
-        val state = read()
+        val state = runCatching { read() }.onFailure { Logs.w(it) }.getOrNull()
         stateFile.delete()
+        unsavedFailures.remove(stateFile.path)
         state?.optJSONObject("epoch")?.let { keys.delete(it.getString("alias")) }
         state?.getString("folder")
     }
@@ -183,7 +205,12 @@ internal class AutoBackups(
      * [force] writes even when nothing changed ("Back up now").
      */
     suspend fun run(force: Boolean = false): AutoBackupOutcome = lock.withLock {
-        val state = read() ?: return@withLock AutoBackupOutcome.Off
+        val state = try {
+            read()
+        } catch (e: AutoBackupStateException) {
+            Logs.w(e)
+            return@withLock unsaved(e.readableMessageOrName())
+        } ?: return@withLock AutoBackupOutcome.Off
         val tree = state.getString("folder")
         val epoch = state.getJSONObject("epoch")
         try {
@@ -232,6 +259,7 @@ internal class AutoBackups(
                 state.remove("failure")
                 state.remove("forceWrite")
                 write(state)
+                unsavedFailures.remove(stateFile.path)
                 prune(state, created)
                 AutoBackupOutcome.Written(created)
             } finally {
@@ -241,7 +269,7 @@ internal class AutoBackups(
             throw e
         } catch (e: Exception) {
             Logs.w(e)
-            fail(state, e.readableMessageOrName(), retry = false)
+            fail(state, e.readableMessageOrName(), retry = e is AutoBackupStateException)
         }
     }
 
@@ -292,9 +320,18 @@ internal class AutoBackups(
 
     private fun digest(bytes: ByteArray) = encoder.encodeToString(MessageDigest.getInstance("SHA-256").digest(bytes))
 
-    private fun fail(state: JSONObject, reason: String, retry: Boolean): AutoBackupOutcome {
+    /** Records the failure; when even that cannot be saved, it is kept in memory, reported, and the run retried. */
+    private fun fail(state: JSONObject, reason: String, retry: Boolean): AutoBackupOutcome = try {
         write(state.put("failure", JSONObject().put("time", clock()).put("reason", reason)))
-        return AutoBackupOutcome.Failed(reason, retry)
+        AutoBackupOutcome.Failed(reason, retry)
+    } catch (e: AutoBackupStateException) {
+        Logs.w(e)
+        unsaved(reason)
+    }
+
+    private fun unsaved(reason: String): AutoBackupOutcome {
+        unsavedFailures[stateFile.path] = clock() to reason
+        return AutoBackupOutcome.Failed(reason, retry = true)
     }
 
     /** Saves [state] with a new key epoch, then retires the [previous] device key; a failed save retires the new one. */
@@ -327,15 +364,23 @@ internal class AutoBackups(
 
     private fun decode(text: String): ByteArray = Base64.getUrlDecoder().decode(text)
 
-    private fun read(): JSONObject? = stateFile.takeIf { it.isFile }?.let { JSONObject(it.readText()) }
+    private fun read(): JSONObject? = try {
+        stateFile.takeIf { it.isFile }?.let { JSONObject(it.readText()) }
+    } catch (e: Exception) {
+        throw AutoBackupStateException(e)
+    }
 
     private fun write(state: JSONObject) {
-        val staged = File(stateFile.path + ".tmp")
-        staged.outputStream().use { output ->
-            output.write(state.toString().toByteArray(Charsets.UTF_8))
-            output.fd.sync()
+        try {
+            val staged = File(stateFile.path + ".tmp")
+            staged.outputStream().use { output ->
+                output.write(state.toString().toByteArray(Charsets.UTF_8))
+                output.fd.sync()
+            }
+            if (!staged.renameTo(stateFile)) throw IOException("Cannot rename ${staged.name}")
+        } catch (e: Exception) {
+            throw AutoBackupStateException(e)
         }
-        if (!staged.renameTo(stateFile)) throw IOException("Cannot save the automatic backup state")
     }
 
     private fun Throwable.readableMessageOrName() = localizedMessage?.takeIf { it.isNotBlank() } ?: javaClass.simpleName

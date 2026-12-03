@@ -272,6 +272,34 @@ class AutoBackupsTest {
     }
 
     @Test
+    fun aFailureIsReportedAndRetriedEvenWhenItsStateCannotBeSaved() {
+        io { backups().enable(treeA, "long passphrase one") }
+        assertTrue(io { backups().run() } is AutoBackupOutcome.Written)
+        // Private storage refuses writes: the staged state file cannot be created.
+        val staged = File(stateFile.path + ".tmp").apply { mkdirs() }
+        folder.writable = false
+        val failed = io { backups().run() } as AutoBackupOutcome.Failed
+        assertTrue(failed.retry)
+        assertEquals(app().getString(R.string.auto_backup_folder_lost), failed.reason)
+        assertEquals(failed.reason, backups().status()!!.failure)
+        // A change that needs a write of the state fails the same way, reported and retried.
+        folder.writable = true
+        document = document("changed-rule")
+        val unsaved = io { backups().run() } as AutoBackupOutcome.Failed
+        assertTrue(unsaved.retry)
+        assertEquals(app().getString(R.string.auto_backup_state_failed), unsaved.reason)
+        // Storage back: the next run saves, and the failure is gone.
+        staged.delete()
+        assertTrue(io { backups().run() } is AutoBackupOutcome.Written)
+        assertNull(backups().status()!!.failure)
+        // An unreadable state is reported too.
+        stateFile.writeText("{not json")
+        assertTrue((io { backups().run() } as AutoBackupOutcome.Failed).retry)
+        assertNotNull(backups().status()!!.failure)
+        stateFile.delete()
+    }
+
+    @Test
     fun aLostFolderGrantOrAnUnavailableKeystoreFailsBeforeAnyFile() {
         io { backups().enable(treeA, "long passphrase one") }
         folder.writable = false

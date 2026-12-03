@@ -811,6 +811,7 @@
     <string name="auto_backup_folder_lost">Choose the backup folder again: the app can no longer write to it.</string>
     <string name="auto_backup_key_lost">Enter the backup password again: the key this device kept for automatic backups is gone.</string>
     <string name="auto_backup_key_unavailable">The Android Keystore did not answer; the backup is tried again later.</string>
+    <string name="auto_backup_state_failed">The app could not save its automatic backup state; free some storage. The backup is tried again later.</string>
     <string name="auto_backup_channel">Automatic backups</string>
     <string name="auto_backup_failed_title">Automatic backup failed</string>
     <string name="auto_backup">Automatic backups</string>
