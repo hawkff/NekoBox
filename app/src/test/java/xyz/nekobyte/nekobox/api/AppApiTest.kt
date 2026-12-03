@@ -458,6 +458,20 @@ class AppApiTest {
     }
 
     @Test
+    fun splitTunnelingStaysABooleanSetting() {
+        // Its row is a two-target switch; the API keeps describing and taking it as a boolean.
+        val setting = objectResult("settings.describe").getJSONObject(Key.PROXY_APPS)
+        assertEquals("boolean", setting.getString("type"))
+        assertFalse(setting.getBoolean("default"))
+        objectResult("settings.set", params("values" to params(Key.PROXY_APPS to true)))
+        assertTrue(DataStore.proxyApps)
+        assertTrue(objectResult("settings.get").getBoolean(Key.PROXY_APPS))
+        objectResult("settings.set", params("values" to params(Key.PROXY_APPS to false)))
+        assertFalse(DataStore.proxyApps)
+        error("invalid_parameters", "settings.set", params("values" to params(Key.PROXY_APPS to "true")))
+    }
+
+    @Test
     fun reportingConsentRemainsTypedAndPersistsAcrossApiHandlers() {
         val setting = objectResult("settings.describe").getJSONObject(Key.HELP_TO_IMPROVE)
         assertEquals("boolean", setting.getString("type"))

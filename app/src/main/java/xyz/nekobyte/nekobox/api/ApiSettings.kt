@@ -39,7 +39,7 @@ internal class ApiSettings(private val context: Context, private val serviceStat
                     if (tag in setOf("Preference", "PreferenceScreen", "PreferenceCategory")) continue
                     val default = xml.getAttributeValue(namespace, "defaultValue")
                     val type = when (tag) {
-                        "SwitchPreference" -> "boolean"
+                        "SwitchPreference", "TwoTargetSwitchPreference" -> "boolean"
                         "ThemePickerPreference" -> "integer"
                         else -> "string"
                     }
