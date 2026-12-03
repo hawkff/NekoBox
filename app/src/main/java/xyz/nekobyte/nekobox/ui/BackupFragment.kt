@@ -22,19 +22,9 @@ import com.google.android.material.snackbar.Snackbar
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.currentCoroutineContext
-import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
-import okhttp3.Call
-import okhttp3.Callback
-import okhttp3.Credentials
-import okhttp3.MediaType.Companion.toMediaType
-import okhttp3.OkHttpClient
-import okhttp3.Request
-import okhttp3.RequestBody.Companion.toRequestBody
-import okhttp3.Response
 import org.json.JSONObject
 import xyz.nekobyte.nekobox.BuildConfig
 import xyz.nekobyte.nekobox.NekoBox
@@ -45,26 +35,8 @@ import xyz.nekobyte.nekobox.databinding.LayoutImportBinding
 import xyz.nekobyte.nekobox.databinding.LayoutProgressBinding
 import xyz.nekobyte.nekobox.ktx.*
 import java.io.File
-import java.io.IOException
 import java.util.*
 import kotlin.coroutines.resume
-
-private suspend fun Call.awaitResponse(): Response = suspendCancellableCoroutine { continuation ->
-    continuation.invokeOnCancellation { cancel() }
-    enqueue(
-        object : Callback {
-            override fun onFailure(call: Call, e: IOException) {
-                continuation.resumeWith(Result.failure(e))
-            }
-
-            override fun onResponse(call: Call, response: Response) {
-                continuation.resume(response) { _, undeliveredResponse, _ ->
-                    undeliveredResponse.close()
-                }
-            }
-        },
-    )
-}
 
 internal fun backupFileName(now: Date = Date()): String {
     val timestamp = java.text.SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(now)
@@ -97,6 +69,7 @@ class BackupFragment : NamedFragment(R.layout.layout_backup) {
     private var backupJob: Job? = null
     private var snackbar: Snackbar? = null
     private var restoreJob: Job? = null
+    private val webdav = WebDAVClient()
 
     override fun onDestroyView() {
         backupJob?.cancel()
@@ -290,144 +263,23 @@ class BackupFragment : NamedFragment(R.layout.layout_backup) {
         backupJob = viewLifecycleOwner.lifecycleScope.launch {
             try {
                 withContext(Dispatchers.IO) {
-                    val backupData = doBackup(
-                        true, // back up configs and groups
-                        true, // back up route rules
-                        true, // back up settings
-                        BackupArchiveFormat.ZIP,
-                    )
-
-                    val client = OkHttpClient()
-
-                    // normalize URL
-                    val baseUrl = DataStore.webdavServer!!.trimEnd('/')
-
-                    // use an English-formatted timestamp as the file name, with a .zip suffix
-                    val timestamp = java.text.SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date())
-                    val version = BuildConfig.VERSION_NAME
-                    val fileName = "nekobox_backup_${version}_$timestamp.zip"
-
-                    // ensure baseUrl is a valid URL that uses TLS
-                    // (WebDAV backup contains all config keys, plaintext http:// is forbidden)
-                    val baseHttpUrl = WebDAVSecurity.requireSecureUrl(baseUrl)
-
-                    val dirUrl = baseHttpUrl.newBuilder().apply { DataStore.webdavFolder.forEach { addPathSegment(it) } }.build()
-
-                    val fileUrl = dirUrl.newBuilder()
-                        .addPathSegment(fileName)
-                        .build()
-
-                    Logs.d("WebDAV backup - Directory URL: ${redactedWebDavUrlForLog(dirUrl)}")
-                    Logs.d("WebDAV backup - File URL: ${redactedWebDavUrlForLog(fileUrl)}")
-
-                    // first check whether the directory exists
-                    val propfindRequest = Request.Builder()
-                        .url(dirUrl)
-                        .method("PROPFIND", null)
-                        .header(
-                            "Authorization",
-                            Credentials.basic(
-                                DataStore.webdavUsername ?: "",
-                                DataStore.webdavPassword ?: "",
-                            ),
-                        )
-                        .header("Depth", "0")
-                        .build()
-
-                    var needCreateDir = false
-                    client.newCall(propfindRequest).awaitResponse().use { response ->
-                        Logs.d("WebDAV backup - PROPFIND response: ${response.code}")
-                        when (response.code) {
-                            404 -> needCreateDir = true
-
-                            207 -> needCreateDir = false
-
-                            // directory exists
-                            401 -> throw Exception("Authentication failed")
-
-                            else -> {
-                                if (!response.isSuccessful) {
-                                    Logs.e("WebDAV backup - PROPFIND failed: ${response.code} ${response.message}")
-                                    throw Exception("Failed to check directory (${response.code}): ${response.message}")
-                                }
-                            }
-                        }
-                    }
-
-                    currentCoroutineContext().ensureActive()
-
-                    // create the directory if needed
-                    if (needCreateDir) {
-                        Logs.d("WebDAV backup - Creating directory")
-                        val mkcolRequest = Request.Builder()
-                            .url(dirUrl)
-                            .method("MKCOL", null)
-                            .header(
-                                "Authorization",
-                                Credentials.basic(
-                                    DataStore.webdavUsername ?: "",
-                                    DataStore.webdavPassword ?: "",
-                                ),
-                            )
-                            .build()
-
-                        client.newCall(mkcolRequest).awaitResponse().use { response ->
-                            if (!response.isSuccessful) {
-                                Logs.e("WebDAV backup - MKCOL failed: ${response.code} ${response.message}")
-                                throw Exception("Failed to create directory (${response.code}): ${response.message}")
-                            }
-                        }
-                    }
-
-                    currentCoroutineContext().ensureActive()
-
-                    // use the correct Content-Type when uploading the file
-                    val putRequest = Request.Builder()
-                        .url(fileUrl)
-                        .put(backupData.toRequestBody("application/zip".toMediaType()))
-                        .apply {
-                            header(
-                                "Authorization",
-                                Credentials.basic(
-                                    DataStore.webdavUsername ?: "",
-                                    DataStore.webdavPassword ?: "",
-                                ),
-                            )
-                        }
-                        .build()
-
-                    client.newCall(putRequest).awaitResponse().use { response ->
-                        if (!response.isSuccessful) {
-                            Logs.e("WebDAV backup - PUT failed: ${response.code} ${response.message}")
-                            throw Exception("Upload failed (${response.code}): ${response.message}")
-                        }
-                        Logs.d("WebDAV backup - Upload successful")
-                    }
+                    val endpoint = WebDAVEndpoint.fromSettings()
+                    val name = backupFileName().removeSuffix(".json") + ".zip"
+                    webdav.upload(endpoint, name, doBackup(true, true, true, BackupArchiveFormat.ZIP))
                 }
-
                 MessageStore.showMessage(activity, R.string.webdav_backup_success)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
                 Logs.w(e)
-
-                val errorMessage = try {
-                    if (isAdded) {
-                        getString(R.string.webdav_backup_failed, e.message ?: "")
-                    } else {
-                        app.getString(R.string.webdav_backup_failed, e.message ?: "")
-                    }
-                } catch (ex: Exception) {
-                    "WebDAV backup failed: ${e.message ?: ""}"
-                }
-
-                MessageStore.showMessage(activity, errorMessage)
+                MessageStore.showMessage(activity, activity.getString(R.string.webdav_backup_failed, e.readableMessage))
             } finally {
                 isBackupInProgress = false
             }
         }
     }
 
+    /** Lists the folder, lets the user pick a backup, downloads it from the same endpoint and opens its restore dialog. */
     private fun restoreFromWebDAV() {
         if (isRestoreInProgress) {
             showMessage(R.string.restore_in_progress)
@@ -435,91 +287,35 @@ class BackupFragment : NamedFragment(R.layout.layout_backup) {
         }
         isRestoreInProgress = true
         val activity = requireActivity()
-        restoreJob = runOnDefaultDispatcher {
+        restoreJob = viewLifecycleOwner.lifecycleScope.launch {
             try {
-                val client = OkHttpClient()
-                val baseUrl = DataStore.webdavServer!!.trimEnd('/')
-
-                // WebDAV backup contains all config keys, plaintext http:// is forbidden
-                val baseHttpUrl = WebDAVSecurity.requireSecureUrl(baseUrl)
-
-                val dirUrl = baseHttpUrl.newBuilder().apply { DataStore.webdavFolder.forEach { addPathSegment(it) } }.build()
-
-                Logs.d("WebDAV restore - Directory URL: ${redactedWebDavUrlForLog(dirUrl)}")
-
-                // first list the directory contents to find the latest backup file
-                val propfindRequest = Request.Builder()
-                    .url(dirUrl)
-                    .method("PROPFIND", null)
-                    .header(
-                        "Authorization",
-                        Credentials.basic(
-                            DataStore.webdavUsername ?: "",
-                            DataStore.webdavPassword ?: "",
-                        ),
-                    )
-                    .header("Depth", "1")
-                    .build()
-
-                // get the latest backup file name
-                val latestBackup = client.newCall(propfindRequest).execute().use { response ->
-                    if (response.code != 207) {
-                        Logs.e("WebDAV restore - PROPFIND failed: ${response.code} ${response.message}")
-                        throw Exception("Failed to list directory (${response.code}): ${response.message}")
-                    }
-
-                    val responseBody = response.body?.byteStream()
-                        ?.use { it.readBytesBounded().toString(Charsets.UTF_8) }
-                        ?: throw Exception("Empty response")
-
-                    val backupFiles = WebDAVSecurity.backupFiles(responseBody, dirUrl)
-
-                    Logs.d("WebDAV restore - Found ${backupFiles.size} candidate backup files")
-
-                    backupFiles.maxByOrNull { fileName ->
-                        """(\d{8}_\d{6})""".toRegex().find(fileName)?.value ?: ""
-                    } ?: throw Exception("No backup found")
+                val endpoint = withContext(Dispatchers.IO) { WebDAVEndpoint.fromSettings() }
+                val names = withContext(Dispatchers.IO) { webdav.list(endpoint) }
+                if (names.isEmpty()) {
+                    showMessage(R.string.webdav_no_backups)
+                    return@launch
                 }
-
-                // download the latest backup file
-                val fileUrl = dirUrl.newBuilder()
-                    .addPathSegment(latestBackup)
-                    .build()
-                Logs.d("WebDAV restore - File URL: ${redactedWebDavUrlForLog(fileUrl)}")
-
-                val getRequest = Request.Builder()
-                    .url(fileUrl)
-                    .get()
-                    .header(
-                        "Authorization",
-                        Credentials.basic(
-                            DataStore.webdavUsername ?: "",
-                            DataStore.webdavPassword ?: "",
-                        ),
-                    )
-                    .build()
-
-                val content = client.newCall(getRequest).execute().use { response ->
-                    if (!response.isSuccessful) {
-                        Logs.e("WebDAV restore - GET failed: ${response.code} ${response.message}")
-                        throw Exception("Download failed (${response.code}): ${response.message}")
-                    }
-                    response.body?.byteStream()?.use { it.readBytesBounded(MAX_BACKUP_BYTES) }
-                        ?: throw Exception("Empty backup file")
-                }
-
-                Logs.d("WebDAV restore - Successfully downloaded backup file, size: ${content.size}")
-
-                confirmRestore(decodeBackupArchive(content.inputStream(), latestBackup))
+                val name = pickWebDAVBackup(names) ?: return@launch
+                val content = withContext(Dispatchers.IO) { decodeBackupArchive(webdav.download(endpoint, name).inputStream(), name) }
+                withContext(Dispatchers.Default) { confirmRestore(content) }
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 Logs.w(e)
-                onMainDispatcher {
-                    MessageStore.showMessage(activity, e.readableMessage)
-                }
+                MessageStore.showMessage(activity, e.readableMessage)
             } finally {
                 isRestoreInProgress = false
             }
         }
+    }
+
+    private suspend fun pickWebDAVBackup(names: List<String>): String? = suspendCancellableCoroutine { continuation ->
+        val dialog = MaterialAlertDialogBuilder(requireContext()).setTitle(R.string.webdav_pick_backup)
+            .setItems(names.toTypedArray()) { _, which -> if (continuation.isActive) continuation.resume(names[which]) }
+            .setNegativeButton(android.R.string.cancel, null)
+            .setOnDismissListener { if (continuation.isActive) continuation.resume(null) }
+            .show()
+        continuation.invokeOnCancellation { dialog.dismiss() }
     }
 
     private suspend fun doBackup(

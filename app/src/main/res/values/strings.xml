@@ -924,6 +924,9 @@
     <string name="webdav_connect_failed">Connection failed with code: %d</string>
     <string name="webdav_create_dir_failed">Failed to create or access backup directory</string>
     <string name="webdav_insecure_url">Insecure WebDAV server URL. Use an https:// address; plain http:// would transmit your credentials and backup (which contains all profile secrets) in cleartext.</string>
+    <string name="webdav_url_parts">Use a WebDAV server address without a login, query or fragment; enter the login in the fields below it.</string>
+    <string name="webdav_no_backups">No backups in the WebDAV folder</string>
+    <string name="webdav_pick_backup">Choose a backup to restore</string>
     <string name="global_mode">Global mode</string>
     <string name="mux_preference">Multiplex</string>
     <string name="padding">Padding</string>

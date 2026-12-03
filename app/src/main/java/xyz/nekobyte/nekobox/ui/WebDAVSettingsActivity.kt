@@ -6,16 +6,12 @@ import androidx.preference.EditTextPreference
 import androidx.preference.Preference
 import androidx.preference.PreferenceFragmentCompat
 import com.google.android.material.snackbar.Snackbar
-import okhttp3.Credentials
-import okhttp3.OkHttpClient
-import okhttp3.Request
 import xyz.nekobyte.nekobox.Key
 import xyz.nekobyte.nekobox.R
 import xyz.nekobyte.nekobox.database.DataStore
 import xyz.nekobyte.nekobox.databinding.LayoutWebdavSettingsBinding
 import xyz.nekobyte.nekobox.ktx.onMainDispatcher
 import xyz.nekobyte.nekobox.ktx.runOnDefaultDispatcher
-import java.util.concurrent.TimeUnit
 
 class WebDAVSettingsActivity : ThemedActivity() {
 
@@ -115,60 +111,7 @@ class WebDAVSettingsActivity : ThemedActivity() {
         private fun testWebDAV() {
             runOnDefaultDispatcher {
                 try {
-                    val server = DataStore.webdavServer ?: ""
-                    if (server.isBlank()) {
-                        throw Exception(getString(R.string.webdav_server_empty))
-                    }
-
-                    // Reject plain http:// - the test sends Basic-auth credentials.
-                    val secureUrl = WebDAVSecurity.requireSecureUrl(server)
-
-                    val client = OkHttpClient.Builder()
-                        .connectTimeout(10, TimeUnit.SECONDS)
-                        .readTimeout(10, TimeUnit.SECONDS)
-                        .writeTimeout(10, TimeUnit.SECONDS)
-                        .build()
-
-                    // first test connection and authentication
-                    val authRequest = Request.Builder()
-                        .url(secureUrl)
-                        .method("PROPFIND", null)
-                        .apply {
-                            val credentials = Credentials.basic(
-                                DataStore.webdavUsername ?: "",
-                                DataStore.webdavPassword ?: "",
-                            )
-                            header("Authorization", credentials)
-                            header("Depth", "0")
-                        }
-                        .build()
-
-                    val response = client.newCall(authRequest).execute()
-
-                    when (response.code) {
-                        401 -> throw Exception(getString(R.string.webdav_auth_error))
-                        403 -> throw Exception(getString(R.string.webdav_permission_denied))
-                        404 -> throw Exception(getString(R.string.webdav_server_not_found))
-                        in 500..599 -> throw Exception(getString(R.string.webdav_server_error))
-                    }
-
-                    if (!response.isSuccessful) {
-                        throw Exception(getString(R.string.webdav_connect_failed, response.code))
-                    }
-
-                    // if authentication succeeds, then test directory operations
-                    // The folder backups go to, as they use it.
-                    val dirUrl = secureUrl.newBuilder().apply { DataStore.webdavFolder.forEach { addPathSegment(it) } }.build()
-                    val dirRequest = Request.Builder()
-                        .url(dirUrl)
-                        .method("MKCOL", null)
-                        .header("Authorization", Credentials.basic(DataStore.webdavUsername ?: "", DataStore.webdavPassword ?: ""))
-                        .build()
-                    client.newCall(dirRequest).execute().use { dirResponse ->
-                        if (!dirResponse.isSuccessful && dirResponse.code != 405) { // 405 means the directory already exists
-                            throw Exception(getString(R.string.webdav_create_dir_failed))
-                        }
-                    }
+                    WebDAVClient().check(WebDAVEndpoint.fromSettings())
 
                     onMainDispatcher {
                         if (!isFragmentAlive) return@onMainDispatcher
