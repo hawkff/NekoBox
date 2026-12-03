@@ -236,14 +236,21 @@ internal suspend fun backupDocument(profiles: Boolean, rules: Boolean, settings:
         // just-changed setting is present in the backup rather than only in the live snapshot.
         DataStore.configurationStore.awaitWrites()
     }
-    val list = if (profiles) profilesForBackup() else emptyList()
+    // Profiles, groups and rules from one read transaction: a group deleted meanwhile cannot leave its profiles behind.
+    var groups = emptyList<ProxyGroup>()
+    var ruleList = emptyList<RuleEntity>()
+    val readOthers = {
+        if (profiles) groups = ProfileDatabase.groupDao.allGroups()
+        if (rules) ruleList = ProfileDatabase.rulesDao.allRules()
+    }
+    val list = if (profiles) profilesForBackup(readOthers) else emptyList<ProxyEntity>().also { readOthers() }
     return JSONObject().apply {
         put("version", BackupFormatV2.versionFor(list))
         if (profiles) {
             put("profiles", BackupFormatV2.encodeProfiles(list))
-            put("groups", BackupFormatV2.encodeGroups(ProfileDatabase.groupDao.allGroups()))
+            put("groups", BackupFormatV2.encodeGroups(groups))
         }
-        if (rules) put("rules", BackupFormatV2.encodeRules(ProfileDatabase.rulesDao.allRules()))
+        if (rules) put("rules", BackupFormatV2.encodeRules(ruleList))
         if (settings) put("settings", BackupFormatV2.encodeSettings(PublicDatabase.kvPairDao.all()))
     }
 }
