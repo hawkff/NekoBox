@@ -59,7 +59,7 @@ class GuardedProcessPool(
         private val env: Map<String, String>,
         private val restart: Restart,
         private val clearEnvironment: Boolean,
-        private val stdin: String?,
+        private val stdin: (() -> String)?,
         private val onExit: (Int) -> Unit,
         private val onStdout: (line: String, live: Boolean) -> Unit,
         private val onGiveUp: (IOException) -> Unit,
@@ -100,7 +100,7 @@ class GuardedProcessPool(
                     try {
                         beforeConfigWrite?.invoke()
                         proc.outputStream.apply {
-                            write("$stdin\n".toByteArray())
+                            write("${stdin()}\n".toByteArray())
                             flush()
                         }
                     } catch (_: IOException) {
@@ -115,11 +115,18 @@ class GuardedProcessPool(
         }
 
         /** Writes one line to the running child's stdin; false when it is not running. */
-        fun writeLine(line: String) = synchronized(stdinLock) {
+        fun writeLine(line: String) = writeLine { line }
+
+        /**
+         * Writes the line [line] makes to the running child's stdin, made under the lock a start writes its config under;
+         * a null line writes nothing.
+         */
+        fun writeLine(line: () -> String?) = synchronized(stdinLock) {
             val target = commands ?: return@synchronized false
+            val text = line() ?: return@synchronized true
             try {
                 target.apply {
-                    write("$line\n".toByteArray())
+                    write("$text\n".toByteArray())
                     flush()
                 }
                 true
@@ -267,7 +274,7 @@ class GuardedProcessPool(
     internal var beforeExitHandled: (() -> Unit)? = null
 
     /**
-     * Starts and supervises one child. [stdin] is written as one line at every start. [clearEnvironment] gives the
+     * Starts and supervises one child. [stdin] gives the line written at every start, as that start makes it. [clearEnvironment] gives the
      * child only [env] instead of this process's environment. [onExit] runs when a generation's exit is confirmed;
      * [onStdout] gets each line with live false once that is so, for diagnostics only. [onGiveUp] replaces onFatal for [Restart.Backoff] and [Restart.Once] when
      * supervision ends.
@@ -278,7 +285,7 @@ class GuardedProcessPool(
         env: Map<String, String> = emptyMap(),
         restart: Restart = Restart.Fatal,
         clearEnvironment: Boolean = false,
-        stdin: String? = null,
+        stdin: (() -> String)? = null,
         onExit: (Int) -> Unit = {},
         onStdout: (line: String, live: Boolean) -> Unit = { _, _ -> },
         onGiveUp: (IOException) -> Unit = {},

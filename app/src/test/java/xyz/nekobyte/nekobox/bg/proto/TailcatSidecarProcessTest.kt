@@ -5,6 +5,8 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
+import org.json.JSONArray
+import org.json.JSONObject
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -24,6 +26,7 @@ import xyz.nekobyte.nekobox.bg.fakeChild
 import xyz.nekobyte.nekobox.fmt.ConfigBuildResult.TailcatSidecar
 import xyz.nekobyte.nekobox.fmt.ConfigBuilderTestEnv
 import xyz.nekobyte.nekobox.ktx.Logs
+import xyz.nekobyte.nekobox.networkInterfaceList
 import java.io.File
 import java.net.ProtocolFamily
 import java.net.SocketAddress
@@ -350,7 +353,7 @@ class TailcatSidecarProcessTest {
             """.trimIndent(),
         )
         val changes = AtomicInteger()
-        val process = TailcatSidecarProcess(sidecar) { changes.incrementAndGet() }
+        val process = TailcatSidecarProcess(sidecar, onChange = { changes.incrementAndGet() })
         process.start(script.path, "protect_path")
         assertTrue(process.awaitListening())
         process.awaitProblem(TailcatSidecarProcess.Problem.RelayList)
@@ -408,6 +411,154 @@ class TailcatSidecarProcessTest {
         // The state and the problem are published one after the other on the looper's thread.
         process.awaitProblem(TailcatSidecarProcess.Problem.GaveUp)
         assertEquals(5, File(out, "starts").readLines().size)
+        assertTrue(process.stop())
+    }
+
+    private val wlan = """{"name":"wlan0","index":3,"mtu":1500,"up":true,"loopback":false,"pointToPoint":false,"multicast":true,"addresses":["192.0.2.10/24","2001:db8::10/64"]}"""
+
+    @Test
+    fun theInterfacesLeaveOutTheVpnsOwnInterfaceAndNameTheDefaultOne() {
+        val interfaces = JSONArray(
+            """[{"name":"lo","index":1,"mtu":65536,"up":true,"loopback":true,"addresses":["127.0.0.1/8","::1/128"]},
+            {"name":"tun0","index":9,"mtu":1500,"up":true,"pointToPoint":true,"addresses":["172.19.0.1/30","fdfe:dcba:9876::1/126"]},
+            $wlan]""",
+        )
+        val snapshot = tailcatInterfaces(interfaces, "wlan0")
+        assertEquals("wlan0", snapshot.getString("default_interface"))
+        val kept = snapshot.getJSONArray("interfaces")
+        assertEquals(listOf("lo", "wlan0"), (0 until kept.length()).map { kept.getJSONObject(it).getString("name") })
+        assertEquals(JSONObject(wlan).toString(), kept.getJSONObject(1).toString())
+        // A lost network: no default interface.
+        assertEquals("", tailcatInterfaces(JSONArray(), null).getString("default_interface"))
+        // This host's own list has the same shape.
+        val host = tailcatInterfaces(networkInterfaceList(), null).getJSONArray("interfaces")
+        for (i in 0 until host.length()) {
+            val nif = host.getJSONObject(i)
+            assertTrue(nif.getString("name").isNotEmpty())
+            assertTrue(nif.has("index") && nif.has("mtu") && nif.has("up") && nif.getJSONArray("addresses").length() >= 0)
+        }
+    }
+
+    private fun names(line: JSONObject) = line.getJSONArray("interfaces").let { list -> (0 until list.length()).map { list.getJSONObject(it).getString("name") } }
+
+    @Test
+    fun eachGenerationsConfigCarriesTheNewestInterfacesAndTheRunningOneGetsEachChange() = runBlocking {
+        // A generation writes its config line and then its commands to gen1 or gen2; the first exits on the second list.
+        val (script, out) = folder.fakeChild(
+            """
+            read -r line
+            if [ -e "${'$'}OUT/gen1" ]; then f=gen2; else f=gen1; fi
+            printf '%s\n' "${'$'}line" > "${'$'}OUT/${'$'}f"
+            echo '{"event":"listening"}'
+            while read -r line; do
+              printf '%s\n' "${'$'}line" >> "${'$'}OUT/${'$'}f"
+              case "${'$'}line" in *rmnet0*) [ "${'$'}f" = gen1 ] && exit 1 ;; esac
+            done
+            """.trimIndent(),
+        )
+        val first = tailcatInterfaces(JSONArray("[$wlan]"), "wlan0")
+        val second = tailcatInterfaces(JSONArray("""[{"name":"rmnet0","index":7,"mtu":1400,"up":true,"addresses":["198.51.100.7/32"]}]"""), "rmnet0")
+        // What the refresher reads: the test changes it, then asks for a refresh as a network callback does.
+        var current = first
+        val refresher = TailcatInterfaceRefresher { current }
+        val process = TailcatSidecarProcess(sidecar, interfaces = refresher)
+        process.start(script.path, "protect_path")
+        assertTrue(process.awaitListening())
+        // The config line keeps the profile's fields and adds the interfaces; nothing else was written yet.
+        val config = JSONObject(out.awaitFile("gen1").readLines().single())
+        assertEquals("tcEXAMPLEonlyNOTaREALaddress", config.getString("address"))
+        assertEquals("wlan0", config.getString("default_interface"))
+        assertEquals(listOf("wlan0"), names(config))
+        refresher.refresh().get()
+        current = second
+        refresher.refresh().get()
+        val gen2 = out.awaitFile("gen2", 10_000L)
+        withTimeout(5_000L) { while (gen2.readLines().isEmpty()) delay(20) }
+        // The running generation got the change once, as a command; the next one's config has it.
+        val gen1 = File(out, "gen1").readLines().map(::JSONObject)
+        assertEquals(2, gen1.size)
+        assertEquals("interfaces", gen1[1].getString("cmd"))
+        assertEquals("rmnet0", gen1[1].getString("default_interface"))
+        assertEquals(listOf("rmnet0"), names(gen1[1]))
+        val next = JSONObject(gen2.readLines().single())
+        assertEquals("rmnet0", next.getString("default_interface"))
+        assertEquals(listOf("rmnet0"), names(next))
+        assertTrue(process.stop())
+    }
+
+    @Test
+    fun aGenerationReadsTheInterfacesAsItStartsSoAFailedFirstReadDoesNotLast() = runBlocking {
+        // Each generation writes its config line to gen1 or gen2; the first exits at once.
+        val (script, out) = folder.fakeChild(
+            """
+            read -r line
+            if [ -e "${'$'}OUT/gen1" ]; then f=gen2; else f=gen1; fi
+            printf '%s\n' "${'$'}line" > "${'$'}OUT/${'$'}f"
+            [ "${'$'}f" = gen1 ] && exit 1
+            echo '{"event":"listening"}'
+            while read -r line; do :; done
+            """.trimIndent(),
+        )
+        val reads = AtomicInteger()
+        // The first read fails, as the enumeration can; the next one, at the restart, works; later ones fail again.
+        val refresher = TailcatInterfaceRefresher { if (reads.incrementAndGet() == 2) tailcatInterfaces(JSONArray("[$wlan]"), "wlan0") else null }
+        val process = TailcatSidecarProcess(sidecar, interfaces = refresher)
+        process.start(script.path, "protect_path")
+        assertTrue(process.awaitListening(timeoutMillis = 5_000L))
+        assertEquals(emptyList<String>(), names(JSONObject(File(out, "gen1").readLines().single())))
+        val second = JSONObject(out.awaitFile("gen2").readLines().single())
+        assertEquals(listOf("wlan0"), names(second))
+        assertEquals("wlan0", second.getString("default_interface"))
+        assertEquals(2, reads.get())
+        // A failed read keeps the last good list.
+        assertEquals(listOf("wlan0"), names(JSONObject(refresher.refreshed())))
+        assertTrue(process.stop())
+    }
+
+    @Test
+    fun aNetworkChangeAskedForDuringAStartsReadHasTheLastWord() = runBlocking {
+        // The generation writes its config line and then its commands to gen1.
+        val (script, out) = folder.fakeChild(
+            """
+            read -r line
+            printf '%s\n' "${'$'}line" > "${'$'}OUT/gen1"
+            echo '{"event":"listening"}'
+            while read -r line; do printf '%s\n' "${'$'}line" >> "${'$'}OUT/gen1"; done
+            """.trimIndent(),
+        )
+        val offline = tailcatInterfaces(JSONArray("""[{"name":"lo","index":1,"mtu":65536,"up":true,"loopback":true,"addresses":["127.0.0.1/8"]}]"""), null)
+        val healthy = tailcatInterfaces(JSONArray("[$wlan]"), "wlan0")
+        val reading = CountDownLatch(1)
+        val resume = CountDownLatch(1)
+        val reads = AtomicInteger()
+        // The start's read sees no network and pauses; the read the network callback asks for sees Wi-Fi back.
+        val refresher = TailcatInterfaceRefresher {
+            if (reads.incrementAndGet() == 1) {
+                reading.countDown()
+                resume.await()
+                offline
+            } else {
+                healthy
+            }
+        }
+        val process = TailcatSidecarProcess(sidecar, interfaces = refresher)
+        val starting = thread { process.start(script.path, "protect_path") }
+        assertTrue(reading.await(5, TimeUnit.SECONDS))
+        val callback = refresher.refresh()
+        resume.countDown()
+        starting.join()
+        callback.get(5, TimeUnit.SECONDS)
+        assertTrue(process.awaitListening())
+        assertEquals(healthy.toString(), refresher.snapshot)
+        // The child's last word is the callback's read: as a command after the config that has the start's read, or in
+        // the config itself when that refresh ran before the start's wait ended. Nothing older follows.
+        val gen1 = out.awaitFile("gen1")
+        withTimeout(5_000L) { while (gen1.readLines().lastOrNull()?.let { names(JSONObject(it)) } != listOf("wlan0")) delay(20) }
+        delay(500)
+        val lines = gen1.readLines().map(::JSONObject)
+        assertEquals(listOf("wlan0"), names(lines.last()))
+        assertEquals("wlan0", lines.last().getString("default_interface"))
+        assertTrue(lines.size == 1 || (lines.last().getString("cmd") == "interfaces" && names(lines.first()) == listOf("lo")))
         assertTrue(process.stop())
     }
 }

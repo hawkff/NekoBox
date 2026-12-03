@@ -221,8 +221,9 @@ The list's host and the relays see both devices' IP addresses, their public
 keys, and the timing and volume of their traffic. They cannot read the traffic:
 WireGuard encrypts it end to end, and the address's pre-shared key keeps a
 relay from joining. A saved device key is a long-lived name for the phone at
-the relays. On a direct path, the phone and the computer learn each other's
-public IP addresses. To use your own relay, run
+the relays. To find a direct path, the phone and the computer tell each other
+their public IP addresses and their addresses on local networks. To use your
+own relay, run
 `tailcat genkey --region=<host>` on the computer, or set Relay list URL in the
 profile.
 

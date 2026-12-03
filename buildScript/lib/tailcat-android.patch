@@ -23,10 +23,31 @@ index 04fb74d..dbe3609 100644
  		NetMon:  netmon.NewStatic(),
  		Verbose: Verbose,
 diff --git a/tailcat.go b/tailcat.go
-index 52e0723..c59b60f 100644
+index 52e0723..675c599 100644
 --- a/tailcat.go
 +++ b/tailcat.go
-@@ -2025,7 +2025,10 @@ func createEngine(logf logger.Logf, lb *locoBackend) (err error) {
+@@ -1988,6 +1988,10 @@ func newNetstack(logf logger.Logf, sys *tsd.System) (*netstack.Impl, error) {
+ // netmonNew is netmon.New, replaced in tests.
+ var netmonNew = netmon.New
+ 
++// NetMonHook, when set, gets each network monitor newNetMon makes. Android lets an app neither bind netlink nor
++// watch it, so the app that embeds tailcat reports network changes and has the monitor look again.
++var NetMonHook func(*netmon.Monitor)
++
+ // newNetMon returns a network monitor for bus. If the OS network state
+ // can't be monitored, such as in sandboxes without netlink access, it
+ // returns a static monitor instead. Tailcat's userspace network stack
+@@ -1998,6 +2002,9 @@ func newNetMon(bus *eventbus.Bus, logf logger.Logf) *netmon.Monitor {
+ 		logf("can't monitor network changes, continuing without: %v", err)
+ 		return netmon.NewStatic()
+ 	}
++	if NetMonHook != nil {
++		NetMonHook(netMon)
++	}
+ 	return netMon
+ }
+ 
+@@ -2025,7 +2032,10 @@ func createEngine(logf logger.Logf, lb *locoBackend) (err error) {
  	// call-me-maybe messages that advertise our UDP endpoints (see
  	// locoBackend.advertiseEndpoints).
  	conf.ForceDiscoKey = discoPrivateForNode(lb.priv)

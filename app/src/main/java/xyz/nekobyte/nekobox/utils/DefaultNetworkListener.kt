@@ -1,6 +1,7 @@
 package xyz.nekobyte.nekobox.utils
 
 import android.net.ConnectivityManager
+import android.net.LinkProperties
 import android.net.Network
 import android.net.NetworkCapabilities
 import android.net.NetworkRequest
@@ -57,6 +58,13 @@ object DefaultNetworkListener {
 
         // Capability changes on the current network are passed on so link properties get re-read.
         override fun onCapabilitiesChanged(network: Network, networkCapabilities: NetworkCapabilities) {
+            synchronized(lock) {
+                if (DefaultNetworkListener.network == network) dispatch(network)
+            }
+        }
+
+        // So are its address changes (DHCP, IPv6 renumbering), which need not change anything else.
+        override fun onLinkPropertiesChanged(network: Network, linkProperties: LinkProperties) {
             synchronized(lock) {
                 if (DefaultNetworkListener.network == network) dispatch(network)
             }

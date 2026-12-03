@@ -39,7 +39,7 @@ const (
 	lockWait         = 3 * time.Second
 	defaultExitDNS   = "1.1.1.1"
 	maxConfigLength  = 64 << 10
-	maxCommandLength = 4 << 10
+	maxCommandLength = 64 << 10
 	lockDir          = "tailcat-locks" // the app's identity leases
 )
 
@@ -59,6 +59,9 @@ type config struct {
 		ExitAfterMs    int  `json:"exit_after_ms"`
 		SocketEvents   bool `json:"socket_events"`
 	} `json:"diag"`
+	// The device's interfaces when the app started this generation; required on Android (interfacesRequired).
+	DefaultInterface string               `json:"default_interface"`
+	Interfaces       *[]platformInterface `json:"interfaces"`
 }
 
 func main() {
@@ -158,6 +161,15 @@ func run(stdin io.Reader, stdout io.Writer) int {
 	if protectSet && protectPath == "" || !protectSet && protectPathRequired {
 		return exitConfig
 	}
+	// The list is netmon's only source on Android from before anything is served: a config without a valid one is
+	// refused there.
+	interfaces := &interfaceList{}
+	if cfg.Interfaces != nil || interfacesRequired {
+		if err := interfaces.set(cfg.DefaultInterface, cfg.Interfaces); err != nil {
+			return exitConfig
+		}
+	}
+	installInterfaces(interfaces)
 	var clientKey key.NodePrivate
 	if cfg.ClientKey != "" {
 		if err := clientKey.UnmarshalText([]byte(cfg.ClientKey)); err != nil {
@@ -275,12 +287,18 @@ func run(stdin io.Reader, stdout io.Writer) int {
 			var request struct {
 				Cmd string `json:"cmd"`
 			}
-			if json.Unmarshal(line, &request) == nil && request.Cmd == "audit" {
+			if json.Unmarshal(line, &request) != nil {
+				continue
+			}
+			switch request.Cmd {
+			case "audit":
 				if inet, unprotected, err := protect.audit(); err != nil {
 					ev.emit(map[string]any{"event": "audit", "error": "incomplete"})
 				} else {
 					ev.emit(map[string]any{"event": "audit", "inet": inet, "unprotected": unprotected, "oversize": s.oversize.Load()})
 				}
+			case "interfaces":
+				interfaces.update(line) // a malformed list is ignored like any other unreadable line
 			}
 		}
 		exit <- exitStop
