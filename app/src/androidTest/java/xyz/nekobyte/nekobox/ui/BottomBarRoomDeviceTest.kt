@@ -44,9 +44,16 @@ class BottomBarRoomDeviceTest {
 
     @Test
     fun everyDrawerScreenScrollsItsLastRowAboveTheConnectButton() {
+        // About, in Compose, is checked by AboutScreenDeviceTest.
         val screens = listOf(
-            R.id.nav_configuration, R.id.nav_group, R.id.nav_route, R.id.nav_settings, R.id.nav_logcat,
-            R.id.nav_connections, R.id.nav_tools, R.id.nav_local_api, R.id.nav_about,
+            R.id.nav_configuration,
+            R.id.nav_group,
+            R.id.nav_route,
+            R.id.nav_settings,
+            R.id.nav_logcat,
+            R.id.nav_connections,
+            R.id.nav_tools,
+            R.id.nav_local_api,
         )
         ActivityScenario.launch(MainActivity::class.java).use { scenario ->
             for (screen in screens) {

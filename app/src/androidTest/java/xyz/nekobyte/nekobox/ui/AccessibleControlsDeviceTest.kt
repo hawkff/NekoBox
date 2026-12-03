@@ -6,12 +6,18 @@ import android.os.Build
 import android.view.View
 import android.view.ViewGroup
 import android.widget.TextView
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.getOrNull
+import androidx.compose.ui.test.hasClickAction
+import androidx.compose.ui.test.isEnabled
+import androidx.compose.ui.test.junit4.v2.createEmptyComposeRule
 import androidx.core.view.ViewCompat
 import androidx.core.view.accessibility.AccessibilityNodeInfoCompat
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import org.junit.Assert.assertTrue
+import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import xyz.nekobyte.nekobox.R
@@ -23,6 +29,9 @@ import kotlin.math.roundToInt
  */
 @RunWith(AndroidJUnit4::class)
 class AccessibleControlsDeviceTest {
+    @get:Rule
+    val compose = createEmptyComposeRule()
+
     private val instrumentation = InstrumentationRegistry.getInstrumentation()
 
     @Test
@@ -35,13 +44,34 @@ class AccessibleControlsDeviceTest {
             for (screen in SCREENS) {
                 scenario.onActivity { it.displayFragmentWithId(screen) }
                 settle()
-                scenario.onActivity { walk(it.window.decorView, it.resources.getResourceEntryName(screen), problems) }
+                var drawnInCompose = false
+                scenario.onActivity {
+                    walk(it.window.decorView, it.resources.getResourceEntryName(screen), problems)
+                    drawnInCompose = it.currentScreen() is ComposeToolbarFragment
+                }
+                // A Compose screen's controls are nodes of its semantics tree, not Views.
+                if (drawnInCompose) checkSemantics(instrumentation.targetContext.resources.getResourceEntryName(screen), problems)
             }
             scenario.onActivity { it.binding.drawerLayout.open() }
             settle()
             scenario.onActivity { walk(it.navigation, "drawer", problems) }
         }
         assertTrue(problems.joinToString("\n", prefix = "${problems.size} problems:\n"), problems.isEmpty())
+    }
+
+    /** The same checks over a Compose screen's merged semantics: each enabled control has a name and 48 dp to tap. */
+    private fun checkSemantics(screen: String, problems: MutableSet<String>) {
+        val density = instrumentation.targetContext.resources.displayMetrics.density
+        for (node in compose.onAllNodes(hasClickAction() and isEnabled()).fetchSemanticsNodes()) {
+            val config = node.config
+            val name = (config.getOrNull(SemanticsProperties.ContentDescription).orEmpty() + config.getOrNull(SemanticsProperties.Text).orEmpty().map { it.text }).joinToString(" ").trim()
+            val label = config.getOrNull(SemanticsProperties.TestTag) ?: name.ifBlank { "node ${node.id}" }
+            if (name.isBlank()) problems += "$screen: $label has no name"
+            // The area a tap answers: Material controls drawn smaller than 48 dp take taps around them.
+            val width = (node.touchBoundsInRoot.width / density).roundToInt()
+            val height = (node.touchBoundsInRoot.height / density).roundToInt()
+            if (width < 48 || height < 48) problems += "$screen: $label is $width x $height dp"
+        }
     }
 
     private fun settle() {

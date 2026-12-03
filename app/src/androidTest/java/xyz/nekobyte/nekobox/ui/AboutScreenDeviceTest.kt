@@ -2,66 +2,162 @@ package xyz.nekobyte.nekobox.ui
 
 import android.Manifest
 import android.content.Context
-import android.graphics.Rect
 import android.os.Build
 import android.os.PowerManager
 import android.view.View
-import android.widget.Button
-import android.widget.TextView
-import androidx.core.widget.NestedScrollView
+import android.view.ViewGroup
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.getOrNull
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assert
+import androidx.compose.ui.test.assertHasClickAction
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.hasClickAction
+import androidx.compose.ui.test.hasContentDescription
+import androidx.compose.ui.test.junit4.v2.createEmptyComposeRule
+import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.swipeUp
+import androidx.core.view.children
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Before
+import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import xyz.nekobyte.nekobox.NekoBox
 import xyz.nekobyte.nekobox.R
+import xyz.nekobyte.nekobox.database.DataStore
+import xyz.nekobyte.nekobox.ui.compose.APP_BAR
+import xyz.nekobyte.nekobox.ui.compose.GLASS_BAR
 import xyz.nekobyte.nekobox.widget.CheckCat
 
-/** About reads as a colophon: the version and core, the project's pages, and the cat closing the page. */
+/**
+ * About reads as a colophon: the version and core, the project's pages, and the cat closing the page. Drawn in Compose
+ * inside the View shell: its bar opens the View drawer, Back goes Home, and with the connect button shown on every
+ * screen the page ends above it.
+ */
 @RunWith(AndroidJUnit4::class)
 class AboutScreenDeviceTest {
+    @get:Rule
+    val compose = createEmptyComposeRule()
+
     private val instrumentation = InstrumentationRegistry.getInstrumentation()
     private val context = instrumentation.targetContext
+    private var savedBottomBar = false
+    private var savedGlass = false
 
     @Before
     fun setUp() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             instrumentation.uiAutomation.grantRuntimePermission(context.packageName, Manifest.permission.POST_NOTIFICATIONS)
         }
+        savedBottomBar = DataStore.showBottomBar
+        savedGlass = DataStore.liquidGlass
+    }
+
+    @After
+    fun tearDown() {
+        DataStore.showBottomBar = savedBottomBar
+        DataStore.liquidGlass = savedGlass
+    }
+
+    private fun about(block: (ActivityScenario<MainActivity>) -> Unit) = ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+        scenario.onActivity { it.displayFragmentWithId(R.id.nav_about) }
+        compose.waitForIdle()
+        block(scenario)
     }
 
     @Test
-    fun thePageNamesWhatTheAppRunsOnAndWhereTheProjectLives() {
-        ActivityScenario.launch(MainActivity::class.java).use { scenario ->
-            scenario.onActivity { it.displayFragmentWithId(R.id.nav_about) }
+    fun thePageNamesWhatTheAppRunsOnAndWhereTheProjectLives() = about { scenario ->
+        compose.onNodeWithText(context.getString(R.string.about_edition, NekoBox.appVersionNameForDisplay)).assertIsDisplayed()
+        compose.onNode(SemanticsMatcher("the core's version") { node -> node.config.getOrNull(SemanticsProperties.Text).orEmpty().any { it.text.startsWith("sing-box ") } }).assertExists()
+        compose.onNodeWithText(context.getString(R.string.app_name)).assert(SemanticsMatcher.keyIsDefined(SemanticsProperties.Heading))
+        // Background use is reached from a keyboard too: the line while it is allowed, else the button that asks.
+        val allowed = (context.getSystemService(Context.POWER_SERVICE) as PowerManager).isIgnoringBatteryOptimizations(context.packageName)
+        compose.onNodeWithText(context.getString(if (allowed) R.string.about_background_allowed else R.string.about_background_allow)).assertHasClickAction()
+        // Each page says it leaves the app.
+        for (page in listOf(R.string.github, R.string.about_releases, R.string.license)) {
+            compose.onNode(hasContentDescription(context.getString(R.string.about_opens_browser, context.getString(page))) and hasClickAction()).assertExists()
+        }
+        // The cat closes the page, content by its ramen, and TalkBack passes it by.
+        scenario.onActivity {
+            val cat = findCat(it.window.decorView)!!
+            assertEquals(CheckCat.Pose.CONTENT, cat.pose)
+            assertEquals(View.IMPORTANT_FOR_ACCESSIBILITY_NO, cat.importantForAccessibility)
+        }
+        // At the end of the page, the cat is in view.
+        compose.onNodeWithTag(ABOUT_PAGE).performTouchInput { repeat(3) { swipeUp() } }
+        compose.onNodeWithTag(ABOUT_CAT).assertIsDisplayed()
+    }
+
+    @Test
+    fun theBarOpensTheDrawerAndBackGoesHome() = about { scenario ->
+        scenario.onActivity { assertFalse("the wide swipe is off on Compose screens", it.canSwipeBack()) }
+        compose.onNodeWithContentDescription(context.getString(R.string.open_menu)).assertHasClickAction().performClick()
+        compose.waitForIdle()
+        instrumentation.waitForIdleSync()
+        scenario.onActivity { assertTrue("the drawer opens", it.binding.drawerLayout.isOpen) }
+        // Back closes the drawer first, and leaves About on show.
+        scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }
+        instrumentation.waitForIdleSync()
+        Thread.sleep(500)
+        scenario.onActivity {
+            assertFalse(it.binding.drawerLayout.isOpen)
+            assertTrue(it.currentScreen() is AboutFragment)
+        }
+        scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }
+        instrumentation.waitForIdleSync()
+        Thread.sleep(500)
+        scenario.onActivity { assertTrue("Back goes Home", it.currentScreen() is ConfigurationFragment) }
+    }
+
+    @Test
+    fun thePageEndsAboveTheConnectButton() {
+        DataStore.showBottomBar = true
+        about { scenario ->
+            compose.onNodeWithTag(ABOUT_PAGE).performTouchInput { repeat(3) { swipeUp() } }
+            compose.waitForIdle()
             instrumentation.waitForIdleSync()
-            Thread.sleep(1500)
+            val cat = compose.onNodeWithTag(ABOUT_CAT).fetchSemanticsNode().boundsInWindow
             scenario.onActivity {
-                assertEquals(context.getString(R.string.about_edition, NekoBox.appVersionNameForDisplay), it.findViewById<TextView>(R.id.edition).text.toString())
-                val core = it.findViewById<TextView>(R.id.core).text.toString()
-                assertTrue(core, core.startsWith("sing-box "))
-                // Background use is reached from a keyboard too, on every Android version: the line while it is allowed, else the button that asks.
-                val allowed = (context.getSystemService(Context.POWER_SERVICE) as PowerManager).isIgnoringBatteryOptimizations(context.packageName)
-                assertTrue(it.findViewById<View>(if (allowed) R.id.background else R.id.allow_background).isFocusable)
-                // Each page says it leaves the app.
-                for (id in listOf(R.id.source, R.id.releases, R.id.license)) {
-                    val page = it.findViewById<Button>(id)
-                    assertEquals(context.getString(R.string.about_opens_browser, page.text), page.contentDescription)
-                }
-                // The cat closes the page, content by its ramen, and TalkBack passes it by.
-                val cat = it.findViewById<CheckCat>(R.id.cat)
-                assertEquals(CheckCat.Pose.CONTENT, cat.pose)
-                assertEquals(View.IMPORTANT_FOR_ACCESSIBILITY_NO, cat.importantForAccessibility)
-                val scroll = it.findViewById<NestedScrollView>(R.id.about_scroll)
-                scroll.fullScroll(View.FOCUS_DOWN)
+                val button = it.findViewById<View>(R.id.fab)
+                assertTrue("the connect button shows", button.isShown)
+                val top = IntArray(2).also { at -> button.getLocationInWindow(at) }[1]
+                assertTrue("the cat ends at ${cat.bottom}, under the button at $top", cat.bottom <= top)
             }
-            instrumentation.waitForIdleSync()
-            // At the end of the page, the cat is in view.
-            scenario.onActivity { assertTrue(it.findViewById<CheckCat>(R.id.cat).getGlobalVisibleRect(Rect())) }
         }
     }
+
+    @Test
+    fun withLiquidGlassTheContentScrollsBeneathAFloatingBar() {
+        for (glass in listOf(false, true)) {
+            DataStore.liquidGlass = glass
+            about {
+                val page = compose.onNodeWithTag(ABOUT_PAGE).fetchSemanticsNode().boundsInWindow
+                if (glass) {
+                    compose.onNodeWithTag(GLASS_BAR).assertExists()
+                    // The page fills the screen from the top, and its first line starts below the bar.
+                    assertEquals(0f, page.top)
+                    val bar = compose.onNodeWithTag(GLASS_BAR).fetchSemanticsNode().boundsInWindow
+                    val title = compose.onNodeWithText(context.getString(R.string.app_name)).fetchSemanticsNode().boundsInWindow
+                    assertTrue("the title at ${title.top} sits under the bar ending at ${bar.bottom}", title.top >= bar.bottom - context.resources.getDimension(R.dimen.glass_edge_fade))
+                } else {
+                    val bar = compose.onNodeWithTag(APP_BAR).fetchSemanticsNode().boundsInWindow
+                    assertEquals("the page starts below the bar", bar.bottom, page.top)
+                }
+                compose.onNodeWithText(context.getString(R.string.menu_about)).assertIsDisplayed()
+            }
+        }
+    }
+
+    private fun findCat(view: View): CheckCat? = view as? CheckCat ?: (view as? ViewGroup)?.children?.firstNotNullOfOrNull(::findCat)
 }
