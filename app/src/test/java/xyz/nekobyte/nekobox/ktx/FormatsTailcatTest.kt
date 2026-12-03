@@ -16,6 +16,7 @@ import xyz.nekobyte.nekobox.fmt.socks.SOCKSBean
 import xyz.nekobyte.nekobox.fmt.tailcat.FakeTailcatTools
 import xyz.nekobyte.nekobox.fmt.tailcat.TailcatBean
 import xyz.nekobyte.nekobox.fmt.tailcat.TailcatTools
+import xyz.nekobyte.nekobox.group.ImportReport
 import xyz.nekobyte.nekobox.group.RawUpdater
 
 /** A bare Tailcat address, as `tailcat serve` prints it and its --qr code holds it, imports once upstream's parser takes it. */
@@ -69,18 +70,31 @@ class FormatsTailcatTest {
             "tc!" + address.removePrefix("tc"),
             "tailcat://$address",
         )
-        for (text in nearMisses) assertEquals(text, emptyList<Any>(), parseProxies(text))
+        for (text in nearMisses) {
+            val report = ImportReport()
+            assertEquals(text, emptyList<Any>(), parseProxies(text, report))
+            // Not shaped like an address: no Tailcat node failed to import (a link with a scheme reports that scheme).
+            assertEquals(text, if ("://" in text) listOf("tailcat") else emptyList(), report.failed)
+        }
         // None of them reached the parser: the shape alone refuses them.
         assertEquals(emptyList<String>(), tools.commands)
 
-        // Shaped like one, but upstream's parser refuses it, or cannot run.
+        // Shaped like one, but upstream's parser refuses it, or cannot run: a Tailcat node that did not import, counted
+        // without its text.
+        suspend fun refused(text: String): ImportReport {
+            val report = ImportReport()
+            assertEquals(emptyList<Any>(), parseProxies(text, report).filterIsInstance<TailcatBean>())
+            return report
+        }
         for (code in listOf("malformed", "legacy", "not_tailcat")) {
             tools.parseCode = code
-            assertEquals(code, emptyList<Any>(), parseProxies(address))
+            assertEquals(code, listOf("tailcat"), refused(address).failed)
         }
         tools.parseCode = null
         tools.available = false
-        assertEquals(emptyList<Any>(), parseProxies(address))
+        assertEquals(listOf("tailcat"), refused(address).failed)
+        assertEquals(listOf("tailcat"), refused("socks5://192.0.2.2:1080#nearby\n$address").failed)
+        assertEquals(emptySet<String>(), refused(address).reasons)
         assertFalse(logs.any { it.contains(address) })
     }
 }

@@ -10,9 +10,14 @@ import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
+import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
+import xyz.nekobyte.nekobox.Action
 import xyz.nekobyte.nekobox.GroupType
 import xyz.nekobyte.nekobox.R
+import xyz.nekobyte.nekobox.bg.BaseService
+import xyz.nekobyte.nekobox.database.DataStore
 import xyz.nekobyte.nekobox.database.ProfileDatabase
 import xyz.nekobyte.nekobox.database.ProxyEntity
 import xyz.nekobyte.nekobox.database.ProxyGroup
@@ -173,6 +178,50 @@ class TailcatSubscriptionTest {
         assertTrue(warning, warning.contains("tailcat 1"))
         assertTrue(warning, warning.contains(app.getString(R.string.tailcat_address_invalid)))
         assertFalse(warning.contains("tcSHORT"))
+    }
+
+    @Test
+    fun aBareAddressThatDidNotImportKeepsTheStoredProfile() {
+        val tools = FakeTailcatTools()
+        TailcatTools.runner = tools
+        val id = store(first) {
+            clientPrivateKey = key
+            apps = mutableListOf("com.termux")
+        }
+        // Refused by upstream's parser, then uncheckable: either way the refresh is partial, next to a node that imports.
+        for (uncheckable in listOf(false, true)) {
+            tools.parseCode = "malformed".takeUnless { uncheckable }
+            tools.available = !uncheckable
+            val warning = update("socks5://192.0.2.2:1080#nearby", second)
+            val kept = profiles().single { it.id == id }.tailcatBean!!
+            assertEquals(first, kept.address)
+            assertEquals(key, kept.clientPrivateKey)
+            assertEquals(listOf("com.termux"), kept.apps)
+            assertTrue(warning, warning.contains("tailcat 1"))
+            assertFalse(warning.contains(second))
+        }
+    }
+
+    // A refresh that deletes a Tailcat row, or moves it to another computer, which clears its apps, tells the service,
+    // as a delete in the app does, whatever this process last heard of the service's state (a background refresh while
+    // the VPN started from Quick Settings); one that leaves the row as it was does not.
+    @Test
+    fun aRefreshThatRevokesARowTellsTheService() {
+        fun told() = shadowOf(RuntimeEnvironment.getApplication()).broadcastIntents.count { it.action == Action.TAILCAT_CHANGED }
+        store(first) { apps = mutableListOf("com.termux") }
+        DataStore.serviceState = BaseService.State.Stopped
+        update(bean("Mac", first).toUniversalLink())
+        assertEquals(listOf("com.termux"), profiles().single().tailcatBean!!.apps)
+        assertEquals(0, told())
+        update(bean("Mac", second).toUniversalLink())
+        assertFalse(profiles().single().tailcatBean!!.hasGrants())
+        assertEquals(1, told())
+        // Its apps were cleared already: the running VPN may still have them, for the other computer.
+        update(bean("Mac", first).toUniversalLink())
+        assertEquals(2, told())
+        update("socks5://192.0.2.2:1080#nearby")
+        assertTrue(profiles().none { it.type == ProxyEntity.TYPE_TAILCAT })
+        assertEquals(3, told())
     }
 
     @Test

@@ -8,10 +8,19 @@ import xyz.nekobyte.nekobox.database.ProfileDatabase
 import xyz.nekobyte.nekobox.database.ProxyEntity
 import xyz.nekobyte.nekobox.fmt.KryoConverters
 import xyz.nekobyte.nekobox.fmt.Serializable
+import xyz.nekobyte.nekobox.fmt.tailcat.TailcatBean
 import xyz.nekobyte.nekobox.ktx.app
 import xyz.nekobyte.nekobox.proxy.config.ConfigBean
 
-internal fun ProxyEntity.isUsableChainHop() = canBuild() && requireBean().let { it !is ConfigBean || it.type != 0 }
+// A Tailcat profile is built on its own, only for its apps: nothing dials through it.
+internal fun ProxyEntity.isUsableChainHop() = canBuild() && requireBean().let { (it !is ConfigBean || it.type != 0) && it !is TailcatBean }
+
+/** Why this profile cannot be a hop of a chain, nor a group's first hop or exit; null when it can. */
+internal fun ProxyEntity.chainHopRefusal(): String? = if (isUsableChainHop()) {
+    null
+} else {
+    app.getString(if (requireBean() is TailcatBean) R.string.tailcat_chain_hop else R.string.chain_hop_unsupported, displayName())
+}
 
 /**
  * Hops of [entity] in dial order: the first hop is dialed directly, the last hop reaches the
@@ -24,9 +33,7 @@ fun chainHops(entity: ProxyEntity, visiting: MutableSet<Long> = linkedSetOf()): 
     if (bean !is ChainBean) {
         // A full custom config replaces the generated config as a whole; inlined as one outbound
         // the core rejects it.
-        require(entity.isUsableChainHop()) {
-            app.getString(R.string.chain_hop_unsupported, entity.displayName())
-        }
+        entity.chainHopRefusal()?.let { throw IllegalArgumentException(it) }
         return listOf(entity)
     }
     require(visiting.add(entity.id)) { app.getString(R.string.chain_circular, entity.displayName()) }

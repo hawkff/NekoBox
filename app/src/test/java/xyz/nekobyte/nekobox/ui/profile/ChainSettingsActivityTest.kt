@@ -129,6 +129,32 @@ class ChainSettingsActivityTest {
         await("the chain to be stored") { stored(chain).proxies == listOf(hops[1], hops[0], hops[2]) }
     }
 
+    // A hop whose profile was deleted is not shown, and Apply drops it.
+    @Test
+    fun applyStoresTheHopsItShows() {
+        val deleted = socks("gone")
+        val hops = listOf(socks("a"), deleted, socks("b"))
+        val chain = chain("Chain", hops)
+        ConfigBuilderTestEnv.io { ProfileDatabase.proxyDao.deleteById(deleted) }
+        controller = open(chain, 2)
+        controller.get().onOptionsItemSelected(RoboMenuItem(R.id.action_apply))
+        await("the chain to be stored") { stored(chain).proxies == listOf(hops[0], hops[2]) }
+    }
+
+    // Every hop's profile was deleted: none is shown, and Apply stores the empty list it shows.
+    @Test
+    fun applyStoresNoHopsWhenEveryHopWasDeleted() {
+        val hops = listOf(socks("a"), socks("b"))
+        val chain = chain("Chain", hops)
+        ConfigBuilderTestEnv.io { hops.forEach { ProfileDatabase.proxyDao.deleteById(it) } }
+        controller = Robolectric.buildActivity(ChainSettingsActivity::class.java, intent(chain)).setup()
+        await("the form") { applyEnabled(controller.get()) }
+        assertTrue(controller.get().proxyList.isEmpty())
+        assertEquals("", DataStore.serverProtocol)
+        controller.get().onOptionsItemSelected(RoboMenuItem(R.id.action_apply))
+        await("the chain to be stored") { stored(chain).proxies.isNullOrEmpty() }
+    }
+
     // The picker answers the recreated editor; Apply stores the hop.
     @Test
     fun aHopPickedAcrossARotationIsSaved() {

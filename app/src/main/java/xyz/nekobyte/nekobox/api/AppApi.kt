@@ -408,18 +408,17 @@ internal class AppApi(
                 if (bean != profile.requireBean()) requireStopped()
                 requireApi(bean.exitNode == profile.tailscaleBean?.exitNode, "Use tailscale.exit to change the saved exit node")
                 TailscaleProfileStore.saveEditor(profile.id, profile.uuid, profile.tailscaleBean?.exitNode.orEmpty(), bean, false)
+            } else if (bean is TailcatBean) {
+                // Written only while the row is as it was read, as the editor saves: an app removed meanwhile stays removed.
+                val written = ingesting { ProfileManager.updateTailcatIfUnchanged(profile.id, (profile.requireBean() as TailcatBean).digest(), bean) }
+                if (!written) reject("conflict", "Profile changed; read it again before updating")
             } else {
-                // A Tailcat profile's apps are checked against the others and written in one step.
-                ingesting {
-                    ProfileManager.ingested(bean, profile.id) {
-                        // Keep counters committed while the configuration was decoded.
-                        ProfileDatabase.instance.runInTransaction {
-                            val current = profile(profile.id)
-                            requireApi(current.type == profile.type, "Profile type changed; read it again before updating")
-                            current.putBean(bean)
-                            ProfileDatabase.proxyDao.updateProxy(current)
-                        }
-                    }
+                // Keep counters committed while the configuration was decoded.
+                ProfileDatabase.instance.runInTransaction {
+                    val current = profile(profile.id)
+                    requireApi(current.type == profile.type, "Profile type changed; read it again before updating")
+                    current.putBean(bean)
+                    ProfileDatabase.proxyDao.updateProxy(current)
                 }
             }
             ProfileManager.postUpdate(profile.id)

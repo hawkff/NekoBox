@@ -29,6 +29,9 @@ import xyz.nekobyte.nekobox.database.ProxyEntity
 import xyz.nekobyte.nekobox.database.ProxyGroup
 import xyz.nekobyte.nekobox.database.RuleEntity
 import xyz.nekobyte.nekobox.fmt.internal.ChainBean
+import xyz.nekobyte.nekobox.fmt.internal.chainHopRefusal
+import xyz.nekobyte.nekobox.fmt.internal.chainHops
+import xyz.nekobyte.nekobox.fmt.internal.isUsableChainHop
 import xyz.nekobyte.nekobox.fmt.socks.SOCKSBean
 import xyz.nekobyte.nekobox.fmt.tailcat.TailcatBean
 import xyz.nekobyte.nekobox.fmt.tailcat.TailcatConfig
@@ -178,6 +181,24 @@ class ConfigBuilderTailcatTest {
         assertTrue(dnsServers(root).none { it.getString("tag") == "dns-fake" })
         assertEquals("reject", routeRules(root).single { it.toString().contains("exit.example") }.getString("action"))
         assertToast(app.getString(R.string.tailcat_needs_vpn))
+    }
+
+    // Below Android 10 the core takes a connection's app from procfs by its local address alone.
+    @Test
+    @Config(sdk = [28])
+    fun beforeAndroid10_vpnRunsNothingAndRefusesTheNames() {
+        val mac = tailcat("Mac", "test.ssh", exitNode = true)
+        rules(RuleEntity(domains = "exit.example", outbound = mac.id))
+        val result = build()
+        val root = JSONObject(result.config)
+        assertTrue(outbounds(root).none { it.getString("type") == "tailcat" })
+        assertTrue(result.tailcatSidecars.isEmpty())
+        assertTrue(result.tailcatUids.isEmpty())
+        assertTrue(routeRules(root).none { it.has("user_id") })
+        assertJson(D3, dnsRules(root)[0])
+        assertJson(RESERVED_ROUTE, routeRules(root)[1])
+        assertEquals("reject", routeRules(root).single { it.toString().contains("exit.example") }.getString("action"))
+        assertToast(app.getString(R.string.tailcat_needs_android_10))
     }
 
     @Test
@@ -414,6 +435,11 @@ class ConfigBuilderTailcatTest {
         )
         val refused = assertThrows(IllegalArgumentException::class.java) { ConfigBuilderTestEnv.io { buildConfig(chain) } }
         assertEquals(app.getString(R.string.tailcat_chain_hop, "Mac"), refused.message)
+        // The shared hop check, which Add exit proxy, a group's exit and the API's chains ask before anything is saved.
+        assertFalse(mac.isUsableChainHop())
+        assertEquals(app.getString(R.string.tailcat_chain_hop, "Mac"), mac.chainHopRefusal())
+        assertEquals(app.getString(R.string.tailcat_chain_hop, "Mac"), assertThrows(IllegalArgumentException::class.java) { ConfigBuilderTestEnv.io { chainHops(mac) } }.message)
+        assertNull(main.chainHopRefusal())
         val front = ConfigBuilderTestEnv.io { ProfileDatabase.groupDao.createGroup(ProxyGroup(frontProxy = mac.id)) }
         val behind = socks("behind", group = front)
         assertThrows(IllegalArgumentException::class.java) { ConfigBuilderTestEnv.io { buildConfig(behind) } }

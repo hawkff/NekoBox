@@ -64,8 +64,8 @@ class ProxyInstance(profile: ProxyEntity, var service: BaseService.Interface? = 
     // The VPN's core serves protect_path from setAsMain on; without the VPN the sidecar is refused.
     override fun tailcatProtectPath() = vpnProtectPath()
 
-    // Proxy-only mode runs no Tailcat profile: those with apps say why.
-    internal var tailcatWithoutVpn: List<ProxyEntity> = emptyList()
+    // Proxy-only mode, and Android before 10, run no Tailcat profile: those with apps say why.
+    internal var tailcatUnserved: Map<Long, TailcatInert> = emptyMap()
 
     override fun onTailcatChanged() {
         service?.data?.postTailcatInert()
@@ -78,7 +78,7 @@ class ProxyInstance(profile: ProxyEntity, var service: BaseService.Interface? = 
         // is seen.
         if (service is VpnService) packageReceiver = packageReceiver()
         val tailcat = if (service == null) emptyList() else ProfileDatabase.proxyDao.getEntities(ProfileDatabase.proxyDao.getIdsByType(ProxyEntity.TYPE_TAILCAT))
-        if (service != null && service !is VpnService) tailcatWithoutVpn = tailcat.filter { (it.requireBean() as? TailcatBean)?.apps.isNullOrEmpty() == false }
+        if (service != null) tailcatUnserved = unservedTailcatProfiles(tailcat, service is VpnService)
         // The build's package read, fresh while there is a Tailcat profile to grant; null when it was not taken.
         val packagesRead = if (service !is VpnService || tailcat.isEmpty()) {
             null

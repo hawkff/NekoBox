@@ -303,6 +303,9 @@ object Action {
     const val CLOSE = "xyz.nekobyte.nekobox.CLOSE"
     const val RELOAD = "xyz.nekobyte.nekobox.RELOAD"
 
+    // A Tailcat profile was deleted or its settings changed: a running VPN reloads (reloadsForTailcatChange).
+    const val TAILCAT_CHANGED = "xyz.nekobyte.nekobox.TAILCAT_CHANGED"
+
     // Optional Long extra carrying the freshly-selected profile id across the start/reload IPC,
     // so the :bg process does not depend on the UI's async write-through DB commit having landed
     // (see RoomPreferenceDataStore cached mode). -1 / absent => read selectedProxy from the store.

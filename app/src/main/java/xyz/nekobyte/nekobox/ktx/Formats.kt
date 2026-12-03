@@ -370,7 +370,8 @@ suspend fun parseProxies(text: String, report: ImportReport? = null): List<Abstr
             TailcatIngest.parseAddress(this)?.let(entities::add)
         }
         if (entities.size == parsed) {
-            linkNodeScheme(this)?.let { pass.failed += it }
+            // A bare Tailcat address that did not import is a failed node, counted without its text.
+            (linkNodeScheme(this) ?: "tailcat".takeIf { TailcatIngest.isAddressShaped(this) })?.let { pass.failed += it }
         } else if (dropsFragmentMask(this, entities.last())) {
             pass.dropped += ImportPreview.Section.FRAGMENT
         }

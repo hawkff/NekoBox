@@ -183,12 +183,12 @@ object ProfileManager {
     private fun storedTailcat(id: Long) = ProfileDatabase.proxyDao.getById(id)?.takeIf { it.type == ProxyEntity.TYPE_TAILCAT }?.requireBean() as? TailcatBean
 
     /**
-     * Writes [edited] over the Tailcat profile [id] while it is still as [approved] (its serialized settings) was read:
+     * Writes [edited] over the Tailcat profile [id] while it is still as [approved] (its settings' digest) was read:
      * an API revocation or a subscription refresh meanwhile is never written over. False when it changed or is gone, and
      * nothing is written.
      */
     suspend fun updateTailcatIfUnchanged(id: Long, approved: ByteArray, edited: TailcatBean): Boolean {
-        fun same() = storedTailcat(id)?.let { KryoConverters.serialize(it).contentEquals(approved) } == true
+        fun same() = storedTailcat(id)?.digest()?.contentEquals(approved) == true
         if (!same()) return false
         val saved = ingested(edited, id) {
             ProfileDatabase.instance.runInTransaction(Callable { if (same()) ProfileDatabase.proxyDao.updateBean(id, edited) else null })
@@ -202,9 +202,9 @@ object ProfileManager {
      * with these apps more, never the approved copy. False when it changed or is gone, and nothing is written.
      */
     suspend fun addTailcatApps(id: Long, approved: TailcatBean, apps: List<String>): Boolean {
-        val approvedAs = KryoConverters.serialize(approved)
+        val approvedAs = approved.digest()
         // The copy the edit starts from must itself be the approved one: read and compared once more when written.
-        val current = storedTailcat(id)?.takeIf { KryoConverters.serialize(it).contentEquals(approvedAs) } ?: return false
+        val current = storedTailcat(id)?.takeIf { it.digest().contentEquals(approvedAs) } ?: return false
         return updateTailcatIfUnchanged(id, approvedAs, current.clone().apply { this.apps = this.apps.orEmpty() + apps })
     }
 
@@ -285,12 +285,34 @@ object ProfileManager {
         ProfileDatabase.proxyDao.addLifetimeTraffic(profileId, rxDelta, txDelta)
     }
 
+    /**
+     * Runs [change]. A Tailcat profile runs beside the selected profile whenever the VPN does, with the settings it had
+     * when the VPN started: when [change] removed one, or changed its settings (its apps, or the computer, which clears
+     * them), the service is told (NekoBox.tailcatChanged), whatever this process last heard of its state, which can be
+     * old. A running VPN reloads, which drops the UID permits and the sidecar at once; anything else ignores it.
+     */
+    internal inline fun <T> revokingTailcatChanges(change: () -> T): T {
+        val before = tailcatDigests()
+        val result = change()
+        if (before.isNotEmpty()) {
+            val after = tailcatDigests()
+            if (before.any { (id, digest) -> id !in after || !(after[id] contentEquals digest) }) NekoBox.tailcatChanged()
+        }
+        return result
+    }
+
+    // The settings of each Tailcat profile (TailcatBean.digest), by id; an archive under its type has none.
+    internal fun tailcatDigests(): Map<Long, ByteArray?> = ProfileDatabase.proxyDao.getEntities(ProfileDatabase.proxyDao.getIdsByType(ProxyEntity.TYPE_TAILCAT))
+        .associate { it.id to (it.requireBean() as? TailcatBean)?.digest() }
+
     suspend fun deleteProfiles(profiles: List<ProxyEntity>) {
         if (profiles.isEmpty()) return
         val ids = profiles.map { it.id }
         var deleted = 0
-        ProfileDatabase.instance.runInTransaction {
-            ids.chunked(500).forEach { deleted += ProfileDatabase.proxyDao.deleteByIds(it) }
+        revokingTailcatChanges {
+            ProfileDatabase.instance.runInTransaction {
+                ids.chunked(500).forEach { deleted += ProfileDatabase.proxyDao.deleteByIds(it) }
+            }
         }
         if (deleted > 0 && DataStore.selectedProxy in ids) {
             DataStore.selectedProxy = 0L
@@ -301,7 +323,7 @@ object ProfileManager {
     }
 
     suspend fun deleteProfile(groupId: Long, profileId: Long) {
-        if (ProfileDatabase.proxyDao.deleteById(profileId) == 0) return
+        if (revokingTailcatChanges { ProfileDatabase.proxyDao.deleteById(profileId) } == 0) return
         if (DataStore.selectedProxy == profileId) {
             DataStore.selectedProxy = 0L
         }
@@ -324,7 +346,8 @@ object ProfileManager {
         }
     }
 
-    fun getProfiles(profileIds: List<Long>): List<ProxyEntity> {
+    /** The profiles of [profileIds] that exist; null when they could not be read. */
+    fun getProfiles(profileIds: List<Long>): List<ProxyEntity>? {
         if (profileIds.isEmpty()) return listOf()
         return try {
             ProfileDatabase.proxyDao.getEntities(profileIds)
@@ -332,7 +355,7 @@ object ProfileManager {
             throw IOException(ex)
         } catch (ex: SQLException) {
             Logs.w(ex)
-            listOf()
+            null
         }
     }
 

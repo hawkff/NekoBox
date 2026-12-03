@@ -122,6 +122,8 @@ reaches only `server.tailcat` and refuses other destinations at once.
 - Tailcat needs VPN mode, since apps on the local proxy port cannot be told
   apart. In Proxy only mode the profile does not start. An app that Proxied
   apps keeps out of the VPN never reaches the computer, and the editor says so.
+- Tailcat needs Android 10 or later. Older versions cannot tell which app owns
+  a connection, so there the profile does not start.
 - Each tunnel start fetches the relay list. NekoBox keeps no copy. When the
   list's host is unreachable, the profile shows Relay list unavailable and
   tries again with the next connection. The VPN and other apps keep working.

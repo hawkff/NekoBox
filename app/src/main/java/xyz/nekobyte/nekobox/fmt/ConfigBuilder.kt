@@ -722,8 +722,9 @@ fun buildConfig(proxy: ProxyEntity, forTest: Boolean = false, forExport: Boolean
     val tailcatGrants = LinkedHashMap<Long, List<Int>>()
     val tailcatWithApps = tailcatProfiles.filter { !(it.requireBean() as TailcatBean).apps.isNullOrEmpty() }
     if (tailcatWithApps.isNotEmpty() && !forExport) {
-        if (!isVPN) {
-            buildNotice(NekoBox.application.getString(R.string.tailcat_needs_vpn))
+        val unserved = TailcatConfig.unservedReason(isVPN)
+        if (unserved != null) {
+            buildNotice(NekoBox.application.getString(unserved))
         } else {
             val grants = TailcatConfig.grants(tailcatWithApps.map { it.id to it.requireBean() as TailcatBean }, packageUids)
             tailcatUids.putAll(grants.uids)

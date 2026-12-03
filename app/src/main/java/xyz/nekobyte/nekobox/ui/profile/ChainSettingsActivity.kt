@@ -111,6 +111,7 @@ class ChainSettingsActivity : ProfileSettingsActivity<ChainBean>(R.layout.layout
     // picked hop or Save leaves it alone.
     private fun claimDraft() = synchronized(draftProfiles) {
         draftProfiles.clear()
+        draftHopsUnread = false
         draftId = intent.getLongExtra(EXTRA_PROFILE_ID, 0L)
         draftOpen = "$draftId:${++opens}"
         draft = draftOpen
@@ -119,12 +120,13 @@ class ChainSettingsActivity : ProfileSettingsActivity<ChainBean>(R.layout.layout
     // A fresh open, off the main thread: the stored hops into the draft, and their profiles into memory to show them,
     // while this open still owns it.
     override fun ChainBean.init() {
-        val profiles = if (proxies!!.isEmpty()) emptyList() else ProfileManager.getProfiles(proxies!!)
+        val profiles = ProfileManager.getProfiles(proxies!!)
         synchronized(draftProfiles) {
             if (draft != draftOpen) return
             DataStore.profileName = name!!
             DataStore.serverProtocol = proxies!!.joinToString(",")
-            profiles.forEach { draftProfiles[it.id] = it }
+            draftHopsUnread = profiles == null
+            profiles?.forEach { draftProfiles[it.id] = it }
         }
     }
 
@@ -132,12 +134,15 @@ class ChainSettingsActivity : ProfileSettingsActivity<ChainBean>(R.layout.layout
     // replaced is gone: the editor closes.
     private fun showDraft() {
         if (shown) return
-        val hops = synchronized(draftProfiles) {
+        val (hops, unread) = synchronized(draftProfiles) {
             if (!ownsDraft()) return finish()
-            DataStore.serverProtocol.split(",").mapNotNull { it.trim().toLongOrNull()?.let { id -> draftProfiles[id] } }
+            DataStore.serverProtocol.split(",").mapNotNull { it.trim().toLongOrNull()?.let { id -> draftProfiles[id] } } to draftHopsUnread
         }
         proxyList.clear()
         proxyList.addAll(hops)
+        // A hop whose profile was deleted is not shown, and leaves the draft too, all of them included: Apply stores the
+        // hops on screen. Hops whose profiles could not be read stay in the draft.
+        if (!unread) storeHops()
         shown = true
         @Suppress("NotifyDataSetChanged")
         configurationAdapter.notifyDataSetChanged()
@@ -342,6 +347,9 @@ class ChainSettingsActivity : ProfileSettingsActivity<ChainBean>(R.layout.layout
         // The open draft's hop profiles, to show them (the hop ids are in DataStore.serverProtocol), and which open the
         // draft comes from: its profile id and the number of the open. Process memory, as the draft store is.
         private val draftProfiles = HashMap<Long, ProxyEntity>()
+
+        // The open draft's hop profiles could not be read: none is shown, and the draft keeps its hops.
+        private var draftHopsUnread = false
 
         @Volatile
         private var draftOpen = ""

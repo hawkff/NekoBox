@@ -14,9 +14,14 @@ import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
+import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
+import xyz.nekobyte.nekobox.Action
+import xyz.nekobyte.nekobox.bg.BaseService
 import xyz.nekobyte.nekobox.fmt.ConfigBuilderTestEnv
 import xyz.nekobyte.nekobox.fmt.KryoConverters
+import xyz.nekobyte.nekobox.fmt.socks.SOCKSBean
 import xyz.nekobyte.nekobox.fmt.tailcat.FakeTailcatTools
 import xyz.nekobyte.nekobox.fmt.tailcat.TailcatBean
 import xyz.nekobyte.nekobox.fmt.tailcat.TailcatIngest
@@ -136,5 +141,48 @@ class ProfileManagerTailcatTest {
         ConfigBuilderTestEnv.io { ProfileDatabase.proxyDao.updateBean(mac.id, revoked) }
         assertFalse(runBlocking(Dispatchers.IO) { ProfileManager.addTailcatApps(mac.id, approved, listOf("test.term")) })
         assertEquals(emptyList<String>(), stored(mac.id).apps)
+    }
+
+    // Deleting a Tailcat profile tells the service, whatever this process last heard of its state (which can be old:
+    // the VPN started from Quick Settings while the app was closed): a row, a selection, a group, or a group's profiles.
+    // The service decides (BaseServiceTailcatChangeTest).
+    @Test
+    fun deletingATailcatProfileTellsTheService() {
+        val app = RuntimeEnvironment.getApplication()
+        fun told() = shadowOf(app).broadcastIntents.count { it.action == Action.TAILCAT_CHANGED }
+        fun tailcat(vararg apps: String, group: Long = groupId) = runBlocking(Dispatchers.IO) { ProfileManager.createProfile(group, bean(*apps).apply { name = "Mac ${apps.size}" }) }
+        fun group() = ConfigBuilderTestEnv.io { ProfileDatabase.groupDao.createGroup(ProxyGroup()) }
+        fun io(block: suspend () -> Unit) = runBlocking(Dispatchers.IO) { block() }
+        DataStore.serviceState = BaseService.State.Stopped
+        try {
+            io { ProfileManager.deleteProfile(groupId, tailcat("test.ssh").id) }
+            assertEquals(1, told())
+            // Its apps may have been cleared since the VPN started with them.
+            io { ProfileManager.deleteProfile(groupId, tailcat().id) }
+            assertEquals(2, told())
+            // Another profile's deletion says nothing.
+            val socks = SOCKSBean().apply {
+                serverAddress = "192.0.2.1"
+                serverPort = 1080
+                initializeDefaultValues()
+            }
+            io { ProfileManager.deleteProfile(groupId, ProfileManager.createProfile(groupId, socks).id) }
+            assertEquals(2, told())
+            val selection = listOf(tailcat("test.term"))
+            io { ProfileManager.deleteProfiles(selection) }
+            assertEquals(3, told())
+            val one = group().also { tailcat("test.ssh", group = it) }
+            io { GroupManager.deleteGroup(one) {} }
+            assertEquals(4, told())
+            val two = group().also { tailcat("test.term", group = it) }
+            io { GroupManager.deleteGroup(listOf(ConfigBuilderTestEnv.io { ProfileDatabase.groupDao.getById(two)!! })) {} }
+            assertEquals(5, told())
+            val three = group().also { tailcat("test.ssh", group = it) }
+            io { GroupManager.clearGroup(three) }
+            assertEquals(6, told())
+            assertEquals(0, shadowOf(app).broadcastIntents.count { it.action == Action.RELOAD })
+        } finally {
+            DataStore.serviceState = BaseService.State.Stopped
+        }
     }
 }
