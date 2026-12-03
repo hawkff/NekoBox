@@ -43,6 +43,7 @@ import xyz.nekobyte.nekobox.database.preference.OnPreferenceDataStoreChangeListe
 import xyz.nekobyte.nekobox.databinding.ItemGroupChainBinding
 import xyz.nekobyte.nekobox.databinding.ItemGroupOfferBinding
 import xyz.nekobyte.nekobox.databinding.LayoutGroupEditorBinding
+import xyz.nekobyte.nekobox.fmt.internal.chainHopRefusal
 import xyz.nekobyte.nekobox.group.GroupUpdater
 import xyz.nekobyte.nekobox.group.SubscriptionFormat
 import xyz.nekobyte.nekobox.group.SubscriptionRecovery
@@ -548,6 +549,7 @@ class GroupSettingsActivity :
             }
         }
         row.chainClear.setOnClickListener {
+            chainEdits[if (front) 0 else 1]++
             if (front) DataStore.frontProxyTmp = 0 else DataStore.landingProxyTmp = 0
             showChain(row, front)
         }
@@ -730,15 +732,28 @@ class GroupSettingsActivity :
         if (started) pick(id, front) else pendingPick = id to front
     }
 
+    // The latest pick or clear of the first hop [0] and the exit [1]: a pick checked after a newer one is dropped.
+    private val chainEdits = IntArray(2)
+
+    // A profile that cannot be dialed as a hop (a Tailcat profile, a full custom configuration) is refused here and
+    // never stored: the running group would stop at its next build.
     private fun pick(id: Long, front: Boolean) {
-        if (front) {
-            DataStore.frontProxy = id
-            DataStore.frontProxyTmp = PROXY_PROFILE
-        } else {
-            DataStore.landingProxy = id
-            DataStore.landingProxyTmp = PROXY_PROFILE
+        val edit = ++chainEdits[if (front) 0 else 1]
+        runOnDefaultDispatcher {
+            val refusal = ProfileManager.getProfile(id)?.chainHopRefusal()
+            onMainDispatcher {
+                if (edit != chainEdits[if (front) 0 else 1]) return@onMainDispatcher
+                if (refusal != null) return@onMainDispatcher snackbar(refusal).show()
+                if (front) {
+                    DataStore.frontProxy = id
+                    DataStore.frontProxyTmp = PROXY_PROFILE
+                } else {
+                    DataStore.landingProxy = id
+                    DataStore.landingProxyTmp = PROXY_PROFILE
+                }
+                showChain(if (front) binding.first else binding.last, front)
+            }
         }
-        showChain(if (front) binding.first else binding.last, front)
     }
 
     object PasswordSummaryProvider : Preference.SummaryProvider<EditTextPreference> {
