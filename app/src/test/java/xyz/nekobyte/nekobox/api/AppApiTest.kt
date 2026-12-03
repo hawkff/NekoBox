@@ -295,6 +295,42 @@ class AppApiTest {
     }
 
     @Test
+    fun aTailcatUpdateNeverUndoesAnAppRemovedMeanwhile() {
+        val original = TailcatTools.runner
+        val tools = FakeTailcatTools()
+        // Runs while the update checks the patched copy, after it was read.
+        var meanwhile = {}
+        TailcatTools.runner = TailcatTools.Runner { command, input ->
+            if (command == "parse") meanwhile()
+            tools.run(command, input)
+        }
+        try {
+            val configuration = params(
+                "name" to "Mac",
+                "address" to "tcEXAMPLEonlyNOTaREALaddress" + "Fictional0123456789_-".repeat(3),
+                "apps" to JSONArray(listOf("com.termux", "dev.example.herdr")),
+            )
+            val id = objectResult("profiles.create", params("groupId" to group(), "type" to ProxyEntity.TYPE_TAILCAT, "configuration" to configuration)).getLong("id")
+            fun stored() = ConfigBuilderTestEnv.io { ProfileDatabase.proxyDao.getById(id)!!.tailcatBean!! }
+
+            objectResult("profiles.update", params("id" to id, "configuration" to params("name" to "Laptop")))
+            assertEquals("Laptop", stored().name)
+            assertEquals(listOf("com.termux", "dev.example.herdr"), stored().apps)
+
+            meanwhile = {
+                meanwhile = {}
+                // An editor's save that removes an app, on the update's own thread.
+                ProfileDatabase.proxyDao.updateBean(id, ProfileDatabase.proxyDao.getById(id)!!.tailcatBean!!.apply { apps = mutableListOf("com.termux") })
+            }
+            error("conflict", "profiles.update", params("id" to id, "configuration" to params("name" to "Desk")))
+            assertEquals("Laptop", stored().name)
+            assertEquals(listOf("com.termux"), stored().apps)
+        } finally {
+            TailcatTools.runner = original
+        }
+    }
+
+    @Test
     fun enabledRulesTheCoreWouldRefuseAreRefused() {
         for (values in listOf(
             params("port" to "http"),
