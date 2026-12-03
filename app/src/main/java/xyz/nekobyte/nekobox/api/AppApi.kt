@@ -47,6 +47,7 @@ import xyz.nekobyte.nekobox.ui.backupDocument
 import xyz.nekobyte.nekobox.ui.restoreBackup
 import java.io.Closeable
 import java.util.UUID
+import java.util.concurrent.Callable
 
 internal class AppApi(
     private val context: Context,
@@ -439,7 +440,12 @@ internal class AppApi(
             val beans = parseProxies(it.text("text"))
             requireApi(beans.isNotEmpty() && beans.size <= 1000, "Import must contain 1..1000 profiles")
             beans.forEach { bean -> validateBean(bean) }
-            ingesting { ProfileManager.createProfiles(target.id, beans) }
+            try {
+                ingesting { ProfileManager.createProfiles(target.id, beans) }
+            } catch (_: ProfileManager.TargetGroupChanged) {
+                group(target.id)
+                reject("conflict", "Group changed; nothing was imported")
+            }
             JSONObject().put("created", beans.size).put("groupId", target.id)
         }
         command("profiles.export", "Export a profile share link or generated configuration", "id includeSecrets", "format") {
@@ -583,9 +589,18 @@ internal class AppApi(
             BackupFormatV2.encodeRule(ProfileManager.createRule(rule))
         }
         command("rules.update", "Patch a routing rule without changing its identity", "id values") {
-            val rule = ProfileDatabase.rulesDao.getById(it.positiveId()) ?: reject("not_found", "Rule does not exist")
-            val updated = rulePatch(rule, it.objectValue("values"))
-            ProfileManager.updateRule(updated)
+            val id = it.positiveId()
+            val values = it.objectValue("values")
+            // Read, patched and written in one transaction: a restore cannot remove the rule in between.
+            val updated = ProfileDatabase.instance.runInTransaction(
+                Callable {
+                    val rule = ProfileDatabase.rulesDao.getById(id) ?: reject("not_found", "Rule does not exist")
+                    rulePatch(rule, values).also { patched ->
+                        if (ProfileDatabase.rulesDao.updateRule(patched) != 1) reject("conflict", "Rule changed; read it again before updating")
+                    }
+                },
+            )
+            ProfileManager.ruleIterator { onUpdated(updated) }
             BackupFormatV2.encodeRule(updated)
         }
         command("rules.delete", "Delete one routing rule", "id confirm") {

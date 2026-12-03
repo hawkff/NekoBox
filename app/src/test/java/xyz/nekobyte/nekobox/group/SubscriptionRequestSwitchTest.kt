@@ -237,6 +237,7 @@ class SubscriptionRequestSwitchTest {
         withContext(Dispatchers.IO) {
             // Profiles stored before requests were recorded, by a custom User-Agent.
             subscription.customUserAgent = "custom/1.0"
+            ProfileDatabase.groupDao.updateGroup(group)
             RawUpdater.updateFromContent(group, subscription, clash("5.0 GB"))
         }
         assertEquals(DEFAULT, subscription.negotiatedFormat)
@@ -275,6 +276,7 @@ class SubscriptionRequestSwitchTest {
     fun anotherCustomUserAgentOrAFileLinkBecomingAUrl_isAlsoAskedAbout() = runTest {
         withContext(Dispatchers.IO) {
             subscription.customUserAgent = "custom/1.0"
+            ProfileDatabase.groupDao.updateGroup(group)
             update { clash("5.0 GB") }
         }
         assertEquals(UNKNOWN, subscription.negotiatedFormat)
@@ -326,11 +328,13 @@ class SubscriptionRequestSwitchTest {
     fun customUserAgentsAndFilesAreNoFormatsRequest() = runTest {
         withContext(Dispatchers.IO) {
             subscription.customUserAgent = "custom/1.0"
+            ProfileDatabase.groupDao.updateGroup(group)
             assertEquals(listOf("custom/1.0"), update { clash("5.0 GB") })
             assertEquals(UNKNOWN, subscription.negotiatedFormat)
 
             // Leaving the custom User-Agent is a change of request, even back to the default one.
             subscription.customUserAgent = ""
+            ProfileDatabase.groupDao.updateGroup(group)
             val failure = runCatching { update { links("4.2 GB") } }.exceptionOrNull()
             assertEquals(app.getString(R.string.subscription_request_changed_kept, 3), failure?.message)
             assertEquals(UNKNOWN, subscription.negotiatedFormat)
