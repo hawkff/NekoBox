@@ -2,7 +2,7 @@
 <!-- A Settings page, opened from its row (screen_route) in global_preferences.xml. -->
 <PreferenceScreen xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:app="http://schemas.android.com/apk/res-auto">
-    <SwitchPreference
+    <xyz.nekobyte.nekobox.ui.TwoTargetSwitchPreference
         app:icon="@drawable/ic_apps"
         app:key="proxyApps"
         app:summary="@string/proxied_apps_summary"
