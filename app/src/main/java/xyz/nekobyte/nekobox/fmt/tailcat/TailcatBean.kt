@@ -6,6 +6,7 @@ import com.esotericsoftware.kryo.io.ByteBufferOutput
 import xyz.nekobyte.nekobox.fmt.AbstractBean
 import xyz.nekobyte.nekobox.fmt.KryoConverters
 import xyz.nekobyte.nekobox.fmt.Serializable
+import java.security.MessageDigest
 
 /**
  * A computer that runs `tailcat serve`, reached by the apps in [apps] under the name `server.tailcat`. There is no
@@ -52,6 +53,9 @@ class TailcatBean : AbstractBean() {
     }
 
     override fun displayAddress() = SERVER_NAME
+
+    /** A SHA-256 of these settings as stored: tells whether they changed without keeping the address or the key. */
+    fun digest(): ByteArray = MessageDigest.getInstance("SHA-256").digest(KryoConverters.serialize(this))
 
     // The base class prints every field, the address and the key included.
     override fun toString() = "TailcatBean"

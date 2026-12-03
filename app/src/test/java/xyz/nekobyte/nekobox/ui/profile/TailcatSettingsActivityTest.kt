@@ -4,6 +4,7 @@ import android.app.Application
 import android.content.ComponentName
 import android.content.DialogInterface
 import android.content.Intent
+import android.os.Bundle
 import android.os.Looper
 import android.text.InputType
 import android.widget.EditText
@@ -16,6 +17,7 @@ import com.google.android.material.textfield.TextInputLayout
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runBlocking
 import org.junit.After
+import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -155,6 +157,17 @@ class TailcatSettingsActivityTest {
             DataStore.proxyApps = false
             DataStore.individual = ""
         }
+    }
+
+    // Recreation keeps a digest of the settings the form was filled from, never the address or the key.
+    @Test
+    fun theSavedStateHoldsADigestOfTheSettings() {
+        val mac = stored("Mac", "test.ssh")
+        open(mac.id)
+        val state = Bundle().also { controller.saveInstanceState(it) }
+        val opened = state.getByteArray("tailcatOpenedAs")!!
+        assertArrayEquals((tailcatProfiles().single().requireBean() as TailcatBean).digest(), opened)
+        assertEquals(32, opened.size)
     }
 
     // An app revoked through the API while the editor is open stays revoked: Save writes over nothing it did not read.

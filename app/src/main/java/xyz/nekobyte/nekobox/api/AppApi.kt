@@ -410,7 +410,7 @@ internal class AppApi(
                 TailscaleProfileStore.saveEditor(profile.id, profile.uuid, profile.tailscaleBean?.exitNode.orEmpty(), bean, false)
             } else if (bean is TailcatBean) {
                 // Written only while the row is as it was read, as the editor saves: an app removed meanwhile stays removed.
-                val written = ingesting { ProfileManager.updateTailcatIfUnchanged(profile.id, KryoConverters.serialize(profile.requireBean()), bean) }
+                val written = ingesting { ProfileManager.updateTailcatIfUnchanged(profile.id, (profile.requireBean() as TailcatBean).digest(), bean) }
                 if (!written) reject("conflict", "Profile changed; read it again before updating")
             } else {
                 // Keep counters committed while the configuration was decoded.

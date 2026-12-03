@@ -18,7 +18,6 @@ import xyz.nekobyte.nekobox.NekoBox
 import xyz.nekobyte.nekobox.R
 import xyz.nekobyte.nekobox.database.DataStore
 import xyz.nekobyte.nekobox.database.ProfileManager
-import xyz.nekobyte.nekobox.fmt.KryoConverters
 import xyz.nekobyte.nekobox.fmt.tailcat.TailcatBean
 import xyz.nekobyte.nekobox.fmt.tailcat.TailcatConfig
 import xyz.nekobyte.nekobox.fmt.tailcat.TailcatIngest
@@ -54,8 +53,9 @@ class TailcatSettingsActivity : ProfileSettingsActivity<TailcatBean>() {
 
     private val pickApps = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { showApps() }
 
-    // The stored settings this form was filled from: Save writes over them only, never over a change made meanwhile (an
-    // app revoked through the API, a subscription refresh). Kept across a recreation.
+    // The digest of the stored settings this form was filled from: Save writes over them only, never over a change made
+    // meanwhile (an app revoked through the API, a subscription refresh). Kept across a recreation, without the address
+    // or the key.
     private var openedAs: ByteArray? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -69,7 +69,7 @@ class TailcatSettingsActivity : ProfileSettingsActivity<TailcatBean>() {
     }
 
     override fun TailcatBean.init() {
-        if (DataStore.editingId != 0L) openedAs = KryoConverters.serialize(this)
+        if (DataStore.editingId != 0L) openedAs = digest()
         pbm.writeToCacheAll(this)
         DataStore.routePackages = apps!!.joinToString("\n")
     }
