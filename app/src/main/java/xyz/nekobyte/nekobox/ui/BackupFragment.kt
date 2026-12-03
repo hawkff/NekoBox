@@ -24,6 +24,7 @@ import com.google.android.material.snackbar.Snackbar
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
@@ -252,26 +253,30 @@ class BackupFragment : NamedFragment(R.layout.layout_backup) {
             return@registerForActivityResult
         }
         val activity = requireActivity()
-        val resolver = activity.contentResolver
-        resolver.takePersistableUriPermission(tree, Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
         viewLifecycleOwner.lifecycleScope.launch {
             try {
+                activity.contentResolver.takePersistableUriPermission(tree, Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
                 if (enable) {
                     val protection = BackupPasswordDialog.askNew(activity, R.string.auto_backup_password_title, allowUnencrypted = false) as? ExportProtection.Password
                     if (protection == null) {
                         releaseFolder(tree.toString())
                         return@launch
                     }
-                    withProgress(R.string.auto_backup_switch) { AutoBackups.of(activity).enable(tree.toString(), protection.password) }
-                    AutoBackupWorker.scheduleAll(activity)
+                    // Scheduled with the saved state, whatever happens to the screen meanwhile.
+                    withProgress(R.string.auto_backup_switch) {
+                        AutoBackups.of(activity).enable(tree.toString(), protection.password)
+                        AutoBackupWorker.scheduleAll(activity)
+                    }
                 } else {
-                    val old = withContext(Dispatchers.IO) { AutoBackups.of(activity).changeFolder(tree.toString()) }
-                    if (old != null && old != tree.toString()) releaseFolder(old)
-                    AutoBackupWorker.runNow(activity, force = false)
+                    withContext(Dispatchers.IO) {
+                        val old = AutoBackups.of(activity).changeFolder(tree.toString())
+                        AutoBackupWorker.runNow(activity, force = false)
+                        if (old != null && old != tree.toString()) releaseFolder(old)
+                    }
                 }
             } catch (e: Exception) {
-                // Not turned on: the folder is not kept either.
-                if (enable && AutoBackups.of(activity).status() == null) releaseFolder(tree.toString())
+                // Not the folder in use: its grant is not kept either.
+                if (AutoBackups.of(activity).status()?.folder != tree.toString()) releaseFolder(tree.toString())
                 if (e is CancellationException) throw e
                 Logs.w(e)
                 MessageStore.showMessage(activity, e.readableMessage)
@@ -509,7 +514,8 @@ class BackupFragment : NamedFragment(R.layout.layout_backup) {
             } catch (e: WrongBackupPasswordException) {
                 onMainDispatcher { MessageStore.showMessage(activity, e.readableMessage) }
             } finally {
-                onMainDispatcher { progress.dismiss() }
+                // Also when the screen went away during the derivation: the dialog cannot be cancelled by hand.
+                withContext(NonCancellable + Dispatchers.Main) { progress.dismiss() }
             }
         }
     }

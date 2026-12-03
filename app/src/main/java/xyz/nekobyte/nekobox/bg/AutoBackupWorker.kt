@@ -65,8 +65,12 @@ class AutoBackupWorker(context: Context, params: WorkerParameters) : CoroutineWo
 
         /** Turned on: the daily run catches changes this process did not see; a run now writes the first file. */
         fun scheduleAll(context: Context) {
-            WorkManager.getInstance(context).enqueueUniquePeriodicWork(DAILY, ExistingPeriodicWorkPolicy.KEEP, PeriodicWorkRequest.Builder(AutoBackupWorker::class.java, 1, TimeUnit.DAYS).build())
+            scheduleDaily(context)
             runNow(context, force = false)
+        }
+
+        private fun scheduleDaily(context: Context) {
+            WorkManager.getInstance(context).enqueueUniquePeriodicWork(DAILY, ExistingPeriodicWorkPolicy.KEEP, PeriodicWorkRequest.Builder(AutoBackupWorker::class.java, 1, TimeUnit.DAYS).build())
         }
 
         /** Turned off: no more runs, and no failure left showing. */
@@ -78,7 +82,7 @@ class AutoBackupWorker(context: Context, params: WorkerParameters) : CoroutineWo
 
         /**
          * In the main process: profiles, groups, rules and settings changed anywhere (both databases tell other processes)
-         * schedule a run. At start one run checks what changed while this process was gone.
+         * schedule a run. At start one run checks what changed while this process was gone, and the daily run is there.
          */
         fun observe(context: Context) {
             val app = context.applicationContext
@@ -92,6 +96,7 @@ class AutoBackupWorker(context: Context, params: WorkerParameters) : CoroutineWo
                     override fun onInvalidated(tables: Set<String>) = changed(app)
                 },
             )
+            if (enabled(app)) scheduleDaily(app)
             changed(app)
         }
 

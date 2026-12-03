@@ -74,21 +74,21 @@ class AutoBackupsTest {
         fun inTree(tree: String) = files.keys.filter { it.startsWith("$tree/") }
     }
 
-    /** The Keystore: one AES key per wrap, the associated data checked like GCM does. */
+    /** The Keystore: one AES key per alias, the associated data checked like GCM does. */
     private class FakeKeys : AutoBackupKeyWrap {
-        var key: ByteArray? = null
+        val keys = mutableMapOf<String, ByteArray>()
         var unavailable = false
-        override fun wrap(key: ByteArray, aad: ByteArray): Pair<ByteArray, ByteArray> {
-            val device = ByteArray(32).also(SecureRandom()::nextBytes).also { this.key = it }
+        override fun wrap(alias: String, key: ByteArray, aad: ByteArray): Pair<ByteArray, ByteArray> {
+            val device = ByteArray(32).also(SecureRandom()::nextBytes).also { keys[alias] = it }
             val iv = ByteArray(12).also(SecureRandom()::nextBytes)
             val cipher = Cipher.getInstance("AES/GCM/NoPadding")
             cipher.init(Cipher.ENCRYPT_MODE, SecretKeySpec(device, "AES"), GCMParameterSpec(128, iv))
             cipher.updateAAD(aad)
             return iv to cipher.doFinal(key)
         }
-        override fun unwrap(iv: ByteArray, wrapped: ByteArray, aad: ByteArray): ByteArray {
+        override fun unwrap(alias: String, iv: ByteArray, wrapped: ByteArray, aad: ByteArray): ByteArray {
             if (unavailable) throw AutoBackupKeyUnavailableException(IllegalStateException("keystore busy"))
-            val device = key ?: throw AutoBackupKeyLostException(null)
+            val device = keys[alias] ?: throw AutoBackupKeyLostException(null)
             val cipher = Cipher.getInstance("AES/GCM/NoPadding")
             cipher.init(Cipher.DECRYPT_MODE, SecretKeySpec(device, "AES"), GCMParameterSpec(128, iv))
             cipher.updateAAD(aad)
@@ -98,8 +98,8 @@ class AutoBackupsTest {
                 throw AutoBackupKeyLostException(e)
             }
         }
-        override fun delete() {
-            key = null
+        override fun delete(alias: String) {
+            keys.remove(alias)
         }
     }
 
@@ -165,7 +165,7 @@ class AutoBackupsTest {
         val written = io { backups().run() } as AutoBackupOutcome.Written
         assertEquals("first-rule", open(written.document, "long passphrase one").getJSONArray("rules").getJSONObject(0).getString("name"))
         assertThrows(WrongBackupPasswordException::class.java) { open(written.document, "another passphrase") }
-        keys.delete()
+        keys.keys.clear()
         assertEquals(BackupFormatV2.VERSION, open(written.document, "long passphrase one").getInt("version"))
         // Without the device key no new backup is written, and the failure says what to do.
         val failed = io { backups().run(force = true) } as AutoBackupOutcome.Failed
@@ -278,7 +278,11 @@ class AutoBackupsTest {
     fun aNewPasswordWritesAtOnceAndOnlyItOpensTheNewFile() {
         io { backups().enable(treeA, "long passphrase one") }
         val old = (io { backups().run() } as AutoBackupOutcome.Written).document
+        val oldAlias = state().getJSONObject("epoch").getString("alias")
         io { backups().changePassword("long passphrase two") }
+        // The new device key replaced the old one only once the new epoch was saved.
+        assertEquals(setOf(state().getJSONObject("epoch").getString("alias")), keys.keys.keys)
+        assertFalse(oldAlias in keys.keys)
         val new = (io { backups().run() } as AutoBackupOutcome.Written).document
         open(new, "long passphrase two")
         assertThrows(WrongBackupPasswordException::class.java) { open(new, "long passphrase one") }
@@ -304,7 +308,7 @@ class AutoBackupsTest {
             assertEquals(treeA, disable.await())
         }
         assertFalse(stateFile.exists())
-        assertNull(keys.key)
+        assertTrue(keys.keys.isEmpty())
         assertTrue(io { backups().run() } is AutoBackupOutcome.Off)
     }
 

@@ -57,14 +57,17 @@ internal interface AutoBackupFolder {
     fun delete(document: String)
 }
 
-/** Wraps the key automatic backups are encrypted with: by a non-exportable Android Keystore key, or a fake in tests. */
+/**
+ * Wraps the key automatic backups are encrypted with: by a non-exportable Android Keystore key, or a fake in tests. Each
+ * key epoch has its own [alias], so the old device key stays until the new epoch is saved.
+ */
 internal interface AutoBackupKeyWrap {
-    /** A new device key, then [key] encrypted under it with [aad]: its IV and ciphertext with tag. */
-    fun wrap(key: ByteArray, aad: ByteArray): Pair<ByteArray, ByteArray>
+    /** A new device key under [alias], then [key] encrypted under it with [aad]: its IV and ciphertext with tag. */
+    fun wrap(alias: String, key: ByteArray, aad: ByteArray): Pair<ByteArray, ByteArray>
 
     /** Throws [AutoBackupKeyLostException] or [AutoBackupKeyUnavailableException]. */
-    fun unwrap(iv: ByteArray, wrapped: ByteArray, aad: ByteArray): ByteArray
-    fun delete()
+    fun unwrap(alias: String, iv: ByteArray, wrapped: ByteArray, aad: ByteArray): ByteArray
+    fun delete(alias: String)
 }
 
 /** What the Backup screen shows and the worker reports. */
@@ -141,16 +144,17 @@ internal class AutoBackups(
     /** Turns automatic backups on: [tree] and a new key epoch from [password]. The next run writes. */
     suspend fun enable(tree: String, password: String, keep: Int = DEFAULT_KEEP) = lock.withLock {
         require(keep in KEEP_CHOICES)
+        val previous = read()?.optJSONObject("epoch")?.getString("alias")
         val state = JSONObject().put("folder", tree).put("keep", keep).put("documents", JSONArray()).put("nextSequence", 1)
-        write(newEpoch(state, password))
+        commitEpoch(state, password, previous)
     }
 
     /** Turns them off: forgets the state and the device key. Files in the folder stay. Returns the folder it used. */
     suspend fun disable(): String? = lock.withLock {
-        val tree = read()?.getString("folder")
+        val state = read()
         stateFile.delete()
-        keys.delete()
-        tree
+        state?.optJSONObject("epoch")?.let { keys.delete(it.getString("alias")) }
+        state?.getString("folder")
     }
 
     /** A new folder: files in the old one stay and are no longer pruned. The next run writes. Returns the old folder. */
@@ -164,7 +168,7 @@ internal class AutoBackups(
     /** A new password, or the old one again after the device key was lost: a new key epoch. Older files keep theirs. */
     suspend fun changePassword(password: String) = lock.withLock {
         val state = read() ?: return@withLock
-        write(newEpoch(state, password))
+        commitEpoch(state, password, state.getJSONObject("epoch").getString("alias"))
     }
 
     suspend fun setKeep(keep: Int) = lock.withLock {
@@ -186,7 +190,7 @@ internal class AutoBackups(
             if (!folder.canWrite(tree)) return@withLock fail(state, app.getString(R.string.auto_backup_folder_lost), retry = false)
             val salt = epoch.getString("salt")
             val key = try {
-                keys.unwrap(decode(epoch.getString("iv")), decode(epoch.getString("wrapped")), wrapAad(salt))
+                keys.unwrap(epoch.getString("alias"), decode(epoch.getString("iv")), decode(epoch.getString("wrapped")), wrapAad(salt))
             } catch (e: AutoBackupKeyLostException) {
                 Logs.w(e)
                 return@withLock fail(state, app.getString(R.string.auto_backup_key_lost), retry = false)
@@ -270,13 +274,27 @@ internal class AutoBackups(
         return AutoBackupOutcome.Failed(reason, retry)
     }
 
+    /** Saves [state] with a new key epoch, then retires the [previous] device key; a failed save retires the new one. */
+    private fun commitEpoch(state: JSONObject, password: String, previous: String?) {
+        newEpoch(state, password)
+        try {
+            write(state)
+        } catch (e: Exception) {
+            keys.delete(state.getJSONObject("epoch").getString("alias"))
+            throw e
+        }
+        previous?.let(keys::delete)
+    }
+
     private fun newEpoch(state: JSONObject, password: String): JSONObject {
         val salt = BackupEnvelope.newSalt()
         val saltText = encoder.encodeToString(salt)
         val key = deriveKey(password, salt)
+        val id = UUID.randomUUID().toString()
+        val alias = "auto_backup_wrap_$id"
         try {
-            val (iv, wrapped) = keys.wrap(key, wrapAad(saltText))
-            val epoch = JSONObject().put("id", UUID.randomUUID().toString()).put("salt", saltText)
+            val (iv, wrapped) = keys.wrap(alias, key, wrapAad(saltText))
+            val epoch = JSONObject().put("id", id).put("alias", alias).put("salt", saltText)
                 .put("iv", encoder.encodeToString(iv)).put("wrapped", encoder.encodeToString(wrapped)).put("encryptions", 0L)
             return state.put("epoch", epoch).put("forceWrite", true)
         } finally {
@@ -343,16 +361,14 @@ internal class SafAutoBackupFolder(private val resolver: ContentResolver) : Auto
 
 /** A non-exportable AES key in the Android Keystore; usable without the screen unlocked, so backups run in the background. */
 internal object KeystoreAutoBackupKeyWrap : AutoBackupKeyWrap {
-    private const val ALIAS = "auto_backup_wrap"
     private const val TRANSFORMATION = "AES/GCM/NoPadding"
 
     private fun keyStore() = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
 
-    override fun wrap(key: ByteArray, aad: ByteArray): Pair<ByteArray, ByteArray> {
-        keyStore().deleteEntry(ALIAS)
+    override fun wrap(alias: String, key: ByteArray, aad: ByteArray): Pair<ByteArray, ByteArray> {
         val generator = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, "AndroidKeyStore")
         generator.init(
-            KeyGenParameterSpec.Builder(ALIAS, KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT)
+            KeyGenParameterSpec.Builder(alias, KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT)
                 .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
                 .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
                 .setKeySize(256)
@@ -365,9 +381,9 @@ internal object KeystoreAutoBackupKeyWrap : AutoBackupKeyWrap {
         return cipher.iv to wrapped
     }
 
-    override fun unwrap(iv: ByteArray, wrapped: ByteArray, aad: ByteArray): ByteArray {
+    override fun unwrap(alias: String, iv: ByteArray, wrapped: ByteArray, aad: ByteArray): ByteArray {
         val secret = try {
-            keyStore().getKey(ALIAS, null) as? SecretKey ?: throw AutoBackupKeyLostException(null)
+            keyStore().getKey(alias, null) as? SecretKey ?: throw AutoBackupKeyLostException(null)
         } catch (e: UnrecoverableKeyException) {
             throw AutoBackupKeyLostException(e)
         } catch (e: AutoBackupKeyLostException) {
@@ -389,7 +405,7 @@ internal object KeystoreAutoBackupKeyWrap : AutoBackupKeyWrap {
         }
     }
 
-    override fun delete() {
-        runCatching { keyStore().deleteEntry(ALIAS) }.onFailure { Logs.w(it) }
+    override fun delete(alias: String) {
+        runCatching { keyStore().deleteEntry(alias) }.onFailure { Logs.w(it) }
     }
 }

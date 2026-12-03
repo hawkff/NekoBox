@@ -118,7 +118,7 @@ class EncryptedBackupDeviceTest {
                 assertEquals(BackupFormatV2.VERSION, decryptBackup(envelope, password).getInt("version"))
                 assertThrows(WrongBackupPasswordException::class.java) { decryptBackup(envelope, "another passphrase") }
                 // The device key is not needed to restore, only to write more.
-                KeystoreAutoBackupKeyWrap.delete()
+                KeystoreAutoBackupKeyWrap.delete(JSONObject(File(dir, "state.json").readText()).getJSONObject("epoch").getString("alias"))
                 assertEquals(BackupFormatV2.VERSION, decryptBackup(envelope, password).getInt("version"))
                 val failed = backups.run(force = true) as AutoBackupOutcome.Failed
                 assertEquals(context.getString(R.string.auto_backup_key_lost), failed.reason)
