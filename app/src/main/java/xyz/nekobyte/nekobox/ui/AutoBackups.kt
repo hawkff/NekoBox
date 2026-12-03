@@ -2,6 +2,7 @@ package xyz.nekobyte.nekobox.ui
 
 import android.content.ContentResolver
 import android.content.Context
+import android.database.Cursor
 import android.net.Uri
 import android.provider.DocumentsContract
 import android.security.keystore.KeyGenParameterSpec
@@ -463,17 +464,27 @@ internal class SafAutoBackupFolder(private val resolver: ContentResolver) : Auto
     override fun list(tree: String): Map<String, String> {
         val treeUri = tree.toUri()
         val children = DocumentsContract.buildChildDocumentsUriUsingTree(treeUri, DocumentsContract.getTreeDocumentId(treeUri))
-        val columns = arrayOf(DocumentsContract.Document.COLUMN_DOCUMENT_ID, DocumentsContract.Document.COLUMN_DISPLAY_NAME, DocumentsContract.Document.COLUMN_MIME_TYPE)
-        val files = HashMap<String, String>()
-        val repeated = HashSet<String>()
-        (resolver.query(children, columns, null, null, null) ?: throw IOException("Cannot list the backup folder")).use { cursor ->
+        return (resolver.query(children, LISTING_COLUMNS, null, null, null) ?: throw IOException("Cannot list the backup folder")).use { folderFiles(it, treeUri) }
+    }
+
+    companion object {
+        val LISTING_COLUMNS = arrayOf(DocumentsContract.Document.COLUMN_DOCUMENT_ID, DocumentsContract.Document.COLUMN_DISPLAY_NAME, DocumentsContract.Document.COLUMN_MIME_TYPE)
+
+        /**
+         * The files of a [LISTING_COLUMNS] cursor over [treeUri]'s children, by name. A provider still loading the folder
+         * gives only part of it: that is refused, so no file missing from it counts as gone.
+         */
+        fun folderFiles(cursor: Cursor, treeUri: Uri): Map<String, String> {
+            if (cursor.extras?.getBoolean(DocumentsContract.EXTRA_LOADING) == true) throw IOException("The backup folder is still loading")
+            val files = HashMap<String, String>()
+            val repeated = HashSet<String>()
             while (cursor.moveToNext()) {
                 val name = cursor.getString(1) ?: continue
                 if (cursor.getString(2) == DocumentsContract.Document.MIME_TYPE_DIR) continue
                 if (files.put(name, DocumentsContract.buildDocumentUriUsingTree(treeUri, cursor.getString(0)).toString()) != null) repeated += name
             }
+            return files - repeated
         }
-        return files - repeated
     }
 
     override fun delete(document: String) {

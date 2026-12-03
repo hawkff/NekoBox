@@ -270,6 +270,22 @@ class AutoBackupsTest {
     }
 
     @Test
+    fun aFolderStillLoadingIsNotPrunedAndKeepsEveryRecord() {
+        io { backups().enable(treeA, "long passphrase one", keep = 1) }
+        val a = (io { backups().run(force = true) } as AutoBackupOutcome.Written).document
+        folder.beforeList = { throw IOException("The backup folder is still loading") }
+        now += 1000
+        val b = (io { backups().run(force = true) } as AutoBackupOutcome.Written).document
+        assertEquals(setOf(a, b), folder.inTree(treeA).toSet())
+        assertEquals(2, state().getJSONArray("documents").length())
+        // Loaded: the next run prunes as usual.
+        folder.beforeList = {}
+        now += 1000
+        val c = (io { backups().run(force = true) } as AutoBackupOutcome.Written).document
+        assertEquals(listOf(c), folder.inTree(treeA))
+    }
+
+    @Test
     fun aBackupThatCannotBeReadNowKeepsItsRecordAndIsNeitherCountedNorDeleted() {
         io { backups().enable(treeA, "long passphrase one", keep = 1) }
         val a = (io { backups().run(force = true) } as AutoBackupOutcome.Written).document
