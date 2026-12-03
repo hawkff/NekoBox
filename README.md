@@ -176,7 +176,7 @@ Share connection, in the ⋮ menu on Home, lets other devices use your connectio
 
 The ⋮ menu on Home tests profiles by URL test, TCP ping or ICMP ping. A URL test checks that the server reaches the internet. Under Tools > Network, the connection check shows what your connection reveals: its public addresses, the DNS servers that resolve your lookups, where IPv6 and UDP leave, and whether the address is on public VPN, datacenter or Tor lists. NAT behavior tests how your NAT maps and filters UDP, using a STUN server.
 
-Under Tools > Backup, you can save profiles, routing rules and settings to a file or to WebDAV, and restore them. Backups contain your server credentials, so keep them private.
+Under Tools > Backup, you can save profiles, routing rules and settings to a file or to WebDAV, and restore them. Backups contain your server credentials, so they are encrypted with a password you enter each time, unless you choose Export unencrypted. A forgotten password cannot be recovered. Automatic backups, off by default, put an encrypted backup into a folder you choose after changes and keep the newest ones.
 
 ## Home screen
 
