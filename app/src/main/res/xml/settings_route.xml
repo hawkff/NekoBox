@@ -5,8 +5,8 @@
     <xyz.nekobyte.nekobox.ui.TwoTargetSwitchPreference
         app:icon="@drawable/ic_apps"
         app:key="proxyApps"
-        app:summary="@string/proxied_apps_summary"
-        app:title="@string/proxied_apps" />
+        app:summary="@string/split_tunneling_summary"
+        app:title="@string/split_tunneling" />
     <SwitchPreference
         app:icon="@drawable/ic_legend_toggle"
         app:key="bypassLan"

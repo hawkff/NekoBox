@@ -223,8 +223,8 @@
     <string name="invert_selections">Seçimleri ters çevir</string>
     <string name="search_apps">Ara…</string>
     <string name="off">Kapalı</string>
-    <string name="proxied_apps_summary">VPN modunu seçili uygulamalar için ayarla</string>
-    <string name="proxied_apps">Uygulama VPN modu</string>
+    <string name="split_tunneling_summary">VPN modunu seçili uygulamalar için ayarla</string>
+    <string name="split_tunneling">Uygulama VPN modu</string>
     <string name="mux_concurrency">Çoklayıcı Eşzamanlı Bağlantı Sayısı</string>
     <string name="enable_mux">Çoklayıcıyı Etkinleştir</string>
     <string name="traffic_sniffing">Trafik İzlemeyi Etkinleştir</string>

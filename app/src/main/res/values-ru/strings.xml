@@ -275,9 +275,9 @@
 <string name="protocol">Протокол</string>
 <string name="protocol_param">Параметры протокола</string>
 <string name="protocol_version">Версия протокола</string>
-<string name="proxied_apps">Режим VPN для приложений</string>
-<string name="proxied_apps_summary">Выберите, какие приложения используют VPN. Если приложения не выбраны, при включении откроется их список.</string>
-<string name="proxied_apps_choose">Выбрать приложения</string>
+<string name="split_tunneling">Раздельное туннелирование</string>
+<string name="split_tunneling_summary">Выберите, какие приложения используют VPN. Если приложения не выбраны, при включении откроется их список.</string>
+<string name="split_tunneling_choose_apps">Выбрать приложения</string>
 <string name="proxy_cat">Настройки сервера</string>
 <string name="proxy_chain">Прокси-цепочка</string>
 <string name="quick_toggle">Переключить</string>
@@ -549,7 +549,7 @@
     <string name="settings_protection">Защита от утечек</string>
     <string name="settings_protection_summary">Kill switch, WebRTC, постоянная VPN, батарея, подмена GPS</string>
     <string name="settings_routing">Маршрутизация</string>
-    <string name="settings_route_summary">Режим VPN для приложений, обход LAN, анализ трафика, IPv6, наборы правил</string>
+    <string name="settings_route_summary">Раздельное туннелирование, обход LAN, анализ трафика, IPv6, наборы правил</string>
     <string name="settings_dns_summary">Удаленный и прямой DNS, стратегия доменов, FakeDNS, hosts</string>
     <string name="settings_inbound_summary">Порт локального прокси, доступ из LAN, авторизация</string>
     <string name="settings_tls_summary">Проверка сертификатов, версия TLS, фрагментация</string>
@@ -676,7 +676,7 @@
     <string name="network_rule_disconnect">Отключиться (доверенная сеть)</string>
     <string name="network_rule_ssid_permission">Без разрешения на местоположение Android скрывает имя Wi-Fi, поэтому это правило не сработает.</string>
     <string name="routing_profiles">Профили маршрутов</string>
-<string name="routing_profiles_empty">Профилей маршрутизации пока нет. Профиль хранит текущие правила, настройки DNS и приложений, чтобы переключаться между ними одним касанием.</string>
+<string name="routing_profiles_empty">Профилей маршрутизации пока нет. Профиль хранит текущие правила, настройки DNS и раздельного туннелирования, чтобы переключаться между ними одним касанием.</string>
     <string name="routing_profile_save_current">Сохранить текущие как профиль</string>
     <string name="routing_profile_switch">Переключиться на этот профиль</string>
     <string name="routing_profile_rename">Переименовать профиль</string>
@@ -838,7 +838,7 @@
     <string name="tailcat_address_set">Задан. Любой, у кого он есть, может подключиться к компьютеру.</string>
     <string name="tailcat_apps">Приложения, которым он доступен</string>
     <string name="tailcat_apps_none">Приложений нет: профиль выключен.</string>
-    <string name="tailcat_apps_outside_vpn">%s: настройки VPN для приложений не пускают его в VPN, поэтому NekoBox не видит его трафик.</string>
+    <string name="tailcat_apps_outside_vpn">%s: раздельное туннелирование не пускает его в VPN, поэтому NekoBox не видит его трафик.</string>
     <string name="tailcat_key">Ключ этого устройства</string>
     <string name="tailcat_key_create">Создать ключ</string>
     <string name="tailcat_key_create_sum">Без ключа Tailcat создаёт новый при каждом запуске.</string>
@@ -1068,7 +1068,7 @@
 <string name="route_answer_rule">Правило %1$d · %2$s</string>
 <string name="route_answer_proxy">Ни одно правило не подходит, поэтому трафик идёт через выбранный профиль</string>
 <string name="route_answer_dns">DNS-запросы идут на DNS-серверы из настроек</string>
-<string name="route_answer_app_outside">Прокси для приложений оставляет это приложение вне VPN</string>
+<string name="route_answer_app_outside">Раздельное туннелирование оставляет это приложение вне VPN</string>
 <string name="route_answer_local_outside">Обход локальной сети оставляет локальные адреса вне VPN</string>
 <string name="route_answer_global">Глобальный режим включён, поэтому правила пропускаются</string>
 <string name="route_answer_local">Ни одно правило не подходит, а локальные адреса идут напрямую</string>
@@ -1191,7 +1191,7 @@
     <string name="night_mode_dark">Тёмный</string>
     <string name="night_mode_light">Светлый</string>
     <string name="night_mode_battery">Тёмный при экономии заряда</string>
-    <string name="service_mode_vpn_summary">Приложения идут через туннель, кроме исключённых</string>
+    <string name="service_mode_vpn_summary">Приложения идут через туннель, если раздельное туннелирование их не исключает</string>
     <string name="service_mode_proxy_summary">Только приложения, настроенные на порт прокси. Без VPN</string>
     <string name="tun_gvisor_summary">Собственный сетевой стек внутри приложения</string>
     <string name="tun_system_summary">Сетевой стек Android. Обычно быстрее</string>

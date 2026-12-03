@@ -68,7 +68,7 @@ The app retains the latest 16 jobs until the API service stops. During a job, st
 | VPN and proxy service | `service.start`, `service.stop`, `service.reload`, `service.traffic`, `service.connections`, `service.resetconnections`, `service.test` |
 | Routing rules | `rules.list`, `rules.create`, `rules.update`, `rules.delete`, `rules.reorder` |
 | Saved routing profiles | `routing.list`, `routing.save`, `routing.select`, `routing.rename`, `routing.delete`, `routing.export`, `routing.import` |
-| Settings and per-app routing | `settings.describe`, `settings.get`, `settings.set`, `apps.list` |
+| Settings and split tunneling | `settings.describe`, `settings.get`, `settings.set`, `apps.list` |
 | Network automation and location | `automation.get`, `automation.set`, `location.clear` |
 | Tailscale and WireGuard | `tailscale.running`, `tailscale.open`, `tailscale.status`, `tailscale.close`, `tailscale.ping`, `tailscale.exit`, `tailscale.result`, `tailscale.cancel`, `wireguard.status` |
 | Routing assets | `assets.list`, `assets.import`, `assets.download`, `assets.delete` |
@@ -132,6 +132,8 @@ Requests for a `closed` or `error` session fail with `session_closed`. If the se
 ### Settings, routing and screens
 
 `settings.describe` lists writable settings with their storage types and choices. Several numeric preference values, including ports and enum selections, use strings because the existing preference store does. `settings.set` accepts a `values` object and validates the whole patch before writing. Internal state and plugin approval keys are not generic writable settings.
+
+Split tunneling is three settings: `proxyApps` turns it on or off, `bypassMode` true leaves the listed apps out of the VPN and false sends only them through it, and `individual` lists the package names, one per line. `apps.list` names the installed packages. `ui.navigate` to `apps` opens the app list without turning split tunneling on.
 
 The API requires confirmation before enabling LAN sharing, insecure TLS options, trust in certificates installed in Android Settings, unauthenticated system HTTP proxying or mock location, and before setting a non-blank `globalCustomConfig`, which can replace every certificate the core trusts. Android permissions remain necessary. `sharing.get` reveals the shared proxy credential only with `includeSecrets: true`; `sharing.rotate` changes that credential and requires a subsequent reload.
 

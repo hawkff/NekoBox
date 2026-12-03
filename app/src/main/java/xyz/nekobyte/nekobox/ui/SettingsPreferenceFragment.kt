@@ -428,7 +428,7 @@ class SettingsPreferenceFragment : PreferenceFragmentCompat() {
 
     private fun setupRoute() {
         isProxyApps = findPreference<TwoTargetSwitchPreference>(Key.PROXY_APPS)?.apply {
-            bodyActionLabel = getString(R.string.proxied_apps_choose)
+            bodyActionLabel = getString(R.string.split_tunneling_choose_apps)
             setOnPreferenceClickListener {
                 startActivity(Intent(activity, AppManagerActivity::class.java))
                 true

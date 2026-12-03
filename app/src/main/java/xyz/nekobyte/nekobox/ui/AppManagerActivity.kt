@@ -232,7 +232,7 @@ class AppManagerActivity : ThemedActivity() {
 
         setSupportActionBar(binding.toolbar)
         supportActionBar?.apply {
-            setTitle(R.string.proxied_apps)
+            setTitle(R.string.split_tunneling)
             setDisplayHomeAsUpEnabled(true)
             setHomeAsUpIndicator(R.drawable.ic_close)
         }

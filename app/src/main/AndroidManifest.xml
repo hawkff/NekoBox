@@ -342,7 +342,7 @@
             android:name="xyz.nekobyte.nekobox.ui.AppManagerActivity"
             android:configChanges="uiMode"
             android:excludeFromRecents="true"
-            android:label="@string/proxied_apps"
+            android:label="@string/split_tunneling"
             android:launchMode="singleTask"
             android:parentActivityName=".ui.MainActivity" />
         <activity

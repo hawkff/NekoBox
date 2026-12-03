@@ -119,8 +119,8 @@
     <string name="enable_mux">Увімкнути мультиплексор</string>
     <string name="mux_sum">Mux призначений для зменшення затримки рукостискання TCP, а не для збільшення пропускної здатності з\'єднання. Використання Mux для перегляду відео, завантаження або тестування швидкості зазвичай є контрпродуктивним. Якщо сервер його не підтримує, ви не зможете отримати доступ до Інтернету.</string>
     <string name="mux_concurrency">Паралельні з\'єднання Mux</string>
-    <string name="proxied_apps">Програми в режимі VPN</string>
-    <string name="proxied_apps_summary">Налаштувати режим VPN для вибраних програм</string>
+    <string name="split_tunneling">Програми в режимі VPN</string>
+    <string name="split_tunneling_summary">Налаштувати режим VPN для вибраних програм</string>
     <string name="off">Вимк</string>
     <string name="search_apps">Пошук…</string>
     <string name="invert_selections">Інвертувати вибір</string>

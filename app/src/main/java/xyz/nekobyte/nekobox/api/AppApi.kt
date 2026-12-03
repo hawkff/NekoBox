@@ -779,7 +779,7 @@ internal class AppApi(
                 JSONObject().put("latencyMs", latency)
             }
         }
-        command("apps.list", "List installed packages for per-app routing") {
+        command("apps.list", "List installed packages for split tunneling and app rules") {
             @Suppress("DEPRECATION")
             val apps = context.packageManager.getInstalledApplications(0)
             jsonArray(apps.sortedBy { it.packageName }.map { app -> JSONObject().put("package", app.packageName).put("label", context.packageManager.getApplicationLabel(app).toString()) })

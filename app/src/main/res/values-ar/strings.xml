@@ -155,8 +155,8 @@
     <string name="invert_selections">عكس التحديدات</string>
     <string name="search_apps">بحث…</string>
     <string name="off">عن</string>
-    <string name="proxied_apps_summary">تكوين وضع VPN للتطبيقات المحددة</string>
-    <string name="proxied_apps">وضع تطبيقات VPN</string>
+    <string name="split_tunneling_summary">تكوين وضع VPN للتطبيقات المحددة</string>
+    <string name="split_tunneling">وضع تطبيقات VPN</string>
     <string name="mux_sum">تم تصميم Mux لتقليل زمن انتقال مصافحة TCP، وليس لزيادة إنتاجية الاتصال. عادةً ما يؤدي استخدام Mux لمشاهدة مقاطع الفيديو أو التنزيل أو اختبار السرعة إلى نتائج عكسية</string>
     <string name="mux_concurrency">اتصالات مسك المتزامنة</string>
     <string name="enable_mux">تمكين المضاعف</string>
