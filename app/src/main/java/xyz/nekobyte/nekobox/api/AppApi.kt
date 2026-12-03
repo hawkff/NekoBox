@@ -54,6 +54,7 @@ import xyz.nekobyte.nekobox.ui.backupFileName
 import xyz.nekobyte.nekobox.ui.decodeBackupArchive
 import xyz.nekobyte.nekobox.ui.encodeBackupArchive
 import xyz.nekobyte.nekobox.ui.restoreBackup
+import xyz.nekobyte.nekobox.ui.webdavBackup
 import java.io.Closeable
 import java.util.UUID
 
@@ -203,9 +204,9 @@ internal class AppApi(
             it.confirm()
             runtime.job {
                 webdavCall {
-                    val endpoint = WebDAVEndpoint.fromSettings()
+                    val (endpoint, document) = webdavBackup()
                     val name = backupFileName().removeSuffix(".json") + ".zip"
-                    val bytes = encodeBackupArchive(backupDocument(profiles = true, rules = true, settings = true).toString(), BackupArchiveFormat.ZIP)
+                    val bytes = encodeBackupArchive(document.toString(), BackupArchiveFormat.ZIP)
                     webdav.upload(endpoint, name, bytes)
                     JSONObject().put("name", name).put("bytes", bytes.size)
                 }

@@ -10,8 +10,10 @@ import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import okhttp3.Response
+import org.json.JSONObject
+import xyz.nekobyte.nekobox.Key
 import xyz.nekobyte.nekobox.R
-import xyz.nekobyte.nekobox.database.DataStore
+import xyz.nekobyte.nekobox.database.preference.KeyValuePair
 import xyz.nekobyte.nekobox.ktx.MAX_BACKUP_BYTES
 import xyz.nekobyte.nekobox.ktx.MAX_ENVELOPE_BYTES
 import xyz.nekobyte.nekobox.ktx.app
@@ -25,13 +27,19 @@ import kotlin.coroutines.resume
 internal class WebDAVException(val code: String, message: String) : IOException(message)
 
 /**
- * The saved WebDAV server, folder and login, read once: every request of one operation (check and upload, or list, pick and
- * download) goes to the endpoint it began with, even if the settings change meanwhile.
+ * The saved WebDAV server, folder and login, from one read of the settings: every request of one operation (check and
+ * upload, or list, pick and download) goes to the endpoint it began with, with the login saved for that server, even if
+ * the settings change meanwhile.
  */
 internal class WebDAVEndpoint(val server: HttpUrl, val folder: HttpUrl, val authorization: String) {
     companion object {
-        fun fromSettings(): WebDAVEndpoint {
-            val server = DataStore.webdavServer?.takeIf { it.isNotBlank() }
+        suspend fun fromSettings() = of(savedSettings())
+
+        /** The endpoint [settings] name. An empty folder keeps the one backups have used for it. */
+        fun of(settings: List<KeyValuePair>): WebDAVEndpoint {
+            val saved = settings.associateBy { it.key }
+            fun text(key: String) = saved[key]?.string
+            val server = text(Key.WEBDAV_SERVER)?.takeIf { it.isNotBlank() }
                 ?: throw WebDAVException("not_configured", app.getString(R.string.webdav_server_empty))
             val url = try {
                 WebDAVSecurity.requireSecureUrl(server)
@@ -41,10 +49,17 @@ internal class WebDAVEndpoint(val server: HttpUrl, val folder: HttpUrl, val auth
             if (url.username.isNotEmpty() || url.password.isNotEmpty() || url.query != null || url.fragment != null) {
                 throw WebDAVException("invalid_parameters", app.getString(R.string.webdav_url_parts))
             }
-            val folder = url.newBuilder().apply { DataStore.webdavFolder.forEach { addPathSegment(it) } }.build()
-            return WebDAVEndpoint(url, folder, Credentials.basic(DataStore.webdavUsername.orEmpty(), DataStore.webdavPassword.orEmpty()))
+            val path = (text(Key.WEBDAV_PATH) ?: "NekoBox").trim('/').takeIf { it.isNotEmpty() } ?: "Nekobox"
+            val folder = url.newBuilder().apply { path.split('/').filter { it.isNotEmpty() }.forEach { addPathSegment(it) } }.build()
+            return WebDAVEndpoint(url, folder, Credentials.basic(text(Key.WEBDAV_USERNAME).orEmpty(), text(Key.WEBDAV_PASSWORD).orEmpty()))
         }
     }
+}
+
+/** A full backup and the WebDAV endpoint it goes to, both from one read of the saved settings. */
+internal suspend fun webdavBackup(): Pair<WebDAVEndpoint, JSONObject> {
+    val settings = savedSettings()
+    return WebDAVEndpoint.of(settings) to backupDocument(profiles = true, rules = true, settings = true, settingsRows = settings)
 }
 
 /** The one WebDAV client of the Backup screen, the WebDAV settings and the local API. HTTPS only, no redirects. */

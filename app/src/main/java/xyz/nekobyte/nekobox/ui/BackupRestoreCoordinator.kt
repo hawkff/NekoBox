@@ -229,13 +229,12 @@ internal object DatabaseBackupRestoreOperations : BackupRestoreOperations {
     }
 }
 
-/** The document every backup writes: export, share, WebDAV and the local API. */
-internal suspend fun backupDocument(profiles: Boolean, rules: Boolean, settings: Boolean): JSONObject {
-    if (settings) {
-        // configurationStore writes are async write-through; drain pending commits so a
-        // just-changed setting is present in the backup rather than only in the live snapshot.
-        DataStore.configurationStore.awaitWrites()
-    }
+/**
+ * The document every backup writes: export, share, WebDAV and the local API. [settingsRows] is one read of the saved
+ * settings when the caller already made it ([savedSettings]); otherwise the settings are read here.
+ */
+internal suspend fun backupDocument(profiles: Boolean, rules: Boolean, settings: Boolean, settingsRows: List<KeyValuePair>? = null): JSONObject {
+    val settingsSection = if (settings) settingsRows ?: savedSettings() else null
     // Profiles, groups and rules from one read transaction: a group deleted meanwhile cannot leave its profiles behind.
     var groups = emptyList<ProxyGroup>()
     var ruleList = emptyList<RuleEntity>()
@@ -251,8 +250,17 @@ internal suspend fun backupDocument(profiles: Boolean, rules: Boolean, settings:
             put("groups", BackupFormatV2.encodeGroups(groups))
         }
         if (rules) put("rules", BackupFormatV2.encodeRules(ruleList))
-        if (settings) put("settings", BackupFormatV2.encodeSettings(PublicDatabase.kvPairDao.all()))
+        if (settingsSection != null) put("settings", BackupFormatV2.encodeSettings(settingsSection))
     }
+}
+
+/**
+ * The saved settings in one read of the settings table, every pending write included: configurationStore writes are
+ * async write-through, so they are drained first.
+ */
+internal suspend fun savedSettings(): List<KeyValuePair> {
+    DataStore.configurationStore.awaitWrites()
+    return withContext(Dispatchers.IO) { PublicDatabase.kvPairDao.all() }
 }
 
 /**

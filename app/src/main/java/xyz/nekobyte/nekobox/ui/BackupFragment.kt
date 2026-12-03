@@ -423,10 +423,10 @@ class BackupFragment : NamedFragment(R.layout.layout_backup) {
             try {
                 val protection = BackupPasswordDialog.askNew(activity, R.string.backup_export_title, allowUnencrypted = true) ?: return@launch
                 withContext(Dispatchers.IO) {
-                    val endpoint = WebDAVEndpoint.fromSettings()
+                    val (endpoint, document) = webdavBackup()
                     // Encrypted backups are JSON; unencrypted uploads stay zipped.
                     val name = if (protection is ExportProtection.Password) backupFileName() else backupFileName().removeSuffix(".json") + ".zip"
-                    webdav.upload(endpoint, name, doBackup(true, true, true, protection, BackupArchiveFormat.ZIP))
+                    webdav.upload(endpoint, name, backupFile(document, protection, BackupArchiveFormat.ZIP))
                 }
                 MessageStore.showMessage(activity, R.string.webdav_backup_success)
             } catch (e: CancellationException) {
@@ -486,9 +486,9 @@ class BackupFragment : NamedFragment(R.layout.layout_backup) {
         rule: Boolean,
         setting: Boolean,
         protection: ExportProtection,
-        plainFormat: BackupArchiveFormat = BackupArchiveFormat.JSON,
-    ): ByteArray {
-        val document = backupDocument(profile, rule, setting)
+    ): ByteArray = backupFile(backupDocument(profile, rule, setting), protection, BackupArchiveFormat.JSON)
+
+    private fun backupFile(document: JSONObject, protection: ExportProtection, plainFormat: BackupArchiveFormat): ByteArray {
         return when (protection) {
             is ExportProtection.Password -> encryptBackup(document, protection.password).toString().toByteArray(Charsets.UTF_8)
             ExportProtection.Unencrypted -> encodeBackupArchive(document.toStringPretty(), plainFormat)
