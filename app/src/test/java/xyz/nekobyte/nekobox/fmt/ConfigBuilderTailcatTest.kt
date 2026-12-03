@@ -180,6 +180,24 @@ class ConfigBuilderTailcatTest {
         assertToast(app.getString(R.string.tailcat_needs_vpn))
     }
 
+    // Below Android 10 the core takes a connection's app from procfs by its local address alone.
+    @Test
+    @Config(sdk = [28])
+    fun beforeAndroid10_vpnRunsNothingAndRefusesTheNames() {
+        val mac = tailcat("Mac", "test.ssh", exitNode = true)
+        rules(RuleEntity(domains = "exit.example", outbound = mac.id))
+        val result = build()
+        val root = JSONObject(result.config)
+        assertTrue(outbounds(root).none { it.getString("type") == "tailcat" })
+        assertTrue(result.tailcatSidecars.isEmpty())
+        assertTrue(result.tailcatUids.isEmpty())
+        assertTrue(routeRules(root).none { it.has("user_id") })
+        assertJson(D3, dnsRules(root)[0])
+        assertJson(RESERVED_ROUTE, routeRules(root)[1])
+        assertEquals("reject", routeRules(root).single { it.toString().contains("exit.example") }.getString("action"))
+        assertToast(app.getString(R.string.tailcat_needs_android_10))
+    }
+
     @Test
     fun profileWithoutApps_stillReservesTheNames() {
         tailcat("Mac")

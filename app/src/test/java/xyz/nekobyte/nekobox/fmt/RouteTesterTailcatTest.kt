@@ -133,6 +133,16 @@ class RouteTesterTailcatTest {
         assertEquals(RouteDecision.Rule(0, TailcatOutcome.NeedsVpn), tester.test(listOf(rule), RouteProbe("exit.example")).decision)
     }
 
+    // ConfigBuilderTailcatTest.beforeAndroid10_vpnRunsNothingAndRefusesTheNames.
+    @Test
+    @Config(sdk = [28])
+    fun beforeAndroid10_refusesTheNamesAndTheRules() {
+        val tester = tester(mac to bean("test.ssh", exitNode = true))
+        assertEquals(RouteDecision.TailcatName(TailcatOutcome.Reserved), tester.server("test.ssh"))
+        val rule = RuleEntity(enabled = true, domains = "exit.example", outbound = mac)
+        assertEquals(RouteDecision.Rule(0, TailcatOutcome.NotRunning(mac)), tester.test(listOf(rule), RouteProbe("exit.example", packageName = "test.ssh")).decision)
+    }
+
     // ConfigBuilderTailcatTest.profileWithoutApps_stillReservesTheNames.
     @Test
     fun profileWithoutApps_stillReservesTheNames() {

@@ -100,7 +100,7 @@ class TailcatInertTest {
             down.id to sidecar(TailcatSidecarProcess.Problem.Down, config, down.id),
             serving.id to sidecar(null, config, serving.id),
         )
-        val inert = inertTailcatProfiles(config, processes, emptyList())
+        val inert = inertTailcatProfiles(config, processes, emptyMap())
         assertEquals(
             mapOf(
                 mac.id to TailcatInert("Mac", app.getString(R.string.tailcat_key_busy)),
@@ -126,7 +126,7 @@ class TailcatInertTest {
         val first = tailcat("Mac privkey:" + "1".repeat(16), "test.ssh", key = "1")
         val twin = tailcat("Twin tcEXAMPLEonlyNOTaREALaddress" + "B".repeat(40), "test.term", key = "1")
         val config = ConfigBuilderTestEnv.io { buildConfig(main) }
-        val inert = inertTailcatProfiles(config, emptyMap(), emptyList())
+        val inert = inertTailcatProfiles(config, emptyMap(), emptyMap())
         assertEquals(TailcatInert("#${first.id}", app.getString(R.string.tailcat_key_busy)), inert[first.id])
         assertEquals(TailcatInert("#${twin.id}", app.getString(R.string.tailcat_key_shared, "#${first.id}")), inert[twin.id])
         assertEquals("Mac", tailcatLabel(ProxyEntity(id = 3).putBean(TailcatBean().apply { name = "Mac" })))
@@ -137,11 +137,24 @@ class TailcatInertTest {
     fun proxyOnlyModeNamesTheProfilesWithApps() {
         DataStore.serviceMode = Key.MODE_PROXY
         val mac = tailcat("Mac", "test.ssh")
+        assertEquals(emptyMap<Long, TailcatInert>(), unservedTailcatProfiles(listOf(mac), vpn = true))
         val config = ConfigBuilderTestEnv.io { buildConfig(main) }
         assertEquals(emptyMap<Long, Any>(), config.tailcatSidecars)
         assertEquals(
             mapOf(mac.id to TailcatInert("Mac", app.getString(R.string.tailcat_needs_vpn))),
-            inertTailcatProfiles(config, emptyMap(), listOf(mac)),
+            inertTailcatProfiles(config, emptyMap(), unservedTailcatProfiles(listOf(mac), vpn = false)),
+        )
+    }
+
+    @Test
+    @Config(sdk = [28])
+    fun beforeAndroid10TheVpnNamesTheProfilesWithApps() {
+        val mac = tailcat("Mac", "test.ssh")
+        val config = ConfigBuilderTestEnv.io { buildConfig(main) }
+        assertEquals(emptyMap<Long, Any>(), config.tailcatSidecars)
+        assertEquals(
+            mapOf(mac.id to TailcatInert("Mac", app.getString(R.string.tailcat_needs_android_10))),
+            inertTailcatProfiles(config, emptyMap(), unservedTailcatProfiles(listOf(mac), vpn = true)),
         )
     }
 }

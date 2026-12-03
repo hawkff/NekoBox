@@ -1,10 +1,12 @@
 package xyz.nekobyte.nekobox.fmt.tailcat
 
+import android.os.Build
 import com.google.gson.JsonArray
 import com.google.gson.JsonElement
 import com.google.gson.JsonNull
 import com.google.gson.JsonObject
 import com.google.gson.JsonPrimitive
+import xyz.nekobyte.nekobox.R
 import xyz.nekobyte.nekobox.SingBoxOptions.DNSRule_DefaultOptions
 import xyz.nekobyte.nekobox.SingBoxOptions.Rule_DefaultOptions
 
@@ -32,6 +34,17 @@ object TailcatConfig {
 
     /** Returned by [boundaryBreak] when what custom JSON changed is not one profile's: the reserved rules or the tunnel. */
     const val RESERVED = ""
+
+    /**
+     * Why no Tailcat profile serves its apps here, as a string resource; null when they can be served. Only the VPN tells
+     * apps apart, and before Android 10 the core finds a connection's app in procfs by its local address alone, which
+     * two connections can share.
+     */
+    fun unservedReason(vpn: Boolean): Int? = when {
+        Build.VERSION.SDK_INT < Build.VERSION_CODES.Q -> R.string.tailcat_needs_android_10
+        !vpn -> R.string.tailcat_needs_vpn
+        else -> null
+    }
 
     class Sockets(val socket: String, val dnsSocket: String)
 

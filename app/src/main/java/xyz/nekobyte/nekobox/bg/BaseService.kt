@@ -226,7 +226,7 @@ class BaseService {
         fun postTailcatInert() = runOnMainDispatcher {
             val proxy = proxy?.takeIf { state == State.Connected && it.isInitialized() }
             // A copy: a held sidecar is replaced on another thread.
-            tailcatBoard.publish(proxy?.let { inertTailcatProfiles(it.config, synchronized(it.tailcatProcesses) { HashMap(it.tailcatProcesses) }, it.tailcatWithoutVpn, it.tailcatHeld) }.orEmpty())
+            tailcatBoard.publish(proxy?.let { inertTailcatProfiles(it.config, synchronized(it.tailcatProcesses) { HashMap(it.tailcatProcesses) }, it.tailcatUnserved, it.tailcatHeld) }.orEmpty())
         }
 
         fun changeState(s: State, msg: String? = null) {

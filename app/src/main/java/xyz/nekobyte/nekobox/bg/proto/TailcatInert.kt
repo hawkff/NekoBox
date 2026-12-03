@@ -65,14 +65,19 @@ internal object TailcatAdmission {
 /** Why a profile's sidecar is held stopped: a package change that touches its apps is being applied, or packages cannot be read. */
 enum class TailcatHold { Applying, Unavailable }
 
+/** The profiles of [tailcat] with apps that [vpn] mode, or this Android version, leaves out (TailcatConfig.unservedReason), and why. */
+internal fun unservedTailcatProfiles(tailcat: List<ProxyEntity>, vpn: Boolean): Map<Long, TailcatInert> {
+    val reason = TailcatConfig.unservedReason(vpn) ?: return emptyMap()
+    return tailcat.filter { (it.requireBean() as? TailcatBean)?.apps.isNullOrEmpty() == false }.associate { it.id to TailcatInert(tailcatLabel(it), app.getString(reason)) }
+}
+
 /**
  * Plan 4.6: why each Tailcat profile the service runs, or would run in VPN mode, does not serve its apps now, by
- * profile id. [config], [processes] and [held] are the running core's; [withoutVpn] the profiles with apps that
- * proxy-only mode leaves out. A profile still starting or serving has no entry.
+ * profile id. [config], [processes] and [held] are the running core's; [unserved] is [unservedTailcatProfiles]. A
+ * profile still starting or serving has no entry.
  */
-internal fun inertTailcatProfiles(config: ConfigBuildResult, processes: Map<Long, TailcatSidecarProcess>, withoutVpn: List<ProxyEntity>, held: Map<Long, TailcatHold> = emptyMap()): Map<Long, TailcatInert> {
-    val inert = LinkedHashMap<Long, TailcatInert>()
-    for (profile in withoutVpn) inert[profile.id] = TailcatInert(tailcatLabel(profile), app.getString(R.string.tailcat_needs_vpn))
+internal fun inertTailcatProfiles(config: ConfigBuildResult, processes: Map<Long, TailcatSidecarProcess>, unserved: Map<Long, TailcatInert>, held: Map<Long, TailcatHold> = emptyMap()): Map<Long, TailcatInert> {
+    val inert = LinkedHashMap(unserved)
     fun profileOf(tag: String) = config.trafficMap[tag]?.singleOrNull()?.takeIf { it.requireBean() is TailcatBean }
     // By id: the screens list them in a stable order, whatever the tags.
     for ((id, tag) in config.profileTagMap.toSortedMap()) {

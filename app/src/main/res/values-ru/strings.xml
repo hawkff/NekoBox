@@ -802,6 +802,7 @@
     <string name="tailscale_only_tcp_443_sum">Передавать весь трафик между узлами через ретранслятор по TCP 443 без UDP. Нужно для цепочки перед Tailscale, иначе прямые соединения с узлами уходят с этого устройства.</string>
     <string name="tailcat_not_selectable">Tailcat работает рядом с выбранным профилем. Его приложения подключаются к нему сами.</string>
     <string name="tailcat_needs_vpn">Tailcat нужен режим VPN: на локальном порту прокси приложения не различить.</string>
+    <string name="tailcat_needs_android_10">Tailcat нужен Android 10 или новее: на старых версиях не определить, какому приложению принадлежит соединение.</string>
     <string name="tailcat_full_config">Профили Tailcat не работают рядом с полной пользовательской конфигурацией.</string>
     <string name="tailcat_app_conflict">%1$s уже есть в приложениях профиля %2$s.</string>
     <string name="tailcat_key_shared">Ключ этого устройства уже использует профиль %s.</string>

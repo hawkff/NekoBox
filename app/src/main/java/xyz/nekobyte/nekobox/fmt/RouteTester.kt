@@ -384,7 +384,8 @@ class RouteTester(private val settings: RouteSettings, private val matchDestinat
          * and the first of two profiles with one device key, whose sidecar alone runs.
          */
         fun tailcatTargets(profiles: List<Pair<Long, TailcatBean>>, packageUids: Map<String, Int>): Map<Long, TailcatTarget> {
-            val grants = TailcatConfig.grants(profiles.filter { (_, bean) -> !bean.apps.isNullOrEmpty() }, packageUids).byProfile
+            // Where even the VPN serves no Tailcat profile, as the config builder grants none.
+            val grants = if (TailcatConfig.unservedReason(vpn = true) != null) emptyMap() else TailcatConfig.grants(profiles.filter { (_, bean) -> !bean.apps.isNullOrEmpty() }, packageUids).byProfile
             val keys = HashMap<String, Long>()
             return profiles.associate { (id, bean) ->
                 val shared = if (id in grants) TailcatConfig.identity(bean)?.let { keys.putIfAbsent(it, id) } else null
