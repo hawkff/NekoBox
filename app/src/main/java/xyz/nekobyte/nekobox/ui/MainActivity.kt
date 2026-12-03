@@ -41,6 +41,7 @@ import xyz.nekobyte.nekobox.aidl.TrafficData
 import xyz.nekobyte.nekobox.api.ApiUi
 import xyz.nekobyte.nekobox.api.LocalApiAccess
 import xyz.nekobyte.nekobox.bg.AppUpdates
+import xyz.nekobyte.nekobox.bg.AutoBackupWorker
 import xyz.nekobyte.nekobox.bg.BaseService
 import xyz.nekobyte.nekobox.bg.NekoBoxConnection
 import xyz.nekobyte.nekobox.bg.NetworkAutomationService
@@ -168,7 +169,8 @@ class MainActivity :
 
         // Not when Recents reopens a task the notification started: that offer was answered.
         val fromHistory = (intent?.flags ?: 0) and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0
-        if (intent?.action == Intent.ACTION_VIEW || (intent?.action == AppUpdates.ACTION_OFFER && savedInstanceState == null && !fromHistory)) {
+        val fromNotification = savedInstanceState == null && !fromHistory
+        if (intent?.action == Intent.ACTION_VIEW || (intent?.action in setOf(AppUpdates.ACTION_OFFER, AutoBackupWorker.ACTION_OPEN_BACKUP) && fromNotification)) {
             onNewIntent(intent)
         }
 
@@ -295,6 +297,12 @@ class MainActivity :
             // The notification's Update action leaves it showing.
             NotificationManagerCompat.from(this).cancel(AppUpdates.NOTIFICATION_TAG, 0)
             checkForUpdate()
+            return
+        }
+        if (intent.action == AutoBackupWorker.ACTION_OPEN_BACKUP) {
+            displayFragmentWithId(R.id.nav_tools)
+            supportFragmentManager.executePendingTransactions()
+            (supportFragmentManager.findFragmentByTag(ToolsFragment::class.java.name) as? ToolsFragment)?.showBackup()
             return
         }
         val uri = intent.data ?: return

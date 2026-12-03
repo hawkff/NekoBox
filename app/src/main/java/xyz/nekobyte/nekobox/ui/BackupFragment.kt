@@ -4,6 +4,7 @@ import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
+import android.provider.DocumentsContract
 import android.provider.OpenableColumns
 import android.text.format.DateUtils
 import android.view.View
@@ -17,6 +18,7 @@ import androidx.core.content.FileProvider
 import androidx.core.view.isVisible
 import androidx.fragment.app.FragmentActivity
 import androidx.lifecycle.lifecycleScope
+import com.google.android.material.color.MaterialColors
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.google.android.material.snackbar.Snackbar
 import kotlinx.coroutines.CancellationException
@@ -30,6 +32,7 @@ import org.json.JSONObject
 import xyz.nekobyte.nekobox.BuildConfig
 import xyz.nekobyte.nekobox.NekoBox
 import xyz.nekobyte.nekobox.R
+import xyz.nekobyte.nekobox.bg.AutoBackupWorker
 import xyz.nekobyte.nekobox.database.*
 import xyz.nekobyte.nekobox.databinding.LayoutBackupBinding
 import xyz.nekobyte.nekobox.databinding.LayoutImportBinding
@@ -108,6 +111,7 @@ class BackupFragment : NamedFragment(R.layout.layout_backup) {
     override fun onResume() {
         super.onResume()
         showCopies()
+        showAutoBackup()
     }
 
     var content = ""
@@ -236,6 +240,150 @@ class BackupFragment : NamedFragment(R.layout.layout_backup) {
         }
 
         setupWebDAV(binding)
+        setupAutoBackup(binding)
+    }
+
+    // What the folder picker was opened for: turning automatic backups on, or moving them.
+    private var pickingFolderToEnable = false
+    private val autoBackupFolder = registerForActivityResult(ActivityResultContracts.OpenDocumentTree()) { tree ->
+        val enable = pickingFolderToEnable
+        if (tree == null) {
+            showAutoBackup()
+            return@registerForActivityResult
+        }
+        val activity = requireActivity()
+        val resolver = activity.contentResolver
+        resolver.takePersistableUriPermission(tree, Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
+        viewLifecycleOwner.lifecycleScope.launch {
+            try {
+                if (enable) {
+                    val protection = BackupPasswordDialog.askNew(activity, R.string.auto_backup_password_title, allowUnencrypted = false) as? ExportProtection.Password
+                    if (protection == null) {
+                        releaseFolder(tree.toString())
+                        return@launch
+                    }
+                    withProgress(R.string.auto_backup_switch) { AutoBackups.of(activity).enable(tree.toString(), protection.password) }
+                    AutoBackupWorker.scheduleAll(activity)
+                } else {
+                    val old = withContext(Dispatchers.IO) { AutoBackups.of(activity).changeFolder(tree.toString()) }
+                    if (old != null && old != tree.toString()) releaseFolder(old)
+                    AutoBackupWorker.runNow(activity, force = false)
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Logs.w(e)
+                MessageStore.showMessage(activity, e.readableMessage)
+            } finally {
+                showAutoBackup()
+            }
+        }
+    }
+
+    private fun releaseFolder(tree: String) {
+        runCatching {
+            app.contentResolver.releasePersistableUriPermission(Uri.parse(tree), Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
+        }.onFailure { Logs.w(it) }
+    }
+
+    /** Runs [block] off the main thread behind a progress dialog (deriving a key takes a moment). */
+    private suspend fun <T> withProgress(@StringRes text: Int, block: suspend () -> T): T {
+        val binding = LayoutProgressBinding.inflate(layoutInflater)
+        binding.content.setText(text)
+        val dialog = AlertDialog.Builder(requireActivity()).setView(binding.root).setCancelable(false).show()
+        try {
+            return withContext(Dispatchers.IO) { block() }
+        } finally {
+            dialog.dismiss()
+        }
+    }
+
+    /** On: pick a folder, then the password. Off: forget the state and the device key, release the folder. */
+    private fun onAutoBackupSwitch(on: Boolean) {
+        val activity = requireActivity()
+        if (on) {
+            pickingFolderToEnable = true
+            autoBackupFolder.launch(null)
+        } else {
+            viewLifecycleOwner.lifecycleScope.launch {
+                val tree = withContext(Dispatchers.IO) { AutoBackups.of(activity).disable() }
+                tree?.let(::releaseFolder)
+                AutoBackupWorker.cancelAll(activity)
+                showAutoBackup()
+            }
+        }
+    }
+
+    private fun setupAutoBackup(binding: LayoutBackupBinding) {
+        val activity = requireActivity()
+        binding.autoBackupFolder.setOnClickListener {
+            pickingFolderToEnable = false
+            autoBackupFolder.launch(null)
+        }
+        binding.autoBackupNow.setOnClickListener {
+            AutoBackupWorker.runNow(activity, force = true)
+            showMessage(R.string.auto_backup_queued)
+        }
+        binding.autoBackupKeep.setOnClickListener {
+            val choices = AutoBackups.KEEP_CHOICES
+            val current = AutoBackups.of(activity).status()?.keep ?: AutoBackups.DEFAULT_KEEP
+            MaterialAlertDialogBuilder(activity)
+                .setSingleChoiceItems(choices.map { resources.getQuantityString(R.plurals.auto_backup_keep, it, it) }.toTypedArray(), choices.indexOf(current)) { dialog, which ->
+                    dialog.dismiss()
+                    viewLifecycleOwner.lifecycleScope.launch {
+                        withContext(Dispatchers.IO) { AutoBackups.of(activity).setKeep(choices[which]) }
+                        AutoBackupWorker.runNow(activity, force = false)
+                        showAutoBackup()
+                    }
+                }
+                .setNegativeButton(android.R.string.cancel, null)
+                .show()
+        }
+        binding.autoBackupPassword.setOnClickListener {
+            viewLifecycleOwner.lifecycleScope.launch {
+                try {
+                    val protection = BackupPasswordDialog.askNew(activity, R.string.auto_backup_password_title, allowUnencrypted = false) as? ExportProtection.Password ?: return@launch
+                    withProgress(R.string.auto_backup_password_title) { AutoBackups.of(activity).changePassword(protection.password) }
+                    AutoBackupWorker.runNow(activity, force = false)
+                    showMessage(R.string.auto_backup_password_changed)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    Logs.w(e)
+                    MessageStore.showMessage(activity, e.readableMessage)
+                } finally {
+                    showAutoBackup()
+                }
+            }
+        }
+        // A run that ends shows its result.
+        AutoBackupWorker.runs(activity).observe(viewLifecycleOwner) { showAutoBackup() }
+        showAutoBackup()
+    }
+
+    /** The automatic backup card from the saved state: switch, folder, kept count and the last result. */
+    private fun showAutoBackup() {
+        val root = view ?: return
+        val binding = LayoutBackupBinding.bind(root)
+        val status = AutoBackups.of(requireContext()).status()
+        binding.autoBackupSwitch.setOnCheckedChangeListener(null)
+        binding.autoBackupSwitch.isChecked = status != null
+        binding.autoBackupSwitch.setOnCheckedChangeListener { _, on -> onAutoBackupSwitch(on) }
+        binding.autoBackupOptions.isVisible = status != null
+        binding.autoBackupStatus.isVisible = status != null
+        if (status == null) return
+        fun at(time: Long) = DateUtils.getRelativeTimeSpanString(time, System.currentTimeMillis(), DateUtils.MINUTE_IN_MILLIS)
+        val folder = getString(R.string.auto_backup_in_folder, runCatching { DocumentsContract.getTreeDocumentId(Uri.parse(status.folder)) }.getOrDefault(status.folder))
+        val result = when {
+            status.failure != null -> getString(R.string.auto_backup_last_failed, at(status.failureTime ?: 0), status.failure)
+            status.lastSuccess != null -> getString(R.string.auto_backup_last, at(status.lastSuccess))
+            else -> getString(R.string.auto_backup_none)
+        }
+        binding.autoBackupStatus.text = "$folder\n$result"
+        binding.autoBackupStatus.setTextColor(
+            MaterialColors.getColor(binding.autoBackupStatus, if (status.failure != null) com.google.android.material.R.attr.colorError else android.R.attr.textColorSecondary),
+        )
+        binding.autoBackupKeep.text = resources.getQuantityString(R.plurals.auto_backup_keep, status.keep, status.keep)
     }
 
     private fun setupWebDAV(binding: LayoutBackupBinding) {

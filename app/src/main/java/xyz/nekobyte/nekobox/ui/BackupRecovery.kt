@@ -179,19 +179,8 @@ internal class BackupRecovery(
         val copied = (0 until (profiles?.length() ?: 0)).map { profiles!!.getJSONObject(it) }
             .filter { it.getInt("type") == ProxyEntity.TYPE_TAILCAT && !it.optBoolean("archived") }.associate { it.getLong("id") to it.getString("bean") }
         check(copied == tailcat) { "A Tailcat profile changed while the restore was prepared. Retry the restore." }
-        // A stored setting that no longer reads could never be restored, and the settings cache cannot hold it: it stays
-        // out of the copy, as device-only rows do, instead of refusing every restore.
-        current.optJSONArray("settings")?.let { settings ->
-            val readable = JSONArray()
-            for (index in 0 until settings.length()) {
-                val row = settings.opt(index)
-                if (row is JSONObject && runCatching { BackupFormatV2.decodeSetting(row).validateValue() }.isSuccess) readable.put(row)
-            }
-            val dropped = settings.length() - readable.length()
-            if (dropped > 0) {
-                Logs.w("$dropped stored settings do not read; the copy made before the restore leaves them out")
-                current.put("settings", readable)
-            }
+        dropUnreadableSettings(current).takeIf { it > 0 }?.let { dropped ->
+            Logs.w("$dropped stored settings do not read; the copy made before the restore leaves them out")
         }
         val bytes = current.toString().toByteArray(Charsets.UTF_8)
         val limit = copyLimit - COPY_HEADROOM

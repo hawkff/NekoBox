@@ -255,6 +255,23 @@ internal suspend fun backupDocument(profiles: Boolean, rules: Boolean, settings:
     }
 }
 
+/**
+ * Leaves the stored settings of [document] that no longer read out of it: they could never be restored, and the settings
+ * cache cannot hold them. Copies made before a restore and automatic backups leave them out, as device-only rows, instead
+ * of refusing to be made. Returns how many it left out.
+ */
+internal fun dropUnreadableSettings(document: JSONObject): Int {
+    val settings = document.optJSONArray("settings") ?: return 0
+    val readable = JSONArray()
+    for (index in 0 until settings.length()) {
+        val row = settings.opt(index)
+        if (row is JSONObject && runCatching { BackupFormatV2.decodeSetting(row).validateValue() }.isSuccess) readable.put(row)
+    }
+    val dropped = settings.length() - readable.length()
+    if (dropped > 0) document.put("settings", readable)
+    return dropped
+}
+
 /** A backup document of all sections, as the copy made before a restore holds them. */
 internal fun backupDocumentOf(profiles: List<ProxyEntity>, groups: List<ProxyGroup>, rules: List<RuleEntity>, settings: List<KeyValuePair>): JSONObject = JSONObject().put("version", BackupFormatV2.versionFor(profiles))
     .put("profiles", BackupFormatV2.encodeProfiles(profiles))

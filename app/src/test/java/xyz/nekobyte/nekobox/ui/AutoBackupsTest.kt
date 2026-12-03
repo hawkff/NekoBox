@@ -1,0 +1,319 @@
+package xyz.nekobyte.nekobox.ui
+
+import android.app.Application
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withContext
+import org.json.JSONArray
+import org.json.JSONObject
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertThrows
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.TemporaryFolder
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
+import org.robolectric.annotation.Config
+import xyz.nekobyte.nekobox.R
+import xyz.nekobyte.nekobox.database.ProxyEntity
+import xyz.nekobyte.nekobox.database.ProxyGroup
+import xyz.nekobyte.nekobox.database.RuleEntity
+import xyz.nekobyte.nekobox.database.preference.KeyValuePair
+import xyz.nekobyte.nekobox.fmt.ConfigBuilderTestEnv
+import xyz.nekobyte.nekobox.fmt.socks.SOCKSBean
+import java.io.File
+import java.io.IOException
+import java.security.MessageDigest
+import java.security.SecureRandom
+import javax.crypto.AEADBadTagException
+import javax.crypto.Cipher
+import javax.crypto.spec.GCMParameterSpec
+import javax.crypto.spec.SecretKeySpec
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [35], application = Application::class)
+class AutoBackupsTest {
+    @get:Rule
+    val temporary = TemporaryFolder()
+
+    private val treeA = "content://fake/tree/A"
+    private val treeB = "content://fake/tree/B"
+
+    /** A picked folder: documents by uri, in creation order; another installation may write into it too. */
+    private class FakeFolder : AutoBackupFolder {
+        val files = linkedMapOf<String, ByteArray>()
+        var writable = true
+        var damageReads = false
+        val deleted = mutableListOf<String>()
+        override fun canWrite(tree: String) = writable
+        override fun create(tree: String, name: String): String {
+            val uri = "$tree/$name"
+            if (uri in files) throw IOException("exists")
+            files[uri] = ByteArray(0)
+            return uri
+        }
+        override fun write(document: String, bytes: ByteArray) {
+            files[document] = bytes
+        }
+        override fun read(document: String, limit: Long): ByteArray = files.getValue(document).let { if (damageReads) it.copyOf(it.size - 1) else it }
+        override fun isFile(document: String) = document in files
+        override fun delete(document: String) {
+            files.remove(document)
+            deleted += document
+        }
+        fun inTree(tree: String) = files.keys.filter { it.startsWith("$tree/") }
+    }
+
+    /** The Keystore: one AES key per wrap, the associated data checked like GCM does. */
+    private class FakeKeys : AutoBackupKeyWrap {
+        var key: ByteArray? = null
+        var unavailable = false
+        override fun wrap(key: ByteArray, aad: ByteArray): Pair<ByteArray, ByteArray> {
+            val device = ByteArray(32).also(SecureRandom()::nextBytes).also { this.key = it }
+            val iv = ByteArray(12).also(SecureRandom()::nextBytes)
+            val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+            cipher.init(Cipher.ENCRYPT_MODE, SecretKeySpec(device, "AES"), GCMParameterSpec(128, iv))
+            cipher.updateAAD(aad)
+            return iv to cipher.doFinal(key)
+        }
+        override fun unwrap(iv: ByteArray, wrapped: ByteArray, aad: ByteArray): ByteArray {
+            if (unavailable) throw AutoBackupKeyUnavailableException(IllegalStateException("keystore busy"))
+            val device = key ?: throw AutoBackupKeyLostException(null)
+            val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+            cipher.init(Cipher.DECRYPT_MODE, SecretKeySpec(device, "AES"), GCMParameterSpec(128, iv))
+            cipher.updateAAD(aad)
+            return try {
+                cipher.doFinal(wrapped)
+            } catch (e: AEADBadTagException) {
+                throw AutoBackupKeyLostException(e)
+            }
+        }
+        override fun delete() {
+            key = null
+        }
+    }
+
+    private lateinit var folder: FakeFolder
+    private lateinit var keys: FakeKeys
+    private lateinit var stateFile: File
+    private var document = document("first-rule")
+    private var now = 1_800_000_000_000L
+    // Stands in for libcore's scrypt.
+    private fun derive(password: String, salt: ByteArray): ByteArray = MessageDigest.getInstance("SHA-256").digest(password.toByteArray() + salt)
+
+    private fun backups(snapshot: suspend () -> JSONObject = { JSONObject(document.toString()) }) = AutoBackups(stateFile, folder, keys, snapshot, ::derive) { now }
+
+    private fun <T> io(block: suspend () -> T): T = runBlocking { withContext(Dispatchers.IO) { block() } }
+
+    private fun document(ruleName: String, traffic: Long = 0L) = JSONObject().put("version", BackupFormatV2.VERSION)
+        .put(
+            "profiles",
+            BackupFormatV2.encodeProfiles(
+                listOf(
+                    ProxyEntity(id = 10L, groupId = 20L, tx = traffic, rx = traffic, ping = traffic.toInt()).apply {
+                        putBean(SOCKSBean().apply { serverAddress = "192.0.2.10"; serverPort = 1080; name = "fixture"; initializeDefaultValues() })
+                    },
+                ),
+            ),
+        )
+        .put("groups", BackupFormatV2.encodeGroups(listOf(ProxyGroup(id = 20L, name = "fixture-group"))))
+        .put("rules", BackupFormatV2.encodeRules(listOf(RuleEntity(id = 30L, name = ruleName, domains = "example.invalid"))))
+        .put("settings", BackupFormatV2.encodeSettings(listOf(KeyValuePair("ordinary-setting").put("value"))))
+
+    private fun open(uri: String, password: String) = BackupEnvelope.decrypt(parseBackupJson(folder.files.getValue(uri))) { salt -> derive(password, salt) }
+
+    private fun state() = JSONObject(stateFile.readText())
+
+    @Before
+    fun setup() {
+        ConfigBuilderTestEnv.reset()
+        folder = FakeFolder()
+        keys = FakeKeys()
+        stateFile = File(temporary.root, "auto-backup.json")
+    }
+
+    @Test
+    fun aBackupOpensWithThePasswordAloneEvenAfterTheDeviceKeyIsGone() {
+        io { backups().enable(treeA, "long passphrase one") }
+        val written = io { backups().run() } as AutoBackupOutcome.Written
+        assertEquals("first-rule", open(written.document, "long passphrase one").getJSONArray("rules").getJSONObject(0).getString("name"))
+        assertThrows(WrongBackupPasswordException::class.java) { open(written.document, "another passphrase") }
+        keys.delete()
+        assertEquals(BackupFormatV2.VERSION, open(written.document, "long passphrase one").getInt("version"))
+        // Without the device key no new backup is written, and the failure says what to do.
+        val failed = io { backups().run(force = true) } as AutoBackupOutcome.Failed
+        assertFalse(failed.retry)
+        assertEquals(app().getString(R.string.auto_backup_key_lost), failed.reason)
+        assertEquals(1, folder.inTree(treeA).size)
+    }
+
+    @Test
+    fun onlyAChangeThatCountsWritesANewFile() {
+        io { backups().enable(treeA, "long passphrase one") }
+        assertTrue(io { backups().run() } is AutoBackupOutcome.Written)
+        document = document("first-rule", traffic = 12345L)
+        assertTrue(io { backups().run() } is AutoBackupOutcome.Unchanged)
+        document = document("renamed-rule", traffic = 12345L)
+        assertTrue(io { backups().run() } is AutoBackupOutcome.Written)
+        assertTrue(io { backups().run(force = true) } is AutoBackupOutcome.Written)
+        assertEquals(3, folder.inTree(treeA).size)
+        // A skipped run encrypts nothing.
+        assertEquals(3L, state().getJSONObject("epoch").getLong("encryptions"))
+    }
+
+    @Test
+    fun pruningDeletesOnlyThisInstallationsOldestFilesInWriteOrder() {
+        // Another installation's file, named as this one would name it, in the same folder.
+        val foreign = "$treeA/${AutoBackups.fileName(now - 10_000_000L, 1)}"
+        folder.files[foreign] = byteArrayOf(1)
+        io { backups().enable(treeA, "long passphrase one", keep = 3) }
+        val written = (1..5).map {
+            now += 1000
+            (io { backups().run(force = true) } as AutoBackupOutcome.Written).document
+        }
+        assertEquals(written.takeLast(3).toSet() + foreign, folder.inTree(treeA).toSet())
+        assertEquals(written.take(2), folder.deleted)
+        assertEquals(3, state().getJSONArray("documents").length())
+    }
+
+    @Test
+    fun aClockSetBackNeverPrunesTheBackupJustWritten() {
+        io { backups().enable(treeA, "long passphrase one", keep = 1) }
+        val first = (io { backups().run(force = true) } as AutoBackupOutcome.Written).document
+        now -= 86_400_000L
+        val second = (io { backups().run(force = true) } as AutoBackupOutcome.Written).document
+        assertEquals(listOf(second), folder.inTree(treeA))
+        assertEquals(listOf(first), folder.deleted)
+    }
+
+    @Test
+    fun aNewFolderGetsAFileAtOnceAndTheOldOneIsLeftAlone() {
+        io { backups().enable(treeA, "long passphrase one", keep = 1) }
+        val inA = (io { backups().run() } as AutoBackupOutcome.Written).document
+        assertEquals(treeA, io { backups().changeFolder(treeB) })
+        assertTrue(io { backups().run() } is AutoBackupOutcome.Written)
+        assertTrue(io { backups().run(force = true) } is AutoBackupOutcome.Written)
+        assertEquals(listOf(inA), folder.inTree(treeA))
+        assertEquals(1, folder.inTree(treeB).size)
+    }
+
+    @Test
+    fun aFailureStaysUntilAVerifiedBackupAndAFileThatDidNotReadBackIsRemoved() {
+        io { backups().enable(treeA, "long passphrase one") }
+        folder.damageReads = true
+        assertTrue(io { backups().run() } is AutoBackupOutcome.Failed)
+        assertTrue(folder.inTree(treeA).isEmpty())
+        assertNotNull(backups().status()!!.failure)
+        // Nothing changed, but the failure is not a backup: the next run writes again.
+        assertTrue(io { backups().run() } is AutoBackupOutcome.Failed)
+        folder.damageReads = false
+        assertTrue(io { backups().run() } is AutoBackupOutcome.Written)
+        assertNull(backups().status()!!.failure)
+        assertEquals(now, backups().status()!!.lastSuccess)
+    }
+
+    @Test
+    fun aLostFolderGrantOrAnUnavailableKeystoreFailsBeforeAnyFile() {
+        io { backups().enable(treeA, "long passphrase one") }
+        folder.writable = false
+        val lost = io { backups().run() } as AutoBackupOutcome.Failed
+        assertEquals(app().getString(R.string.auto_backup_folder_lost), lost.reason)
+        folder.writable = true
+        keys.unavailable = true
+        val busy = io { backups().run() } as AutoBackupOutcome.Failed
+        assertTrue(busy.retry)
+        assertTrue(folder.files.isEmpty())
+    }
+
+    @Test
+    fun theWrappedKeyOnlyUnwrapsForTheSaltItWasMadeFor() {
+        io { backups().enable(treeA, "long passphrase one") }
+        val state = state()
+        state.getJSONObject("epoch").put("salt", java.util.Base64.getUrlEncoder().withoutPadding().encodeToString(ByteArray(32)))
+        stateFile.writeText(state.toString())
+        val failed = io { backups().run() } as AutoBackupOutcome.Failed
+        assertEquals(app().getString(R.string.auto_backup_key_lost), failed.reason)
+        assertTrue(folder.files.isEmpty())
+    }
+
+    @Test
+    fun aKeyNearItsEncryptionLimitIsNotUsedAgain() {
+        io { backups().enable(treeA, "long passphrase one") }
+        val state = state()
+        state.getJSONObject("epoch").put("encryptions", AutoBackups.ENCRYPTION_LIMIT)
+        stateFile.writeText(state.toString())
+        assertTrue(io { backups().run(force = true) } is AutoBackupOutcome.Failed)
+        io { backups().changePassword("long passphrase two") }
+        assertTrue(io { backups().run() } is AutoBackupOutcome.Written)
+    }
+
+    @Test
+    fun aNewPasswordWritesAtOnceAndOnlyItOpensTheNewFile() {
+        io { backups().enable(treeA, "long passphrase one") }
+        val old = (io { backups().run() } as AutoBackupOutcome.Written).document
+        io { backups().changePassword("long passphrase two") }
+        val new = (io { backups().run() } as AutoBackupOutcome.Written).document
+        open(new, "long passphrase two")
+        assertThrows(WrongBackupPasswordException::class.java) { open(new, "long passphrase one") }
+        open(old, "long passphrase one")
+    }
+
+    @Test
+    fun turningOffWhileARunWorksWaitsForItAndStaysOff() {
+        io { backups().enable(treeA, "long passphrase one") }
+        val snapshotStarted = CompletableDeferred<Unit>()
+        val release = CompletableDeferred<Unit>()
+        val slow = backups {
+            snapshotStarted.complete(Unit)
+            release.await()
+            JSONObject(document.toString())
+        }
+        runBlocking {
+            val run = async(Dispatchers.IO) { slow.run() }
+            snapshotStarted.await()
+            val disable = async(Dispatchers.IO) { backups().disable() }
+            release.complete(Unit)
+            assertTrue(run.await() is AutoBackupOutcome.Written)
+            assertEquals(treeA, disable.await())
+        }
+        assertFalse(stateFile.exists())
+        assertNull(keys.key)
+        assertTrue(io { backups().run() } is AutoBackupOutcome.Off)
+    }
+
+    @Test
+    fun aSettingThatNoLongerReadsStaysOutAndDataThatWouldNotRestoreWritesNothing() {
+        document.getJSONArray("settings").put(BackupFormatV2.encodeSetting(KeyValuePair("truncated").apply { valueType = KeyValuePair.TYPE_LONG; value = byteArrayOf() }))
+        io { backups().enable(treeA, "long passphrase one") }
+        val written = (io { backups().run() } as AutoBackupOutcome.Written).document
+        assertEquals(listOf("ordinary-setting"), open(written, "long passphrase one").getJSONArray("settings").let { (0 until it.length()).map { i -> it.getJSONObject(i).getString("key") } })
+        document = document("rule").put("rules", JSONArray().put(JSONObject().put("garbage", true)))
+        assertTrue(io { backups().run() } is AutoBackupOutcome.Failed)
+        assertEquals(1, folder.files.size)
+    }
+
+    @Test
+    fun theFolderTheKeyAndTheApiTokenAreInNoBackup() {
+        val context = RuntimeEnvironment.getApplication()
+        val token = "ab".repeat(32)
+        File(context.noBackupFilesDir, "local-api.json").writeText(JSONObject().put("token", token).toString())
+        stateFile = File(context.noBackupFilesDir, "auto-backup.json")
+        io { AutoBackups(stateFile, folder, keys, deriveKey = ::derive).enable(treeA, "long passphrase one") }
+        val saved = state()
+        val exported = io { backupDocument(profiles = true, rules = true, settings = true) }.toString()
+        for (secret in listOf(treeA, token, saved.getJSONObject("epoch").getString("salt"), saved.getJSONObject("epoch").getString("wrapped"), "long passphrase one")) {
+            assertFalse(secret, exported.contains(secret))
+        }
+        stateFile.delete()
+    }
+
+    private fun app() = RuntimeEnvironment.getApplication()
+}
