@@ -1,6 +1,7 @@
 package xyz.nekobyte.nekobox.ui
 
 import android.app.Application
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -9,6 +10,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
 import xyz.nekobyte.nekobox.Key
+import java.util.Locale
 
 // The search lists a setting only where its page shows it.
 @RunWith(RobolectricTestRunner::class)
@@ -29,5 +31,21 @@ class SettingsPagesTest {
         val keys = searchKeys()
         for (key in listOf(Key.MATERIAL_YOU, Key.WIDGET_MATERIAL_YOU, Key.METERED_NETWORK, Key.GLASS_BLUR)) assertFalse(key, key in keys)
         assertTrue(Key.APP_THEME in keys)
+    }
+
+    private fun find(query: String, locale: Locale) = matchSettings(readSettingsSearchEntries(RuntimeEnvironment.getApplication()), query, locale).map { it.key ?: it.pageKey }
+
+    @Test
+    @Config(sdk = [35])
+    fun splitTunnelingFindsItsRowFirstAndTheRoutingPage() {
+        val found = find("split tunneling", Locale.ENGLISH)
+        assertEquals(Key.PROXY_APPS, found.first())
+        assertTrue("screen_route" in found)
+    }
+
+    @Test
+    @Config(sdk = [35], qualifiers = "ru")
+    fun splitTunnelingFindsItsRowInRussian() {
+        assertEquals(Key.PROXY_APPS, find("раздельное туннелирование", Locale.forLanguageTag("ru")).first())
     }
 }

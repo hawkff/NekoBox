@@ -3,8 +3,6 @@
     <string name="launcher_icon">App icon</string>
     <string name="launcher_icon_classic">Classic</string>
     <string name="launcher_icon_black">Black</string>
-    <string name="launcher_icon_full_bleed">Full-bleed</string>
-    <string name="launcher_icon_full_bleed_sum">The art fills the icon</string>
     <string name="launcher_icon_no_plate">No plate</string>
     <string name="launcher_icon_no_plate_sum">Only the art, where your home screen allows a clear background</string>
     <string name="launcher_icon_change_title">Change the app icon?</string>

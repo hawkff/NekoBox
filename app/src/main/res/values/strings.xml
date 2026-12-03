@@ -86,7 +86,7 @@
     <string name="settings_protection">Leak protection</string>
     <string name="settings_protection_summary">Kill switch, WebRTC, always-on VPN, battery, GPS spoofing</string>
     <string name="settings_routing">Routing</string>
-    <string name="settings_route_summary">Proxied apps, LAN bypass, sniffing, IPv6, rule sets</string>
+    <string name="settings_route_summary">Split tunneling, LAN bypass, sniffing, IPv6, rule sets</string>
     <string name="settings_dns_summary">Remote and direct DNS, domain strategy, FakeDNS, hosts</string>
     <string name="settings_inbound_summary">Local proxy port, LAN access, authentication</string>
     <string name="settings_tls_summary">Certificate checks, TLS version, fragmentation</string>
@@ -211,8 +211,9 @@
     <string name="mux_brutal">TCP Brutal</string>
     <string name="mux_brutal_up_mbps">Upload (Mbps)</string>
     <string name="mux_brutal_down_mbps">Download (Mbps)</string>
-    <string name="proxied_apps">Proxied apps</string>
-    <string name="proxied_apps_summary">Split tunneling: choose which apps use the VPN</string>
+    <string name="split_tunneling">Split tunneling</string>
+    <string name="split_tunneling_summary">Choose which apps use the VPN. With no apps chosen, turning it on opens the app list.</string>
+    <string name="split_tunneling_choose_apps">Choose apps</string>
     <string name="off">Off</string>
     <string name="search_apps">Search…</string>
     <string name="invert_selections">Invert selections</string>
@@ -438,7 +439,7 @@
     <string name="network_rule_ssid_permission">Without the location permission Android hides the Wi-Fi name, so this rule cannot match.</string>
     <!-- routing profiles -->
     <string name="routing_profiles">Routing profiles</string>
-    <string name="routing_profiles_empty">No routing profiles yet. A profile keeps the current rules, DNS and per-app settings, so you can switch between setups in one tap.</string>
+    <string name="routing_profiles_empty">No routing profiles yet. A profile keeps the current rules, DNS and split tunneling settings, so you can switch between setups in one tap.</string>
     <string name="routing_profile_save_current">Save current as profile</string>
     <string name="routing_profile_switch">Switch to this profile</string>
     <string name="routing_profile_rename">Rename profile</string>
@@ -699,7 +700,7 @@
     <string name="tailcat_address_set">Set. Whoever has it can connect to the computer.</string>
     <string name="tailcat_apps">Apps that may use it</string>
     <string name="tailcat_apps_none">No apps: this profile is off.</string>
-    <string name="tailcat_apps_outside_vpn">%s: the per-app VPN settings keep it out of the VPN, so NekoBox never sees its traffic.</string>
+    <string name="tailcat_apps_outside_vpn">%s: Split tunneling keeps it out of the VPN, so NekoBox never sees its traffic.</string>
     <string name="tailcat_key">This device\'s key</string>
     <string name="tailcat_key_create">Create key</string>
     <string name="tailcat_key_create_sum">Without a key, Tailcat makes a new one at each start.</string>
@@ -1110,7 +1111,7 @@
     <string name="route_answer_rule">Rule %1$d · %2$s</string>
     <string name="route_answer_proxy">No rule catches it, so it goes through the selected profile</string>
     <string name="route_answer_dns">DNS queries go to the DNS servers in the settings</string>
-    <string name="route_answer_app_outside">Per-app proxy leaves this app out of the VPN</string>
+    <string name="route_answer_app_outside">Split tunneling leaves this app out of the VPN</string>
     <string name="route_answer_local_outside">Bypass LAN leaves local addresses out of the VPN</string>
     <string name="route_answer_global">Global mode is on, so the rules are skipped</string>
     <string name="route_answer_local">No rule catches it, and local addresses go direct</string>
@@ -1230,7 +1231,7 @@
     <string name="night_mode_dark">Dark</string>
     <string name="night_mode_light">Light</string>
     <string name="night_mode_battery">Dark with Battery Saver</string>
-    <string name="service_mode_vpn_summary">Apps go through the tunnel unless Proxied apps leaves them out</string>
+    <string name="service_mode_vpn_summary">Apps go through the tunnel unless Split tunneling leaves them out</string>
     <string name="service_mode_proxy_summary">Only apps set to use the proxy port. No VPN</string>
     <string name="tun_gvisor_summary">Its own network stack inside the app</string>
     <string name="tun_system_summary">Android\'s network stack. Usually faster</string>

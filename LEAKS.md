@@ -34,7 +34,7 @@ proxy, directly or nowhere. A direct connection leaves from this device's own ad
   around the VPN.
 - DNS: the interface's DNS server is the core. It resolves through the remote DNS server over the
   proxy, or through the direct DNS server for domains the rules send directly.
-- Apps: per-app routing either leaves out the listed apps or routes only them. NekoBox itself always
+- Apps: Split tunneling either leaves out the listed apps or routes only them. NekoBox itself always
   stays inside the VPN.
 - LAN: with "Bypass LAN", private IPv4 ranges and IPv6 outside 2000::/3 reach the local network
   directly.
