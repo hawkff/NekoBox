@@ -408,6 +408,18 @@ class AutoBackupsTest {
     }
 
     @Test
+    fun turningOffFailsWithoutTouchingTheDeviceKeyWhenTheStateCannotBeRemoved() {
+        io { backups().enable(treeA, "long passphrase one") }
+        // Something the app cannot delete stands where the state is.
+        stateFile.delete()
+        File(stateFile, "held").apply { parentFile!!.mkdirs() }.writeText("")
+        assertThrows(AutoBackupStateException::class.java) { io { backups().disable() } }
+        assertEquals(1, keys.keys.size)
+        File(stateFile, "held").delete()
+        stateFile.delete()
+    }
+
+    @Test
     fun aLostFolderGrantOrAnUnavailableKeystoreFailsBeforeAnyFile() {
         io { backups().enable(treeA, "long passphrase one") }
         folder.writable = false

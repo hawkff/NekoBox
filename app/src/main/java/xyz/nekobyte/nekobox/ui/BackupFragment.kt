@@ -318,10 +318,18 @@ class BackupFragment : NamedFragment(R.layout.layout_backup) {
             enableFolder.launch(null)
         } else {
             viewLifecycleOwner.lifecycleScope.launch {
-                val tree = withContext(Dispatchers.IO) { AutoBackups.of(activity).disable() }
-                tree?.let(::releaseFolder)
-                AutoBackupWorker.cancelAll(activity)
-                showAutoBackup()
+                try {
+                    val tree = withContext(Dispatchers.IO) { AutoBackups.of(activity).disable() }
+                    tree?.let(::releaseFolder)
+                    AutoBackupWorker.cancelAll(activity)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    Logs.w(e)
+                    MessageStore.showMessage(activity, e.readableMessage)
+                } finally {
+                    showAutoBackup()
+                }
             }
         }
     }

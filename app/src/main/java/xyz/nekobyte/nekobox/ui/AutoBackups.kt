@@ -178,7 +178,8 @@ internal class AutoBackups(
     /** Turns them off: forgets the state and the device key. Files in the folder stay. Returns the folder it used. */
     suspend fun disable(): String? = lock.withLock {
         val state = runCatching { read() }.onFailure { Logs.w(it) }.getOrNull()
-        stateFile.delete()
+        // Still there: automatic backups stay on, with their device key.
+        if (!stateFile.delete() && stateFile.exists()) throw AutoBackupStateException(IOException("Cannot delete ${stateFile.name}"))
         unsavedFailures.remove(stateFile.path)
         state?.optJSONObject("epoch")?.let { keys.delete(it.getString("alias")) }
         state?.getString("folder")
