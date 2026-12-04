@@ -10,6 +10,7 @@ import android.graphics.Color
 import android.net.Uri
 import android.os.Build
 import android.os.SystemClock
+import android.view.KeyEvent
 import android.view.View
 import android.view.WindowManager
 import android.view.accessibility.AccessibilityNodeInfo
@@ -454,6 +455,17 @@ class TailcatScreensDeviceTest {
                         if (name == "dark" && !glass) {
                             compose.onNodeWithContentDescription(context.getString(R.string.add), useUnmergedTree = true).performClick()
                             shoot("screen-add-sheet.png")
+                            // Back closes the sheet. The drawer lists Tailcat between Tailscale and Nebula, checked while its
+                            // screen shows.
+                            instrumentation.sendKeyDownUpSync(KeyEvent.KEYCODE_BACK)
+                            compose.waitForIdle()
+                            scenario.onActivity { it.binding.drawerLayout.open() }
+                            shoot("drawer.png")
+                            scenario.onActivity {
+                                val items = (0 until it.navigation.menu.size()).map { i -> it.navigation.menu.getItem(i) }
+                                assertEquals(listOf(R.id.nav_tailscale, R.id.nav_tailcat, R.id.nav_nebula), items.map { item -> item.itemId }.dropWhile { id -> id != R.id.nav_tailscale }.take(3))
+                                assertTrue(it.navigation.menu.findItem(R.id.nav_tailcat).isChecked)
+                            }
                         }
                     }
                 }
