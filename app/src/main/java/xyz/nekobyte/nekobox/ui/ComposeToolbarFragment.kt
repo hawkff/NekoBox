@@ -7,6 +7,9 @@ import android.view.ViewGroup
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.platform.ComposeView
 import androidx.compose.ui.platform.ViewCompositionStrategy
 import androidx.compose.ui.res.dimensionResource
@@ -20,8 +23,9 @@ import xyz.nekobyte.nekobox.ui.compose.NekoTheme
 
 /**
  * A drawer screen drawn in Compose, shown by [MainActivity.displayFragment] like the View screens. Its bar's button
- * opens the View drawer; Back goes through [MainActivity] as for every drawer screen (drawer, then Home); and its
- * content keeps clear of the connect button and the stats bar while they show over it.
+ * opens the View drawer; Back goes through [MainActivity] as for every drawer screen: an open drawer closes, then the
+ * screen's own state ([ScreenBackHandler]) takes it, then Home; and its content keeps clear of the connect button and
+ * the stats bar while they show over it.
  */
 abstract class ComposeToolbarFragment : ToolbarFragment() {
 
@@ -43,6 +47,29 @@ abstract class ComposeToolbarFragment : ToolbarFragment() {
                 val bottomRoom = if (bottomBar) dimensionResource(R.dimen.bottom_bar_room) else 0.dp
                 NekoScaffold(stringResource(title), ::openDrawer, bottomRoom) { Content(it) }
             }
+        }
+    }
+
+    // Steps of screen-local state that Back undoes, newest last.
+    private val backSteps = ArrayList<() -> Unit>()
+
+    override fun onBackPressed(): Boolean {
+        val step = backSteps.lastOrNull() ?: return false
+        step()
+        return true
+    }
+
+    /**
+     * While [enabled], Back runs [onBack], such as closing a search or a selection, instead of going Home. Not Compose's
+     * BackHandler: that one would run before [MainActivity] closes an open drawer.
+     */
+    @Composable
+    protected fun ScreenBackHandler(enabled: Boolean, onBack: () -> Unit) {
+        val current by rememberUpdatedState(onBack)
+        DisposableEffect(enabled) {
+            val step = { current() }
+            if (enabled) backSteps += step
+            onDispose { backSteps -= step }
         }
     }
 
