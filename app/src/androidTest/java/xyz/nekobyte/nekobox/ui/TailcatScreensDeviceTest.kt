@@ -498,7 +498,10 @@ class TailcatScreensDeviceTest {
         }
 
         // A link opened from elsewhere, after its question.
-        val link = TailcatBean().apply { this.address = address }.toUniversalLink()
+        val link = TailcatBean().apply {
+            this.address = address
+            initializeDefaultValues()
+        }.toUniversalLink()
         ActivityScenario.launch<MainActivity>(Intent(context, MainActivity::class.java).setAction(Intent.ACTION_VIEW).setData(Uri.parse(link))).use {
             confirm(context.getString(R.string.profile_import), "link-confirm.png")
             landed(5)
@@ -584,6 +587,8 @@ class TailcatScreensDeviceTest {
     }
 
     private fun shoot(name: String) {
+        // The rule's clock drives Compose: what the test changed shows once it has caught up.
+        compose.waitForIdle()
         settle()
         File(shots, name).outputStream().use { instrumentation.uiAutomation.takeScreenshot().compress(Bitmap.CompressFormat.PNG, 100, it) }
     }
