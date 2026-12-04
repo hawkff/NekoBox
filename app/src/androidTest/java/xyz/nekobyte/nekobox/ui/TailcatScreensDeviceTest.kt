@@ -17,6 +17,7 @@ import android.widget.Button
 import android.widget.TextView
 import androidx.appcompat.app.AppCompatDelegate
 import androidx.appcompat.widget.PopupMenu
+import androidx.compose.ui.test.ComposeTimeoutException
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.hasAnyAncestor
@@ -24,10 +25,12 @@ import androidx.compose.ui.test.hasAnyDescendant
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.isRoot
 import androidx.compose.ui.test.junit4.v2.createEmptyComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.printToString
 import androidx.fragment.app.FragmentManager
 import androidx.recyclerview.widget.RecyclerView
 import androidx.test.core.app.ActivityScenario
@@ -536,7 +539,13 @@ class TailcatScreensDeviceTest {
     private fun onCard(name: String, matcher: SemanticsMatcher) = compose.onNode(matcher and hasAnyAncestor(hasTestTag(TAILCAT_CARD) and hasAnyDescendant(hasText(name))), useUnmergedTree = true)
 
     // The cards come from the database once the screen has read it.
-    private fun awaitCard(name: String) = compose.waitUntil(20_000) { compose.onAllNodes(hasText(name) and hasAnyAncestor(hasTestTag(TAILCAT_CARD)), useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty() }
+    private fun awaitCard(name: String) {
+        try {
+            compose.waitUntil(20_000) { compose.onAllNodes(hasText(name) and hasAnyAncestor(hasTestTag(TAILCAT_CARD)), useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty() }
+        } catch (e: ComposeTimeoutException) {
+            throw AssertionError("No card of $name in:\n" + compose.onAllNodes(isRoot(), useUnmergedTree = true).printToString(), e)
+        }
+    }
 
     // While it runs, the system's file picker answers with [uri] at once.
     private fun withPickedFile(uri: Uri, pick: () -> Unit) {
