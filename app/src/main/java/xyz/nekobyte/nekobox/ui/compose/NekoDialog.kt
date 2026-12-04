@@ -145,7 +145,7 @@ fun ChoiceDialog(title: String?, rows: List<ChoiceRow>, checked: Int, onDismiss:
 
 /**
  * A text in a dialog, under [message] when there is one. OK saves it through [onSave], and stays off while [valid] says
- * no; [helper] explains under the field what it takes. [numeric] takes digits only, up to [maxLength]; [multiline]
+ * no; [helper] explains under the field what it takes. [numeric] takes digits alone, up to [maxLength]; [multiline]
  * gives a box of several lines.
  */
 @Composable
@@ -178,7 +178,8 @@ fun TextDialog(
             message?.let { Text(it, Modifier.padding(bottom = 16.dp), MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium) }
             OutlinedTextField(
                 value,
-                { new -> value = if (numeric) new.copy(new.text.filter(Char::isDigit).take(maxLength)) else new },
+                // A number takes digits alone: an edit with anything else, as a pasted sign, is refused whole.
+                { new -> if (!numeric || (new.text.all(Char::isDigit) && new.text.length <= maxLength)) value = new },
                 Modifier.fillMaxWidth().focusRequester(focus),
                 singleLine = !multiline,
                 minLines = if (multiline) 4 else 1,

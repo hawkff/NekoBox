@@ -147,7 +147,8 @@ internal fun UrlTestDialog(title: String, onDismiss: () -> Unit) {
             )) {
                 OutlinedTextField(
                     value,
-                    { set(it.filter(Char::isDigit)) },
+                    // Digits alone: an edit with anything else, as a pasted sign, is refused whole.
+                    { if (it.all(Char::isDigit)) set(it) },
                     Modifier.fillMaxWidth(),
                     label = { Text(stringResource(label)) },
                     singleLine = true,

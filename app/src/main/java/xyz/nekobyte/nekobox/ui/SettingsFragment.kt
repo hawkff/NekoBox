@@ -110,12 +110,14 @@ class SettingsFragment : ComposeToolbarFragment() {
         ) { padding ->
             val shown = page ?: if (query.isNullOrBlank()) HUB else RESULTS
             val rtl = LocalLayoutDirection.current == LayoutDirection.Rtl
+            // The results leaving keep the query they show, which opening a result clears.
             AnimatedContent(
-                shown,
+                shown to query.orEmpty(),
+                contentKey = { it.first },
                 transitionSpec = {
                     // A page slides in from the end and back out to it; the results fade over the hub.
-                    val forward = targetState != HUB && targetState != RESULTS
-                    val back = initialState != HUB && initialState != RESULTS
+                    val forward = targetState.first != HUB && targetState.first != RESULTS
+                    val back = initialState.first != HUB && initialState.first != RESULTS
                     val direction = (if (rtl) -1 else 1) * if (back) -1 else 1
                     if (forward || back) {
                         (slideInHorizontally(tween(ENTER)) { direction * it / 8 } + fadeIn(tween(ENTER))) togetherWith
@@ -125,13 +127,13 @@ class SettingsFragment : ComposeToolbarFragment() {
                     }
                 },
                 label = "settings",
-            ) { target ->
+            ) { (target, text) ->
                 when (target) {
                     HUB -> SettingsList(hub, hubList, padding) { row ->
                         SettingRow(row.title, row.summary, painterResource(row.icon), { open(row.key!!) })
                     }
 
-                    RESULTS -> SearchResults(query.orEmpty(), padding) { open(it.pageKey, it.key) }
+                    RESULTS -> SearchResults(text, padding) { open(it.pageKey, it.key) }
 
                     else -> SettingsPage(target, highlight, padding) { highlight = null }
                 }

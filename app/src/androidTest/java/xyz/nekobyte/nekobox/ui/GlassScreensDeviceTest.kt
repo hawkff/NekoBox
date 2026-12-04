@@ -110,7 +110,9 @@ class GlassScreensDeviceTest {
                     assertEquals("blur $blur", 0f, compose.onNodeWithTag(SETTINGS_LIST).fetchSemanticsNode().boundsInWindow.top)
                     val bar = compose.onNodeWithTag(GLASS_BAR).fetchSemanticsNode().boundsInWindow
                     val before = compose.onNode(killSwitch).fetchSemanticsNode().boundsInWindow.top
-                    assertTrue("blur $blur: the first row at $before is under the bar ending at ${bar.bottom}", before >= bar.top)
+                    // The bar's band ends in a fade the content shows through.
+                    val fade = resources.getDimension(R.dimen.glass_edge_fade)
+                    assertTrue("blur $blur: the first row at $before starts under the bar ending at ${bar.bottom}", before >= bar.bottom - fade)
                     var made = 0L
                     scenario.onActivity { made = it.binding.fragmentHolder.backdrop.frost?.made ?: 0L }
                     compose.onNodeWithTag(SETTINGS_LIST).performTouchInput { swipeUp() }
