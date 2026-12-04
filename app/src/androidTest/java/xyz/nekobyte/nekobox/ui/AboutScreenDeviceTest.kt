@@ -23,6 +23,8 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipeUp
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.children
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -137,6 +139,25 @@ class AboutScreenDeviceTest {
                 val top = IntArray(2).also { at -> button.getLocationInWindow(at) }[1]
                 assertTrue("the cat ends at ${cat.bottom}, under the button at $top", cat.bottom <= top)
             }
+        }
+    }
+
+    /**
+     * The drawer still gets the window insets when the activity comes back on About (a theme change recreates it):
+     * before Android 11 a screen that consumed them would end their dispatch ahead of the drawer.
+     */
+    @Test
+    fun theDrawerKeepsItsInsetsAfterAboutIsRestored() = about { scenario ->
+        scenario.recreate()
+        compose.waitForIdle()
+        instrumentation.waitForIdleSync()
+        scenario.onActivity {
+            assertTrue(it.currentScreen() is AboutFragment)
+            val statusBar = ViewCompat.getRootWindowInsets(it.window.decorView)!!.getInsets(WindowInsetsCompat.Type.systemBars()).top
+            assertTrue(statusBar > 0)
+            // Without a header the drawer's list keeps the status bar clear by its top padding.
+            val list = it.navigation.getChildAt(0)
+            assertEquals("the drawer's list top padding", statusBar, list.paddingTop)
         }
     }
 

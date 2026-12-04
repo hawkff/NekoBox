@@ -5,6 +5,7 @@ import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.platform.ComposeView
 import androidx.compose.ui.platform.ViewCompositionStrategy
@@ -33,6 +34,8 @@ abstract class ComposeToolbarFragment : ToolbarFragment() {
 
     override fun onCreateView(inflater: LayoutInflater, container: ViewGroup?, savedInstanceState: Bundle?): View = ComposeView(requireContext()).apply {
         setViewCompositionStrategy(ViewCompositionStrategy.DisposeOnViewTreeLifecycleDestroyed)
+        // Before Android 11 a view that consumes the window insets ends their dispatch: the drawer after it would get none.
+        consumeWindowInsets = false
         // shortcut: read when the screen is built, which each visit does; read it on resume once a Compose screen keepsAlive.
         val bottomBar = DataStore.showBottomBar
         setContent {
