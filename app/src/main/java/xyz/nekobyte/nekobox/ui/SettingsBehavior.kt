@@ -480,9 +480,11 @@ internal class SettingsBehavior(private val fragment: SettingsFragment) {
     /** Saves [value] for [item] unless its setting asks first or refuses it, then does what the change needs. */
     fun change(item: SettingItem, value: Any) {
         val key = requireNotNull(item.key)
-        // Picking what is in effect changes nothing: the stored value, or without one what the app reads. A choice can show a
-        // value it does not hold (a glass style no picker offers): picking that one saves it.
-        if (value is String && value == (store.getString(key) ?: settingValue(item))) return
+        // Picking from a list what is in effect changes nothing: the stored value, or without one what the app reads. A choice
+        // can show a value it does not hold (a glass style no picker offers): picking that one saves it. A text confirmed with
+        // OK is saved, the shown default too, so a settings backup holds it.
+        val inEffect = if (item.kind == SettingKind.CHOICE || item.kind == SettingKind.MTU) store.getString(key) ?: settingValue(item) else store.getString(key)
+        if (value is String && value == inEffect) return
         when {
             key == Key.GPS_SPOOFING && value == true -> askToSpoof()
 

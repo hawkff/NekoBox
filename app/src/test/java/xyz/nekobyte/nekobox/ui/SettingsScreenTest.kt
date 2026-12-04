@@ -49,6 +49,7 @@ import org.robolectric.annotation.Config
 import xyz.nekobyte.nekobox.Key
 import xyz.nekobyte.nekobox.R
 import xyz.nekobyte.nekobox.bg.BaseService
+import xyz.nekobyte.nekobox.database.DEFAULT_HTTP_PROXY_BYPASS
 import xyz.nekobyte.nekobox.database.DataStore
 import xyz.nekobyte.nekobox.fmt.ConfigBuilderTestEnv
 import xyz.nekobyte.nekobox.utils.Theme
@@ -319,6 +320,17 @@ class SettingsScreenTest {
         compose.onNode(hasSetTextAction()).assert(SemanticsMatcher.expectValue(SemanticsProperties.EditableText, AnnotatedString("1420")))
         compose.onNode(hasText(app.getString(android.R.string.ok)) and hasClickAction()).performClick()
         assertEquals(1420, DataStore.mtu)
+    }
+
+    /** OK on the HTTP proxy bypass list, shown in full while unset, saves that list, so a settings backup holds it. */
+    @Test
+    fun confirmingTheShownDefaultTextSavesIt() {
+        DataStore.configurationStore.remove(Key.HTTP_PROXY_BYPASS)
+        settings(R.string.inbound_settings)
+        inView(hasText(app.getString(R.string.http_proxy_bypass)) and hasClickAction()).performClick()
+        compose.onNode(hasText(app.getString(android.R.string.ok)) and hasClickAction()).performClick()
+        compose.waitForIdle()
+        assertEquals(DEFAULT_HTTP_PROXY_BYPASS, DataStore.configurationStore.getString(Key.HTTP_PROXY_BYPASS))
     }
 
     @Test
