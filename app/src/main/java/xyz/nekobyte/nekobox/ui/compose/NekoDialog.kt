@@ -6,6 +6,7 @@ import android.os.Build
 import android.view.ContextThemeWrapper
 import android.view.WindowManager
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
@@ -116,7 +117,12 @@ class ChoiceRow(val name: String, val summary: String? = null, val icon: Painter
 @Composable
 fun ChoiceDialog(title: String?, rows: List<ChoiceRow>, checked: Int, onDismiss: () -> Unit, onPick: (Int) -> Unit) {
     NekoDialog(onDismiss, title, { DialogButton(stringResource(android.R.string.cancel), onClick = onDismiss) }) {
-        val list = rememberLazyListState(initialFirstVisibleItemIndex = (checked - 2).coerceAtLeast(0))
+        val list = rememberLazyListState(initialFirstVisibleItemIndex = checked.coerceAtLeast(0))
+        // The checked row opens in view, centered as far as the list lets it.
+        LaunchedEffect(Unit) {
+            val row = list.layoutInfo.visibleItemsInfo.firstOrNull { it.index == checked } ?: return@LaunchedEffect
+            list.scrollBy(-(list.layoutInfo.viewportSize.height - row.size) / 2f)
+        }
         LazyColumn(state = list) {
             itemsIndexed(rows) { index, row ->
                 Row(
