@@ -49,6 +49,8 @@ class SettingsDialogsDeviceTest {
         val savedTimeout = DataStore.connectionTestTimeout
         val imeWithKeyboard = shell("settings get secure show_ime_with_hard_keyboard").trim()
         instrumentation.uiAutomation.serviceInfo = instrumentation.uiAutomation.serviceInfo.apply { flags = flags or AccessibilityServiceInfo.FLAG_RETRIEVE_INTERACTIVE_WINDOWS }
+        // An override the device already had comes back afterwards.
+        val override = Regex("Override size: (\\d+x\\d+)").find(shell("wm size"))?.groupValues?.get(1)
         // A short window, as in a split screen, and the soft keyboard even with the emulator's hardware one.
         shell("wm size 1080x1300")
         shell("settings put secure show_ime_with_hard_keyboard 1")
@@ -83,7 +85,7 @@ class SettingsDialogsDeviceTest {
             }
         } finally {
             DataStore.connectionTestTimeout = savedTimeout
-            shell("wm size reset")
+            shell(if (override == null) "wm size reset" else "wm size $override")
             if (imeWithKeyboard == "null" || imeWithKeyboard.isEmpty()) shell("settings delete secure show_ime_with_hard_keyboard") else shell("settings put secure show_ime_with_hard_keyboard $imeWithKeyboard")
         }
     }
