@@ -232,6 +232,7 @@ class AboutScreenDeviceTest {
     @Test
     fun withLiquidGlassTheContentScrollsBeneathAFloatingBar() {
         // Larger text and the connect button's room make the page long enough to scroll on any phone.
+        val fontScale = shell("settings get system font_scale").decodeToString().trim().takeIf { it.toFloatOrNull() != null }
         shell("settings put system font_scale 1.3")
         DataStore.showBottomBar = true
         try {
@@ -272,7 +273,8 @@ class AboutScreenDeviceTest {
                 }
             }
         } finally {
-            shell("settings put system font_scale 1.0")
+            // The scale the device had before; unset means the system default.
+            shell(if (fontScale == null) "settings delete system font_scale" else "settings put system font_scale $fontScale")
         }
     }
 
