@@ -35,6 +35,7 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.printToString
+import androidx.core.content.FileProvider
 import androidx.fragment.app.FragmentManager
 import androidx.recyclerview.widget.RecyclerView
 import androidx.test.core.app.ActivityScenario
@@ -636,6 +637,30 @@ class TailcatScreensDeviceTest {
             compose.waitUntil(20_000) { compose.onAllNodes(hasText(name) and hasAnyAncestor(hasTestTag(TAILCAT_CARD)), useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty() }
         } catch (e: ComposeTimeoutException) {
             throw AssertionError("No card of $name in:\n" + compose.onAllNodes(isRoot(), useUnmergedTree = true).printToString(), e)
+        }
+    }
+
+    // The first fetch of a subscription imported from a link brings a Tailcat profile: the Tailcat screen opens.
+    @Test
+    fun aSubscriptionThatBringsATailcatProfileOpensTheTailcatScreen() {
+        TailcatTools.runner = TailcatTools.Runner { command, input -> if (command == "parse") PARSED else bundledTools.run(command, input) }
+        val name = "Tailcat test subscription"
+        val file = File(File(context.cacheDir, "share").apply { mkdirs() }, "tailcat-subscription.txt").apply { writeText("tcEXAMPLEonlyNOTaREALaddress" + "Fictional0123456789_-".repeat(3)) }
+        val content = FileProvider.getUriForFile(context, "${context.packageName}.cache", file)
+        val link = Uri.parse("sn://subscription?url=${Uri.encode(content.toString())}&name=${Uri.encode(name)}")
+        fun subscriptions() = ProfileDatabase.groupDao.allGroups().filter { it.name == name }
+        try {
+            ActivityScenario.launch<MainActivity>(Intent(context, MainActivity::class.java).setAction(Intent.ACTION_VIEW).setData(link)).use {
+                confirm(context.getString(R.string.subscription_import), "subscription-confirm.png")
+                await("the subscription's Tailcat profile") { subscriptions().any { group -> ProfileDatabase.proxyDao.getByGroup(group.id).any { it.type == ProxyEntity.TYPE_TAILCAT } } }
+                await("the Tailcat screen") { (resumed() as? MainActivity)?.let { onMain { it.currentScreen() } } is TailcatFragment }
+            }
+        } finally {
+            for (group in subscriptions()) {
+                ProfileDatabase.proxyDao.deleteAll(group.id)
+                ProfileDatabase.groupDao.deleteById(group.id)
+            }
+            file.delete()
         }
     }
 

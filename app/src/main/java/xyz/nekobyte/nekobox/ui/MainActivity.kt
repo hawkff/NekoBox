@@ -50,6 +50,7 @@ import xyz.nekobyte.nekobox.database.DataStore
 import xyz.nekobyte.nekobox.database.GroupManager
 import xyz.nekobyte.nekobox.database.ProfileDatabase
 import xyz.nekobyte.nekobox.database.ProfileManager
+import xyz.nekobyte.nekobox.database.ProxyEntity
 import xyz.nekobyte.nekobox.database.ProxyGroup
 import xyz.nekobyte.nekobox.database.RoutingProfiles
 import xyz.nekobyte.nekobox.database.SubscriptionBean
@@ -402,7 +403,11 @@ class MainActivity :
 
     private suspend fun finishImportSubscription(subscription: ProxyGroup) {
         GroupManager.createGroup(subscription)
-        GroupUpdater.startUpdate(subscription, true)
+        // Its first fetch: Tailcat profiles it brings are looked after on their own screen. Later refreshes stay put.
+        if (!GroupUpdater.executeUpdate(subscription, true)) return
+        if (ProfileDatabase.proxyDao.getByGroup(subscription.id).any { it.type == ProxyEntity.TYPE_TAILCAT }) {
+            onMainDispatcher { if (!isFinishing && !isDestroyed) displayFragmentWithId(R.id.nav_tailcat) }
+        }
     }
 
     suspend fun importProfile(uri: Uri) {
