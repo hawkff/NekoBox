@@ -49,7 +49,6 @@ class BottomBarRoomDeviceTest {
             R.id.nav_configuration,
             R.id.nav_group,
             R.id.nav_route,
-            R.id.nav_connections,
             R.id.nav_tools,
             R.id.nav_local_api,
         )
