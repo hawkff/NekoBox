@@ -5,6 +5,8 @@ import android.util.TypedValue
 import android.view.ContextThemeWrapper
 import android.view.animation.DecelerateInterpolator
 import android.view.animation.OvershootInterpolator
+import androidx.annotation.DrawableRes
+import androidx.annotation.StringRes
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
@@ -58,8 +60,11 @@ import xyz.nekobyte.nekobox.R
 import xyz.nekobyte.nekobox.ktx.getColorAttr
 import xyz.nekobyte.nekobox.ktx.resolveStyle
 
+/** A button at the end of a screen's top bar: its icon, and its label for TalkBack. */
+class BarAction(@DrawableRes val icon: Int, @StringRes val label: Int, val onClick: () -> Unit)
+
 /**
- * A drawer screen: its top bar with the drawer button and title, and the content below it. With liquid glass the
+ * A drawer screen: its top bar with the drawer button, title and [actions], and the content below it. With liquid glass the
  * content fills the screen and scrolls beneath the floating bar, as the View screens do (ToolbarFragment). The content
  * gets the padding that keeps it clear of the bar, the navigation bar and, above that, the shell's [bottomRoom] (the
  * connect button and the stats bar, when they show over this screen); it scrolls into that padding.
@@ -69,6 +74,7 @@ fun NekoScaffold(
     title: String,
     onOpenDrawer: () -> Unit,
     bottomRoom: Dp,
+    actions: List<BarAction> = emptyList(),
     content: @Composable (PaddingValues) -> Unit,
 ) {
     val context = LocalContext.current
@@ -82,7 +88,7 @@ fun NekoScaffold(
     val scrolling = Modifier.nestedScroll(rememberNestedScrollInteropConnection())
     if (glass == null) {
         Column(Modifier.fillMaxSize()) {
-            TopBar(title, onOpenDrawer, colors, null, Modifier.background(colors.container).windowInsetsPadding(top).height(barHeight).testTag(APP_BAR))
+            TopBar(title, onOpenDrawer, actions, colors, null, Modifier.background(colors.container).windowInsetsPadding(top).height(barHeight).testTag(APP_BAR))
             Box(scrolling.weight(1f)) { content(PaddingValues(bottom = bottom)) }
         }
         return
@@ -93,23 +99,24 @@ fun NekoScaffold(
         Box(scrolling.fillMaxSize().glassContent(glass)) { content(PaddingValues(top = statusBar + barHeight, bottom = bottom)) }
         Box(Modifier.fillMaxWidth().height(statusBar + barHeight + fade).glassBand(glass, solid = statusBar + barHeight).testTag(GLASS_BAR)) {
             // Floating, the bar keeps its button's pane off the screen edge.
-            TopBar(title, onOpenDrawer, colors, glass, Modifier.padding(top = statusBar).height(barHeight).padding(start = 8.dp))
+            TopBar(title, onOpenDrawer, actions, colors, glass, Modifier.padding(top = statusBar).height(barHeight).padding(horizontal = 8.dp))
         }
     }
 }
 
 @Composable
-private fun TopBar(title: String, onOpenDrawer: () -> Unit, colors: BarColors, glass: GlassHost?, modifier: Modifier = Modifier) {
+private fun TopBar(title: String, onOpenDrawer: () -> Unit, actions: List<BarAction>, colors: BarColors, glass: GlassHost?, modifier: Modifier = Modifier) {
     Row(modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-        DrawerButton(onOpenDrawer, colors.icon, glass)
+        BarButton(R.drawable.ic_menu, R.string.open_menu, onOpenDrawer, colors.icon, glass)
         Spacer(Modifier.width(4.dp))
-        Text(title, color = colors.title, style = MaterialTheme.typography.titleLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Text(title, Modifier.weight(1f), color = colors.title, style = MaterialTheme.typography.titleLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        for (action in actions) BarButton(action.icon, action.label, action.onClick, colors.icon, glass)
     }
 }
 
-/** The navigation button: it opens the drawer. With liquid glass it is a pane that swells while pressed. */
+/** A bar button, such as the one that opens the drawer. With liquid glass it is a pane that swells while pressed. */
 @Composable
-private fun DrawerButton(onClick: () -> Unit, color: Color, glass: GlassHost?) {
+private fun BarButton(@DrawableRes icon: Int, @StringRes label: Int, onClick: () -> Unit, color: Color, glass: GlassHost?) {
     val interaction = remember { MutableInteractionSource() }
     val pressed by interaction.collectIsPressedAsState()
     // In: a quick swell that overshoots like a drop; out: an easy settle, as the View glass presses.
@@ -123,7 +130,7 @@ private fun DrawerButton(onClick: () -> Unit, color: Color, glass: GlassHost?) {
         contentAlignment = Alignment.Center,
     ) {
         Box(Modifier.size(48.dp).then(if (glass != null) Modifier.glassPane(glass, CircleShape) { press } else Modifier), contentAlignment = Alignment.Center) {
-            Icon(painterResource(R.drawable.ic_menu), stringResource(R.string.open_menu), tint = color)
+            Icon(painterResource(icon), stringResource(label), tint = color)
         }
     }
 }
