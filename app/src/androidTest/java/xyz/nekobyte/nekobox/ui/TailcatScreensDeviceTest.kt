@@ -17,10 +17,15 @@ import android.widget.Button
 import android.widget.TextView
 import androidx.appcompat.app.AppCompatDelegate
 import androidx.appcompat.widget.PopupMenu
+import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertTextEquals
+import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.hasAnyDescendant
+import androidx.compose.ui.test.hasContentDescription
+import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.v2.createEmptyComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
-import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.fragment.app.FragmentManager
@@ -346,10 +351,10 @@ class TailcatScreensDeviceTest {
             settle()
             scenario.onActivity { it.displayFragmentWithId(R.id.nav_tailcat) }
             settle()
-            compose.onNodeWithText("Mac").assertExists()
-            compose.onNodeWithText(context.resources.getQuantityString(R.plurals.route_words_apps, 1, 1)).assertExists()
-            compose.onNodeWithText(context.getString(R.string.tailcat_exit_node_on)).assertExists()
-            fun state() = compose.onNodeWithTag(TAILCAT_STATE, useUnmergedTree = true)
+            awaitCard("Mac")
+            onCard("Mac", hasText(context.resources.getQuantityString(R.plurals.route_words_apps, 1, 1))).assertExists()
+            onCard("Mac", hasText(context.getString(R.string.tailcat_exit_node_on))).assertExists()
+            fun state() = onCard("Mac", hasTestTag(TAILCAT_STATE))
             // No service: nothing runs, so nothing is reported.
             state().assertTextEquals(context.getString(R.string.tailcat_vpn_off))
             shoot("screen-vpn-off.png")
@@ -363,16 +368,16 @@ class TailcatScreensDeviceTest {
 
             // The key's row copies this device's public key.
             NekoBox.trySetPrimaryClip("before")
-            compose.onNodeWithText(context.getString(R.string.tailcat_key)).performClick()
+            onCard("Mac", hasText(context.getString(R.string.tailcat_key))).performClick()
             await("the copied key") { clip() == (mac.tailcatBean!!.clientPublicKey to false) }
 
             // The address is shared only after a confirmation, copied as sensitive, and its code shown in a secure window.
-            compose.onNodeWithContentDescription(context.getString(R.string.more_options)).performClick()
-            compose.onNodeWithText(context.getString(R.string.tailcat_copy_address)).performClick()
+            onCard("Mac", hasContentDescription(context.getString(R.string.more_options))).performClick()
+            compose.onNodeWithText(context.getString(R.string.tailcat_copy_address), useUnmergedTree = true).performClick()
             confirm(context.getString(R.string.tailcat_share_confirm), "screen-share-confirm.png")
             await("the copied address") { clip() == (mac.tailcatBean!!.address to true) }
-            compose.onNodeWithContentDescription(context.getString(R.string.more_options)).performClick()
-            compose.onNodeWithText(context.getString(R.string.share_qr_nfc)).performClick()
+            onCard("Mac", hasContentDescription(context.getString(R.string.more_options))).performClick()
+            compose.onNodeWithText(context.getString(R.string.share_qr_nfc), useUnmergedTree = true).performClick()
             confirm(context.getString(R.string.tailcat_share_confirm), "screen-code-confirm.png")
             var secure: Boolean? = null
             await("the code") {
@@ -394,7 +399,7 @@ class TailcatScreensDeviceTest {
             }
             instrumentation.addMonitor(guide)
             try {
-                compose.onNodeWithText(context.getString(R.string.tailcat_guide)).performClick()
+                compose.onNodeWithText(context.getString(R.string.tailcat_guide), useUnmergedTree = true).performClick()
                 await("the guide's start") { guide.seen != null }
             } finally {
                 instrumentation.removeMonitor(guide)
@@ -441,10 +446,10 @@ class TailcatScreensDeviceTest {
                         }
                         TailcatRowStates.update(JSONObject().put(mac.id.toString(), context.getString(R.string.tailcat_key_busy)).toString())
                         settle()
-                        compose.onNodeWithText("Laptop").assertExists()
+                        awaitCard("Laptop")
                         shoot("screen-$name-glass-${if (glass) "on" else "off"}.png")
                         if (name == "dark" && !glass) {
-                            compose.onNodeWithContentDescription(context.getString(R.string.add)).performClick()
+                            compose.onNodeWithContentDescription(context.getString(R.string.add), useUnmergedTree = true).performClick()
                             shoot("screen-add-sheet.png")
                         }
                     }
@@ -486,12 +491,12 @@ class TailcatScreensDeviceTest {
             landed(2)
 
             // The Tailcat screen's own Add: the clipboard and a file.
-            compose.onNodeWithContentDescription(context.getString(R.string.add)).performClick()
-            compose.onNodeWithText(context.getString(R.string.action_import)).performClick()
+            compose.onNodeWithContentDescription(context.getString(R.string.add), useUnmergedTree = true).performClick()
+            compose.onNodeWithText(context.getString(R.string.action_import), useUnmergedTree = true).performClick()
             landed(3)
             withPickedFile(Uri.fromFile(file)) {
-                compose.onNodeWithContentDescription(context.getString(R.string.add)).performClick()
-                compose.onNodeWithText(context.getString(R.string.action_import_file)).performClick()
+                compose.onNodeWithContentDescription(context.getString(R.string.add), useUnmergedTree = true).performClick()
+                compose.onNodeWithText(context.getString(R.string.action_import_file), useUnmergedTree = true).performClick()
             }
             landed(4)
             shoot("screen-imported.png")
@@ -526,6 +531,12 @@ class TailcatScreensDeviceTest {
         file.delete()
         code.delete()
     }
+
+    // A node of the card of the profile [name]; other Tailcat profiles on the device have cards of their own.
+    private fun onCard(name: String, matcher: SemanticsMatcher) = compose.onNode(matcher and hasAnyAncestor(hasTestTag(TAILCAT_CARD) and hasAnyDescendant(hasText(name))), useUnmergedTree = true)
+
+    // The cards come from the database once the screen has read it.
+    private fun awaitCard(name: String) = compose.waitUntil(20_000) { compose.onAllNodes(hasText(name) and hasAnyAncestor(hasTestTag(TAILCAT_CARD)), useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty() }
 
     // While it runs, the system's file picker answers with [uri] at once.
     private fun withPickedFile(uri: Uri, pick: () -> Unit) {
