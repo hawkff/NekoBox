@@ -333,6 +333,47 @@ class SettingsScreenTest {
         assertEquals(DEFAULT_HTTP_PROXY_BYPASS, DataStore.configurationStore.getString(Key.HTTP_PROXY_BYPASS))
     }
 
+    /**
+     * Night mode's picker, open when the local API makes the theme dark-only, neither saves a pick nor reopens after a
+     * recreation: the night setting and the one remembered from before the dark-only theme stay.
+     */
+    @Test
+    fun aPickerWhoseRowTurnedOffSavesNothingAndDoesNotReopen() {
+        DataStore.appTheme = Theme.NORD
+        DataStore.nightTheme = 2
+        DataStore.nightThemeBeforeDracula = -1
+        val follow = app.getString(R.string.follow_system)
+        val radio = SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.RadioButton)
+        settings(R.string.settings_appearance)
+        val row = hasText(app.getString(R.string.night_mode)) and hasClickAction()
+        fun darkOnly() {
+            // What the theme picker writes when it enters a dark-only theme.
+            DataStore.nightThemeBeforeDracula = 2
+            DataStore.nightTheme = 1
+            DataStore.appTheme = Theme.DARK_HIGH_CONTRAST
+            compose.waitForIdle()
+        }
+        inView(row).performClick()
+        darkOnly()
+        compose.onNode(hasText(follow) and radio).performClick()
+        compose.waitForIdle()
+        assertEquals(1, DataStore.nightTheme)
+        assertEquals(2, DataStore.nightThemeBeforeDracula)
+
+        DataStore.appTheme = Theme.NORD
+        DataStore.nightTheme = 2
+        DataStore.nightThemeBeforeDracula = -1
+        compose.waitForIdle()
+        inView(row).performClick()
+        compose.onNode(hasText(follow) and radio).assertExists()
+        darkOnly()
+        controller.recreate()
+        compose.waitForIdle()
+        compose.onNode(hasText(follow) and radio).assertDoesNotExist()
+        assertEquals(1, DataStore.nightTheme)
+        assertEquals(2, DataStore.nightThemeBeforeDracula)
+    }
+
     @Test
     fun mtusCustomRowTakesAnyNumberInItsRange() {
         DataStore.mtu = 1500

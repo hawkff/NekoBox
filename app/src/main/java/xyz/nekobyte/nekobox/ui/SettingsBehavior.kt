@@ -175,6 +175,8 @@ internal class SettingsBehavior(private val fragment: SettingsFragment) {
         val key = editing.substringBefore(STAGE)
         val stage = editing.substringAfter(STAGE, "")
         val item = SettingsPages.byKey.values.firstNotNullOfOrNull { file -> readSettingsSchema(context, file).firstOrNull { it.key == key } } ?: return
+        // The row may have been turned off meanwhile, as Night mode by a dark-only theme: then its dialog stays closed.
+        if (!eligible(item)) return
         when {
             stage.isEmpty() -> click(item, settingValue(item))
             item.kind == SettingKind.MTU -> showCustomMtu(item, settingValue(item) as String)
@@ -244,17 +246,28 @@ internal class SettingsBehavior(private val fragment: SettingsFragment) {
         }
     }
 
+    // The settings a row's state follows are observed, so it updates when they change; [eligible] decides.
     @Composable
     private fun enabled(item: SettingItem): Boolean {
-        // A row that depends on a switch is off while the switch is.
-        val dependency = item.dependency?.let { stored(it) { store.getBoolean(it, false) } } ?: true
-        return dependency && when (item.key) {
-            // A dark-only theme ignores the night setting.
-            Key.NIGHT_THEME -> !Theme.darkOnly(appTheme())
-
-            Key.MATERIAL_YOU -> appTheme() != Theme.DYNAMIC
-
+        item.dependency?.let { stored(it) { store.getBoolean(it, false) } }
+        when (item.key) {
+            Key.NIGHT_THEME, Key.MATERIAL_YOU -> appTheme()
             Key.KILL_SWITCH, Key.WEBRTC_LEAK_PROTECTION, Key.GPS_SPOOFING -> vpnMode()
+        }
+        return eligible(item)
+    }
+
+    /** Whether [item] can be changed now; checked when a row is drawn, and again when a dialog reopens or saves. */
+    private fun eligible(item: SettingItem): Boolean {
+        // A row that depends on a switch is off while the switch is.
+        if (item.dependency?.let { store.getBoolean(it, false) } == false) return false
+        return when (item.key) {
+            // A dark-only theme ignores the night setting.
+            Key.NIGHT_THEME -> !Theme.darkOnly(DataStore.appTheme)
+
+            Key.MATERIAL_YOU -> DataStore.appTheme != Theme.DYNAMIC
+
+            Key.KILL_SWITCH, Key.WEBRTC_LEAK_PROTECTION, Key.GPS_SPOOFING -> DataStore.serviceMode == Key.MODE_VPN
 
             else -> true
         }
@@ -480,6 +493,8 @@ internal class SettingsBehavior(private val fragment: SettingsFragment) {
     /** Saves [value] for [item] unless its setting asks first or refuses it, then does what the change needs. */
     fun change(item: SettingItem, value: Any) {
         val key = requireNotNull(item.key)
+        // A dialog can outlive its row's eligibility, as a Night mode picker left open while the theme became dark-only.
+        if (!eligible(item)) return
         // Picking from a list what is in effect changes nothing: the stored value, or without one what the app reads. A choice
         // can show a value it does not hold (a glass style no picker offers): picking that one saves it. A text confirmed with
         // OK is saved, the shown default too, so a settings backup holds it.
