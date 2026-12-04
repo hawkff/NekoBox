@@ -792,18 +792,18 @@ internal class AppApi(
 
     private fun fileCommands() {
         val files = ApiFiles(context)
-        command("assets.list", "List installed rule sets") { files.list() }
-        command("assets.import", "Install a small base64-encoded rule set with atomic replacement", "name content", "confirm") {
+        command("assets.list", "List installed rule set databases (.db)") { files.list() }
+        command("assets.import", "Install a small base64-encoded rule set database (.db) with atomic replacement", "name content", "confirm") {
             files.import(it.text("name"), it.text("content"), it.flag("confirm"))
         }
-        command("assets.download", "Download an HTTPS rule set and verify its checksum before replacement", "name url sha256", "confirm") {
+        command("assets.download", "Download an HTTPS rule set database (.db) and verify its checksum before replacement", "name url sha256", "confirm") {
             val name = it.text("name")
             val url = it.text("url")
             val hash = it.text("sha256")
             val confirm = it.flag("confirm")
             runtime.job { files.download(name, url, hash, confirm) }
         }
-        command("assets.delete", "Delete a custom rule set", "name confirm") {
+        command("assets.delete", "Delete a custom rule set database (.db)", "name confirm") {
             it.confirm()
             files.delete(it.text("name"))
         }

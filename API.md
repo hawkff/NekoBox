@@ -71,7 +71,7 @@ The app retains the latest 16 jobs until the API service stops. During a job, st
 | Settings and split tunneling | `settings.describe`, `settings.get`, `settings.set`, `apps.list` |
 | Network automation and location | `automation.get`, `automation.set`, `location.clear` |
 | Tailscale and WireGuard | `tailscale.running`, `tailscale.open`, `tailscale.status`, `tailscale.close`, `tailscale.ping`, `tailscale.exit`, `tailscale.result`, `tailscale.cancel`, `wireguard.status` |
-| Rule sets | `assets.list`, `assets.import`, `assets.download`, `assets.delete` |
+| Rule set databases (.db) | `assets.list`, `assets.import`, `assets.download`, `assets.delete` |
 | Backups | `backup.export`, `backup.inspect`, `backup.restore`, `backup.recoveries`, `backup.recovery` |
 | WebDAV | `webdav.list`, `webdav.upload`, `webdav.download` |
 | Sharing and diagnostics | `sharing.get`, `sharing.rotate`, `diagnostics.stun`, `diagnostics.icmp`, `logs.read`, `logs.clear` |
