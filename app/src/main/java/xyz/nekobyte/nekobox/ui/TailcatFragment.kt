@@ -107,7 +107,6 @@ class TailcatFragment : ComposeToolbarFragment() {
 
     private var adding by mutableStateOf(false)
 
-
     // The one app picker open from a card: the profile it was opened for (0: none) and its settings as the card showed
     // them. The picked list comes back in the picker's result.
     private var appsOf = 0L
