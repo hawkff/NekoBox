@@ -215,6 +215,24 @@ class SettingsScreenTest {
         }
     }
 
+    /** With no service mode stored, the checked VPN row is what is in effect: picking it saves nothing and stops nothing. */
+    @Test
+    fun pickingTheChoiceInEffectChangesNothing() {
+        DataStore.configurationStore.remove(Key.SERVICE_MODE)
+        DataStore.serviceState = BaseService.State.Connected
+        try {
+            settings(R.string.settings_connection)
+            inView(hasText(app.getString(R.string.service_mode)) and hasClickAction()).performClick()
+            val vpn = app.resources.getStringArray(R.array.service_modes)[app.resources.getStringArray(R.array.service_mode_values).indexOf(Key.MODE_VPN)]
+            compose.onNode(hasText(vpn) and SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.RadioButton)).assertIsSelected().performClick()
+            compose.waitForIdle()
+            assertNull(DataStore.configurationStore.getString(Key.SERVICE_MODE))
+            assertEquals(BaseService.State.Connected, DataStore.serviceState)
+        } finally {
+            DataStore.serviceState = BaseService.State.Stopped
+        }
+    }
+
     @Test
     fun mtusCustomRowTakesAnyNumberInItsRange() {
         DataStore.mtu = 1500
