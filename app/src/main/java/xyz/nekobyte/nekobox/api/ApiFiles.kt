@@ -15,7 +15,7 @@ internal class ApiFiles(private val context: Context, private val logTail: (Long
     private val root get() = context.getExternalFilesDir(null) ?: context.filesDir
 
     private fun asset(name: String): File {
-        requireApi(sanitizeAssetFileName(name) == name, "An asset basename ending in .db is required")
+        requireApi(sanitizeAssetFileName(name) == name, "A rule set basename ending in .db is required")
         val parent = root.canonicalFile
         val file = File(parent, name)
         requireApi(file.canonicalPath == file.absolutePath, "Symbolic links are not allowed")
@@ -30,20 +30,20 @@ internal class ApiFiles(private val context: Context, private val logTail: (Long
 
     fun import(name: String, base64: String, confirm: Boolean): JSONObject {
         val file = asset(name)
-        if (file.exists() && !confirm) reject("confirmation_required", "Replacing an asset requires confirm=true")
+        if (file.exists() && !confirm) reject("confirmation_required", "Replacing a rule set requires confirm=true")
         val bytes = try {
             Base64.getDecoder().decode(base64)
         } catch (_: IllegalArgumentException) {
             reject("invalid_parameters", "Invalid base64 content")
         }
-        requireApi(bytes.isNotEmpty() && bytes.size <= 1_500_000, "Asset import must contain 1..1500000 bytes; use assets.download for larger files")
+        requireApi(bytes.isNotEmpty() && bytes.size <= 1_500_000, "Rule set import must contain 1..1500000 bytes; use assets.download for larger files")
         val temporary = File.createTempFile("api-asset-", ".tmp", root)
         try {
             temporary.outputStream().use {
                 it.write(bytes)
                 it.fd.sync()
             }
-            check(temporary.renameTo(file)) { "Asset could not be replaced" }
+            check(temporary.renameTo(file)) { "Rule set could not be replaced" }
         } finally {
             temporary.delete()
         }
@@ -52,8 +52,8 @@ internal class ApiFiles(private val context: Context, private val logTail: (Long
 
     fun download(name: String, url: String, sha256: String, confirm: Boolean): JSONObject {
         val file = asset(name)
-        if (file.exists() && !confirm) reject("confirmation_required", "Replacing an asset requires confirm=true")
-        requireApi(url.toHttpUrlOrNull()?.isHttps == true, "Asset downloads require HTTPS")
+        if (file.exists() && !confirm) reject("confirmation_required", "Replacing a rule set requires confirm=true")
+        requireApi(url.toHttpUrlOrNull()?.isHttps == true, "Rule set downloads require HTTPS")
         requireApi(sha256.matches(Regex("[0-9a-f]{64}")), "A lowercase SHA-256 checksum is required")
         val temporary = File.createTempFile("api-asset-", ".tmp", root)
         val client = Libcore.newHttpClient()
@@ -62,8 +62,8 @@ internal class ApiFiles(private val context: Context, private val logTail: (Long
             client.throughRunningProxy()
             val response = client.newRequest().apply { setURL(url) }.execute()
             response.writeToLimited(temporary.path, 256L * 1024 * 1024)
-            requireApi(hash(temporary) == sha256, "Asset checksum does not match")
-            check(temporary.renameTo(file)) { "Asset could not be replaced" }
+            requireApi(hash(temporary) == sha256, "Rule set checksum does not match")
+            check(temporary.renameTo(file)) { "Rule set could not be replaced" }
         } finally {
             client.close()
             temporary.delete()
@@ -72,10 +72,10 @@ internal class ApiFiles(private val context: Context, private val logTail: (Long
     }
 
     fun delete(name: String): JSONObject {
-        requireApi(name !in setOf("geoip.db", "geosite.db"), "Bundled routing assets cannot be deleted")
+        requireApi(name !in setOf("geoip.db", "geosite.db"), "Bundled rule sets cannot be deleted")
         val file = asset(name)
-        if (!file.isFile) reject("not_found", "Asset does not exist")
-        if (!file.delete()) reject("operation_failed", "Asset could not be deleted")
+        if (!file.isFile) reject("not_found", "Rule set does not exist")
+        if (!file.delete()) reject("operation_failed", "Rule set could not be deleted")
         return JSONObject().put("deleted", true)
     }
 

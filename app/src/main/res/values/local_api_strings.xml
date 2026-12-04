@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="local_api_title">Local control API</string>
+    <string name="local_api_title">Local API</string>
     <string name="local_api_summary">Scripts on this phone control NekoBox over HTTP</string>
     <string name="local_api_disable">Disable API</string>
     <string name="local_api_copy_token">Copy token</string>

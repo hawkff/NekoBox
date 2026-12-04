@@ -72,7 +72,7 @@ as Wi-Fi and a hotspot, and asks for the shared credentials.
 
 ## Traffic of the app itself
 
-- Subscription updates and rule asset downloads go through the VPN while it is connected, and
+- Subscription updates and rule set downloads go through the VPN while it is connected, and
   directly otherwise. A subscription can be set to update only while connected.
 - URL and ping tests run their own core for each test and reach the tested server directly through
   protected sockets, so a test measures that server and not the active connection.

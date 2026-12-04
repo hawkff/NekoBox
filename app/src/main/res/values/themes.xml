@@ -730,7 +730,7 @@
         <item name="android:textColor">?primaryOrTextPrimary</item>
     </style>
 
-    <!-- A rule's place in the order on the Route screen: its number in a ring. -->
+    <!-- A rule's place in the order on the Routing screen: its number in a ring. -->
     <style name="Widget.NekoBox.RouteOrder" parent="">
         <item name="android:layout_width">28dp</item>
         <item name="android:layout_height">28dp</item>

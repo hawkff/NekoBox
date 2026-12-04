@@ -1,4 +1,4 @@
-# Local control API
+# Local API
 
 The app provides a versioned HTTP API for local automation. While enabled, it listens on a loopback port, independently of the VPN. Turning it on in the app gives it a new token and a random port between 20000 and 60000, so a probe of one fixed port cannot find it. The Python client below keeps a stored token and port when it enables the API again; `--rotate` replaces the token. It is off by default.
 
@@ -6,7 +6,7 @@ The token grants administrative access to the app, including credential exports,
 
 ## Enable access
 
-For a release build, open API control in the navigation drawer, turn on Local control API, and copy the token. The screen shows the port. A copied token leaves the clipboard after a minute if it is still there. The ongoing notification has a Disable API action.
+For a release build, open Local API in the navigation drawer, turn on Local API, and copy the token. The screen shows the port. A copied token leaves the clipboard after a minute if it is still there. The ongoing notification has a Disable API action.
 
 For an installed debug build with authorized ADB access, the Python client enrolls the app without screen taps:
 
@@ -71,7 +71,7 @@ The app retains the latest 16 jobs until the API service stops. During a job, st
 | Settings and split tunneling | `settings.describe`, `settings.get`, `settings.set`, `apps.list` |
 | Network automation and location | `automation.get`, `automation.set`, `location.clear` |
 | Tailscale and WireGuard | `tailscale.running`, `tailscale.open`, `tailscale.status`, `tailscale.close`, `tailscale.ping`, `tailscale.exit`, `tailscale.result`, `tailscale.cancel`, `wireguard.status` |
-| Routing assets | `assets.list`, `assets.import`, `assets.download`, `assets.delete` |
+| Rule set databases (.db) | `assets.list`, `assets.import`, `assets.download`, `assets.delete` |
 | Backups | `backup.export`, `backup.inspect`, `backup.restore`, `backup.recoveries`, `backup.recovery` |
 | WebDAV | `webdav.list`, `webdav.upload`, `webdav.download` |
 | Sharing and diagnostics | `sharing.get`, `sharing.rotate`, `diagnostics.stun`, `diagnostics.icmp`, `logs.read`, `logs.clear` |
@@ -86,7 +86,7 @@ The app retains the latest 16 jobs until the API service stops. During a job, st
 
 `profiles.export` with `format: "config"` refuses a Tailcat profile with
 `invalid_parameters`, because the configuration would carry the device key. For
-any other profile it fails with `operation_failed` while a route rule sends
+any other profile it fails with `operation_failed` while a routing rule sends
 traffic to a Tailcat profile. The `link` format of a Tailcat profile is its
 address, without the device key or the app list.
 
@@ -145,9 +145,9 @@ Use `automation.set` to replace the network-rule list. Each rule has `kind`, `ac
 
 `ui.status` lists the available screen names. `ui.navigate` accepts one of those names. Launch the main activity first if the API reports `ui_unavailable`. Screen navigation never opens a browser.
 
-### Assets, backups and external services
+### Rule sets, backups and external services
 
-`assets.import` takes a basename ending in `.db` and base64 content up to 1,500,000 decoded bytes. `assets.download` accepts an HTTPS URL and required SHA-256 checksum, with a 256 MiB download limit. Both replace files atomically, after validation. Replacing an existing asset requires confirmation. The bundled `geoip.db` and `geosite.db` cannot be deleted through this API.
+`assets.import` takes a basename ending in `.db` and base64 content up to 1,500,000 decoded bytes. `assets.download` accepts an HTTPS URL and required SHA-256 checksum, with a 256 MiB download limit. Both replace files atomically, after validation. Replacing an existing rule set requires confirmation. The bundled `geoip.db` and `geosite.db` cannot be deleted through this API.
 
 `backup.inspect` validates backup sections without writing. It and `backup.restore` accept versions 2 and 3; an export is version 3 when it holds a Tailcat profile, so apps without Tailcat refuse it. Any other version, including a non-integer one, is refused. Version 4 is an encrypted backup made in the app. The API takes no passwords: it refuses version 4 with `invalid_parameters`, and such a backup is restored in the app. Its exports and uploads are unencrypted, behind `includeSecrets`. `backup.restore` checks every Tailcat profile as an import does and derives its public key again. It requires explicit `profiles`, `rules` and `settings` booleans, `confirm: true`, and a stopped service. It decodes the selected sections before mutation, then writes a private copy of all profiles, rules and settings, reads it back and decodes it, and only then replaces the selected sections. It never imports plugin signer approvals and keeps this device's own. Read the returned `recoveryId` through `backup.recovery` with `includeSecrets: true`; to go back, pass that content to `backup.restore` with the sections you choose. `backup.recoveries` lists the copies, newest first. The Backup screen makes the same copies and lists them too. Copies contain credentials and stay in the app's private non-backup directory; after a restore that succeeds only the newest three stay, and a restore whose data has not changed since the newest copy reuses that copy. The copy is kept only once the restore passes its last check before writing. A restore is refused before any change when the current data, or the data it could leave, would exceed 47 MiB, 1 MiB under the 48 MiB a copy may take; imported backups stay limited to 16 MiB. `backup.recovery` reads copies up to 16 MiB; restore a larger one from the Backup screen. The copy is read, written, verified and published inside the same database transaction that replaces the sections, so a change made meanwhile, through the API or in the app, is either in the copy or lands on top of the restored data. Settings live in a separate database file and commit just before profiles and rules; a crash between the two commits can leave new settings with the old profiles, and the copy restores either part. Copies are compared byte for byte, and the oldest is pruned only after a restore replaced its sections: a restore that fails or is refused keeps every older copy, so there can be more than three until the next restore succeeds. A restore holding Tailscale profiles that this device does not keep unchanged gives them new identity markers on each attempt, so each failed attempt adds a copy. A copy holds all sections, so it can exceed the 2 MiB request limit even when you restore one section from it; restore such a copy from the Backup screen, which lists the same copies. A failure after the first replaced section returns `restore_failed` with the copy's id. After a restore from the Backup screen the app restarts, and `backup.restore` returns `restart_pending` until it has.
 

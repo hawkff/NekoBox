@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="local_api_title">Локальный API управления</string>
+    <string name="local_api_title">Локальный API</string>
     <string name="local_api_summary">Скрипты на этом телефоне управляют NekoBox по HTTP</string>
     <string name="local_api_disable">Выключить API</string>
     <string name="local_api_copy_token">Скопировать токен</string>
