@@ -9,6 +9,8 @@ import android.graphics.Bitmap
 import android.graphics.Color
 import android.net.Uri
 import android.os.Build
+import android.os.Bundle
+import android.os.Parcel
 import android.os.SystemClock
 import android.view.KeyEvent
 import android.view.View
@@ -45,6 +47,8 @@ import kotlinx.coroutines.runBlocking
 import org.json.JSONObject
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -389,7 +393,23 @@ class TailcatScreensDeviceTest {
                 secure != null
             }
             assertEquals(true, secure)
-            scenario.onActivity { codeIn(it.supportFragmentManager)?.dismiss() }
+            // The address stays out of the saved state, and a code restored without it closes.
+            var saved = ByteArray(0)
+            scenario.onActivity { activity ->
+                val state = Bundle()
+                instrumentation.callActivityOnSaveInstanceState(activity, state)
+                saved = Parcel.obtain().run {
+                    writeBundle(state)
+                    marshall().also { recycle() }
+                }
+            }
+            val address = mac.tailcatBean!!.address!!
+            assertFalse(String(saved, Charsets.UTF_16LE).contains(address) || String(saved, Charsets.UTF_8).contains(address))
+            scenario.recreate()
+            settle()
+            var restored: Boolean? = null
+            scenario.onActivity { restored = codeIn(it.supportFragmentManager)?.dialog?.isShowing }
+            assertNotEquals(true, restored)
 
             // The guide opens in the browser; here the start is caught and nothing opens.
             val guide = object : Instrumentation.ActivityMonitor() {
