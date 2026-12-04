@@ -9,6 +9,8 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
+import xyz.nekobyte.nekobox.Key
+import xyz.nekobyte.nekobox.R
 import xyz.nekobyte.nekobox.database.DataStore
 import xyz.nekobyte.nekobox.fmt.ConfigBuilderTestEnv
 import xyz.nekobyte.nekobox.ktx.PreferenceProxy
@@ -35,6 +37,14 @@ class SettingsDefaultsTest {
         assertEquals(emptyMap<String, Pair<String, String>>(), differing)
     }
 
+    @Test
+    fun aMissingPortShowsThePortTheAppUses() {
+        ConfigBuilderTestEnv.reset()
+        DataStore.configurationStore.remove(Key.MIXED_PORT)
+        val row = readSettingsSchema(RuntimeEnvironment.getApplication(), R.xml.settings_inbound).single { it.key == Key.MIXED_PORT }
+        assertEquals(DataStore.mixedPort.toString(), settingValue(row))
+    }
+
     /** DataStore properties stored under a key of the Settings files, read the way the app reads them. */
     private fun settingReaders(): Map<String, () -> Any?> = DataStore::class.java.declaredFields
         .filter { it.type == PreferenceProxy::class.java }
@@ -51,7 +61,7 @@ class SettingsDefaultsTest {
             "domain_strategy_for_remote",
             "domain_strategy_for_direct",
             "domain_strategy_for_server",
-            // Never missing on the screen: Settings saves it when it opens (DataStore.initGlobal).
+            // A computed property (2080 + the user's index), not a stored proxy: aMissingPortShowsThePortTheAppUses.
             "mixedPort",
         )
     }

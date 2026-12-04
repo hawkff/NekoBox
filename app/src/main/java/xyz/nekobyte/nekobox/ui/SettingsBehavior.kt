@@ -78,8 +78,12 @@ internal fun settingValue(item: SettingItem): Any? {
 
         SettingKind.THEME -> DataStore.appTheme
 
-        // In full while unset, so that OK on the untouched list saves the list the app uses.
-        SettingKind.TEXT -> if (key == Key.HTTP_PROXY_BYPASS) DataStore.httpProxyBypass else store.getString(key, item.default.orEmpty())
+        // In full while unset, so that OK on the untouched list saves the list the app uses; the port the app listens on.
+        SettingKind.TEXT -> when (key) {
+            Key.HTTP_PROXY_BYPASS -> DataStore.httpProxyBypass
+            Key.MIXED_PORT -> store.getString(key) ?: DataStore.mixedPort.toString()
+            else -> store.getString(key, item.default.orEmpty())
+        }
 
         SettingKind.CHOICE -> store.getString(key, item.default.orEmpty()).let { value ->
             if (key in GLASS_STYLES && value !in item.values) item.default.orEmpty() else value
