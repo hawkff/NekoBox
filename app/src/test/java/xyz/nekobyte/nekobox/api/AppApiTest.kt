@@ -20,6 +20,7 @@ import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.shadows.ShadowAppTask
 import xyz.nekobyte.nekobox.GroupLayout
+import xyz.nekobyte.nekobox.GroupType
 import xyz.nekobyte.nekobox.Key
 import xyz.nekobyte.nekobox.bg.BaseService
 import xyz.nekobyte.nekobox.database.*
@@ -29,11 +30,13 @@ import xyz.nekobyte.nekobox.fmt.hysteria.HysteriaBean
 import xyz.nekobyte.nekobox.fmt.internal.ChainBean
 import xyz.nekobyte.nekobox.fmt.socks.SOCKSBean
 import xyz.nekobyte.nekobox.fmt.tailcat.FakeTailcatTools
+import xyz.nekobyte.nekobox.fmt.tailcat.TailcatBean
 import xyz.nekobyte.nekobox.fmt.tailcat.TailcatTools
 import xyz.nekobyte.nekobox.ktx.Logs
 import xyz.nekobyte.nekobox.ui.BackupRecovery
 import xyz.nekobyte.nekobox.utils.Theme
 import xyz.nekobyte.nekobox.utils.Util
+import kotlin.concurrent.thread
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35], application = Application::class)
@@ -44,8 +47,12 @@ class AppApiTest {
     private lateinit var api: AppApi
     private val logSink = Logs.sink
 
+    // Runs when a rule's destinations are checked, inside the command that checks them.
+    private var duringRouteCheck = {}
+
     // Stands in for the core's matcher, which needs the native library: only an unclosed pattern is broken.
     private val core = { json: String, _: String ->
+        duringRouteCheck()
         require("(?i)(\"" !in json) { "domain_regex: missing closing )" }
         false
     }
@@ -376,6 +383,54 @@ class AppApiTest {
         objectResult("rules.delete", params("id" to off, "confirm" to true))
     }
 
+    // A restore that removes what a command is about to write: the command never reports a write that is not there.
+    @Test
+    fun aRuleOrGroupARestoreRemovesIsNeverReportedAsWritten() {
+        // Another thread deletes the rule while the update checks its patch: it waits for the update to commit.
+        val rule = objectResult("rules.create", params("values" to params("domains" to "full:example.invalid"))).getLong("id")
+        var restore: Thread? = null
+        var waited = false
+        duringRouteCheck = {
+            duringRouteCheck = {}
+            restore = thread { ProfileDatabase.rulesDao.deleteById(rule) }.also { it.join(500) }
+            waited = restore!!.isAlive
+        }
+        assertEquals("edited", objectResult("rules.update", params("id" to rule, "values" to params("name" to "edited"))).getString("name"))
+        assertTrue(waited)
+        restore!!.join(10_000)
+        assertNull(ConfigBuilderTestEnv.io { ProfileDatabase.rulesDao.getById(rule) })
+
+        // The group is deleted, or given another type, while the import checks its Tailcat node, after the group was read.
+        val original = TailcatTools.runner
+        val tools = FakeTailcatTools()
+        var meanwhile = {}
+        TailcatTools.runner = TailcatTools.Runner { command, input ->
+            if (command == "parse") meanwhile().also { meanwhile = {} }
+            tools.run(command, input)
+        }
+        try {
+            val node = TailcatBean().apply {
+                initializeDefaultValues()
+                address = "tcEXAMPLEonlyNOTaREALaddress" + "Fictional0123456789_-".repeat(3)
+            }
+            val link = "sn://tailcat?" + Util.b64EncodeUrlSafe(Util.zlibCompress(KryoConverters.serialize(node), 9))
+            val deleted = group()
+            meanwhile = { ProfileDatabase.groupDao.deleteById(deleted) }
+            error("not_found", "profiles.import", params("groupId" to deleted, "text" to link))
+            assertEquals(0L, ConfigBuilderTestEnv.io { ProfileDatabase.proxyDao.countByGroup(deleted) })
+
+            for (type in listOf(GroupType.SUBSCRIPTION, GroupType.PROXIES)) {
+                val replaced = group()
+                val subscription = SubscriptionBean().apply { initializeDefaultValues() }
+                meanwhile = { ProfileDatabase.groupDao.updateGroup(ProfileDatabase.groupDao.getById(replaced)!!.copy(type = type, subscription = subscription)) }
+                error("conflict", "profiles.import", params("groupId" to replaced, "text" to link))
+                assertEquals(0L, ConfigBuilderTestEnv.io { ProfileDatabase.proxyDao.countByGroup(replaced) })
+            }
+        } finally {
+            TailcatTools.runner = original
+        }
+    }
+
     @Test
     fun rulesProtectReferencedProfilesAndValidatePatches() {
         val group = group()
@@ -455,6 +510,20 @@ class AppApiTest {
         objectResult("settings.set", params("values" to params(Key.GROUP_LAYOUT_MODE to GroupLayout.COMPACT.toString())))
         assertEquals(GroupLayout.COMPACT, DataStore.groupLayoutMode)
         assertEquals(GroupLayout.CARDS, DataStore.favoritesLayoutMode)
+    }
+
+    @Test
+    fun splitTunnelingStaysABooleanSetting() {
+        // Its row is a two-target switch; the API keeps describing and taking it as a boolean.
+        val setting = objectResult("settings.describe").getJSONObject(Key.PROXY_APPS)
+        assertEquals("boolean", setting.getString("type"))
+        assertFalse(setting.getBoolean("default"))
+        objectResult("settings.set", params("values" to params(Key.PROXY_APPS to true)))
+        assertTrue(DataStore.proxyApps)
+        assertTrue(objectResult("settings.get").getBoolean(Key.PROXY_APPS))
+        objectResult("settings.set", params("values" to params(Key.PROXY_APPS to false)))
+        assertFalse(DataStore.proxyApps)
+        error("invalid_parameters", "settings.set", params("values" to params(Key.PROXY_APPS to "true")))
     }
 
     @Test

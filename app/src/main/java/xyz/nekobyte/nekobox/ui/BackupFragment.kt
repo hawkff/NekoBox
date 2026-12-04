@@ -4,6 +4,7 @@ import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
+import android.provider.DocumentsContract
 import android.provider.OpenableColumns
 import android.text.format.DateUtils
 import android.view.View
@@ -14,6 +15,7 @@ import androidx.annotation.StringRes
 import androidx.annotation.VisibleForTesting
 import androidx.appcompat.app.AlertDialog
 import androidx.core.content.FileProvider
+import androidx.core.net.toUri
 import androidx.core.view.isVisible
 import androidx.fragment.app.FragmentActivity
 import androidx.lifecycle.lifecycleScope
@@ -22,49 +24,38 @@ import com.google.android.material.snackbar.Snackbar
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.currentCoroutineContext
-import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
-import okhttp3.Call
-import okhttp3.Callback
-import okhttp3.Credentials
-import okhttp3.MediaType.Companion.toMediaType
-import okhttp3.OkHttpClient
-import okhttp3.Request
-import okhttp3.RequestBody.Companion.toRequestBody
-import okhttp3.Response
+import libcore.Libcore
 import org.json.JSONObject
 import xyz.nekobyte.nekobox.BuildConfig
 import xyz.nekobyte.nekobox.NekoBox
 import xyz.nekobyte.nekobox.R
+import xyz.nekobyte.nekobox.bg.AutoBackupWorker
 import xyz.nekobyte.nekobox.database.*
 import xyz.nekobyte.nekobox.databinding.LayoutBackupBinding
 import xyz.nekobyte.nekobox.databinding.LayoutImportBinding
 import xyz.nekobyte.nekobox.databinding.LayoutProgressBinding
 import xyz.nekobyte.nekobox.ktx.*
 import java.io.File
-import java.io.IOException
 import java.util.*
 import kotlin.coroutines.resume
 
-private suspend fun Call.awaitResponse(): Response = suspendCancellableCoroutine { continuation ->
-    continuation.invokeOnCancellation { cancel() }
-    enqueue(
-        object : Callback {
-            override fun onFailure(call: Call, e: IOException) {
-                continuation.resumeWith(Result.failure(e))
-            }
-
-            override fun onResponse(call: Call, response: Response) {
-                continuation.resume(response) { _, undeliveredResponse, _ ->
-                    undeliveredResponse.close()
-                }
-            }
-        },
-    )
+/** [document] encrypted under [password]: a fresh salt and nonce for every file. */
+internal fun encryptBackup(document: JSONObject, password: String): JSONObject {
+    val salt = BackupEnvelope.newSalt()
+    val key = Libcore.backupKey(password, salt)
+    try {
+        return BackupEnvelope.encrypt(document, key, salt)
+    } finally {
+        key.fill(0)
+    }
 }
+
+/** The document inside an encrypted backup, with the key scrypt derives from [password] and the file's salt. */
+internal fun decryptBackup(envelope: JSONObject, password: String): JSONObject = BackupEnvelope.decrypt(envelope) { salt -> Libcore.backupKey(password, salt) }
 
 internal fun backupFileName(now: Date = Date()): String {
     val timestamp = java.text.SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(now)
@@ -97,6 +88,7 @@ class BackupFragment : NamedFragment(R.layout.layout_backup) {
     private var backupJob: Job? = null
     private var snackbar: Snackbar? = null
     private var restoreJob: Job? = null
+    private val webdav = WebDAVClient()
 
     override fun onDestroyView() {
         backupJob?.cancel()
@@ -120,6 +112,7 @@ class BackupFragment : NamedFragment(R.layout.layout_backup) {
     override fun onResume() {
         super.onResume()
         showCopies()
+        showAutoBackup()
     }
 
     var content = ""
@@ -173,13 +166,9 @@ class BackupFragment : NamedFragment(R.layout.layout_backup) {
             backupJob = viewLifecycleOwner.lifecycleScope.launch {
                 var destinationPending = false
                 try {
+                    val protection = BackupPasswordDialog.askNew(requireContext(), R.string.backup_export_title, allowUnencrypted = true) ?: return@launch
                     val exportData = withContext(Dispatchers.IO) {
-                        doBackup(
-                            backupConfigurations,
-                            backupRules,
-                            backupSettings,
-                            BackupArchiveFormat.JSON,
-                        )
+                        doBackup(backupConfigurations, backupRules, backupSettings, protection)
                     }
                     pendingExportData = exportData
                     startFilesForResult(
@@ -212,13 +201,9 @@ class BackupFragment : NamedFragment(R.layout.layout_backup) {
             isBackupInProgress = true
             backupJob = viewLifecycleOwner.lifecycleScope.launch {
                 try {
+                    val protection = BackupPasswordDialog.askNew(requireContext(), R.string.backup_export_title, allowUnencrypted = true) ?: return@launch
                     val cacheFile = withContext(Dispatchers.IO) {
-                        val shareData = doBackup(
-                            backupConfigurations,
-                            backupRules,
-                            backupSettings,
-                            BackupArchiveFormat.JSON,
-                        )
+                        val shareData = doBackup(backupConfigurations, backupRules, backupSettings, protection)
                         val shareDir = File(app.cacheDir, "share").apply { mkdirs() }
                         File(
                             shareDir,
@@ -256,6 +241,175 @@ class BackupFragment : NamedFragment(R.layout.layout_backup) {
         }
 
         setupWebDAV(binding)
+        setupAutoBackup(binding)
+    }
+
+    // One picker per purpose: the purpose survives the screen being recreated while the picker is open.
+    private val enableFolder = registerForActivityResult(ActivityResultContracts.OpenDocumentTree()) { tree -> onFolderPicked(tree, enable = true) }
+    private val moveFolder = registerForActivityResult(ActivityResultContracts.OpenDocumentTree()) { tree -> onFolderPicked(tree, enable = false) }
+
+    /** Takes the folder's grant and turns automatic backups on there, or moves them there; a grant not adopted is released. */
+    private fun onFolderPicked(tree: Uri?, enable: Boolean) {
+        if (tree == null) {
+            showAutoBackup()
+            return
+        }
+        val activity = requireActivity()
+        viewLifecycleOwner.lifecycleScope.launch {
+            try {
+                activity.contentResolver.takePersistableUriPermission(tree, Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
+                if (enable) {
+                    val protection = BackupPasswordDialog.askNew(activity, R.string.auto_backup_password_title, allowUnencrypted = false) as? ExportProtection.Password
+                    if (protection == null) {
+                        releaseFolder(tree.toString())
+                        return@launch
+                    }
+                    // Scheduled with the saved state, whatever happens to the screen meanwhile.
+                    withProgress(R.string.auto_backup_switch) {
+                        AutoBackups.of(activity).enable(tree.toString(), protection.password)
+                        AutoBackupWorker.scheduleAll(activity)
+                    }
+                } else {
+                    withContext(Dispatchers.IO) {
+                        // Null when they were turned off meanwhile: the new folder is not adopted.
+                        val old = AutoBackups.of(activity).changeFolder(tree.toString())
+                        if (old == null) {
+                            releaseFolder(tree.toString())
+                        } else {
+                            AutoBackupWorker.runNow(activity, force = false)
+                            if (old != tree.toString()) releaseFolder(old)
+                        }
+                    }
+                }
+            } catch (e: Exception) {
+                // Not the folder in use: its grant is not kept either.
+                if (AutoBackups.of(activity).status()?.folder != tree.toString()) releaseFolder(tree.toString())
+                if (e is CancellationException) throw e
+                Logs.w(e)
+                MessageStore.showMessage(activity, e.readableMessage)
+            } finally {
+                showAutoBackup()
+            }
+        }
+    }
+
+    private fun releaseFolder(tree: String) {
+        runCatching {
+            app.contentResolver.releasePersistableUriPermission(tree.toUri(), Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
+        }.onFailure { Logs.w(it) }
+    }
+
+    /** Runs [block] off the main thread behind a progress dialog (deriving a key takes a moment). */
+    private suspend fun <T> withProgress(@StringRes text: Int, block: suspend () -> T): T {
+        val binding = LayoutProgressBinding.inflate(layoutInflater)
+        binding.content.setText(text)
+        val dialog = AlertDialog.Builder(requireActivity()).setView(binding.root).setCancelable(false).show()
+        try {
+            return withContext(Dispatchers.IO) { block() }
+        } finally {
+            dialog.dismiss()
+        }
+    }
+
+    /** On: pick a folder, then the password. Off: forget the state and the device key, release the folder. */
+    private fun onAutoBackupSwitch(on: Boolean) {
+        val activity = requireActivity()
+        if (on) {
+            enableFolder.launch(null)
+        } else {
+            viewLifecycleOwner.lifecycleScope.launch {
+                try {
+                    val tree = withContext(Dispatchers.IO) { AutoBackups.of(activity).disable() }
+                    tree?.let(::releaseFolder)
+                    AutoBackupWorker.cancelAll(activity)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    Logs.w(e)
+                    MessageStore.showMessage(activity, e.readableMessage)
+                } finally {
+                    showAutoBackup()
+                }
+            }
+        }
+    }
+
+    private fun setupAutoBackup(binding: LayoutBackupBinding) {
+        val activity = requireActivity()
+        binding.autoBackupFolder.setOnClickListener {
+            moveFolder.launch(null)
+        }
+        binding.autoBackupNow.setOnClickListener {
+            AutoBackupWorker.runNow(activity, force = true)
+            showMessage(R.string.auto_backup_queued)
+        }
+        binding.autoBackupKeep.setOnClickListener {
+            val choices = AutoBackups.KEEP_CHOICES
+            val current = AutoBackups.of(activity).status()?.keep ?: AutoBackups.DEFAULT_KEEP
+            MaterialAlertDialogBuilder(activity)
+                .setSingleChoiceItems(choices.map { resources.getQuantityString(R.plurals.auto_backup_keep, it, it) }.toTypedArray(), choices.indexOf(current)) { dialog, which ->
+                    dialog.dismiss()
+                    viewLifecycleOwner.lifecycleScope.launch {
+                        try {
+                            withContext(Dispatchers.IO) { AutoBackups.of(activity).setKeep(choices[which]) }
+                            AutoBackupWorker.runNow(activity, force = false)
+                        } catch (e: CancellationException) {
+                            throw e
+                        } catch (e: Exception) {
+                            // The state could not be read or saved: Keep stays as it was.
+                            Logs.w(e)
+                            MessageStore.showMessage(activity, e.readableMessage)
+                        } finally {
+                            showAutoBackup()
+                        }
+                    }
+                }
+                .setNegativeButton(android.R.string.cancel, null)
+                .show()
+        }
+        binding.autoBackupPassword.setOnClickListener {
+            viewLifecycleOwner.lifecycleScope.launch {
+                try {
+                    val protection = BackupPasswordDialog.askNew(activity, R.string.auto_backup_password_title, allowUnencrypted = false) as? ExportProtection.Password ?: return@launch
+                    withProgress(R.string.auto_backup_password_title) { AutoBackups.of(activity).changePassword(protection.password) }
+                    AutoBackupWorker.runNow(activity, force = false)
+                    showMessage(R.string.auto_backup_password_changed)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    Logs.w(e)
+                    MessageStore.showMessage(activity, e.readableMessage)
+                } finally {
+                    showAutoBackup()
+                }
+            }
+        }
+        // A run that ends shows its result.
+        AutoBackupWorker.runs(activity).observe(viewLifecycleOwner) { showAutoBackup() }
+        showAutoBackup()
+    }
+
+    /** The automatic backup card from the saved state: switch, folder, kept count and the last result. */
+    private fun showAutoBackup() {
+        val root = view ?: return
+        val binding = LayoutBackupBinding.bind(root)
+        val status = AutoBackups.of(requireContext()).status()
+        binding.autoBackupSwitch.setOnCheckedChangeListener(null)
+        binding.autoBackupSwitch.isChecked = status != null
+        binding.autoBackupSwitch.setOnCheckedChangeListener { _, on -> onAutoBackupSwitch(on) }
+        binding.autoBackupOptions.isVisible = status != null
+        binding.autoBackupStatus.isVisible = status != null
+        if (status == null) return
+        fun at(time: Long) = DateUtils.getRelativeTimeSpanString(time, System.currentTimeMillis(), DateUtils.MINUTE_IN_MILLIS)
+        val folder = getString(R.string.auto_backup_in_folder, runCatching { DocumentsContract.getTreeDocumentId(status.folder.toUri()) }.getOrDefault(status.folder))
+        val result = when {
+            status.failure != null -> getString(R.string.auto_backup_last_failed, at(status.failureTime ?: 0), status.failure)
+            status.lastSuccess != null -> getString(R.string.auto_backup_last, at(status.lastSuccess))
+            else -> getString(R.string.auto_backup_none)
+        }
+        binding.autoBackupStatus.text = "$folder\n$result"
+        binding.autoBackupStatus.setTextColor(requireContext().getColorAttr(if (status.failure != null) R.attr.colorError else android.R.attr.textColorSecondary))
+        binding.autoBackupKeep.text = resources.getQuantityString(R.plurals.auto_backup_keep, status.keep, status.keep)
     }
 
     private fun setupWebDAV(binding: LayoutBackupBinding) {
@@ -289,145 +443,26 @@ class BackupFragment : NamedFragment(R.layout.layout_backup) {
         val activity = requireActivity()
         backupJob = viewLifecycleOwner.lifecycleScope.launch {
             try {
+                val protection = BackupPasswordDialog.askNew(activity, R.string.backup_export_title, allowUnencrypted = true) ?: return@launch
                 withContext(Dispatchers.IO) {
-                    val backupData = doBackup(
-                        true, // back up configs and groups
-                        true, // back up route rules
-                        true, // back up settings
-                        BackupArchiveFormat.ZIP,
-                    )
-
-                    val client = OkHttpClient()
-
-                    // normalize URL
-                    val baseUrl = DataStore.webdavServer!!.trimEnd('/')
-
-                    // use an English-formatted timestamp as the file name, with a .zip suffix
-                    val timestamp = java.text.SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date())
-                    val version = BuildConfig.VERSION_NAME
-                    val fileName = "nekobox_backup_${version}_$timestamp.zip"
-
-                    // ensure baseUrl is a valid URL that uses TLS
-                    // (WebDAV backup contains all config keys, plaintext http:// is forbidden)
-                    val baseHttpUrl = WebDAVSecurity.requireSecureUrl(baseUrl)
-
-                    val dirUrl = baseHttpUrl.newBuilder().apply { DataStore.webdavFolder.forEach { addPathSegment(it) } }.build()
-
-                    val fileUrl = dirUrl.newBuilder()
-                        .addPathSegment(fileName)
-                        .build()
-
-                    Logs.d("WebDAV backup - Directory URL: ${redactedWebDavUrlForLog(dirUrl)}")
-                    Logs.d("WebDAV backup - File URL: ${redactedWebDavUrlForLog(fileUrl)}")
-
-                    // first check whether the directory exists
-                    val propfindRequest = Request.Builder()
-                        .url(dirUrl)
-                        .method("PROPFIND", null)
-                        .header(
-                            "Authorization",
-                            Credentials.basic(
-                                DataStore.webdavUsername ?: "",
-                                DataStore.webdavPassword ?: "",
-                            ),
-                        )
-                        .header("Depth", "0")
-                        .build()
-
-                    var needCreateDir = false
-                    client.newCall(propfindRequest).awaitResponse().use { response ->
-                        Logs.d("WebDAV backup - PROPFIND response: ${response.code}")
-                        when (response.code) {
-                            404 -> needCreateDir = true
-
-                            207 -> needCreateDir = false
-
-                            // directory exists
-                            401 -> throw Exception("Authentication failed")
-
-                            else -> {
-                                if (!response.isSuccessful) {
-                                    Logs.e("WebDAV backup - PROPFIND failed: ${response.code} ${response.message}")
-                                    throw Exception("Failed to check directory (${response.code}): ${response.message}")
-                                }
-                            }
-                        }
-                    }
-
-                    currentCoroutineContext().ensureActive()
-
-                    // create the directory if needed
-                    if (needCreateDir) {
-                        Logs.d("WebDAV backup - Creating directory")
-                        val mkcolRequest = Request.Builder()
-                            .url(dirUrl)
-                            .method("MKCOL", null)
-                            .header(
-                                "Authorization",
-                                Credentials.basic(
-                                    DataStore.webdavUsername ?: "",
-                                    DataStore.webdavPassword ?: "",
-                                ),
-                            )
-                            .build()
-
-                        client.newCall(mkcolRequest).awaitResponse().use { response ->
-                            if (!response.isSuccessful) {
-                                Logs.e("WebDAV backup - MKCOL failed: ${response.code} ${response.message}")
-                                throw Exception("Failed to create directory (${response.code}): ${response.message}")
-                            }
-                        }
-                    }
-
-                    currentCoroutineContext().ensureActive()
-
-                    // use the correct Content-Type when uploading the file
-                    val putRequest = Request.Builder()
-                        .url(fileUrl)
-                        .put(backupData.toRequestBody("application/zip".toMediaType()))
-                        .apply {
-                            header(
-                                "Authorization",
-                                Credentials.basic(
-                                    DataStore.webdavUsername ?: "",
-                                    DataStore.webdavPassword ?: "",
-                                ),
-                            )
-                        }
-                        .build()
-
-                    client.newCall(putRequest).awaitResponse().use { response ->
-                        if (!response.isSuccessful) {
-                            Logs.e("WebDAV backup - PUT failed: ${response.code} ${response.message}")
-                            throw Exception("Upload failed (${response.code}): ${response.message}")
-                        }
-                        Logs.d("WebDAV backup - Upload successful")
-                    }
+                    val (endpoint, document) = webdavBackup()
+                    // Encrypted backups are JSON; unencrypted uploads stay zipped.
+                    val name = if (protection is ExportProtection.Password) backupFileName() else backupFileName().removeSuffix(".json") + ".zip"
+                    webdav.upload(endpoint, name, backupFile(document, protection, BackupArchiveFormat.ZIP))
                 }
-
                 MessageStore.showMessage(activity, R.string.webdav_backup_success)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
                 Logs.w(e)
-
-                val errorMessage = try {
-                    if (isAdded) {
-                        getString(R.string.webdav_backup_failed, e.message ?: "")
-                    } else {
-                        app.getString(R.string.webdav_backup_failed, e.message ?: "")
-                    }
-                } catch (ex: Exception) {
-                    "WebDAV backup failed: ${e.message ?: ""}"
-                }
-
-                MessageStore.showMessage(activity, errorMessage)
+                MessageStore.showMessage(activity, activity.getString(R.string.webdav_backup_failed, e.readableMessage))
             } finally {
                 isBackupInProgress = false
             }
         }
     }
 
+    /** Lists the folder, lets the user pick a backup, downloads it from the same endpoint and opens its restore dialog. */
     private fun restoreFromWebDAV() {
         if (isRestoreInProgress) {
             showMessage(R.string.restore_in_progress)
@@ -435,99 +470,75 @@ class BackupFragment : NamedFragment(R.layout.layout_backup) {
         }
         isRestoreInProgress = true
         val activity = requireActivity()
-        restoreJob = runOnDefaultDispatcher {
+        restoreJob = viewLifecycleOwner.lifecycleScope.launch {
             try {
-                val client = OkHttpClient()
-                val baseUrl = DataStore.webdavServer!!.trimEnd('/')
-
-                // WebDAV backup contains all config keys, plaintext http:// is forbidden
-                val baseHttpUrl = WebDAVSecurity.requireSecureUrl(baseUrl)
-
-                val dirUrl = baseHttpUrl.newBuilder().apply { DataStore.webdavFolder.forEach { addPathSegment(it) } }.build()
-
-                Logs.d("WebDAV restore - Directory URL: ${redactedWebDavUrlForLog(dirUrl)}")
-
-                // first list the directory contents to find the latest backup file
-                val propfindRequest = Request.Builder()
-                    .url(dirUrl)
-                    .method("PROPFIND", null)
-                    .header(
-                        "Authorization",
-                        Credentials.basic(
-                            DataStore.webdavUsername ?: "",
-                            DataStore.webdavPassword ?: "",
-                        ),
-                    )
-                    .header("Depth", "1")
-                    .build()
-
-                // get the latest backup file name
-                val latestBackup = client.newCall(propfindRequest).execute().use { response ->
-                    if (response.code != 207) {
-                        Logs.e("WebDAV restore - PROPFIND failed: ${response.code} ${response.message}")
-                        throw Exception("Failed to list directory (${response.code}): ${response.message}")
-                    }
-
-                    val responseBody = response.body?.byteStream()
-                        ?.use { it.readBytesBounded().toString(Charsets.UTF_8) }
-                        ?: throw Exception("Empty response")
-
-                    val backupFiles = WebDAVSecurity.backupFiles(responseBody, dirUrl)
-
-                    Logs.d("WebDAV restore - Found ${backupFiles.size} candidate backup files")
-
-                    backupFiles.maxByOrNull { fileName ->
-                        """(\d{8}_\d{6})""".toRegex().find(fileName)?.value ?: ""
-                    } ?: throw Exception("No backup found")
+                val endpoint = withContext(Dispatchers.IO) { WebDAVEndpoint.current() }
+                val names = withContext(Dispatchers.IO) { webdav.list(endpoint) }
+                if (names.isEmpty()) {
+                    showMessage(R.string.webdav_no_backups)
+                    return@launch
                 }
-
-                // download the latest backup file
-                val fileUrl = dirUrl.newBuilder()
-                    .addPathSegment(latestBackup)
-                    .build()
-                Logs.d("WebDAV restore - File URL: ${redactedWebDavUrlForLog(fileUrl)}")
-
-                val getRequest = Request.Builder()
-                    .url(fileUrl)
-                    .get()
-                    .header(
-                        "Authorization",
-                        Credentials.basic(
-                            DataStore.webdavUsername ?: "",
-                            DataStore.webdavPassword ?: "",
-                        ),
-                    )
-                    .build()
-
-                val content = client.newCall(getRequest).execute().use { response ->
-                    if (!response.isSuccessful) {
-                        Logs.e("WebDAV restore - GET failed: ${response.code} ${response.message}")
-                        throw Exception("Download failed (${response.code}): ${response.message}")
-                    }
-                    response.body?.byteStream()?.use { it.readBytesBounded(MAX_BACKUP_BYTES) }
-                        ?: throw Exception("Empty backup file")
-                }
-
-                Logs.d("WebDAV restore - Successfully downloaded backup file, size: ${content.size}")
-
-                confirmRestore(decodeBackupArchive(content.inputStream(), latestBackup))
+                val name = pickWebDAVBackup(names) ?: return@launch
+                val content = withContext(Dispatchers.IO) { decodeBackupArchive(webdav.download(endpoint, name).inputStream(), name) }
+                withContext(Dispatchers.Default) { confirmRestore(content) }
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 Logs.w(e)
-                onMainDispatcher {
-                    MessageStore.showMessage(activity, e.readableMessage)
-                }
+                MessageStore.showMessage(activity, e.readableMessage)
             } finally {
                 isRestoreInProgress = false
             }
         }
     }
 
+    private suspend fun pickWebDAVBackup(names: List<String>): String? = suspendCancellableCoroutine { continuation ->
+        val context = requireContext()
+        val dialog = MaterialAlertDialogBuilder(context).setTitle(R.string.webdav_pick_backup)
+            .setItems(names.toTypedArray()) { _, which -> if (continuation.isActive) continuation.resume(names[which]) }
+            .setNegativeButton(android.R.string.cancel, null)
+            .setOnDismissListener { if (continuation.isActive) continuation.resume(null) }
+            .show()
+        continuation.invokeOnCancellation { dialog.window?.decorView?.post { dialog.dismiss() } }
+    }
+
+    /** The backup file: encrypted under the chosen password, or unencrypted in [plainFormat]. */
     private suspend fun doBackup(
         profile: Boolean,
         rule: Boolean,
         setting: Boolean,
-        format: BackupArchiveFormat,
-    ): ByteArray = encodeBackupArchive(backupDocument(profile, rule, setting).toStringPretty(), format)
+        protection: ExportProtection,
+    ): ByteArray = backupFile(backupDocument(profile, rule, setting), protection, BackupArchiveFormat.JSON)
+
+    private fun backupFile(document: JSONObject, protection: ExportProtection, plainFormat: BackupArchiveFormat): ByteArray = when (protection) {
+        is ExportProtection.Password -> encryptBackup(document, protection.password).toString().toByteArray(Charsets.UTF_8)
+        ExportProtection.Unencrypted -> encodeBackupArchive(document.toStringPretty(), plainFormat)
+    }
+
+    /**
+     * Asks for the password of an encrypted backup and decrypts it behind a progress dialog, asking again after a wrong
+     * one. A header this app does not write is refused before the prompt. Null when cancelled.
+     */
+    private suspend fun openEncrypted(envelope: JSONObject): JSONObject? {
+        val activity = requireActivity()
+        BackupEnvelope.salt(envelope)
+        while (true) {
+            val password = BackupPasswordDialog.askExisting(activity) ?: return null
+            val progress = onMainDispatcher {
+                val binding = LayoutProgressBinding.inflate(layoutInflater)
+                binding.content.setText(R.string.backup_decrypting)
+                AlertDialog.Builder(activity).setView(binding.root).setCancelable(false).show()
+            }
+            try {
+                return withContext(Dispatchers.Default) { decryptBackup(envelope, password) }
+            } catch (e: WrongBackupPasswordException) {
+                onMainDispatcher { MessageStore.showMessage(activity, e.readableMessage) }
+            } finally {
+                // Also when the screen went away during the derivation: the dialog cannot be cancelled by hand.
+                withContext(NonCancellable + Dispatchers.Main) { progress.dismiss() }
+            }
+        }
+    }
 
     val importFile = registerForActivityResult(ActivityResultContracts.GetContent()) { file ->
         if (file != null) {
@@ -569,8 +580,9 @@ class BackupFragment : NamedFragment(R.layout.layout_backup) {
      * The restore dialog of files, WebDAV and copies made before a restore: each section the backup has, with its size,
      * and what replacing profiles costs Tailscale and Tailcat profiles.
      */
-    private suspend fun confirmRestore(content: JSONObject, title: String = app.getString(R.string.backup_import)) {
+    private suspend fun confirmRestore(file: JSONObject, title: String = app.getString(R.string.backup_import)) {
         val activity = requireActivity()
+        val content = if (BackupEnvelope.isEnvelope(file)) openEncrypted(file) ?: return else file
         val preview = previewBackup(content)
         val tailcatKeys = tailcatKeysIn(content)
         val tailcatWarning = listOfNotNull(

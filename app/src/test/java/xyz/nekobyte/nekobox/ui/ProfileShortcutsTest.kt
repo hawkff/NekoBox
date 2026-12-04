@@ -83,7 +83,7 @@ class ProfileShortcutsTest {
     fun aPinnedProfileFollowsTheLauncherIconToEachAlias() {
         pin("shortcut-profile-17")
         ConfigBuilderTestEnv.io { migratePinnedProfileShortcuts(context) }
-        for (icon in listOf(LauncherIcon.BLACK, LauncherIcon.FULL_BLEED, LauncherIcon.CLASSIC)) {
+        for (icon in listOf(LauncherIcon.BLACK, LauncherIcon.NO_PLATE, LauncherIcon.CLASSIC)) {
             icon.select(context)
             ConfigBuilderTestEnv.io { migratePinnedProfileShortcuts(context) }
             val migrated = manager.pinnedShortcuts.single()

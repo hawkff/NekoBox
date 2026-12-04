@@ -2,20 +2,63 @@ package xyz.nekobyte.nekobox.ui
 
 import android.os.Bundle
 import android.text.InputType
+import androidx.lifecycle.lifecycleScope
 import androidx.preference.EditTextPreference
 import androidx.preference.Preference
+import androidx.preference.PreferenceDataStore
 import androidx.preference.PreferenceFragmentCompat
 import com.google.android.material.snackbar.Snackbar
-import okhttp3.Credentials
-import okhttp3.OkHttpClient
-import okhttp3.Request
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import xyz.nekobyte.nekobox.Key
 import xyz.nekobyte.nekobox.R
 import xyz.nekobyte.nekobox.database.DataStore
+import xyz.nekobyte.nekobox.database.preference.RoomPreferenceDataStore
 import xyz.nekobyte.nekobox.databinding.LayoutWebdavSettingsBinding
+import xyz.nekobyte.nekobox.ktx.Logs
+import xyz.nekobyte.nekobox.ktx.app
 import xyz.nekobyte.nekobox.ktx.onMainDispatcher
+import xyz.nekobyte.nekobox.ktx.readableMessage
 import xyz.nekobyte.nekobox.ktx.runOnDefaultDispatcher
-import java.util.concurrent.TimeUnit
+
+/**
+ * The WebDAV settings screen's edits over the endpoint it opened with. They are saved as one complete endpoint, all four
+ * fields together, and only while the stored endpoint still is the one the editor opened with: an edit never lands on an
+ * endpoint changed elsewhere meanwhile (as `settings.set` switching the server).
+ */
+internal class WebDAVSettingsDraft(private val store: RoomPreferenceDataStore = DataStore.configurationStore) : PreferenceDataStore() {
+    @Volatile
+    private var opened = store.getStrings(WebDAVEndpoint.KEYS)
+
+    // Typed on the screen while a save may be writing; guarded by itself.
+    private val edits = HashMap<String, String?>()
+    private val saving = Mutex()
+
+    val hasEdits get() = synchronized(edits) { edits.isNotEmpty() }
+
+    override fun getString(key: String, defValue: String?) = synchronized(edits) { if (key in edits) edits[key] else opened[key] } ?: defValue
+
+    override fun putString(key: String, value: String?) {
+        synchronized(edits) { edits[key] = value }
+    }
+
+    /**
+     * The complete endpoint saved, or null when the stored one changed since the editor opened: nothing is saved then.
+     * Saves run one at a time; an edit made while one writes stays pending for the next.
+     */
+    suspend fun save(): Map<String, String?>? = saving.withLock {
+        val written = synchronized(edits) { edits.toMap() }
+        val complete = opened + written
+        if (!store.putStringsIf(opened, complete)) return@withLock null
+        opened = complete
+        synchronized(edits) {
+            for ((key, value) in written) if (edits.containsKey(key) && edits[key] == value) edits.remove(key)
+        }
+        complete
+    }
+}
 
 class WebDAVSettingsActivity : ThemedActivity() {
 
@@ -64,8 +107,28 @@ class WebDAVSettingsActivity : ThemedActivity() {
             super.onDestroy()
         }
 
+        private lateinit var draft: WebDAVSettingsDraft
+
+        override fun onPause() {
+            if (draft.hasEdits) {
+                val edited = draft
+                // Saved even as the screen closes; the result is said on whichever screen shows then.
+                runOnDefaultDispatcher {
+                    val failure = try {
+                        if (edited.save() == null) app.getString(R.string.webdav_settings_changed) else null
+                    } catch (e: Exception) {
+                        Logs.w(e)
+                        e.readableMessage
+                    }
+                    if (failure != null) onMainDispatcher { MessageStore.showMessage(failure) }
+                }
+            }
+            super.onPause()
+        }
+
         override fun onCreatePreferences(savedInstanceState: Bundle?, rootKey: String?) {
-            preferenceManager.preferenceDataStore = DataStore.configurationStore
+            draft = WebDAVSettingsDraft()
+            preferenceManager.preferenceDataStore = draft
             addPreferencesFromResource(R.xml.webdav_preferences)
 
             findPreference<EditTextPreference>(Key.WEBDAV_SERVER)?.apply {
@@ -112,63 +175,13 @@ class WebDAVSettingsActivity : ThemedActivity() {
             }
         }
 
+        // Ends with the screen: leaving it cancels the requests, also while a response is read.
         private fun testWebDAV() {
-            runOnDefaultDispatcher {
+            viewLifecycleOwner.lifecycleScope.launch {
                 try {
-                    val server = DataStore.webdavServer ?: ""
-                    if (server.isBlank()) {
-                        throw Exception(getString(R.string.webdav_server_empty))
-                    }
-
-                    // Reject plain http:// - the test sends Basic-auth credentials.
-                    val secureUrl = WebDAVSecurity.requireSecureUrl(server)
-
-                    val client = OkHttpClient.Builder()
-                        .connectTimeout(10, TimeUnit.SECONDS)
-                        .readTimeout(10, TimeUnit.SECONDS)
-                        .writeTimeout(10, TimeUnit.SECONDS)
-                        .build()
-
-                    // first test connection and authentication
-                    val authRequest = Request.Builder()
-                        .url(secureUrl)
-                        .method("PROPFIND", null)
-                        .apply {
-                            val credentials = Credentials.basic(
-                                DataStore.webdavUsername ?: "",
-                                DataStore.webdavPassword ?: "",
-                            )
-                            header("Authorization", credentials)
-                            header("Depth", "0")
-                        }
-                        .build()
-
-                    val response = client.newCall(authRequest).execute()
-
-                    when (response.code) {
-                        401 -> throw Exception(getString(R.string.webdav_auth_error))
-                        403 -> throw Exception(getString(R.string.webdav_permission_denied))
-                        404 -> throw Exception(getString(R.string.webdav_server_not_found))
-                        in 500..599 -> throw Exception(getString(R.string.webdav_server_error))
-                    }
-
-                    if (!response.isSuccessful) {
-                        throw Exception(getString(R.string.webdav_connect_failed, response.code))
-                    }
-
-                    // if authentication succeeds, then test directory operations
-                    // The folder backups go to, as they use it.
-                    val dirUrl = secureUrl.newBuilder().apply { DataStore.webdavFolder.forEach { addPathSegment(it) } }.build()
-                    val dirRequest = Request.Builder()
-                        .url(dirUrl)
-                        .method("MKCOL", null)
-                        .header("Authorization", Credentials.basic(DataStore.webdavUsername ?: "", DataStore.webdavPassword ?: ""))
-                        .build()
-                    client.newCall(dirRequest).execute().use { dirResponse ->
-                        if (!dirResponse.isSuccessful && dirResponse.code != 405) { // 405 means the directory already exists
-                            throw Exception(getString(R.string.webdav_create_dir_failed))
-                        }
-                    }
+                    // Exactly the endpoint the editor shows, and only while it is still the stored one.
+                    val saved = draft.save() ?: throw Exception(getString(R.string.webdav_settings_changed))
+                    WebDAVClient().check(WebDAVEndpoint.of(saved))
 
                     onMainDispatcher {
                         if (!isFragmentAlive) return@onMainDispatcher
@@ -178,6 +191,8 @@ class WebDAVSettingsActivity : ThemedActivity() {
                             Snackbar.LENGTH_SHORT,
                         ).show()
                     }
+                } catch (e: CancellationException) {
+                    throw e
                 } catch (e: Exception) {
                     onMainDispatcher {
                         if (!isFragmentAlive) return@onMainDispatcher

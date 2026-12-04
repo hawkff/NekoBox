@@ -10,6 +10,9 @@ const val MAX_IMPORT_BYTES: Long = 10L * 1024 * 1024 // 10 MiB
 /** What a backup restore reads, from a file, WebDAV or the local API; backups larger than this fail when made. */
 const val MAX_BACKUP_BYTES: Long = 16L * 1024 * 1024 // 16 MiB
 
+/** An encrypted backup of a MAX_BACKUP_BYTES document: the Base64url of it and its tag, and the header. */
+const val MAX_ENVELOPE_BYTES: Long = ((MAX_BACKUP_BYTES + 16) * 4 + 2) / 3 + 4096
+
 class ImportTooLargeException(limit: Long) : IOException("Imported content exceeds the $limit-byte limit")
 
 /** Read at most [limit] bytes; throw [ImportTooLargeException] if the stream is larger. */

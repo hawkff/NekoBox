@@ -33,6 +33,8 @@ import xyz.nekobyte.nekobox.ktx.MAX_BACKUP_BYTES
 import xyz.nekobyte.nekobox.ktx.parseProxies
 import xyz.nekobyte.nekobox.ktx.readTextBounded
 import xyz.nekobyte.nekobox.ktx.readableMessage
+import xyz.nekobyte.nekobox.ui.BackupArchiveFormat
+import xyz.nekobyte.nekobox.ui.BackupEnvelope
 import xyz.nekobyte.nekobox.ui.BackupFormatV2
 import xyz.nekobyte.nekobox.ui.BackupRecovery
 import xyz.nekobyte.nekobox.ui.BackupRestoreOperations
@@ -43,10 +45,22 @@ import xyz.nekobyte.nekobox.ui.RestoreFailedException
 import xyz.nekobyte.nekobox.ui.RestoreTooLargeException
 import xyz.nekobyte.nekobox.ui.RouteChecks
 import xyz.nekobyte.nekobox.ui.StoredTailcatInvalidException
+import xyz.nekobyte.nekobox.ui.WebDAVClient
+import xyz.nekobyte.nekobox.ui.WebDAVEndpoint
+import xyz.nekobyte.nekobox.ui.WebDAVException
+import xyz.nekobyte.nekobox.ui.WebDAVSecurity
 import xyz.nekobyte.nekobox.ui.backupDocument
+import xyz.nekobyte.nekobox.ui.backupFileName
+import xyz.nekobyte.nekobox.ui.decodeBackupArchive
+import xyz.nekobyte.nekobox.ui.encodeBackupArchive
 import xyz.nekobyte.nekobox.ui.restoreBackup
+import xyz.nekobyte.nekobox.ui.webdavBackup
 import java.io.Closeable
 import java.util.UUID
+import java.util.concurrent.Callable
+
+// A job result has to fit, with the job around it, the local API's 16 MiB response limit.
+private const val API_RESULT_BYTES = (16 shl 20) - (64 shl 10)
 
 internal class AppApi(
     private val context: Context,
@@ -184,17 +198,38 @@ internal class AppApi(
         command("ui.status", "Report available app screens and foreground state") { ApiUi.status() }
         command("ui.navigate", "Navigate to a named app screen without opening a browser", "screen") { ApiUi.navigate(it.text("screen")) }
         command("ui.recreate", "Apply saved appearance settings and recreate the current screen") { ApiUi.recreate() }
-        val webdav = ApiWebDav()
-        command("webdav.list", "List backups on the configured HTTPS WebDAV server") { runtime.job { webdav.list() } }
-        command("webdav.upload", "Upload a full backup to the configured WebDAV server", "includeSecrets confirm") {
+        val webdav = WebDAVClient()
+        command("webdav.list", "List backups on the configured HTTPS WebDAV server, newest first") { runtime.job { webdavCall { JSONArray(webdav.list(WebDAVEndpoint.current())) } } }
+        command("webdav.upload", "Upload a full unencrypted backup to the configured WebDAV server", "includeSecrets confirm") {
             it.secrets()
             it.confirm()
-            runtime.job { webdav.upload(backupDocument(profiles = true, rules = true, settings = true)) }
+            runtime.job {
+                webdavCall {
+                    val (endpoint, document) = webdavBackup()
+                    val name = backupFileName().removeSuffix(".json") + ".zip"
+                    val bytes = encodeBackupArchive(document.toString(), BackupArchiveFormat.ZIP)
+                    webdav.upload(endpoint, name, bytes)
+                    JSONObject().put("name", name).put("bytes", bytes.size)
+                }
+            }
         }
-        command("webdav.download", "Download backup content without restoring it", "name includeSecrets") {
+        command("webdav.download", "Download backup content without restoring it; an encrypted backup comes back as it is", "name includeSecrets") {
             it.secrets()
             val name = it.text("name")
-            runtime.job { webdav.download(name) }
+            requireApi(WebDAVSecurity.isBackupName(name), "Invalid backup filename")
+            runtime.job {
+                webdavCall {
+                    val bytes = webdav.download(WebDAVEndpoint.current(), name)
+                    val content = try {
+                        decodeBackupArchive(bytes.inputStream(), name)
+                    } catch (e: Exception) {
+                        reject("invalid_parameters", "Invalid backup file: ${e.readableMessage}")
+                    }
+                    // The job result travels in one response of at most 16 MiB (libcore localapi MaxResponseBytes).
+                    if (content.toString().toByteArray().size > API_RESULT_BYTES) reject("too_large", "Too large for the API: download and restore this backup in the app")
+                    content
+                }
+            }
         }
         command("plugins.inspect", "Read installed rejected plugin identities and signing fingerprints", "name") {
             val name = it.text("name")
@@ -439,7 +474,12 @@ internal class AppApi(
             val beans = parseProxies(it.text("text"))
             requireApi(beans.isNotEmpty() && beans.size <= 1000, "Import must contain 1..1000 profiles")
             beans.forEach { bean -> validateBean(bean) }
-            ingesting { ProfileManager.createProfiles(target.id, beans) }
+            try {
+                ingesting { ProfileManager.createProfiles(target.id, beans) }
+            } catch (_: ProfileManager.TargetGroupChanged) {
+                group(target.id)
+                reject("conflict", "Group changed; nothing was imported")
+            }
             JSONObject().put("created", beans.size).put("groupId", target.id)
         }
         command("profiles.export", "Export a profile share link or generated configuration", "id includeSecrets", "format") {
@@ -583,9 +623,18 @@ internal class AppApi(
             BackupFormatV2.encodeRule(ProfileManager.createRule(rule))
         }
         command("rules.update", "Patch a routing rule without changing its identity", "id values") {
-            val rule = ProfileDatabase.rulesDao.getById(it.positiveId()) ?: reject("not_found", "Rule does not exist")
-            val updated = rulePatch(rule, it.objectValue("values"))
-            ProfileManager.updateRule(updated)
+            val id = it.positiveId()
+            val values = it.objectValue("values")
+            // Read, patched and written in one transaction: a restore cannot remove the rule in between.
+            val updated = ProfileDatabase.instance.runInTransaction(
+                Callable {
+                    val rule = ProfileDatabase.rulesDao.getById(id) ?: reject("not_found", "Rule does not exist")
+                    rulePatch(rule, values).also { patched ->
+                        if (ProfileDatabase.rulesDao.updateRule(patched) != 1) reject("conflict", "Rule changed; read it again before updating")
+                    }
+                },
+            )
+            ProfileManager.ruleIterator { onUpdated(updated) }
             BackupFormatV2.encodeRule(updated)
         }
         command("rules.delete", "Delete one routing rule", "id confirm") {
@@ -779,7 +828,7 @@ internal class AppApi(
                 JSONObject().put("latencyMs", latency)
             }
         }
-        command("apps.list", "List installed packages for per-app routing") {
+        command("apps.list", "List installed packages for split tunneling and app rules") {
             @Suppress("DEPRECATION")
             val apps = context.packageManager.getInstalledApplications(0)
             jsonArray(apps.sortedBy { it.packageName }.map { app -> JSONObject().put("package", app.packageName).put("label", context.packageManager.getApplicationLabel(app).toString()) })
@@ -865,7 +914,16 @@ internal class AppApi(
     }
 
     // A version restore reads, as restore checks it: an Int, so 4294967298 is not 2 truncated.
-    private fun requireBackupVersion(content: JSONObject) = requireApi(content.opt("version").let { it is Int && BackupFormatV2.readable(it) }, "Only version-2 and version-3 backups are supported")
+    private fun requireBackupVersion(content: JSONObject) {
+        requireApi(!BackupEnvelope.isEnvelope(content), "Encrypted backup: restore it in the app")
+        requireApi(content.opt("version").let { it is Int && BackupFormatV2.readable(it) }, "Only version-2 and version-3 backups are supported")
+    }
+
+    private inline fun <T> webdavCall(block: () -> T): T = try {
+        block()
+    } catch (e: WebDAVException) {
+        reject(e.code, e.message.orEmpty())
+    }
 
     private fun requireSelectable(profile: ProxyEntity) = requireApi(profile.isSelectable(), context.getString(R.string.tailcat_not_selectable))
 

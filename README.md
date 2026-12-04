@@ -139,7 +139,7 @@ Proposed links appear in the group settings. The app starts using one after you 
 
 ## Routing
 
-Route rules, in the Route screen, control where traffic goes. A rule matches apps, domains, IP addresses, ports, TCP or UDP, the detected protocol, or a rule set in `.srs` or `.json` format. It sends matching traffic through the proxy or a profile you select, lets it bypass the proxy, or blocks it. For split tunneling by app, open Settings > Routing > Proxied apps. Only the apps you pick use the VPN, or, with Bypass, every app except them. Route rules then split the VPN's traffic by app, domain or address, and Bypass LAN keeps local addresses out of the VPN.
+Route rules, in the Route screen, control where traffic goes. A rule matches apps, domains, IP addresses, ports, TCP or UDP, the detected protocol, or a rule set in `.srs` or `.json` format. It sends matching traffic through the proxy or a profile you select, lets it bypass the proxy, or blocks it. For split tunneling by app, open Settings > Routing > Split tunneling. Its switch turns it on or off; tap the row to choose the apps. Only the apps you pick use the VPN, or, with Bypass, every app except them. Route rules then split the VPN's traffic by app, domain or address, and Bypass LAN keeps local addresses out of the VPN.
 
 A domain or app rule can also send matching DNS queries through the rule's proxy, so the lookups leave through the same exit as the traffic. You can give it a custom resolver. This setting, DNS through this proxy, is off by default. Those queries do not fall back to another resolver if the proxy fails.
 
@@ -147,7 +147,7 @@ A Proxy Chain profile connects through several profiles in order. Add exit proxy
 
 ### Routing profiles
 
-A routing profile saves your route rules, DNS settings and per-app VPN settings under one name. Manage them in Route > Routing profiles. You can export a profile to a file, or to the clipboard as an `sn://routing/` link that carries the export JSON in Base64.
+A routing profile saves your route rules, DNS settings and split tunneling settings under one name. Manage them in Route > Routing profiles. You can export a profile to a file, or to the clipboard as an `sn://routing/` link that carries the export JSON in Base64.
 
 Opening a link, or importing one from the clipboard or a file, asks for confirmation and adds the profile without switching to it. An import replaces any profile with the same name. If you replace the active profile, its new rules and settings take effect at once.
 
@@ -176,7 +176,7 @@ Share connection, in the ⋮ menu on Home, lets other devices use your connectio
 
 The ⋮ menu on Home tests profiles by URL test, TCP ping or ICMP ping. A URL test checks that the server reaches the internet. Under Tools > Network, the connection check shows what your connection reveals: its public addresses, the DNS servers that resolve your lookups, where IPv6 and UDP leave, and whether the address is on public VPN, datacenter or Tor lists. NAT behavior tests how your NAT maps and filters UDP, using a STUN server.
 
-Under Tools > Backup, you can save profiles, routing rules and settings to a file or to WebDAV, and restore them. Backups contain your server credentials, so keep them private.
+Under Tools > Backup, you can save profiles, routing rules and settings to a file or to WebDAV, and restore them. Backups contain your server credentials, so they are encrypted with a password you enter each time, unless you choose Export unencrypted. A forgotten password cannot be recovered. Automatic backups, off by default, put an encrypted backup into a folder you choose after changes and keep the newest ones.
 
 ## Home screen
 
@@ -184,7 +184,7 @@ The Connection widget connects and disconnects with its orb. Wider placements ad
 
 The Quick Settings tile connects and disconnects too. While connected it shows the profile.
 
-App icon, under Settings > Appearance, switches between Classic, Black, Full-bleed and No plate. Some home screens remove the icon and its pinned shortcuts when it changes. On Android 13 and later, every icon takes the system tint when themed icons are on.
+App icon, under Settings > Appearance, switches between Classic, Black and No plate. Some home screens remove the icon and its pinned shortcuts when it changes. On Android 13 and later, every icon takes the system tint when themed icons are on.
 
 ## Local control API
 

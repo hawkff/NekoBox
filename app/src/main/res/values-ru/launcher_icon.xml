@@ -3,8 +3,6 @@
     <string name="launcher_icon">Значок приложения</string>
     <string name="launcher_icon_classic">Классический</string>
     <string name="launcher_icon_black">Чёрный</string>
-    <string name="launcher_icon_full_bleed">Во весь значок</string>
-    <string name="launcher_icon_full_bleed_sum">Рисунок заполняет значок</string>
     <string name="launcher_icon_no_plate">Без подложки</string>
     <string name="launcher_icon_no_plate_sum">Только рисунок, если рабочий стол допускает прозрачный фон</string>
     <string name="launcher_icon_change_title">Сменить значок приложения?</string>

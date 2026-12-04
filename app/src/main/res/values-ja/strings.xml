@@ -134,8 +134,8 @@
     <string name="mux_brutal">TCP Brutal</string>
     <string name="mux_brutal_up_mbps">アップロード (Mbps)</string>
     <string name="mux_brutal_down_mbps">ダウンロード (Mbps)</string>
-    <string name="proxied_apps">アプリの VPN モード</string>
-    <string name="proxied_apps_summary">選択したアプリの VPN モードを設定</string>
+    <string name="split_tunneling">アプリの VPN モード</string>
+    <string name="split_tunneling_summary">選択したアプリの VPN モードを設定</string>
     <string name="off">オフ</string>
     <string name="search_apps">検索…</string>
     <string name="invert_selections">選択を反転</string>

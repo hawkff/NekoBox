@@ -23,7 +23,6 @@ enum class LauncherIcon(
 ) {
     CLASSIC("LauncherIconClassic", R.string.launcher_icon_classic, null, R.mipmap.ic_launcher),
     BLACK("LauncherIconBlack", R.string.launcher_icon_black, null, R.mipmap.ic_launcher_black),
-    FULL_BLEED("LauncherIconFullBleed", R.string.launcher_icon_full_bleed, R.string.launcher_icon_full_bleed_sum, R.mipmap.ic_launcher_full_bleed),
     NO_PLATE("LauncherIconNoPlate", R.string.launcher_icon_no_plate, R.string.launcher_icon_no_plate_sum, R.mipmap.ic_launcher_no_plate),
     ;
 
@@ -101,6 +100,7 @@ enum class LauncherIcon(
         // The icon a switch under way goes to; device-local, so a backup restored elsewhere does not carry it.
         internal fun pendingFile(context: Context) = File(context.noBackupFilesDir, "launcher_icon_pending")
 
+        // A note naming an icon since removed reads as none, so [reconcile] falls back to Classic.
         private fun pending(context: Context) = runCatching { valueOf(pendingFile(context).readText()) }.getOrNull()
 
         /**

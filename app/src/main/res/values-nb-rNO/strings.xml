@@ -141,8 +141,8 @@
     <string name="bypass_apps">Omgå</string>
     <string name="clear_selections">Fjern markeringene</string>
     <string name="invert_selections">Inverter valg</string>
-    <string name="proxied_apps_summary">Konfigurer VPN -modus for utvalgte apper</string>
-    <string name="proxied_apps">Apper VPN -modus</string>
+    <string name="split_tunneling_summary">Konfigurer VPN -modus for utvalgte apper</string>
+    <string name="split_tunneling">Apper VPN -modus</string>
     <string name="mux_concurrency">Mux samtidige tilkoblinger</string>
     <string name="enable_mux">Aktiver Multiplexer</string>
     <string name="traffic_sniffing">Aktiver trafikksniff</string>

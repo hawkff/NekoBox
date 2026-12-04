@@ -115,8 +115,8 @@
     <string name="traffic_sniffing">Activar rastreo de tráfico</string> 
     <string name="enable_mux">Activar multiplexor</string>
     <string name="mux_concurrency">Conexiones simultáneas Mux</string>
-    <string name="proxied_apps">Modo VPN de aplicaciones</string> 
-    <string name="proxied_apps_summary">Configurar el modo VPN para las aplicaciones seleccionadas</string> 
+    <string name="split_tunneling">Modo VPN de aplicaciones</string> 
+    <string name="split_tunneling_summary">Configurar el modo VPN para las aplicaciones seleccionadas</string> 
     <string name="off">Apagado</string> 
     <string name="search_apps">Buscar…</string> 
     <string name="invert_selections">Invertir selecciones</string> 

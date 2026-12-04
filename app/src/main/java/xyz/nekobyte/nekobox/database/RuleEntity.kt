@@ -62,7 +62,7 @@ data class RuleEntity(
         fun createRule(rule: RuleEntity): Long
 
         @Update
-        fun updateRule(rule: RuleEntity)
+        fun updateRule(rule: RuleEntity): Int
 
         @Update
         fun updateRules(rules: List<RuleEntity>)

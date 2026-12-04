@@ -125,8 +125,8 @@
     <string name="bypass_apps">Jalan pintas</string>
     <string name="clear_selections">Hapus pilihan</string>
     <string name="invert_selections">Balikkan pilihan</string>
-    <string name="proxied_apps_summary">Konfigurasikan mode VPN untuk aplikasi yang dipilih</string>
-    <string name="proxied_apps">Modus aplikasi VPN</string>
+    <string name="split_tunneling_summary">Konfigurasikan mode VPN untuk aplikasi yang dipilih</string>
+    <string name="split_tunneling">Modus aplikasi VPN</string>
     <string name="mux_concurrency">Koneksi Mux Concurrent</string>
     <string name="route_opt_bypass_lan">Lewati LAN</string>
     <string name="route_not_asset">Bukan file aset: kecuali .db, tapi %s</string>

@@ -1,8 +1,10 @@
 package xyz.nekobyte.nekobox.database
 
 import androidx.preference.PreferenceDataStore
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -14,6 +16,7 @@ import xyz.nekobyte.nekobox.database.preference.KeyValuePair
 import xyz.nekobyte.nekobox.database.preference.OnPreferenceDataStoreChangeListener
 import xyz.nekobyte.nekobox.database.preference.RoomPreferenceDataStore
 import java.util.concurrent.Executor
+import java.util.concurrent.LinkedBlockingQueue
 
 /**
  * Pure-JVM tests for [RoomPreferenceDataStore] in its cached (snapshot) mode — the bridge that
@@ -317,6 +320,86 @@ class CachedPreferenceDataStoreTest {
         // is authoritative even though the later successful write cleared the best-effort cause
         // flag, so a generic durability failure is thrown rather than success being reported.
         assertThrows(Exception::class.java) { runBlocking { store.awaitWrites() } }
+    }
+
+    @Test
+    fun putStrings_landTogetherAndAreReadFromOneSnapshotWithoutWaitingForAFailedWrite() {
+        // DAO that fails to persist key "bad"; the disk work waits until released, as a slow disk does.
+        val dao = FakeDao()
+        val failing = object : KeyValuePair.Dao by dao {
+            override fun put(value: KeyValuePair): Long = if (value.key == "bad") throw IllegalStateException("disk full for bad") else dao.put(value)
+        }
+        val queued = ArrayList<Runnable>()
+        var hold = true
+        val store = RoomPreferenceDataStore(failing, cached = true, database = null, diskExecutor = { if (hold) queued += it else it.run() })
+        dao.put(KeyValuePair("server").put("https://old.example"))
+        dao.put(KeyValuePair("password").put("old"))
+        hold = false
+        store.prime()
+        hold = true
+        val changed = ArrayList<String>()
+        store.registerChangeListener(
+            object : OnPreferenceDataStoreChangeListener {
+                override fun onPreferenceDataStoreChanged(store: PreferenceDataStore, key: String) {
+                    changed += key
+                }
+            },
+        )
+
+        store.putStrings(mapOf("server" to "https://new.example", "password" to "new", "user" to null))
+        // Readers see both new values at once, before the disk has them; the table gets them in one task.
+        assertEquals(mapOf("server" to "https://new.example", "password" to "new", "user" to null), store.getStrings(listOf("server", "password", "user")))
+        assertEquals("old", dao.get("password")?.string)
+        assertEquals(1, queued.size)
+        queued.removeAt(0).run()
+        assertEquals("https://new.example", dao.get("server")?.string)
+        assertEquals("new", dao.get("password")?.string)
+        assertEquals(listOf("server", "password", "user"), changed)
+
+        // An unrelated write that failed keeps awaitWrites failing, but not a read of one snapshot.
+        hold = false
+        store.putString("bad", "v")
+        assertThrows(Exception::class.java) { runBlocking { store.awaitWrites() } }
+        assertEquals("new", store.getStrings(listOf("password"))["password"])
+    }
+
+    @Test
+    fun putStringsIf_commitsBeforeItIsSeenAndWaitsForAReplacementScheduledFirst() = runBlocking {
+        val dao = FakeDao().apply { put(KeyValuePair("server").put("A")) }
+        val queued = LinkedBlockingQueue<Runnable>()
+        var hold = false
+        val store = RoomPreferenceDataStore(dao, cached = true, database = null, diskExecutor = { if (hold) queued.add(it) else it.run() })
+        store.prime()
+
+        // Unchanged: committed, then visible.
+        assertTrue(store.putStringsIf(mapOf("server" to "A"), mapOf("server" to "A2", "password" to "a")))
+        assertEquals("A2", dao.get("server")?.string)
+        assertEquals(mapOf("server" to "A2", "password" to "a"), store.getStrings(listOf("server", "password")))
+
+        // A durable replacement scheduled first decides: the conditional write sees B and saves nothing.
+        hold = true
+        val replace = async(Dispatchers.IO) { store.replaceAllDurable(listOf(KeyValuePair("server").put("B"))) }
+        while (queued.isEmpty()) delay(10)
+        val conditional = async(Dispatchers.IO) { store.putStringsIf(mapOf("server" to "A2"), mapOf("server" to "A3")) }
+        while (queued.size < 2) delay(10)
+        hold = false
+        while (queued.isNotEmpty()) queued.poll()!!.run()
+        replace.await()
+        assertFalse(conditional.await())
+        assertEquals("B", dao.get("server")?.string)
+        assertEquals("B", store.getString("server", null))
+    }
+
+    @Test
+    fun putStringsIf_aFailedCommitIsRethrownAndChangesNothing() {
+        val dao = FakeDao().apply { put(KeyValuePair("server").put("A")) }
+        val failing = object : KeyValuePair.Dao by dao {
+            override fun put(value: KeyValuePair): Long = throw IllegalStateException("disk full")
+        }
+        val store = RoomPreferenceDataStore(failing, cached = true, database = null, diskExecutor = directExecutor)
+        store.prime()
+        assertThrows(IllegalStateException::class.java) { runBlocking { store.putStringsIf(mapOf("server" to "A"), mapOf("server" to "A2")) } }
+        assertEquals("A", store.getString("server", null))
     }
 
     @Test

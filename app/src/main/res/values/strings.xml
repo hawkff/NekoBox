@@ -86,7 +86,7 @@
     <string name="settings_protection">Leak protection</string>
     <string name="settings_protection_summary">Kill switch, WebRTC, always-on VPN, battery, GPS spoofing</string>
     <string name="settings_routing">Routing</string>
-    <string name="settings_route_summary">Proxied apps, LAN bypass, sniffing, IPv6, rule sets</string>
+    <string name="settings_route_summary">Split tunneling, LAN bypass, sniffing, IPv6, rule sets</string>
     <string name="settings_dns_summary">Remote and direct DNS, domain strategy, FakeDNS, hosts</string>
     <string name="settings_inbound_summary">Local proxy port, LAN access, authentication</string>
     <string name="settings_tls_summary">Certificate checks, TLS version, fragmentation</string>
@@ -211,8 +211,9 @@
     <string name="mux_brutal">TCP Brutal</string>
     <string name="mux_brutal_up_mbps">Upload (Mbps)</string>
     <string name="mux_brutal_down_mbps">Download (Mbps)</string>
-    <string name="proxied_apps">Proxied apps</string>
-    <string name="proxied_apps_summary">Split tunneling: choose which apps use the VPN</string>
+    <string name="split_tunneling">Split tunneling</string>
+    <string name="split_tunneling_summary">Choose which apps use the VPN. With no apps chosen, turning it on opens the app list.</string>
+    <string name="split_tunneling_choose_apps">Choose apps</string>
     <string name="off">Off</string>
     <string name="search_apps">Search…</string>
     <string name="invert_selections">Invert selections</string>
@@ -438,7 +439,7 @@
     <string name="network_rule_ssid_permission">Without the location permission Android hides the Wi-Fi name, so this rule cannot match.</string>
     <!-- routing profiles -->
     <string name="routing_profiles">Routing profiles</string>
-    <string name="routing_profiles_empty">No routing profiles yet. A profile keeps the current rules, DNS and per-app settings, so you can switch between setups in one tap.</string>
+    <string name="routing_profiles_empty">No routing profiles yet. A profile keeps the current rules, DNS and split tunneling settings, so you can switch between setups in one tap.</string>
     <string name="routing_profile_save_current">Save current as profile</string>
     <string name="routing_profile_switch">Switch to this profile</string>
     <string name="routing_profile_rename">Rename profile</string>
@@ -699,7 +700,7 @@
     <string name="tailcat_address_set">Set. Whoever has it can connect to the computer.</string>
     <string name="tailcat_apps">Apps that may use it</string>
     <string name="tailcat_apps_none">No apps: this profile is off.</string>
-    <string name="tailcat_apps_outside_vpn">%s: the per-app VPN settings keep it out of the VPN, so NekoBox never sees its traffic.</string>
+    <string name="tailcat_apps_outside_vpn">%s: Split tunneling keeps it out of the VPN, so NekoBox never sees its traffic.</string>
     <string name="tailcat_key">This device\'s key</string>
     <string name="tailcat_key_create">Create key</string>
     <string name="tailcat_key_create_sum">Without a key, Tailcat makes a new one at each start.</string>
@@ -794,6 +795,43 @@
         then custom outbounds will be lost.</string>
     <string name="backup_not_file">Not a backup file: expected .json or .zip, not %s</string>
     <string name="backup_too_large">This backup is %1$s, larger than the %2$s a restore can read.</string>
+    <string name="backup_wrong_password">Wrong password, or the backup is damaged. Nothing was changed.</string>
+    <string name="backup_envelope_invalid">This is not an encrypted NekoBox backup this version can read.</string>
+    <string name="backup_export_title">Encrypt the backup</string>
+    <string name="backup_password_hint">Password</string>
+    <string name="backup_password_repeat">Repeat the password</string>
+    <string name="backup_password_advice">Use a long passphrase that you use nowhere else. A forgotten password cannot be recovered, and the backup cannot be restored without it.</string>
+    <string name="backup_password_too_short">Use at least 8 characters; a longer passphrase is stronger.</string>
+    <string name="backup_password_mismatch">The passwords differ.</string>
+    <string name="backup_export_unencrypted">Export unencrypted</string>
+    <string name="backup_unencrypted_risk">I understand that the file can contain proxy secrets, subscription links, Tailcat device keys and the WebDAV login in plain text.</string>
+    <string name="backup_unencrypted_risk_needed">Tick this to export without a password.</string>
+    <string name="backup_open_title">Encrypted backup</string>
+    <string name="backup_open_message">Enter the password this backup was encrypted with.</string>
+    <string name="backup_decrypting">Decrypting…</string>
+    <string name="auto_backup_folder_lost">Choose the backup folder again: the app can no longer write to it.</string>
+    <string name="auto_backup_key_lost">Enter the backup password again: the key this device kept for automatic backups is gone.</string>
+    <string name="auto_backup_key_unavailable">The Android Keystore did not answer; the backup is tried again later.</string>
+    <string name="auto_backup_state_failed">The app could not save its automatic backup state; free some storage. The backup is tried again later.</string>
+    <string name="auto_backup_channel">Automatic backups</string>
+    <string name="auto_backup_failed_title">Automatic backup failed</string>
+    <string name="auto_backup">Automatic backups</string>
+    <string name="auto_backup_switch">Back up automatically</string>
+    <string name="auto_backup_summary">After changes, an encrypted backup goes into a folder you choose, and only the newest ones are kept. Restoring one needs the backup password; a forgotten password cannot be recovered. The device key that lets backups run without the password stays on this device.</string>
+    <string name="auto_backup_now">Back up now</string>
+    <string name="auto_backup_folder">Choose another folder</string>
+    <plurals name="auto_backup_keep">
+        <item quantity="one">Keep the newest backup</item>
+        <item quantity="other">Keep the newest %d backups</item>
+    </plurals>
+    <string name="auto_backup_password">Change the backup password</string>
+    <string name="auto_backup_password_title">Backup password</string>
+    <string name="auto_backup_password_changed">Older backups keep the password they were made with.</string>
+    <string name="auto_backup_last">Last backup: %s</string>
+    <string name="auto_backup_none">No backup yet</string>
+    <string name="auto_backup_last_failed">Last backup failed (%1$s): %2$s</string>
+    <string name="auto_backup_queued">Backup queued</string>
+    <string name="auto_backup_in_folder">Folder: %s</string>
     <string name="backup_import">Import</string>
     <string name="backup_import_summary">Importing replaces the selected sections. A copy of all current data is kept on this device first, under Copies made before a restore.</string>
     <string name="backup_importing">Importing…</string>
@@ -922,6 +960,10 @@
     <string name="webdav_connect_failed">Connection failed with code: %d</string>
     <string name="webdav_create_dir_failed">Failed to create or access backup directory</string>
     <string name="webdav_insecure_url">Insecure WebDAV server URL. Use an https:// address; plain http:// would transmit your credentials and backup (which contains all profile secrets) in cleartext.</string>
+    <string name="webdav_url_parts">Use a WebDAV server address without a login, query or fragment; enter the login in the fields below it.</string>
+    <string name="webdav_no_backups">No backups in the WebDAV folder</string>
+    <string name="webdav_pick_backup">Choose a backup to restore</string>
+    <string name="webdav_settings_changed">WebDAV settings changed elsewhere; reopen to edit.</string>
     <string name="global_mode">Global mode</string>
     <string name="mux_preference">Multiplex</string>
     <string name="padding">Padding</string>
@@ -1110,7 +1152,7 @@
     <string name="route_answer_rule">Rule %1$d · %2$s</string>
     <string name="route_answer_proxy">No rule catches it, so it goes through the selected profile</string>
     <string name="route_answer_dns">DNS queries go to the DNS servers in the settings</string>
-    <string name="route_answer_app_outside">Per-app proxy leaves this app out of the VPN</string>
+    <string name="route_answer_app_outside">Split tunneling leaves this app out of the VPN</string>
     <string name="route_answer_local_outside">Bypass LAN leaves local addresses out of the VPN</string>
     <string name="route_answer_global">Global mode is on, so the rules are skipped</string>
     <string name="route_answer_local">No rule catches it, and local addresses go direct</string>
@@ -1230,7 +1272,7 @@
     <string name="night_mode_dark">Dark</string>
     <string name="night_mode_light">Light</string>
     <string name="night_mode_battery">Dark with Battery Saver</string>
-    <string name="service_mode_vpn_summary">Apps go through the tunnel unless Proxied apps leaves them out</string>
+    <string name="service_mode_vpn_summary">Apps go through the tunnel unless Split tunneling leaves them out</string>
     <string name="service_mode_proxy_summary">Only apps set to use the proxy port. No VPN</string>
     <string name="tun_gvisor_summary">Its own network stack inside the app</string>
     <string name="tun_system_summary">Android\'s network stack. Usually faster</string>
