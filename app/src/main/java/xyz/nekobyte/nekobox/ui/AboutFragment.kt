@@ -89,7 +89,7 @@ class AboutFragment : ComposeToolbarFragment() {
             core = remember { coreVersion() },
             plugins = produceState(emptyList<String>()) { value = withContext(Dispatchers.IO) { installedPlugins() } }.value,
             backgroundAllowed = backgroundAllowed,
-            onBackgroundUse = { askBackgroundUse.launch(backgroundUseIntent(backgroundAllowed)) },
+            onBackgroundUse = { askBackgroundUse.launch(backgroundUseIntent()) },
             checkingUpdates = checking,
             onCheckUpdates = {
                 checking = true
@@ -103,7 +103,8 @@ class AboutFragment : ComposeToolbarFragment() {
 
     // Persistent connections need the exemption, which the user grants and revokes in the system's screens.
     @SuppressLint("BatteryLife")
-    private fun backgroundUseIntent(allowed: Boolean) = if (allowed) {
+    // Read at the tap: the exemption may have changed in the system's screens while the page showed the old state.
+    private fun backgroundUseIntent() = if (ignoringBatteryOptimizations()) {
         Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)
     } else {
         Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, "package:${app.packageName}".toUri())

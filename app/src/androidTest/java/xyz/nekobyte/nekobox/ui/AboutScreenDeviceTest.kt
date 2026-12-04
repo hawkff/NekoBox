@@ -1,9 +1,13 @@
 package xyz.nekobyte.nekobox.ui
 
 import android.Manifest
+import android.app.Instrumentation
 import android.content.Context
+import android.content.IntentFilter
 import android.os.Build
+import android.os.ParcelFileDescriptor
 import android.os.PowerManager
+import android.provider.Settings
 import android.view.View
 import android.view.ViewGroup
 import androidx.compose.ui.semantics.SemanticsProperties
@@ -139,6 +143,36 @@ class AboutScreenDeviceTest {
                 val top = IntArray(2).also { at -> button.getLocationInWindow(at) }[1]
                 assertTrue("the cat ends at ${cat.bottom}, under the button at $top", cat.bottom <= top)
             }
+        }
+    }
+
+    /** The background-use tap asks for what is true at the tap, even when the page still shows an older state. */
+    @Test
+    fun backgroundUseOpensTheScreenForTheCurrentExemption() {
+        val packageName = context.packageName
+        val power = context.getSystemService(Context.POWER_SERVICE) as PowerManager
+        val wasAllowed = power.isIgnoringBatteryOptimizations(packageName)
+        fun exempt(on: Boolean) = ParcelFileDescriptor.AutoCloseInputStream(
+            instrumentation.uiAutomation.executeShellCommand("cmd deviceidle whitelist ${if (on) "+" else "-"}$packageName"),
+        ).use { it.readBytes() }
+        exempt(false)
+        val monitor = Instrumentation.ActivityMonitor(IntentFilter(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS), null, true)
+        instrumentation.addMonitor(monitor)
+        try {
+            about {
+                // The page shows the restricted state; the exemption is then granted outside the app.
+                compose.onNodeWithText(context.getString(R.string.about_background_allow)).assertIsDisplayed()
+                exempt(true)
+                Thread.sleep(500)
+                assertTrue(power.isIgnoringBatteryOptimizations(packageName))
+                compose.onNodeWithText(context.getString(R.string.about_background_allow)).performClick()
+                instrumentation.waitForIdleSync()
+                // The list of exemptions opens, not the request for one already granted.
+                assertEquals(1, monitor.hits)
+            }
+        } finally {
+            instrumentation.removeMonitor(monitor)
+            exempt(wasAllowed)
         }
     }
 
