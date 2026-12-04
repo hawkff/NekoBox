@@ -481,6 +481,8 @@ class TailcatScreensDeviceTest {
             assertFalse(String(saved, Charsets.UTF_16LE).contains(address) || String(saved, Charsets.UTF_8).contains(address))
             scenario.recreate()
             settle()
+            // The rebuilt screen lists the profiles once it has read them again.
+            awaitCard("Mac")
             var restored: Boolean? = null
             scenario.onActivity { restored = codeIn(it.supportFragmentManager)?.dialog?.isShowing }
             assertNotEquals(true, restored)
