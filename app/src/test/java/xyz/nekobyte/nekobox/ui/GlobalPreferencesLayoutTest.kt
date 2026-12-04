@@ -13,8 +13,8 @@ import org.xmlpull.v1.XmlPullParser
 import xyz.nekobyte.nekobox.R
 
 /**
- * global_preferences.xml is the Settings hub: one keyed, titled, summarized row per page, each opening its page from its
- * own file (SettingsPages). This guards the shape navigation relies on: every row has its page and no more, a page
+ * global_preferences.xml registers the Settings pages: one keyed, titled, summarized row per page, each opening its page
+ * from its own file (SettingsPages). This guards the shape navigation relies on: every row has its page and no more, a page
  * holds no nested screens, and moving items between pages never drops a setting.
  */
 @RunWith(RobolectricTestRunner::class)
@@ -33,7 +33,6 @@ class GlobalPreferencesLayoutTest {
             for (attribute in listOf("title", "summary", "icon")) {
                 assertTrue("hub row $key lacks $attribute", parser.getAttributeResourceValue(APP_NAMESPACE, attribute, 0) != 0)
             }
-            assertEquals("hub row $key", SettingsPreferenceFragment::class.java.name, parser.getAttributeValue(APP_NAMESPACE, "fragment"))
             screens += requireNotNull(key)
         }
         assertEquals(SettingsPages.byKey.keys.toList(), screens)
@@ -53,6 +52,16 @@ class GlobalPreferencesLayoutTest {
         }
         assertEquals(leafKeys.sorted(), leafKeys.distinct().sorted())
         assertEquals(EXPECTED_KEYS, leafKeys.toSet())
+    }
+
+    /** A page is registered by its row; the hub shows the rows not hidden, and the search covers every registered page. */
+    @Test
+    fun theHubShowsWhatIsNotHiddenAndTheSearchEveryRegisteredPage() {
+        val context = RuntimeEnvironment.getApplication()
+        val registered = SettingsPages.registered(context)
+        assertEquals(SettingsPages.byKey.keys.toList(), registered.map { it.key })
+        assertEquals(registered.filter { it.visible }, SettingsPages.hub(context))
+        assertEquals(SettingsPages.byKey.keys, readSettingsSearchEntries(context).map { it.pageKey }.toSet())
     }
 
     /** Calls [element] for every start tag of [file], with its depth: 1 for the root. */
