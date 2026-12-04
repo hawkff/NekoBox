@@ -102,10 +102,11 @@ class AppListActivity : ThemedActivity() {
         }
 
         override fun onClick(v: View?) {
-            // Apps of one UID go in or out together.
-            val checked = !isProxiedApp(item)
-            selection = apps.filter { if (it.uid == item.uid) checked else isProxiedApp(it) }
-                .joinToString("\n") { it.packageName }
+            // Apps of one UID go in or out together; every other listed name stays, also one without a row here, such as a
+            // pasted package that is not installed.
+            val uidPackages = apps.filter { it.uid == item.uid }.map { it.packageName }
+            val others = selection.lineSequence().filter { it.isNotEmpty() && it !in uidPackages }.toList()
+            selection = (if (isProxiedApp(item)) others else others + uidPackages).joinToString("\n")
             showSelection()
         }
     }

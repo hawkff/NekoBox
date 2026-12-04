@@ -122,6 +122,18 @@ class AppListActivityTest {
         picker.pause().stop().destroy()
     }
 
+    // A tap changes only the tapped app's names: a listed package without a row, as one pasted, stays.
+    @Test
+    fun aTapKeepsAListedPackageThatIsNotInstalled() {
+        install("com.example.ssh", 10100)
+        val picker = Robolectric.buildActivity(AppListActivity::class.java, Intent(app, AppListActivity::class.java).putExtra(AppListActivity.EXTRA_PACKAGES, "com.example.absent")).setup()
+        row(picker.get(), "com.example.ssh").performClick()
+        assertEquals("com.example.absent\ncom.example.ssh", returned(picker.get()))
+        row(picker.get(), "com.example.ssh").performClick()
+        assertEquals("com.example.absent", returned(picker.get()))
+        picker.pause().stop().destroy()
+    }
+
     // A Clear while the apps load stays cleared once they show.
     @Test
     fun aClearWhileTheAppsLoadStaysCleared() {
