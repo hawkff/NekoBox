@@ -61,6 +61,13 @@ class SettingsFragment : ComposeToolbarFragment() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         DataStore.initGlobal()
+        // A dialog open when the activity went, such as a text being edited, comes back with what was typed.
+        savedInstanceState?.getString(EDITING)?.let(behavior::reopen)
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        outState.putString(EDITING, behavior.editing)
     }
 
     // The system's state shown on Leak protection, and network automation's, may have changed while away.
@@ -216,6 +223,7 @@ class SettingsFragment : ComposeToolbarFragment() {
     private companion object {
         const val HUB = "hub"
         const val RESULTS = "results"
+        const val EDITING = "editing"
         const val ENTER = 220
         const val EXIT = 150
     }

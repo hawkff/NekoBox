@@ -252,6 +252,21 @@ class SettingsScreenTest {
         compose.onNode(hasSetTextAction()).assert(SemanticsMatcher.expectValue(SemanticsProperties.EditableText, AnnotatedString(servers)))
     }
 
+    /** A recreation, as a theme or night-mode change makes, brings back the open editor with what was typed in it. */
+    @Test
+    fun anOpenEditorAndItsDraftSurviveARecreation() {
+        val draft = "192.0.2.1 a.example"
+        settings(R.string.cag_dns)
+        inView(hasText(app.getString(R.string.dns_hosts)) and hasClickAction()).performClick()
+        compose.onNode(hasSetTextAction()).performTextReplacement(draft)
+        controller.recreate()
+        compose.waitForIdle()
+        compose.onNode(hasSetTextAction()).assert(SemanticsMatcher.expectValue(SemanticsProperties.EditableText, AnnotatedString(draft)))
+        assertEquals("", DataStore.dnsHosts)
+        compose.onNode(hasText(app.getString(android.R.string.ok)) and hasClickAction()).performClick()
+        assertEquals(draft, DataStore.dnsHosts)
+    }
+
     @Test
     fun mtusCustomRowTakesAnyNumberInItsRange() {
         DataStore.mtu = 1500

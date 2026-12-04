@@ -143,11 +143,28 @@ internal class SettingsBehavior(private val fragment: SettingsFragment) {
         dialog?.invoke()
     }
 
-    private fun show(content: @Composable () -> Unit) {
+    /** The setting whose dialog is open, if a tap on its row opened it: the screen keeps it across a recreation. */
+    var editing: String? = null
+        private set
+
+    private fun show(key: String? = null, content: @Composable () -> Unit) {
         dialog = content
+        editing = key
     }
 
-    private val dismiss = { dialog = null }
+    private val dismiss = {
+        dialog = null
+        editing = null
+    }
+
+    /**
+     * Opens the dialog of [key] again, as its row's tap did, after the activity was recreated; the dialog's own saved
+     * state brings back what was typed.
+     */
+    fun reopen(key: String) {
+        val item = SettingsPages.byKey.values.firstNotNullOfOrNull { file -> readSettingsSchema(context, file).firstOrNull { it.key == key } } ?: return
+        click(item, settingValue(item))
+    }
 
     @Composable
     private fun <T> stored(key: String, read: () -> T): T = remember(key) { store.flow(key, read) }.collectAsState(read()).value
@@ -336,7 +353,7 @@ internal class SettingsBehavior(private val fragment: SettingsFragment) {
 
             Key.GPS_SPOOFING_REMOVE -> askToRemoveSimulatedLocation()
 
-            Key.LOG_BUF_SIZE -> show {
+            Key.LOG_BUF_SIZE -> show(item.key) {
                 NumberDialog(title, logBufferSize(), 50..16_384, dismiss) {
                     DataStore.logBufSize = it
                     fragment.needRestart()
@@ -353,12 +370,12 @@ internal class SettingsBehavior(private val fragment: SettingsFragment) {
                 .show()
 
             else -> when (item.kind) {
-                SettingKind.CHOICE -> show {
+                SettingKind.CHOICE -> show(item.key) {
                     val rows = item.entries.mapIndexed { index, name -> ChoiceRow(name, item.entrySummaries?.getOrNull(index)) }
                     ChoiceDialog(title, rows, item.values.indexOf(value), dismiss) { change(item, item.values[it]) }
                 }
 
-                SettingKind.TEXT -> show {
+                SettingKind.TEXT -> show(item.key) {
                     TextDialog(
                         title,
                         item.dialogMessage,
@@ -371,7 +388,7 @@ internal class SettingsBehavior(private val fragment: SettingsFragment) {
                 }
 
                 // A value not in the list was typed in: its row is Custom, the last one, which asks for any number.
-                SettingKind.MTU -> show {
+                SettingKind.MTU -> show(item.key) {
                     val rows = item.entries.mapIndexed { index, name -> ChoiceRow(name, item.entrySummaries?.getOrNull(index)) }
                     val checked = item.values.indexOf(value).takeIf { it >= 0 } ?: item.values.lastIndex
                     ChoiceDialog(title, rows, checked, dismiss) { index ->
@@ -380,11 +397,11 @@ internal class SettingsBehavior(private val fragment: SettingsFragment) {
                     }
                 }
 
-                SettingKind.THEME -> show { ThemeDialog(title, dismiss, ::pickTheme) }
+                SettingKind.THEME -> show(item.key) { ThemeDialog(title, dismiss, ::pickTheme) }
 
-                SettingKind.LAUNCHER_ICON -> show { LauncherIconDialog(title) }
+                SettingKind.LAUNCHER_ICON -> show(item.key) { LauncherIconDialog(title) }
 
-                SettingKind.URL_TEST -> show { UrlTestDialog(title, dismiss) }
+                SettingKind.URL_TEST -> show(item.key) { UrlTestDialog(title, dismiss) }
 
                 SettingKind.CONFIG -> fragment.startActivity(
                     Intent(context, ConfigEditActivity::class.java).putExtra("useConfigStore", "1").putExtra("key", item.key),
