@@ -10,6 +10,8 @@ import androidx.preference.PreferenceFragmentCompat
 import com.google.android.material.snackbar.Snackbar
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import xyz.nekobyte.nekobox.Key
 import xyz.nekobyte.nekobox.R
 import xyz.nekobyte.nekobox.database.DataStore
@@ -27,24 +29,34 @@ import xyz.nekobyte.nekobox.ktx.runOnDefaultDispatcher
  * endpoint changed elsewhere meanwhile (as `settings.set` switching the server).
  */
 internal class WebDAVSettingsDraft(private val store: RoomPreferenceDataStore = DataStore.configurationStore) : PreferenceDataStore() {
+    @Volatile
     private var opened = store.getStrings(WebDAVEndpoint.KEYS)
+
+    // Typed on the screen while a save may be writing; guarded by itself.
     private val edits = HashMap<String, String?>()
+    private val saving = Mutex()
 
-    val hasEdits get() = edits.isNotEmpty()
+    val hasEdits get() = synchronized(edits) { edits.isNotEmpty() }
 
-    override fun getString(key: String, defValue: String?) = (if (key in edits) edits[key] else opened[key]) ?: defValue
+    override fun getString(key: String, defValue: String?) = synchronized(edits) { if (key in edits) edits[key] else opened[key] } ?: defValue
 
     override fun putString(key: String, value: String?) {
-        edits[key] = value
+        synchronized(edits) { edits[key] = value }
     }
 
-    /** The complete endpoint saved, or null when the stored one changed since the editor opened: nothing is saved then. */
-    suspend fun save(): Map<String, String?>? {
-        val complete = opened + edits
-        if (!store.putStringsIf(opened, complete)) return null
+    /**
+     * The complete endpoint saved, or null when the stored one changed since the editor opened: nothing is saved then.
+     * Saves run one at a time; an edit made while one writes stays pending for the next.
+     */
+    suspend fun save(): Map<String, String?>? = saving.withLock {
+        val written = synchronized(edits) { edits.toMap() }
+        val complete = opened + written
+        if (!store.putStringsIf(opened, complete)) return@withLock null
         opened = complete
-        edits.clear()
-        return complete
+        synchronized(edits) {
+            for ((key, value) in written) if (edits.containsKey(key) && edits[key] == value) edits.remove(key)
+        }
+        complete
     }
 }
 
