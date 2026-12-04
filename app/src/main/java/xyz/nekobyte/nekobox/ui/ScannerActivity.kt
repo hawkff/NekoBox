@@ -63,6 +63,7 @@ class ScannerActivity : ThemedActivity() {
 
     private val finished = AtomicBoolean(false)
     private val importedN = AtomicInteger(0)
+
     @VisibleForTesting
     internal val importedTailcat = AtomicBoolean(false)
 
