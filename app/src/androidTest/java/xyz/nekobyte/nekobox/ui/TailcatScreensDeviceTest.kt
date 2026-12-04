@@ -482,6 +482,7 @@ class TailcatScreensDeviceTest {
             scenario.onActivity { it.displayFragmentWithId(R.id.nav_configuration) }
             settle()
             withPickedFile(Uri.fromFile(file)) { scenario.onActivity { it.home().run { onMenuItemClick(toolbar.menu.findItem(R.id.action_import_file)) } } }
+            confirm(context.getString(R.string.import_preview_title), "home-file-preview.png")
             landed(2)
 
             // The Tailcat screen's own Add: the clipboard and a file.

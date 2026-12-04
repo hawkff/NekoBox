@@ -62,6 +62,14 @@ class ScannerActivity : ThemedActivity() {
 
     private val finished = AtomicBoolean(false)
     private val importedN = AtomicInteger(0)
+    private val importedTailcat = AtomicBoolean(false)
+
+    // A Tailcat profile is looked after on its own screen. Opened once every picked image is read: MainActivity's
+    // start ends this activity.
+    private fun finishImport() {
+        if (importedTailcat.get()) startActivity(Intent(this, MainActivity::class.java).setAction(TailcatFragment.ACTION_OPEN))
+        finish()
+    }
 
     private val requestCamera = registerForActivityResult(
         ActivityResultContracts.RequestPermission(),
@@ -169,7 +177,7 @@ class ScannerActivity : ThemedActivity() {
                     // the "N profile(s)" toast (finishing first raced the background import).
                     runOnDefaultDispatcher {
                         importText(text)
-                        onMainDispatcher { finish() }
+                        onMainDispatcher { finishImport() }
                     }
                 }
             }
@@ -241,7 +249,7 @@ class ScannerActivity : ThemedActivity() {
             } finally {
                 // Only finish once the import actually completed (importText is awaited
                 // above) and at least one profile was created.
-                if (imported > 0) onMainDispatcher { finish() }
+                if (imported > 0) onMainDispatcher { finishImport() }
             }
         }
     }
@@ -300,8 +308,7 @@ class ScannerActivity : ThemedActivity() {
             // One payload is one batch: all of it is stored, or none and the reason is shown.
             ProfileManager.createProfiles(currentGroupId, results)
             importedN.addAndGet(results.size)
-            // A Tailcat profile is looked after on its own screen.
-            if (results.any { it is TailcatBean }) startActivity(Intent(this, MainActivity::class.java).setAction(TailcatFragment.ACTION_OPEN))
+            if (results.any { it is TailcatBean }) importedTailcat.set(true)
             results.size
         } else {
             onMainDispatcher {
