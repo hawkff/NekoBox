@@ -229,23 +229,55 @@ internal object DatabaseBackupRestoreOperations : BackupRestoreOperations {
     }
 }
 
-/** The document every backup writes: export, share, WebDAV and the local API. */
-internal suspend fun backupDocument(profiles: Boolean, rules: Boolean, settings: Boolean): JSONObject {
-    if (settings) {
-        // configurationStore writes are async write-through; drain pending commits so a
-        // just-changed setting is present in the backup rather than only in the live snapshot.
-        DataStore.configurationStore.awaitWrites()
+/**
+ * The document every backup writes: export, share, WebDAV and the local API. [settingsRows] is one read of the saved
+ * settings when the caller already made it ([savedSettings]); otherwise the settings are read here.
+ */
+internal suspend fun backupDocument(profiles: Boolean, rules: Boolean, settings: Boolean, settingsRows: List<KeyValuePair>? = null): JSONObject {
+    val settingsSection = if (settings) settingsRows ?: savedSettings() else null
+    // Profiles, groups and rules from one read transaction: a group deleted meanwhile cannot leave its profiles behind.
+    var groups = emptyList<ProxyGroup>()
+    var ruleList = emptyList<RuleEntity>()
+    val readOthers = {
+        if (profiles) groups = ProfileDatabase.groupDao.allGroups()
+        if (rules) ruleList = ProfileDatabase.rulesDao.allRules()
     }
-    val list = if (profiles) profilesForBackup() else emptyList()
+    val list = if (profiles) profilesForBackup(readOthers) else emptyList<ProxyEntity>().also { readOthers() }
     return JSONObject().apply {
         put("version", BackupFormatV2.versionFor(list))
         if (profiles) {
             put("profiles", BackupFormatV2.encodeProfiles(list))
-            put("groups", BackupFormatV2.encodeGroups(ProfileDatabase.groupDao.allGroups()))
+            put("groups", BackupFormatV2.encodeGroups(groups))
         }
-        if (rules) put("rules", BackupFormatV2.encodeRules(ProfileDatabase.rulesDao.allRules()))
-        if (settings) put("settings", BackupFormatV2.encodeSettings(PublicDatabase.kvPairDao.all()))
+        if (rules) put("rules", BackupFormatV2.encodeRules(ruleList))
+        if (settingsSection != null) put("settings", BackupFormatV2.encodeSettings(settingsSection))
     }
+}
+
+/**
+ * The saved settings in one read of the settings table, every pending write included: configurationStore writes are
+ * async write-through, so they are drained first.
+ */
+internal suspend fun savedSettings(): List<KeyValuePair> {
+    DataStore.configurationStore.awaitWrites()
+    return withContext(Dispatchers.IO) { PublicDatabase.kvPairDao.all() }
+}
+
+/**
+ * Leaves the stored settings of [document] that no longer read out of it: they could never be restored, and the settings
+ * cache cannot hold them. Copies made before a restore and automatic backups leave them out, as device-only rows, instead
+ * of refusing to be made. Returns how many it left out.
+ */
+internal fun dropUnreadableSettings(document: JSONObject): Int {
+    val settings = document.optJSONArray("settings") ?: return 0
+    val readable = JSONArray()
+    for (index in 0 until settings.length()) {
+        val row = settings.opt(index)
+        if (row is JSONObject && runCatching { BackupFormatV2.decodeSetting(row).validateValue() }.isSuccess) readable.put(row)
+    }
+    val dropped = settings.length() - readable.length()
+    if (dropped > 0) document.put("settings", readable)
+    return dropped
 }
 
 /** A backup document of all sections, as the copy made before a restore holds them. */

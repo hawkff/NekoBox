@@ -53,6 +53,8 @@ android {
         unitTests {
             isIncludeAndroidResources = true
             isReturnDefaultValues = true
+            // BackupEnvelopeTest holds a backup at the 16 MiB restore limit in several forms at once.
+            all { it.maxHeapSize = "1g" }
         }
     }
     androidResources {

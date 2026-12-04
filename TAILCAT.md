@@ -203,13 +203,18 @@ gets a new identity at each start, which `--allow` cannot list.
 ### Backups and exports
 
 - The backup file, saved from the Backup screen, to WebDAV or through the local
-  API, holds the address, the device key and the app list. It is not
-  encrypted. A backup with a Tailcat profile has version 3, which app versions
-  without Tailcat refuse.
+  API, holds the address, the device key and the app list. The Backup screen
+  encrypts it with a password unless you choose Export unencrypted; automatic
+  backups are always encrypted; the local API's exports are not. Either way the
+  file holds the key, so keep the password as safe as the file. A backup with a
+  Tailcat profile has version 3 inside, which app versions without Tailcat
+  refuse.
+- Tailscale node state is not in any backup: after a restore, a Tailscale
+  profile signs in again.
 - When a restore brings device keys, NekoBox warns first. If the device the
   backup came from still runs those keys, create new ones.
-- The copy NekoBox keeps before each restore holds them too. It stays in the
-  app's private storage, outside Android's backup.
+- The copy NekoBox keeps before each restore holds them too, unencrypted. It
+  stays in the app's private storage, outside Android's backup.
 - An archived Tailcat profile, kept by an app version that could not read it,
   loses its key and apps in every backup, export and copy.
 - NekoBox refuses to export a Tailcat profile as a configuration, since the

@@ -15,13 +15,6 @@ import xyz.nekobyte.nekobox.R
  * would transmit both the credentials and the secret-bearing backup in cleartext,
  * so only TLS (`https://`) endpoints are accepted.
  */
-internal fun redactedWebDavUrlForLog(url: HttpUrl): String {
-    val defaultPort = HttpUrl.defaultPort(url.scheme)
-    val host = if (url.host.contains(':')) "[${url.host}]" else url.host
-    val port = if (url.port != defaultPort) ":${url.port}" else ""
-    return "${url.scheme}://$host$port/<redacted-path>"
-}
-
 object WebDAVSecurity {
 
     internal fun isBackupName(name: String) = name.startsWith("nekobox_backup_") &&

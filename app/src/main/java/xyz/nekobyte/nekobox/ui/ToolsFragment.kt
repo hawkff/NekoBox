@@ -5,6 +5,7 @@ import android.view.View
 import android.view.ViewGroup
 import androidx.fragment.app.Fragment
 import androidx.viewpager2.adapter.FragmentStateAdapter
+import androidx.viewpager2.widget.ViewPager2
 import com.google.android.material.tabs.TabLayout
 import com.google.android.material.tabs.TabLayoutMediator
 import xyz.nekobyte.nekobox.R
@@ -17,6 +18,7 @@ class ToolsFragment : ToolbarFragment(R.layout.layout_tools) {
     override val keepsAlive get() = true
 
     private lateinit var tabs: TabLayout
+    private var pager: ViewPager2? = null
 
     override fun GlassLayout.glassPanes(bars: ViewGroup) = paneOver(bars, tabs, 0f, 0f)
 
@@ -31,6 +33,7 @@ class ToolsFragment : ToolbarFragment(R.layout.layout_tools) {
         val binding = LayoutToolsBinding.bind(view)
         tabs = binding.toolsTab
         binding.toolsPager.adapter = ToolsAdapter(tools)
+        pager = binding.toolsPager
         if (Glass.enabled) {
             // The tabs ride with the toolbar as a glass capsule, like the group tabs.
             tabs.background = null
@@ -44,6 +47,16 @@ class ToolsFragment : ToolbarFragment(R.layout.layout_tools) {
                 true
             }
         }.attach()
+    }
+
+    /** Shows the Backup tab (an automatic backup failure's notification opens it). */
+    fun showBackup() {
+        pager?.setCurrentItem(1, false)
+    }
+
+    override fun onDestroyView() {
+        pager = null
+        super.onDestroyView()
     }
 
     inner class ToolsAdapter(val tools: List<Fragment>) : FragmentStateAdapter(this) {

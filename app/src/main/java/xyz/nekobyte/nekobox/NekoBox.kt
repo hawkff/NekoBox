@@ -25,6 +25,7 @@ import kotlinx.coroutines.delay
 import libcore.Libcore
 import xyz.nekobyte.nekobox.Key
 import xyz.nekobyte.nekobox.bg.AppUpdates
+import xyz.nekobyte.nekobox.bg.AutoBackupWorker
 import xyz.nekobyte.nekobox.bg.NekoBoxConnection
 import xyz.nekobyte.nekobox.bg.NetworkAutomation
 import xyz.nekobyte.nekobox.database.DataStore
@@ -55,6 +56,9 @@ const val AUTOMATION_NOTIFICATION_CHANNEL = "service-automation"
 
 // Channel for a newer release of the app.
 const val APP_UPDATE_NOTIFICATION_CHANNEL = "updates"
+
+// Failures of automatic backups, one notification until the next verified backup.
+const val AUTO_BACKUP_NOTIFICATION_CHANNEL = "auto-backup"
 
 class NekoBox :
     Application(),
@@ -147,6 +151,7 @@ class NekoBox :
                 // WorkManager schedules lost work again as it starts: a force stop cancels the subscription update's job.
                 WorkManager.getInstance(this@NekoBox)
                 AppUpdates.schedule(this@NekoBox)
+                AutoBackupWorker.observe(this@NekoBox)
                 // The setting changes in this process, from Settings or the local API.
                 DataStore.configurationStore.registerChangeListener(AppUpdates)
                 // The widgets show the selection, the quick-switch lists and the look, which change in this process.
@@ -299,6 +304,11 @@ class NekoBox :
                         NotificationChannel(
                             APP_UPDATE_NOTIFICATION_CHANNEL,
                             application.getText(R.string.app_update_channel),
+                            NotificationManager.IMPORTANCE_DEFAULT,
+                        ),
+                        NotificationChannel(
+                            AUTO_BACKUP_NOTIFICATION_CHANNEL,
+                            application.getText(R.string.auto_backup_channel),
                             NotificationManager.IMPORTANCE_DEFAULT,
                         ),
                     ),
