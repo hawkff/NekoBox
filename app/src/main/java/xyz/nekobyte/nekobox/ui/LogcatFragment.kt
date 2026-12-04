@@ -1,15 +1,34 @@
 package xyz.nekobyte.nekobox.ui
 
-import android.annotation.SuppressLint
 import android.os.Bundle
-import android.text.SpannableString
-import android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE
-import android.text.style.ForegroundColorSpan
-import android.view.MenuItem
 import android.view.View
-import androidx.appcompat.widget.Toolbar
-import androidx.core.view.ViewCompat
-import androidx.core.view.doOnLayout
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.selection.SelectionContainer
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.style.LineBreak
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
 import androidx.lifecycle.lifecycleScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -17,17 +36,20 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import libcore.Libcore
 import xyz.nekobyte.nekobox.R
-import xyz.nekobyte.nekobox.databinding.LayoutLogcatBinding
-import xyz.nekobyte.nekobox.ktx.*
+import xyz.nekobyte.nekobox.ktx.onMainDispatcher
+import xyz.nekobyte.nekobox.ktx.readableMessage
+import xyz.nekobyte.nekobox.ktx.runOnDefaultDispatcher
+import xyz.nekobyte.nekobox.ui.compose.BarButton
+import xyz.nekobyte.nekobox.ui.compose.NekoScaffold
 import xyz.nekobyte.nekobox.utils.AnsiLog
 import xyz.nekobyte.nekobox.utils.SendLog
-import xyz.nekobyte.nekobox.widget.ListListener
 
-class LogcatFragment :
-    ToolbarFragment(R.layout.layout_logcat),
-    Toolbar.OnMenuItemClickListener {
+/** The app's log, newest at the end, in the colors the core gives its lines; it can be refreshed, exported and cleared. */
+class LogcatFragment : ComposeToolbarFragment() {
+    override val title = R.string.menu_log
 
-    lateinit var binding: LayoutLogcatBinding
+    // What the screen shows of the log. A new one is shown from its end.
+    private var log by mutableStateOf(AnnotatedString(""))
 
     // The log being read for the screen. A newer read ends it, and so does a clear, once the log is empty: what it
     // read is no longer the log.
@@ -38,86 +60,79 @@ class LogcatFragment :
         internal var read: (Long) -> ByteArray = SendLog::getNekoLog
     }
 
-    @SuppressLint("RestrictedApi", "WrongConstant")
-    override fun onViewCreated(view: View, savedInstanceState: Bundle?) {
-        super.onViewCreated(view, savedInstanceState)
-        toolbar.setTitle(R.string.menu_log)
+    @Composable
+    override fun Screen(bottomRoom: Dp) = NekoScaffold(
+        stringResource(title),
+        ::openDrawer,
+        bottomRoom,
+        actions = { glass ->
+            BarButton(R.drawable.ic_refresh, stringResource(R.string.group_update), ::reloadSession, glass = glass)
+            BarButton(R.drawable.ic_send, stringResource(R.string.logcat), { SendLog.review(requireActivity(), "NekoBox") }, glass = glass)
+            BarButton(R.drawable.ic_delete_sweep, stringResource(R.string.clear_logcat), ::clear, glass = glass)
+        },
+    ) { LogScreen(it, log) }
 
-        toolbar.inflateMenu(R.menu.logcat_menu)
-        toolbar.setOnMenuItemClickListener(this)
-
-        binding = LayoutLogcatBinding.bind(view)
-
-        binding.textview.breakStrategy = 0 // simple
-
-        ViewCompat.setOnApplyWindowInsetsListener(binding.root, ListListener)
-
-        reloadSession()
-    }
+    override fun onViewCreated(view: View, savedInstanceState: Bundle?) = reloadSession()
 
     private fun reloadSession() {
         reload?.cancel()
         reload = viewLifecycleOwner.lifecycleScope.launch {
-            // sing-box bakes ANSI color codes into each log line, so parse them into
-            // foreground spans (instead of rendering the raw escape codes as text) and
-            // keep the colors the core emits (cyan INFO, yellow WARN, red ERROR, the
-            // per-connection-id color, ...). Off the main thread: the read waits for whoever is
-            // writing or trimming the log.
-            val rendered = withContext(Dispatchers.Default) { AnsiLog.render(String(read(50 * 1024))) }
-            val span = SpannableString(rendered.text)
-            // Lines the core emits without an ANSI color (e.g. plain go-log lines) take the theme's secondary
-            // text: a fixed gray fell under 4.5:1 on the palettes' lighter canvases.
-            if (rendered.text.isNotEmpty()) {
-                span.setSpan(
-                    ForegroundColorSpan(requireContext().getColorAttr(android.R.attr.textColorSecondary)),
-                    0,
-                    rendered.text.length,
-                    SPAN_EXCLUSIVE_EXCLUSIVE,
-                )
-            }
-            for (run in rendered.spans) {
-                span.setSpan(
-                    ForegroundColorSpan(run.color),
-                    run.start,
-                    run.end,
-                    SPAN_EXCLUSIVE_EXCLUSIVE,
-                )
-            }
-            binding.textview.text = span
-            binding.textview.clearFocus()
-            // wait for the textview to finish its final layout before scrolling to the bottom
-            binding.textview.doOnLayout {
-                binding.scroolview.scrollTo(0, binding.textview.height)
-            }
+            // sing-box bakes ANSI color codes into each log line: they become colored runs, not raw escape codes. Off
+            // the main thread: the read waits for whoever is writing or trimming the log.
+            log = withContext(Dispatchers.Default) { logText(String(read(50 * 1024))) }
         }
     }
 
-    override fun onMenuItemClick(item: MenuItem): Boolean {
-        when (item.itemId) {
-            R.id.action_clear_logcat -> {
-                runOnDefaultDispatcher {
-                    try {
-                        Libcore.nekoLogClear()
-                        Runtime.getRuntime().exec("/system/bin/logcat -c")
-                    } catch (e: Exception) {
-                        onMainDispatcher {
-                            snackbar(e.readableMessage).show()
-                        }
-                        return@runOnDefaultDispatcher
-                    }
-                    onMainDispatcher {
-                        reload?.cancel()
-                        binding.textview.text = ""
-                    }
-                }
+    private fun clear() {
+        runOnDefaultDispatcher {
+            try {
+                Libcore.nekoLogClear()
+                Runtime.getRuntime().exec("/system/bin/logcat -c")
+            } catch (e: Exception) {
+                onMainDispatcher { (activity as? ThemedActivity)?.snackbar(e.readableMessage)?.show() }
+                return@runOnDefaultDispatcher
             }
-
-            R.id.action_send_logcat -> SendLog.review(requireActivity(), "NekoBox")
-
-            R.id.action_refresh -> {
-                reloadSession()
+            onMainDispatcher {
+                reload?.cancel()
+                log = AnnotatedString("")
             }
         }
-        return true
     }
 }
+
+/** The core's [log] as text, its ANSI color codes made colored runs. */
+fun logText(log: String): AnnotatedString {
+    val rendered = AnsiLog.render(log)
+    return buildAnnotatedString {
+        append(rendered.text)
+        for (run in rendered.spans) addStyle(SpanStyle(Color(run.color)), run.start, run.end)
+    }
+}
+
+/**
+ * The Logs screen: [log], selectable, opened at its end; while it is empty, how to record one. Lines the core emits
+ * without a color take the theme's secondary text: a fixed gray fell under 4.5:1 on the lighter canvases.
+ */
+@Composable
+fun LogScreen(padding: PaddingValues, log: AnnotatedString) {
+    val scroll = rememberScrollState()
+    LaunchedEffect(log) {
+        // Once the new log is laid out, where its end is is known.
+        withFrameNanos {}
+        scroll.scrollTo(scroll.maxValue)
+    }
+    Column(Modifier.fillMaxSize().testTag(LOG_PAGE).verticalScroll(scroll).padding(padding).padding(8.dp)) {
+        val color = MaterialTheme.colorScheme.onSurfaceVariant
+        // Simple line breaking, as the View did: the log can be tens of kilobytes.
+        val style = MaterialTheme.typography.bodyMedium.copy(lineBreak = LineBreak.Simple)
+        if (log.isEmpty()) {
+            Text(stringResource(R.string.log_empty), Modifier.fillMaxWidth().heightIn(min = 48.dp), color, style = style)
+        } else {
+            SelectionContainer { Text(log, Modifier.fillMaxWidth().testTag(LOG_TEXT), color, style = style) }
+        }
+    }
+}
+
+/** Test tags of the Logs screen: its scrolling page and the log's text. */
+const val LOG_PAGE = "log_page"
+const val LOG_TEXT = "log_text"

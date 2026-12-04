@@ -1,17 +1,31 @@
 package xyz.nekobyte.nekobox.ui
 
+import android.Manifest
+import android.os.Build
 import android.os.SystemClock
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.getOrNull
+import androidx.compose.ui.test.click
+import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.junit4.v2.createEmptyComposeRule
+import androidx.compose.ui.test.longClick
+import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTouchInput
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Before
+import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import xyz.nekobyte.nekobox.R
+import xyz.nekobyte.nekobox.api.ApiUi
 import xyz.nekobyte.nekobox.utils.SendLog
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
@@ -25,7 +39,11 @@ import java.util.concurrent.TimeUnit
  */
 @RunWith(AndroidJUnit4::class)
 class LogReadsDeviceTest {
+    @get:Rule
+    val compose = createEmptyComposeRule()
+
     private val instrumentation = InstrumentationRegistry.getInstrumentation()
+    private val context = instrumentation.targetContext
 
     /** One read of the log, which comes back with [text] when the test lets it. */
     private class Read(val text: String) {
@@ -40,6 +58,9 @@ class LogReadsDeviceTest {
 
     @Before
     fun setUp() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            instrumentation.uiAutomation.grantRuntimePermission(context.packageName, Manifest.permission.POST_NOTIFICATIONS)
+        }
         LogcatFragment.read = {
             val read = reads.take()
             read.out.countDown()
@@ -61,32 +82,33 @@ class LogReadsDeviceTest {
         reads += it
     }
 
-    private fun shown(scenario: ActivityScenario<MainActivity>): String {
-        var text = ""
-        scenario.onActivity { text = (it.currentScreen() as LogcatFragment).binding.textview.text.toString() }
-        return text
+    // The log's text on screen; empty while the screen says nothing is logged.
+    private fun shown(): String = compose.onAllNodes(hasTestTag(LOG_TEXT)).fetchSemanticsNodes().singleOrNull()
+        ?.config?.getOrNull(SemanticsProperties.Text)?.joinToString("") { it.text }.orEmpty()
+
+    private fun choose(action: Int) = compose.onNodeWithContentDescription(context.getString(action)).performClick()
+
+    private fun open(scenario: ActivityScenario<MainActivity>) {
+        runBlocking { ApiUi.navigate("logs") }
+        instrumentation.waitForIdleSync()
+        scenario.onActivity { assertTrue(it.currentScreen() is LogcatFragment) }
     }
 
-    private fun choose(scenario: ActivityScenario<MainActivity>, item: Int) = scenario.onActivity {
-        val screen = it.currentScreen() as LogcatFragment
-        screen.onMenuItemClick(screen.toolbar.menu.findItem(item))
-    }
-
-    private fun awaitShown(scenario: ActivityScenario<MainActivity>, text: String) {
+    private fun awaitShown(text: String) {
         val deadline = SystemClock.elapsedRealtime() + 40_000
-        while (shown(scenario) != text) {
-            check(SystemClock.elapsedRealtime() < deadline) { "Timed out waiting for the screen to show \"$text\": it shows \"${shown(scenario)}\"" }
+        while (shown() != text) {
+            check(SystemClock.elapsedRealtime() < deadline) { "Timed out waiting for the screen to show \"$text\": it shows \"${shown()}\"" }
             SystemClock.sleep(100)
         }
     }
 
     // The read is let back, and for a while after it the screen still shows what it showed.
-    private fun letBackUnshown(scenario: ActivityScenario<MainActivity>, late: Read, text: String) {
+    private fun letBackUnshown(late: Read, text: String) {
         late.let.countDown()
         assertTrue(late.back.await(40, TimeUnit.SECONDS))
         repeat(10) {
-            instrumentation.waitForIdleSync()
-            assertEquals("what the late read \"${late.text}\" came back with was shown", text, shown(scenario))
+            compose.waitForIdle()
+            assertEquals("what the late read \"${late.text}\" came back with was shown", text, shown())
             SystemClock.sleep(50)
         }
     }
@@ -95,67 +117,43 @@ class LogReadsDeviceTest {
     fun aReadThatComesBackLate_isNotShownOverANewerReadOrAClear() {
         val first = next("first")
         ActivityScenario.launch(MainActivity::class.java).use { scenario ->
-            scenario.onActivity { it.displayFragmentWithId(R.id.nav_logcat) }
+            open(scenario)
             assertTrue(first.out.await(40, TimeUnit.SECONDS))
 
             // A refresh while the first read is out: the newer read is the one shown, whichever comes back last.
             val second = next("second")
-            choose(scenario, R.id.action_refresh)
+            choose(R.string.group_update)
             assertTrue(second.out.await(40, TimeUnit.SECONDS))
             second.let.countDown()
-            awaitShown(scenario, "second")
-            letBackUnshown(scenario, first, "second")
+            awaitShown("second")
+            letBackUnshown(first, "second")
 
             // A clear while a read is out: the screen stays empty.
             val third = next("third")
-            choose(scenario, R.id.action_refresh)
+            choose(R.string.group_update)
             assertTrue(third.out.await(40, TimeUnit.SECONDS))
-            choose(scenario, R.id.action_clear_logcat)
-            awaitShown(scenario, "")
-            letBackUnshown(scenario, third, "")
+            choose(R.string.clear_logcat)
+            awaitShown("")
+            letBackUnshown(third, "")
         }
     }
 
-    // The log is selectable text, which takes the focus on a tap. The scroll view moves for the focus, and left the
-    // room it keeps clear for the bars out of that: a tap at the end of the log moved its last lines under the bar.
+    // The log is selectable text. A tap or a long press, which selects, leaves the log where it is: it opened at its
+    // end, with the room for the bars below it.
     @Test
-    fun theLogStaysWhereItIsWhenItTakesTheFocus() {
+    fun theLogStaysWhereItIsWhenItIsTouched() {
         next((1..400).joinToString("\n") { "line $it" }).let.countDown()
         ActivityScenario.launch(MainActivity::class.java).use { scenario ->
-            scenario.onActivity { it.displayFragmentWithId(R.id.nav_logcat) }
-            // What the screen is asked to do, and where its scroll view stands once that has settled.
-            fun scroll(act: (LogcatFragment) -> Unit = {}): Int {
-                scenario.onActivity { act(it.currentScreen() as LogcatFragment) }
-                instrumentation.waitForIdleSync()
-                var at = 0
-                scenario.onActivity { at = (it.currentScreen() as LogcatFragment).binding.scroolview.scrollY }
-                return at
-            }
-            // The screen opens at the end of the log.
-            val deadline = SystemClock.elapsedRealtime() + 40_000
-            while (scroll() == 0) {
-                check(SystemClock.elapsedRealtime() < deadline) { "Timed out waiting for the log to be shown at its end" }
-                SystemClock.sleep(100)
-            }
-            // At the end of the log and at its start: the log has no focus, is put at that edge, and takes the focus
-            // as a tap gives it.
-            for (start in listOf(false, true)) {
-                var edge = 0
-                val before = scroll {
-                    it.binding.textview.clearFocus()
-                    assertFalse("the log kept the focus", it.binding.textview.isFocused)
-                    // The end is where the padding below the log is in view, the room for the bars with it.
-                    if (!start) edge = it.binding.textview.height + it.binding.scroolview.paddingTop + it.binding.scroolview.paddingBottom - it.binding.scroolview.height
-                    it.binding.scroolview.scrollTo(0, edge)
-                }
-                assertTrue("the log is no longer than its screen", start || edge > 0)
-                assertEquals("the log is not at its ${if (start) "start" else "end"}", edge, before)
-                val after = scroll {
-                    assertTrue(it.binding.textview.requestFocus())
-                    assertTrue(it.binding.textview.isFocused)
-                }
-                assertEquals("the log moved as it took the focus at its ${if (start) "start" else "end"}", before, after)
-            }
+            open(scenario)
+            fun scroll() = compose.onNodeWithTag(LOG_PAGE).fetchSemanticsNode().config[SemanticsProperties.VerticalScrollAxisRange].let { it.value() to it.maxValue() }
+            compose.waitUntil(40_000) { scroll().let { (at, end) -> end > 0f && at == end } }
+            val opened = scroll()
+            compose.onNodeWithTag(LOG_TEXT).performTouchInput { click(bottomCenter.copy(y = bottom - 40f)) }
+            compose.waitForIdle()
+            assertEquals("a tap moved the log", opened, scroll())
+            compose.onNodeWithTag(LOG_TEXT).performTouchInput { longClick(bottomCenter.copy(y = bottom - 40f)) }
+            compose.waitForIdle()
+            assertEquals("a long press moved the log", opened, scroll())
         }
     }
 }
