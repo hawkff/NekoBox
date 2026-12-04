@@ -12,6 +12,7 @@ import android.view.Menu
 import android.view.MenuItem
 import android.widget.Toast
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.annotation.VisibleForTesting
 import androidx.appcompat.widget.Toolbar
 import androidx.camera.core.CameraSelector
 import androidx.camera.core.ExperimentalGetImage
@@ -62,12 +63,17 @@ class ScannerActivity : ThemedActivity() {
 
     private val finished = AtomicBoolean(false)
     private val importedN = AtomicInteger(0)
-    private val importedTailcat = AtomicBoolean(false)
+    @VisibleForTesting
+    internal val importedTailcat = AtomicBoolean(false)
 
-    // A Tailcat profile is looked after on its own screen. Opened once every picked image is read: MainActivity's
-    // start ends this activity.
-    private fun finishImport() {
-        if (importedTailcat.get()) startActivity(Intent(this, MainActivity::class.java).setAction(TailcatFragment.ACTION_OPEN))
+    // A Tailcat profile is looked after on its own screen. Opened once every picked image is read (MainActivity's start
+    // ends this activity), and only while the scanner is still in front: one closed meanwhile has saved the profile and
+    // opens nothing.
+    @VisibleForTesting
+    internal fun finishImport() {
+        if (importedTailcat.get() && !isFinishing && lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) {
+            startActivity(Intent(this, MainActivity::class.java).setAction(TailcatFragment.ACTION_OPEN))
+        }
         finish()
     }
 
