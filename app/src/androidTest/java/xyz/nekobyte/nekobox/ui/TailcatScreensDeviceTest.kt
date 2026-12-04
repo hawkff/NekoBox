@@ -25,6 +25,7 @@ import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.ComposeTimeoutException
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertTextEquals
+import androidx.compose.ui.test.click
 import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasAnyDescendant
 import androidx.compose.ui.test.hasClickAction
@@ -38,6 +39,7 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollToNode
+import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.printToString
 import androidx.core.content.FileProvider
 import androidx.fragment.app.FragmentManager
@@ -414,9 +416,11 @@ class TailcatScreensDeviceTest {
             // The apps' row opens one picker with the profile's list, even when tapped twice; its answer, kept when the
             // picker is rebuilt, lands in that profile, and the editors' draft is left alone.
             DataStore.routePackages = "editor.draft"
-            val apps = onCard("Mac", hasText(context.resources.getQuantityString(R.plurals.route_words_apps, 1, 1)))
-            apps.performClick()
-            apps.performClick()
+            // Two taps before the picker comes up: the screen is still there for the second.
+            onCard("Mac", hasText(context.resources.getQuantityString(R.plurals.route_words_apps, 1, 1))).performTouchInput {
+                click()
+                click()
+            }
             await("the picker") { resumed() is AppListActivity }
             settle()
             assertEquals(1, pickers().size)
