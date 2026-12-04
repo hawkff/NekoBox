@@ -18,13 +18,11 @@ import androidx.compose.ui.test.assertHasClickAction
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasContentDescription
-import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.v2.createEmptyComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
-import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipeUp
 import androidx.core.view.ViewCompat
@@ -136,6 +134,7 @@ class AboutScreenDeviceTest {
             compose.onNodeWithTag(ABOUT_PAGE).performTouchInput { repeat(3) { swipeUp() } }
             compose.waitForIdle()
             instrumentation.waitForIdleSync()
+            compose.onNodeWithTag(ABOUT_CAT).assertIsDisplayed()
             val cat = compose.onNodeWithTag(ABOUT_CAT).fetchSemanticsNode().boundsInWindow
             scenario.onActivity {
                 val button = it.findViewById<View>(R.id.fab)
@@ -152,9 +151,7 @@ class AboutScreenDeviceTest {
         val packageName = context.packageName
         val power = context.getSystemService(Context.POWER_SERVICE) as PowerManager
         val wasAllowed = power.isIgnoringBatteryOptimizations(packageName)
-        fun exempt(on: Boolean) = ParcelFileDescriptor.AutoCloseInputStream(
-            instrumentation.uiAutomation.executeShellCommand("cmd deviceidle whitelist ${if (on) "+" else "-"}$packageName"),
-        ).use { it.readBytes() }
+        fun exempt(on: Boolean) = shell("cmd deviceidle whitelist ${if (on) "+" else "-"}$packageName")
         exempt(false)
         val monitor = Instrumentation.ActivityMonitor(IntentFilter(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS), null, true)
         instrumentation.addMonitor(monitor)
@@ -200,18 +197,21 @@ class AboutScreenDeviceTest {
     fun thePageEndsAboveTheShownStatsBar() {
         DataStore.showBottomBar = true
         val saved = DataStore.serviceState
-        // Connected as far as the screens can tell; the stopped service sends no new state during the test.
-        DataStore.serviceState = BaseService.State.Connected
         try {
             ActivityScenario.launch(MainActivity::class.java).use { scenario ->
-                for (screen in listOf(R.id.nav_configuration, R.id.nav_about)) {
+                // After start-up has shown the stopped state, connected as far as the screens can tell; the stopped
+                // service sends no new state during the test. Home shows the stats bar again.
+                instrumentation.waitForIdleSync()
+                Thread.sleep(1500)
+                DataStore.serviceState = BaseService.State.Connected
+                for (screen in listOf(R.id.nav_settings, R.id.nav_configuration, R.id.nav_about)) {
                     scenario.onActivity { it.displayFragmentWithId(screen) }
                     compose.waitForIdle()
                     instrumentation.waitForIdleSync()
                     Thread.sleep(1000)
                 }
-                // Through the page's scroll action, not a fling: the bar stays where it is.
-                compose.onNodeWithTag(ABOUT_PAGE).performScrollToNode(hasTestTag(ABOUT_CAT))
+                // Faked, the connected state does not let the bar hide on scroll: it stays while the page goes to its end.
+                compose.onNodeWithTag(ABOUT_PAGE).performTouchInput { repeat(3) { swipeUp() } }
                 compose.waitForIdle()
                 compose.onNodeWithTag(ABOUT_CAT).assertIsDisplayed()
                 val cat = compose.onNodeWithTag(ABOUT_CAT).fetchSemanticsNode().boundsInWindow
@@ -231,25 +231,52 @@ class AboutScreenDeviceTest {
 
     @Test
     fun withLiquidGlassTheContentScrollsBeneathAFloatingBar() {
-        for (glass in listOf(false, true)) {
-            DataStore.liquidGlass = glass
-            about {
-                val page = compose.onNodeWithTag(ABOUT_PAGE).fetchSemanticsNode().boundsInWindow
-                if (glass) {
-                    compose.onNodeWithTag(GLASS_BAR).assertExists()
+        // Larger text and the connect button's room make the page long enough to scroll on any phone.
+        shell("settings put system font_scale 1.3")
+        DataStore.showBottomBar = true
+        try {
+            for (glass in listOf(false, true)) {
+                DataStore.liquidGlass = glass
+                about { scenario ->
+                    val page = compose.onNodeWithTag(ABOUT_PAGE).fetchSemanticsNode().boundsInWindow
+                    compose.onNodeWithText(context.getString(R.string.menu_about)).assertIsDisplayed()
+                    if (!glass) {
+                        val bar = compose.onNodeWithTag(APP_BAR).fetchSemanticsNode().boundsInWindow
+                        assertEquals("the page starts below the bar", bar.bottom, page.top)
+                        return@about
+                    }
                     // The page fills the screen from the top, and its first line starts below the bar.
                     assertEquals(0f, page.top)
                     val bar = compose.onNodeWithTag(GLASS_BAR).fetchSemanticsNode().boundsInWindow
-                    val title = compose.onNodeWithText(context.getString(R.string.app_name)).fetchSemanticsNode().boundsInWindow
-                    assertTrue("the title at ${title.top} sits under the bar ending at ${bar.bottom}", title.top >= bar.bottom - context.resources.getDimension(R.dimen.glass_edge_fade))
-                } else {
-                    val bar = compose.onNodeWithTag(APP_BAR).fetchSemanticsNode().boundsInWindow
-                    assertEquals("the page starts below the bar", bar.bottom, page.top)
+                    val fade = context.resources.getDimension(R.dimen.glass_edge_fade)
+                    val name = context.getString(R.string.app_name)
+                    val before = compose.onNodeWithText(name).fetchSemanticsNode().boundsInWindow
+                    assertTrue("the title at ${before.top} sits under the bar ending at ${bar.bottom}", before.top >= bar.bottom - fade)
+                    // The glass of the connect button and the stats bar (View glass) shows the page: on Android 13+ its frosted copy is made again as the page moves.
+                    var made = 0L
+                    scenario.onActivity { made = it.binding.fragmentHolder.backdrop.frost?.made ?: 0L }
+                    compose.onNodeWithTag(ABOUT_PAGE).performTouchInput { swipeUp() }
+                    compose.waitForIdle()
+                    instrumentation.waitForIdleSync()
+                    // The page moved up beneath the floating bar, which stays.
+                    val after = compose.onNodeWithText(name).fetchSemanticsNode().boundsInWindow
+                    assertTrue("the title moved from ${before.top} to ${after.top}, under the bar ending at ${bar.bottom}", after.top < before.top && after.top < bar.bottom)
+                    compose.onNodeWithTag(GLASS_BAR).assertIsDisplayed()
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                        scenario.onActivity {
+                            val frost = it.binding.fragmentHolder.backdrop.frost
+                            assertTrue("the connect button's glass did not frost the page", frost != null)
+                            assertTrue("the frost was not made again while About scrolled", frost!!.made > made)
+                        }
+                    }
                 }
-                compose.onNodeWithText(context.getString(R.string.menu_about)).assertIsDisplayed()
             }
+        } finally {
+            shell("settings put system font_scale 1.0")
         }
     }
+
+    private fun shell(command: String) = ParcelFileDescriptor.AutoCloseInputStream(instrumentation.uiAutomation.executeShellCommand(command)).use { it.readBytes() }
 
     private fun findCat(view: View): CheckCat? = view as? CheckCat ?: (view as? ViewGroup)?.children?.firstNotNullOfOrNull(::findCat)
 }
