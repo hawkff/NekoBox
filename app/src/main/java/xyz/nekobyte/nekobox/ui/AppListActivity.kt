@@ -279,34 +279,26 @@ class AppListActivity : ThemedActivity() {
     override fun onOptionsItemSelected(item: MenuItem): Boolean {
         when (item.itemId) {
             R.id.action_invert_selections -> {
-                runOnDefaultDispatcher {
-                    for (app in apps) {
-                        if (proxiedUids.contains(app.uid)) {
-                            proxiedUids.delete(app.uid)
-                        } else {
-                            proxiedUids[app.uid] = true
-                        }
-                    }
-                    selection = apps.filter { isProxiedApp(it) }
-                        .joinToString("\n") { it.packageName }
-                    apps = apps.sortedWith(compareBy({ !isProxiedApp(it) }, { it.name.toString() }))
-                    onMainDispatcher {
-                        applyFilter()
+                // Before the apps are read there is nothing to invert: the selection would come out empty.
+                if (apps.isEmpty()) return true
+                // The selection changes at once, so a picker closed right after returns it; the list sorts after.
+                for (app in apps) {
+                    if (proxiedUids.contains(app.uid)) {
+                        proxiedUids.delete(app.uid)
+                    } else {
+                        proxiedUids[app.uid] = true
                     }
                 }
-
+                selection = apps.filter { isProxiedApp(it) }
+                    .joinToString("\n") { it.packageName }
+                resort()
                 return true
             }
 
             R.id.action_clear_selections -> {
-                runOnDefaultDispatcher {
-                    proxiedUids.clear()
-                    selection = ""
-                    apps = apps.sortedWith(compareBy({ !isProxiedApp(it) }, { it.name.toString() }))
-                    onMainDispatcher {
-                        applyFilter()
-                    }
-                }
+                proxiedUids.clear()
+                selection = ""
+                resort()
             }
 
             R.id.action_export_clipboard -> {
@@ -343,6 +335,15 @@ class AppListActivity : ThemedActivity() {
             }
         }
         return super.onOptionsItemSelected(item)
+    }
+
+    private fun resort() {
+        runOnDefaultDispatcher {
+            apps = apps.sortedWith(compareBy({ !isProxiedApp(it) }, { it.name.toString() }))
+            onMainDispatcher {
+                applyFilter()
+            }
+        }
     }
 
     override fun onSupportNavigateUp(): Boolean {
