@@ -4,8 +4,14 @@ import android.Manifest
 import android.graphics.Color
 import android.os.Build
 import android.view.View
-import androidx.preference.Preference
-import androidx.preference.PreferenceFragmentCompat
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.junit4.v2.createEmptyComposeRule
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.swipeUp
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
@@ -15,10 +21,12 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
+import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import xyz.nekobyte.nekobox.R
 import xyz.nekobyte.nekobox.database.DataStore
+import xyz.nekobyte.nekobox.ui.compose.GLASS_BAR
 import xyz.nekobyte.nekobox.widget.glass.Glass
 import xyz.nekobyte.nekobox.widget.glass.GlassBackdropFrameLayout
 import xyz.nekobyte.nekobox.widget.glass.GlassDrawable
@@ -27,6 +35,9 @@ import kotlin.math.abs
 /** With liquid glass on, every drawer screen scrolls beneath its floating bars, as Home does, at every glass style. */
 @RunWith(AndroidJUnit4::class)
 class GlassScreensDeviceTest {
+    @get:Rule
+    val compose = createEmptyComposeRule()
+
     private val instrumentation = InstrumentationRegistry.getInstrumentation()
     private val resources = instrumentation.targetContext.resources
     private var savedGlass = false
@@ -79,59 +90,57 @@ class GlassScreensDeviceTest {
     }
 
     /**
-     * Content scrolls beneath the floating bars at every blur step. On Android 13+ live glass copies and frosts it
-     * again as it moves, with the blur off too; older versions draw flat glass, which has nothing to redraw.
+     * A Settings page scrolls beneath the floating glass bar at every blur step, the bar staying. On Android 13+ the
+     * connect button's live glass (View glass) copies and frosts the page again as it moves, with the blur off too.
      */
     @Test
     fun scrollingBeneathTheBarsKeepsTheGlassDrawingAtEveryBlur() {
         DataStore.glassOpacity = "${Glass.DEFAULT_OPACITY}"
-        for (blur in steps(R.array.glass_blur_values)) {
-            DataStore.glassBlur = blur
-            ActivityScenario.launch(MainActivity::class.java).use { scenario ->
-                scenario.onActivity { it.displayFragmentWithId(R.id.nav_settings) }
-                settle()
-                // Protection, a page longer than a phone's screen.
-                scenario.onActivity {
-                    val settings = it.currentScreen() as SettingsFragment
-                    val hub = settings.childFragmentManager.findFragmentById(R.id.settings) as PreferenceFragmentCompat
-                    settings.onPreferenceStartFragment(hub, hub.findPreference<Preference>("screen_protection")!!)
-                }
-                settle()
-                lateinit var scroller: View
-                lateinit var bars: View
-                lateinit var content: GlassBackdropFrameLayout
-                var frostMade = 0L
-                scenario.onActivity { activity ->
-                    val settings = activity.currentScreen() as SettingsFragment
-                    bars = settings.requireView().findViewById(R.id.glass_bars)
-                    content = settings.requireView().findViewById(R.id.glass_content)
-                    scroller = (settings.childFragmentManager.findFragmentById(R.id.settings) as PreferenceFragmentCompat).listView
-                    assertTrue("blur $blur: the page does not scroll", scroller.canScrollVertically(1))
+        val savedBottomBar = DataStore.showBottomBar
+        DataStore.showBottomBar = true
+        val killSwitch = hasText(instrumentation.targetContext.getString(R.string.kill_switch))
+        try {
+            for (blur in steps(R.array.glass_blur_values)) {
+                DataStore.glassBlur = blur
+                ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+                    scenario.onActivity { it.displayFragmentWithId(R.id.nav_settings) }
+                    compose.onNodeWithText(instrumentation.targetContext.getString(R.string.settings_protection)).performClick()
+                    compose.waitForIdle()
+                    // The page fills the screen from the top; its first row starts below the bar.
+                    assertEquals("blur $blur", 0f, compose.onNodeWithTag(SETTINGS_LIST).fetchSemanticsNode().boundsInWindow.top)
+                    val bar = compose.onNodeWithTag(GLASS_BAR).fetchSemanticsNode().boundsInWindow
+                    val before = compose.onNode(killSwitch).fetchSemanticsNode().boundsInWindow.top
+                    // The bar's band ends in a fade the content shows through.
+                    val fade = resources.getDimension(R.dimen.glass_edge_fade)
+                    assertTrue("blur $blur: the first row at $before starts under the bar ending at ${bar.bottom}", before >= bar.bottom - fade)
+                    var made = 0L
+                    scenario.onActivity { made = it.binding.fragmentHolder.backdrop.frost?.made ?: 0L }
+                    compose.onNodeWithTag(SETTINGS_LIST).performTouchInput { swipeUp() }
+                    compose.waitForIdle()
+                    instrumentation.waitForIdleSync()
+                    val after = compose.onAllNodes(killSwitch).fetchSemanticsNodes().firstOrNull()?.boundsInWindow?.top
+                    assertTrue("blur $blur: the page did not scroll ($before, $after)", after == null || after < before)
+                    compose.onNodeWithTag(GLASS_BAR).assertIsDisplayed()
                     if (live) {
-                        val frost = content.backdrop.frost
-                        assertNotNull("blur $blur: live glass did not draw", frost)
-                        frostMade = frost!!.made
+                        scenario.onActivity {
+                            val frost = it.binding.fragmentHolder.backdrop.frost
+                            assertNotNull("blur $blur: live glass did not draw", frost)
+                            assertTrue("blur $blur: the frost was not made again", frost!!.made > made)
+                        }
                     }
                 }
-                val step = (24 * resources.displayMetrics.density).toInt()
-                for (frame in 0 until 30) {
-                    scenario.onActivity { scroller.scrollBy(0, step) }
-                    Thread.sleep(16)
-                }
-                settle()
-                scenario.onActivity {
-                    assertTrue("blur $blur: the page did not scroll", scroller.canScrollVertically(-1))
-                    assertTrue("blur $blur", bars.background is GlassDrawable)
-                    // The frost was recorded again from the scrolled content, not left from the first frame.
-                    if (live) assertTrue("blur $blur: the frost was not made again", content.backdrop.frost!!.made > frostMade)
-                }
             }
+        } finally {
+            DataStore.showBottomBar = savedBottomBar
         }
     }
 
-    /** Opens every View drawer screen and checks it; returns the bars' tint alpha. About, in Compose, has AboutScreenDeviceTest. */
+    /**
+     * Opens every View drawer screen and checks it; returns the bars' tint alpha. About and Settings, in Compose, have
+     * AboutScreenDeviceTest and the test above.
+     */
     private fun everyDrawerScreen(style: String): Int {
-        val screens = listOf(R.id.nav_configuration, R.id.nav_group, R.id.nav_route, R.id.nav_settings, R.id.nav_logcat, R.id.nav_connections, R.id.nav_tools, R.id.nav_local_api)
+        val screens = listOf(R.id.nav_configuration, R.id.nav_group, R.id.nav_route, R.id.nav_logcat, R.id.nav_connections, R.id.nav_tools, R.id.nav_local_api)
         var tintAlpha = -1
         ActivityScenario.launch(MainActivity::class.java).use { scenario ->
             for (screen in screens) {

@@ -4,8 +4,11 @@ import androidx.preference.PreferenceDataStore
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withContext
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -400,6 +403,32 @@ class CachedPreferenceDataStoreTest {
         store.prime()
         assertThrows(IllegalStateException::class.java) { runBlocking { store.putStringsIf(mapOf("server" to "A"), mapOf("server" to "A2")) } }
         assertEquals("A", store.getString("server", null))
+    }
+
+    /** A screen showing a setting sees each change of it, whoever made it: this process, another one, a restore, a reset. */
+    @Test
+    fun flow_followsItsKeyAndEveryRefreshOrReplacement() = runBlocking {
+        val dao = FakeDao().apply { put(KeyValuePair("k").put("old")) }
+        val store = newStore(dao)
+        store.prime()
+        val seen = Channel<String?>(Channel.UNLIMITED)
+        val watching = launch(Dispatchers.Unconfined) { store.flow("k") { store.getString("k", null) }.collect { seen.send(it) } }
+        assertEquals("old", seen.receive())
+        store.putString("k", "here")
+        assertEquals("here", seen.receive())
+        // Another process wrote the row: no key listener hears it, the refresh brings it.
+        dao.put(KeyValuePair("k").put("there"))
+        withContext(Dispatchers.IO) { store.refreshBlocking() }
+        assertEquals("there", seen.receive())
+        store.replaceAllDurable(listOf(KeyValuePair("k").put("restored")))
+        assertEquals("restored", seen.receive())
+        store.reset()
+        assertNull(seen.receive())
+        // Neither another key nor the same value repeats it.
+        store.putString("other", "x")
+        withContext(Dispatchers.IO) { store.refreshBlocking() }
+        assertTrue(seen.tryReceive().isFailure)
+        watching.cancel()
     }
 
     @Test

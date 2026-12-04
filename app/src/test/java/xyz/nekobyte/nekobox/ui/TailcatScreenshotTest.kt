@@ -26,7 +26,7 @@ import org.robolectric.annotation.GraphicsMode
 import xyz.nekobyte.nekobox.R
 import xyz.nekobyte.nekobox.database.DataStore
 import xyz.nekobyte.nekobox.fmt.ConfigBuilderTestEnv
-import xyz.nekobyte.nekobox.ui.compose.BarAction
+import xyz.nekobyte.nekobox.ui.compose.BarButton
 import xyz.nekobyte.nekobox.ui.compose.NekoScaffold
 import xyz.nekobyte.nekobox.ui.compose.NekoTheme
 import xyz.nekobyte.nekobox.utils.Theme
@@ -61,7 +61,7 @@ class TailcatScreenshotTest {
                 activity.setContent {
                     NekoTheme {
                         Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
-                            NekoScaffold("Tailcat", {}, 0.dp, listOf(BarAction(R.drawable.ic_add, R.string.add) {})) {
+                            NekoScaffold("Tailcat", {}, 0.dp, actions = { glass -> BarButton(R.drawable.ic_add, "Add", {}, glass = glass) }) {
                                 TailcatScreen(it, cards, vpnOn = true, reasons) {}
                             }
                         }

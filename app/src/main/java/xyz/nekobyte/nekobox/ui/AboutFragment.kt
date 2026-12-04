@@ -51,6 +51,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.LineBreak
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.coerceAtLeast
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
@@ -65,6 +66,7 @@ import xyz.nekobyte.nekobox.ktx.app
 import xyz.nekobyte.nekobox.ktx.launchCustomTab
 import xyz.nekobyte.nekobox.plugin.PluginManager.loadString
 import xyz.nekobyte.nekobox.plugin.Plugins
+import xyz.nekobyte.nekobox.ui.compose.NekoScaffold
 import xyz.nekobyte.nekobox.utils.PackageCache
 import xyz.nekobyte.nekobox.widget.CheckCat
 
@@ -76,7 +78,10 @@ class AboutFragment : ComposeToolbarFragment() {
     override val title = R.string.menu_about
 
     @Composable
-    override fun Content(padding: PaddingValues) {
+    override fun Screen(bottomRoom: Dp) = NekoScaffold(stringResource(title), ::openDrawer, bottomRoom) { Content(it) }
+
+    @Composable
+    private fun Content(padding: PaddingValues) {
         val context = LocalContext.current
         var backgroundAllowed by remember { mutableStateOf(ignoringBatteryOptimizations()) }
         // The battery screens report RESULT_CANCELED even when the exemption was granted: read it again.

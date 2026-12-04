@@ -4,7 +4,6 @@ import android.os.Bundle
 import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -13,13 +12,11 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.platform.ComposeView
 import androidx.compose.ui.platform.ViewCompositionStrategy
 import androidx.compose.ui.res.dimensionResource
-import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.core.view.GravityCompat
 import xyz.nekobyte.nekobox.R
 import xyz.nekobyte.nekobox.database.DataStore
-import xyz.nekobyte.nekobox.ui.compose.BarAction
-import xyz.nekobyte.nekobox.ui.compose.NekoScaffold
 import xyz.nekobyte.nekobox.ui.compose.NekoTheme
 
 /**
@@ -33,12 +30,12 @@ abstract class ComposeToolbarFragment : ToolbarFragment() {
     /** The screen's title in its top bar. */
     abstract val title: Int
 
-    /** The buttons at the end of its top bar. */
-    open val barActions: List<BarAction> get() = emptyList()
-
-    /** The screen below the bar; [padding] keeps it clear of the bar and what floats over the screen's bottom. */
+    /**
+     * The screen, its top bar included: [NekoScaffold] with [openDrawer] for the bar's button and [bottomRoom] for what
+     * floats over the screen's bottom.
+     */
     @Composable
-    abstract fun Content(padding: PaddingValues)
+    abstract fun Screen(bottomRoom: Dp)
 
     override fun onCreateView(inflater: LayoutInflater, container: ViewGroup?, savedInstanceState: Bundle?): View = ComposeView(requireContext()).apply {
         setViewCompositionStrategy(ViewCompositionStrategy.DisposeOnViewTreeLifecycleDestroyed)
@@ -49,7 +46,7 @@ abstract class ComposeToolbarFragment : ToolbarFragment() {
         setContent {
             NekoTheme {
                 val bottomRoom = if (bottomBar) dimensionResource(R.dimen.bottom_bar_room) else 0.dp
-                NekoScaffold(stringResource(title), ::openDrawer, bottomRoom, barActions) { Content(it) }
+                Screen(bottomRoom)
             }
         }
     }
@@ -80,5 +77,5 @@ abstract class ComposeToolbarFragment : ToolbarFragment() {
     // The View toolbar, glass bars and list padding of ToolbarFragment do not apply: NekoScaffold draws its own.
     override fun onViewCreated(view: View, savedInstanceState: Bundle?) = Unit
 
-    private fun openDrawer() = (requireActivity() as MainActivity).binding.drawerLayout.openDrawer(GravityCompat.START)
+    protected fun openDrawer() = (requireActivity() as MainActivity).binding.drawerLayout.openDrawer(GravityCompat.START)
 }

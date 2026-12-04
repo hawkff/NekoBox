@@ -61,6 +61,7 @@ import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.core.graphics.drawable.toBitmap
 import androidx.lifecycle.lifecycleScope
@@ -90,7 +91,8 @@ import xyz.nekobyte.nekobox.ktx.onMainDispatcher
 import xyz.nekobyte.nekobox.ktx.readTextBounded
 import xyz.nekobyte.nekobox.ktx.runOnDefaultDispatcher
 import xyz.nekobyte.nekobox.ktx.showAllowingStateLoss
-import xyz.nekobyte.nekobox.ui.compose.BarAction
+import xyz.nekobyte.nekobox.ui.compose.BarButton
+import xyz.nekobyte.nekobox.ui.compose.NekoScaffold
 import xyz.nekobyte.nekobox.ui.profile.ProfileSettingsActivity
 import xyz.nekobyte.nekobox.ui.profile.TailcatSettingsActivity
 import xyz.nekobyte.nekobox.widget.QRCodeDialog
@@ -105,7 +107,6 @@ class TailcatFragment : ComposeToolbarFragment() {
 
     private var adding by mutableStateOf(false)
 
-    override val barActions = listOf(BarAction(R.drawable.ic_add, R.string.add) { adding = true })
 
     // The one app picker open from a card: the profile it was opened for (0: none) and its settings as the card showed
     // them. The picked list comes back in the picker's result.
@@ -141,7 +142,15 @@ class TailcatFragment : ComposeToolbarFragment() {
     }
 
     @Composable
-    override fun Content(padding: PaddingValues) {
+    override fun Screen(bottomRoom: Dp) = NekoScaffold(
+        stringResource(title),
+        ::openDrawer,
+        bottomRoom,
+        actions = { glass -> BarButton(R.drawable.ic_add, stringResource(R.string.add), { adding = true }, glass = glass) },
+    ) { Content(it) }
+
+    @Composable
+    private fun Content(padding: PaddingValues) {
         val cards by remember {
             ProfileDatabase.proxyDao.observeByType(ProxyEntity.TYPE_TAILCAT).map { profiles -> profiles.mapNotNull(::cardOf) }.flowOn(Dispatchers.Default)
         }.collectAsState(null)

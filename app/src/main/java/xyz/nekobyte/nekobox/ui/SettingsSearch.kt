@@ -1,9 +1,6 @@
 package xyz.nekobyte.nekobox.ui
 
 import android.content.Context
-import android.content.res.XmlResourceParser
-import org.xmlpull.v1.XmlPullParser
-import xyz.nekobyte.nekobox.R
 import java.text.Normalizer
 import java.util.Locale
 
@@ -46,39 +43,17 @@ internal fun matchSettings(entries: List<SettingsSearchEntry>, query: String, lo
 }
 
 /**
- * The hub rows, then each page's settings, named as the Settings files name them in the app's language. Settings this
- * device lacks are left out, as their pages leave them out.
+ * The hub rows, then each page's settings, named as the Settings files name them in the app's language. Every registered
+ * page is searched, on the hub or not. Settings this device lacks are left out, as their pages leave them out.
  */
 internal fun readSettingsSearchEntries(context: Context): List<SettingsSearchEntry> {
-    val pages = readSettingsRows(context, R.xml.global_preferences)
+    val pages = SettingsPages.registered(context)
     val unavailable = SettingsPages.unavailableKeys()
-    return pages.map { SettingsSearchEntry(it.key, it.title, null, it.title, it.summary) } +
+    return pages.map { SettingsSearchEntry(it.key!!, it.title, null, it.title, it.summary) } +
         pages.flatMap { page ->
-            readSettingsRows(context, SettingsPages.byKey.getValue(page.key)).filter { it.key !in unavailable }.map {
+            // Only keyed rows: a result scrolls to its key. Categories have none; their settings match by their own titles.
+            readSettingsSchema(context, SettingsPages.byKey.getValue(page.key!!)).filter { it.key != null && it.title.isNotEmpty() && it.key !in unavailable }.map {
                 SettingsSearchEntry(page.key, page.title, it.key, it.title, it.summary)
             }
         }
 }
-
-private class SettingsRow(val key: String, val title: String, val summary: String?)
-
-// Only keyed rows: a result scrolls to its key. Categories have none; their settings match by their own titles.
-private fun readSettingsRows(context: Context, file: Int): List<SettingsRow> = context.resources.getXml(file).use { xml ->
-    val rows = mutableListOf<SettingsRow>()
-    while (xml.next() != XmlPullParser.END_DOCUMENT) {
-        if (xml.eventType != XmlPullParser.START_TAG) continue
-        val key = xml.getAttributeValue(APP_NAMESPACE, "key") ?: continue
-        val title = xml.text(context, "title") ?: continue
-        rows += SettingsRow(key, title, xml.text(context, "summary"))
-    }
-    rows
-}
-
-/** The static text of attribute [name], `app:` or `android:`, a string resource or a literal. */
-private fun XmlResourceParser.text(context: Context, name: String): String? = listOf(APP_NAMESPACE, ANDROID_NAMESPACE).firstNotNullOfOrNull { namespace ->
-    val id = getAttributeResourceValue(namespace, name, 0)
-    if (id != 0) context.getString(id) else getAttributeValue(namespace, name)
-}
-
-private const val APP_NAMESPACE = "http://schemas.android.com/apk/res-auto"
-private const val ANDROID_NAMESPACE = "http://schemas.android.com/apk/res/android"

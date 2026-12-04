@@ -52,7 +52,7 @@ object Theme {
     /**
      * Themes that only make sense in dark mode: selecting one forces night mode
      * on so its dark canvas (values-night) takes effect, and the prior night
-     * setting is restored on exit (see SettingsPreferenceFragment). Dracula was
+     * setting is restored on exit (see SettingsBehavior.pickTheme). Dracula was
      * the first such theme; the modern M3 themes are dark-only too.
      */
     val DARK_ONLY_THEMES = setOf(

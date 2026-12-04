@@ -4,6 +4,12 @@ import androidx.preference.PreferenceDataStore
 import androidx.room.InvalidationTracker
 import androidx.room.RoomDatabase
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.channels.awaitClose
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.callbackFlow
+import kotlinx.coroutines.flow.conflate
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.withContext
 import java.io.IOException
 import java.util.concurrent.CountDownLatch
@@ -224,6 +230,7 @@ open class RoomPreferenceDataStore(
             }
             snapshot = refreshed
         }
+        fireReplaced()
     }
 
     /** Suspend until a full refresh has been read off-main and swapped in. Used by `:bg`. */
@@ -345,6 +352,7 @@ open class RoomPreferenceDataStore(
             withContext(Dispatchers.IO) {
                 synchronized(writeLock) { replaceRows(copies) }
             }
+            fireReplaced()
             return
         }
 
@@ -391,6 +399,7 @@ open class RoomPreferenceDataStore(
         }
         withContext(Dispatchers.IO) { latch.await() }
         error[0]?.let { throw it }
+        fireReplaced()
     }
 
     private fun replaceRows(values: List<KeyValuePair>) {
@@ -518,6 +527,7 @@ open class RoomPreferenceDataStore(
         } else {
             kvPairDao.reset()
         }
+        fireReplaced()
     }
 
     override fun getBoolean(key: String, defValue: Boolean) = getBoolean(key) ?: defValue
@@ -708,4 +718,34 @@ open class RoomPreferenceDataStore(
             listeners.remove(listener)
         }
     }
+
+    private val replacedListeners = HashSet<() -> Unit>()
+
+    // Any key may have changed: the store was read again from the database (another process wrote) or replaced as a
+    // whole (a restore, a reset). Per-key listeners hear none of these.
+    private fun fireReplaced() {
+        val listeners = synchronized(replacedListeners) { replacedListeners.toList() }
+        listeners.forEach { it() }
+    }
+
+    /**
+     * [read] now, and again after each change of [key] and each refresh or replacement of the whole store, such as a
+     * write from `:bg` or the local API's process or a restored backup; a value equal to the last one is not repeated.
+     */
+    fun <T> flow(key: String, read: () -> T): Flow<T> = callbackFlow {
+        val watched = key
+        val changed = object : OnPreferenceDataStoreChangeListener {
+            override fun onPreferenceDataStoreChanged(store: PreferenceDataStore, key: String) {
+                if (key == watched) trySend(Unit)
+            }
+        }
+        val replaced: () -> Unit = { trySend(Unit) }
+        registerChangeListener(changed)
+        synchronized(replacedListeners) { replacedListeners += replaced }
+        send(Unit)
+        awaitClose {
+            unregisterChangeListener(changed)
+            synchronized(replacedListeners) { replacedListeners -= replaced }
+        }
+    }.conflate().map { read() }.distinctUntilChanged()
 }

@@ -2,11 +2,11 @@ package xyz.nekobyte.nekobox.ui
 
 import android.Manifest
 import android.os.Build
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.unit.Dp
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
@@ -65,5 +65,5 @@ class SearchingScreen : ComposeToolbarFragment() {
     var searching by mutableStateOf(true)
 
     @Composable
-    override fun Content(padding: PaddingValues) = ScreenBackHandler(searching) { searching = false }
+    override fun Screen(bottomRoom: Dp) = ScreenBackHandler(searching) { searching = false }
 }

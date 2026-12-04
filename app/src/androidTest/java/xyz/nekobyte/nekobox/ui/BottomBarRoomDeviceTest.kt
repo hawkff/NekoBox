@@ -44,12 +44,11 @@ class BottomBarRoomDeviceTest {
 
     @Test
     fun everyDrawerScreenScrollsItsLastRowAboveTheConnectButton() {
-        // About, in Compose, is checked by AboutScreenDeviceTest.
+        // About and Settings, in Compose, keep the room through NekoScaffold, which AboutScreenDeviceTest checks.
         val screens = listOf(
             R.id.nav_configuration,
             R.id.nav_group,
             R.id.nav_route,
-            R.id.nav_settings,
             R.id.nav_logcat,
             R.id.nav_connections,
             R.id.nav_tools,
