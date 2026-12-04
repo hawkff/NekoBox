@@ -88,6 +88,7 @@ import xyz.nekobyte.nekobox.fmt.internal.ChainBean
 import xyz.nekobyte.nekobox.fmt.internal.chainContains
 import xyz.nekobyte.nekobox.fmt.internal.chainHopRefusal
 import xyz.nekobyte.nekobox.fmt.internal.chainHops
+import xyz.nekobyte.nekobox.fmt.tailcat.TailcatBean
 import xyz.nekobyte.nekobox.group.GroupUpdater
 import xyz.nekobyte.nekobox.group.ImportPreview
 import xyz.nekobyte.nekobox.group.MullvadRelays
@@ -904,13 +905,15 @@ open class ConfigurationFragment @JvmOverloads constructor(
         }
     }
 
-    // A subscription's group cannot take them, so the message names the group that did; Home opens its tab.
+    // A subscription's group cannot take them, so the message names the group that did; Home opens its tab. A Tailcat
+    // profile among them opens the Tailcat screen, where it is looked after.
     suspend fun import(proxies: List<AbstractBean>) {
         val targetId = DataStore.selectedGroupForImport()
         ProfileManager.createProfiles(targetId, proxies)
         val group = ProfileDatabase.groupDao.getById(targetId)?.displayName().orEmpty()
         onMainDispatcher {
             DataStore.editingGroup = targetId
+            if (proxies.any { it is TailcatBean }) (activity as? MainActivity)?.displayFragmentWithId(R.id.nav_tailcat)
             snackbar(resources.getQuantityString(R.plurals.added_to, proxies.size, proxies.size, group)).show()
         }
     }

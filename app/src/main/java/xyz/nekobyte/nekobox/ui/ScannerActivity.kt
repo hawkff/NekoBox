@@ -34,6 +34,7 @@ import xyz.nekobyte.nekobox.R
 import xyz.nekobyte.nekobox.database.DataStore
 import xyz.nekobyte.nekobox.database.ProfileManager
 import xyz.nekobyte.nekobox.databinding.LayoutScannerBinding
+import xyz.nekobyte.nekobox.fmt.tailcat.TailcatBean
 import xyz.nekobyte.nekobox.group.RawUpdater
 import xyz.nekobyte.nekobox.ktx.*
 import java.util.concurrent.ExecutorService
@@ -299,6 +300,8 @@ class ScannerActivity : ThemedActivity() {
             // One payload is one batch: all of it is stored, or none and the reason is shown.
             ProfileManager.createProfiles(currentGroupId, results)
             importedN.addAndGet(results.size)
+            // A Tailcat profile is looked after on its own screen.
+            if (results.any { it is TailcatBean }) startActivity(Intent(this, MainActivity::class.java).setAction(TailcatFragment.ACTION_OPEN))
             results.size
         } else {
             onMainDispatcher {
