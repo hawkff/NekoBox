@@ -84,8 +84,11 @@ import xyz.nekobyte.nekobox.fmt.tailcat.TailcatTools
 import xyz.nekobyte.nekobox.group.RawUpdater
 import xyz.nekobyte.nekobox.ktx.Logs
 import xyz.nekobyte.nekobox.ktx.SubscriptionFoundException
+import xyz.nekobyte.nekobox.ktx.app
 import xyz.nekobyte.nekobox.ktx.launchCustomTab
+import xyz.nekobyte.nekobox.ktx.onMainDispatcher
 import xyz.nekobyte.nekobox.ktx.readTextBounded
+import xyz.nekobyte.nekobox.ktx.runOnDefaultDispatcher
 import xyz.nekobyte.nekobox.ktx.showAllowingStateLoss
 import xyz.nekobyte.nekobox.ui.compose.BarAction
 import xyz.nekobyte.nekobox.ui.profile.ProfileSettingsActivity
@@ -160,7 +163,7 @@ class TailcatFragment : ComposeToolbarFragment() {
         when (event) {
             is TailcatEvent.Edit -> startActivity(Intent(requireContext(), TailcatSettingsActivity::class.java).putExtra(ProfileSettingsActivity.EXTRA_PROFILE_ID, event.id))
             is TailcatEvent.Apps -> pickApps(event.card)
-            is TailcatEvent.Key -> if (event.publicKey.isEmpty()) createKey(event.id) else copyKey(event.publicKey)
+            is TailcatEvent.Key -> if (event.card.publicKey.isEmpty()) createKey(event.card) else copyKey(event.card.publicKey)
             is TailcatEvent.CopyAddress -> shareAddress(event.card) { if (NekoBox.trySetPrimaryClip(it, sensitive = true)) say(getString(R.string.tailcat_address_copied)) }
             is TailcatEvent.ShowCode -> shareAddress(event.card) { QRCodeDialog(it, event.card.name, secure = true).showAllowingStateLoss(childFragmentManager) }
             is TailcatEvent.Remove -> confirmRemove(event.card)
@@ -262,7 +265,8 @@ class TailcatFragment : ComposeToolbarFragment() {
         store(id) { stored -> if (stored.apps.orEmpty() == apps) null else from to stored.clone().apply { this.apps = apps } }
     }
 
-    private fun createKey(id: Long) {
+    // Into the profile as the card showed it, keyless: a change while the key was made is not approved by this tap.
+    private fun createKey(card: TailcatCard) {
         lifecycleScope.launch {
             val pair = try {
                 TailcatTools.generateKey()
@@ -271,11 +275,11 @@ class TailcatFragment : ComposeToolbarFragment() {
             } catch (_: TailcatTools.Failed) {
                 return@launch say(getString(R.string.tailcat_check_failed))
             }
-            store(id) { stored ->
+            store(card.id) { stored ->
                 if (!stored.clientPublicKey.isNullOrEmpty()) {
                     null
                 } else {
-                    stored.digest() to stored.clone().apply {
+                    card.digest.hexToByteArray() to stored.clone().apply {
                         clientPrivateKey = pair.privateKey
                         clientPublicKey = pair.publicKey
                     }
@@ -286,24 +290,23 @@ class TailcatFragment : ComposeToolbarFragment() {
 
     /**
      * Writes the change [edit] makes to the stored profile [id] (the settings it started from, and the edited copy; null
-     * for no change), unless the profile changed since; as the editor does, a running VPN is told to reconnect.
+     * for no change), unless the profile changed since; as the editor does, a running VPN is told to reconnect. Not
+     * tied to this screen: a write the user asked for finishes even when the screen is rebuilt meanwhile.
      */
     private fun store(id: Long, edit: (stored: TailcatBean) -> Pair<ByteArray, TailcatBean>?) {
-        lifecycleScope.launch {
-            val message = withContext(Dispatchers.Default) {
-                val stored = ProfileDatabase.proxyDao.getById(id)?.requireBean() as? TailcatBean ?: return@withContext null
-                val (from, edited) = edit(stored) ?: return@withContext null
-                try {
-                    when {
-                        !ProfileManager.updateTailcatIfUnchanged(id, from, edited) -> getString(R.string.tailcat_changed_meanwhile)
-                        DataStore.serviceState.started -> getString(R.string.tailcat_reload)
-                        else -> null
-                    }
-                } catch (e: TailcatIngest.Refused) {
-                    e.message
+        runOnDefaultDispatcher {
+            val stored = ProfileDatabase.proxyDao.getById(id)?.requireBean() as? TailcatBean ?: return@runOnDefaultDispatcher
+            val (from, edited) = edit(stored) ?: return@runOnDefaultDispatcher
+            val message = try {
+                when {
+                    !ProfileManager.updateTailcatIfUnchanged(id, from, edited) -> app.getString(R.string.tailcat_changed_meanwhile)
+                    DataStore.serviceState.started -> app.getString(R.string.tailcat_reload)
+                    else -> null
                 }
+            } catch (e: TailcatIngest.Refused) {
+                e.message
             }
-            if (message != null) say(message)
+            if (message != null) onMainDispatcher { say(message) }
         }
     }
 
@@ -329,7 +332,7 @@ data class TailcatCard(val id: Long, val digest: String, val name: String, val a
 sealed interface TailcatEvent {
     data class Edit(val id: Long) : TailcatEvent
     data class Apps(val card: TailcatCard) : TailcatEvent
-    data class Key(val id: Long, val publicKey: String) : TailcatEvent
+    data class Key(val card: TailcatCard) : TailcatEvent
     data class CopyAddress(val card: TailcatCard) : TailcatEvent
     data class ShowCode(val card: TailcatCard) : TailcatEvent
     data class Remove(val card: TailcatCard) : TailcatEvent
@@ -417,7 +420,7 @@ private fun TailcatProfileCard(card: TailcatCard, vpnOn: Boolean, reason: String
             )
             for (app in card.apps.take(4)) AppIcon(app)
         }
-        CardRow(R.drawable.ic_vpn_key, { onEvent(TailcatEvent.Key(card.id, card.publicKey)) }, stringResource(if (card.publicKey.isEmpty()) R.string.tailcat_key_create else R.string.tailcat_key_copy)) {
+        CardRow(R.drawable.ic_vpn_key, { onEvent(TailcatEvent.Key(card)) }, stringResource(if (card.publicKey.isEmpty()) R.string.tailcat_key_create else R.string.tailcat_key_copy)) {
             Column(Modifier.weight(1f)) {
                 Text(stringResource(if (card.publicKey.isEmpty()) R.string.tailcat_key_create else R.string.tailcat_key), style = MaterialTheme.typography.bodyMedium)
                 if (card.publicKey.isNotEmpty()) Text(card.publicKey, color = secondary, style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.MiddleEllipsis)

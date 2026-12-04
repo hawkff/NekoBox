@@ -406,7 +406,8 @@ class MainActivity :
         // Its first fetch: Tailcat profiles it brings are looked after on their own screen. Later refreshes stay put.
         if (!GroupUpdater.executeUpdate(subscription, true)) return
         if (ProfileDatabase.proxyDao.getByGroup(subscription.id).any { it.type == ProxyEntity.TYPE_TAILCAT }) {
-            onMainDispatcher { if (!isFinishing && !isDestroyed) displayFragmentWithId(R.id.nav_tailcat) }
+            // Only while Groups, which the import opened, still shows: a screen the user went to meanwhile stays.
+            onMainDispatcher { if (!isFinishing && !isDestroyed && currentScreen() is GroupFragment) displayFragmentWithId(R.id.nav_tailcat) }
         }
     }
 
@@ -821,8 +822,9 @@ class MainActivity :
     }
 
     override fun onBinderDied() {
-        // No onServiceDisconnected comes first: the state the dead service reported ends here.
-        changeState(BaseService.State.Idle)
+        // No onServiceDisconnected comes first: the state the dead service reported ends here. A change of the service
+        // mode also comes here, from the thread that changed it.
+        runOnMainDispatcher { changeState(BaseService.State.Idle) }
         TailcatRowStates.update(null)
         connection.disconnect(this)
         connection.connect(this, this)
