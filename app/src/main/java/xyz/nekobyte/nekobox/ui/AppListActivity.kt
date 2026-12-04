@@ -51,8 +51,13 @@ class AppListActivity : ThemedActivity() {
          */
         const val EXTRA_PACKAGES = "xyz.nekobyte.nekobox.AppListActivity.PACKAGES"
 
-        // PackageCache lists the system package "android" too, which has no dot: a list this picker copies comes back.
-        private fun isListedPackage(line: String) = line == "android" || PackageCache.isPackageName(line)
+        /**
+         * Leave out the system package android, which PackageCache lists but a Tailcat profile cannot be given (its apps
+         * are package names with a dot). The route picker offers it.
+         */
+        const val EXTRA_APPS_ONLY = "xyz.nekobyte.nekobox.AppListActivity.APPS_ONLY"
+
+        private const val SYSTEM_PACKAGE = "android"
 
         /** Runs on the loader's thread before the installed apps are read; tests hold the load there. */
         @VisibleForTesting
@@ -123,6 +128,7 @@ class AppListActivity : ThemedActivity() {
             PackageCache.reload()
             return cachedApps.mapNotNull { (packageName, packageInfo) ->
                 coroutineContext[Job]!!.ensureActive()
+                if (appsOnly && packageName == SYSTEM_PACKAGE) return@mapNotNull null
                 packageInfo.applicationInfo?.let { ProxiedApp(packageManager, it, packageName) }
             }
         }
@@ -186,6 +192,8 @@ class AppListActivity : ThemedActivity() {
             if (isActive) appsAdapter.publishFiltered(result)
         }
     }
+
+    private val appsOnly by lazy { intent.getBooleanExtra(EXTRA_APPS_ONLY, false) }
 
     // The list of a caller that passed EXTRA_PACKAGES, kept with this screen's state; null: the editors' draft.
     @Volatile
@@ -326,7 +334,8 @@ class AppListActivity : ThemedActivity() {
                     // no package name, such as an address from a copied profile list, refuses the whole paste before
                     // anything changes: the selection goes into the result and the saved state.
                     val lines = if (i < 0) emptyList() else proxiedAppString.substring(i + 1).lineSequence().map { it.trim() }.filter { it.isNotEmpty() }.toList()
-                    if (lines.all(::isListedPackage)) {
+                    // A list this picker copies comes back, android (which has no dot) included where it is offered.
+                    if (lines.all { PackageCache.isPackageName(it) || (!appsOnly && it == SYSTEM_PACKAGE) }) {
                         val apps = lines.joinToString("\n")
                         selection = apps
                         Snackbar.make(

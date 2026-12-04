@@ -134,6 +134,20 @@ class AppListActivityTest {
         picker.pause().stop().destroy()
     }
 
+    // A Tailcat profile's picker leaves out the system package android, which its save refuses; the route picker lists it.
+    @Test
+    fun aTailcatPickerLeavesOutAndroid() {
+        install("android", 1000)
+        install("com.example.ssh", 10100)
+        fun listed(extra: Boolean) = Robolectric.buildActivity(AppListActivity::class.java, Intent(app, AppListActivity::class.java).putExtra(AppListActivity.EXTRA_PACKAGES, "").putExtra(AppListActivity.EXTRA_APPS_ONLY, extra)).setup().let { picker ->
+            rows(picker.get()).map { it.findViewById<TextView>(R.id.desc).text.toString().substringBefore(" ") }.toSet().also { picker.pause().stop().destroy() }
+        }
+        val route = listed(extra = false)
+        val tailcat = listed(extra = true)
+        assertTrue("android" in route && "com.example.ssh" in route)
+        assertTrue("android" !in tailcat && "com.example.ssh" in tailcat)
+    }
+
     // A Clear while the apps load stays cleared once they show.
     @Test
     fun aClearWhileTheAppsLoadStaysCleared() {

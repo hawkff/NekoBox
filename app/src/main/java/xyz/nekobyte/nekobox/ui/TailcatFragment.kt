@@ -262,7 +262,7 @@ class TailcatFragment : ComposeToolbarFragment() {
         appsOf = card.id
         appsGroup = card.groupId
         appsFrom = card.digest.hexToByteArray()
-        pickApps.launch(Intent(requireContext(), AppListActivity::class.java).putExtra(AppListActivity.EXTRA_PACKAGES, card.apps.joinToString("\n")))
+        pickApps.launch(Intent(requireContext(), AppListActivity::class.java).putExtra(AppListActivity.EXTRA_PACKAGES, card.apps.joinToString("\n")).putExtra(AppListActivity.EXTRA_APPS_ONLY, true))
     }
 
     // [picked]: the picker's list, null when nothing was picked. Stored only into the profile the picker was opened for,

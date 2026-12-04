@@ -160,7 +160,7 @@ class TailcatSettingsActivity : ProfileSettingsActivity<TailcatBean>() {
         }
         appsPreference = findPreference("apps")!!
         appsPreference.setOnPreferenceClickListener {
-            pickApps.launch(Intent(this@TailcatSettingsActivity, AppListActivity::class.java))
+            pickApps.launch(Intent(this@TailcatSettingsActivity, AppListActivity::class.java).putExtra(AppListActivity.EXTRA_APPS_ONLY, true))
             true
         }
         keyPreference = findPreference("tailcatKey")!!
