@@ -110,6 +110,7 @@ class TailcatFragment : ComposeToolbarFragment() {
     // The one app picker open from a card: the profile it was opened for (0: none) and its settings as the card showed
     // them. The picked list comes back in the picker's result.
     private var appsOf = 0L
+    private var appsGroup = 0L
     private var appsFrom: ByteArray? = null
 
     private val pickApps = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { savePickedApps(it.data?.getStringExtra(AppListActivity.EXTRA_PACKAGES)) }
@@ -128,12 +129,14 @@ class TailcatFragment : ComposeToolbarFragment() {
         savedInstanceState?.let {
             appsFrom = it.getByteArray(APPS_FROM)
             appsOf = if (appsFrom == null) 0L else it.getLong(APPS_OF)
+            appsGroup = it.getLong(APPS_GROUP)
         }
     }
 
     override fun onSaveInstanceState(outState: Bundle) {
         super.onSaveInstanceState(outState)
         outState.putLong(APPS_OF, appsOf)
+        outState.putLong(APPS_GROUP, appsGroup)
         outState.putByteArray(APPS_FROM, appsFrom)
     }
 
@@ -156,7 +159,7 @@ class TailcatFragment : ComposeToolbarFragment() {
     // The name is shown as the notification shows it: a pasted address or key in it never reaches the screen.
     private fun cardOf(profile: ProxyEntity): TailcatCard? {
         val bean = profile.requireBean() as? TailcatBean ?: return null
-        return TailcatCard(profile.id, bean.digest().toHexString(), tailcatLabel(profile), bean.apps.orEmpty(), bean.clientPublicKey.orEmpty(), bean.exitNode == true)
+        return TailcatCard(profile.id, profile.groupId, bean.digest().toHexString(), tailcatLabel(profile), bean.apps.orEmpty(), bean.clientPublicKey.orEmpty(), bean.exitNode == true)
     }
 
     private fun onEvent(event: TailcatEvent) {
@@ -192,7 +195,7 @@ class TailcatFragment : ComposeToolbarFragment() {
             .setPositiveButton(R.string.share) { _, _ ->
                 lifecycleScope.launch {
                     val address = withContext(Dispatchers.IO) {
-                        ProfileDatabase.proxyDao.getById(card.id)?.takeIf { (it.requireBean() as? TailcatBean)?.digest()?.toHexString() == card.digest }?.toStdLink()
+                        ProfileDatabase.proxyDao.getById(card.id)?.takeIf { it.groupId == card.groupId && (it.requireBean() as? TailcatBean)?.digest()?.toHexString() == card.digest }?.toStdLink()
                     }
                     if (address == null) say(getString(R.string.tailcat_changed_target)) else share(address)
                 }
@@ -206,7 +209,7 @@ class TailcatFragment : ComposeToolbarFragment() {
             .setMessage(getString(R.string.tailcat_remove_confirm, card.name))
             .setPositiveButton(R.string.delete) { _, _ ->
                 lifecycleScope.launch {
-                    val removed = withContext(Dispatchers.IO) { ProfileManager.deleteTailcatIfUnchanged(card.id, card.digest.hexToByteArray()) }
+                    val removed = withContext(Dispatchers.IO) { ProfileManager.deleteTailcatIfUnchanged(card.id, card.groupId, card.digest.hexToByteArray()) }
                     if (!removed) say(getString(R.string.tailcat_changed_target))
                 }
             }
@@ -249,6 +252,7 @@ class TailcatFragment : ComposeToolbarFragment() {
     private fun pickApps(card: TailcatCard) {
         if (appsOf != 0L) return
         appsOf = card.id
+        appsGroup = card.groupId
         appsFrom = card.digest.hexToByteArray()
         pickApps.launch(Intent(requireContext(), AppListActivity::class.java).putExtra(AppListActivity.EXTRA_PACKAGES, card.apps.joinToString("\n")))
     }
@@ -262,7 +266,7 @@ class TailcatFragment : ComposeToolbarFragment() {
         appsFrom = null
         if (picked == null || from == null) return
         val apps = picked.split('\n').filter { it.isNotBlank() }
-        store(id) { stored -> if (stored.apps.orEmpty() == apps) null else from to stored.clone().apply { this.apps = apps } }
+        store(id, appsGroup) { stored -> if (stored.apps.orEmpty() == apps) null else from to stored.clone().apply { this.apps = apps } }
     }
 
     // Into the profile as the card showed it, keyless: a change while the key was made is not approved by this tap.
@@ -275,7 +279,7 @@ class TailcatFragment : ComposeToolbarFragment() {
             } catch (_: TailcatTools.Failed) {
                 return@launch say(getString(R.string.tailcat_check_failed))
             }
-            store(card.id) { stored ->
+            store(card.id, card.groupId) { stored ->
                 if (!stored.clientPublicKey.isNullOrEmpty()) {
                     null
                 } else {
@@ -290,16 +294,16 @@ class TailcatFragment : ComposeToolbarFragment() {
 
     /**
      * Writes the change [edit] makes to the stored profile [id] (the settings it started from, and the edited copy; null
-     * for no change), unless the profile changed since; as the editor does, a running VPN is told to reconnect. Not
+     * for no change), unless the profile changed or left [groupId] since; as the editor does, a running VPN is told to reconnect. Not
      * tied to this screen: a write the user asked for finishes even when the screen is rebuilt meanwhile.
      */
-    private fun store(id: Long, edit: (stored: TailcatBean) -> Pair<ByteArray, TailcatBean>?) {
+    private fun store(id: Long, groupId: Long, edit: (stored: TailcatBean) -> Pair<ByteArray, TailcatBean>?) {
         runOnDefaultDispatcher {
             val stored = ProfileDatabase.proxyDao.getById(id)?.requireBean() as? TailcatBean ?: return@runOnDefaultDispatcher
             val (from, edited) = edit(stored) ?: return@runOnDefaultDispatcher
             val message = try {
                 when {
-                    !ProfileManager.updateTailcatIfUnchanged(id, from, edited) -> app.getString(R.string.tailcat_changed_meanwhile)
+                    !ProfileManager.updateTailcatIfUnchanged(id, from, edited, groupId) -> app.getString(R.string.tailcat_changed_meanwhile)
                     DataStore.serviceState.started -> app.getString(R.string.tailcat_reload)
                     else -> null
                 }
@@ -318,6 +322,7 @@ class TailcatFragment : ComposeToolbarFragment() {
 
         private const val APPS_OF = "tailcatAppsOf"
         private const val APPS_FROM = "tailcatAppsFrom"
+        private const val APPS_GROUP = "tailcatAppsGroup"
     }
 }
 
@@ -326,7 +331,7 @@ class TailcatFragment : ComposeToolbarFragment() {
  * the card are checked against. The address and the private key stay out.
  */
 @Immutable
-data class TailcatCard(val id: Long, val digest: String, val name: String, val apps: List<String>, val publicKey: String, val exitNode: Boolean)
+data class TailcatCard(val id: Long, val groupId: Long, val digest: String, val name: String, val apps: List<String>, val publicKey: String, val exitNode: Boolean)
 
 /** What the Tailcat screen asks its host to do. */
 sealed interface TailcatEvent {

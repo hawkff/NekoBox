@@ -112,9 +112,9 @@ class TailcatScreenshotTest {
 
     private companion object {
         val CARDS = listOf(
-            TailcatCard(1L, "", "Mac", listOf("com.termux"), "nodekey:" + "2".repeat(64), exitNode = true),
-            TailcatCard(2L, "", "Workstation", listOf("com.termux", "com.example.ssh"), "nodekey:" + "3".repeat(64), exitNode = false),
-            TailcatCard(3L, "", "Laptop", emptyList(), "", exitNode = false),
+            TailcatCard(1L, 1L, "", "Mac", listOf("com.termux"), "nodekey:" + "2".repeat(64), exitNode = true),
+            TailcatCard(2L, 1L, "", "Workstation", listOf("com.termux", "com.example.ssh"), "nodekey:" + "3".repeat(64), exitNode = false),
+            TailcatCard(3L, 1L, "", "Laptop", emptyList(), "", exitNode = false),
         )
     }
 }
