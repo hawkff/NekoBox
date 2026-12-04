@@ -432,7 +432,8 @@ class TailcatScreensDeviceTest {
             settle()
             instrumentation.runOnMainSync { picker.recreate() }
             await("the rebuilt picker") { (resumed() as? AppListActivity)?.let { it !== picker } == true }
-            instrumentation.runOnMainSync { resumed()!!.finish() }
+            val rebuilt = resumed()!!
+            instrumentation.runOnMainSync { rebuilt.finish() }
             await("the picked apps") { (ProfileDatabase.proxyDao.getById(mac.id)!!.requireBean() as TailcatBean).apps.isNullOrEmpty() }
             assertEquals("editor.draft", DataStore.routePackages)
             ProfileDatabase.proxyDao.updateBean(mac.id, mac.tailcatBean!!)
