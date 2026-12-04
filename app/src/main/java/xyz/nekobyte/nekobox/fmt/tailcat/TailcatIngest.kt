@@ -1,6 +1,7 @@
 package xyz.nekobyte.nekobox.fmt.tailcat
 
 import xyz.nekobyte.nekobox.R
+import xyz.nekobyte.nekobox.bg.proto.tailcatLabel
 import xyz.nekobyte.nekobox.database.ProfileDatabase
 import xyz.nekobyte.nekobox.database.ProxyEntity
 import xyz.nekobyte.nekobox.fmt.AbstractBean
@@ -77,8 +78,9 @@ object TailcatIngest {
         PackageCache.awaitLoadSync()
         val packages = PackageCache.packageMap
         val stored = ProfileDatabase.proxyDao.getEntities(ProfileDatabase.proxyDao.getIdsByType(ProxyEntity.TYPE_TAILCAT))
-            .filter { it.id != profileId }.mapNotNull { other -> (other.requireBean() as? TailcatBean)?.let { it to other.displayName() } }
-        for ((other, name) in stored + unstored.map { it to it.displayName() }) {
+            .filter { it.id != profileId }.mapNotNull { other -> (other.requireBean() as? TailcatBean)?.let { it to tailcatLabel(other) } }
+        // The other profile by a name that cannot carry its address or key: the refusal reaches the screens.
+        for ((other, name) in stored + unstored.map { it to tailcatLabel(it.displayName(), app.getString(R.string.action_tailcat)) }) {
             val shared = TailcatConfig.sharedApp(apps, other.apps.orEmpty(), packages) ?: continue
             return app.getString(R.string.tailcat_app_conflict, PackageCache.loadLabel(shared), name)
         }

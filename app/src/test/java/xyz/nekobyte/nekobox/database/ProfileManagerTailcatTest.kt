@@ -61,6 +61,16 @@ class ProfileManagerTailcatTest {
 
     private fun stored(id: Long) = ConfigBuilderTestEnv.io { ProfileDatabase.proxyDao.getById(id)!!.requireBean() as TailcatBean }
 
+    // An app another profile owns is refused by that profile's label: a name that repeats its address stays hidden.
+    @Test
+    fun anAppConflictNamesTheOwnerByItsLabel() {
+        val owner = runBlocking(Dispatchers.IO) { ProfileManager.createProfile(groupId, bean("test.ssh").apply { name = address }) }
+        val refusal = runCatching { runBlocking(Dispatchers.IO) { ProfileManager.createProfile(groupId, bean("test.ssh").apply { name = "Office" }) } }.exceptionOrNull()
+        assertTrue(refusal is TailcatIngest.Refused)
+        assertTrue(refusal!!.message!!.contains("#${owner.id}"))
+        assertFalse(refusal.message!!.contains(address))
+    }
+
     // A removal confirmed for one Tailcat profile deletes only that profile as it was shown.
     @Test
     fun aConfirmedRemovalDeletesOnlyTheProfileAsShown() {
