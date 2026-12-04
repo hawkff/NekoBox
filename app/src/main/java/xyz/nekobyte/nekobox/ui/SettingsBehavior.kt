@@ -117,6 +117,9 @@ private val MULTILINE_TEXT = setOf(Key.REMOTE_DNS, Key.DIRECT_DNS, Key.DNS_HOSTS
 // The local proxy's port: up to five digits.
 private const val PORT_DIGITS = 5
 
+// Between a setting's key and the dialog that followed its first one, in SettingsBehavior.editing.
+private const val STAGE = "/"
+
 // The MTU list's last value, which asks for a number.
 private const val MTU_CUSTOM = "custom"
 
@@ -147,7 +150,10 @@ internal class SettingsBehavior(private val fragment: SettingsFragment) {
         dialog?.invoke()
     }
 
-    /** The setting whose dialog is open, if a tap on its row opened it: the screen keeps it across a recreation. */
+    /**
+     * The setting whose dialog is open, if a tap on its row opened it, and after [STAGE] the dialog that followed the first
+     * one, if any: the screen keeps it across a recreation.
+     */
     var editing: String? = null
         private set
 
@@ -162,12 +168,18 @@ internal class SettingsBehavior(private val fragment: SettingsFragment) {
     }
 
     /**
-     * Opens the dialog of [key] again, as its row's tap did, after the activity was recreated; the dialog's own saved
-     * state brings back what was typed.
+     * Opens the dialog of [editing] again after the activity was recreated, through the same code that opened it, so the
+     * dialog's own saved state brings back what was typed.
      */
-    fun reopen(key: String) {
+    fun reopen(editing: String) {
+        val key = editing.substringBefore(STAGE)
+        val stage = editing.substringAfter(STAGE, "")
         val item = SettingsPages.byKey.values.firstNotNullOfOrNull { file -> readSettingsSchema(context, file).firstOrNull { it.key == key } } ?: return
-        click(item, settingValue(item))
+        when {
+            stage.isEmpty() -> click(item, settingValue(item))
+            item.kind == SettingKind.MTU -> showCustomMtu(item, settingValue(item) as String)
+            item.kind == SettingKind.LAUNCHER_ICON -> LauncherIcon.entries.firstOrNull { it.name == stage }?.let { confirmLauncherIcon(key, it) }
+        }
     }
 
     @Composable
@@ -405,13 +417,13 @@ internal class SettingsBehavior(private val fragment: SettingsFragment) {
                     val checked = item.values.indexOf(value).takeIf { it >= 0 } ?: item.values.lastIndex
                     ChoiceDialog(title, rows, checked, dismiss) { index ->
                         if (item.values[index] != MTU_CUSTOM) return@ChoiceDialog change(item, item.values[index])
-                        show { NumberDialog(title, (value as String).toIntOrNull() ?: 1500, 1000..10000, dismiss) { change(item, it.toString()) } }
+                        showCustomMtu(item, value as String)
                     }
                 }
 
                 SettingKind.THEME -> show(item.key) { ThemeDialog(title, dismiss, ::pickTheme) }
 
-                SettingKind.LAUNCHER_ICON -> show(item.key) { LauncherIconDialog(title) }
+                SettingKind.LAUNCHER_ICON -> show(item.key) { LauncherIconDialog(requireNotNull(item.key), title) }
 
                 SettingKind.URL_TEST -> show(item.key) { UrlTestDialog(title, dismiss) }
 
@@ -424,9 +436,13 @@ internal class SettingsBehavior(private val fragment: SettingsFragment) {
         }
     }
 
+    private fun showCustomMtu(item: SettingItem, value: String) = show("${item.key}$STAGE$MTU_CUSTOM") {
+        NumberDialog(item.title, value.toIntOrNull() ?: 1500, 1000..10000, dismiss) { change(item, it.toString()) }
+    }
+
     /** The app icon picker: the icons with their previews; a change asks first. */
     @Composable
-    private fun LauncherIconDialog(title: String) {
+    private fun LauncherIconDialog(key: String, title: String) {
         val icons = LauncherIcon.entries
         val current = remember { LauncherIcon.current(context) }
         val rows = icons.map { ChoiceRow(stringResource(it.label), it.summary?.let { summary -> stringResource(summary) }, drawablePainter(it.icon, 48.dp)) }
@@ -434,15 +450,17 @@ internal class SettingsBehavior(private val fragment: SettingsFragment) {
             val picked = icons[index]
             // Picking the icon shown again puts every alias back as it should be.
             if (picked == current) return@ChoiceDialog applyLauncherIcon(picked)
-            show {
-                ConfirmDialog(
-                    stringResource(R.string.launcher_icon_change_title),
-                    stringResource(R.string.launcher_icon_change_message),
-                    stringResource(R.string.launcher_icon_change),
-                    dismiss,
-                ) { applyLauncherIcon(picked) }
-            }
+            confirmLauncherIcon(key, picked)
         }
+    }
+
+    private fun confirmLauncherIcon(key: String, picked: LauncherIcon) = show("$key$STAGE${picked.name}") {
+        ConfirmDialog(
+            stringResource(R.string.launcher_icon_change_title),
+            stringResource(R.string.launcher_icon_change_message),
+            stringResource(R.string.launcher_icon_change),
+            dismiss,
+        ) { applyLauncherIcon(picked) }
     }
 
     // Off the main thread: a switch waits for the one under way, or for the reconciliation at start.

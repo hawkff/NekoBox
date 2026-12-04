@@ -7,7 +7,6 @@ import android.os.Bundle
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.state.ToggleableState
-import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.SemanticsNodeInteraction
 import androidx.compose.ui.test.assert
@@ -30,6 +29,7 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performTextReplacement
+import androidx.compose.ui.text.AnnotatedString
 import androidx.fragment.app.FragmentActivity
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -305,6 +305,21 @@ class SettingsScreenTest {
         compose.onNode(timeout).assertIsDisplayed().performTextReplacement("5000")
         compose.onNode(hasText(app.getString(android.R.string.ok)) and hasClickAction()).assertIsDisplayed().performClick()
         assertEquals(5000, DataStore.connectionTestTimeout)
+    }
+
+    /** A dialog that followed the first one, the MTU's Custom number, comes back too, with what was typed. */
+    @Test
+    fun aFollowingDialogAndItsDraftSurviveARecreation() {
+        DataStore.mtu = 1500
+        settings(R.string.settings_connection)
+        inView(hasText(app.getString(R.string.mtu)) and hasClickAction()).performClick()
+        compose.onNode(hasText(app.getString(R.string.mtu_custom)) and SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.RadioButton)).performClick()
+        compose.onNode(hasSetTextAction()).performTextReplacement("1420")
+        controller.recreate()
+        compose.waitForIdle()
+        compose.onNode(hasSetTextAction()).assert(SemanticsMatcher.expectValue(SemanticsProperties.EditableText, AnnotatedString("1420")))
+        compose.onNode(hasText(app.getString(android.R.string.ok)) and hasClickAction()).performClick()
+        assertEquals(1420, DataStore.mtu)
     }
 
     @Test
