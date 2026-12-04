@@ -303,9 +303,7 @@ class MainActivity :
             return
         }
         if (intent.action == AutoBackupWorker.ACTION_OPEN_BACKUP) {
-            displayFragmentWithId(R.id.nav_tools)
-            supportFragmentManager.executePendingTransactions()
-            (supportFragmentManager.findFragmentByTag(ToolsFragment::class.java.name) as? ToolsFragment)?.showBackup()
+            displayFragmentWithId(R.id.nav_backup)
             return
         }
         if (intent.action == TailcatFragment.ACTION_OPEN) {
@@ -721,6 +719,8 @@ class MainActivity :
             R.id.nav_local_api -> displayFragment(LocalApiFragment())
 
             R.id.nav_tools -> displayFragment(ToolsFragment())
+
+            R.id.nav_backup -> displayFragment(BackupFragment())
 
             R.id.nav_logcat -> displayFragment(LogcatFragment())
 
