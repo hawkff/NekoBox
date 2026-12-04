@@ -339,7 +339,7 @@ class SettingsScreenTest {
      */
     @Test
     fun aPickerWhoseRowTurnedOffSavesNothingAndDoesNotReopen() {
-        DataStore.appTheme = Theme.NORD
+        DataStore.appTheme = Theme.PINK
         DataStore.nightTheme = 2
         DataStore.nightThemeBeforeDracula = -1
         val follow = app.getString(R.string.follow_system)
@@ -360,7 +360,7 @@ class SettingsScreenTest {
         assertEquals(1, DataStore.nightTheme)
         assertEquals(2, DataStore.nightThemeBeforeDracula)
 
-        DataStore.appTheme = Theme.NORD
+        DataStore.appTheme = Theme.PINK
         DataStore.nightTheme = 2
         DataStore.nightThemeBeforeDracula = -1
         compose.waitForIdle()
