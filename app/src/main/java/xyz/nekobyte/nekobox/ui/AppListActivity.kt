@@ -338,8 +338,11 @@ class AppListActivity : ThemedActivity() {
     }
 
     private fun resort() {
+        // Before the apps are read there is nothing to sort, and an empty sort finishing late would hide the loaded list.
+        val current = apps
+        if (current.isEmpty()) return
         runOnDefaultDispatcher {
-            apps = apps.sortedWith(compareBy({ !isProxiedApp(it) }, { it.name.toString() }))
+            apps = current.sortedWith(compareBy({ !isProxiedApp(it) }, { it.name.toString() }))
             onMainDispatcher {
                 applyFilter()
             }
