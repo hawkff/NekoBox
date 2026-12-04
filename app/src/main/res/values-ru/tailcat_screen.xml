@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="tailcat_vpn_off">VPN выключен</string>
+    <string name="tailcat_no_problem">Сообщений о проблемах нет</string>
+    <string name="tailcat_exit_node_on">Выходной узел включён</string>
+    <string name="tailcat_exit_node_off">Выходной узел выключен</string>
+    <string name="tailcat_copy_address">Скопировать адрес</string>
+    <string name="tailcat_address_copied">Адрес скопирован.</string>
+    <string name="tailcat_none_found">Адрес Tailcat не найден.</string>
+    <string name="tailcat_empty">Профилей Tailcat пока нет</string>
+    <string name="tailcat_guide">Настроить Tailcat</string>
+    <string name="tailcat_remove_confirm">Удалить %s?</string>
+</resources>

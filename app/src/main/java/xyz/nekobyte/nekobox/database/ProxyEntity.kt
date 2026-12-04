@@ -5,6 +5,7 @@ import android.content.Intent
 import androidx.room.*
 import com.esotericsoftware.kryo.io.ByteBufferInput
 import com.esotericsoftware.kryo.io.ByteBufferOutput
+import kotlinx.coroutines.flow.Flow
 import xyz.nekobyte.nekobox.R
 import xyz.nekobyte.nekobox.SingBoxOptions.BrutalOptions
 import xyz.nekobyte.nekobox.SingBoxOptions.MultiplexOptions
@@ -388,6 +389,10 @@ data class ProxyEntity(
 
         @Query("SELECT id FROM proxy_entities WHERE type = :type")
         fun getIdsByType(type: Int): List<Long>
+
+        // Room reads again after every write to the table, from any process: the Tailcat screen follows it.
+        @Query("SELECT * FROM proxy_entities WHERE type = :type ORDER BY id")
+        fun observeByType(type: Int): Flow<List<ProxyEntity>>
 
         @Query("SELECT * FROM proxy_entities WHERE groupId = :groupId ORDER BY userOrder")
         fun getByGroup(groupId: Long): List<ProxyEntity>

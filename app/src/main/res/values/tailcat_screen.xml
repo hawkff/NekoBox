@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="tailcat_vpn_off">VPN off</string>
+    <string name="tailcat_no_problem">No problem reported</string>
+    <string name="tailcat_exit_node_on">Exit node on</string>
+    <string name="tailcat_exit_node_off">Exit node off</string>
+    <string name="tailcat_copy_address">Copy address</string>
+    <string name="tailcat_address_copied">Address copied.</string>
+    <string name="tailcat_none_found">No Tailcat address found.</string>
+    <string name="tailcat_empty">No Tailcat profiles yet</string>
+    <string name="tailcat_guide">Set up Tailcat</string>
+    <string name="tailcat_remove_confirm">Remove %s?</string>
+</resources>

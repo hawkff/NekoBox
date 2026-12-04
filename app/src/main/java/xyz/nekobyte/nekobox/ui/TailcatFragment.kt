@@ -1,0 +1,487 @@
+package xyz.nekobyte.nekobox.ui
+
+import android.content.Intent
+import android.os.Bundle
+import android.provider.OpenableColumns
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.ListItem
+import androidx.compose.material3.ListItemDefaults
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedCard
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.pluralStringResource
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.core.graphics.drawable.toBitmap
+import androidx.lifecycle.lifecycleScope
+import com.google.android.material.dialog.MaterialAlertDialogBuilder
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import xyz.nekobyte.nekobox.NekoBox
+import xyz.nekobyte.nekobox.R
+import xyz.nekobyte.nekobox.database.DataStore
+import xyz.nekobyte.nekobox.database.ProfileDatabase
+import xyz.nekobyte.nekobox.database.ProfileManager
+import xyz.nekobyte.nekobox.database.ProxyEntity
+import xyz.nekobyte.nekobox.fmt.tailcat.TailcatBean
+import xyz.nekobyte.nekobox.fmt.tailcat.TailcatIngest
+import xyz.nekobyte.nekobox.fmt.tailcat.TailcatTools
+import xyz.nekobyte.nekobox.group.RawUpdater
+import xyz.nekobyte.nekobox.ktx.Logs
+import xyz.nekobyte.nekobox.ktx.SubscriptionFoundException
+import xyz.nekobyte.nekobox.ktx.launchCustomTab
+import xyz.nekobyte.nekobox.ktx.readTextBounded
+import xyz.nekobyte.nekobox.ktx.readableMessage
+import xyz.nekobyte.nekobox.ktx.showAllowingStateLoss
+import xyz.nekobyte.nekobox.ui.compose.BarAction
+import xyz.nekobyte.nekobox.ui.profile.ProfileSettingsActivity
+import xyz.nekobyte.nekobox.ui.profile.TailcatSettingsActivity
+import xyz.nekobyte.nekobox.widget.QRCodeDialog
+
+/**
+ * Tailcat: one card per Tailcat profile with what it is set to (its apps, this device's key, the exit node) and, apart
+ * from that, what the running service reports about it. Its own imports land here, and so do those of Home, links and
+ * the scanner when they bring a Tailcat profile.
+ */
+class TailcatFragment : ComposeToolbarFragment() {
+    override val title = R.string.action_tailcat
+
+    private var adding by mutableStateOf(false)
+
+    override val barActions = listOf(BarAction(R.drawable.ic_add, R.string.add) { adding = true })
+
+    // The profile whose apps the picker shows, its settings when the picker opened, and the drafts' store it wrote to.
+    // The drafts end with the process: a picker that comes back to another one has nothing to save.
+    private var appsOf = 0L
+    private var appsFrom: ByteArray? = null
+    private var appsDrafts: String? = null
+
+    private val pickApps = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { savePickedApps() }
+
+    private val importFile = registerForActivityResult(ActivityResultContracts.GetContent()) { file ->
+        if (file != null) {
+            import {
+                val name = requireContext().contentResolver.query(file, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { if (it.moveToFirst()) it.getString(0) else null }
+                RawUpdater.parseRaw(requireContext().contentResolver.openInputStream(file)!!.use { it.readTextBounded() }, name.orEmpty())
+            }
+        }
+    }
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        savedInstanceState?.let {
+            appsOf = it.getLong(APPS_OF)
+            appsFrom = it.getByteArray(APPS_FROM)
+            appsDrafts = it.getString(APPS_DRAFTS)
+        }
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        outState.putLong(APPS_OF, appsOf)
+        outState.putByteArray(APPS_FROM, appsFrom)
+        outState.putString(APPS_DRAFTS, appsDrafts)
+    }
+
+    @Composable
+    override fun Content(padding: PaddingValues) {
+        val cards by remember {
+            ProfileDatabase.proxyDao.observeByType(ProxyEntity.TYPE_TAILCAT).map { profiles -> profiles.mapNotNull(::cardOf) }.flowOn(Dispatchers.Default)
+        }.collectAsState(null)
+        val reasons by TailcatRowStates.flow.collectAsState()
+        val state by (requireActivity() as MainActivity).serviceStates.collectAsState()
+        TailcatScreen(padding, cards, state.connected, reasons, ::onEvent)
+        if (adding) {
+            AddSheet({ adding = false }) {
+                adding = false
+                onEvent(it)
+            }
+        }
+    }
+
+    private fun cardOf(profile: ProxyEntity): TailcatCard? {
+        val bean = profile.requireBean() as? TailcatBean ?: return null
+        return TailcatCard(profile.id, profile.displayName(), bean.apps.orEmpty(), bean.clientPublicKey.orEmpty(), bean.exitNode == true)
+    }
+
+    private fun onEvent(event: TailcatEvent) {
+        when (event) {
+            is TailcatEvent.Edit -> startActivity(Intent(requireContext(), TailcatSettingsActivity::class.java).putExtra(ProfileSettingsActivity.EXTRA_PROFILE_ID, event.id))
+            is TailcatEvent.Apps -> pickApps(event.id)
+            is TailcatEvent.Key -> if (event.publicKey.isEmpty()) createKey(event.id) else copyKey(event.publicKey)
+            is TailcatEvent.CopyAddress -> shareAddress(event.id) { address, _ -> if (NekoBox.trySetPrimaryClip(address, sensitive = true)) say(getString(R.string.tailcat_address_copied)) }
+            is TailcatEvent.ShowCode -> shareAddress(event.id) { address, name -> QRCodeDialog(address, name, secure = true).showAllowingStateLoss(childFragmentManager) }
+            is TailcatEvent.Remove -> confirmRemove(event.id, event.name)
+            TailcatEvent.Add -> adding = true
+            TailcatEvent.Scan -> startActivity(Intent(requireContext(), ScannerActivity::class.java))
+            TailcatEvent.Paste -> NekoBox.getClipboardText().let { text -> import { RawUpdater.parseRaw(text) } }
+            TailcatEvent.File -> startFilesForResult(importFile, "*/*")
+            TailcatEvent.Manual -> startActivity(Intent(requireContext(), TailcatSettingsActivity::class.java))
+            TailcatEvent.Guide -> requireContext().launchCustomTab(GUIDE)
+        }
+    }
+
+    private fun copyKey(publicKey: String) {
+        if (NekoBox.trySetPrimaryClip(publicKey)) say(getString(R.string.tailcat_key_copied))
+    }
+
+    private fun say(text: String) {
+        (activity as? ThemedActivity)?.snackbar(text)?.show()
+    }
+
+    // Whoever gets the address can connect to the computer: it is shared only after the user says so.
+    private fun shareAddress(id: Long, share: (address: String, name: String) -> Unit) {
+        MaterialAlertDialogBuilder(requireContext())
+            .setMessage(R.string.tailcat_share_confirm)
+            .setPositiveButton(R.string.share) { _, _ ->
+                lifecycleScope.launch {
+                    val profile = withContext(Dispatchers.IO) { ProfileDatabase.proxyDao.getById(id) } ?: return@launch
+                    share(profile.toStdLink(), profile.displayName())
+                }
+            }
+            .setNegativeButton(android.R.string.cancel, null)
+            .show()
+    }
+
+    private fun confirmRemove(id: Long, name: String) {
+        MaterialAlertDialogBuilder(requireContext())
+            .setMessage(getString(R.string.tailcat_remove_confirm, name))
+            .setPositiveButton(R.string.delete) { _, _ ->
+                lifecycleScope.launch(Dispatchers.IO) { ProfileDatabase.proxyDao.getById(id)?.let { ProfileManager.deleteProfile(it.groupId, id) } }
+            }
+            .setNegativeButton(android.R.string.cancel, null)
+            .show()
+    }
+
+    /** Stores what [parse] finds, its Tailcat profiles only: other kinds of profile are imported on Home. */
+    private fun import(parse: suspend () -> List<Any>?) {
+        lifecycleScope.launch {
+            val message = withContext(Dispatchers.Default) {
+                try {
+                    val found = parse().orEmpty().filterIsInstance<TailcatBean>()
+                    if (found.isEmpty()) return@withContext getString(R.string.tailcat_none_found)
+                    val group = DataStore.selectedGroupForImport()
+                    var refusal: String? = null
+                    storeOrExplain({ refusal = it }) {
+                        ProfileManager.createProfiles(group, found)
+                        resources.getQuantityString(R.plurals.added_to, found.size, found.size, ProfileDatabase.groupDao.getById(group)?.displayName().orEmpty())
+                    } ?: refusal
+                } catch (_: SubscriptionFoundException) {
+                    // A subscription link is not an address: Home imports it.
+                    getString(R.string.tailcat_none_found)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    Logs.w(e)
+                    e.readableMessage
+                }
+            }
+            if (message != null) say(message)
+        }
+    }
+
+    private fun pickApps(id: Long) {
+        lifecycleScope.launch {
+            val bean = withContext(Dispatchers.IO) { ProfileDatabase.proxyDao.getById(id)?.requireBean() as? TailcatBean } ?: return@launch
+            // AppListActivity picks in the editors' draft of the app list.
+            DataStore.routePackages = bean.apps.orEmpty().joinToString("\n")
+            appsOf = id
+            appsFrom = bean.digest()
+            appsDrafts = DataStore.profileCacheStoreId
+            pickApps.launch(Intent(requireContext(), AppListActivity::class.java))
+        }
+    }
+
+    private fun savePickedApps() {
+        val id = appsOf
+        val from = appsFrom ?: return
+        val drafts = appsDrafts
+        appsFrom = null
+        if (drafts != DataStore.profileCacheStoreId) return
+        val apps = DataStore.routePackages.split('\n').filter { it.isNotBlank() }
+        store(id) { stored -> if (stored.apps.orEmpty() == apps) null else from to stored.clone().apply { this.apps = apps } }
+    }
+
+    private fun createKey(id: Long) {
+        lifecycleScope.launch {
+            val pair = try {
+                TailcatTools.generateKey()
+            } catch (_: TailcatTools.Unavailable) {
+                return@launch say(getString(R.string.tailcat_unavailable))
+            } catch (_: TailcatTools.Failed) {
+                return@launch say(getString(R.string.tailcat_check_failed))
+            }
+            store(id) { stored ->
+                if (!stored.clientPublicKey.isNullOrEmpty()) {
+                    null
+                } else {
+                    stored.digest() to stored.clone().apply {
+                        clientPrivateKey = pair.privateKey
+                        clientPublicKey = pair.publicKey
+                    }
+                }
+            }
+        }
+    }
+
+    /**
+     * Writes the change [edit] makes to the stored profile [id] (the settings it started from, and the edited copy; null
+     * for no change), unless the profile changed since; as the editor does, a running VPN is told to reconnect.
+     */
+    private fun store(id: Long, edit: (stored: TailcatBean) -> Pair<ByteArray, TailcatBean>?) {
+        lifecycleScope.launch {
+            val message = withContext(Dispatchers.Default) {
+                val stored = ProfileDatabase.proxyDao.getById(id)?.requireBean() as? TailcatBean ?: return@withContext null
+                val (from, edited) = edit(stored) ?: return@withContext null
+                try {
+                    when {
+                        !ProfileManager.updateTailcatIfUnchanged(id, from, edited) -> getString(R.string.tailcat_changed_meanwhile)
+                        DataStore.serviceState.started -> getString(R.string.tailcat_reload)
+                        else -> null
+                    }
+                } catch (e: TailcatIngest.Refused) {
+                    e.message
+                }
+            }
+            if (message != null) say(message)
+        }
+    }
+
+    companion object {
+        /** Opens MainActivity on this screen, as a scan that brought a Tailcat profile does. */
+        const val ACTION_OPEN = "xyz.nekobyte.nekobox.action.OPEN_TAILCAT"
+
+        const val GUIDE = "https://github.com/hawkff/NekoBox/blob/main/TAILCAT.md"
+
+        private const val APPS_OF = "tailcatAppsOf"
+        private const val APPS_FROM = "tailcatAppsFrom"
+        private const val APPS_DRAFTS = "tailcatAppsDrafts"
+    }
+}
+
+/** A Tailcat profile as its card shows it: what it is set to. The address and the private key stay out. */
+@Immutable
+data class TailcatCard(val id: Long, val name: String, val apps: List<String>, val publicKey: String, val exitNode: Boolean)
+
+/** What the Tailcat screen asks its host to do. */
+sealed interface TailcatEvent {
+    data class Edit(val id: Long) : TailcatEvent
+    data class Apps(val id: Long) : TailcatEvent
+    data class Key(val id: Long, val publicKey: String) : TailcatEvent
+    data class CopyAddress(val id: Long) : TailcatEvent
+    data class ShowCode(val id: Long) : TailcatEvent
+    data class Remove(val id: Long, val name: String) : TailcatEvent
+    data object Add : TailcatEvent
+    data object Scan : TailcatEvent
+    data object Paste : TailcatEvent
+    data object File : TailcatEvent
+    data object Manual : TailcatEvent
+    data object Guide : TailcatEvent
+}
+
+/**
+ * The Tailcat screen: [cards] (null while they load), or a short explanation when there are none; and a link to the
+ * setup guide. [vpnOn] and [reasons] (profile id -> why it serves no app, as the service reports it) make each card's
+ * state line, kept apart from what the profile is set to.
+ */
+@Composable
+fun TailcatScreen(padding: PaddingValues, cards: List<TailcatCard>?, vpnOn: Boolean, reasons: Map<Long, String>, onEvent: (TailcatEvent) -> Unit) {
+    if (cards == null) return
+    LazyColumn(
+        Modifier.fillMaxSize().testTag(TAILCAT_LIST),
+        contentPadding = PaddingValues(start = 16.dp, top = padding.calculateTopPadding() + 8.dp, end = 16.dp, bottom = padding.calculateBottomPadding() + 16.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        if (cards.isEmpty()) {
+            item {
+                Column(Modifier.fillMaxWidth().padding(top = 32.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                    Text(stringResource(R.string.tailcat_empty), Modifier.semantics { heading() }, style = MaterialTheme.typography.titleMedium)
+                    Text(
+                        stringResource(R.string.tailcat_intro),
+                        Modifier.padding(top = 8.dp, start = 8.dp, end = 8.dp),
+                        MaterialTheme.colorScheme.onSurfaceVariant,
+                        style = MaterialTheme.typography.bodyMedium,
+                        textAlign = TextAlign.Center,
+                    )
+                    FilledTonalButton({ onEvent(TailcatEvent.Add) }, Modifier.padding(top = 16.dp)) { Text(stringResource(R.string.add)) }
+                }
+            }
+        }
+        items(cards, key = { it.id }) { TailcatProfileCard(it, vpnOn, reasons[it.id], onEvent) }
+        item {
+            Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+                val guide = stringResource(R.string.tailcat_guide)
+                val opens = stringResource(R.string.about_opens_browser, guide)
+                TextButton({ onEvent(TailcatEvent.Guide) }, Modifier.semantics { contentDescription = opens }) {
+                    Text(guide)
+                    Spacer(Modifier.size(4.dp))
+                    Icon(painterResource(R.drawable.ic_open_in_new), null, Modifier.size(ButtonDefaults.IconSize))
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun TailcatProfileCard(card: TailcatCard, vpnOn: Boolean, reason: String?, onEvent: (TailcatEvent) -> Unit) {
+    val secondary = MaterialTheme.colorScheme.onSurfaceVariant
+    OutlinedCard({ onEvent(TailcatEvent.Edit(card.id)) }, Modifier.fillMaxWidth().testTag(TAILCAT_CARD), shape = RoundedCornerShape(16.dp)) {
+        Row(Modifier.padding(start = 16.dp, top = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text(card.name, Modifier.weight(1f), style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            CardMenu(card, onEvent)
+        }
+        // What the running service reports, apart from what the profile is set to. A problem has an icon and the
+        // error color; without the VPN there is nothing to report.
+        Row(Modifier.padding(start = 16.dp, end = 16.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+            if (vpnOn && reason != null) {
+                Icon(painterResource(R.drawable.ic_warning), null, Modifier.padding(end = 8.dp).size(18.dp), MaterialTheme.colorScheme.error)
+            }
+            Text(
+                when {
+                    !vpnOn -> stringResource(R.string.tailcat_vpn_off)
+                    reason != null -> reason
+                    else -> stringResource(R.string.tailcat_no_problem)
+                },
+                Modifier.testTag(TAILCAT_STATE),
+                if (vpnOn && reason != null) MaterialTheme.colorScheme.error else secondary,
+                style = MaterialTheme.typography.bodyMedium,
+            )
+        }
+        CardRow(R.drawable.ic_apps, { onEvent(TailcatEvent.Apps(card.id)) }) {
+            Text(
+                if (card.apps.isEmpty()) stringResource(R.string.tailcat_apps_none) else pluralStringResource(R.plurals.route_words_apps, card.apps.size, card.apps.size),
+                Modifier.weight(1f),
+                style = MaterialTheme.typography.bodyMedium,
+            )
+            for (app in card.apps.take(4)) AppIcon(app)
+        }
+        CardRow(R.drawable.ic_vpn_key, { onEvent(TailcatEvent.Key(card.id, card.publicKey)) }) {
+            Column(Modifier.weight(1f)) {
+                Text(stringResource(if (card.publicKey.isEmpty()) R.string.tailcat_key_create else R.string.tailcat_key), style = MaterialTheme.typography.bodyMedium)
+                if (card.publicKey.isNotEmpty()) Text(card.publicKey, color = secondary, style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.MiddleEllipsis)
+            }
+        }
+        CardRow(R.drawable.ic_public, null) {
+            Text(stringResource(if (card.exitNode) R.string.tailcat_exit_node_on else R.string.tailcat_exit_node_off), style = MaterialTheme.typography.bodyMedium)
+        }
+        Spacer(Modifier.size(8.dp))
+    }
+}
+
+@Composable
+private fun CardMenu(card: TailcatCard, onEvent: (TailcatEvent) -> Unit) {
+    var open by remember { mutableStateOf(false) }
+    Box {
+        IconButton({ open = true }) { Icon(painterResource(R.drawable.ic_more_vert), stringResource(R.string.more_options)) }
+        DropdownMenu(open, { open = false }) {
+            fun pick(event: TailcatEvent) {
+                open = false
+                onEvent(event)
+            }
+            DropdownMenuItem({ Text(stringResource(R.string.tailcat_copy_address)) }, { pick(TailcatEvent.CopyAddress(card.id)) })
+            DropdownMenuItem({ Text(stringResource(R.string.share_qr_nfc)) }, { pick(TailcatEvent.ShowCode(card.id)) })
+            DropdownMenuItem({ Text(stringResource(R.string.delete)) }, { pick(TailcatEvent.Remove(card.id, card.name)) })
+        }
+    }
+}
+
+/** A line of a card: an icon, then [content]; with [onClick], a 48 dp target of its own. */
+@Composable
+private fun CardRow(icon: Int, onClick: (() -> Unit)?, content: @Composable RowScope.() -> Unit) {
+    Row(
+        Modifier.fillMaxWidth().heightIn(min = 48.dp).then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier).padding(horizontal = 16.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(painterResource(icon), null, Modifier.size(20.dp), MaterialTheme.colorScheme.onSurfaceVariant)
+        Spacer(Modifier.width(16.dp))
+        content()
+    }
+}
+
+/** An installed app's icon, once read; nothing for a package that is not installed. */
+@Composable
+private fun AppIcon(packageName: String) {
+    val context = LocalContext.current
+    val size = with(LocalDensity.current) { 24.dp.roundToPx() }
+    val icon by produceState<ImageBitmap?>(null, packageName) {
+        value = withContext(Dispatchers.IO) { runCatching { context.packageManager.getApplicationIcon(packageName).toBitmap(size, size).asImageBitmap() }.getOrNull() }
+    }
+    icon?.let { Image(it, null, Modifier.padding(start = 4.dp).size(24.dp)) }
+}
+
+/** The ways to add a Tailcat profile. */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun AddSheet(onDismiss: () -> Unit, onPick: (TailcatEvent) -> Unit) {
+    ModalBottomSheet(onDismiss) {
+        Column(Modifier.navigationBarsPadding().padding(bottom = 8.dp)) {
+            for ((label, event) in listOf(
+                R.string.add_profile_methods_scan_qr_code to TailcatEvent.Scan,
+                R.string.action_import to TailcatEvent.Paste,
+                R.string.action_import_file to TailcatEvent.File,
+                R.string.add_profile_methods_manual_settings to TailcatEvent.Manual,
+            )) {
+                ListItem({ Text(stringResource(label)) }, Modifier.clickable { onPick(event) }, colors = ListItemDefaults.colors(containerColor = Color.Transparent))
+            }
+        }
+    }
+}
+
+/** Test tags: the list, each profile's card and its state line. */
+const val TAILCAT_LIST = "tailcat_list"
+const val TAILCAT_CARD = "tailcat_card"
+const val TAILCAT_STATE = "tailcat_state"

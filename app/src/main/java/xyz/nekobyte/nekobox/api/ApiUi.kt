@@ -25,6 +25,7 @@ internal object ApiUi {
         "proxies" to R.id.nav_proxies,
         "routes" to R.id.nav_route,
         "tailscale" to R.id.nav_tailscale,
+        "tailcat" to R.id.nav_tailcat,
         "nebula" to R.id.nav_nebula,
         "settings" to R.id.nav_settings,
         "connections" to R.id.nav_connections,

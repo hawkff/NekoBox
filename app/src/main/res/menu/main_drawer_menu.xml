@@ -28,6 +28,11 @@
             android:title="@string/tailscale" />
 
         <item
+            android:id="@+id/nav_tailcat"
+            android:icon="@drawable/nav_tailcat"
+            android:title="@string/action_tailcat" />
+
+        <item
             android:id="@+id/nav_nebula"
             android:icon="@drawable/nav_nebula"
             android:title="@string/nebula" />
