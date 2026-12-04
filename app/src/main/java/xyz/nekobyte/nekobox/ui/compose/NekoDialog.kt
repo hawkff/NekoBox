@@ -22,9 +22,11 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
@@ -180,7 +182,8 @@ fun TextDialog(
         },
     ) {
         val focus = remember { FocusRequester() }
-        Column(Modifier.padding(horizontal = 24.dp)) {
+        // Scrolls in a short window or above the keyboard: a long message and a list of many lines stay in reach.
+        Column(Modifier.verticalScroll(rememberScrollState()).padding(horizontal = 24.dp)) {
             message?.let { Text(it, Modifier.padding(bottom = 16.dp), MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium) }
             OutlinedTextField(
                 value,

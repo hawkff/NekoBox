@@ -12,6 +12,7 @@ import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.SemanticsNodeInteraction
 import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertHasNoClickAction
+import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsSelected
@@ -291,6 +292,19 @@ class SettingsScreenTest {
         DataStore.automationPaused = true
         compose.waitForIdle()
         inView(hasText(app.getString(R.string.network_automation)) and hasText(app.getString(R.string.network_automation_paused))).assertExists()
+    }
+
+    /** In a window as short as one above the keyboard, the connection test's form scrolls to its last field. */
+    @Test
+    @Config(qualifiers = "w360dp-h260dp")
+    fun theConnectionTestsTimeoutIsInReachInAShortWindow() {
+        settings(R.string.settings_advanced)
+        inView(hasText(app.getString(R.string.connection_test_url)) and hasClickAction()).performClick()
+        val timeout = hasText(app.getString(R.string.connection_test_timeout)) and hasSetTextAction()
+        compose.onNode(hasScrollAction() and hasAnyAncestor(isDialog())).performScrollToNode(timeout)
+        compose.onNode(timeout).assertIsDisplayed().performTextReplacement("5000")
+        compose.onNode(hasText(app.getString(android.R.string.ok)) and hasClickAction()).assertIsDisplayed().performClick()
+        assertEquals(5000, DataStore.connectionTestTimeout)
     }
 
     @Test
