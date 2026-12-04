@@ -129,9 +129,9 @@ class GlassScreensDeviceTest {
         }
     }
 
-    /** Opens every drawer screen and checks it; returns the bars' tint alpha. */
+    /** Opens every View drawer screen and checks it; returns the bars' tint alpha. About, in Compose, has AboutScreenDeviceTest. */
     private fun everyDrawerScreen(style: String): Int {
-        val screens = listOf(R.id.nav_configuration, R.id.nav_group, R.id.nav_route, R.id.nav_settings, R.id.nav_logcat, R.id.nav_connections, R.id.nav_tools, R.id.nav_local_api, R.id.nav_about)
+        val screens = listOf(R.id.nav_configuration, R.id.nav_group, R.id.nav_route, R.id.nav_settings, R.id.nav_logcat, R.id.nav_connections, R.id.nav_tools, R.id.nav_local_api)
         var tintAlpha = -1
         ActivityScenario.launch(MainActivity::class.java).use { scenario ->
             for (screen in screens) {

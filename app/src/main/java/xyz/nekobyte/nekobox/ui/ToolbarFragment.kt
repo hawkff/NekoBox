@@ -35,7 +35,7 @@ open class ToolbarFragment : Fragment {
     override fun onViewCreated(view: View, savedInstanceState: Bundle?) {
         super.onViewCreated(view, savedInstanceState)
         // ViewBinding intentionally not used here: this is a base class whose concrete view is
-        // supplied by each subclass's own layout (layout_route/layout_group/layout_about/...).
+        // supplied by each subclass's own layout (layout_route/layout_group/layout_logcat/...).
         // The toolbar id is shared across those layouts, so findViewById on the subclass view is
         // the correct generic lookup.
         toolbar = view.findViewById(R.id.toolbar)
@@ -100,7 +100,8 @@ open class ToolbarFragment : Fragment {
 
     /** Lets the last row of each list in [root] scroll above the connect button; lists with that room already keep it. */
     private fun clearBottomBar(root: View) {
-        val room = resources.getDimensionPixelSize(R.dimen.bottom_bar_room)
+        // The view's resources: posted, this can run after the screen has left its activity.
+        val room = root.resources.getDimensionPixelSize(R.dimen.bottom_bar_room)
         for (scroller in Glass.verticalScrollers(root)) {
             (scroller as? ViewGroup)?.clipToPadding = false
             scroller.updatePadding(bottom = maxOf(scroller.paddingBottom, room))
