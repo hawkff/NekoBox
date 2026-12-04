@@ -136,6 +136,21 @@ class AppListActivityTest {
         picker.pause().stop().destroy()
     }
 
+    // A list with the system package "android", as the picker copies it, comes back whole; Tailcat's grants still refuse
+    // a name without a dot.
+    @Test
+    fun aCopiedListWithAndroidComesBack() {
+        val picker = Robolectric.buildActivity(AppListActivity::class.java, Intent(app, AppListActivity::class.java).putExtra(AppListActivity.EXTRA_PACKAGES, "android\ncom.example.ssh")).setup()
+        picker.get().onOptionsItemSelected(RoboMenuItem(R.id.action_export_clipboard))
+        assertEquals("false\nandroid\ncom.example.ssh", NekoBox.getClipboardText())
+        picker.get().onOptionsItemSelected(RoboMenuItem(R.id.action_clear_selections))
+        assertEquals("", returned(picker.get()))
+        picker.get().onOptionsItemSelected(RoboMenuItem(R.id.action_import_clipboard))
+        assertEquals("android\ncom.example.ssh", returned(picker.get()))
+        assertFalse(PackageCache.isPackageName("android"))
+        picker.pause().stop().destroy()
+    }
+
     // A paste with a line that is no package name, such as an address from a copied profile list, changes nothing.
     @Test
     fun aPasteWithALineThatIsNoPackageChangesNothing() {

@@ -51,6 +51,9 @@ class AppListActivity : ThemedActivity() {
          */
         const val EXTRA_PACKAGES = "xyz.nekobyte.nekobox.AppListActivity.PACKAGES"
 
+        // PackageCache lists the system package "android" too, which has no dot: a list this picker copies comes back.
+        private fun isListedPackage(line: String) = line == "android" || PackageCache.isPackageName(line)
+
         /** Runs on the loader's thread before the installed apps are read; tests hold the load there. */
         @VisibleForTesting
         internal var beforeLoad: suspend () -> Unit = {}
@@ -322,7 +325,7 @@ class AppListActivity : ThemedActivity() {
                     // no package name, such as an address from a copied profile list, refuses the whole paste before
                     // anything changes: the selection goes into the result and the saved state.
                     val lines = if (i < 0) emptyList() else proxiedAppString.substring(i + 1).lineSequence().map { it.trim() }.filter { it.isNotEmpty() }.toList()
-                    if (lines.all(PackageCache::isPackageName)) {
+                    if (lines.all(::isListedPackage)) {
                         val apps = lines.joinToString("\n")
                         selection = apps
                         Snackbar.make(
