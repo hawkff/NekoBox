@@ -294,16 +294,15 @@ class SettingsScreenTest {
         inView(hasText(app.getString(R.string.network_automation)) and hasText(app.getString(R.string.network_automation_paused))).assertExists()
     }
 
-    /** In a window as short as one above the keyboard, the connection test's form scrolls to its last field. */
+    /** The connection test's form scrolls, so its last field stays in reach above the keyboard (SettingsDialogsDeviceTest). */
     @Test
-    @Config(qualifiers = "w360dp-h260dp")
-    fun theConnectionTestsTimeoutIsInReachInAShortWindow() {
+    fun theConnectionTestsFormScrollsToItsTimeout() {
         settings(R.string.settings_advanced)
         inView(hasText(app.getString(R.string.connection_test_url)) and hasClickAction()).performClick()
         val timeout = hasText(app.getString(R.string.connection_test_timeout)) and hasSetTextAction()
         compose.onNode(hasScrollAction() and hasAnyAncestor(isDialog())).performScrollToNode(timeout)
         compose.onNode(timeout).assertIsDisplayed().performTextReplacement("5000")
-        compose.onNode(hasText(app.getString(android.R.string.ok)) and hasClickAction()).assertIsDisplayed().performClick()
+        compose.onNode(hasText(app.getString(android.R.string.ok)) and hasClickAction()).performClick()
         assertEquals(5000, DataStore.connectionTestTimeout)
     }
 
