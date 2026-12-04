@@ -5,6 +5,7 @@ import android.accessibilityservice.AccessibilityServiceInfo
 import android.os.Build
 import android.os.ParcelFileDescriptor
 import android.view.accessibility.AccessibilityWindowInfo
+import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasClickAction
@@ -17,6 +18,8 @@ import androidx.compose.ui.test.junit4.v2.createEmptyComposeRule
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performTextReplacement
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.swipeUp
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
@@ -28,7 +31,7 @@ import org.junit.runner.RunWith
 import xyz.nekobyte.nekobox.R
 import xyz.nekobyte.nekobox.database.DataStore
 
-/** Settings dialogs in a short window with the keyboard open: what they hold stays in reach. */
+/** Settings dialogs in a short window, with the keyboard open or the largest text: what they hold stays in reach. */
 @RunWith(AndroidJUnit4::class)
 class SettingsDialogsDeviceTest {
     @get:Rule
@@ -40,6 +43,54 @@ class SettingsDialogsDeviceTest {
     private fun shell(command: String) = ParcelFileDescriptor.AutoCloseInputStream(instrumentation.uiAutomation.executeShellCommand(command)).use { it.readBytes().decodeToString() }
 
     private fun keyboardShown() = instrumentation.uiAutomation.windows.any { it.type == AccessibilityWindowInfo.TYPE_INPUT_METHOD }
+
+    /**
+     * The app icon's warning, in a short window at the largest text, scrolls inside its dialog with its buttons in view.
+     * Cancel changes nothing.
+     */
+    @Test
+    fun theAppIconWarningScrollsInAShortWindowWithLargeText() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            instrumentation.uiAutomation.grantRuntimePermission(context.packageName, Manifest.permission.POST_NOTIFICATIONS)
+        }
+        val override = Regex("Override size: (\\d+x\\d+)").find(shell("wm size"))?.groupValues?.get(1)
+        val fontScale = shell("settings get system font_scale").trim().takeIf { it.toFloatOrNull() != null }
+        shell("wm size 1080x900")
+        shell("settings put system font_scale 2.0")
+        val before = LauncherIcon.current(context)
+        try {
+            ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+                scenario.onActivity { it.displayFragmentWithId(R.id.nav_settings) }
+                compose.waitForIdle()
+                val appearance = hasText(context.getString(R.string.settings_appearance)) and hasClickAction()
+                compose.onNode(hasTestTag(SETTINGS_LIST)).performScrollToNode(appearance)
+                compose.onNode(appearance).performClick()
+                compose.waitForIdle()
+                val row = hasText(context.getString(R.string.launcher_icon)) and hasClickAction()
+                compose.onNode(hasTestTag(SETTINGS_LIST)).performScrollToNode(row)
+                compose.onNode(row).performClick()
+                compose.waitForIdle()
+                val other = hasText(context.getString(LauncherIcon.entries.first { it != before }.label)) and hasClickAction()
+                compose.onNode(hasScrollAction() and hasAnyAncestor(isDialog())).performScrollToNode(other)
+                compose.onNode(other).performClick()
+                compose.waitForIdle()
+                // The warning outgrows the space left between the title and the buttons, and scrolls.
+                val warning = compose.onNode(hasScrollAction() and hasAnyAncestor(isDialog()))
+                val range = warning.fetchSemanticsNode().config[SemanticsProperties.VerticalScrollAxisRange]
+                assertTrue("the warning fits, nothing to scroll", range.maxValue() > 0f)
+                warning.performTouchInput { swipeUp() }
+                compose.waitForIdle()
+                assertTrue("the warning did not scroll", warning.fetchSemanticsNode().config[SemanticsProperties.VerticalScrollAxisRange].value() > 0f)
+                compose.onNode(hasText(context.getString(R.string.launcher_icon_change)) and hasClickAction()).assertIsDisplayed()
+                compose.onNode(hasText(context.getString(android.R.string.cancel)) and hasClickAction()).assertIsDisplayed().performClick()
+                compose.waitForIdle()
+                assertEquals(before, LauncherIcon.current(context))
+            }
+        } finally {
+            shell(if (override == null) "wm size reset" else "wm size $override")
+            shell(if (fontScale == null) "settings delete system font_scale" else "settings put system font_scale $fontScale")
+        }
+    }
 
     @Test
     fun theConnectionTestsTimeoutIsInReachAboveTheKeyboard() {

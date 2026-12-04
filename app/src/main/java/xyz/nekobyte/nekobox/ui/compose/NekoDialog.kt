@@ -228,7 +228,8 @@ fun ConfirmDialog(title: String?, message: String, confirm: String, onDismiss: (
             }
         },
     ) {
-        Text(message, Modifier.padding(horizontal = 24.dp), MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium)
+        // Scrolls in a short window or with large text, as the text dialogs do, so the whole warning stays readable.
+        Text(message, Modifier.verticalScroll(rememberScrollState()).padding(horizontal = 24.dp), MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium)
     }
 }
 
