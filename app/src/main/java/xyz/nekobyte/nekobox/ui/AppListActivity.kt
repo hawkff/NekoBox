@@ -111,10 +111,14 @@ class AppListActivity : ThemedActivity() {
 
         suspend fun reload() {
             PackageCache.reload()
-            apps = cachedApps.mapNotNull { (packageName, packageInfo) ->
+            val loaded = cachedApps.mapNotNull { (packageName, packageInfo) ->
                 coroutineContext[Job]!!.ensureActive()
                 packageInfo.applicationInfo?.let { ProxiedApp(packageManager, it, packageName) }
-            }.sortedWith(compareBy({ !isProxiedApp(it) }, { it.name.toString() }))
+            }
+            // The checked apps come from the list just read: a screen restored in a new process starts before the
+            // app's own package list is.
+            initProxiedUids(from = loaded)
+            apps = loaded.sortedWith(compareBy({ !isProxiedApp(it) }, { it.name.toString() }))
         }
 
         override fun onBindViewHolder(holder: AppViewHolder, position: Int) = holder.bind(filteredApps[position])
@@ -192,14 +196,11 @@ class AppListActivity : ThemedActivity() {
             }
         }
 
-    private fun initProxiedUids(str: String = selection) {
+    // The UIDs of the apps in [str] among [from], the apps read so far (none before the first load, which runs this again).
+    private fun initProxiedUids(str: String = selection, from: List<ProxiedApp> = apps) {
         proxiedUids.clear()
-        val apps = cachedApps
-        for (line in str.lineSequence()) {
-            val app = (apps[line] ?: continue)
-            val uid = app.applicationInfo?.uid ?: continue
-            proxiedUids[uid] = true
-        }
+        val byName = from.associateBy { it.packageName }
+        for (line in str.lineSequence()) byName[line]?.let { proxiedUids[it.uid] = true }
     }
 
     private fun isProxiedApp(app: ProxiedApp) = proxiedUids[app.uid]
@@ -247,7 +248,6 @@ class AppListActivity : ThemedActivity() {
             setHomeAsUpIndicator(R.drawable.ic_close)
         }
 
-        initProxiedUids()
         binding.list.layoutManager = LinearLayoutManager(this, RecyclerView.VERTICAL, false)
         binding.list.itemAnimator = DefaultItemAnimator()
         binding.list.adapter = appsAdapter
