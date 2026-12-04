@@ -12,7 +12,7 @@ import android.view.MenuItem
 import android.view.View
 import android.view.ViewGroup
 import androidx.annotation.UiThread
-import androidx.core.util.contains
+import androidx.annotation.VisibleForTesting
 import androidx.core.util.set
 import androidx.core.view.ViewCompat
 import androidx.core.widget.addTextChangedListener
@@ -37,8 +37,6 @@ import xyz.nekobyte.nekobox.database.DataStore
 import xyz.nekobyte.nekobox.databinding.LayoutAppListBinding
 import xyz.nekobyte.nekobox.databinding.LayoutAppsItemBinding
 import xyz.nekobyte.nekobox.ktx.crossFadeFrom
-import xyz.nekobyte.nekobox.ktx.onMainDispatcher
-import xyz.nekobyte.nekobox.ktx.runOnDefaultDispatcher
 import xyz.nekobyte.nekobox.utils.PackageCache
 import xyz.nekobyte.nekobox.widget.ListListener
 import kotlin.coroutines.coroutineContext
@@ -52,6 +50,10 @@ class AppListActivity : ThemedActivity() {
          * the same key, and the editors' draft (DataStore.routePackages) is left alone.
          */
         const val EXTRA_PACKAGES = "xyz.nekobyte.nekobox.AppListActivity.PACKAGES"
+
+        /** Runs on the loader's thread before the installed apps are read; tests hold the load there. */
+        @VisibleForTesting
+        internal var beforeLoad: suspend () -> Unit = {}
 
         private val cachedApps
             get() = PackageCache.installedPackages.toMutableMap().apply {
@@ -97,10 +99,11 @@ class AppListActivity : ThemedActivity() {
         }
 
         override fun onClick(v: View?) {
-            if (isProxiedApp(item)) proxiedUids.delete(item.uid) else proxiedUids[item.uid] = true
-            selection = apps.filter { isProxiedApp(it) }
+            // Apps of one UID go in or out together.
+            val checked = !isProxiedApp(item)
+            selection = apps.filter { if (it.uid == item.uid) checked else isProxiedApp(it) }
                 .joinToString("\n") { it.packageName }
-            appsAdapter.notifyItemRangeChanged(0, appsAdapter.itemCount, SWITCH)
+            showSelection()
         }
     }
 
@@ -109,16 +112,15 @@ class AppListActivity : ThemedActivity() {
         PopupTextProvider {
         var filteredApps = apps
 
-        suspend fun reload() {
+        // The installed apps' rows only: which are checked is the main thread's, from the selection as it is then. A
+        // screen restored in a new process starts before the app's own package list is, so this reads it.
+        suspend fun load(): List<ProxiedApp> {
+            beforeLoad()
             PackageCache.reload()
-            val loaded = cachedApps.mapNotNull { (packageName, packageInfo) ->
+            return cachedApps.mapNotNull { (packageName, packageInfo) ->
                 coroutineContext[Job]!!.ensureActive()
                 packageInfo.applicationInfo?.let { ProxiedApp(packageManager, it, packageName) }
             }
-            // The checked apps come from the list just read: a screen restored in a new process starts before the
-            // app's own package list is.
-            initProxiedUids(from = loaded)
-            apps = loaded.sortedWith(compareBy({ !isProxiedApp(it) }, { it.name.toString() }))
         }
 
         override fun onBindViewHolder(holder: AppViewHolder, position: Int) = holder.bind(filteredApps[position])
@@ -196,11 +198,16 @@ class AppListActivity : ThemedActivity() {
             }
         }
 
-    // The UIDs of the apps in [str] among [from], the apps read so far (none before the first load, which runs this again).
-    private fun initProxiedUids(str: String = selection, from: List<ProxiedApp> = apps) {
+    /**
+     * Checks the rows of the apps in the selection, on the main thread only: as the rows arrive and after each change of
+     * the selection, so a change made while the apps load is what they show once loaded.
+     */
+    @UiThread
+    private fun showSelection() {
         proxiedUids.clear()
-        val byName = from.associateBy { it.packageName }
-        for (line in str.lineSequence()) byName[line]?.let { proxiedUids[it.uid] = true }
+        val byName = apps.associateBy { it.packageName }
+        for (line in selection.lineSequence()) byName[line]?.let { proxiedUids[it.uid] = true }
+        appsAdapter.notifyItemRangeChanged(0, appsAdapter.itemCount, SWITCH)
     }
 
     private fun isProxiedApp(app: ProxiedApp) = proxiedUids[app.uid]
@@ -211,8 +218,9 @@ class AppListActivity : ThemedActivity() {
         loader = lifecycleScope.launch {
             loading.crossFadeFrom(binding.list)
             val adapter = binding.list.adapter as AppsAdapter
-            withContext(Dispatchers.IO) { adapter.reload() }
-            applyFilter()
+            apps = withContext(Dispatchers.IO) { adapter.load() }
+            showSelection()
+            resort()
             if (apps.isEmpty()) {
                 binding.list.visibility = View.GONE
                 binding.appPlaceholder.showUnreadable()
@@ -281,23 +289,17 @@ class AppListActivity : ThemedActivity() {
             R.id.action_invert_selections -> {
                 // Before the apps are read there is nothing to invert: the selection would come out empty.
                 if (apps.isEmpty()) return true
-                // The selection changes at once, so a picker closed right after returns it; the list sorts after.
-                for (app in apps) {
-                    if (proxiedUids.contains(app.uid)) {
-                        proxiedUids.delete(app.uid)
-                    } else {
-                        proxiedUids[app.uid] = true
-                    }
-                }
-                selection = apps.filter { isProxiedApp(it) }
+                // The selection changes at once, so a picker closed right after returns it.
+                selection = apps.filter { !isProxiedApp(it) }
                     .joinToString("\n") { it.packageName }
+                showSelection()
                 resort()
                 return true
             }
 
             R.id.action_clear_selections -> {
-                proxiedUids.clear()
                 selection = ""
+                showSelection()
                 resort()
             }
 
@@ -328,8 +330,7 @@ class AppListActivity : ThemedActivity() {
                             R.string.action_import_msg,
                             Snackbar.LENGTH_LONG,
                         ).show()
-                        initProxiedUids(apps)
-                        appsAdapter.notifyItemRangeChanged(0, appsAdapter.itemCount, SWITCH)
+                        showSelection()
                         return true
                     }
                 }
@@ -339,16 +340,11 @@ class AppListActivity : ThemedActivity() {
         return super.onOptionsItemSelected(item)
     }
 
+    // Checked apps first, then by name; on the main thread, as the checks are.
+    @UiThread
     private fun resort() {
-        // Before the apps are read there is nothing to sort, and an empty sort finishing late would hide the loaded list.
-        val current = apps
-        if (current.isEmpty()) return
-        runOnDefaultDispatcher {
-            apps = current.sortedWith(compareBy({ !isProxiedApp(it) }, { it.name.toString() }))
-            onMainDispatcher {
-                applyFilter()
-            }
-        }
+        apps = apps.sortedWith(compareBy({ !isProxiedApp(it) }, { it.name.toString() }))
+        applyFilter()
     }
 
     override fun onSupportNavigateUp(): Boolean {
