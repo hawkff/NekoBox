@@ -286,6 +286,32 @@ class AutoBackupsTest {
     }
 
     @Test
+    fun cleanupLeftUnfinishedIsDoneByALaterRunWithNothingChanged() {
+        io { backups().enable(treeA, "long passphrase one", keep = 1) }
+        val a = (io { backups().run() } as AutoBackupOutcome.Written).document
+        // A change is backed up while A cannot be read: A stays, its cleanup pending.
+        folder.unreadable += a
+        document = document("changed-rule")
+        val b = (io { backups().run() } as AutoBackupOutcome.Written).document
+        assertEquals(setOf(a, b), folder.inTree(treeA).toSet())
+        assertTrue(state().optBoolean("pruneNeeded"))
+        // Nothing changes since; once A reads again, an ordinary run cleans up.
+        folder.unreadable.clear()
+        assertTrue(io { backups().run() } is AutoBackupOutcome.Unchanged)
+        assertEquals(listOf(b), folder.inTree(treeA))
+        assertFalse(state().optBoolean("pruneNeeded"))
+
+        // The same after a listing that failed once.
+        document = document("changed-again")
+        var failures = 1
+        folder.beforeList = { if (failures-- > 0) throw IOException("The provider did not answer") }
+        val c = (io { backups().run() } as AutoBackupOutcome.Written).document
+        assertEquals(setOf(b, c), folder.inTree(treeA).toSet())
+        assertTrue(io { backups().run() } is AutoBackupOutcome.Unchanged)
+        assertEquals(listOf(c), folder.inTree(treeA))
+    }
+
+    @Test
     fun aBackupThatCannotBeReadNowKeepsItsRecordAndIsNeitherCountedNorDeleted() {
         io { backups().enable(treeA, "long passphrase one", keep = 1) }
         val a = (io { backups().run(force = true) } as AutoBackupOutcome.Written).document

@@ -248,7 +248,11 @@ internal class AutoBackups(
                 val unchanged = !force && !state.optBoolean("forceWrite") && !state.has("failure") && unsavedFailures[stateFile.path] == null && last != null &&
                     last.getString("fingerprint") == fingerprint && last.getString("folder") == tree && last.getString("epoch") == epoch.getString("id") &&
                     newest != null && newest.getString("name") == last.getString("name") && newestStillThere(tree, newest)
-                if (unchanged) return@withLock AutoBackupOutcome.Unchanged
+                if (unchanged) {
+                    // Cleanup a run left unfinished is tried again, under the same checks.
+                    if (state.optBoolean("pruneNeeded")) prune(state, tree, newest!!.getString("name"))
+                    return@withLock AutoBackupOutcome.Unchanged
+                }
                 // Counted before the nonce is used, so a crash cannot reuse the count.
                 epoch.put("encryptions", epoch.getLong("encryptions") + 1)
                 write(state)
@@ -317,20 +321,29 @@ internal class AutoBackups(
      * nor deleted.
      */
     private fun prune(state: JSONObject, tree: String, kept: String) {
+        // Unfinished (no complete listing, the newest not verified, a file not read or not deleted): tried again later,
+        // also by runs that find nothing changed.
+        if (pruneOnce(state, tree, kept)) state.remove("pruneNeeded") else state.put("pruneNeeded", true)
+        write(state)
+    }
+
+    /** One pass of [prune]: true when it finished, with nothing left to retry. */
+    private fun pruneOnce(state: JSONObject, tree: String, kept: String): Boolean {
         val listing = try {
             folder.list(tree)
         } catch (e: Exception) {
             Logs.w(e)
-            return
+            return false
         }
         val documents = state.getJSONArray("documents")
         val ordered = (0 until documents.length()).map { documents.getJSONObject(it) }.sortedByDescending { it.getLong("sequence") }
         // Nothing goes unless the backup just written is still there, as written, in this listing.
         val newest = ordered.firstOrNull { it.getString("name") == kept }
         if (newest == null || find(newest, listing) !is Found.Ours) {
-            Logs.w("The automatic backup just written is not in the folder listing; nothing is pruned this time")
-            return
+            Logs.w("The newest automatic backup is not in the folder listing; nothing is pruned this time")
+            return false
         }
+        var finished = true
         val remaining = JSONArray()
         val names = HashSet<String>()
         var counted = 0
@@ -343,7 +356,10 @@ internal class AutoBackups(
                 continue
             }
             when (val found = find(record, listing)) {
-                Found.Unreadable -> remaining.put(record)
+                Found.Unreadable -> {
+                    remaining.put(record)
+                    finished = false
+                }
 
                 Found.Gone -> Logs.w("An automatic backup this app wrote is gone or was replaced; it is no longer counted or pruned")
 
@@ -352,10 +368,12 @@ internal class AutoBackups(
                     counted++
                 } else if (!deleteIfUnchanged(record, found.document)) {
                     remaining.put(record)
+                    finished = false
                 }
             }
         }
-        write(state.put("documents", remaining))
+        state.put("documents", remaining)
+        return finished
     }
 
     /** Deletes [document] if it still holds [record]'s bytes, read again right before. False keeps the record for later. */
