@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- The API control screen. Nothing here is stored in settings: LocalApiAccess keeps the API's own file. -->
+<!-- The Local API screen. Nothing here is stored in settings: LocalApiAccess keeps the API's own file. -->
 <PreferenceScreen xmlns:app="http://schemas.android.com/apk/res-auto">
 
     <SwitchPreference

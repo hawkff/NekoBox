@@ -44,7 +44,7 @@
 <string name="auto_connect_summary">Переподключаться после перезагрузки или обновления, если было включено</string>
 <string name="auto_select_proxy_apps">Автовыбор приложений</string>
 <string name="auto_select_proxy_apps_message">Автоматический выбор прокси-приложений приведет к очистке текущего выбора.</string>
-<string name="backup">Бэкап</string>
+<string name="backup">Резервное копирование</string>
 <string name="backup_groups_and_configurations">Группы и конфигурации</string>
 <string name="backup_import">Импортировать</string>
 <string name="backup_import_summary">Импорт заменяет выбранные разделы. Сначала на этом устройстве сохраняется копия всех текущих данных, в разделе «Копии перед восстановлением».</string>
@@ -66,7 +66,7 @@
 <string name="backup_open_message">Введите пароль, которым зашифрована эта резервная копия.</string>
 <string name="backup_decrypting">Расшифровка…</string>
 <string name="auto_backup_folder_lost">Выберите папку для резервных копий заново: приложение больше не может в неё записывать.</string>
-<string name="auto_backup_key_lost">Введите пароль резервных копий заново: ключ автоматических копий на этом устройстве утрачен.</string>
+<string name="auto_backup_key_lost">Введите пароль резервной копии заново: ключ автоматических копий на этом устройстве утрачен.</string>
 <string name="auto_backup_key_unavailable">Хранилище ключей Android не ответило; копия будет повторена позже.</string>
 <string name="auto_backup_state_failed">Приложению не удалось сохранить состояние автоматических копий; освободите место. Копия будет повторена позже.</string>
 <string name="auto_backup_channel">Автоматические резервные копии</string>
@@ -82,8 +82,8 @@
     <item quantity="many">Хранить %d последних копий</item>
     <item quantity="other">Хранить %d последних копий</item>
 </plurals>
-<string name="auto_backup_password">Сменить пароль резервных копий</string>
-<string name="auto_backup_password_title">Пароль резервных копий</string>
+<string name="auto_backup_password">Сменить пароль резервной копии</string>
+<string name="auto_backup_password_title">Пароль резервной копии</string>
 <string name="auto_backup_password_changed">Старые копии остаются с паролем, с которым они были сделаны.</string>
 <string name="auto_backup_last">Последняя копия: %s</string>
 <string name="auto_backup_none">Копий пока нет</string>
@@ -95,7 +95,7 @@
 <string name="backup_summary">Если правила маршрутизации резервируются без конфигураций, то пользовательские исходящие соединения будут потеряны.</string>
 <string name="bypass_apps">Обход</string>
 <string name="bypass_lan_in_core">Обход LAN в ядре</string>
-<string name="cag_dns">Настройки DNS</string>
+<string name="cag_dns">DNS</string>
 <string name="cag_ws">Настройки WebSocket</string>
 <string name="certificates">Сертификаты</string>
 <string name="pinned_peer_cert_sha256">Закреплённые отпечатки сертификата</string>
@@ -159,7 +159,7 @@
 <string name="no_duplicate_profiles">Дубликатов нет</string>
 <string name="no_unavailable_profiles">Недоступных профилей нет</string>
 <string name="delete_group_prompt">Вы уверены, что хотите удалить эту группу?</string>
-<string name="delete_route_prompt">Вы уверены, что хотите удалить этот маршрут?</string>
+<string name="delete_route_prompt">Удалить это правило?</string>
 <string name="direct_dns">Прямой DNS</string>
 <string name="disable">Отключить</string>
 <string name="dns_hosts">Перезапись домена</string>
@@ -171,7 +171,7 @@
 <string name="early_data_header_name">Имя заголовка ранних данных</string>
 <string name="ech_config">Конфигурация ECH</string>
 <string name="edit">Редактировать</string>
-<string name="empty_route">Пустой маршрут</string>
+<string name="empty_route">Пустое правило</string>
 <string name="empty_route_notice">Установите какие-либо правила перед сохранением</string>
 <string name="enable">Включить</string>
 <string name="enable_dns_routing">Включить маршрутизацию DNS</string>
@@ -239,7 +239,7 @@
 <string name="hysteria_download_mbps">Макс. скорость загрузки (Мбит/с)</string>
 <string name="hysteria_obfs">Обфускация пароля</string>
 <string name="hysteria_upload_mbps">Макс. скорость отдачи (Мбит/с)</string>
-<string name="inbound_settings">Входящие настройки</string>
+<string name="inbound_settings">Входящие подключения</string>
 <string name="invalid_server">Неверное имя сервера</string>
 <string name="invert_selections">Инвертировать выбранное</string>
 <string name="ipv6">Маршрут IPv6</string>
@@ -258,7 +258,7 @@
 <string name="menu_configuration">Конфигурация</string>
 <string name="menu_group">Группы</string>
 <string name="menu_log">Журналы</string>
-<string name="menu_route">Маршруты</string>
+<string name="menu_route">Маршрутизация</string>
 <string name="menu_tools">Инструменты</string>
 <string name="metered">Лимитное подключение</string>
 <string name="metered_summary">Приложения экономят трафик даже по Wi-Fi, как в мобильной сети</string>
@@ -334,15 +334,15 @@
 <string name="route_asset_no_update">Обновлений нет</string>
 <string name="route_asset_status">Локальная версия: %s</string>
 <string name="route_asset_updated">Обновлено</string>
-<string name="route_assets">Ресурсы</string>
+<string name="route_assets">Наборы правил</string>
 <string name="route_block">Блокировать</string>
-<string name="route_bypass">Обход</string>
+<string name="route_bypass">Напрямую</string>
 <string name="route_bypass_domain">Правило домена для %s</string>
 <string name="route_bypass_ip">Правило IP для %s</string>
 <string name="route_for">Правило для %s</string>
-<string name="route_manage_assets">Управление ресурсами маршрутов</string>
+<string name="route_manage_assets">Наборы правил</string>
 <string name="route_need_vpn">Правило маршрутизации `%s` зависит от VPN, поэтому игнорируется.</string>
-<string name="route_not_asset">Не файл ресурса: ожидался .db, а не %s</string>
+<string name="route_not_asset">Не файл набора правил: ожидался .db, а не %s</string>
 <string name="route_opt_block_ads">Блокировать рекламу</string>
 <string name="route_opt_block_quic">Блокировать QUIC</string>
 <string name="route_opt_bypass_lan">Обход LAN</string>
@@ -350,10 +350,10 @@
 <string name="route_proxy">Прокси</string>
 <string name="route_reset">Восстановить стандартные правила</string>
 <string name="route_rules_official">Официальный</string>
-<string name="route_rules_provider">Поставщик ресурсов правил</string>
+<string name="route_rules_provider">Поставщик наборов правил</string>
 <string name="search_apps">Поиск…</string>
 <string name="security">Шифрование транспортного уровня</string>
-<string name="security_settings">Настройки безопасности</string>
+<string name="security_settings">Безопасность TLS</string>
 <string name="select_apps">Выберите приложения</string>
 <string name="select_profile">Выбрать профиль</string>
 <string name="server_address">Сервер</string>
@@ -718,7 +718,7 @@
     <string name="network_rule_connect_named">Подключиться с %s</string>
     <string name="network_rule_disconnect">Отключиться (доверенная сеть)</string>
     <string name="network_rule_ssid_permission">Без разрешения на местоположение Android скрывает имя Wi-Fi, поэтому это правило не сработает.</string>
-    <string name="routing_profiles">Профили маршрутов</string>
+    <string name="routing_profiles">Профили маршрутизации</string>
 <string name="routing_profiles_empty">Профилей маршрутизации пока нет. Профиль хранит текущие правила, настройки DNS и раздельного туннелирования, чтобы переключаться между ними одним касанием.</string>
     <string name="routing_profile_save_current">Сохранить текущие как профиль</string>
     <string name="routing_profile_switch">Переключиться на этот профиль</string>
@@ -879,7 +879,7 @@
     <string name="tailcat_intro">Подключается к компьютеру, на котором запущен tailcat serve. Пользоваться им могут только выбранные приложения, по имени server.tailcat.</string>
     <string name="tailcat_address">Адрес Tailcat</string>
     <string name="tailcat_address_set">Задан. Любой, у кого он есть, может подключиться к компьютеру.</string>
-    <string name="tailcat_apps">Приложения, которым он доступен</string>
+    <string name="tailcat_apps">Приложения с доступом</string>
     <string name="tailcat_apps_none">Приложений нет: профиль выключен.</string>
     <string name="tailcat_apps_outside_vpn">%s: раздельное туннелирование не пускает его в VPN, поэтому NekoBox не видит его трафик.</string>
     <string name="tailcat_key">Ключ этого устройства</string>
@@ -1230,7 +1230,7 @@
 <string name="utls_random_browser">Случайный браузер</string>
 <string name="utls_randomized">Рандомизированный</string>
     <string name="menu_home">Главная</string>
-    <string name="menu_api">Управление через API</string>
+    <string name="menu_api">Локальный API</string>
     <string name="night_mode_dark">Тёмный</string>
     <string name="night_mode_light">Светлый</string>
     <string name="night_mode_battery">Тёмный при экономии заряда</string>
