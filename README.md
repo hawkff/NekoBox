@@ -22,7 +22,7 @@
 - [Leak protection](#leak-protection)
 - [Automation, sharing and diagnostics](#automation-sharing-and-diagnostics)
 - [Home screen](#home-screen)
-- [Local control API](#local-control-api)
+- [Local API](#local-api)
 - [Usage and crash reporting](#usage-and-crash-reporting)
 - [License](#license)
 
@@ -95,7 +95,7 @@ Tailcat needs Android 10 or later and VPN mode. The computer's ports take TCP on
 
 ## Subscriptions
 
-To add a subscription, open Group, create a group, set its type to Subscription and enter the link. To add single profiles, use Add profile in Configuration. It reads the clipboard, a file or a QR code.
+To add a subscription, open Groups, create a group, set its type to Subscription and enter the link. To add single profiles, use Add profile on Home. It reads the clipboard, a file or a QR code.
 
 The app reads these formats:
 
@@ -139,7 +139,7 @@ Proposed links appear in the group settings. The app starts using one after you 
 
 ## Routing
 
-Route rules, in the Route screen, control where traffic goes. A rule matches apps, domains, IP addresses, ports, TCP or UDP, the detected protocol, or a rule set in `.srs` or `.json` format. It sends matching traffic through the proxy or a profile you select, lets it bypass the proxy, or blocks it. For split tunneling by app, open Settings > Routing > Split tunneling. Its switch turns it on or off; tap the row to choose the apps. Only the apps you pick use the VPN, or, with Bypass, every app except them. Route rules then split the VPN's traffic by app, domain or address, and Bypass LAN keeps local addresses out of the VPN.
+Routing rules, on the Routing screen, control where traffic goes. A rule matches apps, domains, IP addresses, ports, TCP or UDP, the detected protocol, or a rule set in `.srs` or `.json` format. It sends matching traffic through the proxy or a profile you select, lets it bypass the proxy, or blocks it. For split tunneling by app, open Settings > Routing > Split tunneling. Its switch turns it on or off; tap the row to choose the apps. Only the apps you pick use the VPN, or, with Bypass, every app except them. Route rules then split the VPN's traffic by app, domain or address, and Bypass LAN keeps local addresses out of the VPN.
 
 A domain or app rule can also send matching DNS queries through the rule's proxy, so the lookups leave through the same exit as the traffic. You can give it a custom resolver. This setting, DNS through this proxy, is off by default. Those queries do not fall back to another resolver if the proxy fails.
 
@@ -147,7 +147,7 @@ A Proxy Chain profile connects through several profiles in order. Add exit proxy
 
 ### Routing profiles
 
-A routing profile saves your route rules, DNS settings and split tunneling settings under one name. Manage them in Route > Routing profiles. You can export a profile to a file, or to the clipboard as an `sn://routing/` link that carries the export JSON in Base64.
+A routing profile saves your routing rules, DNS settings and split tunneling settings under one name. Manage them in Routing > Routing profiles. You can export a profile to a file, or to the clipboard as an `sn://routing/` link that carries the export JSON in Base64.
 
 Opening a link, or importing one from the clipboard or a file, asks for confirmation and adds the profile without switching to it. An import replaces any profile with the same name. If you replace the active profile, its new rules and settings take effect at once.
 
@@ -166,7 +166,7 @@ Settings > Leak protection has these controls:
 
 These controls work in VPN mode. A running service does not prove that protection works, so run a connection test after each start or reconnect.
 
-The app's own requests, such as subscription updates, rule asset downloads and the update check, trust only the certificate authorities built into Android, or on Android 8 and older the core's copy of Mozilla's list. A certificate authority you installed in Android Settings counts only after you turn on Trust certificates installed in Android Settings under Settings > TLS security and restart the app. Proxy connections, DNS and Tailscale follow the core's own rules.
+The app's own requests, such as subscription updates, rule set downloads and the update check, trust only the certificate authorities built into Android, or on Android 8 and older the core's copy of Mozilla's list. A certificate authority you installed in Android Settings counts only after you turn on Trust certificates installed in Android Settings under Settings > TLS security and restart the app. Proxy connections, DNS and Tailscale follow the core's own rules.
 
 ## Automation, sharing and diagnostics
 
@@ -186,9 +186,9 @@ The Quick Settings tile connects and disconnects too. While connected it shows t
 
 App icon, under Settings > Appearance, switches between Classic, Black and No plate. Some home screens remove the icon and its pinned shortcuts when it changes. On Android 13 and later, every icon takes the system tint when themed icons are on.
 
-## Local control API
+## Local API
 
-The local control API lets scripts on the device, or on a computer through ADB, operate the app over HTTP. It is off by default. Turn it on under API control in the navigation drawer. Each time you turn it on there, it gets a new token and a random loopback port, shown on that screen. Its token grants administrative access to the app, including credential export and backup restore, so keep it private. [API.md](API.md) covers setup, the command list and the Python client.
+The local API lets scripts on the device, or on a computer through ADB, operate the app over HTTP. It is off by default. Turn it on under Local API in the navigation drawer. Each time you turn it on there, it gets a new token and a random loopback port, shown on that screen. Its token grants administrative access to the app, including credential export and backup restore, so keep it private. [API.md](API.md) covers setup, the command list and the Python client.
 
 ## Usage and crash reporting
 

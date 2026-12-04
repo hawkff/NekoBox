@@ -15,8 +15,8 @@ to find and authenticate the computer, so keep the address secret.
 - Apps that may use it lists the apps that reach the computer. With no apps,
   the profile is off.
 - A listed app that connects to `server.tailcat` and a port reaches that port
-  on the computer. You need no route rule for that.
-- With Exit node on, route rules can also send the listed apps' other traffic
+  on the computer. You need no routing rule for that.
+- With Exit node on, routing rules can also send the listed apps' other traffic
   through the computer. See [Exit node](#exit-node).
 - The tunnel starts with the first connection and stays up until the VPN
   stops.
@@ -48,7 +48,7 @@ the computer.
    tailcat serve --key=phone --allow=none --qr
    ```
 
-3. In NekoBox, open Configuration, tap Add and then Scan QR code. Import from
+3. In NekoBox, open Home, tap Add and then Scan QR code. Import from
    clipboard takes a copied address too. Add, Manual settings, Tailcat opens an
    empty profile where you can paste it.
 
@@ -88,10 +88,10 @@ network.
 1. On the computer, add the `exit-node` service, for example
    `tailcat serve --key=phone --allow=PHONE_KEY exit-node`.
 2. In the profile, turn on Exit node.
-3. Tap Send all traffic of these apps through this profile. It opens a route
-   rule for the profile's apps. Any route rule can name the profile instead.
+3. Tap Send all traffic of these apps through this profile. It opens a routing
+   rule for the profile's apps. Any routing rule can name the profile instead.
 
-A route rule sends only the profile's own apps to it. For other apps, NekoBox
+A routing rule sends only the profile's own apps to it. For other apps, NekoBox
 refuses what the rule matches. Names go to the DNS server behind the exit node,
 1.1.1.1 unless you set another IP address. With Exit node off, the profile
 reaches only `server.tailcat` and refuses other destinations at once.
@@ -219,7 +219,7 @@ gets a new identity at each start, which `--allow` cannot list.
   loses its key and apps in every backup, export and copy.
 - NekoBox refuses to export a Tailcat profile as a configuration, since the
   configuration would carry the device key. It also refuses to export another
-  profile's configuration while a route rule sends traffic to a Tailcat
+  profile's configuration while a routing rule sends traffic to a Tailcat
   profile.
 
 ### Relays
