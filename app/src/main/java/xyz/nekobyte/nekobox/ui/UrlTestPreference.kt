@@ -2,11 +2,13 @@ package xyz.nekobyte.nekobox.ui
 
 import android.content.Context
 import android.util.AttributeSet
+import android.view.View
 import android.widget.EditText
 import android.widget.LinearLayout
 import androidx.core.content.res.TypedArrayUtils
 import androidx.core.view.isVisible
 import androidx.preference.EditTextPreference
+import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import xyz.nekobyte.nekobox.R
 import xyz.nekobyte.nekobox.database.DataStore
 
@@ -62,4 +64,24 @@ constructor(
             true
         }
     }
+}
+
+/** The connection test of Settings: its URL, how many profiles it tests at once and how long it waits for each. */
+internal fun urlTestDialog(context: Context, title: CharSequence?) {
+    val view = View.inflate(context, R.layout.layout_urltest_preference_dialog, null)
+    val url = view.findViewById<EditText>(android.R.id.edit).apply { setText(DataStore.connectionTestURL) }
+    val concurrent = view.findViewById<EditText>(R.id.edit_concurrent).apply { setText(DataStore.connectionTestConcurrent.toString()) }
+    val timeout = view.findViewById<EditText>(R.id.edit_timeout).apply { setText(DataStore.connectionTestTimeout.toString()) }
+    view.findViewById<View>(R.id.concurrent_layout).isVisible = true
+    view.findViewById<View>(R.id.timeout_layout).isVisible = true
+    MaterialAlertDialogBuilder(context)
+        .setTitle(title)
+        .setView(view)
+        .setPositiveButton(android.R.string.ok) { _, _ ->
+            DataStore.connectionTestURL = url.text.toString()
+            DataStore.connectionTestConcurrent = concurrent.text.toString().toIntOrNull()?.takeIf { it > 0 } ?: 5
+            DataStore.connectionTestTimeout = timeout.text.toString().toIntOrNull()?.takeIf { it > 0 } ?: 3000
+        }
+        .setNegativeButton(android.R.string.cancel, null)
+        .show()
 }

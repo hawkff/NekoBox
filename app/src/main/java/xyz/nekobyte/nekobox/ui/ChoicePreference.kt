@@ -50,7 +50,7 @@ open class ChoicePreference @JvmOverloads constructor(context: Context, attrs: A
 
     /**
      * Saves a picked value; a subclass may ask for more first. The row shown can stand in for a stored value no row
-     * offers (see the glass style in SettingsPreferenceFragment): picking it then saves it too.
+     * offers: picking it then saves it too.
      */
     protected open fun choose(newValue: String) {
         val stored = if (shouldPersist()) getPersistedString(value) else value

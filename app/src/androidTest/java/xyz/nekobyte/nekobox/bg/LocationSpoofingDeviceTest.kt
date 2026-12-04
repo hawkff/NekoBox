@@ -25,8 +25,16 @@ import android.os.SystemClock
 import android.service.notification.StatusBarNotification
 import android.util.Log
 import android.view.accessibility.AccessibilityNodeInfo
-import androidx.preference.Preference
-import androidx.preference.SwitchPreference
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.hasClickAction
+import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.junit4.v2.createEmptyComposeRule
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollToNode
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.filters.SdkSuppress
@@ -41,6 +49,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Before
+import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import xyz.nekobyte.nekobox.Key
@@ -52,8 +61,7 @@ import xyz.nekobyte.nekobox.database.ProfileManager
 import xyz.nekobyte.nekobox.database.ProxyGroup
 import xyz.nekobyte.nekobox.fmt.socks.SOCKSBean
 import xyz.nekobyte.nekobox.ui.MainActivity
-import xyz.nekobyte.nekobox.ui.SettingsFragment
-import xyz.nekobyte.nekobox.ui.SettingsPreferenceFragment
+import xyz.nekobyte.nekobox.ui.SETTINGS_LIST
 import java.io.File
 import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
@@ -76,6 +84,9 @@ private const val TAG = "LocationSpoofingDeviceTest"
 @SdkSuppress(minSdkVersion = 24)
 @RunWith(AndroidJUnit4::class)
 class LocationSpoofingDeviceTest {
+    @get:Rule
+    val compose = createEmptyComposeRule()
+
     private val instrumentation = InstrumentationRegistry.getInstrumentation()
     private val context = instrumentation.targetContext
     private val manager = context.getSystemService(LocationManager::class.java)
@@ -570,20 +581,11 @@ class LocationSpoofingDeviceTest {
         }
     }
 
-    // Opens Settings, Leak protection the way the hub does.
-    private fun openProtectionSettings(scenario: ActivityScenario<MainActivity>): SettingsPreferenceFragment {
-        lateinit var page: SettingsPreferenceFragment
-        scenario.onActivity { activity ->
-            activity.displayFragmentWithId(R.id.nav_settings)
-            activity.supportFragmentManager.executePendingTransactions()
-            val settings = activity.currentScreen() as SettingsFragment
-            settings.childFragmentManager.executePendingTransactions()
-            val hub = settings.childFragmentManager.findFragmentById(R.id.settings) as SettingsPreferenceFragment
-            settings.onPreferenceStartFragment(hub, checkNotNull(hub.findPreference<Preference>("screen_protection")))
-            settings.childFragmentManager.executePendingTransactions()
-            page = settings.childFragmentManager.findFragmentById(R.id.settings) as SettingsPreferenceFragment
-        }
-        return page
+    // Opens Settings, Leak protection the way the hub does, with its location spoofing rows in view.
+    private fun openProtectionSettings(scenario: ActivityScenario<MainActivity>) {
+        scenario.onActivity { it.displayFragmentWithId(R.id.nav_settings) }
+        compose.onNodeWithText(context.getString(R.string.settings_protection)).performClick()
+        compose.onNode(hasTestTag(SETTINGS_LIST)).performScrollToNode(hasText(context.getString(R.string.gps_spoofing_lookup)))
     }
 
     @Test
@@ -595,21 +597,15 @@ class LocationSpoofingDeviceTest {
         process.cancel()
         assertTrue(LocationSpoofing.mayRemain(context))
 
-        val page = openProtectionSettings(scenario)
-        val remove = checkNotNull(page.findPreference<Preference>(Key.GPS_SPOOFING_REMOVE))
+        openProtectionSettings(scenario)
+        val remove = hasText(context.getString(R.string.gps_spoofing_remove)) and hasClickAction()
         // The row follows the record, which Settings reads off the main thread.
-        val offered = {
-            var shown = false
-            onMain { shown = remove.isVisible }
-            shown
-        }
+        val offered = { compose.onAllNodes(remove).fetchSemanticsNodes().isNotEmpty() }
         awaitTrue({ "removal offered" }, condition = offered)
-        val tap = { scenario.onActivity { checkNotNull(remove.onPreferenceClickListener).onPreferenceClick(remove) } }
-        val switch = checkNotNull(page.findPreference<SwitchPreference>(Key.GPS_SPOOFING))
+        val tap = { compose.onNode(remove).performClick() }
         val turnOn = {
-            var accepted = true
-            scenario.onActivity { accepted = checkNotNull(switch.onPreferenceChangeListener).onPreferenceChange(switch, true) }
-            assertFalse("switch turned on directly", accepted)
+            compose.onNode(hasText(context.getString(R.string.gps_spoofing_switch)) and SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Switch)).performClick()
+            assertFalse("switch turned on directly", DataStore.gpsSpoofing)
         }
 
         // Turning spoofing on is refused while removal is pending; the dialog leads to the prompt.

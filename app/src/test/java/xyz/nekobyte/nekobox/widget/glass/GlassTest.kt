@@ -2,22 +2,16 @@ package xyz.nekobyte.nekobox.widget.glass
 
 import android.app.Activity
 import android.app.Application
-import android.content.ComponentName
 import android.graphics.Color
 import android.graphics.drawable.ColorDrawable
-import android.os.Bundle
 import android.view.ContextThemeWrapper
 import android.view.MenuItem
 import android.view.View
 import android.view.ViewGroup
-import android.widget.CheckedTextView
 import android.widget.FrameLayout
 import androidx.appcompat.widget.ActionMenuView
 import androidx.appcompat.widget.Toolbar
 import androidx.core.graphics.ColorUtils
-import androidx.core.view.children
-import androidx.fragment.app.FragmentActivity
-import androidx.preference.PreferenceFragmentCompat
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -25,15 +19,11 @@ import org.junit.runner.RunWith
 import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
-import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
-import org.robolectric.shadows.ShadowDialog
 import xyz.nekobyte.nekobox.Key
 import xyz.nekobyte.nekobox.R
 import xyz.nekobyte.nekobox.database.DataStore
 import xyz.nekobyte.nekobox.fmt.ConfigBuilderTestEnv
-import xyz.nekobyte.nekobox.ui.ChoicePreference
-import xyz.nekobyte.nekobox.ui.SettingsPreferenceFragment
 import xyz.nekobyte.nekobox.utils.Theme
 
 @RunWith(RobolectricTestRunner::class)
@@ -133,48 +123,6 @@ class GlassTest {
             Glass.setStyle(activity.resources, "${Glass.DEFAULT_OPACITY}", "${Glass.DEFAULT_BLUR_DP}")
         }
     }
-
-    @Test
-    fun aPickerShowsTheDefaultForAStoredValueItDoesNotOfferAndSavesItOnlyWhenPicked() {
-        // Robolectric hands Room's invalidation service connection a null binder.
-        val app = RuntimeEnvironment.getApplication()
-        shadowOf(app).declareComponentUnbindable(ComponentName(app, "androidx.room.MultiInstanceInvalidationService"))
-        ConfigBuilderTestEnv.reset()
-        // The pickers follow the Liquid glass switch.
-        DataStore.liquidGlass = true
-        DataStore.glassOpacity = "025"
-        DataStore.glassBlur = "+0"
-        val controller = Robolectric.buildActivity(FragmentActivity::class.java).setup()
-        try {
-            controller.get().setTheme(R.style.Theme_NekoBox)
-            val page = SettingsPreferenceFragment().apply {
-                arguments = Bundle().apply { putString(PreferenceFragmentCompat.ARG_PREFERENCE_ROOT, "screen_appearance") }
-            }
-            controller.get().supportFragmentManager.beginTransaction().add(android.R.id.content, page).commitNow()
-            val opacity = page.findPreference<ChoicePreference>(Key.GLASS_OPACITY)!!
-            val blur = page.findPreference<ChoicePreference>(Key.GLASS_BLUR)!!
-            assertEquals("50", opacity.value)
-            assertEquals(controller.get().getString(R.string.glass_opacity_standard), opacity.summary.toString())
-            assertEquals("12", blur.value)
-            assertEquals(controller.get().getString(R.string.glass_blur_standard), blur.summary.toString())
-            // Opening the page writes nothing.
-            assertEquals("025", DataStore.glassOpacity)
-            assertEquals("+0", DataStore.glassBlur)
-            // Picking the row shown, Standard, saves it over the stored value; the blur, not picked, stays.
-            opacity.performClick()
-            val rows = descendants(ShadowDialog.getLatestDialog().window!!.decorView).filterIsInstance<CheckedTextView>()
-            rows.single { it.text.toString() == controller.get().getString(R.string.glass_opacity_standard) }.performClick()
-            assertEquals("50", DataStore.glassOpacity)
-            assertEquals("+0", DataStore.glassBlur)
-        } finally {
-            controller.pause().stop().destroy()
-            DataStore.liquidGlass = false
-            DataStore.glassOpacity = "${Glass.DEFAULT_OPACITY}"
-            DataStore.glassBlur = "${Glass.DEFAULT_BLUR_DP}"
-        }
-    }
-
-    private fun descendants(view: View): List<View> = listOf(view) + ((view as? ViewGroup)?.children?.flatMap { descendants(it) }?.toList() ?: emptyList())
 
     @Test
     fun theStyleChoicesReadAsTheirDefaultsUnlessThePickersOfferThem() {

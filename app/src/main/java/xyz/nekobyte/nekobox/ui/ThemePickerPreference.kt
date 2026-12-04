@@ -64,13 +64,23 @@ class ThemePickerPreference
         // stale instance flag would leave the new frame without its swatch.
         if (widgetFrame.childCount == 0) {
             widgetFrame.addView(
-                nekoImageView(context.getColorAttr(R.attr.colorPrimary), 48, 0),
+                ThemePicker(context, title) {}.nekoImageView(context.getColorAttr(R.attr.colorPrimary), 48, 0),
             )
             widgetFrame.visibility = View.VISIBLE
         }
     }
 
-    private fun nekoImageView(color: Int, sizeDp: Int, paddingDp: Int): ImageView {
+    override fun onClick() {
+        super.onClick()
+        showThemePicker(context, title) { if (callChangeListener(it)) persistInt(it) }
+    }
+}
+
+/** The theme picker of Settings: the named themes, then the classic single colors; [onPick] gets the theme id picked. */
+internal fun showThemePicker(context: Context, title: CharSequence?, onPick: (Int) -> Unit) = ThemePicker(context, title, onPick).showModernDialog()
+
+private class ThemePicker(private val context: Context, private val title: CharSequence?, private val select: (Int) -> Unit) {
+    fun nekoImageView(color: Int, sizeDp: Int, paddingDp: Int): ImageView {
         val factor = context.resources.displayMetrics.density
         val size = (sizeDp * factor).roundToInt()
         val paddingSize = (paddingDp * factor).roundToInt()
@@ -113,13 +123,8 @@ class ThemePickerPreference
 
     private fun dp(value: Int): Int = (value * context.resources.displayMetrics.density).roundToInt()
 
-    override fun onClick() {
-        super.onClick()
-        showModernDialog()
-    }
-
     /** Modern named list: one row per [Theme.MODERN_THEMES] entry + a "Classic colors…" row. */
-    private fun showModernDialog() {
+    fun showModernDialog() {
         lateinit var dialog: AlertDialog
 
         val container = LinearLayout(context).apply {
@@ -272,15 +277,5 @@ class ThemePickerPreference
             )
             .setNegativeButton(android.R.string.cancel, null)
             .show()
-    }
-
-    private fun select(themeId: Int) {
-        // Notify the change listener first (while DataStore.appTheme still holds the
-        // previous theme, which SettingsPreferenceFragment reads to drive dark-only
-        // night-mode handling), then persist if accepted. This is the standard
-        // Preference contract; the listener always returns true here.
-        if (callChangeListener(themeId)) {
-            persistInt(themeId)
-        }
     }
 }

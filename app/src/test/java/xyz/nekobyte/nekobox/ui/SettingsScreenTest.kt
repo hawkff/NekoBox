@@ -1,0 +1,222 @@
+package xyz.nekobyte.nekobox.ui
+
+import android.app.Activity
+import android.app.Application
+import android.content.ComponentName
+import android.os.Bundle
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.state.ToggleableState
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.SemanticsNodeInteraction
+import androidx.compose.ui.test.assert
+import androidx.compose.ui.test.assertHasNoClickAction
+import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.hasClickAction
+import androidx.compose.ui.test.hasContentDescription
+import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.junit4.v2.createEmptyComposeRule
+import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollToNode
+import androidx.fragment.app.FragmentActivity
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.Robolectric
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
+import org.robolectric.Shadows.shadowOf
+import org.robolectric.android.controller.ActivityController
+import org.robolectric.annotation.Config
+import xyz.nekobyte.nekobox.Key
+import xyz.nekobyte.nekobox.R
+import xyz.nekobyte.nekobox.bg.BaseService
+import xyz.nekobyte.nekobox.database.DataStore
+import xyz.nekobyte.nekobox.fmt.ConfigBuilderTestEnv
+import xyz.nekobyte.nekobox.utils.Theme
+import xyz.nekobyte.nekobox.widget.glass.Glass
+
+/** The Settings screen's rows act as their settings say: what a tap opens, what a switch saves, when a row is on. */
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [35], application = Application::class)
+class SettingsScreenTest {
+    @get:Rule
+    val compose = createEmptyComposeRule()
+
+    private val app get() = RuntimeEnvironment.getApplication()
+    private lateinit var controller: ActivityController<FragmentActivity>
+
+    // Every activity gets the app's theme, the recreated one too; Robolectric draws no glass.
+    private val themed = object : Application.ActivityLifecycleCallbacks {
+        override fun onActivityPreCreated(activity: Activity, savedInstanceState: Bundle?) {
+            Theme.apply(activity)
+            Glass.enabled = false
+        }
+
+        override fun onActivityCreated(activity: Activity, savedInstanceState: Bundle?) = Unit
+        override fun onActivityStarted(activity: Activity) = Unit
+        override fun onActivityResumed(activity: Activity) = Unit
+        override fun onActivityPaused(activity: Activity) = Unit
+        override fun onActivityStopped(activity: Activity) = Unit
+        override fun onActivitySaveInstanceState(activity: Activity, outState: Bundle) = Unit
+        override fun onActivityDestroyed(activity: Activity) = Unit
+    }
+
+    @Before
+    fun setUp() {
+        // One process here; Robolectric cannot connect Room's remote invalidation service.
+        shadowOf(app).declareComponentUnbindable(ComponentName(app, "androidx.room.MultiInstanceInvalidationService"))
+        ConfigBuilderTestEnv.reset()
+        DataStore.serviceState = BaseService.State.Stopped
+        app.registerActivityLifecycleCallbacks(themed)
+    }
+
+    @After
+    fun tearDown() {
+        if (::controller.isInitialized) controller.pause().stop().destroy()
+        app.unregisterActivityLifecycleCallbacks(themed)
+    }
+
+    private val activity get() = controller.get()
+
+    /** Settings on show, at the page of the hub row [page] when given. */
+    private fun settings(page: Int? = null) {
+        controller = Robolectric.buildActivity(FragmentActivity::class.java).setup()
+        activity.supportFragmentManager.beginTransaction().add(android.R.id.content, SettingsFragment()).commitNow()
+        compose.waitForIdle()
+        if (page != null) inView(hasText(app.getString(page))).performClick()
+        compose.waitForIdle()
+    }
+
+    // Lists compose only the rows in view.
+    private fun inView(matcher: SemanticsMatcher): SemanticsNodeInteraction {
+        compose.onNode(hasTestTag(SETTINGS_LIST)).performScrollToNode(matcher)
+        return compose.onNode(matcher)
+    }
+
+    private fun row(title: Int) = compose.onNode(hasText(app.getString(title)) and hasClickAction())
+
+    private fun switch(title: Int) = compose.onNode(SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Switch) and (hasText(app.getString(title)) or hasContentDescription(app.getString(title))))
+
+    private fun startedAppList() = shadowOf(activity).nextStartedActivity?.component?.className == AppManagerActivity::class.java.name
+
+    /** Each page opens from its hub row and shows every row its file has, but those that follow another setting. */
+    @Test
+    fun everyPageShowsItsRows() {
+        settings()
+        val followers = setOf(Key.RULES_GEOSITE_URL, Key.RULES_GEOIP_URL, Key.CHECK_UPDATES, Key.GPS_SPOOFING_REMOVE)
+        for (page in SettingsPages.hub(app)) {
+            inView(hasText(page.title) and hasClickAction()).performClick()
+            compose.waitForIdle()
+            val rows = readSettingsSchema(app, SettingsPages.byKey.getValue(page.key!!)).filter { it.key !in followers && it.key !in SettingsPages.unavailableKeys() }
+            for (row in rows) inView(hasText(row.title)).assertExists()
+            compose.onNodeWithContentDescription(app.getString(androidx.appcompat.R.string.abc_action_bar_up_description)).performClick()
+            compose.waitForIdle()
+        }
+    }
+
+    @Test
+    fun splitTunnelingsBodyOpensTheAppListAndItsSwitchOnlyToggles() {
+        DataStore.proxyApps = false
+        DataStore.individual = ""
+        settings(R.string.settings_routing)
+        // The body opens the list and leaves the setting alone.
+        compose.onNode(hasText(app.getString(R.string.split_tunneling)) and hasClickAction() and SemanticsMatcher.keyNotDefined(SemanticsProperties.Role)).performClick()
+        assertTrue(startedAppList())
+        assertFalse(DataStore.proxyApps)
+        // On with no app chosen opens the list to pick some; off opens nothing.
+        switch(R.string.split_tunneling).performClick()
+        assertTrue(DataStore.proxyApps)
+        assertTrue(startedAppList())
+        switch(R.string.split_tunneling).performClick()
+        compose.waitForIdle()
+        assertFalse(DataStore.proxyApps)
+        switch(R.string.split_tunneling).assert(SemanticsMatcher.expectValue(SemanticsProperties.ToggleableState, ToggleableState.Off))
+        assertNull(shadowOf(activity).nextStartedActivity)
+        DataStore.individual = "com.example.browser"
+        switch(R.string.split_tunneling).performClick()
+        assertTrue(DataStore.proxyApps)
+        assertNull(shadowOf(activity).nextStartedActivity)
+    }
+
+    @Test
+    fun trafficStatisticsStayEditableWhateverTheNotificationSpeeds() {
+        settings(R.string.settings_notification)
+        for (interval in listOf(1000, 0)) {
+            DataStore.speedInterval = interval
+            compose.waitForIdle()
+            val before = DataStore.profileTrafficStatistics
+            inView(SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Switch) and hasText(app.getString(R.string.profile_traffic_statistics))).assertIsEnabled().performClick()
+            assertEquals(!before, DataStore.profileTrafficStatistics)
+        }
+    }
+
+    /**
+     * Under Dynamic, Material You shows no switch and is not saved. Then Nord, as the theme picker does it: saved, the
+     * screen recreated on the same page. The switch comes back off, and the setting stays off.
+     */
+    @Test
+    fun leavingDynamicKeepsMaterialYouOff() {
+        DataStore.materialYou = false
+        DataStore.appTheme = Theme.DYNAMIC
+        settings(R.string.settings_appearance)
+        compose.onNodeWithText(app.getString(R.string.material_you)).assertIsNotEnabled()
+            .assert(SemanticsMatcher.keyNotDefined(SemanticsProperties.ToggleableState))
+            .assertHasNoClickAction()
+
+        DataStore.appTheme = Theme.NORD
+        controller.recreate()
+        compose.waitForIdle()
+        switch(R.string.material_you).assertIsEnabled().assert(SemanticsMatcher.expectValue(SemanticsProperties.ToggleableState, ToggleableState.Off))
+        assertFalse(DataStore.materialYou)
+        assertFalse(Theme.materialYou(Theme.NORD))
+    }
+
+    @Test
+    fun aGlassPickerShowsTheDefaultForAStoredValueItDoesNotOfferAndSavesItOnlyWhenPicked() {
+        DataStore.glassOpacity = "025"
+        DataStore.glassBlur = "+0"
+        try {
+            settings(R.string.settings_appearance)
+            // The pickers follow the Liquid glass switch.
+            DataStore.liquidGlass = true
+            compose.waitForIdle()
+            val standard = app.getString(R.string.glass_opacity_standard)
+            compose.onNode(hasText(app.getString(R.string.glass_opacity)) and hasText(standard) and hasClickAction()).assertIsEnabled()
+            inView(hasText(app.getString(R.string.glass_blur)) and hasText(app.getString(R.string.glass_blur_standard))).assertExists()
+            // Opening the page writes nothing.
+            assertEquals("025", DataStore.glassOpacity)
+            assertEquals("+0", DataStore.glassBlur)
+            // Picking the row shown, Standard, saves it over the stored value; the blur, not picked, stays.
+            inView(hasText(app.getString(R.string.glass_opacity)) and hasClickAction()).performClick()
+            compose.onNode(hasText(standard) and SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.RadioButton)).performClick()
+            assertEquals("50", DataStore.glassOpacity)
+            assertEquals("+0", DataStore.glassBlur)
+        } finally {
+            DataStore.liquidGlass = false
+            DataStore.glassOpacity = "${Glass.DEFAULT_OPACITY}"
+            DataStore.glassBlur = "${Glass.DEFAULT_BLUR_DP}"
+        }
+    }
+
+    @Test
+    fun aHiddenRowShowsWhenTheSettingItFollowsAllowsIt() {
+        DataStore.rulesProvider = 0
+        settings(R.string.settings_routing)
+        inView(hasText(app.getString(R.string.route_rules_provider)))
+        compose.onNode(hasText(app.getString(R.string.rules_geosite_url))).assertDoesNotExist()
+        DataStore.rulesProvider = 4
+        compose.waitForIdle()
+        inView(hasText(app.getString(R.string.rules_geosite_url))).assertExists()
+    }
+}
