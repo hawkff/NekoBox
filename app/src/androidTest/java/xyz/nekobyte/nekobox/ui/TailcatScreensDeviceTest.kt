@@ -361,6 +361,18 @@ class TailcatScreensDeviceTest {
             scenario.onActivity { it.displayFragmentWithId(R.id.nav_tailcat) }
             settle()
             awaitCard("Mac")
+            // A name that repeats an address shows as the profile's number.
+            val pasted = "tc" + "Pasted0123456789".repeat(4)
+            val named = ProfileDatabase.proxyDao.addProxy(
+                ProxyEntity(groupId = group, userOrder = 3L).putBean(
+                    TailcatBean().apply {
+                        name = pasted
+                        initializeDefaultValues()
+                    },
+                ),
+            )
+            awaitCard("#$named")
+            assertTrue(compose.onAllNodes(hasText(pasted, substring = true), useUnmergedTree = true).fetchSemanticsNodes().isEmpty())
             onCard("Mac", hasText(context.resources.getQuantityString(R.plurals.route_words_apps, 1, 1))).assertExists()
             onCard("Mac", hasText(context.getString(R.string.tailcat_exit_node_on))).assertExists()
             fun state() = onCard("Mac", hasTestTag(TAILCAT_STATE))

@@ -73,6 +73,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import xyz.nekobyte.nekobox.NekoBox
 import xyz.nekobyte.nekobox.R
+import xyz.nekobyte.nekobox.bg.proto.tailcatLabel
 import xyz.nekobyte.nekobox.database.DataStore
 import xyz.nekobyte.nekobox.database.ProfileDatabase
 import xyz.nekobyte.nekobox.database.ProfileManager
@@ -149,9 +150,10 @@ class TailcatFragment : ComposeToolbarFragment() {
         }
     }
 
+    // The name is shown as the notification shows it: a pasted address or key in it never reaches the screen.
     private fun cardOf(profile: ProxyEntity): TailcatCard? {
         val bean = profile.requireBean() as? TailcatBean ?: return null
-        return TailcatCard(profile.id, bean.digest().toHexString(), profile.displayName(), bean.apps.orEmpty(), bean.clientPublicKey.orEmpty(), bean.exitNode == true)
+        return TailcatCard(profile.id, bean.digest().toHexString(), tailcatLabel(profile), bean.apps.orEmpty(), bean.clientPublicKey.orEmpty(), bean.exitNode == true)
     }
 
     private fun onEvent(event: TailcatEvent) {
