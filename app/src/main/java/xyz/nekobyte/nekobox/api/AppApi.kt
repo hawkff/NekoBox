@@ -365,7 +365,7 @@ internal class AppApi(
         )
 
     private fun openApi() = JSONObject().put("openapi", "3.1.0")
-        .put("info", JSONObject().put("title", "NekoBox local control API").put("version", "1"))
+        .put("info", JSONObject().put("title", "NekoBox local API").put("version", "1"))
         .put("servers", JSONArray().put(JSONObject().put("url", "/")))
         .put("components", JSONObject().put("securitySchemes", JSONObject().put("bearer", JSONObject().put("type", "http").put("scheme", "bearer"))))
         .put("security", JSONArray().put(JSONObject().put("bearer", JSONArray())))
@@ -792,18 +792,18 @@ internal class AppApi(
 
     private fun fileCommands() {
         val files = ApiFiles(context)
-        command("assets.list", "List installed routing assets") { files.list() }
-        command("assets.import", "Install a small base64-encoded routing asset with atomic replacement", "name content", "confirm") {
+        command("assets.list", "List installed rule sets") { files.list() }
+        command("assets.import", "Install a small base64-encoded rule set with atomic replacement", "name content", "confirm") {
             files.import(it.text("name"), it.text("content"), it.flag("confirm"))
         }
-        command("assets.download", "Download an HTTPS routing asset and verify its checksum before replacement", "name url sha256", "confirm") {
+        command("assets.download", "Download an HTTPS rule set and verify its checksum before replacement", "name url sha256", "confirm") {
             val name = it.text("name")
             val url = it.text("url")
             val hash = it.text("sha256")
             val confirm = it.flag("confirm")
             runtime.job { files.download(name, url, hash, confirm) }
         }
-        command("assets.delete", "Delete a custom routing asset", "name confirm") {
+        command("assets.delete", "Delete a custom rule set", "name confirm") {
             it.confirm()
             files.delete(it.text("name"))
         }

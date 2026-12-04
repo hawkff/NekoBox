@@ -17,7 +17,7 @@ import xyz.nekobyte.nekobox.ktx.onMainDispatcher
 import xyz.nekobyte.nekobox.ktx.runOnDefaultDispatcher
 import xyz.nekobyte.nekobox.widget.ListListener
 
-/** API control: the local API's switch, its token, and what other apps can see of it. */
+/** Local API: the local API's switch, its token, and what other apps can see of it. */
 class LocalApiFragment : ToolbarFragment(R.layout.layout_config_settings) {
 
     override fun onViewCreated(view: View, savedInstanceState: Bundle?) {

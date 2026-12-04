@@ -76,7 +76,7 @@ class LocalApiService : Service() {
                 } catch (e: CancellationException) {
                     throw e
                 } catch (_: Exception) {
-                    // A listener that could not start is off, so API control does not show its port as listening.
+                    // A listener that could not start is off, so the Local API screen does not show its port as listening.
                     attempted?.let { failed ->
                         withContext(Dispatchers.IO) { runCatching { LocalApiAccess.disableIfUnchanged(this@LocalApiService, failed) } }
                     }
