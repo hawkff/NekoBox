@@ -58,6 +58,8 @@ class EncryptedBackupDeviceTest {
     fun anEncryptedBackupRestoresWithItsPasswordOnly() {
         val rule = ProfileDatabase.rulesDao.createRule(RuleEntity(name = "Encrypted backup rule", domains = "example.net", userOrder = 1_000_001L))
         val restarts = CountDownLatch(1)
+        // The import waits in its dialogs: a failed step must not leave it waiting after the test.
+        var import: Thread? = null
         BackupFragment.restartAfterRestore = {
             BackupRecovery.restartPending = false
             restarts.countDown()
@@ -75,7 +77,7 @@ class EncryptedBackupDeviceTest {
                 instrumentation.waitForIdleSync()
                 lateinit var screen: BackupFragment
                 scenario.onActivity { activity -> screen = activity.supportFragmentManager.fragments.filterIsInstance<BackupFragment>().single() }
-                val import = Thread { runBlocking(Dispatchers.Default) { screen.startImport(uri) } }.apply { start() }
+                import = Thread { runBlocking(Dispatchers.Default) { screen.startImport(uri) } }.apply { start() }
 
                 // A wrong password: told so, asked again, nothing restored.
                 enterPassword("not the password")
@@ -85,10 +87,11 @@ class EncryptedBackupDeviceTest {
                 awaitNode(hasText(context.getString(R.string.backup_rules) + " (", substring = true))
                 compose.onNode(hasText(context.getString(R.string.backup_import)) and hasClickAction()).performClick()
                 assertTrue(restarts.await(30, TimeUnit.SECONDS))
-                import.join(30_000)
+                import?.join(30_000)
                 assertTrue(ruleNames().contains("Encrypted backup rule"))
             }
         } finally {
+            import?.interrupt()
             BackupFragment.restartAfterRestore = ::triggerFullRestart
             BackupRecovery.restartPending = false
             ProfileDatabase.rulesDao.allRules().filter { it.name == "Encrypted backup rule" }.forEach { ProfileDatabase.rulesDao.deleteById(it.id) }

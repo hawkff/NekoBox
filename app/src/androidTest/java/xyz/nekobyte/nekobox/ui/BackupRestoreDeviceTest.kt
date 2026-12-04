@@ -83,6 +83,8 @@ class BackupRestoreDeviceTest {
         val recovery = BackupRecovery(context)
         val earlierCopies = recovery.copies().map { it.id }.toSet()
         val restarts = CountDownLatch(2)
+        // The import waits in its dialogs: a failed step must not leave it waiting after the test.
+        var import: Thread? = null
         // Stands in for the restart, which would end this process: restores are open again after it.
         BackupFragment.restartAfterRestore = {
             BackupRecovery.restartPending = false
@@ -106,7 +108,7 @@ class BackupRestoreDeviceTest {
                 lateinit var screen: BackupFragment
                 scenario.onActivity { activity -> screen = activity.supportFragmentManager.fragments.filterIsInstance<BackupFragment>().single() }
                 // It waits for the answer to the preview.
-                val import = Thread { runBlocking(Dispatchers.Default) { screen.startImport(uri) } }.apply { start() }
+                import = Thread { runBlocking(Dispatchers.Default) { screen.startImport(uri) } }.apply { start() }
 
                 // The preview: each section with its size, and what replacing profiles costs Tailscale profiles.
                 val profiles = context.getString(R.string.backup_profiles_in_groups, context.resources.getQuantityString(R.plurals.group_profiles, 1, 1), context.resources.getQuantityString(R.plurals.backup_groups, 1, 1))
@@ -119,7 +121,7 @@ class BackupRestoreDeviceTest {
                 compose.onNode(hasText(settingsBox)).performClick()
                 compose.onNode(hasText(context.getString(R.string.backup_import)) and hasClickAction()).performClick()
                 await { restarts.count == 1L }
-                import.join(30_000)
+                import?.join(30_000)
 
                 assertEquals(listOf(listOf("From the v1 backup"), listOf("v1 backup group"), listOf("v1 backup rule")), state())
                 assertEquals("kept", PublicDatabase.kvPairDao[CANARY]?.string)
@@ -143,6 +145,7 @@ class BackupRestoreDeviceTest {
                 assertEquals("kept", PublicDatabase.kvPairDao[CANARY]?.string)
             }
         } finally {
+            import?.interrupt()
             BackupFragment.restartAfterRestore = ::triggerFullRestart
             BackupRecovery.restartPending = false
             // Whatever failed, the profiles and rules this test replaced go back: from the first copy it made.
