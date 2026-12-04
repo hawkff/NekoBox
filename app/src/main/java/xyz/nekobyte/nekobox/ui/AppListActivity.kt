@@ -316,9 +316,12 @@ class AppListActivity : ThemedActivity() {
                     NekoBox.clipboard.primaryClip?.getItemAt(0)?.text?.toString()
                 if (!proxiedAppString.isNullOrEmpty()) {
                     val i = proxiedAppString.indexOf('\n')
-                    try {
-                        // One package a line, as the lists keep them: pasted text brings spaces and blank lines.
-                        val apps = if (i < 0) "" else proxiedAppString.substring(i + 1).lineSequence().map { it.trim() }.filter { it.isNotEmpty() }.joinToString("\n")
+                    // One package a line, as the lists keep them: pasted text brings spaces and blank lines. A line that is
+                    // no package name, such as an address from a copied profile list, refuses the whole paste before
+                    // anything changes: the selection goes into the result and the saved state.
+                    val lines = if (i < 0) emptyList() else proxiedAppString.substring(i + 1).lineSequence().map { it.trim() }.filter { it.isNotEmpty() }.toList()
+                    if (lines.all(PackageCache::isPackageName)) {
+                        val apps = lines.joinToString("\n")
                         selection = apps
                         Snackbar.make(
                             binding.list,
@@ -328,7 +331,6 @@ class AppListActivity : ThemedActivity() {
                         initProxiedUids(apps)
                         appsAdapter.notifyItemRangeChanged(0, appsAdapter.itemCount, SWITCH)
                         return true
-                    } catch (_: IllegalArgumentException) {
                     }
                 }
                 Snackbar.make(binding.list, R.string.action_import_err, Snackbar.LENGTH_LONG).show()

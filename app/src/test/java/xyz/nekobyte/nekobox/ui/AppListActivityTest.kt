@@ -5,6 +5,8 @@ import android.content.ComponentName
 import android.content.Intent
 import android.os.Bundle
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -13,6 +15,9 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
+import org.robolectric.fakes.RoboMenuItem
+import xyz.nekobyte.nekobox.NekoBox
+import xyz.nekobyte.nekobox.R
 import xyz.nekobyte.nekobox.fmt.ConfigBuilderTestEnv
 import xyz.nekobyte.nekobox.utils.PackageCache
 
@@ -49,5 +54,25 @@ class AppListActivityTest {
         val restored = Robolectric.buildActivity(AppListActivity::class.java, intent).setup(state)
         assertEquals("com.example.ssh", returned(restored.get()))
         restored.pause().stop().destroy()
+    }
+
+    // A paste with a line that is no package name, such as an address from a copied profile list, changes nothing.
+    @Test
+    fun aPasteWithALineThatIsNoPackageChangesNothing() {
+        val marker = "tcEXAMPLEonlyNOTaREALaddress" + "Fictional0123456789_-".repeat(3)
+        val picker = Robolectric.buildActivity(AppListActivity::class.java, intent).setup()
+        NekoBox.trySetPrimaryClip("false\ncom.example.term\n$marker")
+        picker.get().onOptionsItemSelected(RoboMenuItem(R.id.action_import_clipboard))
+        val state = Bundle()
+        picker.saveInstanceState(state)
+        assertEquals("com.example.ssh", state.getString(AppListActivity.EXTRA_PACKAGES))
+        assertNotEquals(true, returned(picker.get())?.contains(marker))
+        assertFalse(state.toString().contains(marker))
+
+        // A list of package names is taken.
+        NekoBox.trySetPrimaryClip("false\ncom.example.term\n com.example.ssh ")
+        picker.get().onOptionsItemSelected(RoboMenuItem(R.id.action_import_clipboard))
+        assertEquals("com.example.term\ncom.example.ssh", returned(picker.get()))
+        picker.pause().stop().destroy()
     }
 }

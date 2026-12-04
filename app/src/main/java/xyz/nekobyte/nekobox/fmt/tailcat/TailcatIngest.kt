@@ -23,7 +23,6 @@ object TailcatIngest {
 
     private val ADDRESS = Regex("tc[A-Za-z0-9_-]{64,2046}")
     private val PRIVATE_KEY = Regex("privkey:[0-9a-f]{64}")
-    private val PACKAGE_NAME = Regex("[A-Za-z][A-Za-z0-9_]*(\\.[A-Za-z][A-Za-z0-9_]*)+")
     private const val MAX_URL_LENGTH = 2048
 
     private fun refuse(message: Int): Nothing = throw Refused(app.getString(message))
@@ -43,7 +42,7 @@ object TailcatIngest {
         if (bean.exitDns!!.isNotEmpty() && (bean.exitDns.parseNumericAddress() == null || hasLeadingZeroPart(bean.exitDns!!))) refuse(R.string.tailcat_exit_dns_invalid)
         bean.apps = bean.apps!!.map { it.trim() }.filter { it.isNotEmpty() }.distinct().toMutableList()
         // Not named in the refusal: a key or an address pasted into the list would be repeated.
-        if (!bean.apps!!.all { PACKAGE_NAME.matches(it) }) refuse(R.string.tailcat_app_invalid)
+        if (!bean.apps!!.all(PackageCache::isPackageName)) refuse(R.string.tailcat_app_invalid)
         // Custom JSON could replace what the boundary relies on.
         bean.customOutboundJson = ""
         bean.customConfigJson = ""
