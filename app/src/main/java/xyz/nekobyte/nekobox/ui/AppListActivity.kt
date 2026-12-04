@@ -12,7 +12,7 @@ import android.view.MenuItem
 import android.view.View
 import android.view.ViewGroup
 import androidx.annotation.UiThread
-import androidx.core.util.contains
+import androidx.annotation.VisibleForTesting
 import androidx.core.util.set
 import androidx.core.view.ViewCompat
 import androidx.core.widget.addTextChangedListener
@@ -37,8 +37,6 @@ import xyz.nekobyte.nekobox.database.DataStore
 import xyz.nekobyte.nekobox.databinding.LayoutAppListBinding
 import xyz.nekobyte.nekobox.databinding.LayoutAppsItemBinding
 import xyz.nekobyte.nekobox.ktx.crossFadeFrom
-import xyz.nekobyte.nekobox.ktx.onMainDispatcher
-import xyz.nekobyte.nekobox.ktx.runOnDefaultDispatcher
 import xyz.nekobyte.nekobox.utils.PackageCache
 import xyz.nekobyte.nekobox.widget.ListListener
 import kotlin.coroutines.coroutineContext
@@ -46,6 +44,24 @@ import kotlin.coroutines.coroutineContext
 class AppListActivity : ThemedActivity() {
     companion object {
         private const val SWITCH = "switch"
+
+        /**
+         * The packages to start from, one a line. A caller that passes it gets the picked list back in the result under
+         * the same key, and the editors' draft (DataStore.routePackages) is left alone.
+         */
+        const val EXTRA_PACKAGES = "xyz.nekobyte.nekobox.AppListActivity.PACKAGES"
+
+        /**
+         * Leave out the system package android, which PackageCache lists but a Tailcat profile cannot be given (its apps
+         * are package names with a dot). The route picker offers it.
+         */
+        const val EXTRA_APPS_ONLY = "xyz.nekobyte.nekobox.AppListActivity.APPS_ONLY"
+
+        private const val SYSTEM_PACKAGE = "android"
+
+        /** Runs on the loader's thread before the installed apps are read; tests hold the load there. */
+        @VisibleForTesting
+        internal var beforeLoad: suspend () -> Unit = {}
 
         private val cachedApps
             get() = PackageCache.installedPackages.toMutableMap().apply {
@@ -91,10 +107,12 @@ class AppListActivity : ThemedActivity() {
         }
 
         override fun onClick(v: View?) {
-            if (isProxiedApp(item)) proxiedUids.delete(item.uid) else proxiedUids[item.uid] = true
-            DataStore.routePackages = apps.filter { isProxiedApp(it) }
-                .joinToString("\n") { it.packageName }
-            appsAdapter.notifyItemRangeChanged(0, appsAdapter.itemCount, SWITCH)
+            // Apps of one UID go in or out together; every other listed name stays, also one without a row here, such as a
+            // pasted package that is not installed.
+            val uidPackages = apps.filter { it.uid == item.uid }.map { it.packageName }
+            val others = selection.lineSequence().filter { it.isNotEmpty() && it !in uidPackages }.toList()
+            selection = (if (isProxiedApp(item)) others else others + uidPackages).joinToString("\n")
+            showSelection()
         }
     }
 
@@ -103,12 +121,16 @@ class AppListActivity : ThemedActivity() {
         PopupTextProvider {
         var filteredApps = apps
 
-        suspend fun reload() {
+        // The installed apps' rows only: which are checked is the main thread's, from the selection as it is then. A
+        // screen restored in a new process starts before the app's own package list is, so this reads it.
+        suspend fun load(): List<ProxiedApp> {
+            beforeLoad()
             PackageCache.reload()
-            apps = cachedApps.mapNotNull { (packageName, packageInfo) ->
+            return cachedApps.mapNotNull { (packageName, packageInfo) ->
                 coroutineContext[Job]!!.ensureActive()
+                if (appsOnly && packageName == SYSTEM_PACKAGE) return@mapNotNull null
                 packageInfo.applicationInfo?.let { ProxiedApp(packageManager, it, packageName) }
-            }.sortedWith(compareBy({ !isProxiedApp(it) }, { it.name.toString() }))
+            }
         }
 
         override fun onBindViewHolder(holder: AppViewHolder, position: Int) = holder.bind(filteredApps[position])
@@ -171,14 +193,33 @@ class AppListActivity : ThemedActivity() {
         }
     }
 
-    private fun initProxiedUids(str: String = DataStore.routePackages) {
-        proxiedUids.clear()
-        val apps = cachedApps
-        for (line in str.lineSequence()) {
-            val app = (apps[line] ?: continue)
-            val uid = app.applicationInfo?.uid ?: continue
-            proxiedUids[uid] = true
+    private val appsOnly by lazy { intent.getBooleanExtra(EXTRA_APPS_ONLY, false) }
+
+    // The list of a caller that passed EXTRA_PACKAGES, kept with this screen's state; null: the editors' draft.
+    @Volatile
+    private var ownSelection: String? = null
+
+    private var selection: String
+        get() = ownSelection ?: DataStore.routePackages
+        set(value) {
+            if (ownSelection == null) {
+                DataStore.routePackages = value
+            } else {
+                ownSelection = value
+                setResult(RESULT_OK, Intent().putExtra(EXTRA_PACKAGES, value))
+            }
         }
+
+    /**
+     * Checks the rows of the apps in the selection, on the main thread only: as the rows arrive and after each change of
+     * the selection, so a change made while the apps load is what they show once loaded.
+     */
+    @UiThread
+    private fun showSelection() {
+        proxiedUids.clear()
+        val byName = apps.associateBy { it.packageName }
+        for (line in selection.lineSequence()) byName[line]?.let { proxiedUids[it.uid] = true }
+        appsAdapter.notifyItemRangeChanged(0, appsAdapter.itemCount, SWITCH)
     }
 
     private fun isProxiedApp(app: ProxiedApp) = proxiedUids[app.uid]
@@ -189,8 +230,9 @@ class AppListActivity : ThemedActivity() {
         loader = lifecycleScope.launch {
             loading.crossFadeFrom(binding.list)
             val adapter = binding.list.adapter as AppsAdapter
-            withContext(Dispatchers.IO) { adapter.reload() }
-            applyFilter()
+            apps = withContext(Dispatchers.IO) { adapter.load() }
+            showSelection()
+            resort()
             if (apps.isEmpty()) {
                 binding.list.visibility = View.GONE
                 binding.appPlaceholder.showUnreadable()
@@ -215,6 +257,10 @@ class AppListActivity : ThemedActivity() {
             startActivity(intent)
         }
 
+        ownSelection = savedInstanceState?.getString(EXTRA_PACKAGES) ?: intent.getStringExtra(EXTRA_PACKAGES)
+        // A restored screen answers with what was picked before.
+        if (savedInstanceState?.containsKey(EXTRA_PACKAGES) == true) selection = ownSelection!!
+
         setSupportActionBar(binding.toolbar)
         supportActionBar?.apply {
             setTitle(R.string.select_apps)
@@ -222,7 +268,6 @@ class AppListActivity : ThemedActivity() {
             setHomeAsUpIndicator(R.drawable.ic_close)
         }
 
-        initProxiedUids()
         binding.list.layoutManager = LinearLayoutManager(this, RecyclerView.VERTICAL, false)
         binding.list.itemAnimator = DefaultItemAnimator()
         binding.list.adapter = appsAdapter
@@ -254,38 +299,24 @@ class AppListActivity : ThemedActivity() {
     override fun onOptionsItemSelected(item: MenuItem): Boolean {
         when (item.itemId) {
             R.id.action_invert_selections -> {
-                runOnDefaultDispatcher {
-                    for (app in apps) {
-                        if (proxiedUids.contains(app.uid)) {
-                            proxiedUids.delete(app.uid)
-                        } else {
-                            proxiedUids[app.uid] = true
-                        }
-                    }
-                    DataStore.routePackages = apps.filter { isProxiedApp(it) }
-                        .joinToString("\n") { it.packageName }
-                    apps = apps.sortedWith(compareBy({ !isProxiedApp(it) }, { it.name.toString() }))
-                    onMainDispatcher {
-                        applyFilter()
-                    }
-                }
-
+                // Before the apps are read there is nothing to invert: the selection would come out empty.
+                if (apps.isEmpty()) return true
+                // The selection changes at once, so a picker closed right after returns it.
+                selection = apps.filter { !isProxiedApp(it) }
+                    .joinToString("\n") { it.packageName }
+                showSelection()
+                resort()
                 return true
             }
 
             R.id.action_clear_selections -> {
-                runOnDefaultDispatcher {
-                    proxiedUids.clear()
-                    DataStore.routePackages = ""
-                    apps = apps.sortedWith(compareBy({ !isProxiedApp(it) }, { it.name.toString() }))
-                    onMainDispatcher {
-                        applyFilter()
-                    }
-                }
+                selection = ""
+                showSelection()
+                resort()
             }
 
             R.id.action_export_clipboard -> {
-                val success = NekoBox.trySetPrimaryClip("false\n${DataStore.routePackages}")
+                val success = NekoBox.trySetPrimaryClip("false\n$selection")
                 Snackbar.make(
                     binding.list,
                     if (success) R.string.action_export_msg else R.string.action_export_err,
@@ -299,25 +330,34 @@ class AppListActivity : ThemedActivity() {
                     NekoBox.clipboard.primaryClip?.getItemAt(0)?.text?.toString()
                 if (!proxiedAppString.isNullOrEmpty()) {
                     val i = proxiedAppString.indexOf('\n')
-                    try {
-                        // One package a line, as the lists keep them: pasted text brings spaces and blank lines.
-                        val apps = if (i < 0) "" else proxiedAppString.substring(i + 1).lineSequence().map { it.trim() }.filter { it.isNotEmpty() }.joinToString("\n")
-                        DataStore.routePackages = apps
+                    // One package a line, as the lists keep them: pasted text brings spaces and blank lines. A line that is
+                    // no package name, such as an address from a copied profile list, refuses the whole paste before
+                    // anything changes: the selection goes into the result and the saved state.
+                    val lines = if (i < 0) emptyList() else proxiedAppString.substring(i + 1).lineSequence().map { it.trim() }.filter { it.isNotEmpty() }.toList()
+                    // A list this picker copies comes back, android (which has no dot) included where it is offered.
+                    if (lines.all { PackageCache.isPackageName(it) || (!appsOnly && it == SYSTEM_PACKAGE) }) {
+                        val apps = lines.joinToString("\n")
+                        selection = apps
                         Snackbar.make(
                             binding.list,
                             R.string.action_import_msg,
                             Snackbar.LENGTH_LONG,
                         ).show()
-                        initProxiedUids(apps)
-                        appsAdapter.notifyItemRangeChanged(0, appsAdapter.itemCount, SWITCH)
+                        showSelection()
                         return true
-                    } catch (_: IllegalArgumentException) {
                     }
                 }
                 Snackbar.make(binding.list, R.string.action_import_err, Snackbar.LENGTH_LONG).show()
             }
         }
         return super.onOptionsItemSelected(item)
+    }
+
+    // Checked apps first, then by name; on the main thread, as the checks are.
+    @UiThread
+    private fun resort() {
+        apps = apps.sortedWith(compareBy({ !isProxiedApp(it) }, { it.name.toString() }))
+        applyFilter()
     }
 
     override fun onSupportNavigateUp(): Boolean {
@@ -331,6 +371,11 @@ class AppListActivity : ThemedActivity() {
         if (binding.toolbar.isOverflowMenuShowing) binding.toolbar.hideOverflowMenu() else binding.toolbar.showOverflowMenu()
     } else {
         super.onKeyUp(keyCode, event)
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        ownSelection?.let { outState.putString(EXTRA_PACKAGES, it) }
     }
 
     override fun onDestroy() {

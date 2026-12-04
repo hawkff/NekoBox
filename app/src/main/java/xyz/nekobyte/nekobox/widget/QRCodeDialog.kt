@@ -6,6 +6,7 @@ import android.os.Bundle
 import android.util.DisplayMetrics
 import android.view.Gravity
 import android.view.LayoutInflater
+import android.view.View
 import android.view.ViewGroup
 import android.view.WindowManager
 import android.widget.ImageView
@@ -35,17 +36,34 @@ class QRCodeDialog() : DialogFragment() {
         private val iso88591 = StandardCharsets.ISO_8859_1.newEncoder()
     }
 
-    /** [secure]: the code grants access, so its window stays out of Recents and screenshots. */
+    // A secure code's link and name, in memory only: arguments go into the saved state.
+    private var secret: Pair<String, String>? = null
+
+    /**
+     * [secure]: the code grants access, so its window stays out of Recents and screenshots, and the link out of the saved
+     * state: a dialog restored without it closes.
+     */
     constructor(url: String, displayName: String, secure: Boolean = false) : this() {
-        arguments = bundleOf(
-            Pair(KEY_URL, url),
-            Pair(KEY_NAME, displayName),
-            Pair(KEY_SECURE, secure),
-        )
+        arguments = if (secure) {
+            secret = url to displayName
+            bundleOf(Pair(KEY_SECURE, true))
+        } else {
+            bundleOf(Pair(KEY_URL, url), Pair(KEY_NAME, displayName), Pair(KEY_SECURE, false))
+        }
+    }
+
+    private val secure get() = requireArguments().getBoolean(KEY_SECURE)
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        if (secure && secret == null) {
+            showsDialog = false
+            dismissAllowingStateLoss()
+        }
     }
 
     override fun onCreateDialog(savedInstanceState: Bundle?) = super.onCreateDialog(savedInstanceState).apply {
-        if (requireArguments().getBoolean(KEY_SECURE)) window?.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        if (secure) window?.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
     }
 
     /**
@@ -55,7 +73,9 @@ class QRCodeDialog() : DialogFragment() {
      * https://android.googlesource.com/platform/
      packages/apps/Settings/+/8a9ccfd/src/com/android/settings/wifi/dpp/WifiDppQrCodeGeneratorFragment.java#153
      */
-    override fun onCreateView(inflater: LayoutInflater, container: ViewGroup?, savedInstanceState: Bundle?) = try {
+    override fun onCreateView(inflater: LayoutInflater, container: ViewGroup?, savedInstanceState: Bundle?): View? = try {
+        // Restored without its link: it closes (onCreate).
+        if (secure && secret == null) return null
         // get display size
         var pixelMin = 0
 
@@ -71,8 +91,7 @@ class QRCodeDialog() : DialogFragment() {
         val size = if (pixelMin > 0) pixelMin else resources.getDimensionPixelSize(R.dimen.qrcode_size)
 
         // draw QR Code
-        val url = arguments?.getString(KEY_URL)!!
-        val displayName = arguments?.getString(KEY_NAME)!!
+        val (url, displayName) = secret ?: (arguments?.getString(KEY_URL)!! to arguments?.getString(KEY_NAME)!!)
 
         val hints = mutableMapOf<EncodeHintType, Any>()
         if (!iso88591.canEncode(url)) hints[EncodeHintType.CHARACTER_SET] = StandardCharsets.UTF_8.name()

@@ -39,7 +39,10 @@ internal class TailcatInertBoard(private val broadcast: (String) -> Unit, privat
 private val CREDENTIAL_SHAPED = Regex("""(?:privkey|nodekey|discokey):|[A-Za-z0-9_+/=-]{40,}""", RegexOption.IGNORE_CASE)
 
 /** The name a Tailcat state gives [profile] in the notification and on the screens: its own, or its number. */
-internal fun tailcatLabel(profile: ProxyEntity) = profile.displayName().let { if (CREDENTIAL_SHAPED.containsMatchIn(it)) "#${profile.id}" else it }
+internal fun tailcatLabel(profile: ProxyEntity) = tailcatLabel(profile.displayName(), "#${profile.id}")
+
+/** [name] when it cannot carry an address or a key, else [instead]. */
+internal fun tailcatLabel(name: String, instead: String) = if (CREDENTIAL_SHAPED.containsMatchIn(name)) instead else name
 
 /**
  * libcore's admission of each Tailcat outbound, by tag: one that any owner holds refuses everything at once

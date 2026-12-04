@@ -74,6 +74,11 @@ object PackageCache {
         uidMap = newUidMap
     }
 
+    private val PACKAGE_NAME = Regex("[A-Za-z][A-Za-z0-9_]*(\\.[A-Za-z][A-Za-z0-9_]*)+")
+
+    /** [text] has the syntax of an Android package name. */
+    fun isPackageName(text: String) = PACKAGE_NAME.matches(text)
+
     operator fun get(uid: Int) = uidMap[uid]
     operator fun get(packageName: String) = packageMap[packageName]
 

@@ -1,11 +1,19 @@
 package xyz.nekobyte.nekobox.ui
 
 import android.Manifest
+import android.app.Activity
+import android.app.Instrumentation
 import android.content.ClipboardManager
 import android.content.Intent
 import android.graphics.Bitmap
+import android.graphics.Color
+import android.net.Uri
 import android.os.Build
+import android.os.Bundle
+import android.os.Parcel
+import android.os.ParcelFileDescriptor
 import android.os.SystemClock
+import android.view.KeyEvent
 import android.view.View
 import android.view.WindowManager
 import android.view.accessibility.AccessibilityNodeInfo
@@ -13,6 +21,27 @@ import android.widget.Button
 import android.widget.TextView
 import androidx.appcompat.app.AppCompatDelegate
 import androidx.appcompat.widget.PopupMenu
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.test.ComposeTimeoutException
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assertTextEquals
+import androidx.compose.ui.test.click
+import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.hasAnyDescendant
+import androidx.compose.ui.test.hasClickAction
+import androidx.compose.ui.test.hasContentDescription
+import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.isRoot
+import androidx.compose.ui.test.junit4.v2.createEmptyComposeRule
+import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollToNode
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.printToString
+import androidx.core.content.FileProvider
 import androidx.fragment.app.FragmentManager
 import androidx.recyclerview.widget.RecyclerView
 import androidx.test.core.app.ActivityScenario
@@ -20,20 +49,26 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import androidx.test.runner.lifecycle.ActivityLifecycleMonitorRegistry
 import androidx.test.runner.lifecycle.Stage
+import com.google.zxing.BarcodeFormat
+import com.google.zxing.qrcode.QRCodeWriter
 import kotlinx.coroutines.runBlocking
 import org.json.JSONObject
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
+import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import xyz.nekobyte.nekobox.GroupType
 import xyz.nekobyte.nekobox.Key
 import xyz.nekobyte.nekobox.NekoBox
 import xyz.nekobyte.nekobox.R
+import xyz.nekobyte.nekobox.bg.BaseService
 import xyz.nekobyte.nekobox.database.DataStore
 import xyz.nekobyte.nekobox.database.ProfileDatabase
 import xyz.nekobyte.nekobox.database.ProfileManager
@@ -42,6 +77,8 @@ import xyz.nekobyte.nekobox.database.ProxyGroup
 import xyz.nekobyte.nekobox.database.RuleEntity
 import xyz.nekobyte.nekobox.fmt.socks.SOCKSBean
 import xyz.nekobyte.nekobox.fmt.tailcat.TailcatBean
+import xyz.nekobyte.nekobox.fmt.tailcat.TailcatTools
+import xyz.nekobyte.nekobox.fmt.toUniversalLink
 import xyz.nekobyte.nekobox.ktx.applyDefaultValues
 import xyz.nekobyte.nekobox.ui.profile.ProfileSettingsActivity
 import xyz.nekobyte.nekobox.ui.profile.TailcatSettingsActivity
@@ -52,11 +89,15 @@ import java.io.File
 
 /**
  * Tailcat on screen: a row's tap offers the editor and selects nothing, its second line and its inert reason, the rule
- * editor's refusal of apps outside the profile's list. Screenshots go to files/tailcat-shots on external storage; the
- * address and the key in them are fictional.
+ * editor's refusal of apps outside the profile's list; the Tailcat screen's cards, their sharing, and every import that
+ * lands there. Screenshots go to files/tailcat-shots on external storage; the address and the key in them are fictional.
  */
 @RunWith(AndroidJUnit4::class)
 class TailcatScreensDeviceTest {
+    @get:Rule
+    val compose = createEmptyComposeRule()
+
+    private val bundledTools = TailcatTools.runner
     private val instrumentation = InstrumentationRegistry.getInstrumentation()
     private val context = instrumentation.targetContext
     private val shots = File(context.getExternalFilesDir(null), "tailcat-shots").apply { mkdirs() }
@@ -66,6 +107,7 @@ class TailcatScreensDeviceTest {
     private var selected = 0L
     private var savedGroup = 0L
     private var savedProxy = 0L
+    private var savedDraft = ""
     private lateinit var mac: ProxyEntity
 
     @Before
@@ -77,6 +119,7 @@ class TailcatScreensDeviceTest {
         PackageCache.awaitLoadSync()
         savedGroup = DataStore.selectedGroup
         savedProxy = DataStore.selectedProxy
+        savedDraft = DataStore.routePackages
         group = ProfileDatabase.groupDao.createGroup(ProxyGroup(name = "Tailcat test", userOrder = 1_000_000L))
         selected = ProfileDatabase.proxyDao.addProxy(
             ProxyEntity(groupId = group, userOrder = 1L).putBean(
@@ -105,12 +148,14 @@ class TailcatScreensDeviceTest {
 
     @After
     fun tearDown() = runBlocking {
+        TailcatTools.runner = bundledTools
         TailcatRowStates.update(null)
         ProfileDatabase.rulesDao.allRules().filter { it.outbound == mac.id }.forEach { ProfileManager.deleteRule(it.id) }
         ProfileDatabase.proxyDao.deleteAll(group)
         ProfileDatabase.groupDao.deleteById(group)
         DataStore.selectedGroup = savedGroup
         DataStore.selectedProxy = savedProxy
+        DataStore.routePackages = savedDraft
     }
 
     private fun label(packageName: String) = context.packageManager.getApplicationLabel(context.packageManager.getApplicationInfo(packageName, 0)).toString()
@@ -318,6 +363,349 @@ class TailcatScreensDeviceTest {
         }
     }
 
+    // The Tailcat screen: what each profile is set to, and apart from it what the running service reports.
+    @Test
+    fun theTailcatScreenShowsEachProfileAndItsState() {
+        // Writes from the card check the profile as any write does; upstream's parser refuses the fictional address.
+        TailcatTools.runner = TailcatTools.Runner { command, input -> if (command == "parse") PARSED else bundledTools.run(command, input) }
+        ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+            settle()
+            scenario.onActivity { it.displayFragmentWithId(R.id.nav_tailcat) }
+            settle()
+            awaitCard("Mac")
+            // A name that repeats an address shows as the profile's number.
+            val pasted = "tc" + "Pasted0123456789".repeat(4)
+            val named = ProfileDatabase.proxyDao.addProxy(
+                ProxyEntity(groupId = group, userOrder = 3L).putBean(
+                    TailcatBean().apply {
+                        name = pasted
+                        initializeDefaultValues()
+                    },
+                ),
+            )
+            awaitCard("#$named")
+            assertTrue(compose.onAllNodes(hasText(pasted, substring = true), useUnmergedTree = true).fetchSemanticsNodes().isEmpty())
+            onCard("Mac", hasText(context.resources.getQuantityString(R.plurals.route_words_apps, 1, 1))).assertExists()
+            onCard("Mac", hasText(context.getString(R.string.tailcat_exit_node_on))).assertExists()
+            fun state() = onCard("Mac", hasTestTag(TAILCAT_STATE))
+            // No service: nothing runs, so nothing is reported.
+            state().assertTextEquals(context.getString(R.string.tailcat_vpn_off))
+            shoot("screen-vpn-off.png")
+            scenario.onActivity { it.serviceStates.value = BaseService.State.Connected }
+            compose.waitForIdle()
+            state().assertTextEquals(context.getString(R.string.tailcat_no_problem))
+            TailcatRowStates.update(JSONObject().put(mac.id.toString(), context.getString(R.string.tailcat_stopped)).toString())
+            compose.waitForIdle()
+            state().assertTextEquals(context.getString(R.string.tailcat_stopped))
+            shoot("screen-reason.png")
+
+            // TalkBack: the rows say what a tap does, and the apps' row names its apps.
+            fun clickLabel(text: String) = onCard("Mac", hasClickAction() and hasAnyDescendant(hasText(text))).fetchSemanticsNode().config[SemanticsActions.OnClick].label
+            assertEquals(context.getString(R.string.select_apps), clickLabel(context.resources.getQuantityString(R.plurals.route_words_apps, 1, 1)))
+            assertEquals(context.getString(R.string.tailcat_key_copy), clickLabel(context.getString(R.string.tailcat_key)))
+            onCard("Mac", hasContentDescription(label(shell))).assertExists()
+
+            // A dead service's last state does not stay on the cards.
+            scenario.onActivity { it.onBinderDied() }
+            compose.waitForIdle()
+            state().assertTextEquals(context.getString(R.string.tailcat_vpn_off))
+
+            // The key's row copies this device's public key.
+            NekoBox.trySetPrimaryClip("before")
+            onCard("Mac", hasText(context.getString(R.string.tailcat_key))).performClick()
+            await("the copied key") { clip() == (mac.tailcatBean!!.clientPublicKey to false) }
+
+            // The apps' row opens one picker with the profile's list, even when tapped twice; its answer, kept when the
+            // picker is rebuilt, lands in that profile, and the editors' draft is left alone.
+            DataStore.routePackages = "editor.draft"
+            // Two taps before the picker comes up: the screen is still there for the second.
+            onCard("Mac", hasText(context.resources.getQuantityString(R.plurals.route_words_apps, 1, 1))).performTouchInput {
+                click()
+                click()
+            }
+            await("the picker") { resumed() is AppListActivity }
+            settle()
+            assertEquals(1, pickers().size)
+            val picker = resumed() as AppListActivity
+            instrumentation.runOnMainSync {
+                val clear = PopupMenu(picker, picker.window.decorView).apply { menuInflater.inflate(R.menu.app_list_menu, menu) }.menu.findItem(R.id.action_clear_selections)
+                picker.onOptionsItemSelected(clear)
+            }
+            settle()
+            instrumentation.runOnMainSync { picker.recreate() }
+            await("the rebuilt picker") { (resumed() as? AppListActivity)?.let { it !== picker } == true }
+            val rebuilt = resumed()!!
+            instrumentation.runOnMainSync { rebuilt.finish() }
+            await("the picked apps") { (ProfileDatabase.proxyDao.getById(mac.id)!!.requireBean() as TailcatBean).apps.isNullOrEmpty() }
+            assertEquals("editor.draft", DataStore.routePackages)
+            ProfileDatabase.proxyDao.updateBean(mac.id, mac.tailcatBean!!)
+            compose.waitForIdle()
+
+            // A profile that changed between the card and the confirmation is not shared.
+            onCard("Mac", hasContentDescription(context.getString(R.string.more_options))).performClick()
+            compose.onNodeWithText(context.getString(R.string.tailcat_copy_address), useUnmergedTree = true).performClick()
+            await("the dialog") { instrumentation.uiAutomation.rootInActiveWindow?.findAccessibilityNodeInfosByText(context.getString(R.string.tailcat_share_confirm))?.isNotEmpty() == true }
+            ProfileDatabase.proxyDao.updateBean(mac.id, mac.tailcatBean!!.clone().apply { exitNode = false })
+            instrumentation.uiAutomation.rootInActiveWindow.findAccessibilityNodeInfosByViewId("android:id/button1").single().performAction(AccessibilityNodeInfo.ACTION_CLICK)
+            await("the refusal") { snackbar(scenario) == context.getString(R.string.tailcat_changed_target) }
+            // The clipboard still holds the key copied above.
+            assertEquals(mac.tailcatBean!!.clientPublicKey, clip()?.first)
+            ProfileDatabase.proxyDao.updateBean(mac.id, mac.tailcatBean!!)
+            compose.waitForIdle()
+
+            // The address is shared only after a confirmation, copied as sensitive, and its code shown in a secure window.
+            onCard("Mac", hasContentDescription(context.getString(R.string.more_options))).performClick()
+            compose.onNodeWithText(context.getString(R.string.tailcat_copy_address), useUnmergedTree = true).performClick()
+            confirm(context.getString(R.string.tailcat_share_confirm), "screen-share-confirm.png")
+            await("the copied address") { clip() == (mac.tailcatBean!!.address to true) }
+            onCard("Mac", hasContentDescription(context.getString(R.string.more_options))).performClick()
+            compose.onNodeWithText(context.getString(R.string.share_qr_nfc), useUnmergedTree = true).performClick()
+            confirm(context.getString(R.string.tailcat_share_confirm), "screen-code-confirm.png")
+            var secure: Boolean? = null
+            await("the code") {
+                scenario.onActivity { activity -> secure = codeIn(activity.supportFragmentManager)?.dialog?.takeIf { it.isShowing }?.window?.let { it.attributes.flags and WindowManager.LayoutParams.FLAG_SECURE != 0 } }
+                secure != null
+            }
+            assertEquals(true, secure)
+            // The address stays out of the saved state, and a code restored without it closes.
+            var saved = ByteArray(0)
+            scenario.onActivity { activity ->
+                val state = Bundle()
+                instrumentation.callActivityOnSaveInstanceState(activity, state)
+                saved = Parcel.obtain().run {
+                    writeBundle(state)
+                    marshall().also { recycle() }
+                }
+            }
+            val address = mac.tailcatBean!!.address!!
+            assertFalse(String(saved, Charsets.UTF_16LE).contains(address) || String(saved, Charsets.UTF_8).contains(address))
+            scenario.recreate()
+            settle()
+            // The rebuilt screen lists the profiles once it has read them again.
+            awaitCard("Mac")
+            var restored: Boolean? = null
+            scenario.onActivity { restored = codeIn(it.supportFragmentManager)?.dialog?.isShowing }
+            assertNotEquals(true, restored)
+
+            // The guide opens in the browser; here the start is caught and nothing opens.
+            val guide = object : Instrumentation.ActivityMonitor() {
+                var seen: Intent? = null
+
+                override fun onStartActivity(intent: Intent): Instrumentation.ActivityResult? {
+                    if (intent.action != Intent.ACTION_VIEW || intent.data?.toString() != TailcatFragment.GUIDE) return null
+                    seen = intent
+                    return Instrumentation.ActivityResult(Activity.RESULT_CANCELED, null)
+                }
+            }
+            instrumentation.addMonitor(guide)
+            try {
+                compose.onNodeWithTag(TAILCAT_LIST).performScrollToNode(hasText(context.getString(R.string.tailcat_guide)))
+                compose.onNodeWithText(context.getString(R.string.tailcat_guide), useUnmergedTree = true).performClick()
+                await("the guide's start") { guide.seen != null }
+            } finally {
+                instrumentation.removeMonitor(guide)
+            }
+        }
+    }
+
+    // The Tailcat screen in the screenshot palettes, glass off and on; a second profile has no apps and no key.
+    @Test
+    fun theTailcatScreenInEachLook() {
+        val saved = listOf(DataStore.appTheme, DataStore.nightTheme)
+        val savedYou = DataStore.materialYou
+        val savedGlass = DataStore.liquidGlass
+        ProfileDatabase.proxyDao.addProxy(
+            ProxyEntity(groupId = group, userOrder = 3L).putBean(
+                TailcatBean().apply {
+                    name = "Laptop"
+                    initializeDefaultValues()
+                },
+            ),
+        )
+        fun look(theme: Int, night: Int, materialYou: Boolean, glass: Boolean) {
+            DataStore.appTheme = theme
+            DataStore.nightTheme = night
+            DataStore.materialYou = materialYou
+            DataStore.liquidGlass = glass
+            Theme.currentNightMode = -1
+            instrumentation.runOnMainSync { AppCompatDelegate.setDefaultNightMode(Theme.getNightMode()) }
+        }
+        try {
+            for ((name, theme, night, materialYou) in listOf(
+                Look("light", Theme.PINK, 2, false),
+                Look("dark", Theme.DARK_HIGH_CONTRAST, 1, false),
+                Look("amoled", Theme.AMOLED, 1, false),
+                Look("nord-material-you", Theme.NORD, 1, true),
+            )) {
+                for (glass in listOf(false, true)) {
+                    look(theme, night, materialYou, glass)
+                    ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+                        settle()
+                        scenario.onActivity {
+                            it.displayFragmentWithId(R.id.nav_tailcat)
+                            it.serviceStates.value = BaseService.State.Connected
+                        }
+                        TailcatRowStates.update(JSONObject().put(mac.id.toString(), context.getString(R.string.tailcat_key_busy)).toString())
+                        settle()
+                        awaitCard("Laptop")
+                        shoot("screen-$name-glass-${if (glass) "on" else "off"}.png")
+                        if (name == "dark" && !glass) {
+                            compose.onNodeWithContentDescription(context.getString(R.string.add), useUnmergedTree = true).performClick()
+                            shoot("screen-add-sheet.png")
+                            // Back closes the sheet. The drawer lists Tailcat between Tailscale and Nebula, checked while its
+                            // screen shows.
+                            instrumentation.sendKeyDownUpSync(KeyEvent.KEYCODE_BACK)
+                            compose.waitForIdle()
+                            scenario.onActivity { it.binding.drawerLayout.open() }
+                            shoot("drawer.png")
+                            scenario.onActivity {
+                                val items = (0 until it.navigation.menu.size()).map { i -> it.navigation.menu.getItem(i) }
+                                assertEquals(listOf(R.id.nav_tailscale, R.id.nav_tailcat, R.id.nav_nebula), items.map { item -> item.itemId }.dropWhile { id -> id != R.id.nav_tailscale }.take(3))
+                                assertTrue(it.navigation.menu.findItem(R.id.nav_tailcat).isChecked)
+                            }
+                        }
+                    }
+                }
+            }
+        } finally {
+            look(saved[0], saved[1], savedYou, savedGlass)
+        }
+    }
+
+    private data class Look(val name: String, val theme: Int, val night: Int, val materialYou: Boolean)
+
+    // Each way in that imports a Tailcat address ends on the Tailcat screen with the new profile. Upstream's parser
+    // refuses the fictional address, so only its answer is faked here.
+    @Test
+    fun everyImportOfATailcatAddressLandsOnTheTailcatScreen() {
+        TailcatTools.runner = TailcatTools.Runner { command, input -> if (command == "parse") PARSED else bundledTools.run(command, input) }
+        val address = "tcEXAMPLEonlyNOTaREALaddress" + "Fictional0123456789_-".repeat(3)
+        val file = File(context.cacheDir, "tailcat-address.txt").apply { writeText(address) }
+        fun imported() = ProfileDatabase.proxyDao.getByGroup(group).count { it.type == ProxyEntity.TYPE_TAILCAT } - 1
+        fun MainActivity.home() = supportFragmentManager.findFragmentByTag(ConfigurationFragment::class.java.name) as ConfigurationFragment
+        fun landed(count: Int) {
+            await("the import") { imported() == count }
+            await("the Tailcat screen") { (resumed() as? MainActivity)?.let { onMain { it.currentScreen() } } is TailcatFragment }
+        }
+        ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+            settle()
+            // Home's Add: from the clipboard, through the import preview.
+            NekoBox.trySetPrimaryClip(address)
+            scenario.onActivity { it.home().run { onMenuItemClick(toolbar.menu.findItem(R.id.action_import_clipboard)) } }
+            confirm(context.getString(R.string.import_preview_title), "home-clipboard-preview.png")
+            landed(1)
+
+            // Home's Add: from a file.
+            scenario.onActivity { it.displayFragmentWithId(R.id.nav_configuration) }
+            settle()
+            withPickedFile(Uri.fromFile(file)) { scenario.onActivity { it.home().run { onMenuItemClick(toolbar.menu.findItem(R.id.action_import_file)) } } }
+            confirm(context.getString(R.string.import_preview_title), "home-file-preview.png")
+            landed(2)
+
+            // The Tailcat screen's own Add: the clipboard and a file.
+            compose.onNodeWithContentDescription(context.getString(R.string.add), useUnmergedTree = true).performClick()
+            compose.onNodeWithText(context.getString(R.string.action_import), useUnmergedTree = true).performClick()
+            landed(3)
+            withPickedFile(Uri.fromFile(file)) {
+                compose.onNodeWithContentDescription(context.getString(R.string.add), useUnmergedTree = true).performClick()
+                compose.onNodeWithText(context.getString(R.string.action_import_file), useUnmergedTree = true).performClick()
+            }
+            landed(4)
+            shoot("screen-imported.png")
+
+            // A file that cannot be read: a fixed message; neither its name nor the error's text is shown or logged.
+            val marker = "tailcat-unreadable-" + System.nanoTime()
+            instrumentation.uiAutomation.executeShellCommand("logcat -c").close()
+            withPickedFile(Uri.fromFile(File(context.cacheDir, "$marker.txt"))) {
+                compose.onNodeWithContentDescription(context.getString(R.string.add), useUnmergedTree = true).performClick()
+                compose.onNodeWithText(context.getString(R.string.action_import_file), useUnmergedTree = true).performClick()
+            }
+            await("the failure") { snackbar(scenario) == context.getString(R.string.action_import_err) }
+            val log = instrumentation.uiAutomation.executeShellCommand("logcat -d").let { ParcelFileDescriptor.AutoCloseInputStream(it).bufferedReader().readText() }
+            assertFalse(marker in log)
+            assertEquals(4, imported())
+        }
+
+        // A link opened from elsewhere, after its question.
+        val link = TailcatBean().apply {
+            this.address = address
+            initializeDefaultValues()
+        }.toUniversalLink()
+        ActivityScenario.launch<MainActivity>(Intent(context, MainActivity::class.java).setAction(Intent.ACTION_VIEW).setData(Uri.parse(link))).use {
+            confirm(context.getString(R.string.profile_import), "link-confirm.png")
+            landed(5)
+        }
+
+        // The scanner, with a picture of the code that tailcat serve --qr prints.
+        val code = File(context.cacheDir, "tailcat-code.png")
+        val matrix = QRCodeWriter().encode(address, BarcodeFormat.QR_CODE, 600, 600)
+        Bitmap.createBitmap(600, 600, Bitmap.Config.ARGB_8888).apply {
+            for (x in 0 until 600) for (y in 0 until 600) setPixel(x, y, if (matrix[x, y]) Color.BLACK else Color.WHITE)
+        }.compress(Bitmap.CompressFormat.PNG, 100, code.outputStream())
+        ActivityScenario.launch(ScannerActivity::class.java).use { scenario ->
+            settle()
+            withPickedFile(Uri.fromFile(code)) {
+                scenario.onActivity {
+                    val item = PopupMenu(it, it.window.decorView).apply { menuInflater.inflate(R.menu.scanner_menu, menu) }.menu.findItem(R.id.action_import_file)
+                    it.onOptionsItemSelected(item)
+                }
+            }
+            landed(6)
+        }
+        file.delete()
+        code.delete()
+    }
+
+    // A node of the card of the profile [name]; other Tailcat profiles on the device have cards of their own.
+    private fun onCard(name: String, matcher: SemanticsMatcher) = compose.onNode(matcher and hasAnyAncestor(hasTestTag(TAILCAT_CARD) and hasAnyDescendant(hasText(name))), useUnmergedTree = true)
+
+    // The cards come from the database once the screen has read it.
+    private fun awaitCard(name: String) {
+        try {
+            compose.waitUntil(20_000) { compose.onAllNodes(hasText(name) and hasAnyAncestor(hasTestTag(TAILCAT_CARD)), useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty() }
+        } catch (e: ComposeTimeoutException) {
+            throw AssertionError("No card of $name in:\n" + compose.onAllNodes(isRoot(), useUnmergedTree = true).printToString(), e)
+        }
+    }
+
+    // The first fetch of a subscription imported from a link brings a Tailcat profile: the Tailcat screen opens.
+    @Test
+    fun aSubscriptionThatBringsATailcatProfileOpensTheTailcatScreen() {
+        TailcatTools.runner = TailcatTools.Runner { command, input -> if (command == "parse") PARSED else bundledTools.run(command, input) }
+        val name = "Tailcat test subscription " + System.nanoTime()
+        val file = File(File(context.cacheDir, "share").apply { mkdirs() }, "tailcat-subscription.txt").apply { writeText("tcEXAMPLEonlyNOTaREALaddress" + "Fictional0123456789_-".repeat(3)) }
+        val content = FileProvider.getUriForFile(context, "${context.packageName}.cache", file)
+        val link = Uri.parse("sn://subscription?url=${Uri.encode(content.toString())}&name=${Uri.encode(name)}")
+        fun subscriptions() = ProfileDatabase.groupDao.allGroups().filter { it.name == name }
+        try {
+            ActivityScenario.launch<MainActivity>(Intent(context, MainActivity::class.java).setAction(Intent.ACTION_VIEW).setData(link)).use {
+                confirm(context.getString(R.string.subscription_import), "subscription-confirm.png")
+                await("the subscription's Tailcat profile") { subscriptions().any { group -> ProfileDatabase.proxyDao.getByGroup(group.id).any { it.type == ProxyEntity.TYPE_TAILCAT } } }
+                await("the Tailcat screen") { (resumed() as? MainActivity)?.let { onMain { it.currentScreen() } } is TailcatFragment }
+            }
+        } finally {
+            for (group in subscriptions()) {
+                ProfileDatabase.proxyDao.deleteAll(group.id)
+                ProfileDatabase.groupDao.deleteById(group.id)
+            }
+            file.delete()
+        }
+    }
+
+    // While it runs, the system's file picker answers with [uri] at once.
+    private fun withPickedFile(uri: Uri, pick: () -> Unit) {
+        val picker = object : Instrumentation.ActivityMonitor() {
+            override fun onStartActivity(intent: Intent) = if (intent.action == Intent.ACTION_GET_CONTENT) Instrumentation.ActivityResult(Activity.RESULT_OK, Intent().setData(uri)) else null
+        }
+        instrumentation.addMonitor(picker)
+        try {
+            pick()
+            settle()
+        } finally {
+            instrumentation.removeMonitor(picker)
+        }
+    }
+
     private fun codeIn(manager: FragmentManager): QRCodeDialog? = manager.fragments.firstNotNullOfOrNull { it as? QRCodeDialog ?: codeIn(it.childFragmentManager) }
 
     // Waits for the dialog that says [message], shoots it to [shot] and taps its positive button.
@@ -354,6 +742,11 @@ class TailcatScreensDeviceTest {
 
     private fun <A : android.app.Activity> snackbar(scenario: ActivityScenario<A>) = scenario.text(com.google.android.material.R.id.snackbar_text)
 
+    // Every app picker alive, whatever its stage.
+    private fun pickers() = onMain {
+        Stage.values().flatMap { ActivityLifecycleMonitorRegistry.getInstance().getActivitiesInStage(it) }.filterIsInstance<AppListActivity>().distinct()
+    }
+
     private fun resumed() = onMain { ActivityLifecycleMonitorRegistry.getInstance().getActivitiesInStage(Stage.RESUMED).firstOrNull() }
 
     // Views are read on the main thread.
@@ -364,8 +757,14 @@ class TailcatScreensDeviceTest {
     }
 
     private fun shoot(name: String) {
+        // The rule's clock drives Compose: what the test changed shows once it has caught up.
+        compose.waitForIdle()
         settle()
         File(shots, name).outputStream().use { instrumentation.uiAutomation.takeScreenshot().compress(Bitmap.CompressFormat.PNG, 100, it) }
+    }
+
+    private companion object {
+        const val PARSED = """{"ok":true,"hybrid":false,"psk":true,"relay":"default"}"""
     }
 
     private fun settle() {

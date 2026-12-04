@@ -1,6 +1,7 @@
 package xyz.nekobyte.nekobox.fmt.tailcat
 
 import xyz.nekobyte.nekobox.R
+import xyz.nekobyte.nekobox.bg.proto.tailcatLabel
 import xyz.nekobyte.nekobox.database.ProfileDatabase
 import xyz.nekobyte.nekobox.database.ProxyEntity
 import xyz.nekobyte.nekobox.fmt.AbstractBean
@@ -22,7 +23,6 @@ object TailcatIngest {
 
     private val ADDRESS = Regex("tc[A-Za-z0-9_-]{64,2046}")
     private val PRIVATE_KEY = Regex("privkey:[0-9a-f]{64}")
-    private val PACKAGE_NAME = Regex("[A-Za-z][A-Za-z0-9_]*(\\.[A-Za-z][A-Za-z0-9_]*)+")
     private const val MAX_URL_LENGTH = 2048
 
     private fun refuse(message: Int): Nothing = throw Refused(app.getString(message))
@@ -42,7 +42,7 @@ object TailcatIngest {
         if (bean.exitDns!!.isNotEmpty() && (bean.exitDns.parseNumericAddress() == null || hasLeadingZeroPart(bean.exitDns!!))) refuse(R.string.tailcat_exit_dns_invalid)
         bean.apps = bean.apps!!.map { it.trim() }.filter { it.isNotEmpty() }.distinct().toMutableList()
         // Not named in the refusal: a key or an address pasted into the list would be repeated.
-        if (!bean.apps!!.all { PACKAGE_NAME.matches(it) }) refuse(R.string.tailcat_app_invalid)
+        if (!bean.apps!!.all(PackageCache::isPackageName)) refuse(R.string.tailcat_app_invalid)
         // Custom JSON could replace what the boundary relies on.
         bean.customOutboundJson = ""
         bean.customConfigJson = ""
@@ -77,8 +77,9 @@ object TailcatIngest {
         PackageCache.awaitLoadSync()
         val packages = PackageCache.packageMap
         val stored = ProfileDatabase.proxyDao.getEntities(ProfileDatabase.proxyDao.getIdsByType(ProxyEntity.TYPE_TAILCAT))
-            .filter { it.id != profileId }.mapNotNull { other -> (other.requireBean() as? TailcatBean)?.let { it to other.displayName() } }
-        for ((other, name) in stored + unstored.map { it to it.displayName() }) {
+            .filter { it.id != profileId }.mapNotNull { other -> (other.requireBean() as? TailcatBean)?.let { it to tailcatLabel(other) } }
+        // The other profile by a name that cannot carry its address or key: the refusal reaches the screens.
+        for ((other, name) in stored + unstored.map { it to tailcatLabel(it.displayName(), app.getString(R.string.action_tailcat)) }) {
             val shared = TailcatConfig.sharedApp(apps, other.apps.orEmpty(), packages) ?: continue
             return app.getString(R.string.tailcat_app_conflict, PackageCache.loadLabel(shared), name)
         }

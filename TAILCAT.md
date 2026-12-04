@@ -12,6 +12,9 @@ to find and authenticate the computer, so keep the address secret.
 
 - The profile runs beside the selected profile while the VPN runs. You never
   select it: a tap on its row offers Edit.
+- The Tailcat screen shows each profile with its apps, this device's key and
+  the exit node. A line under the name says whether the VPN is off and names
+  a problem the running VPN reports, such as a key in use by a test.
 - Apps that may use it lists the apps that reach the computer. With no apps,
   the profile is off.
 - A listed app that connects to `server.tailcat` and a port reaches that port
@@ -48,9 +51,10 @@ the computer.
    tailcat serve --key=phone --allow=none --qr
    ```
 
-3. In NekoBox, open Home, tap Add and then Scan QR code. Import from
-   clipboard takes a copied address too. Add, Manual settings, Tailcat opens an
-   empty profile where you can paste it.
+3. In NekoBox, open Tailcat from the menu, tap Add and then Scan QR code.
+   Import from clipboard takes a copied address too, and Manual settings opens
+   an empty profile where you can paste it. An address imported on Home, from
+   a link or by the scanner opens the Tailcat screen too.
 
 4. In the profile, tap Create key under This device's key. Tap the key to copy
    it and bring it to the computer. It starts with `nodekey:`.

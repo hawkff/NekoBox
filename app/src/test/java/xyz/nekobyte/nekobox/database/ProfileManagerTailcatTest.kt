@@ -61,6 +61,53 @@ class ProfileManagerTailcatTest {
 
     private fun stored(id: Long) = ConfigBuilderTestEnv.io { ProfileDatabase.proxyDao.getById(id)!!.requireBean() as TailcatBean }
 
+    // A write approved for a profile in one group is not written over the same settings in another group.
+    @Test
+    fun anApprovedWriteChecksTheGroupToo() {
+        val mac = runBlocking(Dispatchers.IO) { ProfileManager.createProfile(groupId, bean("test.ssh")) }
+        val shown = stored(mac.id).digest()
+        val other = ConfigBuilderTestEnv.io { ProfileDatabase.groupDao.createGroup(ProxyGroup()) }
+        fun write(group: Long) = runBlocking(Dispatchers.IO) { ProfileManager.updateTailcatIfUnchanged(mac.id, shown, stored(mac.id).apply { apps = listOf("test.term") }, group) }
+        assertFalse(write(other))
+        assertEquals(listOf("test.ssh"), stored(mac.id).apps)
+        assertTrue(write(groupId))
+        assertEquals(listOf("test.term"), stored(mac.id).apps)
+    }
+
+    // An app another profile owns is refused by that profile's label: a name that repeats its address stays hidden.
+    @Test
+    fun anAppConflictNamesTheOwnerByItsLabel() {
+        val owner = runBlocking(Dispatchers.IO) { ProfileManager.createProfile(groupId, bean("test.ssh").apply { name = address }) }
+        val refusal = runCatching { runBlocking(Dispatchers.IO) { ProfileManager.createProfile(groupId, bean("test.ssh").apply { name = "Office" }) } }.exceptionOrNull()
+        assertTrue(refusal is TailcatIngest.Refused)
+        assertTrue(refusal!!.message!!.contains("#${owner.id}"))
+        assertFalse(refusal.message!!.contains(address))
+    }
+
+    // A removal confirmed for one Tailcat profile deletes only that profile as it was shown.
+    @Test
+    fun aConfirmedRemovalDeletesOnlyTheProfileAsShown() {
+        fun exists(id: Long) = ConfigBuilderTestEnv.io { ProfileDatabase.proxyDao.getById(id) } != null
+        fun remove(id: Long, digest: ByteArray, group: Long = groupId) = runBlocking(Dispatchers.IO) { ProfileManager.deleteTailcatIfUnchanged(id, group, digest) }
+        val mac = runBlocking(Dispatchers.IO) { ProfileManager.createProfile(groupId, bean("test.ssh")) }
+        val shown = stored(mac.id).digest()
+        // Changed since it was shown: kept.
+        ConfigBuilderTestEnv.io { ProfileDatabase.proxyDao.updateBean(mac.id, stored(mac.id).apply { exitNode = true }) }
+        assertFalse(remove(mac.id, shown))
+        assertTrue(exists(mac.id))
+        // Another profile under the id: kept.
+        val socks = ConfigBuilderTestEnv.io { ProfileDatabase.proxyDao.addProxy(ProxyEntity(groupId = groupId).putBean(SOCKSBean().apply { initializeDefaultValues() })) }
+        assertFalse(remove(socks, shown))
+        assertTrue(exists(socks))
+        // The same settings in another group, as a restore can leave them under the id: kept.
+        val other = ConfigBuilderTestEnv.io { ProfileDatabase.groupDao.createGroup(ProxyGroup()) }
+        assertFalse(remove(mac.id, stored(mac.id).digest(), other))
+        assertTrue(exists(mac.id))
+        // As shown: deleted.
+        assertTrue(remove(mac.id, stored(mac.id).digest()))
+        assertFalse(exists(mac.id))
+    }
+
     // Two saves at once with one app: the second sees the first's list.
     @Test
     fun twoSavesAtOnceStoreAnAppOnce() {

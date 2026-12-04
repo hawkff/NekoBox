@@ -181,15 +181,16 @@ object ProfileManager {
         }
     }
 
-    private fun storedTailcat(id: Long) = ProfileDatabase.proxyDao.getById(id)?.takeIf { it.type == ProxyEntity.TYPE_TAILCAT }?.requireBean() as? TailcatBean
+    private fun storedTailcat(id: Long, groupId: Long? = null) = ProfileDatabase.proxyDao.getById(id)?.takeIf { it.type == ProxyEntity.TYPE_TAILCAT && (groupId == null || it.groupId == groupId) }?.requireBean() as? TailcatBean
 
     /**
      * Writes [edited] over the Tailcat profile [id] while it is still as [approved] (its settings' digest) was read:
-     * an API revocation or a subscription refresh meanwhile is never written over. False when it changed or is gone, and
-     * nothing is written.
+     * an API revocation or a subscription refresh meanwhile is never written over. With [groupId], it must still be in
+     * that group too: a restore can put a profile of the same settings under the id in another group. False when it
+     * changed or is gone, and nothing is written.
      */
-    suspend fun updateTailcatIfUnchanged(id: Long, approved: ByteArray, edited: TailcatBean): Boolean {
-        fun same() = storedTailcat(id)?.digest()?.contentEquals(approved) == true
+    suspend fun updateTailcatIfUnchanged(id: Long, approved: ByteArray, edited: TailcatBean, groupId: Long? = null): Boolean {
+        fun same() = storedTailcat(id, groupId)?.digest()?.contentEquals(approved) == true
         if (!same()) return false
         val saved = ingested(edited, id) {
             ProfileDatabase.instance.runInTransaction(Callable { if (same()) ProfileDatabase.proxyDao.updateBean(id, edited) else null })
@@ -339,6 +340,23 @@ object ProfileManager {
             ProfileDatabase.proxyDao.compactOrder(groupId)
         }
         pruneTailscaleState()
+    }
+
+    /**
+     * Deletes the Tailcat profile [id] while it is still in [groupId] and as [approved] (its settings' digest) was shown,
+     * in one transaction: a restore or an edit meanwhile, which can put another profile under the id, is never deleted.
+     * False when it changed or is gone.
+     */
+    suspend fun deleteTailcatIfUnchanged(id: Long, groupId: Long, approved: ByteArray): Boolean {
+        val deleted = revokingTailcatChanges {
+            ProfileDatabase.instance.runInTransaction(
+                Callable { storedTailcat(id, groupId)?.digest()?.contentEquals(approved) == true && ProfileDatabase.proxyDao.deleteById(id) > 0 },
+            )
+        }
+        if (!deleted) return false
+        iterator { onRemoved(groupId, id) }
+        if (ProfileDatabase.proxyDao.countByGroup(groupId) > 1) ProfileDatabase.proxyDao.compactOrder(groupId)
+        return true
     }
 
     fun getProfile(profileId: Long): ProxyEntity? {

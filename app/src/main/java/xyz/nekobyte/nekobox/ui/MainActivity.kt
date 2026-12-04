@@ -30,6 +30,7 @@ import androidx.preference.PreferenceDataStore
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.google.android.material.navigation.NavigationView
 import com.google.android.material.snackbar.Snackbar
+import kotlinx.coroutines.flow.MutableStateFlow
 import xyz.nekobyte.nekobox.BuildConfig
 import xyz.nekobyte.nekobox.GroupType
 import xyz.nekobyte.nekobox.Key
@@ -49,6 +50,7 @@ import xyz.nekobyte.nekobox.database.DataStore
 import xyz.nekobyte.nekobox.database.GroupManager
 import xyz.nekobyte.nekobox.database.ProfileDatabase
 import xyz.nekobyte.nekobox.database.ProfileManager
+import xyz.nekobyte.nekobox.database.ProxyEntity
 import xyz.nekobyte.nekobox.database.ProxyGroup
 import xyz.nekobyte.nekobox.database.RoutingProfiles
 import xyz.nekobyte.nekobox.database.SubscriptionBean
@@ -58,6 +60,7 @@ import xyz.nekobyte.nekobox.databinding.LayoutMainBinding
 import xyz.nekobyte.nekobox.fmt.AbstractBean
 import xyz.nekobyte.nekobox.fmt.KryoConverters
 import xyz.nekobyte.nekobox.fmt.PluginEntry
+import xyz.nekobyte.nekobox.fmt.tailcat.TailcatBean
 import xyz.nekobyte.nekobox.group.GroupInterfaceAdapter
 import xyz.nekobyte.nekobox.group.GroupUpdater
 import xyz.nekobyte.nekobox.ktx.FabContainer
@@ -170,7 +173,7 @@ class MainActivity :
         // Not when Recents reopens a task the notification started: that offer was answered.
         val fromHistory = (intent?.flags ?: 0) and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0
         val fromNotification = savedInstanceState == null && !fromHistory
-        if (intent?.action == Intent.ACTION_VIEW || (intent?.action in setOf(AppUpdates.ACTION_OFFER, AutoBackupWorker.ACTION_OPEN_BACKUP) && fromNotification)) {
+        if (intent?.action == Intent.ACTION_VIEW || (intent?.action in setOf(AppUpdates.ACTION_OFFER, AutoBackupWorker.ACTION_OPEN_BACKUP, TailcatFragment.ACTION_OPEN) && fromNotification)) {
             onNewIntent(intent)
         }
 
@@ -305,6 +308,10 @@ class MainActivity :
             (supportFragmentManager.findFragmentByTag(ToolsFragment::class.java.name) as? ToolsFragment)?.showBackup()
             return
         }
+        if (intent.action == TailcatFragment.ACTION_OPEN) {
+            displayFragmentWithId(R.id.nav_tailcat)
+            return
+        }
         val uri = intent.data ?: return
 
         runOnDefaultDispatcher {
@@ -396,7 +403,12 @@ class MainActivity :
 
     private suspend fun finishImportSubscription(subscription: ProxyGroup) {
         GroupManager.createGroup(subscription)
-        GroupUpdater.startUpdate(subscription, true)
+        // Its first fetch: Tailcat profiles it brings are looked after on their own screen. Later refreshes stay put.
+        if (!GroupUpdater.executeUpdate(subscription, true)) return
+        if (ProfileDatabase.proxyDao.getByGroup(subscription.id).any { it.type == ProxyEntity.TYPE_TAILCAT }) {
+            // Only while Groups, which the import opened, still shows: a screen the user went to meanwhile stays.
+            onMainDispatcher { if (!isFinishing && !isDestroyed && currentScreen() is GroupFragment) displayFragmentWithId(R.id.nav_tailcat) }
+        }
     }
 
     suspend fun importProfile(uri: Uri) {
@@ -429,10 +441,10 @@ class MainActivity :
         val group = ProfileDatabase.groupDao.getById(targetId)?.displayName().orEmpty()
 
         onMainDispatcher {
-            // Home opens on the group that took the profile, which the message names.
+            // Home opens on the group that took the profile, which the message names; a Tailcat profile has its own screen.
             DataStore.selectedGroup = targetId
             DataStore.editingGroup = targetId
-            displayFragmentWithId(R.id.nav_configuration)
+            displayFragmentWithId(if (profile is TailcatBean) R.id.nav_tailcat else R.id.nav_configuration)
 
             snackbar(resources.getQuantityString(R.plurals.added_to, 1, 1, group)).show()
         }
@@ -698,6 +710,8 @@ class MainActivity :
 
             R.id.nav_tailscale -> displayFragment(TailscaleFragment())
 
+            R.id.nav_tailcat -> displayFragment(TailcatFragment())
+
             R.id.nav_nebula -> displayFragment(NebulaFragment())
 
             R.id.nav_settings -> displayFragment(SettingsFragment())
@@ -719,8 +733,12 @@ class MainActivity :
         return true
     }
 
+    /** DataStore.serviceState as it changes, for Compose screens. */
+    val serviceStates = MutableStateFlow(BaseService.State.Idle)
+
     private fun changeState(state: BaseService.State, msg: String? = null, animate: Boolean = false) {
         DataStore.serviceState = state
+        serviceStates.value = state
         refreshConfigurationProfileState()
 
         binding.fab.changeState(state, animate)
@@ -804,6 +822,9 @@ class MainActivity :
     }
 
     override fun onBinderDied() {
+        // No onServiceDisconnected comes first: the state the dead service reported ends here. A change of the service
+        // mode also comes here, from the thread that changed it.
+        runOnMainDispatcher { changeState(BaseService.State.Idle) }
         TailcatRowStates.update(null)
         connection.disconnect(this)
         connection.connect(this, this)

@@ -12,6 +12,7 @@ import android.view.Menu
 import android.view.MenuItem
 import android.widget.Toast
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.annotation.VisibleForTesting
 import androidx.appcompat.widget.Toolbar
 import androidx.camera.core.CameraSelector
 import androidx.camera.core.ExperimentalGetImage
@@ -34,6 +35,7 @@ import xyz.nekobyte.nekobox.R
 import xyz.nekobyte.nekobox.database.DataStore
 import xyz.nekobyte.nekobox.database.ProfileManager
 import xyz.nekobyte.nekobox.databinding.LayoutScannerBinding
+import xyz.nekobyte.nekobox.fmt.tailcat.TailcatBean
 import xyz.nekobyte.nekobox.group.RawUpdater
 import xyz.nekobyte.nekobox.ktx.*
 import java.util.concurrent.ExecutorService
@@ -61,6 +63,20 @@ class ScannerActivity : ThemedActivity() {
 
     private val finished = AtomicBoolean(false)
     private val importedN = AtomicInteger(0)
+
+    @VisibleForTesting
+    internal val importedTailcat = AtomicBoolean(false)
+
+    // A Tailcat profile is looked after on its own screen. Opened once every picked image is read (MainActivity's start
+    // ends this activity), and only while the scanner is still in front: one closed meanwhile has saved the profile and
+    // opens nothing.
+    @VisibleForTesting
+    internal fun finishImport() {
+        if (importedTailcat.get() && !isFinishing && lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) {
+            startActivity(Intent(this, MainActivity::class.java).setAction(TailcatFragment.ACTION_OPEN))
+        }
+        finish()
+    }
 
     private val requestCamera = registerForActivityResult(
         ActivityResultContracts.RequestPermission(),
@@ -168,7 +184,7 @@ class ScannerActivity : ThemedActivity() {
                     // the "N profile(s)" toast (finishing first raced the background import).
                     runOnDefaultDispatcher {
                         importText(text)
-                        onMainDispatcher { finish() }
+                        onMainDispatcher { finishImport() }
                     }
                 }
             }
@@ -240,7 +256,7 @@ class ScannerActivity : ThemedActivity() {
             } finally {
                 // Only finish once the import actually completed (importText is awaited
                 // above) and at least one profile was created.
-                if (imported > 0) onMainDispatcher { finish() }
+                if (imported > 0) onMainDispatcher { finishImport() }
             }
         }
     }
@@ -299,6 +315,7 @@ class ScannerActivity : ThemedActivity() {
             // One payload is one batch: all of it is stored, or none and the reason is shown.
             ProfileManager.createProfiles(currentGroupId, results)
             importedN.addAndGet(results.size)
+            if (results.any { it is TailcatBean }) importedTailcat.set(true)
             results.size
         } else {
             onMainDispatcher {
