@@ -379,6 +379,29 @@ class TailcatScreensDeviceTest {
             onCard("Mac", hasText(context.getString(R.string.tailcat_key))).performClick()
             await("the copied key") { clip() == (mac.tailcatBean!!.clientPublicKey to false) }
 
+            // The apps' row opens one picker with the profile's list, even when tapped twice; its answer, kept when the
+            // picker is rebuilt, lands in that profile, and the editors' draft is left alone.
+            DataStore.routePackages = "editor.draft"
+            val apps = onCard("Mac", hasText(context.resources.getQuantityString(R.plurals.route_words_apps, 1, 1)))
+            apps.performClick()
+            apps.performClick()
+            await("the picker") { resumed() is AppListActivity }
+            settle()
+            assertEquals(1, pickers().size)
+            val picker = resumed() as AppListActivity
+            instrumentation.runOnMainSync {
+                val clear = PopupMenu(picker, picker.window.decorView).apply { menuInflater.inflate(R.menu.app_list_menu, menu) }.menu.findItem(R.id.action_clear_selections)
+                picker.onOptionsItemSelected(clear)
+            }
+            settle()
+            instrumentation.runOnMainSync { picker.recreate() }
+            await("the rebuilt picker") { (resumed() as? AppListActivity)?.let { it !== picker } == true }
+            instrumentation.runOnMainSync { resumed()!!.finish() }
+            await("the picked apps") { (ProfileDatabase.proxyDao.getById(mac.id)!!.requireBean() as TailcatBean).apps.isNullOrEmpty() }
+            assertEquals("editor.draft", DataStore.routePackages)
+            ProfileDatabase.proxyDao.updateBean(mac.id, mac.tailcatBean!!)
+            compose.waitForIdle()
+
             // A profile that changed between the card and the confirmation is not shared.
             onCard("Mac", hasContentDescription(context.getString(R.string.more_options))).performClick()
             compose.onNodeWithText(context.getString(R.string.tailcat_copy_address), useUnmergedTree = true).performClick()
@@ -640,6 +663,11 @@ class TailcatScreensDeviceTest {
     }
 
     private fun <A : android.app.Activity> snackbar(scenario: ActivityScenario<A>) = scenario.text(com.google.android.material.R.id.snackbar_text)
+
+    // Every app picker alive, whatever its stage.
+    private fun pickers() = onMain {
+        Stage.values().flatMap { ActivityLifecycleMonitorRegistry.getInstance().getActivitiesInStage(it) }.filterIsInstance<AppListActivity>().distinct()
+    }
 
     private fun resumed() = onMain { ActivityLifecycleMonitorRegistry.getInstance().getActivitiesInStage(Stage.RESUMED).firstOrNull() }
 

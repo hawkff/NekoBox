@@ -47,6 +47,12 @@ class AppListActivity : ThemedActivity() {
     companion object {
         private const val SWITCH = "switch"
 
+        /**
+         * The packages to start from, one a line. A caller that passes it gets the picked list back in the result under
+         * the same key, and the editors' draft (DataStore.routePackages) is left alone.
+         */
+        const val EXTRA_PACKAGES = "xyz.nekobyte.nekobox.AppListActivity.PACKAGES"
+
         private val cachedApps
             get() = PackageCache.installedPackages.toMutableMap().apply {
                 remove(BuildConfig.APPLICATION_ID)
@@ -92,7 +98,7 @@ class AppListActivity : ThemedActivity() {
 
         override fun onClick(v: View?) {
             if (isProxiedApp(item)) proxiedUids.delete(item.uid) else proxiedUids[item.uid] = true
-            DataStore.routePackages = apps.filter { isProxiedApp(it) }
+            selection = apps.filter { isProxiedApp(it) }
                 .joinToString("\n") { it.packageName }
             appsAdapter.notifyItemRangeChanged(0, appsAdapter.itemCount, SWITCH)
         }
@@ -171,7 +177,22 @@ class AppListActivity : ThemedActivity() {
         }
     }
 
-    private fun initProxiedUids(str: String = DataStore.routePackages) {
+    // The list of a caller that passed EXTRA_PACKAGES, kept with this screen's state; null: the editors' draft.
+    @Volatile
+    private var ownSelection: String? = null
+
+    private var selection: String
+        get() = ownSelection ?: DataStore.routePackages
+        set(value) {
+            if (ownSelection == null) {
+                DataStore.routePackages = value
+            } else {
+                ownSelection = value
+                setResult(RESULT_OK, Intent().putExtra(EXTRA_PACKAGES, value))
+            }
+        }
+
+    private fun initProxiedUids(str: String = selection) {
         proxiedUids.clear()
         val apps = cachedApps
         for (line in str.lineSequence()) {
@@ -214,6 +235,10 @@ class AppListActivity : ThemedActivity() {
                 }
             startActivity(intent)
         }
+
+        ownSelection = savedInstanceState?.getString(EXTRA_PACKAGES) ?: intent.getStringExtra(EXTRA_PACKAGES)
+        // A restored screen answers with what was picked before.
+        if (savedInstanceState?.containsKey(EXTRA_PACKAGES) == true) selection = ownSelection!!
 
         setSupportActionBar(binding.toolbar)
         supportActionBar?.apply {
@@ -262,7 +287,7 @@ class AppListActivity : ThemedActivity() {
                             proxiedUids[app.uid] = true
                         }
                     }
-                    DataStore.routePackages = apps.filter { isProxiedApp(it) }
+                    selection = apps.filter { isProxiedApp(it) }
                         .joinToString("\n") { it.packageName }
                     apps = apps.sortedWith(compareBy({ !isProxiedApp(it) }, { it.name.toString() }))
                     onMainDispatcher {
@@ -276,7 +301,7 @@ class AppListActivity : ThemedActivity() {
             R.id.action_clear_selections -> {
                 runOnDefaultDispatcher {
                     proxiedUids.clear()
-                    DataStore.routePackages = ""
+                    selection = ""
                     apps = apps.sortedWith(compareBy({ !isProxiedApp(it) }, { it.name.toString() }))
                     onMainDispatcher {
                         applyFilter()
@@ -285,7 +310,7 @@ class AppListActivity : ThemedActivity() {
             }
 
             R.id.action_export_clipboard -> {
-                val success = NekoBox.trySetPrimaryClip("false\n${DataStore.routePackages}")
+                val success = NekoBox.trySetPrimaryClip("false\n$selection")
                 Snackbar.make(
                     binding.list,
                     if (success) R.string.action_export_msg else R.string.action_export_err,
@@ -302,7 +327,7 @@ class AppListActivity : ThemedActivity() {
                     try {
                         // One package a line, as the lists keep them: pasted text brings spaces and blank lines.
                         val apps = if (i < 0) "" else proxiedAppString.substring(i + 1).lineSequence().map { it.trim() }.filter { it.isNotEmpty() }.joinToString("\n")
-                        DataStore.routePackages = apps
+                        selection = apps
                         Snackbar.make(
                             binding.list,
                             R.string.action_import_msg,
@@ -331,6 +356,11 @@ class AppListActivity : ThemedActivity() {
         if (binding.toolbar.isOverflowMenuShowing) binding.toolbar.hideOverflowMenu() else binding.toolbar.showOverflowMenu()
     } else {
         super.onKeyUp(keyCode, event)
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        ownSelection?.let { outState.putString(EXTRA_PACKAGES, it) }
     }
 
     override fun onDestroy() {

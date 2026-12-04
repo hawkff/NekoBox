@@ -104,13 +104,12 @@ class TailcatFragment : ComposeToolbarFragment() {
 
     override val barActions = listOf(BarAction(R.drawable.ic_add, R.string.add) { adding = true })
 
-    // The profile whose apps the picker shows, its settings when the picker opened, and the drafts' store it wrote to.
-    // The drafts end with the process: a picker that comes back to another one has nothing to save.
+    // The one app picker open from a card: the profile it was opened for (0: none) and its settings as the card showed
+    // them. The picked list comes back in the picker's result.
     private var appsOf = 0L
     private var appsFrom: ByteArray? = null
-    private var appsDrafts: String? = null
 
-    private val pickApps = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { savePickedApps() }
+    private val pickApps = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { savePickedApps(it.data?.getStringExtra(AppListActivity.EXTRA_PACKAGES)) }
 
     private val importFile = registerForActivityResult(ActivityResultContracts.GetContent()) { file ->
         if (file != null) {
@@ -124,9 +123,8 @@ class TailcatFragment : ComposeToolbarFragment() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         savedInstanceState?.let {
-            appsOf = it.getLong(APPS_OF)
             appsFrom = it.getByteArray(APPS_FROM)
-            appsDrafts = it.getString(APPS_DRAFTS)
+            appsOf = if (appsFrom == null) 0L else it.getLong(APPS_OF)
         }
     }
 
@@ -134,7 +132,6 @@ class TailcatFragment : ComposeToolbarFragment() {
         super.onSaveInstanceState(outState)
         outState.putLong(APPS_OF, appsOf)
         outState.putByteArray(APPS_FROM, appsFrom)
-        outState.putString(APPS_DRAFTS, appsDrafts)
     }
 
     @Composable
@@ -161,7 +158,7 @@ class TailcatFragment : ComposeToolbarFragment() {
     private fun onEvent(event: TailcatEvent) {
         when (event) {
             is TailcatEvent.Edit -> startActivity(Intent(requireContext(), TailcatSettingsActivity::class.java).putExtra(ProfileSettingsActivity.EXTRA_PROFILE_ID, event.id))
-            is TailcatEvent.Apps -> pickApps(event.id)
+            is TailcatEvent.Apps -> pickApps(event.card)
             is TailcatEvent.Key -> if (event.publicKey.isEmpty()) createKey(event.id) else copyKey(event.publicKey)
             is TailcatEvent.CopyAddress -> shareAddress(event.card) { if (NekoBox.trySetPrimaryClip(it, sensitive = true)) say(getString(R.string.tailcat_address_copied)) }
             is TailcatEvent.ShowCode -> shareAddress(event.card) { QRCodeDialog(it, event.card.name, secure = true).showAllowingStateLoss(childFragmentManager) }
@@ -240,25 +237,22 @@ class TailcatFragment : ComposeToolbarFragment() {
         }
     }
 
-    private fun pickApps(id: Long) {
-        lifecycleScope.launch {
-            val bean = withContext(Dispatchers.IO) { ProfileDatabase.proxyDao.getById(id)?.requireBean() as? TailcatBean } ?: return@launch
-            // AppListActivity picks in the editors' draft of the app list.
-            DataStore.routePackages = bean.apps.orEmpty().joinToString("\n")
-            appsOf = id
-            appsFrom = bean.digest()
-            appsDrafts = DataStore.profileCacheStoreId
-            pickApps.launch(Intent(requireContext(), AppListActivity::class.java))
-        }
+    private fun pickApps(card: TailcatCard) {
+        if (appsOf != 0L) return
+        appsOf = card.id
+        appsFrom = card.digest.hexToByteArray()
+        pickApps.launch(Intent(requireContext(), AppListActivity::class.java).putExtra(AppListActivity.EXTRA_PACKAGES, card.apps.joinToString("\n")))
     }
 
-    private fun savePickedApps() {
+    // [picked]: the picker's list, null when nothing was picked. Stored only into the profile the picker was opened for,
+    // while it is as the card showed it.
+    private fun savePickedApps(picked: String?) {
         val id = appsOf
-        val from = appsFrom ?: return
-        val drafts = appsDrafts
+        val from = appsFrom
+        appsOf = 0L
         appsFrom = null
-        if (drafts != DataStore.profileCacheStoreId) return
-        val apps = DataStore.routePackages.split('\n').filter { it.isNotBlank() }
+        if (picked == null || from == null) return
+        val apps = picked.split('\n').filter { it.isNotBlank() }
         store(id) { stored -> if (stored.apps.orEmpty() == apps) null else from to stored.clone().apply { this.apps = apps } }
     }
 
@@ -315,7 +309,6 @@ class TailcatFragment : ComposeToolbarFragment() {
 
         private const val APPS_OF = "tailcatAppsOf"
         private const val APPS_FROM = "tailcatAppsFrom"
-        private const val APPS_DRAFTS = "tailcatAppsDrafts"
     }
 }
 
@@ -329,7 +322,7 @@ data class TailcatCard(val id: Long, val digest: String, val name: String, val a
 /** What the Tailcat screen asks its host to do. */
 sealed interface TailcatEvent {
     data class Edit(val id: Long) : TailcatEvent
-    data class Apps(val id: Long) : TailcatEvent
+    data class Apps(val card: TailcatCard) : TailcatEvent
     data class Key(val id: Long, val publicKey: String) : TailcatEvent
     data class CopyAddress(val card: TailcatCard) : TailcatEvent
     data class ShowCode(val card: TailcatCard) : TailcatEvent
@@ -410,7 +403,7 @@ private fun TailcatProfileCard(card: TailcatCard, vpnOn: Boolean, reason: String
                 style = MaterialTheme.typography.bodyMedium,
             )
         }
-        CardRow(R.drawable.ic_apps, { onEvent(TailcatEvent.Apps(card.id)) }) {
+        CardRow(R.drawable.ic_apps, { onEvent(TailcatEvent.Apps(card)) }) {
             Text(
                 if (card.apps.isEmpty()) stringResource(R.string.tailcat_apps_none) else pluralStringResource(R.plurals.route_words_apps, card.apps.size, card.apps.size),
                 Modifier.weight(1f),
