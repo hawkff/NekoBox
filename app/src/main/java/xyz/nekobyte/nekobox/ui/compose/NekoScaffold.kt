@@ -54,7 +54,6 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.max
 import xyz.nekobyte.nekobox.R
 import xyz.nekobyte.nekobox.ktx.getColorAttr
 import xyz.nekobyte.nekobox.ktx.resolveStyle
@@ -62,8 +61,8 @@ import xyz.nekobyte.nekobox.ktx.resolveStyle
 /**
  * A drawer screen: its top bar with the drawer button and title, and the content below it. With liquid glass the
  * content fills the screen and scrolls beneath the floating bar, as the View screens do (ToolbarFragment). The content
- * gets the padding that keeps it clear of the bar, the navigation bar and the shell's [bottomRoom] (the connect button
- * and the stats bar, when they show over this screen); it scrolls into that padding.
+ * gets the padding that keeps it clear of the bar, the navigation bar and, above that, the shell's [bottomRoom] (the
+ * connect button and the stats bar, when they show over this screen); it scrolls into that padding.
  */
 @Composable
 fun NekoScaffold(
@@ -76,7 +75,8 @@ fun NekoScaffold(
     val colors = remember(context) { BarColors.of(context) }
     val barHeight = with(LocalDensity.current) { remember(context) { context.actionBarSize() }.toDp() }
     val top = WindowInsets.systemBars.union(WindowInsets.displayCutout).only(WindowInsetsSides.Top)
-    val bottom = max(WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding(), bottomRoom)
+    // The shell lifts the connect button and the stats bar above the navigation bar, so the room comes on top of it.
+    val bottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding() + bottomRoom
     val glass = rememberGlassHost()
     // The stats bar slides away while the content scrolls, as it does over the View screens.
     val scrolling = Modifier.nestedScroll(rememberNestedScrollInteropConnection())

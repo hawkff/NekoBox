@@ -14,11 +14,13 @@ import androidx.compose.ui.test.assertHasClickAction
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasContentDescription
+import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.v2.createEmptyComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipeUp
 import androidx.core.view.children
@@ -35,6 +37,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import xyz.nekobyte.nekobox.NekoBox
 import xyz.nekobyte.nekobox.R
+import xyz.nekobyte.nekobox.bg.BaseService
 import xyz.nekobyte.nekobox.database.DataStore
 import xyz.nekobyte.nekobox.ui.compose.APP_BAR
 import xyz.nekobyte.nekobox.ui.compose.GLASS_BAR
@@ -134,6 +137,40 @@ class AboutScreenDeviceTest {
                 val top = IntArray(2).also { at -> button.getLocationInWindow(at) }[1]
                 assertTrue("the cat ends at ${cat.bottom}, under the button at $top", cat.bottom <= top)
             }
+        }
+    }
+
+    /** Connected, the stats bar shows under the connect button; scrolled to its end without hiding it, the page ends above both. */
+    @Test
+    fun thePageEndsAboveTheShownStatsBar() {
+        DataStore.showBottomBar = true
+        val saved = DataStore.serviceState
+        // Connected as far as the screens can tell; the stopped service sends no new state during the test.
+        DataStore.serviceState = BaseService.State.Connected
+        try {
+            ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+                for (screen in listOf(R.id.nav_configuration, R.id.nav_about)) {
+                    scenario.onActivity { it.displayFragmentWithId(screen) }
+                    compose.waitForIdle()
+                    instrumentation.waitForIdleSync()
+                    Thread.sleep(1000)
+                }
+                // Through the page's scroll action, not a fling: the bar stays where it is.
+                compose.onNodeWithTag(ABOUT_PAGE).performScrollToNode(hasTestTag(ABOUT_CAT))
+                compose.waitForIdle()
+                compose.onNodeWithTag(ABOUT_CAT).assertIsDisplayed()
+                val cat = compose.onNodeWithTag(ABOUT_CAT).fetchSemanticsNode().boundsInWindow
+                scenario.onActivity {
+                    val bar = it.findViewById<View>(R.id.stats)
+                    assertTrue("the stats bar shows", bar.isShown && bar.translationY == 0f)
+                    for (view in listOf(bar, it.findViewById<View>(R.id.fab))) {
+                        val top = IntArray(2).also { at -> view.getLocationInWindow(at) }[1]
+                        assertTrue("the cat ends at ${cat.bottom}, under ${it.resources.getResourceEntryName(view.id)} at $top", cat.bottom <= top)
+                    }
+                }
+            }
+        } finally {
+            DataStore.serviceState = saved
         }
     }
 
