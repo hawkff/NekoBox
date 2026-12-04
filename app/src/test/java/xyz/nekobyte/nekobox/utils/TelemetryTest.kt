@@ -2,8 +2,6 @@ package xyz.nekobyte.nekobox.utils
 
 import android.app.Application
 import android.content.pm.PackageManager
-import androidx.preference.PreferenceManager
-import androidx.preference.SwitchPreference
 import androidx.room.Room
 import com.google.gson.JsonParser
 import com.posthog.PersonProfiles
@@ -45,6 +43,8 @@ import xyz.nekobyte.nekobox.fmt.ConfigBuilderTestEnv
 import xyz.nekobyte.nekobox.fmt.tailcat.TailcatBean
 import xyz.nekobyte.nekobox.fmt.v2ray.VMessBean
 import xyz.nekobyte.nekobox.ktx.applyDefaultValues
+import xyz.nekobyte.nekobox.ui.SettingKind
+import xyz.nekobyte.nekobox.ui.readSettingsSchema
 import java.io.File
 import java.io.IOException
 import java.time.Duration
@@ -82,22 +82,19 @@ class TelemetryTest {
     }
 
     @Test
-    fun switchDefaultsOffAndPersistsTheChoiceAcrossInflation() {
+    fun switchDefaultsOffAndPersistsTheChoice() {
         val context = RuntimeEnvironment.getApplication()
+        val row = readSettingsSchema(context, R.xml.settings_advanced).single { it.key == Key.HELP_TO_IMPROVE }
+        assertEquals(SettingKind.SWITCH, row.kind)
         val db = Room.inMemoryDatabaseBuilder(context, PublicDatabase::class.java).allowMainThreadQueries().build()
         try {
             val store = RoomPreferenceDataStore(db.keyValuePairDao())
-            fun preference(): SwitchPreference {
-                val manager = PreferenceManager(context).apply { preferenceDataStore = store }
-                val screen = manager.inflateFromResource(context, R.xml.settings_advanced, null)
-                return requireNotNull(screen.findPreference(Key.HELP_TO_IMPROVE))
-            }
-            assertFalse(preference().isChecked)
-            preference().isChecked = true
-            assertTrue(store.getBoolean(Key.HELP_TO_IMPROVE, false))
-            assertTrue(preference().isChecked)
-            preference().isChecked = false
-            assertFalse(preference().isChecked)
+            fun shown() = store.getBoolean(Key.HELP_TO_IMPROVE, row.default.toBoolean())
+            assertFalse(shown())
+            store.putBoolean(Key.HELP_TO_IMPROVE, true)
+            assertTrue(shown())
+            store.putBoolean(Key.HELP_TO_IMPROVE, false)
+            assertFalse(shown())
         } finally {
             db.close()
         }

@@ -13,15 +13,21 @@ import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertHasNoClickAction
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.assertIsSelected
+import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasContentDescription
+import androidx.compose.ui.test.hasScrollAction
+import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.isDialog
 import androidx.compose.ui.test.junit4.v2.createEmptyComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollToNode
+import androidx.compose.ui.test.performTextReplacement
 import androidx.fragment.app.FragmentActivity
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -207,6 +213,40 @@ class SettingsScreenTest {
             DataStore.glassOpacity = "${Glass.DEFAULT_OPACITY}"
             DataStore.glassBlur = "${Glass.DEFAULT_BLUR_DP}"
         }
+    }
+
+    @Test
+    fun mtusCustomRowTakesAnyNumberInItsRange() {
+        DataStore.mtu = 1500
+        settings(R.string.settings_connection)
+        inView(hasText(app.getString(R.string.mtu)) and hasClickAction()).performClick()
+        compose.onNode(hasText(app.getString(R.string.mtu_custom)) and SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.RadioButton)).performClick()
+        val ok = hasText(app.getString(android.R.string.ok)) and hasClickAction()
+        compose.onNode(hasSetTextAction()).performTextReplacement("999")
+        compose.onNode(ok).assertIsNotEnabled()
+        compose.onNode(hasSetTextAction()).performTextReplacement("1400")
+        compose.onNode(ok).assertIsEnabled().performClick()
+        assertEquals(1400, DataStore.mtu)
+        // Typed in, it shows as Custom.
+        inView(hasText(app.getString(R.string.mtu)) and hasText("1400")).performClick()
+        compose.onNode(hasText(app.getString(R.string.mtu_custom)) and SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.RadioButton)).assertIsSelected()
+    }
+
+    @Test
+    fun theThemePickerSavesANamedThemeOrALegacyColor() {
+        DataStore.appTheme = Theme.DARK_HIGH_CONTRAST
+        settings(R.string.settings_appearance)
+        inView(hasText(app.getString(R.string.theme)) and hasClickAction()).performClick()
+        compose.onNode(hasText(app.getString(R.string.theme_nord)) and hasClickAction()).performClick()
+        compose.waitForIdle()
+        assertEquals(Theme.NORD, DataStore.appTheme)
+        inView(hasText(app.getString(R.string.theme)) and hasClickAction()).performClick()
+        val legacy = hasText(app.getString(R.string.theme_classic_colors)) and hasClickAction()
+        compose.onNode(hasScrollAction() and hasAnyAncestor(isDialog())).performScrollToNode(legacy)
+        compose.onNode(legacy).performClick()
+        compose.onNode(hasContentDescription(app.getString(R.string.theme_classic_color_swatch, Theme.PINK))).performClick()
+        compose.waitForIdle()
+        assertEquals(Theme.PINK, DataStore.appTheme)
     }
 
     @Test

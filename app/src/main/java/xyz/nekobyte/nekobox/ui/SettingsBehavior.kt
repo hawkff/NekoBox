@@ -50,6 +50,8 @@ import xyz.nekobyte.nekobox.ktx.onMainDispatcher
 import xyz.nekobyte.nekobox.ktx.runOnDefaultDispatcher
 import xyz.nekobyte.nekobox.ui.compose.ChoiceDialog
 import xyz.nekobyte.nekobox.ui.compose.ChoiceRow
+import xyz.nekobyte.nekobox.ui.compose.ConfirmDialog
+import xyz.nekobyte.nekobox.ui.compose.NumberDialog
 import xyz.nekobyte.nekobox.ui.compose.SectionHeader
 import xyz.nekobyte.nekobox.ui.compose.SettingRow
 import xyz.nekobyte.nekobox.ui.compose.SwitchRow
@@ -107,6 +109,9 @@ private val RECREATES = setOf(Key.MATERIAL_YOU, Key.LIQUID_GLASS, Key.GLASS_OPAC
 
 // The local proxy's port: up to five digits.
 private const val PORT_DIGITS = 5
+
+// The MTU list's last value, which asks for a number.
+private const val MTU_CUSTOM = "custom"
 
 /**
  * What each setting of the Settings screen does besides being saved, by its key: what it asks first, what it changes at
@@ -328,9 +333,11 @@ internal class SettingsBehavior(private val fragment: SettingsFragment) {
 
             Key.GPS_SPOOFING_REMOVE -> askToRemoveSimulatedLocation()
 
-            Key.LOG_BUF_SIZE -> numberDialog(context, title, logBufferSize(), 50..16_384) {
-                DataStore.logBufSize = it
-                fragment.needRestart()
+            Key.LOG_BUF_SIZE -> show {
+                NumberDialog(title, logBufferSize(), 50..16_384, dismiss) {
+                    DataStore.logBufSize = it
+                    fragment.needRestart()
+                }
             }
 
             "resetSettings" -> confirmReset()
@@ -360,13 +367,21 @@ internal class SettingsBehavior(private val fragment: SettingsFragment) {
                     ) { change(item, it) }
                 }
 
-                SettingKind.MTU -> pickMtu(context, title, item.entries, item.values, item.entrySummaries, value as String) { change(item, it) }
+                // A value not in the list was typed in: its row is Custom, the last one, which asks for any number.
+                SettingKind.MTU -> show {
+                    val rows = item.entries.mapIndexed { index, name -> ChoiceRow(name, item.entrySummaries?.getOrNull(index)) }
+                    val checked = item.values.indexOf(value).takeIf { it >= 0 } ?: item.values.lastIndex
+                    ChoiceDialog(title, rows, checked, dismiss) { index ->
+                        if (item.values[index] != MTU_CUSTOM) return@ChoiceDialog change(item, item.values[index])
+                        show { NumberDialog(title, (value as String).toIntOrNull() ?: 1500, 1000..10000, dismiss) { change(item, it.toString()) } }
+                    }
+                }
 
-                SettingKind.THEME -> showThemePicker(context, title, ::pickTheme)
+                SettingKind.THEME -> show { ThemeDialog(title, dismiss, ::pickTheme) }
 
-                SettingKind.LAUNCHER_ICON -> pickLauncherIcon(context, title) { iconChanges++ }
+                SettingKind.LAUNCHER_ICON -> show { LauncherIconDialog(title) }
 
-                SettingKind.URL_TEST -> urlTestDialog(context, title)
+                SettingKind.URL_TEST -> show { UrlTestDialog(title, dismiss) }
 
                 SettingKind.CONFIG -> fragment.startActivity(
                     Intent(context, ConfigEditActivity::class.java).putExtra("useConfigStore", "1").putExtra("key", item.key),
@@ -374,6 +389,41 @@ internal class SettingsBehavior(private val fragment: SettingsFragment) {
 
                 else -> Unit
             }
+        }
+    }
+
+    /** The app icon picker: the icons with their previews; a change asks first. */
+    @Composable
+    private fun LauncherIconDialog(title: String) {
+        val icons = LauncherIcon.entries
+        val current = remember { LauncherIcon.current(context) }
+        val rows = icons.map { ChoiceRow(stringResource(it.label), it.summary?.let { summary -> stringResource(summary) }, drawablePainter(it.icon, 48.dp)) }
+        ChoiceDialog(title, rows, icons.indexOf(current), dismiss) { index ->
+            val picked = icons[index]
+            // Picking the icon shown again puts every alias back as it should be.
+            if (picked == current) return@ChoiceDialog applyLauncherIcon(picked)
+            show {
+                ConfirmDialog(
+                    stringResource(R.string.launcher_icon_change_title),
+                    stringResource(R.string.launcher_icon_change_message),
+                    stringResource(R.string.launcher_icon_change),
+                    dismiss,
+                ) { applyLauncherIcon(picked) }
+            }
+        }
+    }
+
+    // Off the main thread: a switch waits for the one under way, or for the reconciliation at start.
+    private fun applyLauncherIcon(picked: LauncherIcon) {
+        val app = context.applicationContext
+        runOnDefaultDispatcher {
+            val switched = picked.trySelect(app)
+            onMainDispatcher {
+                if (!switched && fragment.isAdded) fragment.snackbar(R.string.launcher_icon_change_failed).show()
+                iconChanges++
+            }
+            // Pinned profile shortcuts name the launcher entry they belong to.
+            migratePinnedProfileShortcuts(app)
         }
     }
 

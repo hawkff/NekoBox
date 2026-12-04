@@ -144,8 +144,9 @@ fun ChoiceDialog(title: String?, rows: List<ChoiceRow>, checked: Int, onDismiss:
 }
 
 /**
- * A text in a dialog, under [message] when there is one. OK saves it through [onSave]; [numeric] takes digits only, up
- * to [maxLength]; [multiline] gives a box of several lines.
+ * A text in a dialog, under [message] when there is one. OK saves it through [onSave], and stays off while [valid] says
+ * no; [helper] explains under the field what it takes. [numeric] takes digits only, up to [maxLength]; [multiline]
+ * gives a box of several lines.
  */
 @Composable
 fun TextDialog(
@@ -156,6 +157,8 @@ fun TextDialog(
     multiline: Boolean = false,
     numeric: Boolean = false,
     maxLength: Int = Int.MAX_VALUE,
+    helper: String? = null,
+    valid: (String) -> Boolean = { true },
     onSave: (String) -> Unit,
 ) {
     var value by rememberSaveable(stateSaver = TextFieldValue.Saver) { mutableStateOf(TextFieldValue(initial, TextRange(initial.length))) }
@@ -164,7 +167,7 @@ fun TextDialog(
         title,
         {
             DialogButton(stringResource(android.R.string.cancel), onClick = onDismiss)
-            DialogButton(stringResource(android.R.string.ok)) {
+            DialogButton(stringResource(android.R.string.ok), valid(value.text)) {
                 onDismiss()
                 onSave(value.text)
             }
@@ -180,10 +183,42 @@ fun TextDialog(
                 singleLine = !multiline,
                 minLines = if (multiline) 4 else 1,
                 maxLines = if (multiline) 12 else 1,
+                supportingText = helper?.let { { Text(it) } },
                 keyboardOptions = KeyboardOptions(autoCorrectEnabled = false, keyboardType = if (numeric) KeyboardType.Number else KeyboardType.Text),
             )
         }
         LaunchedEffect(Unit) { focus.requestFocus() }
+    }
+}
+
+/** Asks for a whole number in [range]; OK stays off until the field holds one. */
+@Composable
+fun NumberDialog(title: String?, current: Int, range: IntRange, onDismiss: () -> Unit, onSave: (Int) -> Unit) = TextDialog(
+    title,
+    null,
+    current.toString(),
+    onDismiss,
+    numeric = true,
+    maxLength = 6,
+    helper = stringResource(R.string.number_range, range.first, range.last),
+    valid = { it.toIntOrNull() in range },
+) { onSave(it.toInt()) }
+
+/** Asks before [confirm] does something: [message], Cancel, and [confirm] doing [onConfirm]. */
+@Composable
+fun ConfirmDialog(title: String?, message: String, confirm: String, onDismiss: () -> Unit, onConfirm: () -> Unit) {
+    NekoDialog(
+        onDismiss,
+        title,
+        {
+            DialogButton(stringResource(android.R.string.cancel), onClick = onDismiss)
+            DialogButton(confirm) {
+                onDismiss()
+                onConfirm()
+            }
+        },
+    ) {
+        Text(message, Modifier.padding(horizontal = 24.dp), MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium)
     }
 }
 
