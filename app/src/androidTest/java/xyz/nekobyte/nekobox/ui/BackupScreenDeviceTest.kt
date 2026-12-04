@@ -7,6 +7,7 @@ import android.graphics.Bitmap
 import android.os.Bundle
 import android.os.Parcel
 import android.os.SystemClock
+import androidx.appcompat.app.AppCompatDelegate
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.hasClickAction
@@ -14,6 +15,7 @@ import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.v2.createEmptyComposeRule
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextReplacement
 import androidx.lifecycle.Lifecycle
 import androidx.test.core.app.ActivityScenario
@@ -29,6 +31,8 @@ import org.junit.runner.RunWith
 import xyz.nekobyte.nekobox.R
 import xyz.nekobyte.nekobox.api.ApiUi
 import xyz.nekobyte.nekobox.bg.AutoBackupWorker
+import xyz.nekobyte.nekobox.database.DataStore
+import xyz.nekobyte.nekobox.utils.Theme
 import java.io.File
 
 /**
@@ -52,7 +56,15 @@ class BackupScreenDeviceTest {
             settle()
             runBlocking { ApiUi.navigate("backup") }
             awaitBackup(scenario)
+            // The drawer's items are built once it opens or start-up settles.
+            scenario.onActivity { it.binding.drawerLayout.open() }
+            await("the drawer's items") {
+                var built = false
+                scenario.onActivity { built = it.navigation.menu.size() > 0 }
+                built
+            }
             scenario.onActivity {
+                it.binding.drawerLayout.close()
                 val items = (0 until it.navigation.menu.size()).map { i -> it.navigation.menu.getItem(i).itemId }
                 assertEquals(listOf(R.id.nav_tools, R.id.nav_backup), items.dropWhile { id -> id != R.id.nav_tools }.take(2))
                 assertTrue(it.navigation.menu.findItem(R.id.nav_backup).isChecked)
@@ -146,6 +158,54 @@ class BackupScreenDeviceTest {
             instrumentation.removeMonitor(picker)
         }
     }
+
+    // The screen in the screenshot palettes, glass off and on, at its top and scrolled to its end; with dark, glass off,
+    // also the password dialog.
+    @Test
+    fun theBackupScreenInEachLook() {
+        val saved = listOf(DataStore.appTheme, DataStore.nightTheme)
+        val savedYou = DataStore.materialYou
+        val savedGlass = DataStore.liquidGlass
+        fun look(theme: Int, night: Int, materialYou: Boolean, glass: Boolean) {
+            DataStore.appTheme = theme
+            DataStore.nightTheme = night
+            DataStore.materialYou = materialYou
+            DataStore.liquidGlass = glass
+            Theme.currentNightMode = -1
+            instrumentation.runOnMainSync { AppCompatDelegate.setDefaultNightMode(Theme.getNightMode()) }
+        }
+        try {
+            for ((name, theme, night, materialYou) in listOf(
+                Look("light", Theme.PINK, 2, false),
+                Look("dark", Theme.DARK_HIGH_CONTRAST, 1, false),
+                Look("amoled", Theme.AMOLED, 1, false),
+                Look("nord-material-you", Theme.NORD, 1, true),
+            )) {
+                for (glass in listOf(false, true)) {
+                    look(theme, night, materialYou, glass)
+                    ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+                        settle()
+                        scenario.onActivity { it.displayFragmentWithId(R.id.nav_backup) }
+                        awaitBackup(scenario)
+                        val shot = "screen-$name-glass-${if (glass) "on" else "off"}"
+                        shoot("$shot.png")
+                        compose.onNode(hasText(context.getString(R.string.webdav_settings)) and hasClickAction()).performScrollTo()
+                        shoot("$shot-end.png")
+                        if (name == "dark" && !glass) {
+                            compose.onNode(hasText(context.getString(R.string.action_export_file)) and hasClickAction()).performScrollTo()
+                            openExport()
+                            shoot("password-dialog.png")
+                            compose.onNode(hasText(context.getString(android.R.string.cancel)) and hasClickAction()).performClick()
+                        }
+                    }
+                }
+            }
+        } finally {
+            look(saved[0], saved[1], savedYou, savedGlass)
+        }
+    }
+
+    private data class Look(val name: String, val theme: Int, val night: Int, val materialYou: Boolean)
 
     private fun openExport() {
         compose.onNode(hasText(context.getString(R.string.action_export_file)) and hasClickAction()).performClick()
