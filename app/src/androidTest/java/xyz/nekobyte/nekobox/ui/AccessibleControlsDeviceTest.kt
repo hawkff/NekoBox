@@ -67,6 +67,8 @@ class AccessibleControlsDeviceTest {
             val name = (config.getOrNull(SemanticsProperties.ContentDescription).orEmpty() + config.getOrNull(SemanticsProperties.Text).orEmpty().map { it.text }).joinToString(" ").trim()
             val label = config.getOrNull(SemanticsProperties.TestTag) ?: name.ifBlank { "node ${node.id}" }
             if (name.isBlank()) problems += "$screen: $label has no name"
+            // A control cut off at the screen's edge reports only its visible part: its size is not judged there.
+            if (node.boundsInRoot.width < node.size.width || node.boundsInRoot.height < node.size.height) continue
             // The area a tap answers: Material controls drawn smaller than 48 dp take taps around them.
             val width = (node.touchBoundsInRoot.width / density).roundToInt()
             val height = (node.touchBoundsInRoot.height / density).roundToInt()
