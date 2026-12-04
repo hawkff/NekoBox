@@ -341,6 +341,25 @@ object ProfileManager {
         pruneTailscaleState()
     }
 
+    /**
+     * Deletes the Tailcat profile [id] while it is still as [approved] (its settings' digest) was shown, in one
+     * transaction: a restore or an edit meanwhile, which can put another profile under the id, is never deleted. False
+     * when it changed or is gone.
+     */
+    suspend fun deleteTailcatIfUnchanged(id: Long, approved: ByteArray): Boolean {
+        val groupId = revokingTailcatChanges {
+            ProfileDatabase.instance.runInTransaction(
+                Callable {
+                    val groupId = ProfileDatabase.proxyDao.getById(id)?.groupId
+                    groupId?.takeIf { storedTailcat(id)?.digest()?.contentEquals(approved) == true && ProfileDatabase.proxyDao.deleteById(id) > 0 }
+                },
+            )
+        } ?: return false
+        iterator { onRemoved(groupId, id) }
+        if (ProfileDatabase.proxyDao.countByGroup(groupId) > 1) ProfileDatabase.proxyDao.compactOrder(groupId)
+        return true
+    }
+
     fun getProfile(profileId: Long): ProxyEntity? {
         if (profileId == 0L) return null
         return try {

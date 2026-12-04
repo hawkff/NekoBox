@@ -155,7 +155,7 @@ class TailcatFragment : ComposeToolbarFragment() {
 
     private fun cardOf(profile: ProxyEntity): TailcatCard? {
         val bean = profile.requireBean() as? TailcatBean ?: return null
-        return TailcatCard(profile.id, profile.displayName(), bean.apps.orEmpty(), bean.clientPublicKey.orEmpty(), bean.exitNode == true)
+        return TailcatCard(profile.id, bean.digest().toHexString(), profile.displayName(), bean.apps.orEmpty(), bean.clientPublicKey.orEmpty(), bean.exitNode == true)
     }
 
     private fun onEvent(event: TailcatEvent) {
@@ -163,9 +163,9 @@ class TailcatFragment : ComposeToolbarFragment() {
             is TailcatEvent.Edit -> startActivity(Intent(requireContext(), TailcatSettingsActivity::class.java).putExtra(ProfileSettingsActivity.EXTRA_PROFILE_ID, event.id))
             is TailcatEvent.Apps -> pickApps(event.id)
             is TailcatEvent.Key -> if (event.publicKey.isEmpty()) createKey(event.id) else copyKey(event.publicKey)
-            is TailcatEvent.CopyAddress -> shareAddress(event.id) { address, _ -> if (NekoBox.trySetPrimaryClip(address, sensitive = true)) say(getString(R.string.tailcat_address_copied)) }
-            is TailcatEvent.ShowCode -> shareAddress(event.id) { address, name -> QRCodeDialog(address, name, secure = true).showAllowingStateLoss(childFragmentManager) }
-            is TailcatEvent.Remove -> confirmRemove(event.id, event.name)
+            is TailcatEvent.CopyAddress -> shareAddress(event.card) { if (NekoBox.trySetPrimaryClip(it, sensitive = true)) say(getString(R.string.tailcat_address_copied)) }
+            is TailcatEvent.ShowCode -> shareAddress(event.card) { QRCodeDialog(it, event.card.name, secure = true).showAllowingStateLoss(childFragmentManager) }
+            is TailcatEvent.Remove -> confirmRemove(event.card)
             TailcatEvent.Add -> adding = true
             TailcatEvent.Scan -> startActivity(Intent(requireContext(), ScannerActivity::class.java))
             TailcatEvent.Paste -> NekoBox.getClipboardText().let { text -> import { RawUpdater.parseRaw(text) } }
@@ -183,25 +183,31 @@ class TailcatFragment : ComposeToolbarFragment() {
         (activity as? ThemedActivity)?.snackbar(text)?.show()
     }
 
-    // Whoever gets the address can connect to the computer: it is shared only after the user says so.
-    private fun shareAddress(id: Long, share: (address: String, name: String) -> Unit) {
+    // Whoever gets the address can connect to the computer: it is shared only after the user says so, and only the
+    // profile the card showed. A restore meanwhile can put another profile, of any kind, under its id.
+    private fun shareAddress(card: TailcatCard, share: (address: String) -> Unit) {
         MaterialAlertDialogBuilder(requireContext())
             .setMessage(R.string.tailcat_share_confirm)
             .setPositiveButton(R.string.share) { _, _ ->
                 lifecycleScope.launch {
-                    val profile = withContext(Dispatchers.IO) { ProfileDatabase.proxyDao.getById(id) } ?: return@launch
-                    share(profile.toStdLink(), profile.displayName())
+                    val address = withContext(Dispatchers.IO) {
+                        ProfileDatabase.proxyDao.getById(card.id)?.takeIf { (it.requireBean() as? TailcatBean)?.digest()?.toHexString() == card.digest }?.toStdLink()
+                    }
+                    if (address == null) say(getString(R.string.tailcat_changed_target)) else share(address)
                 }
             }
             .setNegativeButton(android.R.string.cancel, null)
             .show()
     }
 
-    private fun confirmRemove(id: Long, name: String) {
+    private fun confirmRemove(card: TailcatCard) {
         MaterialAlertDialogBuilder(requireContext())
-            .setMessage(getString(R.string.tailcat_remove_confirm, name))
+            .setMessage(getString(R.string.tailcat_remove_confirm, card.name))
             .setPositiveButton(R.string.delete) { _, _ ->
-                lifecycleScope.launch(Dispatchers.IO) { ProfileDatabase.proxyDao.getById(id)?.let { ProfileManager.deleteProfile(it.groupId, id) } }
+                lifecycleScope.launch {
+                    val removed = withContext(Dispatchers.IO) { ProfileManager.deleteTailcatIfUnchanged(card.id, card.digest.hexToByteArray()) }
+                    if (!removed) say(getString(R.string.tailcat_changed_target))
+                }
             }
             .setNegativeButton(android.R.string.cancel, null)
             .show()
@@ -313,18 +319,21 @@ class TailcatFragment : ComposeToolbarFragment() {
     }
 }
 
-/** A Tailcat profile as its card shows it: what it is set to. The address and the private key stay out. */
+/**
+ * A Tailcat profile as its card shows it: what it is set to, and the digest of its settings, which actions confirmed on
+ * the card are checked against. The address and the private key stay out.
+ */
 @Immutable
-data class TailcatCard(val id: Long, val name: String, val apps: List<String>, val publicKey: String, val exitNode: Boolean)
+data class TailcatCard(val id: Long, val digest: String, val name: String, val apps: List<String>, val publicKey: String, val exitNode: Boolean)
 
 /** What the Tailcat screen asks its host to do. */
 sealed interface TailcatEvent {
     data class Edit(val id: Long) : TailcatEvent
     data class Apps(val id: Long) : TailcatEvent
     data class Key(val id: Long, val publicKey: String) : TailcatEvent
-    data class CopyAddress(val id: Long) : TailcatEvent
-    data class ShowCode(val id: Long) : TailcatEvent
-    data class Remove(val id: Long, val name: String) : TailcatEvent
+    data class CopyAddress(val card: TailcatCard) : TailcatEvent
+    data class ShowCode(val card: TailcatCard) : TailcatEvent
+    data class Remove(val card: TailcatCard) : TailcatEvent
     data object Add : TailcatEvent
     data object Scan : TailcatEvent
     data object Paste : TailcatEvent
@@ -432,9 +441,9 @@ private fun CardMenu(card: TailcatCard, onEvent: (TailcatEvent) -> Unit) {
                 open = false
                 onEvent(event)
             }
-            DropdownMenuItem({ Text(stringResource(R.string.tailcat_copy_address)) }, { pick(TailcatEvent.CopyAddress(card.id)) })
-            DropdownMenuItem({ Text(stringResource(R.string.share_qr_nfc)) }, { pick(TailcatEvent.ShowCode(card.id)) })
-            DropdownMenuItem({ Text(stringResource(R.string.delete)) }, { pick(TailcatEvent.Remove(card.id, card.name)) })
+            DropdownMenuItem({ Text(stringResource(R.string.tailcat_copy_address)) }, { pick(TailcatEvent.CopyAddress(card)) })
+            DropdownMenuItem({ Text(stringResource(R.string.share_qr_nfc)) }, { pick(TailcatEvent.ShowCode(card)) })
+            DropdownMenuItem({ Text(stringResource(R.string.delete)) }, { pick(TailcatEvent.Remove(card)) })
         }
     }
 }

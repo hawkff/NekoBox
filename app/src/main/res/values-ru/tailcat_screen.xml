@@ -10,4 +10,5 @@
     <string name="tailcat_empty">Профилей Tailcat пока нет</string>
     <string name="tailcat_guide">Настроить Tailcat</string>
     <string name="tailcat_remove_confirm">Удалить %s?</string>
+    <string name="tailcat_changed_target">Профиль за это время изменился, поэтому ничего не отправлено и не удалено.</string>
 </resources>

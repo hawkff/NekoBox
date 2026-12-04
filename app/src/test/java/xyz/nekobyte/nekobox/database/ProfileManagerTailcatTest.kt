@@ -61,6 +61,26 @@ class ProfileManagerTailcatTest {
 
     private fun stored(id: Long) = ConfigBuilderTestEnv.io { ProfileDatabase.proxyDao.getById(id)!!.requireBean() as TailcatBean }
 
+    // A removal confirmed for one Tailcat profile deletes only that profile as it was shown.
+    @Test
+    fun aConfirmedRemovalDeletesOnlyTheProfileAsShown() {
+        fun exists(id: Long) = ConfigBuilderTestEnv.io { ProfileDatabase.proxyDao.getById(id) } != null
+        fun remove(id: Long, digest: ByteArray) = runBlocking(Dispatchers.IO) { ProfileManager.deleteTailcatIfUnchanged(id, digest) }
+        val mac = runBlocking(Dispatchers.IO) { ProfileManager.createProfile(groupId, bean("test.ssh")) }
+        val shown = stored(mac.id).digest()
+        // Changed since it was shown: kept.
+        ConfigBuilderTestEnv.io { ProfileDatabase.proxyDao.updateBean(mac.id, stored(mac.id).apply { exitNode = true }) }
+        assertFalse(remove(mac.id, shown))
+        assertTrue(exists(mac.id))
+        // Another profile under the id: kept.
+        val socks = ConfigBuilderTestEnv.io { ProfileDatabase.proxyDao.addProxy(ProxyEntity(groupId = groupId).putBean(SOCKSBean().apply { initializeDefaultValues() })) }
+        assertFalse(remove(socks, shown))
+        assertTrue(exists(socks))
+        // As shown: deleted.
+        assertTrue(remove(mac.id, stored(mac.id).digest()))
+        assertFalse(exists(mac.id))
+    }
+
     // Two saves at once with one app: the second sees the first's list.
     @Test
     fun twoSavesAtOnceStoreAnAppOnce() {

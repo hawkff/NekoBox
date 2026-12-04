@@ -10,4 +10,5 @@
     <string name="tailcat_empty">No Tailcat profiles yet</string>
     <string name="tailcat_guide">Set up Tailcat</string>
     <string name="tailcat_remove_confirm">Remove %s?</string>
+    <string name="tailcat_changed_target">This profile changed meanwhile, so nothing was shared or removed.</string>
 </resources>

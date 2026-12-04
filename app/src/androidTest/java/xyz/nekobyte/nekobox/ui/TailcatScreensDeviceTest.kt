@@ -379,6 +379,18 @@ class TailcatScreensDeviceTest {
             onCard("Mac", hasText(context.getString(R.string.tailcat_key))).performClick()
             await("the copied key") { clip() == (mac.tailcatBean!!.clientPublicKey to false) }
 
+            // A profile that changed between the card and the confirmation is not shared.
+            onCard("Mac", hasContentDescription(context.getString(R.string.more_options))).performClick()
+            compose.onNodeWithText(context.getString(R.string.tailcat_copy_address), useUnmergedTree = true).performClick()
+            await("the dialog") { instrumentation.uiAutomation.rootInActiveWindow?.findAccessibilityNodeInfosByText(context.getString(R.string.tailcat_share_confirm))?.isNotEmpty() == true }
+            ProfileDatabase.proxyDao.updateBean(mac.id, mac.tailcatBean!!.clone().apply { exitNode = false })
+            instrumentation.uiAutomation.rootInActiveWindow.findAccessibilityNodeInfosByViewId("android:id/button1").single().performAction(AccessibilityNodeInfo.ACTION_CLICK)
+            await("the refusal") { snackbar(scenario) == context.getString(R.string.tailcat_changed_target) }
+            // The clipboard still holds the key copied above.
+            assertEquals(mac.tailcatBean!!.clientPublicKey, clip()?.first)
+            ProfileDatabase.proxyDao.updateBean(mac.id, mac.tailcatBean!!)
+            compose.waitForIdle()
+
             // The address is shared only after a confirmation, copied as sensitive, and its code shown in a secure window.
             onCard("Mac", hasContentDescription(context.getString(R.string.more_options))).performClick()
             compose.onNodeWithText(context.getString(R.string.tailcat_copy_address), useUnmergedTree = true).performClick()
