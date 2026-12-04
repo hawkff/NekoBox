@@ -7,6 +7,7 @@ import android.os.Bundle
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.state.ToggleableState
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.SemanticsNodeInteraction
 import androidx.compose.ui.test.assert
@@ -231,6 +232,24 @@ class SettingsScreenTest {
         } finally {
             DataStore.serviceState = BaseService.State.Stopped
         }
+    }
+
+    /** Remote DNS is a list, one server a line, as the core reads it: two servers are saved and come back in the editor. */
+    @Test
+    fun remoteDnsTakesOneServerALine() {
+        val servers = "https://dns.example/dns-query\ntls://1.1.1.1"
+        settings(R.string.cag_dns)
+        val row = hasText(app.getString(R.string.remote_dns)) and hasClickAction()
+        inView(row).performClick()
+        // A box of several lines, not a single-line field (56 dp).
+        val height = compose.onNode(hasSetTextAction()).fetchSemanticsNode().size.height / app.resources.displayMetrics.density
+        assertTrue("the editor is $height dp tall", height > 100)
+        compose.onNode(hasSetTextAction()).performTextReplacement(servers)
+        compose.onNode(hasText(app.getString(android.R.string.ok)) and hasClickAction()).performClick()
+        compose.waitForIdle()
+        assertEquals(servers, DataStore.remoteDns)
+        inView(row).performClick()
+        compose.onNode(hasSetTextAction()).assert(SemanticsMatcher.expectValue(SemanticsProperties.EditableText, AnnotatedString(servers)))
     }
 
     @Test

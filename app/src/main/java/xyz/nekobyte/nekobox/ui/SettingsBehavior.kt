@@ -107,6 +107,9 @@ private val RELOADS = setOf(
 // for it when a screen does: the change is saved, then the activity is recreated.
 private val RECREATES = setOf(Key.MATERIAL_YOU, Key.LIQUID_GLASS, Key.GLASS_OPACITY, Key.GLASS_BLUR, Key.SHOW_BOTTOM_BAR)
 
+// Lists, one entry a line: the core reads the resolvers one a line too.
+private val MULTILINE_TEXT = setOf(Key.REMOTE_DNS, Key.DIRECT_DNS, Key.DNS_HOSTS, Key.HTTP_PROXY_BYPASS)
+
 // The local proxy's port: up to five digits.
 private const val PORT_DIGITS = 5
 
@@ -361,7 +364,7 @@ internal class SettingsBehavior(private val fragment: SettingsFragment) {
                         item.dialogMessage,
                         value as String,
                         dismiss,
-                        multiline = item.key == Key.DNS_HOSTS || item.key == Key.HTTP_PROXY_BYPASS,
+                        multiline = item.key in MULTILINE_TEXT,
                         numeric = item.key == Key.MIXED_PORT,
                         maxLength = PORT_DIGITS,
                     ) { change(item, it) }
