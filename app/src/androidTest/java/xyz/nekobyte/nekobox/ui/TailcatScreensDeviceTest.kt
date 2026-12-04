@@ -34,8 +34,10 @@ import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isRoot
 import androidx.compose.ui.test.junit4.v2.createEmptyComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.printToString
 import androidx.core.content.FileProvider
 import androidx.fragment.app.FragmentManager
@@ -103,6 +105,7 @@ class TailcatScreensDeviceTest {
     private var selected = 0L
     private var savedGroup = 0L
     private var savedProxy = 0L
+    private var savedDraft = ""
     private lateinit var mac: ProxyEntity
 
     @Before
@@ -114,6 +117,7 @@ class TailcatScreensDeviceTest {
         PackageCache.awaitLoadSync()
         savedGroup = DataStore.selectedGroup
         savedProxy = DataStore.selectedProxy
+        savedDraft = DataStore.routePackages
         group = ProfileDatabase.groupDao.createGroup(ProxyGroup(name = "Tailcat test", userOrder = 1_000_000L))
         selected = ProfileDatabase.proxyDao.addProxy(
             ProxyEntity(groupId = group, userOrder = 1L).putBean(
@@ -149,6 +153,7 @@ class TailcatScreensDeviceTest {
         ProfileDatabase.groupDao.deleteById(group)
         DataStore.selectedGroup = savedGroup
         DataStore.selectedProxy = savedProxy
+        DataStore.routePackages = savedDraft
     }
 
     private fun label(packageName: String) = context.packageManager.getApplicationLabel(context.packageManager.getApplicationInfo(packageName, 0)).toString()
@@ -485,6 +490,7 @@ class TailcatScreensDeviceTest {
             }
             instrumentation.addMonitor(guide)
             try {
+                compose.onNodeWithTag(TAILCAT_LIST).performScrollToNode(hasText(context.getString(R.string.tailcat_guide)))
                 compose.onNodeWithText(context.getString(R.string.tailcat_guide), useUnmergedTree = true).performClick()
                 await("the guide's start") { guide.seen != null }
             } finally {
@@ -657,7 +663,7 @@ class TailcatScreensDeviceTest {
     @Test
     fun aSubscriptionThatBringsATailcatProfileOpensTheTailcatScreen() {
         TailcatTools.runner = TailcatTools.Runner { command, input -> if (command == "parse") PARSED else bundledTools.run(command, input) }
-        val name = "Tailcat test subscription"
+        val name = "Tailcat test subscription " + System.nanoTime()
         val file = File(File(context.cacheDir, "share").apply { mkdirs() }, "tailcat-subscription.txt").apply { writeText("tcEXAMPLEonlyNOTaREALaddress" + "Fictional0123456789_-".repeat(3)) }
         val content = FileProvider.getUriForFile(context, "${context.packageName}.cache", file)
         val link = Uri.parse("sn://subscription?url=${Uri.encode(content.toString())}&name=${Uri.encode(name)}")
