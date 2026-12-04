@@ -1,0 +1,189 @@
+package xyz.nekobyte.nekobox.ui
+
+import android.app.Activity
+import android.app.Instrumentation
+import android.content.Intent
+import android.graphics.Bitmap
+import android.os.Bundle
+import android.os.Parcel
+import android.os.SystemClock
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.hasClickAction
+import androidx.compose.ui.test.hasSetTextAction
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.junit4.v2.createEmptyComposeRule
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTextReplacement
+import androidx.lifecycle.Lifecycle
+import androidx.test.core.app.ActivityScenario
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.platform.app.InstrumentationRegistry
+import kotlinx.coroutines.runBlocking
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import xyz.nekobyte.nekobox.R
+import xyz.nekobyte.nekobox.api.ApiUi
+import xyz.nekobyte.nekobox.bg.AutoBackupWorker
+import java.io.File
+
+/**
+ * The Backup screen in the drawer, the local API and the failure notification's way to it, and its password dialog:
+ * what OK refuses, the risk tick for an unencrypted export, and a password that stays out of the saved state, is
+ * cleared when the app leaves the screen and does not come back with a recreated screen. Nothing is exported: the file
+ * picker is answered with Cancel.
+ */
+@RunWith(AndroidJUnit4::class)
+class BackupScreenDeviceTest {
+    @get:Rule
+    val compose = createEmptyComposeRule()
+
+    private val instrumentation = InstrumentationRegistry.getInstrumentation()
+    private val context = instrumentation.targetContext
+    private val shots = File(context.getExternalFilesDir(null), "backup-shots").apply { mkdirs() }
+
+    @Test
+    fun theDrawerTheApiAndTheNotificationOpenBackup() {
+        ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+            settle()
+            runBlocking { ApiUi.navigate("backup") }
+            awaitBackup(scenario)
+            scenario.onActivity {
+                val items = (0 until it.navigation.menu.size()).map { i -> it.navigation.menu.getItem(i).itemId }
+                assertEquals(listOf(R.id.nav_tools, R.id.nav_backup), items.dropWhile { id -> id != R.id.nav_tools }.take(2))
+                assertTrue(it.navigation.menu.findItem(R.id.nav_backup).isChecked)
+                it.displayFragmentWithId(R.id.nav_configuration)
+            }
+            settle()
+            scenario.onActivity { instrumentation.callActivityOnNewIntent(it, Intent(it, MainActivity::class.java).setAction(AutoBackupWorker.ACTION_OPEN_BACKUP)) }
+            awaitBackup(scenario)
+        }
+    }
+
+    @Test
+    fun thePasswordDialogRefusesWhatItMustAndKeepsThePasswordNowhere() {
+        val picker = object : Instrumentation.ActivityMonitor() {
+            var asked = 0
+
+            override fun onStartActivity(intent: Intent): Instrumentation.ActivityResult? {
+                if (intent.action != Intent.ACTION_CREATE_DOCUMENT) return null
+                asked++
+                return Instrumentation.ActivityResult(Activity.RESULT_CANCELED, null)
+            }
+        }
+        instrumentation.addMonitor(picker)
+        val marker = "backup-password-marker-" + SystemClock.elapsedRealtime()
+        val password = hasSetTextAction() and hasText(context.getString(R.string.backup_password_hint))
+        val repeat = hasSetTextAction() and hasText(context.getString(R.string.backup_password_repeat))
+        val ok = hasText(context.getString(android.R.string.ok)) and hasClickAction()
+        try {
+            ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+                settle()
+                scenario.onActivity { it.displayFragmentWithId(R.id.nav_backup) }
+                awaitBackup(scenario)
+                shoot("screen.png")
+                openExport()
+                shoot("password.png")
+
+                // Too short, then two that differ: told under the field, the dialog stays.
+                compose.onNode(password).performTextReplacement("short")
+                compose.onNode(ok).performClick()
+                awaitNode(hasText(context.getString(R.string.backup_password_too_short)))
+                compose.onNode(password).performTextReplacement(marker)
+                compose.onNode(repeat).performTextReplacement("$marker-other")
+                compose.onNode(ok).performClick()
+                awaitNode(hasText(context.getString(R.string.backup_password_mismatch)))
+
+                // Unencrypted needs the risk tick.
+                compose.onNode(hasText(context.getString(R.string.backup_export_unencrypted))).performClick()
+                compose.onNode(ok).performClick()
+                awaitNode(hasText(context.getString(R.string.backup_unencrypted_risk_needed)))
+                shoot("risk-needed.png")
+                compose.onNode(hasText(context.getString(R.string.backup_export_unencrypted))).performClick()
+                assertEquals(0, picker.asked)
+
+                // The typed password is in no saved state.
+                compose.onNode(repeat).performTextReplacement(marker)
+                assertEquals(marker.length, length(password))
+                var saved = ByteArray(0)
+                scenario.onActivity { activity ->
+                    val state = Bundle()
+                    instrumentation.callActivityOnSaveInstanceState(activity, state)
+                    saved = Parcel.obtain().run {
+                        writeBundle(state)
+                        marshall().also { recycle() }
+                    }
+                }
+                assertFalse(String(saved, Charsets.UTF_16LE).contains(marker) || String(saved, Charsets.UTF_8).contains(marker))
+
+                // Leaving the app clears both fields.
+                scenario.moveToState(Lifecycle.State.CREATED)
+                scenario.moveToState(Lifecycle.State.RESUMED)
+                compose.waitForIdle()
+                assertEquals(0, length(password))
+                assertEquals(0, length(repeat))
+
+                // A recreated screen does not bring the dialog back.
+                compose.onNode(password).performTextReplacement(marker)
+                scenario.recreate()
+                awaitBackup(scenario)
+                assertTrue(compose.onAllNodes(hasSetTextAction()).fetchSemanticsNodes().isEmpty())
+
+                // A good password reaches the file picker; Cancel there writes nothing.
+                openExport()
+                compose.onNode(password).performTextReplacement(marker)
+                compose.onNode(repeat).performTextReplacement(marker)
+                compose.onNode(ok).performClick()
+                await("the file picker") { picker.asked == 1 }
+                compose.waitForIdle()
+                assertTrue(compose.onAllNodes(hasSetTextAction()).fetchSemanticsNodes().isEmpty())
+            }
+        } finally {
+            instrumentation.removeMonitor(picker)
+        }
+    }
+
+    private fun openExport() {
+        compose.onNode(hasText(context.getString(R.string.action_export_file)) and hasClickAction()).performClick()
+        awaitNode(hasText(context.getString(R.string.backup_password_advice)))
+    }
+
+    // The text a field holds, as its length: a password field shows dots in place of it.
+    private fun length(field: SemanticsMatcher) = compose.onNode(field).fetchSemanticsNode().config[SemanticsProperties.EditableText].text.length
+
+    private fun awaitBackup(scenario: ActivityScenario<MainActivity>) {
+        await("the Backup screen") {
+            var shown = false
+            scenario.onActivity { shown = it.currentScreen() is BackupFragment }
+            shown
+        }
+        awaitNode(hasText(context.getString(R.string.backup_local)))
+    }
+
+    /** Waits until a node, such as one of a dialog, matches [matcher]. */
+    private fun awaitNode(matcher: SemanticsMatcher) = compose.waitUntil(20_000) { compose.onAllNodes(matcher).fetchSemanticsNodes().isNotEmpty() }
+
+    private fun shoot(name: String) {
+        compose.waitForIdle()
+        settle()
+        File(shots, name).outputStream().use { instrumentation.uiAutomation.takeScreenshot().compress(Bitmap.CompressFormat.PNG, 100, it) }
+    }
+
+    private fun settle() {
+        instrumentation.waitForIdleSync()
+        SystemClock.sleep(1_000)
+        instrumentation.waitForIdleSync()
+    }
+
+    private fun await(what: String, condition: () -> Boolean) {
+        val deadline = SystemClock.elapsedRealtime() + 20_000
+        while (!condition()) {
+            check(SystemClock.elapsedRealtime() < deadline) { "Timed out waiting for $what" }
+            SystemClock.sleep(200)
+        }
+    }
+}

@@ -144,6 +144,7 @@ class AccessibleControlsDeviceTest {
             R.id.nav_logcat,
             R.id.nav_connections,
             R.id.nav_tools,
+            R.id.nav_backup,
             R.id.nav_local_api,
             R.id.nav_about,
         )
