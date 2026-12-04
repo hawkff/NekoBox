@@ -202,7 +202,7 @@ internal class SettingsBehavior(private val fragment: SettingsFragment) {
                 enabled = enabled,
                 highlighted = highlighted,
                 // Under Dynamic wallpaper colors are on whatever the switch says: it is not shown, and its value is left.
-                showSwitch = !(key == Key.MATERIAL_YOU && DataStore.appTheme == Theme.DYNAMIC),
+                showSwitch = !(key == Key.MATERIAL_YOU && appTheme() == Theme.DYNAMIC),
             )
 
             SettingKind.TWO_TARGET_SWITCH -> TwoTargetSwitchRow(
@@ -233,16 +233,20 @@ internal class SettingsBehavior(private val fragment: SettingsFragment) {
         // A row that depends on a switch is off while the switch is.
         val dependency = item.dependency?.let { stored(it) { store.getBoolean(it, false) } } ?: true
         return dependency && when (item.key) {
-            // A dark-only theme ignores the night setting; a theme change recreates this screen.
-            Key.NIGHT_THEME -> !Theme.darkOnly()
+            // A dark-only theme ignores the night setting.
+            Key.NIGHT_THEME -> !Theme.darkOnly(appTheme())
 
-            Key.MATERIAL_YOU -> DataStore.appTheme != Theme.DYNAMIC
+            Key.MATERIAL_YOU -> appTheme() != Theme.DYNAMIC
 
             Key.KILL_SWITCH, Key.WEBRTC_LEAK_PROTECTION, Key.GPS_SPOOFING -> vpnMode()
 
             else -> true
         }
     }
+
+    // The theme, followed also when the local API changes it while this screen shows.
+    @Composable
+    private fun appTheme() = stored(Key.APP_THEME) { DataStore.appTheme }
 
     @Composable
     private fun vpnMode() = stored(Key.SERVICE_MODE) { DataStore.serviceMode } == Key.MODE_VPN
@@ -251,9 +255,9 @@ internal class SettingsBehavior(private val fragment: SettingsFragment) {
     private fun summary(item: SettingItem, value: Any?): String? {
         if (item.kind == SettingKind.LAUNCHER_ICON) return stringResource(remember(iconChanges) { LauncherIcon.current(context).label })
         when (item.key) {
-            Key.NIGHT_THEME -> if (Theme.darkOnly()) return stringResource(R.string.night_mode_dark_only)
+            Key.NIGHT_THEME -> if (Theme.darkOnly(appTheme())) return stringResource(R.string.night_mode_dark_only)
 
-            Key.MATERIAL_YOU -> if (DataStore.appTheme == Theme.DYNAMIC) return stringResource(R.string.material_you_dynamic)
+            Key.MATERIAL_YOU -> if (appTheme() == Theme.DYNAMIC) return stringResource(R.string.material_you_dynamic)
 
             // The choice's name alone does not say what it changes, so the summary does.
             Key.TRAFFIC_SNIFFING -> return stringResource(
@@ -275,7 +279,11 @@ internal class SettingsBehavior(private val fragment: SettingsFragment) {
             Key.LOG_BUF_SIZE -> return stringResource(R.string.log_buffer_size_summary, stored(Key.LOG_BUF_SIZE) { logBufferSize() })
 
             // A refusal or a pause stays visible here until automation works again.
-            Key.NETWORK_AUTOMATION -> return stringResource(remember(value, systemReads) { NetworkAutomation.status() })
+            Key.NETWORK_AUTOMATION -> {
+                val paused = stored(Key.NETWORK_AUTOMATION_PAUSED) { DataStore.automationPaused }
+                val blocked = stored(Key.NETWORK_AUTOMATION_BLOCKED) { DataStore.networkAutomationBlocked }
+                return stringResource(remember(value, paused, blocked, systemReads) { NetworkAutomation.status() })
+            }
 
             Key.PROTECTION_ALWAYS_ON, Key.PROTECTION_LOCKDOWN, Key.PROTECTION_BATTERY -> return stringResource(protectionSummary(item.key))
 

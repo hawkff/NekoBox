@@ -267,6 +267,32 @@ class SettingsScreenTest {
         assertEquals(draft, DataStore.dnsHosts)
     }
 
+    /**
+     * The local API switches the theme to Dynamic and pauses automation while the pages show: Material You turns
+     * inert at once, without a recreation, and the automation row says it is paused.
+     */
+    @Test
+    fun rowsFollowTheSettingsTheyDependOnWhenAnotherWriterChangesThem() {
+        DataStore.appTheme = Theme.NORD
+        DataStore.materialYou = false
+        settings(R.string.settings_appearance)
+        switch(R.string.material_you).assertIsEnabled()
+        DataStore.appTheme = Theme.DYNAMIC
+        compose.waitForIdle()
+        compose.onNodeWithText(app.getString(R.string.material_you)).assertIsNotEnabled()
+            .assert(SemanticsMatcher.keyNotDefined(SemanticsProperties.ToggleableState))
+            .assert(hasText(app.getString(R.string.material_you_dynamic)))
+        compose.onNodeWithContentDescription(app.getString(androidx.appcompat.R.string.abc_action_bar_up_description)).performClick()
+        compose.waitForIdle()
+        DataStore.networkAutomation = true
+        inView(hasText(app.getString(R.string.settings_connection)) and hasClickAction()).performClick()
+        compose.waitForIdle()
+        inView(hasText(app.getString(R.string.network_automation)) and hasText(app.getString(R.string.network_automation_summary))).assertExists()
+        DataStore.automationPaused = true
+        compose.waitForIdle()
+        inView(hasText(app.getString(R.string.network_automation)) and hasText(app.getString(R.string.network_automation_paused))).assertExists()
+    }
+
     @Test
     fun mtusCustomRowTakesAnyNumberInItsRange() {
         DataStore.mtu = 1500
