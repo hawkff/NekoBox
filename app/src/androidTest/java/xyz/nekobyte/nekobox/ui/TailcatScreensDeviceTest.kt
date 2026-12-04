@@ -11,6 +11,7 @@ import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.os.Parcel
+import android.os.ParcelFileDescriptor
 import android.os.SystemClock
 import android.view.KeyEvent
 import android.view.View
@@ -570,6 +571,18 @@ class TailcatScreensDeviceTest {
             }
             landed(4)
             shoot("screen-imported.png")
+
+            // A file that cannot be read: a fixed message; neither its name nor the error's text is shown or logged.
+            val marker = "tailcat-unreadable-" + System.nanoTime()
+            instrumentation.uiAutomation.executeShellCommand("logcat -c").close()
+            withPickedFile(Uri.fromFile(File(context.cacheDir, "$marker.txt"))) {
+                compose.onNodeWithContentDescription(context.getString(R.string.add), useUnmergedTree = true).performClick()
+                compose.onNodeWithText(context.getString(R.string.action_import_file), useUnmergedTree = true).performClick()
+            }
+            await("the failure") { snackbar(scenario) == context.getString(R.string.action_import_err) }
+            val log = instrumentation.uiAutomation.executeShellCommand("logcat -d").let { ParcelFileDescriptor.AutoCloseInputStream(it).bufferedReader().readText() }
+            assertFalse(marker in log)
+            assertEquals(4, imported())
         }
 
         // A link opened from elsewhere, after its question.

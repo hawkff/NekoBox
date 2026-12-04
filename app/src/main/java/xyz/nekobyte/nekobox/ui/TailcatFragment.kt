@@ -85,7 +85,6 @@ import xyz.nekobyte.nekobox.ktx.Logs
 import xyz.nekobyte.nekobox.ktx.SubscriptionFoundException
 import xyz.nekobyte.nekobox.ktx.launchCustomTab
 import xyz.nekobyte.nekobox.ktx.readTextBounded
-import xyz.nekobyte.nekobox.ktx.readableMessage
 import xyz.nekobyte.nekobox.ktx.showAllowingStateLoss
 import xyz.nekobyte.nekobox.ui.compose.BarAction
 import xyz.nekobyte.nekobox.ui.profile.ProfileSettingsActivity
@@ -226,11 +225,16 @@ class TailcatFragment : ComposeToolbarFragment() {
                 } catch (_: SubscriptionFoundException) {
                     // A subscription link is not an address: Home imports it.
                     getString(R.string.tailcat_none_found)
+                } catch (e: TailcatIngest.Refused) {
+                    // Its own words, which never repeat an address or a key.
+                    e.message
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: Exception) {
-                    Logs.w(e)
-                    e.readableMessage
+                    // A provider's read error, or a parser's, can name the file or repeat what it holds: neither is shown
+                    // or logged.
+                    Logs.w("Tailcat import failed: ${e.javaClass.name}")
+                    getString(R.string.action_import_err)
                 }
             }
             if (message != null) say(message)
