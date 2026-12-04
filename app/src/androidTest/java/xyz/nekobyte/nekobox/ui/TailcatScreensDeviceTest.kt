@@ -366,6 +366,8 @@ class TailcatScreensDeviceTest {
     // The Tailcat screen: what each profile is set to, and apart from it what the running service reports.
     @Test
     fun theTailcatScreenShowsEachProfileAndItsState() {
+        // Writes from the card check the profile as any write does; upstream's parser refuses the fictional address.
+        TailcatTools.runner = TailcatTools.Runner { command, input -> if (command == "parse") PARSED else bundledTools.run(command, input) }
         ActivityScenario.launch(MainActivity::class.java).use { scenario ->
             settle()
             scenario.onActivity { it.displayFragmentWithId(R.id.nav_tailcat) }
