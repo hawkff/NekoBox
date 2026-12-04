@@ -6,6 +6,7 @@ import android.os.Build
 import android.view.View
 import android.view.ViewGroup
 import android.widget.TextView
+import androidx.compose.ui.platform.AbstractComposeView
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.hasClickAction
@@ -13,6 +14,7 @@ import androidx.compose.ui.test.isEnabled
 import androidx.compose.ui.test.junit4.v2.createEmptyComposeRule
 import androidx.core.view.ViewCompat
 import androidx.core.view.accessibility.AccessibilityNodeInfoCompat
+import androidx.core.view.children
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
@@ -47,9 +49,9 @@ class AccessibleControlsDeviceTest {
                 var drawnInCompose = false
                 scenario.onActivity {
                     walk(it.window.decorView, it.resources.getResourceEntryName(screen), problems)
-                    drawnInCompose = it.currentScreen() is ComposeToolbarFragment
+                    drawnInCompose = it.currentScreen()?.view?.let(::holdsCompose) == true
                 }
-                // A Compose screen's controls are nodes of its semantics tree, not Views.
+                // Controls drawn in Compose, a whole screen or a part of one, are nodes of its semantics tree, not Views.
                 if (drawnInCompose) checkSemantics(instrumentation.targetContext.resources.getResourceEntryName(screen), problems)
             }
             scenario.onActivity { it.binding.drawerLayout.open() }
@@ -75,6 +77,8 @@ class AccessibleControlsDeviceTest {
             if (width < 48 || height < 48) problems += "$screen: $label is $width x $height dp"
         }
     }
+
+    private fun holdsCompose(view: View): Boolean = view.isShown && (view is AbstractComposeView || (view is ViewGroup && view.children.any(::holdsCompose)))
 
     private fun settle() {
         instrumentation.waitForIdleSync()
