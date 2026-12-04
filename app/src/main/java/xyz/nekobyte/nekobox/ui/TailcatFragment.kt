@@ -409,7 +409,7 @@ private fun TailcatProfileCard(card: TailcatCard, vpnOn: Boolean, reason: String
                 style = MaterialTheme.typography.bodyMedium,
             )
         }
-        CardRow(R.drawable.ic_apps, { onEvent(TailcatEvent.Apps(card)) }) {
+        CardRow(R.drawable.ic_apps, { onEvent(TailcatEvent.Apps(card)) }, stringResource(R.string.select_apps)) {
             Text(
                 if (card.apps.isEmpty()) stringResource(R.string.tailcat_apps_none) else pluralStringResource(R.plurals.route_words_apps, card.apps.size, card.apps.size),
                 Modifier.weight(1f),
@@ -417,7 +417,7 @@ private fun TailcatProfileCard(card: TailcatCard, vpnOn: Boolean, reason: String
             )
             for (app in card.apps.take(4)) AppIcon(app)
         }
-        CardRow(R.drawable.ic_vpn_key, { onEvent(TailcatEvent.Key(card.id, card.publicKey)) }) {
+        CardRow(R.drawable.ic_vpn_key, { onEvent(TailcatEvent.Key(card.id, card.publicKey)) }, stringResource(if (card.publicKey.isEmpty()) R.string.tailcat_key_create else R.string.tailcat_key_copy)) {
             Column(Modifier.weight(1f)) {
                 Text(stringResource(if (card.publicKey.isEmpty()) R.string.tailcat_key_create else R.string.tailcat_key), style = MaterialTheme.typography.bodyMedium)
                 if (card.publicKey.isNotEmpty()) Text(card.publicKey, color = secondary, style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.MiddleEllipsis)
@@ -447,11 +447,11 @@ private fun CardMenu(card: TailcatCard, onEvent: (TailcatEvent) -> Unit) {
     }
 }
 
-/** A line of a card: an icon, then [content]; with [onClick], a 48 dp target of its own. */
+/** A line of a card: an icon, then [content]; with [onClick], a 48 dp target of its own that TalkBack names [onClickLabel]. */
 @Composable
-private fun CardRow(icon: Int, onClick: (() -> Unit)?, content: @Composable RowScope.() -> Unit) {
+private fun CardRow(icon: Int, onClick: (() -> Unit)?, onClickLabel: String? = null, content: @Composable RowScope.() -> Unit) {
     Row(
-        Modifier.fillMaxWidth().heightIn(min = 48.dp).then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier).padding(horizontal = 16.dp),
+        Modifier.fillMaxWidth().heightIn(min = 48.dp).then(if (onClick != null) Modifier.clickable(onClickLabel = onClickLabel, onClick = onClick) else Modifier).padding(horizontal = 16.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Icon(painterResource(icon), null, Modifier.size(20.dp), MaterialTheme.colorScheme.onSurfaceVariant)
@@ -460,15 +460,20 @@ private fun CardRow(icon: Int, onClick: (() -> Unit)?, content: @Composable RowS
     }
 }
 
-/** An installed app's icon, once read; nothing for a package that is not installed. */
+/** An installed app's icon, once read, with its name for TalkBack; nothing for a package that is not installed. */
 @Composable
 private fun AppIcon(packageName: String) {
     val context = LocalContext.current
     val size = with(LocalDensity.current) { 24.dp.roundToPx() }
-    val icon by produceState<ImageBitmap?>(null, packageName) {
-        value = withContext(Dispatchers.IO) { runCatching { context.packageManager.getApplicationIcon(packageName).toBitmap(size, size).asImageBitmap() }.getOrNull() }
+    val app by produceState<Pair<ImageBitmap, String>?>(null, packageName) {
+        value = withContext(Dispatchers.IO) {
+            runCatching {
+                val info = context.packageManager.getApplicationInfo(packageName, 0)
+                info.loadIcon(context.packageManager).toBitmap(size, size).asImageBitmap() to info.loadLabel(context.packageManager).toString()
+            }.getOrNull()
+        }
     }
-    icon?.let { Image(it, null, Modifier.padding(start = 4.dp).size(24.dp)) }
+    app?.let { (icon, label) -> Image(icon, label, Modifier.padding(start = 4.dp).size(24.dp)) }
 }
 
 /** The ways to add a Tailcat profile. */

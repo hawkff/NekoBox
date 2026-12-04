@@ -21,11 +21,13 @@ import android.widget.Button
 import android.widget.TextView
 import androidx.appcompat.app.AppCompatDelegate
 import androidx.appcompat.widget.PopupMenu
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.ComposeTimeoutException
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasAnyDescendant
+import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
@@ -387,6 +389,17 @@ class TailcatScreensDeviceTest {
             compose.waitForIdle()
             state().assertTextEquals(context.getString(R.string.tailcat_stopped))
             shoot("screen-reason.png")
+
+            // TalkBack: the rows say what a tap does, and the apps' row names its apps.
+            fun clickLabel(text: String) = onCard("Mac", hasClickAction() and hasAnyDescendant(hasText(text))).fetchSemanticsNode().config[SemanticsActions.OnClick].label
+            assertEquals(context.getString(R.string.select_apps), clickLabel(context.resources.getQuantityString(R.plurals.route_words_apps, 1, 1)))
+            assertEquals(context.getString(R.string.tailcat_key_copy), clickLabel(context.getString(R.string.tailcat_key)))
+            onCard("Mac", hasContentDescription(label(shell))).assertExists()
+
+            // A dead service's last state does not stay on the cards.
+            scenario.onActivity { it.onBinderDied() }
+            compose.waitForIdle()
+            state().assertTextEquals(context.getString(R.string.tailcat_vpn_off))
 
             // The key's row copies this device's public key.
             NekoBox.trySetPrimaryClip("before")

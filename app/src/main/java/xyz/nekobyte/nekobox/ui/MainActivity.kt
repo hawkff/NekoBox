@@ -821,6 +821,8 @@ class MainActivity :
     }
 
     override fun onBinderDied() {
+        // No onServiceDisconnected comes first: the state the dead service reported ends here.
+        changeState(BaseService.State.Idle)
         TailcatRowStates.update(null)
         connection.disconnect(this)
         connection.connect(this, this)
