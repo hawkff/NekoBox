@@ -2,6 +2,7 @@ package xyz.nekobyte.nekobox.ui
 
 import android.os.Build
 import android.os.SystemClock
+import android.widget.TextView
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasSetTextAction
@@ -75,7 +76,7 @@ class WebDAVBackupDeviceTest {
                 compose.onNode(hasSetTextAction() and hasText(context.getString(R.string.backup_password_hint))).performTextReplacement(password)
                 compose.onNode(hasSetTextAction() and hasText(context.getString(R.string.backup_password_repeat))).performTextReplacement(password)
                 button(android.R.string.ok).performClick()
-                awaitText(context.getString(R.string.webdav_backup_success))
+                awaitSnackbar(scenario, context.getString(R.string.webdav_backup_success))
                 ProfileDatabase.rulesDao.deleteById(rule)
                 assertFalse(ruleNames().contains("WebDAV backup rule"))
 
@@ -112,11 +113,14 @@ class WebDAVBackupDeviceTest {
     /** Waits until a node, such as one of a dialog, matches [matcher]. */
     private fun awaitNode(matcher: SemanticsMatcher) = compose.waitUntil(60_000) { compose.onAllNodes(matcher).fetchSemanticsNodes().isNotEmpty() }
 
-    /** Waits for [text] in a View of the active window, such as a snackbar's. */
-    private fun awaitText(text: String) {
+    /** Waits for the snackbar that says [text]. */
+    private fun awaitSnackbar(scenario: ActivityScenario<MainActivity>, text: String) {
         val deadline = SystemClock.uptimeMillis() + 60_000
-        while (instrumentation.uiAutomation.rootInActiveWindow?.findAccessibilityNodeInfosByText(text).isNullOrEmpty()) {
-            assertTrue("Timed out waiting for $text", SystemClock.uptimeMillis() < deadline)
+        while (true) {
+            var shown: String? = null
+            scenario.onActivity { shown = it.window.decorView.findViewById<TextView>(com.google.android.material.R.id.snackbar_text)?.text?.toString() }
+            if (shown == text) return
+            assertTrue("Timed out waiting for $text, last: $shown", SystemClock.uptimeMillis() < deadline)
             Thread.sleep(100)
         }
     }
