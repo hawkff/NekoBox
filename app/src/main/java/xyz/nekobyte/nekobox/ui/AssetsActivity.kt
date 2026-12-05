@@ -126,6 +126,7 @@ class AssetsActivity : ThemedActivity() {
                     0.dp,
                     onUp = ::finish,
                     upIcon = R.drawable.ic_close,
+                    liveGlass = false,
                     actions = { glass -> BarButton(R.drawable.ic_note_add, stringResource(R.string.action_import_file), { startFilesForResult(importFile, "*/*") }, glass = glass) },
                 ) { padding ->
                     // A pull reads the folder again, unless an update is writing to it.

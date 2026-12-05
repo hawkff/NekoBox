@@ -58,7 +58,7 @@ fun EditorForm(
     actions: @Composable RowScope.(GlassHost?) -> Unit = {},
     content: @Composable ColumnScope.() -> Unit,
 ) {
-    NekoScaffold(title, {}, 0.dp, onUp = onClose, upIcon = closeIcon, actions = actions) { padding ->
+    NekoScaffold(title, {}, 0.dp, onUp = onClose, upIcon = closeIcon, actions = actions, liveGlass = false) { padding ->
         // The keyboard shrinks the form, so the field being typed in scrolls into view above it.
         Column(
             Modifier.fillMaxSize()

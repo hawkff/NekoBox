@@ -85,6 +85,8 @@ fun NekoScaffold(
     titleContent: (@Composable () -> Unit)? = null,
     actions: @Composable RowScope.(GlassHost?) -> Unit = {},
     pinned: (@Composable (GlassHost?) -> Unit)? = null,
+    // Off on activity screens: recording a whole page behind the panes every frame costs more than they show there.
+    liveGlass: Boolean = true,
     content: @Composable (PaddingValues) -> Unit,
 ) {
     val context = LocalContext.current
@@ -93,7 +95,7 @@ fun NekoScaffold(
     val top = WindowInsets.systemBars.union(WindowInsets.displayCutout).only(WindowInsetsSides.Top)
     // The shell lifts the connect button and the stats bar above the navigation bar, so the room comes on top of it.
     val bottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding() + bottomRoom
-    val glass = rememberGlassHost()
+    val glass = rememberGlassHost(liveGlass)
     // The stats bar slides away while the content scrolls, as it does over the View screens.
     val scrolling = Modifier.nestedScroll(rememberNestedScrollInteropConnection())
     if (glass == null) {
