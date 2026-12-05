@@ -237,15 +237,17 @@ internal fun copiedAppList(bypass: Boolean, packages: String) = "$bypass\n$packa
 
 /**
  * A pasted list as [copiedAppList] writes it: its mode and its package names, one a line, spaces and blank lines dropped.
- * Null when the clipboard holds none, or when a line is no package name, such as an address from a copied profile list:
- * the paste is then refused whole. [android] accepts the system package android, which has no dot.
+ * Null when the clipboard holds none, when its first line is no mode, or when a line is no package name, such as an
+ * address from a copied profile list: the paste is then refused whole. [android] accepts the system package android,
+ * which has no dot.
  */
 internal fun pastedAppList(clip: String?, android: Boolean): Pair<Boolean, String>? {
     if (clip.isNullOrEmpty()) return null
     val modeEnd = clip.indexOf('\n').let { if (it < 0) clip.length else it }
+    val mode = clip.substring(0, modeEnd).trim().lowercase().toBooleanStrictOrNull() ?: return null
     val lines = clip.substring(modeEnd).lineSequence().map { it.trim() }.filter { it.isNotEmpty() }.toList()
     if (!lines.all { PackageCache.isPackageName(it) || (android && it == SYSTEM_PACKAGE) }) return null
-    return clip.substring(0, modeEnd).trim().toBoolean() to lines.joinToString("\n")
+    return mode to lines.joinToString("\n")
 }
 
 @Composable

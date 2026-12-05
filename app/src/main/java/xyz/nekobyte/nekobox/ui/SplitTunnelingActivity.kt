@@ -6,11 +6,11 @@ import android.os.Bundle
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.material3.LocalContentColor
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.SegmentedButton
 import androidx.compose.material3.SegmentedButtonDefaults
 import androidx.compose.material3.SingleChoiceSegmentedButtonRow
-import androidx.compose.material3.LocalContentColor
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
@@ -138,18 +138,18 @@ class SplitTunnelingActivity : ThemedActivity() {
 
     /**
      * Chooses the apps of the bundled list of apps that need the proxy (and the system's UID 1000): those in "only chosen
-     * apps" mode, the others when the chosen apps skip the VPN.
+     * apps" mode, the others when the chosen apps skip the VPN. The VPN takes a UID whole, so a UID that holds one app
+     * needing the proxy counts as needing it.
      */
     private fun autoSelect() {
         val apps = selection.apps ?: return
         try {
             val needProxy = NGUtil.readTextFromAssets(app, "proxy_packagename.txt").split("\n").toSet()
+            val proxied = PackageCache.installedPackages.mapNotNullTo(HashSet()) { (name, info) ->
+                info.applicationInfo?.uid?.takeIf { name in needProxy || it == 1000 }
+            }
             val bypass = DataStore.bypass
-            val uids = PackageCache.installedPackages.mapNotNull { (name, info) ->
-                val uid = info.applicationInfo?.uid ?: return@mapNotNull null
-                uid.takeIf { (name in needProxy || uid == 1000) != bypass }
-            }.toSet()
-            selection.replace(apps.filter { it.uid in uids }.joinToString("\n") { it.packageName })
+            selection.replace(apps.filter { (it.uid in proxied) != bypass }.joinToString("\n") { it.packageName })
         } catch (e: Exception) {
             Logs.e(e)
         }

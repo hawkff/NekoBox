@@ -239,6 +239,11 @@ class AppPickerActivityTest {
         assertNotEquals(true, returned(picker.get())?.contains(marker))
         assertFalse(state.toString().contains(marker))
 
+        // Nor does a single line that is no copied list: its first line is no mode.
+        NekoBox.trySetPrimaryClip("com.example.term")
+        menu(R.string.action_import)
+        assertEquals(null, returned(picker.get()))
+
         // A list of package names is taken.
         NekoBox.trySetPrimaryClip("false\ncom.example.term\n com.example.ssh ")
         menu(R.string.action_import)

@@ -105,6 +105,8 @@ fun ThemedActivity.offerSplitTunnelingReload() {
                 NekoBox.reloadService()
             } catch (e: Exception) {
                 Logs.w(e)
+                // Not applied: offered again while the VPN still runs.
+                SplitTunnelingReload.pending = DataStore.serviceState.canStop
                 // The coroutine can outlive the activity.
                 onMainDispatcher {
                     if (!isFinishing && !isDestroyed) snackbar(getString(R.string.service_failed)).show()

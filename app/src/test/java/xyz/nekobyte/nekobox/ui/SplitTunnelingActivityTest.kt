@@ -66,7 +66,7 @@ class SplitTunnelingActivityTest {
 
     @After
     fun tearDown() {
-        if (::controller.isInitialized) controller.pause().stop().destroy()
+        if (::controller.isInitialized && !controller.get().isDestroyed) controller.pause().stop().destroy()
         DataStore.serviceState = BaseService.State.Idle
         SplitTunnelingReload.pending = false
     }
@@ -128,6 +128,25 @@ class SplitTunnelingActivityTest {
         assertEquals("com.example.mail", DataStore.individual)
         // The VPN is off: nothing to apply.
         assertFalse(SplitTunnelingReload.pending)
+    }
+
+    // A UID that holds an app of the bundled list goes with the apps that need the proxy, the other app sharing it too.
+    @Test
+    fun autoSelectionTakesAUidWhole() {
+        install("be.mygod.vpnhotspot", 10300)
+        install("com.example.helper", 10300)
+        fun autoSelect(bypass: Boolean): Set<String> {
+            DataStore.bypass = bypass
+            DataStore.individual = ""
+            open()
+            menu(R.string.auto_select_proxy_apps)
+            compose.onNodeWithText(app.getString(R.string.yes)).performClick()
+            compose.waitForIdle()
+            controller.pause().stop().destroy()
+            return DataStore.individual.lines().filter { it.isNotEmpty() }.toSet()
+        }
+        assertEquals(setOf("be.mygod.vpnhotspot", "com.example.helper"), autoSelect(bypass = false))
+        assertEquals(setOf("com.example.browser", "com.example.mail"), autoSelect(bypass = true))
     }
 
     @Test
