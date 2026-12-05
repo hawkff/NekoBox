@@ -30,6 +30,7 @@ import androidx.lifecycle.lifecycleScope
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.updateAndGet
@@ -121,6 +122,9 @@ class BackupFragment : ComposeToolbarFragment() {
         // Device tests stay in the process a restore would restart.
         @VisibleForTesting
         internal var restartAfterRestore: (Context) -> Unit = ::triggerFullRestart
+
+        // Automatic backups changed outside a screen's own jobs: whichever Backup screen shows reads them again.
+        private val autoBackupChanged = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
     }
 
     override val title = R.string.backup
@@ -177,6 +181,7 @@ class BackupFragment : ComposeToolbarFragment() {
         super.onViewCreated(view, savedInstanceState)
         // A run that ends shows its result.
         AutoBackupWorker.runs(requireContext()).observe(viewLifecycleOwner) { showAutoBackup() }
+        viewLifecycleOwner.lifecycleScope.launch { autoBackupChanged.collect { showAutoBackup() } }
         showAutoBackup()
     }
 
@@ -420,7 +425,8 @@ class BackupFragment : ComposeToolbarFragment() {
                 Logs.w(e)
                 onMainDispatcher { MessageStore.showMessage(e.readableMessage) }
             }
-            onMainDispatcher { showAutoBackup() }
+            // The screen this tap came from may be gone; the one showing now, if any, reads the state again.
+            autoBackupChanged.tryEmit(Unit)
         }
     }
 

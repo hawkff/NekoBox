@@ -5,6 +5,8 @@ import android.app.NotificationManager
 import android.os.Build
 import android.os.SystemClock
 import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.hasClickAction
@@ -184,12 +186,16 @@ class EncryptedBackupDeviceTest {
                     it.displayFragmentWithId(R.id.nav_configuration)
                     it.supportFragmentManager.executePendingTransactions()
                     assertFalse(it.currentScreen() is BackupFragment)
+                    // Straight back: a new Backup screen, which may read the state before turning off has ended.
+                    it.displayFragmentWithId(R.id.nav_backup)
                 }
                 val deadline = SystemClock.elapsedRealtime() + 20_000
                 while (auto.status() != null || notified() || work.getWorkInfosForUniqueWork(DAILY_WORK).get().any { !it.state.isFinished }) {
                     assertTrue("Turning off did not finish", SystemClock.elapsedRealtime() < deadline)
                     Thread.sleep(200)
                 }
+                // The screen that shows now follows the end of it.
+                compose.waitUntil(20_000) { compose.onAllNodes(toggle).fetchSemanticsNodes().singleOrNull()?.config?.getOrNull(SemanticsProperties.ToggleableState) == ToggleableState.Off }
             }
         } finally {
             runBlocking { auto.disable() }
