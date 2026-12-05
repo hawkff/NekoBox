@@ -190,7 +190,8 @@ class BackupScreenDeviceTest {
                 assertEquals(marker.length, length(password))
 
                 // Each field is revealed by its own button only.
-                compose.onNode(eye(repeat)).performClick()
+                // Its click action, not a touch: the keyboard can still be moving the dialog.
+                compose.onNode(eye(repeat)).performSemanticsAction(SemanticsActions.OnClick)
                 compose.onNode(eye(repeat)).assertIsOn()
                 compose.onNode(eye(password)).assertIsOff()
                 assertEquals(marker, drawn(repeat))
