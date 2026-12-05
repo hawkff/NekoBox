@@ -5,7 +5,7 @@
     <string name="tailscale_no_nodes">No Tailscale nodes</string>
     <string name="tailscale_changed_meanwhile">This node changed meanwhile, so nothing was removed.</string>
     <string name="tailscale_service_unknown">The service did not say whether this node runs; try again in a moment.</string>
-    <string name="tailscale_remove_failed">Could not remove the node; it is kept.</string>
+    <string name="tailscale_remove_failed">Could not finish removing the node. Check the list before retrying.</string>
     <string name="tailscale_status_entry">Status, sign-in and peer diagnostics for the saved profile. Unsaved edits are not used.</string>
     <string name="tailscale_status_connecting">Connecting to the service…</string>
     <string name="tailscale_status_stopped">This saved node is not running. Opening this screen does not start it.</string>

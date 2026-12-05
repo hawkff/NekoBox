@@ -26,9 +26,11 @@ import androidx.preference.Preference
 import androidx.preference.PreferenceDataStore
 import androidx.preference.PreferenceFragmentCompat
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
+import kotlinx.coroutines.CancellationException
 import kotlinx.parcelize.Parcelize
 import xyz.nekobyte.nekobox.*
 import xyz.nekobyte.nekobox.GroupType
+import xyz.nekobyte.nekobox.bg.proto.LeaseBusyException
 import xyz.nekobyte.nekobox.database.DataStore
 import xyz.nekobyte.nekobox.database.GroupManager
 import xyz.nekobyte.nekobox.database.ProfileDatabase
@@ -65,15 +67,46 @@ abstract class ProfileSettingsActivity<T : AbstractBean>(
     }
 
     @Parcelize
-    data class ProfileIdArg(val profileId: Long, val groupId: Long) : Parcelable
+    data class ProfileIdArg(val profileId: Long, val groupId: Long, val tailscaleIdentity: String? = null) : Parcelable
     class DeleteConfirmationDialogFragment : AlertDialogFragment<ProfileIdArg, Empty>() {
         override fun AlertDialog.Builder.prepare(listener: DialogInterface.OnClickListener) {
             setTitle(R.string.delete_confirm_prompt)
             setPositiveButton(R.string.yes) { _, _ ->
-                runOnDefaultDispatcher {
-                    ProfileManager.deleteProfile(arg.groupId, arg.profileId)
+                val editor = requireActivity() as ThemedActivity
+                val target = arg
+                if (target.tailscaleIdentity == null) {
+                    runOnDefaultDispatcher {
+                        // A Tailscale node that took the id meanwhile is not deleted this way, and may be held by a core.
+                        try {
+                            ProfileManager.deleteProfile(target.groupId, target.profileId)
+                        } catch (e: LeaseBusyException) {
+                            Logs.w(e)
+                        }
+                    }
+                    editor.finish()
+                    return@setPositiveButton
                 }
-                requireActivity().finish()
+                // A Tailscale node: the editor closes once it is deleted, else stays open and says why.
+                runOnDefaultDispatcher {
+                    val refusal = try {
+                        if (ProfileManager.deleteProfile(target.groupId, target.profileId, target.tailscaleIdentity)) null else R.string.tailscale_changed_meanwhile
+                    } catch (e: LeaseBusyException) {
+                        Logs.w(e)
+                        R.string.tailscale_node_in_use
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        Logs.w(e)
+                        R.string.tailscale_remove_failed
+                    }
+                    onMainDispatcher {
+                        when {
+                            editor.isFinishing || editor.isDestroyed -> Unit
+                            refusal == null -> editor.finish()
+                            else -> editor.snackbar(refusal).show()
+                        }
+                    }
+                }
             }
             setNegativeButton(R.string.no, null)
         }
@@ -218,6 +251,8 @@ abstract class ProfileSettingsActivity<T : AbstractBean>(
         // These act on the stored profile. A new profile has none until it is saved, and an existing one is read off
         // the main thread first.
         val stored = DataStore.editingId != 0L && storedProfile.isInitialized()
+        // Delete waits for the stored profile too: a Tailscale node is deleted only as it was read.
+        menu.findItem(R.id.action_delete)?.isVisible = DataStore.editingId == 0L || stored
         menu.findItem(R.id.action_move)?.isVisible = stored && canMoveToOtherBasicGroup
         menu.findItem(R.id.action_create_shortcut)?.isVisible = stored && Build.VERSION.SDK_INT >= 26
         menu.findItem(R.id.action_custom_outbound_json)?.isVisible = stored
@@ -306,11 +341,14 @@ abstract class ProfileSettingsActivity<T : AbstractBean>(
                 if (DataStore.editingId == 0L) {
                     requireActivity().finish()
                 } else {
+                    // Read here: inside apply below, `activity` would be the dialog's, not yet attached.
+                    val tailscaleIdentity = (activity as? ProfileSettingsActivity<*>)?.proxyEntity?.takeIf { it.type == ProxyEntity.TYPE_TAILSCALE }?.uuid
                     DeleteConfirmationDialogFragment().apply {
                         arg(
                             ProfileIdArg(
                                 DataStore.editingId,
                                 DataStore.editingGroup,
+                                tailscaleIdentity,
                             ),
                         )
                         key()

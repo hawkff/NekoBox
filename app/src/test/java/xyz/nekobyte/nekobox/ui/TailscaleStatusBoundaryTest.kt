@@ -42,7 +42,7 @@ class TailscaleStatusBoundaryTest {
 
     @Test fun editorSavesUseExplicitMergeAndDoNotWriteCachedWholeRows() {
         val editor = source("profile/TailscaleSettingsActivity")
-        assertTrue(editor.contains("TailscaleProfileStore.saveEditor("))
+        assertTrue(editor.contains("ProfileManager.saveTailscaleNode("))
         assertFalse(editor.contains("ProfileManager.updateProfile("))
         assertTrue(editor.contains("refreshingExit"))
         assertTrue(editor.contains("exitEdited = true"))

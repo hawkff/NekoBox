@@ -32,10 +32,12 @@ internal object TailscaleProfileStore {
         expectedExit: String,
         proposedBean: TailscaleBean,
         exitEdited: Boolean,
+        // The group the editor showed it in; null where none was shown.
+        expectedGroup: Long? = null,
     ): ProxyEntity = ProfileDatabase.instance.runInTransaction(
         Callable {
             val current = read(profileId)
-            check(current.uuid == expectedIdentity) { "tailscale:conflict" }
+            check(current.uuid == expectedIdentity && (expectedGroup == null || current.groupId == expectedGroup)) { "tailscale:conflict" }
             val savedExit = current.tailscaleBean!!.exitNode.orEmpty()
             check(!exitEdited || savedExit == expectedExit) { "tailscale:conflict" }
             write(current, proposedBean.clone().apply { if (!exitEdited) exitNode = savedExit })

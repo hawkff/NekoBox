@@ -516,8 +516,7 @@ internal class AppApi(
             requireStopped()
             val profile = profile(it.positiveId())
             ensureUnreferenced(setOf(profile.id))
-            ProfileManager.deleteProfile(profile.groupId, profile.id)
-            JSONObject().put("deleted", true)
+            JSONObject().put("deleted", ProfileManager.deleteProfile(profile.groupId, profile.id, profile.uuid))
         }
         command("profiles.reorder", "Set a complete, duplicate-free ordering for a group's profiles", "groupId ids") {
             val group = group(it.positiveId("groupId"))

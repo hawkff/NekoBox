@@ -7,6 +7,7 @@ import android.content.Intent
 import android.os.Build
 import android.os.SystemClock
 import android.view.accessibility.AccessibilityNodeInfo
+import android.widget.PopupMenu
 import android.widget.TextView
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.hasAnyAncestor
@@ -49,6 +50,8 @@ import xyz.nekobyte.nekobox.ui.profile.ProfileSettingsActivity
 import xyz.nekobyte.nekobox.ui.profile.TailscaleSettingsActivity
 import java.io.File
 import java.lang.reflect.Proxy
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.atomic.AtomicInteger
 
 /**
  * The Tailscale screen in Compose: one card per node with its control server and exit node, a tap opens its Status,
@@ -150,16 +153,19 @@ class TailscaleScreenDeviceTest {
                 )
                 assertTrue(dialog(R.string.delete_confirm_prompt).isEmpty())
             }
-            TailscaleFragment.binder = { null }
+            // No binder while the cached state says Idle, then a closed binder (it answers Idle): neither says stopped.
             DataStore.serviceState = BaseService.State.Idle
-            for (item in listOf(R.string.edit, R.string.delete)) {
-                assertNull(
-                    started {
-                        menu("Office", item)
-                        awaitSnackbar(scenario, R.string.tailscale_service_unknown)
-                    },
-                )
-                assertTrue(dialog(R.string.delete_confirm_prompt).isEmpty())
+            for (binder in listOf<() -> INekoBoxService?>({ null }, { BaseService.Binder().apply { close() } })) {
+                TailscaleFragment.binder = { binder() }
+                for (item in listOf(R.string.edit, R.string.delete)) {
+                    assertNull(
+                        started {
+                            menu("Office", item)
+                            awaitSnackbar(scenario, R.string.tailscale_service_unknown)
+                        },
+                    )
+                    assertTrue(dialog(R.string.delete_confirm_prompt).isEmpty())
+                }
             }
             assertNotNull(ProfileDatabase.proxyDao.getById(office))
         }
@@ -193,16 +199,79 @@ class TailscaleScreenDeviceTest {
         }
     }
 
-    // Leaving the screen right after the confirmation does not stop the removal.
+    // Leaving the screen after the confirmation does not stop the removal: the service's second answer is held until
+    // the screen is gone, then let through.
     @Test
     fun aConfirmedRemovalFinishesAfterTheScreenIsLeft() {
+        val asked = AtomicInteger()
+        val second = CountDownLatch(1)
+        TailscaleFragment.binder = { activity ->
+            if (asked.incrementAndGet() == 2) second.await()
+            bundledBinder(activity)
+        }
         ActivityScenario.launch(MainActivity::class.java).use { scenario ->
             open(scenario)
             menu("Office", R.string.delete)
             confirmRemoval()
+            await("the second check") { asked.get() >= 2 }
             scenario.onActivity { it.displayFragmentWithId(R.id.nav_configuration) }
+            await("the screen gone") {
+                var gone = false
+                scenario.onActivity { gone = it.supportFragmentManager.fragments.none { f -> f is TailscaleFragment } }
+                gone
+            }
+            assertNotNull(ProfileDatabase.proxyDao.getById(office))
+            second.countDown()
             await("the removal") { ProfileDatabase.proxyDao.getById(office) == null }
         }
+    }
+
+    // The editor's Delete takes the same path: refused while a core holds the node, with the editor still open; done
+    // once it is let go.
+    @Test
+    fun theEditorsDeleteKeepsARunningNode() {
+        ActivityScenario.launch<TailscaleSettingsActivity>(Intent(context, TailscaleSettingsActivity::class.java).putExtra(ProfileSettingsActivity.EXTRA_PROFILE_ID, office)).use { editor ->
+            val activity = activityOf(editor)
+            await("the stored node") { menuItemVisible(editor, R.id.action_delete) }
+            acquireTailscaleState(listOf(office)).use {
+                chooseDelete(editor)
+                confirmRemoval()
+                await("the refusal") {
+                    var said: String? = null
+                    editor.onActivity { said = it.findViewById<TextView>(com.google.android.material.R.id.snackbar_text)?.text?.toString() }
+                    said == context.getString(R.string.tailscale_node_in_use)
+                }
+                assertFalse(activity.isFinishing)
+                assertNotNull(ProfileDatabase.proxyDao.getById(office))
+            }
+            chooseDelete(editor)
+            confirmRemoval()
+            await("the removal") { ProfileDatabase.proxyDao.getById(office) == null }
+            await("the editor closed") { activity.isFinishing || activity.isDestroyed }
+        }
+    }
+
+    private fun <A : android.app.Activity> activityOf(scenario: ActivityScenario<A>): A {
+        lateinit var activity: A
+        scenario.onActivity { activity = it }
+        return activity
+    }
+
+    // The editor's menu item Delete, as a tap on it in the bar's menu.
+    private fun chooseDelete(scenario: ActivityScenario<TailscaleSettingsActivity>) = scenario.onActivity { activity ->
+        val menu = PopupMenu(activity, activity.window.decorView).menu
+        activity.onCreateOptionsMenu(menu)
+        activity.onOptionsItemSelected(menu.findItem(R.id.action_delete))
+    }
+
+    private fun menuItemVisible(scenario: ActivityScenario<TailscaleSettingsActivity>, id: Int): Boolean {
+        var visible = false
+        scenario.onActivity { activity ->
+            val menu = PopupMenu(activity, activity.window.decorView).menu
+            activity.onCreateOptionsMenu(menu)
+            visible = menu.findItem(id)?.isVisible == true
+        }
+        return visible
     }
 
     // A restore while the confirmation is open puts another identity under the node's id: the confirmation removes nothing.

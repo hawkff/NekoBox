@@ -1,6 +1,7 @@
 package xyz.nekobyte.nekobox.bg.proto
 
 import android.app.Application
+import android.os.DeadObjectException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.async
@@ -178,6 +179,12 @@ class TailscaleAccessTest {
         assertEquals(TailscaleAccess.Running.Nodes(setOf(7L, 9L)), TailscaleAccess.running { binder({ "[7,9]" }) { BaseService.State.Connected } })
         // A core still starting cannot say yet.
         assertEquals(TailscaleAccess.Running.Unknown, TailscaleAccess.running { binder({ error(CORE_NOT_STARTED) }) { BaseService.State.Connecting } })
+        // A closed binder answers Idle once the service has let go of its data: no answer either.
+        val closed = BaseService.Binder().apply { close() }
+        assertEquals(TailscaleAccess.Running.Unknown, TailscaleAccess.running { closed })
+        assertEquals(TailscaleAccess.Running.Unknown, TailscaleAccess.running { binder { BaseService.State.Idle } })
+        // One whose service died.
+        assertEquals(TailscaleAccess.Running.Unknown, TailscaleAccess.running { binder { throw DeadObjectException() } })
     }
 
     private fun binder(running: () -> String = { error("Unexpected service call: runningTailscaleProfiles") }, state: () -> BaseService.State) = Proxy.newProxyInstance(

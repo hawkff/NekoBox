@@ -49,10 +49,13 @@ object TailscaleAccess {
         /** The service runs these nodes, chains' hops included. */
         data class Nodes(val ids: Set<Long>) : Running
 
-        /** The service says it is stopped: it runs none. */
+        /** A live service says Stopped: it runs none. */
         data object Stopped : Running
 
-        /** No answer: no binder in time (a cached Idle proves nothing before binding), or one that failed to say. */
+        /**
+         * No answer: no binder in time (a cached Idle proves nothing before binding), a closed binder (it answers Idle
+         * once the service has let go of its data), or one that failed to say.
+         */
         data object Unknown : Running
     }
 
@@ -61,11 +64,11 @@ object TailscaleAccess {
         repeat(20) {
             binder()?.let { service ->
                 return try {
-                    if (!BaseService.State.values()[service.state].ownsTailscaleState) {
-                        Running.Stopped
-                    } else {
-                        val ids = JSONArray(service.runningTailscaleProfiles())
-                        Running.Nodes((0 until ids.length()).mapTo(HashSet()) { ids.getLong(it) })
+                    val state = BaseService.State.values()[service.state]
+                    when {
+                        state == BaseService.State.Stopped -> Running.Stopped
+                        state.ownsTailscaleState -> JSONArray(service.runningTailscaleProfiles()).let { ids -> Running.Nodes((0 until ids.length()).mapTo(HashSet()) { ids.getLong(it) }) }
+                        else -> Running.Unknown
                     }
                 } catch (e: Exception) {
                     // A core still starting, or a service gone meanwhile.

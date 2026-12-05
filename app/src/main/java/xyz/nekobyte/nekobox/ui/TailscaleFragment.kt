@@ -138,14 +138,14 @@ class TailscaleFragment : ComposeToolbarFragment() {
         private fun remove(activity: MainActivity, card: TailscaleCard) {
             runOnDefaultDispatcher {
                 val message = refusal(activity, card) ?: try {
-                    if (ProfileManager.deleteTailscaleIfUnchanged(card.id, card.groupId, card.identity)) null else app.getString(R.string.tailscale_changed_meanwhile)
+                    if (ProfileManager.deleteProfile(card.groupId, card.id, card.identity)) null else app.getString(R.string.tailscale_changed_meanwhile)
                 } catch (e: LeaseBusyException) {
                     Logs.w(e)
                     app.getString(R.string.tailscale_node_in_use)
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: Exception) {
-                    // Such as a node identity that could not be recovered: the node stays, and nothing says it runs.
+                    // Such as a node identity that could not be recovered, or a step after the deletion: nothing says the node runs.
                     Logs.w(e)
                     app.getString(R.string.tailscale_remove_failed)
                 }

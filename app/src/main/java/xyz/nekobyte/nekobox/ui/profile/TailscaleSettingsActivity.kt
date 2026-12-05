@@ -25,6 +25,7 @@ import xyz.nekobyte.nekobox.R
 import xyz.nekobyte.nekobox.aidl.INekoBoxService
 import xyz.nekobyte.nekobox.bg.BaseService
 import xyz.nekobyte.nekobox.bg.NekoBoxConnection
+import xyz.nekobyte.nekobox.bg.proto.LeaseBusyException
 import xyz.nekobyte.nekobox.bg.proto.TAILSCALE_LOGIN_TIMEOUT_MS
 import xyz.nekobyte.nekobox.bg.proto.TailscaleAccess
 import xyz.nekobyte.nekobox.bg.proto.TailscaleLoginDeclined
@@ -36,7 +37,6 @@ import xyz.nekobyte.nekobox.database.DataStore
 import xyz.nekobyte.nekobox.database.ProfileDatabase
 import xyz.nekobyte.nekobox.database.ProfileManager
 import xyz.nekobyte.nekobox.database.ProxyEntity
-import xyz.nekobyte.nekobox.database.TailscaleProfileStore
 import xyz.nekobyte.nekobox.fmt.ConfigBuildResult
 import xyz.nekobyte.nekobox.fmt.buildConfig
 import xyz.nekobyte.nekobox.fmt.tailscale.TailscaleAmneziaWG
@@ -144,14 +144,16 @@ class TailscaleSettingsActivity :
             return@withLock
         }
         try {
-            val draft = withContext(Dispatchers.IO) {
-                (checkNotNull(proxyEntity).requireBean() as TailscaleBean).clone()
+            val (draft, group) = withContext(Dispatchers.IO) {
+                val shown = checkNotNull(proxyEntity)
+                (shown.requireBean() as TailscaleBean).clone() to shown.groupId
             }
             val (expected, proposed) = onMainDispatcher {
                 checkNotNull(baseline) to draft.apply { serialize() }
             }
+            // Under the node's lease: a node a core runs, also as a chain's hop, is not saved.
             val saved = withContext(Dispatchers.IO) {
-                TailscaleProfileStore.saveEditor(id, expected.identity, expected.exit, proposed, expected.exitEdited)
+                ProfileManager.saveTailscaleNode(id, group, expected.identity, expected.exit, proposed, expected.exitEdited)
             }
             if (id == DataStore.selectedProxy) NekoBox.stopService()
             ProfileManager.postUpdate(saved)
@@ -162,7 +164,9 @@ class TailscaleSettingsActivity :
             onMainDispatcher {
                 Toast.makeText(
                     this@TailscaleSettingsActivity,
-                    if (e.message?.contains("tailscale:conflict") == true) {
+                    if (e is LeaseBusyException) {
+                        R.string.tailscale_node_in_use
+                    } else if (e.message?.contains("tailscale:conflict") == true) {
                         R.string.tailscale_editor_conflict
                     } else {
                         R.string.tailscale_editor_save_failed

@@ -1243,12 +1243,14 @@ class ConfigurationGroupFragment : Fragment() {
                 return
             }
             runOnDefaultDispatcher {
-                try {
-                    for (entity in profiles) {
-                        ProfileManager.deleteProfile(entity.groupId, entity.id)
-                    }
+                // A Tailscale node that runs or changed meanwhile is kept, as after a failure: its row comes back.
+                val removed = try {
+                    profiles.map { ProfileManager.deleteProfile(it.groupId, it.id, it.uuid) }.all { it }
                 } catch (e: Exception) {
                     Logs.w(e)
+                    false
+                }
+                if (!removed) {
                     onMainDispatcher { pendingRemovalIds.removeAll(profileIds) }
                     reloadProfiles()
                 }
