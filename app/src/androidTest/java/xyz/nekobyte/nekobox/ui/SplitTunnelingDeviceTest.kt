@@ -268,12 +268,13 @@ class SplitTunnelingDeviceTest {
                 assertEquals(false, covers(other.uid))
                 tap(apply)
                 await("the VPN for every app again", 60_000) { covers(other.uid) == true }
+                assertFalse(SplitTunnelingReload.pending)
 
                 // Back home: applied on the screen, so Home does not offer it again.
                 finish(resumed()!!)
                 await("Home") { resumed() is MainActivity }
                 settle()
-                assertNotEquals(context.getString(R.string.need_reload), snackbarText(resumed()!!))
+                assertNotEquals("Home offers Apply, pending ${SplitTunnelingReload.pending}", context.getString(R.string.need_reload), snackbarText(resumed()!!))
 
                 // A change the local API makes while Home is away is offered when Home shows again.
                 runBlocking { ApiUi.navigate("apps") }
