@@ -38,12 +38,12 @@ import xyz.nekobyte.nekobox.database.ProfileManager
 import xyz.nekobyte.nekobox.database.ProxyGroup
 import xyz.nekobyte.nekobox.database.RuleEntity
 import xyz.nekobyte.nekobox.fmt.socks.SOCKSBean
-import java.io.File
+import xyz.nekobyte.nekobox.utils.SendLog
 
 /**
  * The Apply contract on the Routing screen, with the VPN running: Global mode changed on the screen is saved at once,
  * but the running VPN keeps its config until Apply; after Apply it runs a new one that shows the change. The config the
- * service builds is read from the size it logs (cache/neko.log): a rule with many sites makes Global mode's config, which
+ * service builds is read from the size it logs (cache/neko.log, read through the core): a rule with many sites makes Global mode's config, which
  * skips the rules, clearly smaller.
  */
 @RunWith(AndroidJUnit4::class)
@@ -53,7 +53,6 @@ class RouteApplyDeviceTest {
 
     private val instrumentation = InstrumentationRegistry.getInstrumentation()
     private val context = instrumentation.targetContext
-    private val log = File(context.cacheDir, "neko.log")
     private var group = 0L
     private var savedProxy = 0L
     private var savedMode = ""
@@ -113,7 +112,7 @@ class RouteApplyDeviceTest {
     @Test
     fun globalModeReachesTheRunningVpnOnlyOnApply() {
         NekoBox.startService(byUser = false)
-        await("VPN connected", 60_000, { "VPN ${vpnConnected()}, log ${log.length()} bytes" }) { vpnConnected() && configs().isNotEmpty() }
+        await("VPN connected", 60_000, { "VPN ${vpnConnected()}, log:\n${neko().takeLast(2000)}" }) { vpnConnected() && configs().isNotEmpty() }
         val withRules = configs().last()
         ActivityScenario.launch(MainActivity::class.java).use { scenario ->
             await("the screen sees the VPN", 20_000) { DataStore.serviceState.connected }
@@ -154,8 +153,11 @@ class RouteApplyDeviceTest {
         return configs().last()
     }
 
+    // Read through the core, under the lock its writers and trims take.
+    private fun neko() = String(SendLog.getNekoLog(Long.MAX_VALUE))
+
     /** The size of every config the service built since it started, oldest first. */
-    private fun configs() = if (log.isFile) CONFIG.findAll(log.readText()).map { it.groupValues[1].toInt() }.toList() else emptyList()
+    private fun configs() = CONFIG.findAll(neko()).map { it.groupValues[1].toInt() }.toList()
 
     private fun vpnConnected() = context.getSystemService(ConnectivityManager::class.java).run {
         allNetworks.any { getNetworkCapabilities(it)?.hasTransport(NetworkCapabilities.TRANSPORT_VPN) == true }
