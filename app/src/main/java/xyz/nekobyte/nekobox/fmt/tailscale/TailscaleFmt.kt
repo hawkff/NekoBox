@@ -174,8 +174,9 @@ internal fun resetTailscaleIdentity(profileId: Long, expected: TailscaleTarget? 
         try {
             ProfileDatabase.instance.runInTransaction {
                 val current = ProfileDatabase.proxyDao.getById(profileId)
-                check(current != null && current.type == ProxyEntity.TYPE_TAILSCALE) { "Tailscale profile no longer exists" }
+                // First: for an editor, a missing node or another kind of profile under the id is a change like any other.
                 check(expected == null || expected.matches(current)) { "tailscale:conflict" }
+                check(current != null && current.type == ProxyEntity.TYPE_TAILSCALE) { "Tailscale profile no longer exists" }
                 stageTailscaleRestore(profileId, current.uuid, marker)
                 check(ProfileDatabase.proxyDao.setTailscaleMarker(profileId, marker) == 1) { "Tailscale profile changed during reset" }
             }

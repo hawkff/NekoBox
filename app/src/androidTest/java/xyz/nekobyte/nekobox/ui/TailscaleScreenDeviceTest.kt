@@ -49,6 +49,7 @@ import xyz.nekobyte.nekobox.fmt.tailscale.acquireTailscaleState
 import xyz.nekobyte.nekobox.fmt.tailscale.tailscaleRestoreDirectory
 import xyz.nekobyte.nekobox.ktx.applyDefaultValues
 import xyz.nekobyte.nekobox.ui.profile.ProfileSettingsActivity
+import xyz.nekobyte.nekobox.ui.profile.TailscaleEditorViewModel
 import xyz.nekobyte.nekobox.ui.profile.TailscaleSettingsActivity
 import java.io.File
 import java.lang.reflect.Proxy
@@ -358,6 +359,46 @@ class TailscaleScreenDeviceTest {
                 await("the saved draft") { ProfileDatabase.proxyDao.getById(office)!!.tailscaleBean!!.hostname == hostname }
                 await("the editor closed") { activity.isFinishing || activity.isDestroyed }
             }
+        }
+    }
+
+    // An edited draft, then Reset identity held before it touches the node, and the editor recreated (a rotation) while
+    // it is held: once it goes through, the recreated editor has the node's new marker and saves the draft into it.
+    @Test
+    fun aResetUnderWayAcrossARecreationLeavesTheDraftSavable() {
+        val bundledReset = TailscaleEditorViewModel.reset
+        val entered = CountDownLatch(1)
+        val gate = CountDownLatch(1)
+        TailscaleEditorViewModel.reset = {
+            entered.countDown()
+            check(gate.await(60, TimeUnit.SECONDS)) { "the reset was never let through" }
+            bundledReset(it)
+        }
+        try {
+            ActivityScenario.launch<TailscaleSettingsActivity>(Intent(context, TailscaleSettingsActivity::class.java).putExtra(ProfileSettingsActivity.EXTRA_PROFILE_ID, office)).use { editor ->
+                await("the stored node") { menuItemVisible(editor, R.id.action_delete) }
+                val before = ProfileDatabase.proxyDao.getById(office)!!.uuid
+                DataStore.profileCacheStore.putString("hostname", "edited-during-reset")
+                resetIdentity(editor)
+                assertTrue(entered.await(20, TimeUnit.SECONDS))
+                editor.recreate()
+                await("the stored node again") { menuItemVisible(editor, R.id.action_delete) }
+                gate.countDown()
+                await("the new identity") { ProfileDatabase.proxyDao.getById(office)!!.uuid != before }
+                val marker = ProfileDatabase.proxyDao.getById(office)!!.uuid
+                await("the editor on the new identity") {
+                    var seen: String? = null
+                    editor.onActivity { seen = it.tailscaleTarget?.marker }
+                    seen == marker
+                }
+                val activity = activityOf(editor)
+                runBlocking { activity.saveAndExit() }
+                await("the saved draft") { ProfileDatabase.proxyDao.getById(office)!!.tailscaleBean!!.hostname == "edited-during-reset" }
+                await("the editor closed") { activity.isFinishing || activity.isDestroyed }
+            }
+        } finally {
+            gate.countDown()
+            TailscaleEditorViewModel.reset = bundledReset
         }
     }
 

@@ -5,9 +5,11 @@ import android.os.Bundle
 import android.os.SystemClock
 import android.view.View
 import android.widget.Toast
+import androidx.activity.viewModels
 import androidx.core.net.toUri
-import androidx.core.os.BundleCompat
+import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
+import androidx.lifecycle.repeatOnLifecycle
 import androidx.preference.EditTextPreference
 import androidx.preference.Preference
 import androidx.preference.PreferenceDataStore
@@ -16,6 +18,7 @@ import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.sync.Mutex
@@ -43,9 +46,9 @@ import xyz.nekobyte.nekobox.fmt.ConfigBuildResult
 import xyz.nekobyte.nekobox.fmt.buildConfig
 import xyz.nekobyte.nekobox.fmt.tailscale.TailscaleAmneziaWG
 import xyz.nekobyte.nekobox.fmt.tailscale.TailscaleBean
-import xyz.nekobyte.nekobox.fmt.tailscale.resetTailscaleIdentity
 import xyz.nekobyte.nekobox.ktx.onMainDispatcher
 import xyz.nekobyte.nekobox.ktx.readableMessage
+import xyz.nekobyte.nekobox.ktx.runOnMainDispatcher
 import xyz.nekobyte.nekobox.proxy.PreferenceBinding
 import xyz.nekobyte.nekobox.proxy.PreferenceBindingManager
 import xyz.nekobyte.nekobox.proxy.Type
@@ -82,16 +85,15 @@ class TailscaleSettingsActivity :
 
     private var baseline: TailscaleEditorBaseline? = null
 
-    // The node as the draft was first loaded from it, kept with the draft: a recreated editor does not read it again.
-    private var target: TailscaleTarget? = null
-    override val tailscaleTarget get() = target
+    // The node as the draft was first loaded from it, under its newest marker; it outlives a recreation of the editor.
+    private val editor by viewModels<TailscaleEditorViewModel>()
+    override val tailscaleTarget get() = editor.target
     private var refreshingExit = false
     private var restoredEditorDirty = false
     private val saveMutex = Mutex()
 
     override fun onCreate(savedInstanceState: Bundle?) {
         restoredEditorDirty = savedInstanceState?.getBoolean("tailscaleEditorDirty") == true
-        target = savedInstanceState?.let { BundleCompat.getParcelable(it, "tailscaleTarget", TailscaleTarget::class.java) }
         savedInstanceState?.getString("tailscaleIdentity")?.let { identity ->
             baseline = TailscaleEditorBaseline(
                 identity,
@@ -101,11 +103,30 @@ class TailscaleSettingsActivity :
         }
         super.onCreate(savedInstanceState)
         connection.connect(this, this)
+        // A reset's outcome, shown by whichever editor is on screen when it comes, also one recreated meanwhile.
+        lifecycleScope.launch {
+            repeatOnLifecycle(Lifecycle.State.STARTED) {
+                editor.resets.filterNotNull().collect { outcome ->
+                    editor.consumed()
+                    when (outcome) {
+                        is TailscaleEditorViewModel.ResetOutcome.Done -> {
+                            baseline = baseline?.copy(identity = outcome.marker)
+                            Toast.makeText(this@TailscaleSettingsActivity, R.string.tailscale_reset_identity_done, Toast.LENGTH_SHORT).show()
+                        }
+
+                        is TailscaleEditorViewModel.ResetOutcome.Failed -> Toast.makeText(
+                            this@TailscaleSettingsActivity,
+                            if (outcome.error.message?.contains("tailscale:conflict") == true) getString(R.string.tailscale_editor_conflict) else outcome.error.readableMessage,
+                            Toast.LENGTH_LONG,
+                        ).show()
+                    }
+                }
+            }
+        }
     }
 
     override fun onSaveInstanceState(outState: Bundle) {
         outState.putBoolean("tailscaleEditorDirty", DataStore.dirty)
-        outState.putParcelable("tailscaleTarget", target)
         baseline?.let {
             outState.putString("tailscaleIdentity", it.identity)
             outState.putString("tailscaleExit", it.exit)
@@ -160,7 +181,7 @@ class TailscaleSettingsActivity :
             }
             // Into the node the draft was loaded from, under its lease: a node a core runs, also as a chain's hop, or
             // another one put under its id meanwhile, is not saved.
-            val node = checkNotNull(target)
+            val node = checkNotNull(onMainDispatcher { editor.target })
             val saved = withContext(Dispatchers.IO) {
                 ProfileManager.saveTailscaleNode(node, expected.exit, proposed, expected.exitEdited)
             }
@@ -197,7 +218,9 @@ class TailscaleSettingsActivity :
 
     override fun TailscaleBean.init() {
         baseline = TailscaleEditorBaseline(proxyEntity?.uuid.orEmpty(), this.exitNode.orEmpty())
-        target = proxyEntity?.let { TailscaleTarget(it.id, it.groupId, it.uuid) }
+        val loaded = proxyEntity?.let { TailscaleTarget(it.id, it.groupId, it.uuid) }
+        // The saved state is the main thread's.
+        runOnMainDispatcher { editor.target = loaded }
         pbm.writeToCacheAll(this)
     }
 
@@ -388,30 +411,6 @@ class TailscaleSettingsActivity :
             return
         }
         // Only the node this editor loaded: a replacement put under its id meanwhile is not reset.
-        val node = target ?: return
-        lifecycleScope.launch(Dispatchers.IO) {
-            try {
-                val marker = resetTailscaleIdentity(node.id, node)
-                // Read here if nothing has read it yet: the main thread must not.
-                val stored = proxyEntity
-                onMainDispatcher {
-                    stored?.uuid = marker
-                    baseline = baseline?.copy(identity = marker)
-                    // The same node under its new marker: Save and Delete go on acting on it, also after a recreation.
-                    target = node.copy(marker = marker)
-                    Toast.makeText(this@TailscaleSettingsActivity, R.string.tailscale_reset_identity_done, Toast.LENGTH_SHORT).show()
-                }
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                onMainDispatcher {
-                    Toast.makeText(
-                        this@TailscaleSettingsActivity,
-                        if (e.message?.contains("tailscale:conflict") == true) getString(R.string.tailscale_editor_conflict) else e.readableMessage,
-                        Toast.LENGTH_LONG,
-                    ).show()
-                }
-            }
-        }
+        editor.resetIdentity()
     }
 }

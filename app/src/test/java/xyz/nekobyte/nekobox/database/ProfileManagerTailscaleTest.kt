@@ -108,6 +108,14 @@ class ProfileManagerTailscaleTest {
         fun save(target: TailscaleTarget) = ConfigBuilderTestEnv.io { ProfileManager.saveTailscaleNode(target, "", TailscaleBean().apply { initializeDefaultValues() }, false) }
         assertTrue(runCatching { save(loaded) }.exceptionOrNull()?.message?.contains("tailscale:conflict") == true)
         save(loaded.copy(marker = fresh))
+        // Another kind of profile under the id, or none: the same conflict, not an error of its own.
+        ConfigBuilderTestEnv.io {
+            ProfileDatabase.proxyDao.deleteById(node.id)
+            ProfileDatabase.proxyDao.addProxy(ProxyEntity(id = node.id, groupId = groupId).putBean(SOCKSBean().apply { initializeDefaultValues() }))
+        }
+        assertTrue(runCatching { reset(loaded.copy(marker = fresh)) }.exceptionOrNull()?.message?.contains("tailscale:conflict") == true)
+        ConfigBuilderTestEnv.io { ProfileDatabase.proxyDao.deleteById(node.id) }
+        assertTrue(runCatching { reset(loaded.copy(marker = fresh)) }.exceptionOrNull()?.message?.contains("tailscale:conflict") == true)
     }
 
     @Test
