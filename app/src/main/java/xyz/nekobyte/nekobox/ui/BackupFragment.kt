@@ -4,27 +4,36 @@ import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
-import android.provider.DocumentsContract
 import android.provider.OpenableColumns
 import android.text.format.DateUtils
 import android.view.View
-import android.widget.Button
-import android.widget.CheckBox
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.annotation.StringRes
 import androidx.annotation.VisibleForTesting
-import androidx.appcompat.app.AlertDialog
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.res.pluralStringResource
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.unit.Dp
 import androidx.core.content.FileProvider
 import androidx.core.net.toUri
-import androidx.core.view.isVisible
 import androidx.fragment.app.FragmentActivity
+import androidx.lifecycle.SavedStateHandle
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.lifecycleScope
-import com.google.android.material.dialog.MaterialAlertDialogBuilder
-import com.google.android.material.snackbar.Snackbar
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.updateAndGet
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
@@ -35,12 +44,13 @@ import xyz.nekobyte.nekobox.NekoBox
 import xyz.nekobyte.nekobox.R
 import xyz.nekobyte.nekobox.bg.AutoBackupWorker
 import xyz.nekobyte.nekobox.database.*
-import xyz.nekobyte.nekobox.databinding.LayoutBackupBinding
-import xyz.nekobyte.nekobox.databinding.LayoutImportBinding
-import xyz.nekobyte.nekobox.databinding.LayoutProgressBinding
 import xyz.nekobyte.nekobox.ktx.*
+import xyz.nekobyte.nekobox.ui.compose.ChoiceDialog
+import xyz.nekobyte.nekobox.ui.compose.ChoiceRow
+import xyz.nekobyte.nekobox.ui.compose.NekoScaffold
 import java.io.File
 import java.util.*
+import kotlin.coroutines.CoroutineContext
 import kotlin.coroutines.resume
 
 /** [document] encrypted under [password]: a fresh salt and nonce for every file. */
@@ -75,27 +85,86 @@ internal fun restoreFailureText(failure: Exception, stopRequested: Boolean, stop
     else -> R.string.restore_nothing_changed
 }
 
-class BackupFragment : NamedFragment(R.layout.layout_backup) {
+/** A section an export can include. */
+internal enum class BackupSection { PROFILES, RULES, SETTINGS }
+
+/**
+ * The sections an export includes, kept by the activity and in its saved state, so neither another drawer screen nor
+ * the process being reclaimed ticks one again. Three booleans, nothing secret. Each toggle applies to the value stored
+ * at that moment, never to a copy the screen rendered.
+ */
+internal class BackupChoices(private val saved: SavedStateHandle) : ViewModel() {
+    private val state = MutableStateFlow(saved.get<BooleanArray>(KEY)?.takeIf { it.size == 3 }?.let { BackupSections(it[0], it[1], it[2]) } ?: BackupSections(profiles = true, rules = true, settings = true))
+    val sections: StateFlow<BackupSections> = state
+
+    fun toggle(section: BackupSection) {
+        val now = state.updateAndGet {
+            when (section) {
+                BackupSection.PROFILES -> it.copy(profiles = !it.profiles)
+                BackupSection.RULES -> it.copy(rules = !it.rules)
+                BackupSection.SETTINGS -> it.copy(settings = !it.settings)
+            }
+        }
+        saved[KEY] = booleanArrayOf(now.profiles, now.rules, now.settings)
+    }
+
+    private companion object {
+        const val KEY = "backupSections"
+    }
+}
+
+/**
+ * Backup: exports to a file, a share or WebDAV, encrypted unless the risk of a plain file is accepted; restores from a
+ * file, WebDAV or a copy made before a restore, after a preview; and automatic backups into a folder.
+ */
+class BackupFragment : ComposeToolbarFragment() {
     companion object {
         // Device tests stay in the process a restore would restart.
         @VisibleForTesting
         internal var restartAfterRestore: (Context) -> Unit = ::triggerFullRestart
+
+        // Automatic backups changed outside a screen's own jobs: whichever Backup screen shows reads them again.
+        private val autoBackupChanged = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
     }
+
+    override val title = R.string.backup
 
     private var pendingExportData: ByteArray? = null
     private var isBackupInProgress = false
     private var isRestoreInProgress = false
     private var backupJob: Job? = null
-    private var snackbar: Snackbar? = null
     private var restoreJob: Job? = null
     private val webdav = WebDAVClient()
+
+    // Kept by the activity: a visit to another drawer screen leaves the sections to export as they were.
+    private val choices by lazy { ViewModelProvider(requireActivity())[BackupChoices::class.java] }
+
+    private var copies by mutableStateOf(emptyList<RestoreCopy>())
+    private var autoBackup by mutableStateOf<AutoBackupStatus?>(null)
+    private var choosingKeep by mutableStateOf(false)
+
+    /** A dialog over the screen, until whoever opened it closes it. */
+    private class OpenDialog(val content: @Composable () -> Unit)
+
+    // Newest last. Not saved: a dialog closes with the screen, and its password field with it.
+    private val dialogs = mutableStateListOf<OpenDialog>()
+
+    @Composable
+    override fun Screen(bottomRoom: Dp) = NekoScaffold(stringResource(title), ::openDrawer, bottomRoom) { padding ->
+        val sections by choices.sections.collectAsState()
+        BackupScreen(padding, sections, choices::toggle, copies, autoBackup, ::onEvent)
+        if (choosingKeep) {
+            val choices = AutoBackups.KEEP_CHOICES
+            val current = autoBackup?.keep ?: AutoBackups.DEFAULT_KEEP
+            ChoiceDialog(null, choices.map { ChoiceRow(pluralStringResource(R.plurals.auto_backup_keep, it, it)) }, choices.indexOf(current), { choosingKeep = false }) { setKeep(choices[it]) }
+        }
+        for (dialog in dialogs) key(dialog) { dialog.content() }
+    }
 
     override fun onDestroyView() {
         backupJob?.cancel()
         backupJob = null
         isBackupInProgress = false
-        snackbar?.dismiss()
-        snackbar = null
         pendingExportData = null
         // if a restore operation is in progress, cancel it
         if (isRestoreInProgress) {
@@ -104,10 +173,17 @@ class BackupFragment : NamedFragment(R.layout.layout_backup) {
             isRestoreInProgress = false
             MessageStore.showMessage(requireActivity(), R.string.restore_cancelled)
         }
+        dialogs.clear()
         super.onDestroyView()
     }
 
-    override fun name0() = app.getString(R.string.backup)
+    override fun onViewCreated(view: View, savedInstanceState: Bundle?) {
+        super.onViewCreated(view, savedInstanceState)
+        // A run that ends shows its result.
+        AutoBackupWorker.runs(requireContext()).observe(viewLifecycleOwner) { showAutoBackup() }
+        viewLifecycleOwner.lifecycleScope.launch { autoBackupChanged.collect { showAutoBackup() } }
+        showAutoBackup()
+    }
 
     override fun onResume() {
         super.onResume()
@@ -115,7 +191,49 @@ class BackupFragment : NamedFragment(R.layout.layout_backup) {
         showAutoBackup()
     }
 
-    var content = ""
+    private fun onEvent(event: BackupEvent) {
+        // Export and Share take the sections as stored at the tap.
+        when (event) {
+            BackupEvent.Export -> export(choices.sections.value)
+            BackupEvent.Share -> share(choices.sections.value)
+            BackupEvent.Import -> startFilesForResult(importFile, "*/*")
+            is BackupEvent.RestoreFrom -> restoreCopy(event.copy)
+            is BackupEvent.AutoBackup -> onAutoBackupSwitch(event.on)
+            BackupEvent.BackUpNow -> backUpNow()
+            BackupEvent.ChooseFolder -> moveFolder.launch(null)
+            BackupEvent.Keep -> choosingKeep = true
+            BackupEvent.ChangePassword -> changePassword()
+            BackupEvent.WebDAVUpload -> if (webdavConfigured()) backupToWebDAV()
+            BackupEvent.WebDAVRestore -> if (webdavConfigured()) restoreFromWebDAV()
+            BackupEvent.WebDAVSettings -> startActivity(Intent(requireContext(), WebDAVSettingsActivity::class.java))
+        }
+    }
+
+    private fun backUpNow() {
+        AutoBackupWorker.runNow(requireActivity(), force = true)
+        showMessage(R.string.auto_backup_queued)
+    }
+
+    /**
+     * Shows [dialog] until it hands its answer (null: cancelled) to the function it gets; cancelling the caller closes
+     * it.
+     */
+    private suspend fun <T : Any> ask(dialog: @Composable (answer: (T?) -> Unit) -> Unit): T? = withContext(Dispatchers.Main) {
+        suspendCancellableCoroutine<T?> { continuation ->
+            lateinit var open: OpenDialog
+            open = OpenDialog {
+                dialog { answer ->
+                    dialogs.remove(open)
+                    if (continuation.isActive) continuation.resume(answer)
+                }
+            }
+            dialogs += open
+            continuation.invokeOnCancellation { dialogs.remove(open) }
+        }
+    }
+
+    private suspend fun askNewPassword(@StringRes title: Int, allowUnencrypted: Boolean) = ask<ExportProtection> { answer -> NewBackupPasswordDialog(stringResource(title), allowUnencrypted, answer) }
+
     private val exportSettings = registerForActivityResult(ActivityResultContracts.CreateDocument()) { data ->
         val exportData = pendingExportData.also { pendingExportData = null }
         if (data == null) {
@@ -149,99 +267,78 @@ class BackupFragment : NamedFragment(R.layout.layout_backup) {
 
     private fun backupIsBusy() = isBackupInProgress || pendingExportData != null
 
-    override fun onViewCreated(view: View, savedInstanceState: Bundle?) {
-        super.onViewCreated(view, savedInstanceState)
-
-        val binding = LayoutBackupBinding.bind(view)
-
-        binding.actionExport.setOnClickListener {
-            if (backupIsBusy()) {
-                showMessage(R.string.backup_in_progress)
-                return@setOnClickListener
-            }
-            val backupConfigurations = binding.backupConfigurations.isChecked
-            val backupRules = binding.backupRules.isChecked
-            val backupSettings = binding.backupSettings.isChecked
-            isBackupInProgress = true
-            backupJob = viewLifecycleOwner.lifecycleScope.launch {
-                var destinationPending = false
-                try {
-                    val protection = BackupPasswordDialog.askNew(requireContext(), R.string.backup_export_title, allowUnencrypted = true) ?: return@launch
-                    val exportData = withContext(Dispatchers.IO) {
-                        doBackup(backupConfigurations, backupRules, backupSettings, protection)
-                    }
-                    pendingExportData = exportData
-                    startFilesForResult(
-                        exportSettings,
-                        backupFileName(),
-                    )
-                    destinationPending = true
-                } catch (e: CancellationException) {
-                    throw e
-                } catch (e: Exception) {
-                    Logs.w(e)
-                    snackbar(e.readableMessage).show()
-                } finally {
-                    if (!destinationPending) {
-                        pendingExportData = null
-                        isBackupInProgress = false
-                    }
-                }
-            }
+    private fun export(sections: BackupSections) {
+        if (backupIsBusy()) {
+            showMessage(R.string.backup_in_progress)
+            return
         }
-
-        binding.actionShare.setOnClickListener {
-            if (backupIsBusy()) {
-                showMessage(R.string.backup_in_progress)
-                return@setOnClickListener
-            }
-            val backupConfigurations = binding.backupConfigurations.isChecked
-            val backupRules = binding.backupRules.isChecked
-            val backupSettings = binding.backupSettings.isChecked
-            isBackupInProgress = true
-            backupJob = viewLifecycleOwner.lifecycleScope.launch {
-                try {
-                    val protection = BackupPasswordDialog.askNew(requireContext(), R.string.backup_export_title, allowUnencrypted = true) ?: return@launch
-                    val cacheFile = withContext(Dispatchers.IO) {
-                        val shareData = doBackup(backupConfigurations, backupRules, backupSettings, protection)
-                        val shareDir = File(app.cacheDir, "share").apply { mkdirs() }
-                        File(
-                            shareDir,
-                            backupFileName(),
-                        ).also { it.writeBytes(shareData) }
-                    }
-                    startActivity(
-                        Intent.createChooser(
-                            Intent(Intent.ACTION_SEND).setType("application/json")
-                                .setFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                                .putExtra(
-                                    Intent.EXTRA_STREAM,
-                                    FileProvider.getUriForFile(
-                                        app,
-                                        BuildConfig.APPLICATION_ID + ".cache",
-                                        cacheFile,
-                                    ),
-                                ),
-                            app.getString(R.string.abc_shareactionprovider_share_with),
-                        ),
-                    )
-                } catch (e: CancellationException) {
-                    throw e
-                } catch (e: Exception) {
-                    Logs.w(e)
-                    snackbar(e.readableMessage).show()
-                } finally {
+        isBackupInProgress = true
+        backupJob = viewLifecycleOwner.lifecycleScope.launch {
+            var destinationPending = false
+            try {
+                val protection = askNewPassword(R.string.backup_export_title, allowUnencrypted = true) ?: return@launch
+                val exportData = withContext(Dispatchers.IO) { doBackup(sections, protection) }
+                pendingExportData = exportData
+                startFilesForResult(
+                    exportSettings,
+                    backupFileName(),
+                )
+                destinationPending = true
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Logs.w(e)
+                snackbar(e.readableMessage).show()
+            } finally {
+                if (!destinationPending) {
+                    pendingExportData = null
                     isBackupInProgress = false
                 }
             }
         }
+    }
 
-        binding.actionImportFile.setOnClickListener {
-            startFilesForResult(importFile, "*/*")
+    private fun share(sections: BackupSections) {
+        if (backupIsBusy()) {
+            showMessage(R.string.backup_in_progress)
+            return
         }
-
-        setupWebDAV(binding)
-        setupAutoBackup(binding)
+        isBackupInProgress = true
+        backupJob = viewLifecycleOwner.lifecycleScope.launch {
+            try {
+                val protection = askNewPassword(R.string.backup_export_title, allowUnencrypted = true) ?: return@launch
+                val cacheFile = withContext(Dispatchers.IO) {
+                    val shareData = doBackup(sections, protection)
+                    val shareDir = File(app.cacheDir, "share").apply { mkdirs() }
+                    File(
+                        shareDir,
+                        backupFileName(),
+                    ).also { it.writeBytes(shareData) }
+                }
+                startActivity(
+                    Intent.createChooser(
+                        Intent(Intent.ACTION_SEND).setType("application/json")
+                            .setFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                            .putExtra(
+                                Intent.EXTRA_STREAM,
+                                FileProvider.getUriForFile(
+                                    app,
+                                    BuildConfig.APPLICATION_ID + ".cache",
+                                    cacheFile,
+                                ),
+                            ),
+                        app.getString(R.string.abc_shareactionprovider_share_with),
+                    ),
+                )
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Logs.w(e)
+                snackbar(e.readableMessage).show()
+            } finally {
+                isBackupInProgress = false
+            }
+        }
     }
 
     // One picker per purpose: the purpose survives the screen being recreated while the picker is open.
@@ -259,7 +356,7 @@ class BackupFragment : NamedFragment(R.layout.layout_backup) {
             try {
                 activity.contentResolver.takePersistableUriPermission(tree, Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
                 if (enable) {
-                    val protection = BackupPasswordDialog.askNew(activity, R.string.auto_backup_password_title, allowUnencrypted = false) as? ExportProtection.Password
+                    val protection = askNewPassword(R.string.auto_backup_password_title, allowUnencrypted = false) as? ExportProtection.Password
                     if (protection == null) {
                         releaseFolder(tree.toString())
                         return@launch
@@ -300,138 +397,88 @@ class BackupFragment : NamedFragment(R.layout.layout_backup) {
     }
 
     /** Runs [block] off the main thread behind a progress dialog (deriving a key takes a moment). */
-    private suspend fun <T> withProgress(@StringRes text: Int, block: suspend () -> T): T {
-        val binding = LayoutProgressBinding.inflate(layoutInflater)
-        binding.content.setText(text)
-        val dialog = AlertDialog.Builder(requireActivity()).setView(binding.root).setCancelable(false).show()
+    private suspend fun <T> withProgress(@StringRes text: Int, context: CoroutineContext = Dispatchers.IO, block: suspend () -> T): T {
+        val progress = OpenDialog { ProgressDialog(stringResource(text)) }
+        dialogs += progress
         try {
-            return withContext(Dispatchers.IO) { block() }
+            return withContext(context) { block() }
         } finally {
-            dialog.dismiss()
+            // Also when the screen went away meanwhile: the dialog cannot be closed by hand.
+            dialogs.remove(progress)
         }
     }
 
-    /** On: pick a folder, then the password. Off: forget the state and the device key, release the folder. */
+    /**
+     * On: pick a folder, then the password. Off: forget the state and the device key, release the folder, cancel the
+     * work and the failure notification, all in one job that leaving the screen does not cancel.
+     */
     private fun onAutoBackupSwitch(on: Boolean) {
-        val activity = requireActivity()
         if (on) {
             enableFolder.launch(null)
-        } else {
-            viewLifecycleOwner.lifecycleScope.launch {
-                try {
-                    val tree = withContext(Dispatchers.IO) { AutoBackups.of(activity).disable() }
-                    tree?.let(::releaseFolder)
-                    AutoBackupWorker.cancelAll(activity)
-                } catch (e: CancellationException) {
-                    throw e
-                } catch (e: Exception) {
-                    Logs.w(e)
-                    MessageStore.showMessage(activity, e.readableMessage)
-                } finally {
-                    showAutoBackup()
-                }
+            return
+        }
+        runOnIoDispatcher {
+            try {
+                AutoBackups.of(app).disable()?.let(::releaseFolder)
+                AutoBackupWorker.cancelAll(app)
+            } catch (e: Exception) {
+                Logs.w(e)
+                onMainDispatcher { MessageStore.showMessage(e.readableMessage) }
+            }
+            // The screen this tap came from may be gone; the one showing now, if any, reads the state again.
+            autoBackupChanged.tryEmit(Unit)
+        }
+    }
+
+    private fun setKeep(keep: Int) {
+        val activity = requireActivity()
+        viewLifecycleOwner.lifecycleScope.launch {
+            try {
+                withContext(Dispatchers.IO) { AutoBackups.of(activity).setKeep(keep) }
+                AutoBackupWorker.runNow(activity, force = false)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                // The state could not be read or saved: Keep stays as it was.
+                Logs.w(e)
+                MessageStore.showMessage(activity, e.readableMessage)
+            } finally {
+                showAutoBackup()
             }
         }
     }
 
-    private fun setupAutoBackup(binding: LayoutBackupBinding) {
+    private fun changePassword() {
         val activity = requireActivity()
-        binding.autoBackupFolder.setOnClickListener {
-            moveFolder.launch(null)
-        }
-        binding.autoBackupNow.setOnClickListener {
-            AutoBackupWorker.runNow(activity, force = true)
-            showMessage(R.string.auto_backup_queued)
-        }
-        binding.autoBackupKeep.setOnClickListener {
-            val choices = AutoBackups.KEEP_CHOICES
-            val current = AutoBackups.of(activity).status()?.keep ?: AutoBackups.DEFAULT_KEEP
-            MaterialAlertDialogBuilder(activity)
-                .setSingleChoiceItems(choices.map { resources.getQuantityString(R.plurals.auto_backup_keep, it, it) }.toTypedArray(), choices.indexOf(current)) { dialog, which ->
-                    dialog.dismiss()
-                    viewLifecycleOwner.lifecycleScope.launch {
-                        try {
-                            withContext(Dispatchers.IO) { AutoBackups.of(activity).setKeep(choices[which]) }
-                            AutoBackupWorker.runNow(activity, force = false)
-                        } catch (e: CancellationException) {
-                            throw e
-                        } catch (e: Exception) {
-                            // The state could not be read or saved: Keep stays as it was.
-                            Logs.w(e)
-                            MessageStore.showMessage(activity, e.readableMessage)
-                        } finally {
-                            showAutoBackup()
-                        }
-                    }
-                }
-                .setNegativeButton(android.R.string.cancel, null)
-                .show()
-        }
-        binding.autoBackupPassword.setOnClickListener {
-            viewLifecycleOwner.lifecycleScope.launch {
-                try {
-                    val protection = BackupPasswordDialog.askNew(activity, R.string.auto_backup_password_title, allowUnencrypted = false) as? ExportProtection.Password ?: return@launch
-                    withProgress(R.string.auto_backup_password_title) { AutoBackups.of(activity).changePassword(protection.password) }
-                    AutoBackupWorker.runNow(activity, force = false)
-                    showMessage(R.string.auto_backup_password_changed)
-                } catch (e: CancellationException) {
-                    throw e
-                } catch (e: Exception) {
-                    Logs.w(e)
-                    MessageStore.showMessage(activity, e.readableMessage)
-                } finally {
-                    showAutoBackup()
-                }
+        viewLifecycleOwner.lifecycleScope.launch {
+            try {
+                val protection = askNewPassword(R.string.auto_backup_password_title, allowUnencrypted = false) as? ExportProtection.Password ?: return@launch
+                withProgress(R.string.auto_backup_password_title) { AutoBackups.of(activity).changePassword(protection.password) }
+                AutoBackupWorker.runNow(activity, force = false)
+                showMessage(R.string.auto_backup_password_changed)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Logs.w(e)
+                MessageStore.showMessage(activity, e.readableMessage)
+            } finally {
+                showAutoBackup()
             }
         }
-        // A run that ends shows its result.
-        AutoBackupWorker.runs(activity).observe(viewLifecycleOwner) { showAutoBackup() }
-        showAutoBackup()
     }
 
     /** The automatic backup card from the saved state: switch, folder, kept count and the last result. */
     private fun showAutoBackup() {
-        val root = view ?: return
-        val binding = LayoutBackupBinding.bind(root)
-        val status = AutoBackups.of(requireContext()).status()
-        binding.autoBackupSwitch.setOnCheckedChangeListener(null)
-        binding.autoBackupSwitch.isChecked = status != null
-        binding.autoBackupSwitch.setOnCheckedChangeListener { _, on -> onAutoBackupSwitch(on) }
-        binding.autoBackupOptions.isVisible = status != null
-        binding.autoBackupStatus.isVisible = status != null
-        if (status == null) return
-        fun at(time: Long) = DateUtils.getRelativeTimeSpanString(time, System.currentTimeMillis(), DateUtils.MINUTE_IN_MILLIS)
-        val folder = getString(R.string.auto_backup_in_folder, runCatching { DocumentsContract.getTreeDocumentId(status.folder.toUri()) }.getOrDefault(status.folder))
-        val result = when {
-            status.failure != null -> getString(R.string.auto_backup_last_failed, at(status.failureTime ?: 0), status.failure)
-            status.lastSuccess != null -> getString(R.string.auto_backup_last, at(status.lastSuccess))
-            else -> getString(R.string.auto_backup_none)
-        }
-        binding.autoBackupStatus.text = "$folder\n$result"
-        binding.autoBackupStatus.setTextColor(requireContext().getColorAttr(if (status.failure != null) R.attr.colorError else android.R.attr.textColorSecondary))
-        binding.autoBackupKeep.text = resources.getQuantityString(R.plurals.auto_backup_keep, status.keep, status.keep)
+        if (view == null) return
+        autoBackup = AutoBackups.of(requireContext()).status()
     }
 
-    private fun setupWebDAV(binding: LayoutBackupBinding) {
-        binding.webdavSettings.setOnClickListener {
-            startActivity(Intent(requireContext(), WebDAVSettingsActivity::class.java))
+    private fun webdavConfigured(): Boolean {
+        if (DataStore.webdavServer.isNullOrEmpty()) {
+            showMessage(R.string.webdav_server_empty)
+            return false
         }
-
-        binding.backupToWebdav.setOnClickListener {
-            if (DataStore.webdavServer.isNullOrEmpty()) {
-                showMessage(R.string.webdav_server_empty)
-                return@setOnClickListener
-            }
-            backupToWebDAV()
-        }
-
-        binding.restoreFromWebdav.setOnClickListener {
-            if (DataStore.webdavServer.isNullOrEmpty()) {
-                showMessage(R.string.webdav_server_empty)
-                return@setOnClickListener
-            }
-            restoreFromWebDAV()
-        }
+        return true
     }
 
     private fun backupToWebDAV() {
@@ -443,7 +490,7 @@ class BackupFragment : NamedFragment(R.layout.layout_backup) {
         val activity = requireActivity()
         backupJob = viewLifecycleOwner.lifecycleScope.launch {
             try {
-                val protection = BackupPasswordDialog.askNew(activity, R.string.backup_export_title, allowUnencrypted = true) ?: return@launch
+                val protection = askNewPassword(R.string.backup_export_title, allowUnencrypted = true) ?: return@launch
                 withContext(Dispatchers.IO) {
                     val (endpoint, document) = webdavBackup()
                     // Encrypted backups are JSON; unencrypted uploads stay zipped.
@@ -478,7 +525,7 @@ class BackupFragment : NamedFragment(R.layout.layout_backup) {
                     showMessage(R.string.webdav_no_backups)
                     return@launch
                 }
-                val name = pickWebDAVBackup(names) ?: return@launch
+                val name = ask<String> { answer -> BackupPickDialog(stringResource(R.string.webdav_pick_backup), names, answer) } ?: return@launch
                 val content = withContext(Dispatchers.IO) { decodeBackupArchive(webdav.download(endpoint, name).inputStream(), name) }
                 withContext(Dispatchers.Default) { confirmRestore(content) }
             } catch (e: CancellationException) {
@@ -492,23 +539,8 @@ class BackupFragment : NamedFragment(R.layout.layout_backup) {
         }
     }
 
-    private suspend fun pickWebDAVBackup(names: List<String>): String? = suspendCancellableCoroutine { continuation ->
-        val context = requireContext()
-        val dialog = MaterialAlertDialogBuilder(context).setTitle(R.string.webdav_pick_backup)
-            .setItems(names.toTypedArray()) { _, which -> if (continuation.isActive) continuation.resume(names[which]) }
-            .setNegativeButton(android.R.string.cancel, null)
-            .setOnDismissListener { if (continuation.isActive) continuation.resume(null) }
-            .show()
-        continuation.invokeOnCancellation { dialog.window?.decorView?.post { dialog.dismiss() } }
-    }
-
-    /** The backup file: encrypted under the chosen password, or unencrypted in [plainFormat]. */
-    private suspend fun doBackup(
-        profile: Boolean,
-        rule: Boolean,
-        setting: Boolean,
-        protection: ExportProtection,
-    ): ByteArray = backupFile(backupDocument(profile, rule, setting), protection, BackupArchiveFormat.JSON)
+    /** The backup file: encrypted under the chosen password, or unencrypted as JSON. */
+    private suspend fun doBackup(sections: BackupSections, protection: ExportProtection): ByteArray = backupFile(backupDocument(sections.profiles, sections.rules, sections.settings), protection, BackupArchiveFormat.JSON)
 
     private fun backupFile(document: JSONObject, protection: ExportProtection, plainFormat: BackupArchiveFormat): ByteArray = when (protection) {
         is ExportProtection.Password -> encryptBackup(document, protection.password).toString().toByteArray(Charsets.UTF_8)
@@ -523,29 +555,18 @@ class BackupFragment : NamedFragment(R.layout.layout_backup) {
         val activity = requireActivity()
         BackupEnvelope.salt(envelope)
         while (true) {
-            val password = BackupPasswordDialog.askExisting(activity) ?: return null
-            val progress = onMainDispatcher {
-                val binding = LayoutProgressBinding.inflate(layoutInflater)
-                binding.content.setText(R.string.backup_decrypting)
-                AlertDialog.Builder(activity).setView(binding.root).setCancelable(false).show()
-            }
+            val password = ask<String> { answer -> BackupPasswordPrompt(answer) } ?: return null
             try {
-                return withContext(Dispatchers.Default) { decryptBackup(envelope, password) }
+                return withProgress(R.string.backup_decrypting, Dispatchers.Default) { decryptBackup(envelope, password) }
             } catch (e: WrongBackupPasswordException) {
                 onMainDispatcher { MessageStore.showMessage(activity, e.readableMessage) }
-            } finally {
-                // Also when the screen went away during the derivation: the dialog cannot be cancelled by hand.
-                withContext(NonCancellable + Dispatchers.Main) { progress.dismiss() }
             }
         }
     }
 
-    val importFile = registerForActivityResult(ActivityResultContracts.GetContent()) { file ->
-        if (file != null) {
-            runOnDefaultDispatcher {
-                startImport(file)
-            }
-        }
+    // Tied to the screen: a preview or password dialog left open closes with it.
+    private val importFile = registerForActivityResult(ActivityResultContracts.GetContent()) { file ->
+        if (file != null) viewLifecycleOwner.lifecycleScope.launch(Dispatchers.Default) { startImport(file) }
     }
 
     suspend fun startImport(file: Uri) {
@@ -568,10 +589,28 @@ class BackupFragment : NamedFragment(R.layout.layout_backup) {
 
         try {
             confirmRestore(requireContext().contentResolver.openInputStream(file)!!.use { decodeBackupArchive(it, fileName) })
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             Logs.w(e)
             onMainDispatcher {
                 MessageStore.showMessage(activity, e.readableMessage)
+            }
+        }
+    }
+
+    private fun restoreCopy(copy: RestoreCopy) {
+        val activity = requireActivity()
+        val recovery = BackupRecovery(activity)
+        val made = getString(R.string.restore_copy_made, DateUtils.formatDateTime(activity, copy.time, DateUtils.FORMAT_SHOW_DATE or DateUtils.FORMAT_SHOW_TIME))
+        viewLifecycleOwner.lifecycleScope.launch(Dispatchers.Default) {
+            try {
+                confirmRestore(recovery.readCopy(copy.id), made)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Logs.w(e)
+                onMainDispatcher { MessageStore.showMessage(activity, e.readableMessage) }
             }
         }
     }
@@ -589,43 +628,12 @@ class BackupFragment : NamedFragment(R.layout.layout_backup) {
             app.resources.getQuantityString(R.plurals.tailcat_restore_keys, tailcatKeys, tailcatKeys).takeIf { tailcatKeys > 0 },
             app.getString(R.string.tailcat_restore_archived).takeIf { copyDropsTailcatGrants() },
         ).joinToString("\n\n")
-        onMainDispatcher {
-            if (!isAdded) {
-                MessageStore.showMessage(activity, R.string.restore_cancelled)
-                return@onMainDispatcher
-            }
-            val import = LayoutImportBinding.inflate(layoutInflater)
-            fun section(box: CheckBox, size: String?) {
-                box.isVisible = size != null
-                if (size != null) box.text = getString(R.string.backup_section_size, box.text, size)
-            }
-            section(
-                import.backupConfigurations,
-                preview.profiles?.let { profiles ->
-                    val groups = preview.groups ?: 0
-                    getString(R.string.backup_profiles_in_groups, resources.getQuantityString(R.plurals.group_profiles, profiles, profiles), resources.getQuantityString(R.plurals.backup_groups, groups, groups))
-                },
-            )
-            section(import.backupRules, preview.rules?.toString())
-            section(import.backupSettings, preview.settings?.toString())
-            import.tailcatWarning.text = tailcatWarning
-            // Shown whenever profiles are replaced: another restore may add a Tailscale profile before this one runs.
-            fun showWarning() {
-                import.tailscaleWarning.isVisible = import.backupConfigurations.isVisible && import.backupConfigurations.isChecked
-                import.tailcatWarning.isVisible = import.tailscaleWarning.isVisible && tailcatWarning.isNotEmpty()
-            }
-            showWarning()
-            import.backupConfigurations.setOnCheckedChangeListener { _, _ -> showWarning() }
-            MaterialAlertDialogBuilder(requireContext()).setTitle(title)
-                .setView(import.root)
-                .setPositiveButton(R.string.backup_import) { _, _ ->
-                    fun CheckBox.selected() = isVisible && isChecked
-                    val sections = BackupSections(import.backupConfigurations.selected(), import.backupRules.selected(), import.backupSettings.selected())
-                    runRestore(activity, BackupRecovery(activity), content, sections)
-                }
-                .setNegativeButton(android.R.string.cancel, null)
-                .show()
+        if (!isAdded) {
+            onMainDispatcher { MessageStore.showMessage(activity, R.string.restore_cancelled) }
+            return
         }
+        val sections = ask<BackupSections> { answer -> RestorePreviewDialog(title, preview, tailcatWarning, answer) } ?: return
+        runRestore(activity, BackupRecovery(activity), content, sections)
     }
 
     /**
@@ -634,12 +642,8 @@ class BackupFragment : NamedFragment(R.layout.layout_backup) {
      * what changed.
      */
     private fun runRestore(activity: FragmentActivity, recovery: BackupRecovery, content: JSONObject, sections: BackupSections) {
-        val binding = LayoutProgressBinding.inflate(layoutInflater)
-        binding.content.text = getString(R.string.backup_importing)
-        val dialog = AlertDialog.Builder(activity)
-            .setView(binding.root)
-            .setCancelable(false)
-            .show()
+        val progress = OpenDialog { ProgressDialog(stringResource(R.string.backup_importing)) }
+        dialogs += progress
         runOnDefaultDispatcher {
             var stopRequested = false
             var stopped = false
@@ -668,51 +672,23 @@ class BackupFragment : NamedFragment(R.layout.layout_backup) {
                 else -> activity.getString(restoreFailureText(failure, stopRequested, stopped), failure.readableMessage)
             }
             onMainDispatcher {
-                dialog.dismiss()
+                dialogs.remove(progress)
                 showCopies()
                 message?.let { MessageStore.showMessage(activity, it) }
             }
         }
     }
 
-    /** Lists the copies made before a restore, newest first; restoring one goes through [confirmRestore]. */
+    /** Reads the copies made before a restore, newest first, into the list on the screen. */
     private fun showCopies() {
-        val root = view ?: return
-        val activity = requireActivity()
-        val recovery = BackupRecovery(activity)
+        if (view == null) return
+        val recovery = BackupRecovery(requireActivity())
         viewLifecycleOwner.lifecycleScope.launch {
-            val copies = withContext(Dispatchers.IO) { recovery.copies() }
-            val binding = LayoutBackupBinding.bind(root)
-            binding.restoreCopies.isVisible = copies.isNotEmpty()
-            binding.restoreCopyList.removeAllViews()
-            for (copy in copies) {
-                val made = getString(R.string.restore_copy_made, DateUtils.formatDateTime(activity, copy.time, DateUtils.FORMAT_SHOW_DATE or DateUtils.FORMAT_SHOW_TIME))
-                val button = layoutInflater.inflate(R.layout.layout_restore_copy, binding.restoreCopyList, false) as Button
-                button.text = made
-                button.setOnClickListener {
-                    runOnDefaultDispatcher {
-                        try {
-                            confirmRestore(recovery.readCopy(copy.id), made)
-                        } catch (e: Exception) {
-                            Logs.w(e)
-                            onMainDispatcher { MessageStore.showMessage(activity, e.readableMessage) }
-                        }
-                    }
-                }
-                binding.restoreCopyList.addView(button)
-            }
+            copies = withContext(Dispatchers.IO) { recovery.copies() }
         }
-    }
-
-    private fun showMessage(message: String) {
-        MessageStore.showMessage(message)
     }
 
     private fun showMessage(@StringRes resId: Int) {
         MessageStore.showMessage(requireActivity(), resId)
-    }
-
-    private fun showMessage(@StringRes resId: Int, vararg args: Any) {
-        MessageStore.showMessage(requireActivity(), resId, *args)
     }
 }

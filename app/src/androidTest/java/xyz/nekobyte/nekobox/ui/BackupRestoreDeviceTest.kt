@@ -2,20 +2,21 @@ package xyz.nekobyte.nekobox.ui
 
 import android.Manifest
 import android.graphics.Bitmap
-import android.graphics.Rect
 import android.os.Build
 import android.os.Parcel
 import android.os.Parcelable
 import android.os.SystemClock
 import android.text.format.DateUtils
-import android.view.ViewGroup
-import android.view.accessibility.AccessibilityNodeInfo
-import android.widget.Button
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.hasClickAction
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.junit4.v2.createEmptyComposeRule
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.core.content.FileProvider
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
-import androidx.viewpager2.widget.ViewPager2
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runBlocking
 import org.json.JSONArray
@@ -23,6 +24,7 @@ import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Assume.assumeTrue
+import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import xyz.nekobyte.nekobox.R
@@ -47,6 +49,9 @@ import java.util.concurrent.TimeUnit
  */
 @RunWith(AndroidJUnit4::class)
 class BackupRestoreDeviceTest {
+    @get:Rule
+    val compose = createEmptyComposeRule()
+
     private val instrumentation = InstrumentationRegistry.getInstrumentation()
     private val context = instrumentation.targetContext
     private val shots = File(context.getExternalFilesDir(null), "backup-shots").apply { mkdirs() }
@@ -78,6 +83,8 @@ class BackupRestoreDeviceTest {
         val recovery = BackupRecovery(context)
         val earlierCopies = recovery.copies().map { it.id }.toSet()
         val restarts = CountDownLatch(2)
+        // The import waits in its dialogs: a failed step must not leave it waiting after the test.
+        var import: Thread? = null
         // Stands in for the restart, which would end this process: restores are open again after it.
         BackupFragment.restartAfterRestore = {
             BackupRecovery.restartPending = false
@@ -96,57 +103,49 @@ class BackupRestoreDeviceTest {
             val identities = context.getString(R.string.restore_tailscale_identities)
 
             ActivityScenario.launch(MainActivity::class.java).use { scenario ->
-                scenario.onActivity { it.displayFragmentWithId(R.id.nav_tools) }
-                instrumentation.waitForIdleSync()
-                scenario.onActivity { it.findViewById<ViewPager2>(R.id.tools_pager).setCurrentItem(1, false) }
+                scenario.onActivity { it.displayFragmentWithId(R.id.nav_backup) }
                 instrumentation.waitForIdleSync()
                 lateinit var screen: BackupFragment
-                scenario.onActivity { activity ->
-                    screen = activity.supportFragmentManager.fragments.filterIsInstance<ToolsFragment>().single()
-                        .childFragmentManager.fragments.filterIsInstance<BackupFragment>().single()
-                }
-                runBlocking(Dispatchers.Default) { screen.startImport(uri) }
+                scenario.onActivity { activity -> screen = activity.supportFragmentManager.fragments.filterIsInstance<BackupFragment>().single() }
+                // It waits for the answer to the preview.
+                import = Thread { runBlocking(Dispatchers.Default) { screen.startImport(uri) } }.apply { start() }
 
                 // The preview: each section with its size, and what replacing profiles costs Tailscale profiles.
                 val profiles = context.getString(R.string.backup_profiles_in_groups, context.resources.getQuantityString(R.plurals.group_profiles, 1, 1), context.resources.getQuantityString(R.plurals.backup_groups, 1, 1))
                 val settingsBox = context.getString(R.string.backup_section_size, context.getString(R.string.backup_settings), settings.size.toString())
-                val preview = dialog(context.getString(R.string.backup_section_size, context.getString(R.string.backup_groups_and_configurations), profiles))
-                assertTrue(preview.has(context.getString(R.string.backup_section_size, context.getString(R.string.backup_rules), "1")))
-                assertTrue(preview.has(settingsBox))
-                assertTrue(preview.has(identities))
+                awaitNode(hasText(context.getString(R.string.backup_section_size, context.getString(R.string.backup_groups_and_configurations), profiles)))
+                compose.onNode(hasText(context.getString(R.string.backup_section_size, context.getString(R.string.backup_rules), "1"))).assertExists()
+                compose.onNode(hasText(settingsBox)).assertExists()
+                compose.onNode(hasText(identities)).assertExists()
                 shoot("preview.png")
-                assertTrue(preview.findAccessibilityNodeInfosByText(settingsBox).single().performAction(AccessibilityNodeInfo.ACTION_CLICK))
-                Thread.sleep(300)
-                assertTrue(preview.findAccessibilityNodeInfosByViewId("android:id/button1").single().performAction(AccessibilityNodeInfo.ACTION_CLICK))
+                compose.onNode(hasText(settingsBox)).performClick()
+                compose.onNode(hasText(context.getString(R.string.backup_import)) and hasClickAction()).performClick()
                 await { restarts.count == 1L }
+                import?.join(30_000)
 
                 assertEquals(listOf(listOf("From the v1 backup"), listOf("v1 backup group"), listOf("v1 backup rule")), state())
                 assertEquals("kept", PublicDatabase.kvPairDao[CANARY]?.string)
 
                 // The copy is listed with when it was made, and restores through the same preview.
                 val made = context.getString(R.string.restore_copy_made, DateUtils.formatDateTime(context, recovery.copies().first().time, DateUtils.FORMAT_SHOW_DATE or DateUtils.FORMAT_SHOW_TIME))
-                lateinit var copyButton: Button
-                await {
-                    var newest: Button? = null
-                    scenario.onActivity { newest = it.findViewById<ViewGroup>(R.id.restore_copy_list).getChildAt(0) as? Button }
-                    newest?.takeIf { button -> button.isShown && button.text.toString() == made }?.also { button -> copyButton = button } != null
-                }
-                instrumentation.runOnMainSync { copyButton.requestRectangleOnScreen(Rect(0, 0, copyButton.width, copyButton.height), true) }
+                val copyButton = hasText(made) and hasClickAction()
+                awaitNode(copyButton)
+                compose.onAllNodes(copyButton)[0].performScrollTo()
                 shoot("copies.png")
-                instrumentation.runOnMainSync { copyButton.performClick() }
-                val copyPreview = dialog(context.getString(R.string.backup_section_size, context.getString(R.string.backup_rules), before[2].size.toString()))
-                assertTrue(copyPreview.has(made))
-                assertTrue(copyPreview.has(identities))
-                val copySettings = copyPreview.findAccessibilityNodeInfosByText(context.getString(R.string.backup_settings) + " (").single()
-                assertTrue(copySettings.performAction(AccessibilityNodeInfo.ACTION_CLICK))
-                Thread.sleep(300)
-                assertTrue(copyPreview.findAccessibilityNodeInfosByViewId("android:id/button1").single().performAction(AccessibilityNodeInfo.ACTION_CLICK))
+                compose.onAllNodes(copyButton)[0].performClick()
+                awaitNode(hasText(context.getString(R.string.backup_section_size, context.getString(R.string.backup_rules), before[2].size.toString())))
+                // The title names the copy.
+                compose.onNode(hasText(made) and !hasClickAction()).assertExists()
+                compose.onNode(hasText(identities)).assertExists()
+                compose.onNode(hasText(context.getString(R.string.backup_settings) + " (", substring = true)).performClick()
+                compose.onNode(hasText(context.getString(R.string.backup_import)) and hasClickAction()).performClick()
                 assertTrue(restarts.await(30, TimeUnit.SECONDS))
 
                 assertEquals(before, state())
                 assertEquals("kept", PublicDatabase.kvPairDao[CANARY]?.string)
             }
         } finally {
+            import?.interrupt()
             BackupFragment.restartAfterRestore = ::triggerFullRestart
             BackupRecovery.restartPending = false
             // Whatever failed, the profiles and rules this test replaced go back: from the first copy it made.
@@ -185,17 +184,8 @@ class BackupRestoreDeviceTest {
         }
     }
 
-    /** The window of the dialog that shows [text], once it is on screen. */
-    private fun dialog(text: String): AccessibilityNodeInfo {
-        var window: AccessibilityNodeInfo? = null
-        await {
-            window = instrumentation.uiAutomation.rootInActiveWindow
-            window?.has(text) == true
-        }
-        return window!!
-    }
-
-    private fun AccessibilityNodeInfo.has(text: String) = findAccessibilityNodeInfosByText(text).any { it.text?.toString()?.contains(text) == true }
+    /** Waits until a node, such as one of a dialog, matches [matcher]. */
+    private fun awaitNode(matcher: SemanticsMatcher) = compose.waitUntil(30_000) { compose.onAllNodes(matcher).fetchSemanticsNodes().isNotEmpty() }
 
     private fun await(condition: () -> Boolean) {
         val deadline = SystemClock.uptimeMillis() + 30_000
@@ -207,6 +197,7 @@ class BackupRestoreDeviceTest {
     }
 
     private fun shoot(name: String) {
+        compose.waitForIdle()
         Thread.sleep(500)
         File(shots, name).outputStream().use { instrumentation.uiAutomation.takeScreenshot().compress(Bitmap.CompressFormat.PNG, 100, it) }
     }

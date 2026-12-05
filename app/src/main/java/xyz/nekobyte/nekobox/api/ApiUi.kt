@@ -30,6 +30,7 @@ internal object ApiUi {
         "settings" to R.id.nav_settings,
         "connections" to R.id.nav_connections,
         "tools" to R.id.nav_tools,
+        "backup" to R.id.nav_backup,
         "logs" to R.id.nav_logcat,
     )
     private val activities = mapOf(

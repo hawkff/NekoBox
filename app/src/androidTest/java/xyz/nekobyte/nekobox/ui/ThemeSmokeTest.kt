@@ -76,8 +76,6 @@ class ThemeSmokeTest {
     fun everyPaletteResolvesLayoutAttrs() {
         val layouts = intArrayOf(
             R.layout.layout_appbar,
-            R.layout.layout_backup,
-            R.layout.layout_import,
             R.layout.item_keyboard_key,
             R.layout.layout_profile,
             R.layout.layout_profile_compact,
