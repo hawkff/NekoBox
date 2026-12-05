@@ -368,8 +368,14 @@ class RouteScreenDeviceTest {
     }
 
     private fun routing(block: (ActivityScenario<MainActivity>) -> Unit) = ActivityScenario.launch(MainActivity::class.java).use { scenario ->
-        scenario.onActivity { it.displayFragmentWithId(R.id.nav_route) }
-        compose.waitUntil(10_000) { compose.onAllNodes(hasTestTag(ROUTE_FALLBACK)).fetchSemanticsNodes().isNotEmpty() }
+        // The screen is built ahead, hidden: it shows once the transaction has run.
+        scenario.onActivity {
+            it.displayFragmentWithId(R.id.nav_route)
+            it.supportFragmentManager.executePendingTransactions()
+        }
+        // Loaded: rules or, with none, what everything else does.
+        compose.waitUntil(10_000) { compose.onAllNodes(hasTestTag(ROUTE_RULE) or hasTestTag(ROUTE_FALLBACK)).fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithTag(ROUTE_TRAFFIC).assertIsDisplayed()
         block(scenario)
     }
 

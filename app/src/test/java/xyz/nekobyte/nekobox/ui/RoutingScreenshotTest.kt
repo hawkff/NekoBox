@@ -33,11 +33,11 @@ class RoutingScreenshotTest : PaletteScreenshots("routing", "Routing") {
             RouteAnswer(listOf(null, RouteVerdict.Catches, null), RouteDecision.Rule(1)),
             RuleWords.outbound(context, -1L),
             RuleWords.outboundColor(context, -1L),
-            context.getString(R.string.route_answer_rule, 2, "Russia"),
+            stringResource(R.string.route_answer_rule, 2, "Russia"),
             null,
-            listOf(null, context.getString(R.string.route_verdict_catches), null),
+            listOf(null, stringResource(R.string.route_verdict_catches), null),
         )
-        val ui = RoutingUi(listOf(RuleSet(0L, context.getString(R.string.route_rules_mine)), RuleSet(7L, "Provider")), 0L, 0L, rows, loaded = true, tested = tested)
+        val ui = RoutingUi(listOf(RuleSet(0L, stringResource(R.string.route_rules_mine)), RuleSet(7L, "Provider")), 0L, 0L, rows, loaded = true, tested = tested)
         Column {
             RoutingTester(ui, "www.example.ru", null) {}
             RoutingRules(padding, ui, rememberLazyListState(), {}) {

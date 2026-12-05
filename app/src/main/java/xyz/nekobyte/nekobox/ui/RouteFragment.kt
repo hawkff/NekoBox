@@ -780,21 +780,21 @@ private fun Answer(tested: Tested, onEvent: (TesterEvent) -> Unit) {
     }
 }
 
-/** Global mode and, below it, [split] (Split tunneling): what decides where traffic goes before any rule. */
+/** Global mode and, below it, [content] (Split tunneling): what decides where traffic goes before any rule. */
 @Composable
-fun TrafficCard(globalMode: Boolean, onGlobalMode: (Boolean) -> Unit, split: @Composable () -> Unit) {
+fun TrafficCard(globalMode: Boolean, onGlobalMode: (Boolean) -> Unit, content: @Composable () -> Unit) {
     RouteCard(Modifier.testTag(ROUTE_TRAFFIC)) {
         SwitchRow(stringResource(R.string.global_mode), stringResource(R.string.global_mode_summary), painterResource(R.drawable.ic_public), globalMode, onGlobalMode)
-        split()
+        content()
     }
 }
 
 /**
- * The rules list: [top] first (Global mode and Split tunneling), then for a set not in use or not the user's own a line
+ * The rules list: [content] first (Global mode and Split tunneling), then for a set not in use or not the user's own a line
  * saying whose rules these are, the rules in order, and below them Add rule and where everything else goes.
  */
 @Composable
-fun RoutingRules(padding: PaddingValues, ui: RoutingUi, list: LazyListState, onEvent: (RulesEvent) -> Unit, top: @Composable () -> Unit) {
+fun RoutingRules(padding: PaddingValues, ui: RoutingUi, list: LazyListState, onEvent: (RulesEvent) -> Unit, content: @Composable () -> Unit) {
     val event by rememberUpdatedState(onEvent)
     val rows by rememberUpdatedState(ui.rows)
     val scope = rememberCoroutineScope()
@@ -837,7 +837,7 @@ fun RoutingRules(padding: PaddingValues, ui: RoutingUi, list: LazyListState, onE
         PaddingValues(start = 8.dp, top = padding.calculateTopPadding() + 4.dp, end = 8.dp, bottom = padding.calculateBottomPadding() + 8.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        item(key = "top", contentType = "top") { top() }
+        item(key = "top", contentType = "top") { content() }
         item(key = "notice", contentType = "notice") { if (ui.loaded && !ui.editable) RulesNotice(ui, onEvent) }
         itemsIndexed(ui.rows, { index, row -> keyOf(index, row) }, { _, _ -> RULE }) { index, row ->
             val key = keyOf(index, row)

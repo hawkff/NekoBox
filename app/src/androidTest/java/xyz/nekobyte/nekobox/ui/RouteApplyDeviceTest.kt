@@ -7,10 +7,12 @@ import android.os.Build
 import android.os.ParcelFileDescriptor
 import android.os.SystemClock
 import android.widget.TextView
+import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.v2.createEmptyComposeRule
+import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -113,8 +115,13 @@ class RouteApplyDeviceTest {
         val withRules = configs().last()
         ActivityScenario.launch(MainActivity::class.java).use { scenario ->
             await("the screen sees the VPN", 20_000) { DataStore.serviceState.connected }
-            scenario.onActivity { it.displayFragmentWithId(R.id.nav_route) }
+            // The screen is built ahead, hidden: it shows once the transaction has run.
+            scenario.onActivity {
+                it.displayFragmentWithId(R.id.nav_route)
+                it.supportFragmentManager.executePendingTransactions()
+            }
             compose.waitUntil(10_000) { compose.onAllNodes(hasTestTag(ROUTE_TRAFFIC)).fetchSemanticsNodes().isNotEmpty() }
+            compose.onNodeWithTag(ROUTE_TRAFFIC).assertIsDisplayed()
 
             val withoutRules = switchAndApply(scenario, on = true)
             assertTrue("Global mode's config $withoutRules is not smaller than $withRules", withoutRules < withRules - 1000)

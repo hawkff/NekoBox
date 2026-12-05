@@ -37,10 +37,9 @@ class SettingsPagesTest {
 
     @Test
     @Config(sdk = [35])
-    fun splitTunnelingFindsItsRowFirstAndTheRoutingPage() {
-        val found = find("split tunneling", Locale.ENGLISH)
-        assertEquals(Key.PROXY_APPS, found.first())
-        assertTrue("screen_route" in found)
+    fun splitTunnelingFindsItsRowFirstAndRoutingOptionsTheirPage() {
+        assertEquals(Key.PROXY_APPS, find("split tunneling", Locale.ENGLISH).first())
+        assertEquals(ROUTING_OPTIONS, find("routing options", Locale.ENGLISH).first())
     }
 
     @Test
