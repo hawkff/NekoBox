@@ -4,9 +4,11 @@ import android.Manifest
 import android.app.Activity
 import android.content.pm.ApplicationInfo
 import android.graphics.Bitmap
+import android.graphics.Rect
 import android.os.Build
 import android.os.ParcelFileDescriptor
 import android.os.SystemClock
+import android.view.View
 import android.widget.TextView
 import androidx.appcompat.app.AppCompatDelegate
 import androidx.compose.ui.semantics.Role
@@ -254,6 +256,15 @@ class SplitTunnelingDeviceTest {
                 // On: nothing reloads before Apply.
                 var apply = applyOffered()
                 shoot("apply.png")
+                // The offer shows above the keyboard the search opened.
+                onMain {
+                    val activity = ActivityLifecycleMonitorRegistry.getInstance().getActivitiesInStage(Stage.RESUMED).single()
+                    val shown = Rect()
+                    val visible = Rect()
+                    assertTrue("Apply on screen", activity.findViewById<View>(com.google.android.material.R.id.snackbar_action).getGlobalVisibleRect(shown))
+                    activity.window.decorView.getWindowVisibleDisplayFrame(visible)
+                    assertTrue("Apply $shown within $visible", visible.contains(shown))
+                }
                 SystemClock.sleep(3_000)
                 assertEquals(true, covers(other.uid))
                 tap(apply)
@@ -274,7 +285,7 @@ class SplitTunnelingDeviceTest {
                 finish(resumed()!!)
                 await("Home") { resumed() is MainActivity }
                 settle()
-                assertNotEquals("Home offers Apply, pending ${SplitTunnelingReload.pending}", context.getString(R.string.need_reload), snackbarText(resumed()!!))
+                assertNotEquals("Home offers Apply, pending ${SplitTunnelingReload.pending}, ${stages()}", context.getString(R.string.need_reload), snackbarText(resumed()!!))
 
                 // A change the local API makes while Home is away is offered when Home shows again.
                 runBlocking { ApiUi.navigate("apps") }
@@ -377,6 +388,9 @@ class SplitTunnelingDeviceTest {
     private fun tap(button: TextView) = onMain { button.performClick() }
 
     private fun finish(activity: Activity) = onMain { activity.finish() }
+
+    // Every activity of the app by its stage, for a failure's message.
+    private fun stages() = onMain { Stage.values().associateWith { ActivityLifecycleMonitorRegistry.getInstance().getActivitiesInStage(it).map { a -> a.javaClass.simpleName } }.filterValues { it.isNotEmpty() } }
 
     private fun resumed() = onMain { ActivityLifecycleMonitorRegistry.getInstance().getActivitiesInStage(Stage.RESUMED).firstOrNull() }
 
