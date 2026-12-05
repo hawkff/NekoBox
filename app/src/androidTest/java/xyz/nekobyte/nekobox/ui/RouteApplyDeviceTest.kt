@@ -191,6 +191,7 @@ class RouteApplyDeviceTest {
 
     private companion object {
         const val RULE = "Routing apply check"
+
         // The whole line, its time stamp too: two configs of one size are two lines.
         val CONFIG = Regex("^.*config_bytes=(\\d+).*$", RegexOption.MULTILINE)
     }
