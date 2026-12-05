@@ -788,8 +788,10 @@ private fun Answer(tested: Tested, onEvent: (TesterEvent) -> Unit) {
 @Composable
 fun TrafficCard(globalMode: Boolean, onGlobalMode: (Boolean) -> Unit, content: @Composable () -> Unit) {
     RouteCard(Modifier.testTag(ROUTE_TRAFFIC)) {
-        SwitchRow(stringResource(R.string.global_mode), stringResource(R.string.global_mode_summary), painterResource(R.drawable.ic_public), globalMode, onGlobalMode)
-        content()
+        Column {
+            SwitchRow(stringResource(R.string.global_mode), stringResource(R.string.global_mode_summary), painterResource(R.drawable.ic_public), globalMode, onGlobalMode)
+            content()
+        }
     }
 }
 
