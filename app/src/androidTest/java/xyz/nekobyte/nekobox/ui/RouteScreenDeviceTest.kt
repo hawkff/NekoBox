@@ -112,8 +112,8 @@ class RouteScreenDeviceTest {
         assertEquals(context.getString(R.string.route_answer_rule, position, names[0]), text(ROUTE_ANSWER_BY))
         // The answer brings its rule into view; the row says that it catches it.
         compose.onNodeWithTag(ROUTE_ANSWER).assert(hasClickAction()).performClick()
-        settle()
-        val spoken = rule(names[0]).assertIsDisplayed().description()
+        compose.waitUntil(5_000) { runCatching { rule(names[0]).assertIsDisplayed() }.isSuccess }
+        val spoken = rule(names[0]).description()
         assertTrue(spoken, spoken.endsWith(context.getString(R.string.route_verdict_catches)))
 
         ask("203.0.113.7:8443")
@@ -203,7 +203,7 @@ class RouteScreenDeviceTest {
 
         act(names[0], context.getString(R.string.move_down))
         await("the move") { order() == listOf(names[1], names[0], names[3], names[4]) }
-        act(names[1], context.getString(R.string.move_up))
+        act(names[0], context.getString(R.string.move_up))
         await("the move back") { order() == listOf(names[0], names[1], names[3], names[4]) }
 
         compose.onNodeWithTag(ROUTE_LIST).performScrollToNode(ruleMatcher(names[4]))
@@ -236,12 +236,12 @@ class RouteScreenDeviceTest {
             settle()
             assertTrue(DataStore.globalMode)
             globalMode().assert(SemanticsMatcher.expectValue(SemanticsProperties.ToggleableState, androidx.compose.ui.state.ToggleableState.On))
-            assertEquals(context.getString(R.string.route_answer_global), text(ROUTE_ANSWER_BY))
+            compose.waitUntil(10_000) { textOrNull(ROUTE_ANSWER_BY) == context.getString(R.string.route_answer_global) }
             assertEquals(context.getString(R.string.route_proxy), text(ROUTE_ANSWER_DESTINATION))
             globalMode().performClick()
             settle()
             assertFalse(DataStore.globalMode)
-            assertEquals(context.getString(R.string.route_block), text(ROUTE_ANSWER_DESTINATION))
+            compose.waitUntil(10_000) { textOrNull(ROUTE_ANSWER_DESTINATION) == context.getString(R.string.route_block) }
         }
     }
 
@@ -404,13 +404,20 @@ class RouteScreenDeviceTest {
 
     private fun globalMode() = compose.onNode(hasText(context.getString(R.string.global_mode)) and hasAnyAncestor(hasTestTag(ROUTE_TRAFFIC)))
 
+    // The answer to [text], fresh: the field is cleared first, which takes the old answer away at once.
     private fun ask(text: String) {
+        compose.onNodeWithTag(ROUTE_PROBE).performTextReplacement("")
+        compose.waitUntil(5_000) { compose.onAllNodes(hasTestTag(ROUTE_ANSWER)).fetchSemanticsNodes().isEmpty() }
+        if (text.isEmpty()) return
         compose.onNodeWithTag(ROUTE_PROBE).performTextReplacement(text)
+        compose.waitUntil(15_000) { compose.onAllNodes(hasTestTag(ROUTE_ANSWER)).fetchSemanticsNodes().isNotEmpty() }
         settle()
     }
 
     // The tag's node and what it holds, read out as text.
     private fun text(tag: String) = compose.onNodeWithTag(tag, useUnmergedTree = true).fetchSemanticsNode().text()
+
+    private fun textOrNull(tag: String) = runCatching { text(tag) }.getOrNull()
 
     private fun SemanticsNode.text(): String = config.getOrNull(SemanticsProperties.Text)?.joinToString("") { it.text }.orEmpty() + children.joinToString("") { it.text() }
 

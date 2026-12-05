@@ -11,6 +11,8 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.isRoot
+import androidx.compose.ui.test.printToString
 import androidx.compose.ui.test.junit4.v2.createEmptyComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
@@ -135,9 +137,10 @@ class RouteApplyDeviceTest {
     // whose size is returned.
     private fun switchAndApply(scenario: ActivityScenario<MainActivity>, on: Boolean): Int {
         val built = configs().size
-        compose.onNode(hasText(context.getString(R.string.global_mode)) and hasAnyAncestor(hasTestTag(ROUTE_TRAFFIC))).performClick()
+        val row = compose.onNode(hasText(context.getString(R.string.global_mode)) and hasAnyAncestor(hasTestTag(ROUTE_TRAFFIC)))
+        row.performClick()
         compose.waitForIdle()
-        assertEquals(on, DataStore.globalMode)
+        assertEquals("Global mode after a tap on ${row.fetchSemanticsNode().boundsInWindow}\n${compose.onAllNodes(isRoot()).printToString()}", on, DataStore.globalMode)
         // Well within the snackbar's time on screen.
         SystemClock.sleep(1_500)
         assertEquals("the VPN reloaded before Apply", built, configs().size)

@@ -98,6 +98,7 @@ import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
 import androidx.lifecycle.lifecycleScope
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -153,8 +154,9 @@ class RouteFragment : ComposeToolbarFragment() {
     private var options by mutableStateOf(false)
     private var highlight by mutableStateOf<String?>(null)
 
-    // The rules list on screen, to bring the deciding rule into view.
+    // The rules list on screen and its composition's scope, to bring the deciding rule into view.
     private var list: LazyListState? = null
+    private var scrolls: CoroutineScope? = null
 
     // Rules dragged to new places, written once the drag ends.
     private val moved = LinkedHashMap<Long, RuleEntity>()
@@ -208,6 +210,7 @@ class RouteFragment : ComposeToolbarFragment() {
         val context = LocalContext.current
         val rulesList = rememberLazyListState()
         list = rulesList
+        scrolls = rememberCoroutineScope()
         val splitItem = remember(context) { readSettingsSchema(context, SettingsPages.byKey.getValue(ROUTING_OPTIONS)).single { it.key == Key.PROXY_APPS } }
         val globalMode by remember { DataStore.configurationStore.flow(Key.GLOBAL_MODE) { DataStore.globalMode } }.collectAsState(DataStore.globalMode)
         var resetting by rememberSaveable { mutableStateOf(false) }
@@ -525,7 +528,8 @@ class RouteFragment : ComposeToolbarFragment() {
             is RouteDecision.TailcatName -> 0
             else -> ui.rows.size
         }
-        lifecycleScope.launch { list?.animateScrollToItem(index + HEAD) }
+        // In the composition's scope: scrolling runs on its frame clock.
+        scrolls?.launch { list?.animateScrollToItem(index + HEAD) }
     }
 
     private companion object {
