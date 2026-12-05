@@ -28,7 +28,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -127,8 +126,8 @@ class ConnectionsFragment : ComposeToolbarFragment() {
     // Null while the service is not connected.
     private var list by mutableStateOf<ConnectionList?>(null)
 
-    // The connection whose rule menu is open, 0 for none.
-    private var ruleMenu by mutableLongStateOf(0L)
+    // The connection whose rule menu is open, as it was when the menu opened; null for none.
+    private var ruleMenu by mutableStateOf<ConnectionEntry?>(null)
 
     companion object {
         /** Reads the service's connections as JSON (closed ones too when asked); null while it is not connected. */
@@ -253,7 +252,7 @@ class ConnectionsFragment : ComposeToolbarFragment() {
     }
 
     private fun newRule(entry: ConnectionEntry, rule: RuleFrom) {
-        ruleMenu = 0L
+        ruleMenu = null
         val intent = Intent(requireContext(), RouteSettingsActivity::class.java)
         when (rule) {
             RuleFrom.DOMAIN -> intent.putExtra(RouteSettingsActivity.EXTRA_DOMAIN, entry.domain)
@@ -288,7 +287,9 @@ enum class RuleFrom(@StringRes val title: Int) {
 
 /**
  * The Connections screen: [list] (null while the service is not connected) under a line with its counts and whether
- * [diagnostics] are collected. A row's tap shows its details; its ⋮ ([ruleMenu]: the row whose menu is open) makes a
+ * [diagnostics] are collected. A row's tap shows its details; its ⋮ ([ruleMenu]: the connection whose menu is open, as
+ * it was when it opened; the menu stays with that connection and makes its rules from it, not from whatever later
+ * takes its id) makes a
  * rule from it.
  */
 @Composable
@@ -296,9 +297,9 @@ fun ConnectionsScreen(
     padding: PaddingValues,
     list: ConnectionList?,
     diagnostics: Boolean,
-    ruleMenu: Long,
+    ruleMenu: ConnectionEntry?,
     onDetails: (ConnectionRow) -> Unit,
-    onRuleMenu: (Long) -> Unit,
+    onRuleMenu: (ConnectionEntry?) -> Unit,
     onRule: (ConnectionEntry, RuleFrom) -> Unit,
 ) {
     val secondary = MaterialTheme.colorScheme.onSurfaceVariant
@@ -334,7 +335,7 @@ fun ConnectionsScreen(
                         Text(row.title, style = MaterialTheme.typography.titleMedium)
                         Text(row.summary, color = secondary, style = MaterialTheme.typography.bodyMedium)
                     }
-                    RuleMenu(row.entry, ruleMenu == row.entry.id, onRuleMenu, onRule)
+                    RuleMenu(row.entry, ruleMenu?.takeIf { it.id == row.entry.id && it.start == row.entry.start }, onRuleMenu, onRule)
                 }
             }
         }
@@ -342,11 +343,11 @@ fun ConnectionsScreen(
 }
 
 @Composable
-private fun RuleMenu(entry: ConnectionEntry, open: Boolean, onRuleMenu: (Long) -> Unit, onRule: (ConnectionEntry, RuleFrom) -> Unit) {
+private fun RuleMenu(entry: ConnectionEntry, open: ConnectionEntry?, onRuleMenu: (ConnectionEntry?) -> Unit, onRule: (ConnectionEntry, RuleFrom) -> Unit) {
     Box {
-        IconButton({ onRuleMenu(entry.id) }) { Icon(painterResource(R.drawable.ic_more_vert), stringResource(R.string.more_options)) }
-        DropdownMenu(open, { onRuleMenu(0L) }) {
-            for (rule in RuleFrom.entries) if (rule.offered(entry)) DropdownMenuItem({ Text(stringResource(rule.title)) }, { onRule(entry, rule) })
+        IconButton({ onRuleMenu(entry) }) { Icon(painterResource(R.drawable.ic_more_vert), stringResource(R.string.more_options)) }
+        DropdownMenu(open != null, { onRuleMenu(null) }) {
+            if (open != null) for (rule in RuleFrom.entries) if (rule.offered(open)) DropdownMenuItem({ Text(stringResource(rule.title)) }, { onRule(open, rule) })
         }
     }
 }

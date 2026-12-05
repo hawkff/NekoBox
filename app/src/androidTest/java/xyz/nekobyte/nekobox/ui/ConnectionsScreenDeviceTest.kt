@@ -145,6 +145,30 @@ class ConnectionsScreenDeviceTest {
 
     // The setting as stored: another writer (the local API, a restore) changes it while the screen shows, and the
     // menu toggles from that. Both menu items say whether they are on.
+    // A row's ⋮ stays with the connection it opened for: when the tracker updates it, the menu stays and its rules
+    // come from that connection; when a new connection takes its id, the menu closes.
+    @Test
+    fun aRuleMenuStaysWithItsConnection() {
+        reported = listOf(DOMAIN)
+        ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+            open(scenario)
+            awaitText(CONNECTIONS_STATUS, status(1, 0))
+            rowMenu("example.com")
+            compose.onNodeWithText(context.getString(R.string.connections_rule_app)).assertExists()
+            // The same connection with more traffic: the menu stays and still makes the app's rule.
+            reported = listOf(connection(1, 3_000, "93.184.216.34:443", domain = "example.com").put("upload", 9_999))
+            SystemClock.sleep(3_000)
+            val app = started { compose.onNodeWithText(context.getString(R.string.connections_rule_app)).performClick() }
+            assertEquals("com.android.shell", app?.getStringExtra(RouteSettingsActivity.EXTRA_PACKAGE_NAME))
+            // A new connection under the same id, as a restarted tracker numbers them again: the menu closes.
+            rowMenu("example.com")
+            reported = listOf(connection(1, 9_000, "203.0.113.5:443", domain = "other.example"))
+            compose.waitUntil(10_000) { compose.onAllNodes(hasText("other.example")).fetchSemanticsNodes().isNotEmpty() }
+            compose.waitForIdle()
+            compose.onNodeWithText(context.getString(R.string.connections_rule_domain)).assertDoesNotExist()
+        }
+    }
+
     @Test
     fun theDiagnosticsSettingFollowsTheStoreAndTogglesFromIt() {
         reported = emptyList()

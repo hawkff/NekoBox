@@ -88,6 +88,10 @@ class TailscaleSettingsActivity :
     // The node as the draft was first loaded from it, under its newest marker; it outlives a recreation of the editor.
     private val editor by viewModels<TailscaleEditorViewModel>()
     override val tailscaleTarget get() = editor.target
+
+    override fun deleteTailscaleNode() = editor.deleteNode()
+
+    override val actionsBusy get() = editor.busy.value
     private var refreshingExit = false
     private var restoredEditorDirty = false
     private val saveMutex = Mutex()
@@ -103,6 +107,34 @@ class TailscaleSettingsActivity :
         }
         super.onCreate(savedInstanceState)
         connection.connect(this, this)
+        // How a deletion ended, acted on by whichever editor is on screen when it comes, also one recreated meanwhile.
+        lifecycleScope.launch {
+            repeatOnLifecycle(Lifecycle.State.STARTED) {
+                editor.deletions.filterNotNull().collect { outcome ->
+                    editor.deletionConsumed()
+                    when (outcome) {
+                        TailscaleEditorViewModel.DeleteOutcome.Deleted -> finish()
+
+                        TailscaleEditorViewModel.DeleteOutcome.DeletedIncomplete -> {
+                            // The node is gone, so the editor closes; with no window left to hold a snackbar, a toast.
+                            Toast.makeText(this@TailscaleSettingsActivity, R.string.tailscale_remove_failed, Toast.LENGTH_LONG).show()
+                            finish()
+                        }
+
+                        is TailscaleEditorViewModel.DeleteOutcome.Refused -> snackbar(outcome.message).show()
+                    }
+                }
+            }
+        }
+        // While a reset or a deletion is under way, neither is offered.
+        lifecycleScope.launch {
+            repeatOnLifecycle(Lifecycle.State.STARTED) {
+                editor.busy.collect { busy ->
+                    (supportFragmentManager.findFragmentById(R.id.settings) as? PreferenceFragmentCompat)?.findPreference<Preference>("resetIdentity")?.isEnabled = !busy
+                    invalidateOptionsMenu()
+                }
+            }
+        }
         // A reset's outcome, shown by whichever editor is on screen when it comes, also one recreated meanwhile.
         lifecycleScope.launch {
             repeatOnLifecycle(Lifecycle.State.STARTED) {
@@ -112,6 +144,11 @@ class TailscaleSettingsActivity :
                         is TailscaleEditorViewModel.ResetOutcome.Done -> {
                             baseline = baseline?.copy(identity = outcome.marker)
                             Toast.makeText(this@TailscaleSettingsActivity, R.string.tailscale_reset_identity_done, Toast.LENGTH_SHORT).show()
+                        }
+
+                        is TailscaleEditorViewModel.ResetOutcome.Incomplete -> {
+                            baseline = baseline?.copy(identity = outcome.marker)
+                            Toast.makeText(this@TailscaleSettingsActivity, outcome.error.readableMessage, Toast.LENGTH_LONG).show()
                         }
 
                         is TailscaleEditorViewModel.ResetOutcome.Failed -> Toast.makeText(
@@ -263,6 +300,7 @@ class TailscaleSettingsActivity :
             // The node identity lives under the profile id, so a profile that has not
             // been saved yet has nothing to reset.
             isVisible = DataStore.editingId != 0L
+            isEnabled = !editor.busy.value
             setOnPreferenceClickListener {
                 MaterialAlertDialogBuilder(requireContext())
                     .setTitle(R.string.tailscale_reset_identity)

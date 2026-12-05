@@ -1,6 +1,7 @@
 package xyz.nekobyte.nekobox.database
 
 import android.database.sqlite.SQLiteCantOpenDatabaseException
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import xyz.nekobyte.nekobox.GroupType
@@ -357,11 +358,17 @@ object ProfileManager {
             )
         }
         if (!deleted) return false
-        if (DataStore.selectedProxy == target.id) DataStore.selectedProxy = 0L
-        iterator { onRemoved(target.groupId, target.id) }
-        if (ProfileDatabase.proxyDao.countByGroup(target.groupId) > 1) ProfileDatabase.proxyDao.compactOrder(target.groupId)
-        // After the lease is let go: pruning takes it again to drop the node's state.
-        pruneTailscaleState()
+        try {
+            if (DataStore.selectedProxy == target.id) DataStore.selectedProxy = 0L
+            iterator { onRemoved(target.groupId, target.id) }
+            if (ProfileDatabase.proxyDao.countByGroup(target.groupId) > 1) ProfileDatabase.proxyDao.compactOrder(target.groupId)
+            // After the lease is let go: pruning takes it again to drop the node's state.
+            pruneTailscaleState()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            throw TailscaleDeleteIncomplete(e)
+        }
         return true
     }
 
@@ -546,3 +553,6 @@ object ProfileManager {
         return rules
     }
 }
+
+/** A deletion of a Tailscale node that committed though a step after it (selection, lists, order, state) failed. */
+class TailscaleDeleteIncomplete(cause: Throwable) : IllegalStateException("Tailscale node deleted; the steps after it failed.", cause)

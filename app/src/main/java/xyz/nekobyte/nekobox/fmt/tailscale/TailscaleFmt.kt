@@ -192,11 +192,14 @@ internal fun resetTailscaleIdentity(profileId: Long, expected: TailscaleTarget? 
         try {
             recoverTailscaleRestore(profileId)
         } catch (failure: Throwable) {
-            throw IllegalStateException("Tailscale identity reset committed; recovery is required before restarting this node.", failure)
+            throw TailscaleResetIncomplete(marker, failure)
         }
         marker
     }
 }
+
+/** A reset that committed the node's new [marker] though recovering its state afterwards failed. */
+class TailscaleResetIncomplete(val marker: String, cause: Throwable) : IllegalStateException("Tailscale identity reset committed; recovery is required before restarting this node.", cause)
 
 // A cached service state is only a fast refusal; the per-node OS lock is authoritative.
 fun pruneTailscaleState(keep: Set<Long>? = null, profileIds: Collection<Long>? = null) {

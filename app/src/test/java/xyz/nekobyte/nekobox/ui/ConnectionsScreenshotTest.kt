@@ -8,13 +8,13 @@ import xyz.nekobyte.nekobox.utils.Theme
 /** The Connections screen with live and closed connections, while the service is off, and with nothing reported. */
 class ConnectionsScreenshotTest : PaletteScreenshots("connections", "Connections") {
     @Composable
-    override fun Content(padding: PaddingValues) = ConnectionsScreen(padding, LIST, diagnostics = true, ruleMenu = 0L, {}, {}, { _, _ -> })
+    override fun Content(padding: PaddingValues) = ConnectionsScreen(padding, LIST, diagnostics = true, ruleMenu = null, {}, {}, { _, _ -> })
 
     @Test
-    fun serviceOff() = shoot("off", Theme.DARK_HIGH_CONTRAST) { ConnectionsScreen(it, null, diagnostics = true, ruleMenu = 0L, {}, {}, { _, _ -> }) }
+    fun serviceOff() = shoot("off", Theme.DARK_HIGH_CONTRAST) { ConnectionsScreen(it, null, diagnostics = true, ruleMenu = null, {}, {}, { _, _ -> }) }
 
     @Test
-    fun nothingReported() = shoot("none", Theme.DARK_HIGH_CONTRAST) { ConnectionsScreen(it, ConnectionList(emptyList(), unreadable = false), diagnostics = false, ruleMenu = 0L, {}, {}, { _, _ -> }) }
+    fun nothingReported() = shoot("none", Theme.DARK_HIGH_CONTRAST) { ConnectionsScreen(it, ConnectionList(emptyList(), unreadable = false), diagnostics = false, ruleMenu = null, {}, {}, { _, _ -> }) }
 
     private companion object {
         fun row(id: Long, destination: String, domain: String, summary: String, end: Long = 0L) = ConnectionRow(

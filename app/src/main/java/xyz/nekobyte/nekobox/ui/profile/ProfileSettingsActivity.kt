@@ -26,11 +26,9 @@ import androidx.preference.Preference
 import androidx.preference.PreferenceDataStore
 import androidx.preference.PreferenceFragmentCompat
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
-import kotlinx.coroutines.CancellationException
 import kotlinx.parcelize.Parcelize
 import xyz.nekobyte.nekobox.*
 import xyz.nekobyte.nekobox.GroupType
-import xyz.nekobyte.nekobox.bg.proto.LeaseBusyException
 import xyz.nekobyte.nekobox.database.DataStore
 import xyz.nekobyte.nekobox.database.GroupManager
 import xyz.nekobyte.nekobox.database.ProfileDatabase
@@ -74,8 +72,7 @@ abstract class ProfileSettingsActivity<T : AbstractBean>(
             setTitle(R.string.delete_confirm_prompt)
             setPositiveButton(R.string.yes) { _, _ ->
                 val editor = requireActivity() as ThemedActivity
-                val node = arg.tailscale
-                if (node == null) {
+                if (arg.tailscale == null) {
                     val target = arg
                     runOnDefaultDispatcher {
                         ProfileManager.deleteProfile(target.groupId, target.profileId)
@@ -83,27 +80,9 @@ abstract class ProfileSettingsActivity<T : AbstractBean>(
                     editor.finish()
                     return@setPositiveButton
                 }
-                // A Tailscale node: the editor closes once it is deleted, else stays open and says why.
-                runOnDefaultDispatcher {
-                    val refusal = try {
-                        if (ProfileManager.deleteTailscaleNode(node)) null else R.string.tailscale_changed_meanwhile
-                    } catch (e: LeaseBusyException) {
-                        Logs.w(e)
-                        R.string.tailscale_node_in_use
-                    } catch (e: CancellationException) {
-                        throw e
-                    } catch (e: Exception) {
-                        Logs.w(e)
-                        R.string.tailscale_remove_failed
-                    }
-                    onMainDispatcher {
-                        when {
-                            editor.isFinishing || editor.isDestroyed -> Unit
-                            refusal == null -> editor.finish()
-                            else -> editor.snackbar(refusal).show()
-                        }
-                    }
-                }
+                // A Tailscale node: deleted by the editor's model, which outlives a recreation; the editor on screen then
+                // closes, or stays open and says why.
+                (editor as? ProfileSettingsActivity<*>)?.deleteTailscaleNode()
             }
             setNegativeButton(R.string.no, null)
         }
@@ -123,6 +102,12 @@ abstract class ProfileSettingsActivity<T : AbstractBean>(
 
     /** The Tailscale node this editor loaded, as it was then; null for any other profile. Delete removes only it. */
     open val tailscaleTarget: TailscaleTarget? get() = null
+
+    /** Deletes [tailscaleTarget] once its removal is confirmed. */
+    open fun deleteTailscaleNode() = Unit
+
+    /** Whether the editor is busy with an action on the stored profile, which then offers no Delete. */
+    open val actionsBusy: Boolean get() = false
 
     abstract fun createEntity(): T
     abstract fun T.init()
@@ -253,6 +238,7 @@ abstract class ProfileSettingsActivity<T : AbstractBean>(
         val stored = DataStore.editingId != 0L && storedProfile.isInitialized()
         // Delete waits for the stored profile too: a Tailscale node is deleted only as it was read.
         menu.findItem(R.id.action_delete)?.isVisible = DataStore.editingId == 0L || stored
+        menu.findItem(R.id.action_delete)?.isEnabled = !actionsBusy
         menu.findItem(R.id.action_move)?.isVisible = stored && canMoveToOtherBasicGroup
         menu.findItem(R.id.action_create_shortcut)?.isVisible = stored && Build.VERSION.SDK_INT >= 26
         menu.findItem(R.id.action_custom_outbound_json)?.isVisible = stored

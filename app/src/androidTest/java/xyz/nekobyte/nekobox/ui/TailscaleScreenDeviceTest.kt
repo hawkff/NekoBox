@@ -347,7 +347,12 @@ class TailscaleScreenDeviceTest {
                 val before = ProfileDatabase.proxyDao.getById(office)!!.uuid
                 resetIdentity(editor)
                 await("the new identity") { ProfileDatabase.proxyDao.getById(office)!!.uuid != before }
-                SystemClock.sleep(500)
+                val marker = ProfileDatabase.proxyDao.getById(office)!!.uuid
+                await("the editor on the new identity") {
+                    var seen: String? = null
+                    editor.onActivity { seen = it.tailscaleTarget?.marker }
+                    seen == marker
+                }
                 if (recreate) {
                     editor.recreate()
                     await("the stored node again") { menuItemVisible(editor, R.id.action_delete) }
@@ -402,6 +407,37 @@ class TailscaleScreenDeviceTest {
         }
     }
 
+    // A confirmed Delete held before it touches the node, and the editor recreated (a rotation) while it is held: once
+    // it goes through, the row is gone and the recreated editor closes.
+    @Test
+    fun aDeletionUnderWayAcrossARecreationClosesTheRecreatedEditor() {
+        val bundledDelete = TailscaleEditorViewModel.delete
+        val entered = CountDownLatch(1)
+        val gate = CountDownLatch(1)
+        TailscaleEditorViewModel.delete = {
+            entered.countDown()
+            check(gate.await(60, TimeUnit.SECONDS)) { "the deletion was never let through" }
+            bundledDelete(it)
+        }
+        try {
+            ActivityScenario.launch<TailscaleSettingsActivity>(Intent(context, TailscaleSettingsActivity::class.java).putExtra(ProfileSettingsActivity.EXTRA_PROFILE_ID, office)).use { editor ->
+                await("the stored node") { menuItemVisible(editor, R.id.action_delete) }
+                chooseDelete(editor)
+                confirmRemoval()
+                assertTrue(entered.await(20, TimeUnit.SECONDS))
+                editor.recreate()
+                val recreated = activityOf(editor)
+                assertNotNull(ProfileDatabase.proxyDao.getById(office))
+                gate.countDown()
+                await("the removal") { ProfileDatabase.proxyDao.getById(office) == null }
+                await("the recreated editor closed") { recreated.isFinishing || recreated.isDestroyed }
+            }
+        } finally {
+            gate.countDown()
+            TailscaleEditorViewModel.delete = bundledDelete
+        }
+    }
+
     // A stale editor: another node was restored under the id after the editor loaded its own. Its Reset identity
     // refuses and changes nothing.
     @Test
@@ -410,8 +446,16 @@ class TailscaleScreenDeviceTest {
             await("the stored node") { menuItemVisible(editor, R.id.action_delete) }
             assertEquals(1, ProfileDatabase.proxyDao.setTailscaleMarker(office, "restored identity"))
             val restored = ProfileDatabase.proxyDao.getById(office)!!.tailscaleBean
-            resetIdentity(editor)
-            SystemClock.sleep(3_000)
+            val bundledReset = TailscaleEditorViewModel.reset
+            var refusal: Throwable? = null
+            TailscaleEditorViewModel.reset = { node -> runCatching { bundledReset(node) }.onFailure { refusal = it }.getOrThrow() }
+            try {
+                resetIdentity(editor)
+                // The reset has ended, refused as a change under the id.
+                await("the refusal") { refusal?.message?.contains("tailscale:conflict") == true }
+            } finally {
+                TailscaleEditorViewModel.reset = bundledReset
+            }
             assertEquals("restored identity", ProfileDatabase.proxyDao.getById(office)?.uuid)
             assertEquals(restored, ProfileDatabase.proxyDao.getById(office)!!.tailscaleBean)
         }
