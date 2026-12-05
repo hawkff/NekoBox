@@ -303,9 +303,7 @@ class MainActivity :
             return
         }
         if (intent.action == AutoBackupWorker.ACTION_OPEN_BACKUP) {
-            displayFragmentWithId(R.id.nav_tools)
-            supportFragmentManager.executePendingTransactions()
-            (supportFragmentManager.findFragmentByTag(ToolsFragment::class.java.name) as? ToolsFragment)?.showBackup()
+            displayFragmentWithId(R.id.nav_backup)
             return
         }
         if (intent.action == TailcatFragment.ACTION_OPEN) {
@@ -580,10 +578,16 @@ class MainActivity :
 
     @SuppressLint("CommitTransaction")
     fun displayFragment(fragment: ToolbarFragment) {
-        fitBottomBar(fragment)
         val manager = supportFragmentManager
         // A request made before the last one ran would not see the screen it added.
         manager.executePendingTransactions()
+        // The screen already on show stays, with whatever it is doing (an export, a restore, a dialog): a notification,
+        // a link or the local API asking for it again does not build it anew.
+        if (currentScreen()?.takeIf { it.javaClass == fragment.javaClass && it.current() } != null) {
+            binding.drawerLayout.closeDrawers()
+            return
+        }
+        fitBottomBar(fragment)
         val transaction = manager.beginTransaction()
         // The drawer's destinations are peers: one fades through to the next, as Material moves between them.
         // The first screen just appears.
@@ -721,6 +725,8 @@ class MainActivity :
             R.id.nav_local_api -> displayFragment(LocalApiFragment())
 
             R.id.nav_tools -> displayFragment(ToolsFragment())
+
+            R.id.nav_backup -> displayFragment(BackupFragment())
 
             R.id.nav_logcat -> displayFragment(LogcatFragment())
 
