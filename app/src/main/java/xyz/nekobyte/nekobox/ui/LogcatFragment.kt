@@ -16,6 +16,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
@@ -48,8 +49,9 @@ import xyz.nekobyte.nekobox.utils.SendLog
 class LogcatFragment : ComposeToolbarFragment() {
     override val title = R.string.menu_log
 
-    // What the screen shows of the log. A new one is shown from its end.
+    // What the screen shows of the log, and how many reads it has shown: each is shown from its end.
     private var log by mutableStateOf(AnnotatedString(""))
+    private var reads by mutableIntStateOf(0)
 
     // The log being read for the screen. A newer read ends it, and so does a clear, once the log is empty: what it
     // read is no longer the log.
@@ -70,7 +72,7 @@ class LogcatFragment : ComposeToolbarFragment() {
             BarButton(R.drawable.ic_send, stringResource(R.string.logcat), { SendLog.review(requireActivity(), "NekoBox") }, glass = glass)
             BarButton(R.drawable.ic_delete_sweep, stringResource(R.string.clear_logcat), ::clear, glass = glass)
         },
-    ) { LogScreen(it, log) }
+    ) { LogScreen(it, log, reads) }
 
     override fun onViewCreated(view: View, savedInstanceState: Bundle?) = reloadSession()
 
@@ -80,6 +82,7 @@ class LogcatFragment : ComposeToolbarFragment() {
             // sing-box bakes ANSI color codes into each log line: they become colored runs, not raw escape codes. Off
             // the main thread: the read waits for whoever is writing or trimming the log.
             log = withContext(Dispatchers.Default) { logText(String(read(50 * 1024))) }
+            reads++
         }
     }
 
@@ -110,13 +113,14 @@ fun logText(log: String): AnnotatedString {
 }
 
 /**
- * The Logs screen: [log], selectable, opened at its end; while it is empty, how to record one. Lines the core emits
+ * The Logs screen: [log], selectable, at its end after each of the [reads] that showed it, the same text too; while it
+ * is empty, how to record one. Lines the core emits
  * without a color take the theme's secondary text: a fixed gray fell under 4.5:1 on the lighter canvases.
  */
 @Composable
-fun LogScreen(padding: PaddingValues, log: AnnotatedString) {
+fun LogScreen(padding: PaddingValues, log: AnnotatedString, reads: Int) {
     val scroll = rememberScrollState()
-    LaunchedEffect(log) {
+    LaunchedEffect(reads) {
         // Once the new log is laid out, where its end is is known.
         withFrameNanos {}
         scroll.scrollTo(scroll.maxValue)

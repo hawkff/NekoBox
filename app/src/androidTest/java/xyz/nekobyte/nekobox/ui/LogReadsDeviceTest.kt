@@ -3,6 +3,7 @@ package xyz.nekobyte.nekobox.ui
 import android.Manifest
 import android.os.Build
 import android.os.SystemClock
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.click
@@ -12,6 +13,7 @@ import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTouchInput
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -135,6 +137,24 @@ class LogReadsDeviceTest {
             choose(R.string.clear_logcat)
             awaitShown("")
             letBackUnshown(third, "")
+        }
+    }
+
+    // Update brings the log back to its end, also when the log did not change since.
+    @Test
+    fun everyUpdateShowsTheLogFromItsEnd() {
+        val text = (1..400).joinToString("\n") { "line $it" }
+        next(text).let.countDown()
+        ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+            open(scenario)
+            fun scroll() = compose.onNodeWithTag(LOG_PAGE).fetchSemanticsNode().config[SemanticsProperties.VerticalScrollAxisRange].let { it.value() to it.maxValue() }
+            compose.waitUntil(40_000) { scroll().let { (at, end) -> end > 0f && at == end } }
+            val end = scroll().second
+            compose.onNodeWithTag(LOG_PAGE).performSemanticsAction(SemanticsActions.ScrollBy) { it(0f, -end) }
+            compose.waitUntil(5_000) { scroll().first == 0f }
+            next(text).let.countDown()
+            choose(R.string.group_update)
+            compose.waitUntil(40_000) { scroll().let { (at, end) -> end > 0f && at == end } }
         }
     }
 

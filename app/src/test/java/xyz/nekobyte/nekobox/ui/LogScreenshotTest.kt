@@ -9,10 +9,10 @@ import xyz.nekobyte.nekobox.utils.Theme
 /** The Logs screen with core lines in their ANSI colors and plain lines, and with nothing logged. */
 class LogScreenshotTest : PaletteScreenshots("logs", "Logs") {
     @Composable
-    override fun Content(padding: PaddingValues) = LogScreen(padding, LOG)
+    override fun Content(padding: PaddingValues) = LogScreen(padding, LOG, 1)
 
     @Test
-    fun nothingLogged() = shoot("empty", Theme.DARK_HIGH_CONTRAST) { LogScreen(it, AnnotatedString("")) }
+    fun nothingLogged() = shoot("empty", Theme.DARK_HIGH_CONTRAST) { LogScreen(it, AnnotatedString(""), 0) }
 
     private companion object {
         const val ESC = "\u001B"
