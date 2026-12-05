@@ -15,8 +15,8 @@ class TailscaleScreenshotTest : PaletteScreenshots("tailscale", "Tailscale") {
 
     private companion object {
         val CARDS = listOf(
-            TailscaleCard(1L, 1L, "Office", "https://hs.example.net", "laptop"),
-            TailscaleCard(2L, 1L, "Home lab", "controlplane.tailscale.com", ""),
+            TailscaleCard(1L, 1L, "", "Office", "https://hs.example.net", "laptop"),
+            TailscaleCard(2L, 1L, "", "Home lab", "controlplane.tailscale.com", ""),
         )
     }
 }

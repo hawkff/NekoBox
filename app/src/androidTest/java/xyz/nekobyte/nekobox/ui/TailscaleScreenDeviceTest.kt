@@ -25,6 +25,7 @@ import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
@@ -33,19 +34,21 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import xyz.nekobyte.nekobox.R
 import xyz.nekobyte.nekobox.api.ApiUi
-import xyz.nekobyte.nekobox.bg.BaseService
 import xyz.nekobyte.nekobox.database.DataStore
 import xyz.nekobyte.nekobox.database.ProfileDatabase
 import xyz.nekobyte.nekobox.database.ProxyEntity
 import xyz.nekobyte.nekobox.database.ProxyGroup
+import xyz.nekobyte.nekobox.fmt.internal.ChainBean
 import xyz.nekobyte.nekobox.fmt.tailscale.TailscaleBean
+import xyz.nekobyte.nekobox.fmt.tailscale.acquireTailscaleState
 import xyz.nekobyte.nekobox.ktx.applyDefaultValues
 import xyz.nekobyte.nekobox.ui.profile.ProfileSettingsActivity
 import xyz.nekobyte.nekobox.ui.profile.TailscaleSettingsActivity
 
 /**
  * The Tailscale screen in Compose: one card per node with its control server and exit node, a tap opens its Status,
- * ⋮ edits or removes it (never the running node), Add opens an empty editor, and the local API opens it as `tailscale`.
+ * ⋮ edits or removes it (never a node the service runs, also as a chain's hop, nor one replaced meanwhile), Add opens an
+ * empty editor, and the local API opens it as `tailscale`. The service's list of running nodes is stood in for.
  */
 @RunWith(AndroidJUnit4::class)
 class TailscaleScreenDeviceTest {
@@ -56,15 +59,14 @@ class TailscaleScreenDeviceTest {
     private val context = instrumentation.targetContext
     private var group = 0L
     private var office = 0L
-    private var savedState = BaseService.State.Idle
     private var savedCurrent = 0L
+    private val bundledRunning = TailscaleFragment.running
 
     @Before
     fun setUp() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             instrumentation.uiAutomation.grantRuntimePermission(context.packageName, Manifest.permission.POST_NOTIFICATIONS)
         }
-        savedState = DataStore.serviceState
         savedCurrent = DataStore.currentProfile
         group = ProfileDatabase.groupDao.createGroup(ProxyGroup(name = "Tailscale test", userOrder = 1_000_000L))
         fun node(name: String, order: Long, edit: TailscaleBean.() -> Unit) = ProfileDatabase.proxyDao.addProxy(ProxyEntity(groupId = group, userOrder = order).putBean(TailscaleBean().applyDefaultValues().apply { this.name = name }.apply(edit)))
@@ -77,7 +79,7 @@ class TailscaleScreenDeviceTest {
 
     @After
     fun tearDown() {
-        DataStore.serviceState = savedState
+        TailscaleFragment.running = bundledRunning
         DataStore.currentProfile = savedCurrent
         ProfileDatabase.proxyDao.deleteAll(group)
         ProfileDatabase.groupDao.deleteById(group)
@@ -98,36 +100,101 @@ class TailscaleScreenDeviceTest {
     }
 
     @Test
-    fun theMenuEditsAndRemovesANodeButNotTheRunningOne() {
+    fun theMenuEditsAndRemovesANode() {
         ActivityScenario.launch(MainActivity::class.java).use { scenario ->
             open(scenario)
-            // The running node: a snackbar says why, and no editor opens.
-            DataStore.serviceState = BaseService.State.Connected
-            DataStore.currentProfile = office
-            assertNull(
-                started {
-                    menu("Office", R.string.edit)
-                    // Read while it shows: a snackbar goes away on its own.
-                    await("the refusal") {
-                        var said: String? = null
-                        scenario.onActivity { said = it.findViewById<TextView>(com.google.android.material.R.id.snackbar_text)?.text?.toString() }
-                        said == context.getString(R.string.tailscale_node_in_use)
-                    }
-                },
-            )
-            DataStore.serviceState = BaseService.State.Idle
-
             val editor = started { menu("Office", R.string.edit) }
             assertEquals(TailscaleSettingsActivity::class.java.name, editor?.component?.className)
             assertEquals(office, editor?.getLongExtra(ProfileSettingsActivity.EXTRA_PROFILE_ID, 0L))
 
             menu("Office", R.string.delete)
-            await("the confirmation") { instrumentation.uiAutomation.rootInActiveWindow?.findAccessibilityNodeInfosByText(context.getString(R.string.delete_confirm_prompt))?.isNotEmpty() == true }
-            instrumentation.uiAutomation.rootInActiveWindow.findAccessibilityNodeInfosByViewId("android:id/button1").single().performAction(AccessibilityNodeInfo.ACTION_CLICK)
+            confirmRemoval()
             await("the removal") { ProfileDatabase.proxyDao.getById(office) == null }
             compose.waitUntil(5_000) { compose.onAllNodes(hasText("Office") and hasAnyAncestor(hasTestTag(TAILSCALE_CARD)), useUnmergedTree = true).fetchSemanticsNodes().isEmpty() }
             assertFalse(ProfileDatabase.proxyDao.getByGroup(group).isEmpty())
         }
+    }
+
+    // A chain runs with Office as a hop: the service lists Office among its nodes though the chain is the current
+    // profile. Neither Edit nor Remove goes ahead, and neither does either while the service cannot say.
+    @Test
+    fun aRunningChainHopIsNeitherEditedNorRemoved() {
+        val chain = ProfileDatabase.proxyDao.addProxy(
+            ProxyEntity(groupId = group, userOrder = 3L).putBean(
+                ChainBean().applyDefaultValues().apply {
+                    name = "Via office"
+                    proxies = listOf(office)
+                },
+            ),
+        )
+        DataStore.currentProfile = chain
+        TailscaleFragment.running = { setOf(office) }
+        ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+            open(scenario)
+            for (item in listOf(R.string.edit, R.string.delete)) {
+                assertNull(
+                    started {
+                        menu("Office", item)
+                        awaitSnackbar(scenario, R.string.tailscale_node_in_use)
+                    },
+                )
+                assertTrue(dialog(R.string.delete_confirm_prompt).isEmpty())
+            }
+            TailscaleFragment.running = { error("the service is starting") }
+            for (item in listOf(R.string.edit, R.string.delete)) {
+                assertNull(
+                    started {
+                        menu("Office", item)
+                        awaitSnackbar(scenario, R.string.tailscale_service_starting)
+                    },
+                )
+                assertTrue(dialog(R.string.delete_confirm_prompt).isEmpty())
+            }
+            assertNotNull(ProfileDatabase.proxyDao.getById(office))
+        }
+    }
+
+    // A core holds the node's lease from before the confirmation to after it: nothing is removed.
+    @Test
+    fun aNodeWhoseLeaseIsHeldIsNotRemoved() {
+        TailscaleFragment.running = { emptySet() }
+        ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+            open(scenario)
+            acquireTailscaleState(listOf(office)).use {
+                menu("Office", R.string.delete)
+                confirmRemoval()
+                awaitSnackbar(scenario, R.string.tailscale_node_in_use)
+            }
+            assertNotNull(ProfileDatabase.proxyDao.getById(office))
+        }
+    }
+
+    // A restore while the confirmation is open puts another identity under the node's id: the confirmation removes nothing.
+    @Test
+    fun aConfirmationRemovesNothingAfterARestoreReplacedTheNode() {
+        ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+            open(scenario)
+            menu("Office", R.string.delete)
+            await("the confirmation") { dialog(R.string.delete_confirm_prompt).isNotEmpty() }
+            assertEquals(1, ProfileDatabase.proxyDao.setTailscaleMarker(office, "restored identity"))
+            confirmRemoval()
+            awaitSnackbar(scenario, R.string.tailscale_changed_meanwhile)
+            assertEquals("restored identity", ProfileDatabase.proxyDao.getById(office)?.uuid)
+        }
+    }
+
+    private fun dialog(text: Int) = instrumentation.uiAutomation.rootInActiveWindow?.findAccessibilityNodeInfosByText(context.getString(text)).orEmpty()
+
+    private fun confirmRemoval() {
+        await("the confirmation") { dialog(R.string.delete_confirm_prompt).isNotEmpty() }
+        instrumentation.uiAutomation.rootInActiveWindow.findAccessibilityNodeInfosByViewId("android:id/button1").single().performAction(AccessibilityNodeInfo.ACTION_CLICK)
+    }
+
+    // Read while it shows: a snackbar goes away on its own.
+    private fun awaitSnackbar(scenario: ActivityScenario<MainActivity>, text: Int) = await("the snackbar") {
+        var said: String? = null
+        scenario.onActivity { said = it.findViewById<TextView>(com.google.android.material.R.id.snackbar_text)?.text?.toString() }
+        said == context.getString(text)
     }
 
     @Test

@@ -41,20 +41,29 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.lifecycleScope
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import org.json.JSONArray
 import xyz.nekobyte.nekobox.R
-import xyz.nekobyte.nekobox.database.DataStore
+import xyz.nekobyte.nekobox.bg.proto.TailscaleAccess
 import xyz.nekobyte.nekobox.database.ProfileDatabase
 import xyz.nekobyte.nekobox.database.ProfileManager
 import xyz.nekobyte.nekobox.database.ProxyEntity
+import xyz.nekobyte.nekobox.ktx.Logs
+import xyz.nekobyte.nekobox.ktx.app
+import xyz.nekobyte.nekobox.ktx.onMainDispatcher
 import xyz.nekobyte.nekobox.ktx.runOnDefaultDispatcher
 import xyz.nekobyte.nekobox.ui.compose.BarButton
 import xyz.nekobyte.nekobox.ui.compose.NekoScaffold
 import xyz.nekobyte.nekobox.ui.profile.ProfileSettingsActivity
 import xyz.nekobyte.nekobox.ui.profile.TailscaleSettingsActivity
+import java.io.IOException
 
 /**
  * Tailscale: one card per node of every group with what it is set to (control server, exit node). What the node does
@@ -76,7 +85,7 @@ class TailscaleFragment : ComposeToolbarFragment() {
 
     private fun cardOf(node: ProxyEntity): TailscaleCard? {
         val bean = node.tailscaleBean ?: return null
-        return TailscaleCard(node.id, node.groupId, node.displayName(), bean.controlUrl?.ifBlank { null } ?: DEFAULT_CONTROL_SERVER, bean.exitNode.orEmpty())
+        return TailscaleCard(node.id, node.groupId, node.uuid, node.displayName(), bean.controlUrl?.ifBlank { null } ?: DEFAULT_CONTROL_SERVER, bean.exitNode.orEmpty())
     }
 
     private fun addNode() = startActivity(Intent(requireContext(), TailscaleSettingsActivity::class.java))
@@ -93,7 +102,7 @@ class TailscaleFragment : ComposeToolbarFragment() {
                 MaterialAlertDialogBuilder(requireContext())
                     .setTitle(R.string.delete_confirm_prompt)
                     .setMessage(card.name)
-                    .setPositiveButton(R.string.delete) { _, _ -> unlessRunning(card) { runOnDefaultDispatcher { ProfileManager.deleteProfile(it.groupId, it.id) } } }
+                    .setPositiveButton(R.string.delete) { _, _ -> unlessRunning(card, ::remove) }
                     .setNegativeButton(android.R.string.cancel, null)
                     .show()
             }
@@ -102,23 +111,63 @@ class TailscaleFragment : ComposeToolbarFragment() {
         }
     }
 
-    // As in the profile list, the running node cannot be edited or removed.
+    // A node the service runs, also as a chain's hop, cannot be edited or removed; while that is not known, neither.
     private fun unlessRunning(card: TailscaleCard, action: (TailscaleCard) -> Unit) {
-        if (DataStore.serviceState.started && DataStore.currentProfile == card.id) {
-            (activity as? ThemedActivity)?.snackbar(getString(R.string.tailscale_node_in_use))?.show()
-        } else {
-            action(card)
+        val activity = activity as? MainActivity ?: return
+        lifecycleScope.launch {
+            val running = try {
+                withContext(Dispatchers.IO) { running(activity) }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Logs.w(e)
+                null
+            }
+            when {
+                running == null -> say(getString(R.string.tailscale_service_starting))
+                card.id in running -> say(getString(R.string.tailscale_node_in_use))
+                else -> action(card)
+            }
         }
     }
 
-    private companion object {
-        const val DEFAULT_CONTROL_SERVER = "controlplane.tailscale.com"
+    // Only the node as its card showed it, under the lease a core running it would hold. Not tied to this screen: a
+    // removal the user confirmed finishes when the screen is left meanwhile.
+    private fun remove(card: TailscaleCard) {
+        runOnDefaultDispatcher {
+            val message = try {
+                if (ProfileManager.deleteTailscaleIfUnchanged(card.id, card.groupId, card.identity)) null else app.getString(R.string.tailscale_changed_meanwhile)
+            } catch (e: IllegalStateException) {
+                // The lease is held: the node runs.
+                Logs.w(e)
+                app.getString(R.string.tailscale_node_in_use)
+            } catch (e: IOException) {
+                Logs.w(e)
+                app.getString(R.string.tailscale_node_in_use)
+            }
+            if (message != null) onMainDispatcher { say(message) }
+        }
+    }
+
+    private fun say(text: String) {
+        (activity as? ThemedActivity)?.snackbar(text)?.show()
+    }
+
+    companion object {
+        private const val DEFAULT_CONTROL_SERVER = "controlplane.tailscale.com"
+
+        /** The ids of the Tailscale nodes the service runs, chains' hops included; empty while it is stopped. Throws while that is not known. */
+        internal var running: suspend (MainActivity) -> Set<Long> = { activity ->
+            TailscaleAccess.service { activity.connection.service }?.let { service ->
+                JSONArray(service.runningTailscaleProfiles()).let { ids -> (0 until ids.length()).mapTo(HashSet()) { ids.getLong(it) } }
+            }.orEmpty()
+        }
     }
 }
 
-/** A Tailscale node as its card shows it: what it is set to; [exitNode] empty for none. */
+/** A Tailscale node as its card shows it: what it is set to, [exitNode] empty for none; [identity] is its marker. */
 @Immutable
-data class TailscaleCard(val id: Long, val groupId: Long, val name: String, val controlServer: String, val exitNode: String)
+data class TailscaleCard(val id: Long, val groupId: Long, val identity: String, val name: String, val controlServer: String, val exitNode: String)
 
 /** What the Tailscale screen asks its host to do. */
 sealed interface TailscaleEvent {

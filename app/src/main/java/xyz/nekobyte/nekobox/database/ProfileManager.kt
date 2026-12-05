@@ -12,6 +12,7 @@ import xyz.nekobyte.nekobox.fmt.KryoConverters
 import xyz.nekobyte.nekobox.fmt.buildConfig
 import xyz.nekobyte.nekobox.fmt.tailcat.TailcatBean
 import xyz.nekobyte.nekobox.fmt.tailcat.TailcatIngest
+import xyz.nekobyte.nekobox.fmt.tailscale.acquireTailscaleState
 import xyz.nekobyte.nekobox.fmt.tailscale.pruneTailscaleState
 import xyz.nekobyte.nekobox.ktx.Logs
 import xyz.nekobyte.nekobox.ktx.app
@@ -356,6 +357,30 @@ object ProfileManager {
         if (!deleted) return false
         iterator { onRemoved(groupId, id) }
         if (ProfileDatabase.proxyDao.countByGroup(groupId) > 1) ProfileDatabase.proxyDao.compactOrder(groupId)
+        return true
+    }
+
+    /**
+     * Deletes the Tailscale node [id] while it is still in [groupId] under [identity] (its marker), checked in the
+     * deletion's transaction, holding the node's lease all along: a core running the node, also as a chain's hop, holds
+     * that lease, and a restore meanwhile can put another profile under the id. False when it changed or is gone;
+     * [xyz.nekobyte.nekobox.bg.proto.LeaseBusyException] while the node runs.
+     */
+    suspend fun deleteTailscaleIfUnchanged(id: Long, groupId: Long, identity: String): Boolean {
+        val deleted = acquireTailscaleState(listOf(id)).use {
+            ProfileDatabase.instance.runInTransaction(
+                Callable {
+                    val stored = ProfileDatabase.proxyDao.getById(id)
+                    stored?.type == ProxyEntity.TYPE_TAILSCALE && stored.groupId == groupId && stored.uuid == identity && ProfileDatabase.proxyDao.deleteById(id) > 0
+                },
+            )
+        }
+        if (!deleted) return false
+        if (DataStore.selectedProxy == id) DataStore.selectedProxy = 0L
+        iterator { onRemoved(groupId, id) }
+        if (ProfileDatabase.proxyDao.countByGroup(groupId) > 1) ProfileDatabase.proxyDao.compactOrder(groupId)
+        // After the lease is let go: pruning takes it again to drop the node's state.
+        pruneTailscaleState()
         return true
     }
 
