@@ -578,10 +578,16 @@ class MainActivity :
 
     @SuppressLint("CommitTransaction")
     fun displayFragment(fragment: ToolbarFragment) {
-        fitBottomBar(fragment)
         val manager = supportFragmentManager
         // A request made before the last one ran would not see the screen it added.
         manager.executePendingTransactions()
+        // The screen already on show stays, with whatever it is doing (an export, a restore, a dialog): a notification,
+        // a link or the local API asking for it again does not build it anew.
+        if (currentScreen()?.takeIf { it.javaClass == fragment.javaClass && it.current() } != null) {
+            binding.drawerLayout.closeDrawers()
+            return
+        }
+        fitBottomBar(fragment)
         val transaction = manager.beginTransaction()
         // The drawer's destinations are peers: one fades through to the next, as Material moves between them.
         // The first screen just appears.

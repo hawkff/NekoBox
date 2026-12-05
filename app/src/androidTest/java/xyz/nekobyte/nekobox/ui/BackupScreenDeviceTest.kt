@@ -34,6 +34,7 @@ import kotlinx.coroutines.runBlocking
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -48,8 +49,9 @@ import java.io.File
 /**
  * The Backup screen in the drawer, the local API and the failure notification's way to it, and its password dialog:
  * what OK refuses, the risk tick for an unencrypted export, and a password that stays out of the saved state, is
- * cleared when the app leaves the screen and does not come back with a recreated screen. Nothing is exported: the file
- * picker is answered with Cancel.
+ * cleared when the app leaves the screen and does not come back with a recreated screen; the sections an export takes,
+ * and a Backup screen asked for again while it shows. The file picker is answered with Cancel, except in the sections
+ * test, which exports to a file in the app's cache and deletes it.
  */
 @RunWith(AndroidJUnit4::class)
 class BackupScreenDeviceTest {
@@ -86,8 +88,8 @@ class BackupScreenDeviceTest {
         }
     }
 
-    // Two boxes unticked in one main-thread step both stay unticked; a visit to another drawer screen ticks neither again;
-    // Export then writes the routing rules alone.
+    // Two boxes unticked and Export tapped in one main-thread step: the export writes the routing rules alone; a visit to
+    // another drawer screen ticks neither box again.
     @Test
     fun theSectionsToExportAreTheOnesLeftTicked() {
         fun section(name: Int) = compose.onNode(hasText(context.getString(name)) and isToggleable())
@@ -103,23 +105,14 @@ class BackupScreenDeviceTest {
                 awaitBackup(scenario)
                 val profiles = section(R.string.backup_groups_and_configurations).fetchSemanticsNode().config[SemanticsActions.OnClick].action!!
                 val settings = section(R.string.backup_settings).fetchSemanticsNode().config[SemanticsActions.OnClick].action!!
-                // Both before the screen draws again: the second must not start from the first's stale picture.
+                val export = compose.onNode(hasText(context.getString(R.string.action_export_file)) and hasClickAction()).fetchSemanticsNode().config[SemanticsActions.OnClick].action!!
+                // All before the screen draws again: neither the second box nor Export may start from a stale picture.
                 scenario.onActivity {
                     profiles()
                     settings()
+                    export()
                 }
-                compose.waitForIdle()
-                section(R.string.backup_groups_and_configurations).assertIsOff()
-                section(R.string.backup_settings).assertIsOff()
-                scenario.onActivity { it.displayFragmentWithId(R.id.nav_configuration) }
-                settle()
-                scenario.onActivity { it.displayFragmentWithId(R.id.nav_backup) }
-                awaitBackup(scenario)
-                section(R.string.backup_groups_and_configurations).assertIsOff()
-                section(R.string.backup_rules).assertIsOn()
-                section(R.string.backup_settings).assertIsOff()
-
-                openExport()
+                awaitNode(hasText(context.getString(R.string.backup_password_advice)))
                 val password = "sections test passphrase"
                 compose.onNode(hasSetTextAction() and hasText(context.getString(R.string.backup_password_hint))).performTextReplacement(password)
                 compose.onNode(hasSetTextAction() and hasText(context.getString(R.string.backup_password_repeat))).performTextReplacement(password)
@@ -130,10 +123,60 @@ class BackupScreenDeviceTest {
                     document != null
                 }
                 assertEquals(listOf("rules", "version"), document!!.keys().asSequence().sorted().toList())
+
+                scenario.onActivity { it.displayFragmentWithId(R.id.nav_configuration) }
+                settle()
+                scenario.onActivity { it.displayFragmentWithId(R.id.nav_backup) }
+                awaitBackup(scenario)
+                section(R.string.backup_groups_and_configurations).assertIsOff()
+                section(R.string.backup_rules).assertIsOn()
+                section(R.string.backup_settings).assertIsOff()
             }
         } finally {
             instrumentation.removeMonitor(picker)
             file.delete()
+        }
+    }
+
+    // The failure notification while Backup shows an export under way (its password dialog open): the same screen stays
+    // and the export goes on to the file picker.
+    @Test
+    fun theNotificationKeepsTheBackupScreenAndItsExport() {
+        val picker = object : Instrumentation.ActivityMonitor() {
+            var asked = 0
+
+            override fun onStartActivity(intent: Intent): Instrumentation.ActivityResult? {
+                if (intent.action != Intent.ACTION_CREATE_DOCUMENT) return null
+                asked++
+                return Instrumentation.ActivityResult(Activity.RESULT_CANCELED, null)
+            }
+        }
+        instrumentation.addMonitor(picker)
+        try {
+            ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+                settle()
+                scenario.onActivity { it.displayFragmentWithId(R.id.nav_backup) }
+                awaitBackup(scenario)
+                openExport()
+                var before: BackupFragment? = null
+                var after: BackupFragment? = null
+                scenario.onActivity {
+                    before = it.currentScreen() as BackupFragment
+                    instrumentation.callActivityOnNewIntent(it, Intent(it, MainActivity::class.java).setAction(AutoBackupWorker.ACTION_OPEN_BACKUP))
+                    it.supportFragmentManager.executePendingTransactions()
+                    after = it.currentScreen() as? BackupFragment
+                }
+                assertSame(before, after)
+                settle()
+                scenario.onActivity { assertSame(before, it.currentScreen()) }
+                val password = "notification test passphrase"
+                compose.onNode(hasSetTextAction() and hasText(context.getString(R.string.backup_password_hint))).performTextReplacement(password)
+                compose.onNode(hasSetTextAction() and hasText(context.getString(R.string.backup_password_repeat))).performTextReplacement(password)
+                compose.onNode(hasText(context.getString(android.R.string.ok)) and hasClickAction()).performClick()
+                await("the file picker") { picker.asked == 1 }
+            }
+        } finally {
+            instrumentation.removeMonitor(picker)
         }
     }
 
