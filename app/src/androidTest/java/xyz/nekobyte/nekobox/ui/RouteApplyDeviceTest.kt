@@ -113,7 +113,7 @@ class RouteApplyDeviceTest {
     @Test
     fun globalModeReachesTheRunningVpnOnlyOnApply() {
         NekoBox.startService(byUser = false)
-        await("VPN connected", 60_000) { vpnConnected() && configs().isNotEmpty() }
+        await("VPN connected", 60_000, { "VPN ${vpnConnected()}, log ${log.length()} bytes" }) { vpnConnected() && configs().isNotEmpty() }
         val withRules = configs().last()
         ActivityScenario.launch(MainActivity::class.java).use { scenario ->
             await("the screen sees the VPN", 20_000) { DataStore.serviceState.connected }
@@ -161,10 +161,10 @@ class RouteApplyDeviceTest {
         allNetworks.any { getNetworkCapabilities(it)?.hasTransport(NetworkCapabilities.TRANSPORT_VPN) == true }
     }
 
-    private fun await(what: String, timeoutMs: Long, condition: () -> Boolean) {
+    private fun await(what: String, timeoutMs: Long, state: () -> String = { "" }, condition: () -> Boolean) {
         val deadline = SystemClock.elapsedRealtime() + timeoutMs
         while (!condition()) {
-            check(SystemClock.elapsedRealtime() < deadline) { "timed out waiting for $what" }
+            check(SystemClock.elapsedRealtime() < deadline) { "timed out waiting for $what ${state()}" }
             SystemClock.sleep(200)
         }
     }
