@@ -11,6 +11,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.annotation.StringRes
 import androidx.annotation.VisibleForTesting
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateListOf
@@ -22,12 +23,16 @@ import androidx.compose.ui.unit.Dp
 import androidx.core.content.FileProvider
 import androidx.core.net.toUri
 import androidx.fragment.app.FragmentActivity
+import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.lifecycleScope
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.updateAndGet
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
@@ -79,9 +84,32 @@ internal fun restoreFailureText(failure: Exception, stopRequested: Boolean, stop
     else -> R.string.restore_nothing_changed
 }
 
-/** The sections an export includes, for as long as the activity lives. Nothing secret. */
-internal class BackupChoices : ViewModel() {
-    var sections by mutableStateOf(BackupSections(profiles = true, rules = true, settings = true))
+/** A section an export can include. */
+internal enum class BackupSection { PROFILES, RULES, SETTINGS }
+
+/**
+ * The sections an export includes, kept by the activity and in its saved state, so neither another drawer screen nor
+ * the process being reclaimed ticks one again. Three booleans, nothing secret. Each toggle applies to the value stored
+ * at that moment, never to a copy the screen rendered.
+ */
+internal class BackupChoices(private val saved: SavedStateHandle) : ViewModel() {
+    private val state = MutableStateFlow(saved.get<BooleanArray>(KEY)?.takeIf { it.size == 3 }?.let { BackupSections(it[0], it[1], it[2]) } ?: BackupSections(profiles = true, rules = true, settings = true))
+    val sections: StateFlow<BackupSections> = state
+
+    fun toggle(section: BackupSection) {
+        val now = state.updateAndGet {
+            when (section) {
+                BackupSection.PROFILES -> it.copy(profiles = !it.profiles)
+                BackupSection.RULES -> it.copy(rules = !it.rules)
+                BackupSection.SETTINGS -> it.copy(settings = !it.settings)
+            }
+        }
+        saved[KEY] = booleanArrayOf(now.profiles, now.rules, now.settings)
+    }
+
+    private companion object {
+        const val KEY = "backupSections"
+    }
 }
 
 /**
@@ -119,7 +147,8 @@ class BackupFragment : ComposeToolbarFragment() {
 
     @Composable
     override fun Screen(bottomRoom: Dp) = NekoScaffold(stringResource(title), ::openDrawer, bottomRoom) { padding ->
-        BackupScreen(padding, choices.sections, { choices.sections = it }, copies, autoBackup, ::onEvent)
+        val sections by choices.sections.collectAsState()
+        BackupScreen(padding, sections, choices::toggle, copies, autoBackup, ::onEvent)
         if (choosingKeep) {
             val choices = AutoBackups.KEEP_CHOICES
             val current = autoBackup?.keep ?: AutoBackups.DEFAULT_KEEP
@@ -159,8 +188,9 @@ class BackupFragment : ComposeToolbarFragment() {
 
     private fun onEvent(event: BackupEvent) {
         when (event) {
-            is BackupEvent.Export -> export(event.sections)
-            is BackupEvent.Share -> share(event.sections)
+            // The sections as stored at the tap.
+            BackupEvent.Export -> export(choices.sections.value)
+            BackupEvent.Share -> share(choices.sections.value)
             BackupEvent.Import -> startFilesForResult(importFile, "*/*")
             is BackupEvent.RestoreFrom -> restoreCopy(event.copy)
             is BackupEvent.AutoBackup -> onAutoBackupSwitch(event.on)

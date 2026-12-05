@@ -3,6 +3,7 @@ package xyz.nekobyte.nekobox.ui
 import android.app.Activity
 import android.app.Instrumentation
 import android.content.Intent
+import android.net.Uri
 import android.graphics.Bitmap
 import android.os.Bundle
 import android.os.Parcel
@@ -30,6 +31,7 @@ import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import kotlinx.coroutines.runBlocking
+import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -84,23 +86,54 @@ class BackupScreenDeviceTest {
         }
     }
 
-    // A visit to another drawer screen does not tick the sections to export again.
+    // Two boxes unticked in one main-thread step both stay unticked; a visit to another drawer screen ticks neither again;
+    // Export then writes the routing rules alone.
     @Test
-    fun theSectionsToExportSurviveAVisitElsewhere() {
+    fun theSectionsToExportAreTheOnesLeftTicked() {
         fun section(name: Int) = compose.onNode(hasText(context.getString(name)) and isToggleable())
-        ActivityScenario.launch(MainActivity::class.java).use { scenario ->
-            settle()
-            scenario.onActivity { it.displayFragmentWithId(R.id.nav_backup) }
-            awaitBackup(scenario)
-            section(R.string.backup_groups_and_configurations).performClick()
-            section(R.string.backup_settings).performClick()
-            scenario.onActivity { it.displayFragmentWithId(R.id.nav_configuration) }
-            settle()
-            scenario.onActivity { it.displayFragmentWithId(R.id.nav_backup) }
-            awaitBackup(scenario)
-            section(R.string.backup_groups_and_configurations).assertIsOff()
-            section(R.string.backup_rules).assertIsOn()
-            section(R.string.backup_settings).assertIsOff()
+        val file = File(context.cacheDir, "backup-sections-test.json").apply { delete() }
+        val picker = object : Instrumentation.ActivityMonitor() {
+            override fun onStartActivity(intent: Intent) = if (intent.action == Intent.ACTION_CREATE_DOCUMENT) Instrumentation.ActivityResult(Activity.RESULT_OK, Intent().setData(Uri.fromFile(file))) else null
+        }
+        instrumentation.addMonitor(picker)
+        try {
+            ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+                settle()
+                scenario.onActivity { it.displayFragmentWithId(R.id.nav_backup) }
+                awaitBackup(scenario)
+                val profiles = section(R.string.backup_groups_and_configurations).fetchSemanticsNode().config[SemanticsActions.OnClick].action!!
+                val settings = section(R.string.backup_settings).fetchSemanticsNode().config[SemanticsActions.OnClick].action!!
+                // Both before the screen draws again: the second must not start from the first's stale picture.
+                scenario.onActivity {
+                    profiles()
+                    settings()
+                }
+                compose.waitForIdle()
+                section(R.string.backup_groups_and_configurations).assertIsOff()
+                section(R.string.backup_settings).assertIsOff()
+                scenario.onActivity { it.displayFragmentWithId(R.id.nav_configuration) }
+                settle()
+                scenario.onActivity { it.displayFragmentWithId(R.id.nav_backup) }
+                awaitBackup(scenario)
+                section(R.string.backup_groups_and_configurations).assertIsOff()
+                section(R.string.backup_rules).assertIsOn()
+                section(R.string.backup_settings).assertIsOff()
+
+                openExport()
+                val password = "sections test passphrase"
+                compose.onNode(hasSetTextAction() and hasText(context.getString(R.string.backup_password_hint))).performTextReplacement(password)
+                compose.onNode(hasSetTextAction() and hasText(context.getString(R.string.backup_password_repeat))).performTextReplacement(password)
+                compose.onNode(hasText(context.getString(android.R.string.ok)) and hasClickAction()).performClick()
+                var document: JSONObject? = null
+                await("the exported file") {
+                    document = runCatching { decryptBackup(JSONObject(file.readText()), password) }.getOrNull()
+                    document != null
+                }
+                assertEquals(listOf("rules", "version"), document!!.keys().asSequence().sorted().toList())
+            }
+        } finally {
+            instrumentation.removeMonitor(picker)
+            file.delete()
         }
     }
 

@@ -54,8 +54,8 @@ import xyz.nekobyte.nekobox.ui.compose.NekoDialog
 
 /** What the Backup screen asks its host to do. */
 internal sealed interface BackupEvent {
-    data class Export(val sections: BackupSections) : BackupEvent
-    data class Share(val sections: BackupSections) : BackupEvent
+    data object Export : BackupEvent
+    data object Share : BackupEvent
     data object Import : BackupEvent
     data class RestoreFrom(val copy: RestoreCopy) : BackupEvent
     data class AutoBackup(val on: Boolean) : BackupEvent
@@ -73,21 +73,21 @@ internal sealed interface BackupEvent {
  * restore), automatic backups ([autoBackup] null while they are off) and WebDAV.
  */
 @Composable
-internal fun BackupScreen(padding: PaddingValues, sections: BackupSections, onSections: (BackupSections) -> Unit, copies: List<RestoreCopy>, autoBackup: AutoBackupStatus?, onEvent: (BackupEvent) -> Unit) {
+internal fun BackupScreen(padding: PaddingValues, sections: BackupSections, onToggle: (BackupSection) -> Unit, copies: List<RestoreCopy>, autoBackup: AutoBackupStatus?, onEvent: (BackupEvent) -> Unit) {
     val secondary = MaterialTheme.colorScheme.onSurfaceVariant
     Column(
         Modifier.fillMaxSize().verticalScroll(rememberScrollState()).testTag(BACKUP_SCREEN)
             .padding(top = padding.calculateTopPadding(), bottom = padding.calculateBottomPadding()).padding(8.dp),
     ) {
         BackupCard(stringResource(R.string.backup_local)) {
-            CheckRow(stringResource(R.string.backup_groups_and_configurations), sections.profiles, Modifier.padding(top = 8.dp)) { onSections(sections.copy(profiles = it)) }
-            CheckRow(stringResource(R.string.backup_rules), sections.rules) { onSections(sections.copy(rules = it)) }
-            CheckRow(stringResource(R.string.backup_settings), sections.settings) { onSections(sections.copy(settings = it)) }
+            CheckRow(stringResource(R.string.backup_groups_and_configurations), sections.profiles, Modifier.padding(top = 8.dp)) { onToggle(BackupSection.PROFILES) }
+            CheckRow(stringResource(R.string.backup_rules), sections.rules) { onToggle(BackupSection.RULES) }
+            CheckRow(stringResource(R.string.backup_settings), sections.settings) { onToggle(BackupSection.SETTINGS) }
             Text(stringResource(R.string.backup_summary), Modifier.padding(top = 8.dp), secondary, style = MaterialTheme.typography.bodyMedium)
             Spacer(Modifier.height(8.dp))
             // One action leads: making a backup. Sharing it is the alternative; importing restores.
-            Button({ onEvent(BackupEvent.Export(sections)) }, WIDE, shape = BUTTON) { Text(stringResource(R.string.action_export_file)) }
-            FilledTonalButton({ onEvent(BackupEvent.Share(sections)) }, WIDE, shape = BUTTON) { Text(stringResource(R.string.share)) }
+            Button({ onEvent(BackupEvent.Export) }, WIDE, shape = BUTTON) { Text(stringResource(R.string.action_export_file)) }
+            FilledTonalButton({ onEvent(BackupEvent.Share) }, WIDE, shape = BUTTON) { Text(stringResource(R.string.share)) }
             OutlinedButton({ onEvent(BackupEvent.Import) }, WIDE, shape = BUTTON) { Text(stringResource(R.string.action_import_file)) }
             if (copies.isNotEmpty()) {
                 Text(stringResource(R.string.restore_copies), Modifier.padding(top = 16.dp).semantics { heading() }, style = MaterialTheme.typography.titleMedium)
