@@ -387,21 +387,30 @@ class TailscaleSettingsActivity :
             Toast.makeText(this, R.string.tailscale_reset_identity_running, Toast.LENGTH_SHORT).show()
             return
         }
-        val profileId = DataStore.editingId
+        // Only the node this editor loaded: a replacement put under its id meanwhile is not reset.
+        val node = target ?: return
         lifecycleScope.launch(Dispatchers.IO) {
             try {
-                val marker = resetTailscaleIdentity(profileId)
+                val marker = resetTailscaleIdentity(node.id, node)
                 // Read here if nothing has read it yet: the main thread must not.
                 val stored = proxyEntity
                 onMainDispatcher {
                     stored?.uuid = marker
                     baseline = baseline?.copy(identity = marker)
+                    // The same node under its new marker: Save and Delete go on acting on it, also after a recreation.
+                    target = node.copy(marker = marker)
                     Toast.makeText(this@TailscaleSettingsActivity, R.string.tailscale_reset_identity_done, Toast.LENGTH_SHORT).show()
                 }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                onMainDispatcher { Toast.makeText(this@TailscaleSettingsActivity, e.readableMessage, Toast.LENGTH_LONG).show() }
+                onMainDispatcher {
+                    Toast.makeText(
+                        this@TailscaleSettingsActivity,
+                        if (e.message?.contains("tailscale:conflict") == true) getString(R.string.tailscale_editor_conflict) else e.readableMessage,
+                        Toast.LENGTH_LONG,
+                    ).show()
+                }
             }
         }
     }

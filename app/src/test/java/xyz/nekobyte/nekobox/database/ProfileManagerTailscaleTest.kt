@@ -16,6 +16,7 @@ import xyz.nekobyte.nekobox.fmt.ConfigBuilderTestEnv
 import xyz.nekobyte.nekobox.fmt.socks.SOCKSBean
 import xyz.nekobyte.nekobox.fmt.tailscale.TailscaleBean
 import xyz.nekobyte.nekobox.fmt.tailscale.acquireTailscaleState
+import xyz.nekobyte.nekobox.fmt.tailscale.resetTailscaleIdentity
 
 /**
  * A Tailscale node is deleted or saved by its card or editor only as that node ([TailscaleTarget]: id, group, marker),
@@ -87,6 +88,26 @@ class ProfileManagerTailscaleTest {
         val node = node()
         runBlocking(Dispatchers.IO) { ProfileManager.deleteProfile(node.groupId, node.id) }
         assertFalse(exists(node.id))
+    }
+
+    // An editor's Reset identity: only the node it loaded is reset (a replacement under the id is left as it is), and
+    // the editor goes on with the new marker it gets back, so its Save still reaches the node.
+    @Test
+    fun aResetActsOnlyOnTheNodeAsLoadedAndHandsBackItsNewMarker() {
+        val node = node()
+        val loaded = target(node)
+        fun reset(target: TailscaleTarget) = ConfigBuilderTestEnv.io { resetTailscaleIdentity(target.id, target) }
+        fun marker() = ConfigBuilderTestEnv.io { ProfileDatabase.proxyDao.getById(node.id)!!.uuid }
+        ConfigBuilderTestEnv.io { ProfileDatabase.proxyDao.setTailscaleMarker(node.id, "restored") }
+        assertTrue(runCatching { reset(loaded) }.exceptionOrNull()?.message?.contains("tailscale:conflict") == true)
+        assertEquals("restored", marker())
+        ConfigBuilderTestEnv.io { ProfileDatabase.proxyDao.setTailscaleMarker(node.id, loaded.marker) }
+        val fresh = reset(loaded)
+        assertEquals(fresh, marker())
+        assertTrue(fresh != loaded.marker)
+        fun save(target: TailscaleTarget) = ConfigBuilderTestEnv.io { ProfileManager.saveTailscaleNode(target, "", TailscaleBean().apply { initializeDefaultValues() }, false) }
+        assertTrue(runCatching { save(loaded) }.exceptionOrNull()?.message?.contains("tailscale:conflict") == true)
+        save(loaded.copy(marker = fresh))
     }
 
     @Test

@@ -19,6 +19,7 @@ import androidx.compose.ui.test.junit4.v2.createEmptyComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.preference.Preference
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
@@ -333,6 +334,53 @@ class TailscaleScreenDeviceTest {
             assertEquals(before, ProfileDatabase.proxyDao.getById(office)!!.tailscaleBean)
             assertEquals("restored identity", ProfileDatabase.proxyDao.getById(office)?.uuid)
         }
+    }
+
+    // Reset identity in the editor, then an edited draft saved: the save reaches the node under its new marker, also
+    // when the editor was recreated (a rotation) between the reset and the save.
+    @Test
+    fun anEditedDraftSavesAfterAResetIdentity() {
+        for (recreate in listOf(false, true)) {
+            ActivityScenario.launch<TailscaleSettingsActivity>(Intent(context, TailscaleSettingsActivity::class.java).putExtra(ProfileSettingsActivity.EXTRA_PROFILE_ID, office)).use { editor ->
+                await("the stored node") { menuItemVisible(editor, R.id.action_delete) }
+                val before = ProfileDatabase.proxyDao.getById(office)!!.uuid
+                resetIdentity(editor)
+                await("the new identity") { ProfileDatabase.proxyDao.getById(office)!!.uuid != before }
+                SystemClock.sleep(500)
+                if (recreate) {
+                    editor.recreate()
+                    await("the stored node again") { menuItemVisible(editor, R.id.action_delete) }
+                }
+                val hostname = "edited-${if (recreate) "recreated" else "same"}"
+                DataStore.profileCacheStore.putString("hostname", hostname)
+                val activity = activityOf(editor)
+                runBlocking { activity.saveAndExit() }
+                await("the saved draft") { ProfileDatabase.proxyDao.getById(office)!!.tailscaleBean!!.hostname == hostname }
+                await("the editor closed") { activity.isFinishing || activity.isDestroyed }
+            }
+        }
+    }
+
+    // A stale editor: another node was restored under the id after the editor loaded its own. Its Reset identity
+    // refuses and changes nothing.
+    @Test
+    fun aStaleEditorsResetLeavesAReplacementAsItIs() {
+        ActivityScenario.launch<TailscaleSettingsActivity>(Intent(context, TailscaleSettingsActivity::class.java).putExtra(ProfileSettingsActivity.EXTRA_PROFILE_ID, office)).use { editor ->
+            await("the stored node") { menuItemVisible(editor, R.id.action_delete) }
+            assertEquals(1, ProfileDatabase.proxyDao.setTailscaleMarker(office, "restored identity"))
+            val restored = ProfileDatabase.proxyDao.getById(office)!!.tailscaleBean
+            resetIdentity(editor)
+            SystemClock.sleep(3_000)
+            assertEquals("restored identity", ProfileDatabase.proxyDao.getById(office)?.uuid)
+            assertEquals(restored, ProfileDatabase.proxyDao.getById(office)!!.tailscaleBean)
+        }
+    }
+
+    // Taps the editor's Reset identity and confirms it.
+    private fun resetIdentity(editor: ActivityScenario<TailscaleSettingsActivity>) {
+        editor.onActivity { it.child.findPreference<Preference>("resetIdentity")!!.performClick() }
+        await("the reset question") { dialog(R.string.tailscale_reset_identity).isNotEmpty() }
+        instrumentation.uiAutomation.rootInActiveWindow.findAccessibilityNodeInfosByViewId("android:id/button1").single().performAction(AccessibilityNodeInfo.ACTION_CLICK)
     }
 
     // A service in [state] that runs the nodes [running] (a JSON array of ids).
