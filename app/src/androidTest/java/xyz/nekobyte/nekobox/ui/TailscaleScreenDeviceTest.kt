@@ -33,7 +33,9 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import xyz.nekobyte.nekobox.R
+import xyz.nekobyte.nekobox.aidl.INekoBoxService
 import xyz.nekobyte.nekobox.api.ApiUi
+import xyz.nekobyte.nekobox.bg.BaseService
 import xyz.nekobyte.nekobox.database.DataStore
 import xyz.nekobyte.nekobox.database.ProfileDatabase
 import xyz.nekobyte.nekobox.database.ProxyEntity
@@ -41,14 +43,17 @@ import xyz.nekobyte.nekobox.database.ProxyGroup
 import xyz.nekobyte.nekobox.fmt.internal.ChainBean
 import xyz.nekobyte.nekobox.fmt.tailscale.TailscaleBean
 import xyz.nekobyte.nekobox.fmt.tailscale.acquireTailscaleState
+import xyz.nekobyte.nekobox.fmt.tailscale.tailscaleRestoreDirectory
 import xyz.nekobyte.nekobox.ktx.applyDefaultValues
 import xyz.nekobyte.nekobox.ui.profile.ProfileSettingsActivity
 import xyz.nekobyte.nekobox.ui.profile.TailscaleSettingsActivity
+import java.io.File
+import java.lang.reflect.Proxy
 
 /**
  * The Tailscale screen in Compose: one card per node with its control server and exit node, a tap opens its Status,
  * ⋮ edits or removes it (never a node the service runs, also as a chain's hop, nor one replaced meanwhile), Add opens an
- * empty editor, and the local API opens it as `tailscale`. The service's list of running nodes is stood in for.
+ * empty editor, and the local API opens it as `tailscale`. Where a test says so, the service is stood in for.
  */
 @RunWith(AndroidJUnit4::class)
 class TailscaleScreenDeviceTest {
@@ -60,7 +65,8 @@ class TailscaleScreenDeviceTest {
     private var group = 0L
     private var office = 0L
     private var savedCurrent = 0L
-    private val bundledRunning = TailscaleFragment.running
+    private val bundledBinder = TailscaleFragment.binder
+    private var savedState = BaseService.State.Idle
 
     @Before
     fun setUp() {
@@ -68,6 +74,7 @@ class TailscaleScreenDeviceTest {
             instrumentation.uiAutomation.grantRuntimePermission(context.packageName, Manifest.permission.POST_NOTIFICATIONS)
         }
         savedCurrent = DataStore.currentProfile
+        savedState = DataStore.serviceState
         group = ProfileDatabase.groupDao.createGroup(ProxyGroup(name = "Tailscale test", userOrder = 1_000_000L))
         fun node(name: String, order: Long, edit: TailscaleBean.() -> Unit) = ProfileDatabase.proxyDao.addProxy(ProxyEntity(groupId = group, userOrder = order).putBean(TailscaleBean().applyDefaultValues().apply { this.name = name }.apply(edit)))
         office = node("Office", 1L) {
@@ -79,7 +86,9 @@ class TailscaleScreenDeviceTest {
 
     @After
     fun tearDown() {
-        TailscaleFragment.running = bundledRunning
+        TailscaleFragment.binder = bundledBinder
+        DataStore.serviceState = savedState
+        tailscaleRestoreDirectory(office).deleteRecursively()
         DataStore.currentProfile = savedCurrent
         ProfileDatabase.proxyDao.deleteAll(group)
         ProfileDatabase.groupDao.deleteById(group)
@@ -116,7 +125,8 @@ class TailscaleScreenDeviceTest {
     }
 
     // A chain runs with Office as a hop: the service lists Office among its nodes though the chain is the current
-    // profile. Neither Edit nor Remove goes ahead, and neither does either while the service cannot say.
+    // profile. Neither Edit nor Remove goes ahead, and neither does either while no service has answered, though the
+    // cached state says Idle, as it does before the screen's activity has bound the service.
     @Test
     fun aRunningChainHopIsNeitherEditedNorRemoved() {
         val chain = ProfileDatabase.proxyDao.addProxy(
@@ -128,7 +138,7 @@ class TailscaleScreenDeviceTest {
             ),
         )
         DataStore.currentProfile = chain
-        TailscaleFragment.running = { setOf(office) }
+        TailscaleFragment.binder = { service(BaseService.State.Connected, "[$office]") }
         ActivityScenario.launch(MainActivity::class.java).use { scenario ->
             open(scenario)
             for (item in listOf(R.string.edit, R.string.delete)) {
@@ -140,12 +150,13 @@ class TailscaleScreenDeviceTest {
                 )
                 assertTrue(dialog(R.string.delete_confirm_prompt).isEmpty())
             }
-            TailscaleFragment.running = { error("the service is starting") }
+            TailscaleFragment.binder = { null }
+            DataStore.serviceState = BaseService.State.Idle
             for (item in listOf(R.string.edit, R.string.delete)) {
                 assertNull(
                     started {
                         menu("Office", item)
-                        awaitSnackbar(scenario, R.string.tailscale_service_starting)
+                        awaitSnackbar(scenario, R.string.tailscale_service_unknown)
                     },
                 )
                 assertTrue(dialog(R.string.delete_confirm_prompt).isEmpty())
@@ -157,7 +168,6 @@ class TailscaleScreenDeviceTest {
     // A core holds the node's lease from before the confirmation to after it: nothing is removed.
     @Test
     fun aNodeWhoseLeaseIsHeldIsNotRemoved() {
-        TailscaleFragment.running = { emptySet() }
         ActivityScenario.launch(MainActivity::class.java).use { scenario ->
             open(scenario)
             acquireTailscaleState(listOf(office)).use {
@@ -166,6 +176,32 @@ class TailscaleScreenDeviceTest {
                 awaitSnackbar(scenario, R.string.tailscale_node_in_use)
             }
             assertNotNull(ProfileDatabase.proxyDao.getById(office))
+        }
+    }
+
+    // The node's identity needs recovery (a stray file in its restore staging): the removal fails, says so, and does not
+    // claim the node runs.
+    @Test
+    fun aRemovalThatFailsOtherwiseSaysSoAndKeepsTheNode() {
+        File(tailscaleRestoreDirectory(office).apply { mkdirs() }, "stray").writeText("")
+        ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+            open(scenario)
+            menu("Office", R.string.delete)
+            confirmRemoval()
+            awaitSnackbar(scenario, R.string.tailscale_remove_failed)
+            assertNotNull(ProfileDatabase.proxyDao.getById(office))
+        }
+    }
+
+    // Leaving the screen right after the confirmation does not stop the removal.
+    @Test
+    fun aConfirmedRemovalFinishesAfterTheScreenIsLeft() {
+        ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+            open(scenario)
+            menu("Office", R.string.delete)
+            confirmRemoval()
+            scenario.onActivity { it.displayFragmentWithId(R.id.nav_configuration) }
+            await("the removal") { ProfileDatabase.proxyDao.getById(office) == null }
         }
     }
 
@@ -182,6 +218,15 @@ class TailscaleScreenDeviceTest {
             assertEquals("restored identity", ProfileDatabase.proxyDao.getById(office)?.uuid)
         }
     }
+
+    // A service in [state] that runs the nodes [running] (a JSON array of ids).
+    private fun service(state: BaseService.State, running: String) = Proxy.newProxyInstance(INekoBoxService::class.java.classLoader, arrayOf(INekoBoxService::class.java)) { _, method, _ ->
+        when (method.name) {
+            "getState" -> state.ordinal
+            "runningTailscaleProfiles" -> running
+            else -> error("Unexpected service call: ${method.name}")
+        }
+    } as INekoBoxService
 
     private fun dialog(text: Int) = instrumentation.uiAutomation.rootInActiveWindow?.findAccessibilityNodeInfosByText(context.getString(text)).orEmpty()
 

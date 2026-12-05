@@ -49,8 +49,9 @@ import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import org.json.JSONArray
 import xyz.nekobyte.nekobox.R
+import xyz.nekobyte.nekobox.aidl.INekoBoxService
+import xyz.nekobyte.nekobox.bg.proto.LeaseBusyException
 import xyz.nekobyte.nekobox.bg.proto.TailscaleAccess
 import xyz.nekobyte.nekobox.database.ProfileDatabase
 import xyz.nekobyte.nekobox.database.ProfileManager
@@ -63,7 +64,6 @@ import xyz.nekobyte.nekobox.ui.compose.BarButton
 import xyz.nekobyte.nekobox.ui.compose.NekoScaffold
 import xyz.nekobyte.nekobox.ui.profile.ProfileSettingsActivity
 import xyz.nekobyte.nekobox.ui.profile.TailscaleSettingsActivity
-import java.io.IOException
 
 /**
  * Tailscale: one card per node of every group with what it is set to (control server, exit node). What the node does
@@ -102,7 +102,7 @@ class TailscaleFragment : ComposeToolbarFragment() {
                 MaterialAlertDialogBuilder(requireContext())
                     .setTitle(R.string.delete_confirm_prompt)
                     .setMessage(card.name)
-                    .setPositiveButton(R.string.delete) { _, _ -> unlessRunning(card, ::remove) }
+                    .setPositiveButton(R.string.delete) { _, _ -> (activity as? MainActivity)?.let { remove(it, card) } }
                     .setNegativeButton(android.R.string.cancel, null)
                     .show()
             }
@@ -115,52 +115,46 @@ class TailscaleFragment : ComposeToolbarFragment() {
     private fun unlessRunning(card: TailscaleCard, action: (TailscaleCard) -> Unit) {
         val activity = activity as? MainActivity ?: return
         lifecycleScope.launch {
-            val running = try {
-                withContext(Dispatchers.IO) { running(activity) }
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                Logs.w(e)
-                null
-            }
-            when {
-                running == null -> say(getString(R.string.tailscale_service_starting))
-                card.id in running -> say(getString(R.string.tailscale_node_in_use))
-                else -> action(card)
-            }
+            refusal(activity, card)?.let { say(activity, it) } ?: action(card)
         }
-    }
-
-    // Only the node as its card showed it, under the lease a core running it would hold. Not tied to this screen: a
-    // removal the user confirmed finishes when the screen is left meanwhile.
-    private fun remove(card: TailscaleCard) {
-        runOnDefaultDispatcher {
-            val message = try {
-                if (ProfileManager.deleteTailscaleIfUnchanged(card.id, card.groupId, card.identity)) null else app.getString(R.string.tailscale_changed_meanwhile)
-            } catch (e: IllegalStateException) {
-                // The lease is held: the node runs.
-                Logs.w(e)
-                app.getString(R.string.tailscale_node_in_use)
-            } catch (e: IOException) {
-                Logs.w(e)
-                app.getString(R.string.tailscale_node_in_use)
-            }
-            if (message != null) onMainDispatcher { say(message) }
-        }
-    }
-
-    private fun say(text: String) {
-        (activity as? ThemedActivity)?.snackbar(text)?.show()
     }
 
     companion object {
         private const val DEFAULT_CONTROL_SERVER = "controlplane.tailscale.com"
 
-        /** The ids of the Tailscale nodes the service runs, chains' hops included; empty while it is stopped. Throws while that is not known. */
-        internal var running: suspend (MainActivity) -> Set<Long> = { activity ->
-            TailscaleAccess.service { activity.connection.service }?.let { service ->
-                JSONArray(service.runningTailscaleProfiles()).let { ids -> (0 until ids.length()).mapTo(HashSet()) { ids.getLong(it) } }
-            }.orEmpty()
+        /** Where the screen reaches the service. */
+        internal var binder: (MainActivity) -> INekoBoxService? = { it.connection.service }
+
+        // Why [card]'s node may not be changed now, null when it may: the service runs it, or has not said whether.
+        private suspend fun refusal(activity: MainActivity, card: TailscaleCard): String? = when (val running = withContext(Dispatchers.IO) { TailscaleAccess.running { binder(activity) } }) {
+            TailscaleAccess.Running.Unknown -> activity.getString(R.string.tailscale_service_unknown)
+            is TailscaleAccess.Running.Nodes -> if (card.id in running.ids) activity.getString(R.string.tailscale_node_in_use) else null
+            TailscaleAccess.Running.Stopped -> null
+        }
+
+        // After the confirmation, in one job not tied to the screen, so leaving it does not stop a removal the user
+        // confirmed: the service is asked again, then only the node as its card showed it is deleted, under the lease
+        // a core running it would hold.
+        private fun remove(activity: MainActivity, card: TailscaleCard) {
+            runOnDefaultDispatcher {
+                val message = refusal(activity, card) ?: try {
+                    if (ProfileManager.deleteTailscaleIfUnchanged(card.id, card.groupId, card.identity)) null else app.getString(R.string.tailscale_changed_meanwhile)
+                } catch (e: LeaseBusyException) {
+                    Logs.w(e)
+                    app.getString(R.string.tailscale_node_in_use)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    // Such as a node identity that could not be recovered: the node stays, and nothing says it runs.
+                    Logs.w(e)
+                    app.getString(R.string.tailscale_remove_failed)
+                }
+                if (message != null) onMainDispatcher { say(activity, message) }
+            }
+        }
+
+        private fun say(activity: MainActivity, text: String) {
+            if (!activity.isFinishing && !activity.isDestroyed) activity.snackbar(text).show()
         }
     }
 }
