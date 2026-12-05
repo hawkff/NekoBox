@@ -14,6 +14,8 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -228,8 +230,9 @@ internal fun RestorePreviewDialog(title: String, preview: BackupPreview, tailcat
 @Composable
 internal fun BackupPickDialog(title: String, names: List<String>, onDone: (String?) -> Unit) {
     NekoDialog({ onDone(null) }, title, { DialogButton(stringResource(android.R.string.cancel)) { onDone(null) } }) {
-        Column(Modifier.verticalScroll(rememberScrollState())) {
-            for (name in names) {
+        // A folder can list up to 1000 backups: only the rows in view are built.
+        LazyColumn {
+            items(names) { name ->
                 Text(name, Modifier.fillMaxWidth().heightIn(min = 48.dp).clickable { onDone(name) }.padding(horizontal = 24.dp, vertical = 12.dp), style = MaterialTheme.typography.bodyLarge)
             }
         }
