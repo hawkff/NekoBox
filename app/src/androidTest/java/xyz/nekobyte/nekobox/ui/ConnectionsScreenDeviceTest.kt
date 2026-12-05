@@ -7,11 +7,14 @@ import android.content.Intent
 import android.os.Build
 import android.os.SystemClock
 import android.view.accessibility.AccessibilityNodeInfo
+import androidx.compose.ui.test.assertIsOff
+import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasAnyDescendant
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.isToggleable
 import androidx.compose.ui.test.junit4.v2.createEmptyComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
@@ -137,17 +140,43 @@ class ConnectionsScreenDeviceTest {
         }
     }
 
+    // The setting as stored: another writer (the local API, a restore) changes it while the screen shows, and the
+    // menu toggles from that. Both menu items say whether they are on.
     @Test
-    fun theDiagnosticsSettingIsSavedAndShown() {
+    fun theDiagnosticsSettingFollowsTheStoreAndTogglesFromIt() {
         reported = emptyList()
+        fun item(title: Int) = compose.onNode(hasText(context.getString(title)) and isToggleable())
+        fun status(diagnostics: Boolean) = context.getString(R.string.connections_status_live, 0, 0, context.getString(if (diagnostics) R.string.connections_status_on else R.string.connections_status_off))
         ActivityScenario.launch(MainActivity::class.java).use { scenario ->
             open(scenario)
-            awaitText(CONNECTIONS_STATUS, status(0, 0))
+            awaitText(CONNECTIONS_STATUS, status(true))
             options()
-            compose.onNodeWithText(context.getString(R.string.connection_diagnostics)).performClick()
+            item(R.string.connection_diagnostics).assertIsOn()
+            item(R.string.connections_show_closed).assertIsOff().performClick()
             compose.waitForIdle()
-            assertEquals(false, DataStore.connectionDiagnostics)
-            awaitText(CONNECTIONS_STATUS, context.getString(R.string.connections_status_live, 0, 0, context.getString(R.string.connections_status_off)))
+
+            DataStore.connectionDiagnostics = false
+            awaitText(CONNECTIONS_STATUS, status(false))
+            options()
+            item(R.string.connections_show_closed).assertIsOn()
+            item(R.string.connection_diagnostics).assertIsOff().performClick()
+            compose.waitForIdle()
+            assertTrue(DataStore.connectionDiagnostics)
+            awaitText(CONNECTIONS_STATUS, status(true))
+        }
+    }
+
+    // A report the screen cannot read, here a connection without its id, says so; the next readable one shows again.
+    @Test
+    fun anUnreadableReportSaysSoAndTheNextOneShows() {
+        reported = listOf(JSONObject())
+        ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+            open(scenario)
+            awaitText(CONNECTIONS_EMPTY, context.getString(R.string.connections_unreadable))
+            scenario.onActivity { assertTrue(it.currentScreen() is ConnectionsFragment) }
+            reported = listOf(DOMAIN)
+            compose.waitUntil(10_000) { compose.onAllNodes(hasText("example.com")).fetchSemanticsNodes().isNotEmpty() }
+            awaitText(CONNECTIONS_STATUS, status(1, 0))
         }
     }
 

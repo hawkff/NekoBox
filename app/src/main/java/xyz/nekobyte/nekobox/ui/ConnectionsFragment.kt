@@ -26,6 +26,7 @@ import androidx.compose.material3.OutlinedCard
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -37,6 +38,11 @@ import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.toggleableState
+import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -50,6 +56,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
+import xyz.nekobyte.nekobox.Key
 import xyz.nekobyte.nekobox.R
 import xyz.nekobyte.nekobox.database.DataStore
 import xyz.nekobyte.nekobox.ktx.Logs
@@ -115,7 +122,6 @@ class ConnectionsFragment : ComposeToolbarFragment() {
     override val title = R.string.menu_connections
 
     private var showClosed by mutableStateOf(false)
-    private var diagnostics by mutableStateOf(DataStore.connectionDiagnostics)
 
     // Null while the service is not connected.
     private var list by mutableStateOf<ConnectionList?>(null)
@@ -131,29 +137,45 @@ class ConnectionsFragment : ComposeToolbarFragment() {
     }
 
     @Composable
-    override fun Screen(bottomRoom: Dp) = NekoScaffold(stringResource(title), ::openDrawer, bottomRoom, actions = { glass -> Options(glass) }) { padding ->
-        ConnectionsScreen(padding, list, diagnostics, ruleMenu, ::showDetails, { ruleMenu = it }, ::newRule)
+    override fun Screen(bottomRoom: Dp) {
+        // As stored: the local API or a restore can change it while the screen shows.
+        val diagnostics by remember { DataStore.configurationStore.flow(Key.CONNECTION_DIAGNOSTICS) { DataStore.connectionDiagnostics } }.collectAsState(DataStore.connectionDiagnostics)
+        NekoScaffold(stringResource(title), ::openDrawer, bottomRoom, actions = { glass -> Options(glass, diagnostics) }) { padding ->
+            ConnectionsScreen(padding, list, diagnostics, ruleMenu, ::showDetails, { ruleMenu = it }, ::newRule)
+        }
     }
 
     @Composable
-    private fun Options(glass: GlassHost?) {
+    private fun Options(glass: GlassHost?, diagnostics: Boolean) {
         var open by remember { mutableStateOf(false) }
         Box {
             BarButton(R.drawable.ic_more_vert, stringResource(R.string.more_options), { open = true }, glass = glass)
             DropdownMenu(open, { open = false }) {
-                DropdownMenuItem({ Text(stringResource(R.string.connections_show_closed)) }, {
+                CheckItem(R.string.connections_show_closed, showClosed) {
                     open = false
                     showClosed = !showClosed
-                }, trailingIcon = { Checkbox(showClosed, null) })
-                DropdownMenuItem({ Text(stringResource(R.string.connection_diagnostics)) }, {
+                }
+                CheckItem(R.string.connection_diagnostics, diagnostics) {
                     open = false
-                    diagnostics = !diagnostics
-                    DataStore.connectionDiagnostics = diagnostics
+                    // From the stored value, which may have changed since the menu was drawn.
+                    DataStore.connectionDiagnostics = !DataStore.connectionDiagnostics
                     needReload()
-                }, trailingIcon = { Checkbox(diagnostics, null) })
+                }
             }
         }
     }
+
+    // A menu item that is on or off: TalkBack reads its state with its name.
+    @Composable
+    private fun CheckItem(title: Int, checked: Boolean, onClick: () -> Unit) = DropdownMenuItem(
+        { Text(stringResource(title)) },
+        onClick,
+        Modifier.semantics {
+            role = Role.Checkbox
+            toggleableState = ToggleableState(checked)
+        },
+        trailingIcon = { Checkbox(checked, null) },
+    )
 
     override fun onViewCreated(view: View, savedInstanceState: Bundle?) {
         // shortcut: a fixed 1.5 s poll while shown; a push channel is not worth an AIDL callback.
@@ -171,13 +193,14 @@ class ConnectionsFragment : ComposeToolbarFragment() {
         val activity = activity as? MainActivity ?: return
         val closed = showClosed
         list = withContext(Dispatchers.IO) {
-            val json = try {
-                read(activity, closed) ?: return@withContext null
+            // A report that cannot be read, as one without a field it must have, shows as unreadable until the next.
+            try {
+                val json = read(activity, closed) ?: return@withContext null
+                ConnectionList(ConnectionEntry.parse(json).sortedByDescending { it.start }.map { ConnectionRow(it, it.domain.ifEmpty { it.destination }, summary(activity, it)) }, unreadable = false)
             } catch (e: Exception) {
                 Logs.w(e)
-                return@withContext ConnectionList(emptyList(), unreadable = true)
+                ConnectionList(emptyList(), unreadable = true)
             }
-            ConnectionList(ConnectionEntry.parse(json).sortedByDescending { it.start }.map { ConnectionRow(it, it.domain.ifEmpty { it.destination }, summary(activity, it)) }, unreadable = false)
         }
     }
 
