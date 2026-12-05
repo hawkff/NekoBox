@@ -22,6 +22,8 @@ import androidx.compose.ui.unit.Dp
 import androidx.core.content.FileProvider
 import androidx.core.net.toUri
 import androidx.fragment.app.FragmentActivity
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.lifecycleScope
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -77,6 +79,11 @@ internal fun restoreFailureText(failure: Exception, stopRequested: Boolean, stop
     else -> R.string.restore_nothing_changed
 }
 
+/** The sections an export includes, for as long as the activity lives. Nothing secret. */
+internal class BackupChoices : ViewModel() {
+    var sections by mutableStateOf(BackupSections(profiles = true, rules = true, settings = true))
+}
+
 /**
  * Backup: exports to a file, a share or WebDAV, encrypted unless the risk of a plain file is accepted; restores from a
  * file, WebDAV or a copy made before a restore, after a preview; and automatic backups into a folder.
@@ -97,6 +104,9 @@ class BackupFragment : ComposeToolbarFragment() {
     private var restoreJob: Job? = null
     private val webdav = WebDAVClient()
 
+    // Kept by the activity: a visit to another drawer screen leaves the sections to export as they were.
+    private val choices by lazy { ViewModelProvider(requireActivity())[BackupChoices::class.java] }
+
     private var copies by mutableStateOf(emptyList<RestoreCopy>())
     private var autoBackup by mutableStateOf<AutoBackupStatus?>(null)
     private var choosingKeep by mutableStateOf(false)
@@ -109,7 +119,7 @@ class BackupFragment : ComposeToolbarFragment() {
 
     @Composable
     override fun Screen(bottomRoom: Dp) = NekoScaffold(stringResource(title), ::openDrawer, bottomRoom) { padding ->
-        BackupScreen(padding, copies, autoBackup, ::onEvent)
+        BackupScreen(padding, choices.sections, { choices.sections = it }, copies, autoBackup, ::onEvent)
         if (choosingKeep) {
             val choices = AutoBackups.KEEP_CHOICES
             val current = autoBackup?.keep ?: AutoBackups.DEFAULT_KEEP

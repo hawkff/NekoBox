@@ -11,6 +11,7 @@ import androidx.appcompat.app.AppCompatDelegate
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertIsOff
+import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasSetTextAction
@@ -76,6 +77,26 @@ class BackupScreenDeviceTest {
             settle()
             scenario.onActivity { instrumentation.callActivityOnNewIntent(it, Intent(it, MainActivity::class.java).setAction(AutoBackupWorker.ACTION_OPEN_BACKUP)) }
             awaitBackup(scenario)
+        }
+    }
+
+    // A visit to another drawer screen does not tick the sections to export again.
+    @Test
+    fun theSectionsToExportSurviveAVisitElsewhere() {
+        fun section(name: Int) = compose.onNode(hasText(context.getString(name)) and isToggleable())
+        ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+            settle()
+            scenario.onActivity { it.displayFragmentWithId(R.id.nav_backup) }
+            awaitBackup(scenario)
+            section(R.string.backup_groups_and_configurations).performClick()
+            section(R.string.backup_settings).performClick()
+            scenario.onActivity { it.displayFragmentWithId(R.id.nav_configuration) }
+            settle()
+            scenario.onActivity { it.displayFragmentWithId(R.id.nav_backup) }
+            awaitBackup(scenario)
+            section(R.string.backup_groups_and_configurations).assertIsOff()
+            section(R.string.backup_rules).assertIsOn()
+            section(R.string.backup_settings).assertIsOff()
         }
     }
 

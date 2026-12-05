@@ -60,7 +60,7 @@ class BackupScreenshotTest {
                     NekoTheme {
                         Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
                             NekoScaffold(activity.getString(R.string.backup), {}, 0.dp) {
-                                BackupScreen(it, COPIES, autoBackup) {}
+                                BackupScreen(it, BackupSections(profiles = true, rules = true, settings = true), {}, COPIES, autoBackup) {}
                             }
                         }
                     }
