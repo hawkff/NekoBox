@@ -141,7 +141,7 @@ class RouteApplyDeviceTest {
         compose.waitForIdle()
         assertEquals("Global mode after a tap on ${row.fetchSemanticsNode().boundsInWindow}\n${compose.onAllNodes(isRoot()).printToString()}", on, DataStore.globalMode)
         // Well within the snackbar's time on screen.
-        SystemClock.sleep(1_500)
+        watch(1_500)
         assertEquals("the VPN reloaded before Apply", built, configs().size)
         assertTrue(vpnConnected())
         scenario.onActivity { activity ->
@@ -156,8 +156,24 @@ class RouteApplyDeviceTest {
     // Read through the core, under the lock its writers and trims take.
     private fun neko() = String(SendLog.getNekoLog(Long.MAX_VALUE))
 
+    // Each config's log line, kept once seen: the core cuts the log back as it grows (the emulator's GL driver writes
+    // there too), which can drop a line read earlier.
+    private val seen = LinkedHashSet<String>()
+
     /** The size of every config the service built since it started, oldest first. */
-    private fun configs() = CONFIG.findAll(neko()).map { it.groupValues[1].toInt() }.toList()
+    private fun configs(): List<Int> {
+        CONFIG.findAll(neko()).forEach { seen += it.value }
+        return seen.map { CONFIG.find(it)!!.groupValues[1].toInt() }
+    }
+
+    // Reads the log for [ms], so a line cut back meanwhile is still counted.
+    private fun watch(ms: Long) {
+        val end = SystemClock.elapsedRealtime() + ms
+        while (SystemClock.elapsedRealtime() < end) {
+            configs()
+            SystemClock.sleep(100)
+        }
+    }
 
     private fun vpnConnected() = context.getSystemService(ConnectivityManager::class.java).run {
         allNetworks.any { getNetworkCapabilities(it)?.hasTransport(NetworkCapabilities.TRANSPORT_VPN) == true }
@@ -175,6 +191,7 @@ class RouteApplyDeviceTest {
 
     private companion object {
         const val RULE = "Routing apply check"
-        val CONFIG = Regex("config_bytes=(\\d+)")
+        // The whole line, its time stamp too: two configs of one size are two lines.
+        val CONFIG = Regex("^.*config_bytes=(\\d+).*$", RegexOption.MULTILINE)
     }
 }
