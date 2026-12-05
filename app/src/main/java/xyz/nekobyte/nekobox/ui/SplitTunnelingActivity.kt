@@ -3,7 +3,6 @@ package xyz.nekobyte.nekobox.ui
 import android.content.Context
 import android.content.Intent
 import android.os.Bundle
-import androidx.activity.compose.setContent
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.LocalContentColor
@@ -60,7 +59,7 @@ class SplitTunnelingActivity : ThemedActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        setContent { NekoTheme { Screen() } }
+        setComposeContent { NekoTheme { Screen() } }
     }
 
     // System Back only, as on the other Compose screens.

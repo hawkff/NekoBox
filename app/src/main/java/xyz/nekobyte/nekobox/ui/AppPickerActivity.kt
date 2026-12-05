@@ -3,7 +3,6 @@ package xyz.nekobyte.nekobox.ui
 import android.content.Context
 import android.content.Intent
 import android.os.Bundle
-import androidx.activity.compose.setContent
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import xyz.nekobyte.nekobox.NekoBox
@@ -54,7 +53,7 @@ class AppPickerActivity : ThemedActivity() {
         }
         // A restored screen answers with what was picked before.
         if (savedInstanceState?.containsKey(EXTRA_PACKAGES) == true) answer(own!!)
-        setContent {
+        setComposeContent {
             NekoTheme {
                 NekoScaffold(
                     stringResource(R.string.select_apps),

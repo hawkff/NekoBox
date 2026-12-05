@@ -299,7 +299,8 @@
             android:configChanges="uiMode" />
         <activity
             android:name="xyz.nekobyte.nekobox.ui.AppPickerActivity"
-            android:configChanges="uiMode" />
+            android:configChanges="uiMode"
+            android:windowSoftInputMode="adjustResize" />
         <activity
             android:name=".QuickToggleShortcut"
             android:excludeFromRecents="true"
@@ -344,7 +345,8 @@
             android:excludeFromRecents="true"
             android:label="@string/split_tunneling"
             android:launchMode="singleTask"
-            android:parentActivityName=".ui.MainActivity" />
+            android:parentActivityName=".ui.MainActivity"
+            android:windowSoftInputMode="adjustResize" />
         <activity
             android:name="xyz.nekobyte.nekobox.ui.ScannerActivity"
             android:configChanges="uiMode"

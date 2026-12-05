@@ -5,6 +5,8 @@ import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
 import androidx.activity.result.ActivityResultLauncher
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.platform.ComposeView
 import androidx.fragment.app.Fragment
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.jakewharton.processphoenix.ProcessPhoenix
@@ -93,6 +95,18 @@ object SplitTunnelingReload {
     @Volatile
     var pending = false
 }
+
+/**
+ * Compose content for a screen of its own window, whose insets also reach its other views: a snackbar sits above the
+ * navigation bar and, with adjustResize, above the keyboard. Before Android 11 a view that consumes the insets ends their
+ * dispatch, so this one leaves them.
+ */
+fun ThemedActivity.setComposeContent(content: @Composable () -> Unit) = setContentView(
+    ComposeView(this).apply {
+        consumeWindowInsets = false
+        setContent(content)
+    },
+)
 
 /** Offers Apply for a split tunneling change: it drains the settings writes, then reloads the VPN. */
 fun ThemedActivity.offerSplitTunnelingReload() {
