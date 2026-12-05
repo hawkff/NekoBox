@@ -92,8 +92,9 @@ data class ConnectionEntry(
             .takeIf { domain.isEmpty() && !fakeIp && it.any(Char::isDigit) }
 
     companion object {
+        /** The connections in [json]; JSONException for a report that is not a list of connections. */
         fun parse(json: String): List<ConnectionEntry> {
-            val array = runCatching { JSONArray(json) }.getOrNull() ?: return emptyList()
+            val array = JSONArray(json)
             return (0 until array.length()).map { fromJson(array.getJSONObject(it)) }
         }
 
@@ -193,7 +194,8 @@ class ConnectionsFragment : ComposeToolbarFragment() {
         val activity = activity as? MainActivity ?: return
         val closed = showClosed
         list = withContext(Dispatchers.IO) {
-            // A report that cannot be read, as one without a field it must have, shows as unreadable until the next.
+            // A report that cannot be read, not a list or a connection without a field it must have, shows as unreadable
+            // until the next.
             try {
                 val json = read(activity, closed) ?: return@withContext null
                 ConnectionList(ConnectionEntry.parse(json).sortedByDescending { it.start }.map { ConnectionRow(it, it.domain.ifEmpty { it.destination }, summary(activity, it)) }, unreadable = false)

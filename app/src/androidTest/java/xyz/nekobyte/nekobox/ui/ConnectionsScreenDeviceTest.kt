@@ -59,6 +59,9 @@ class ConnectionsScreenDeviceTest {
 
     @Volatile private var askedClosed = false
 
+    // What it reports instead, when set: a report as it arrives, read or not.
+    @Volatile private var raw: String? = null
+
     @Before
     fun setUp() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
@@ -68,7 +71,7 @@ class ConnectionsScreenDeviceTest {
         DataStore.connectionDiagnostics = true
         ConnectionsFragment.read = { _, closed ->
             askedClosed = closed
-            reported?.filter { closed || it.optLong("end") == 0L }?.let { JSONArray(it).toString() }
+            raw ?: reported?.filter { closed || it.optLong("end") == 0L }?.let { JSONArray(it).toString() }
         }
     }
 
@@ -166,12 +169,18 @@ class ConnectionsScreenDeviceTest {
         }
     }
 
-    // A report the screen cannot read, here a connection without its id, says so; the next readable one shows again.
+    // A report the screen cannot read, not a list or a connection without its id, says so; the next readable one shows
+    // again. (An empty list is no connections: itSaysWhenThereIsNothingToList.)
     @Test
     fun anUnreadableReportSaysSoAndTheNextOneShows() {
-        reported = listOf(JSONObject())
+        raw = "<html>not a list</html>"
         ActivityScenario.launch(MainActivity::class.java).use { scenario ->
             open(scenario)
+            awaitText(CONNECTIONS_EMPTY, context.getString(R.string.connections_unreadable))
+            raw = null
+            reported = listOf(DOMAIN)
+            compose.waitUntil(10_000) { compose.onAllNodes(hasText("example.com")).fetchSemanticsNodes().isNotEmpty() }
+            reported = listOf(JSONObject())
             awaitText(CONNECTIONS_EMPTY, context.getString(R.string.connections_unreadable))
             scenario.onActivity { assertTrue(it.currentScreen() is ConnectionsFragment) }
             reported = listOf(DOMAIN)
