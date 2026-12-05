@@ -78,15 +78,21 @@ private class PasswordForm {
     var repeat by mutableStateOf("")
     var unencrypted by mutableStateOf(false)
     var risk by mutableStateOf(false)
-    var shown by mutableStateOf(false)
+
+    // Each field is revealed by its own button only.
+    var passwordShown by mutableStateOf(false)
+    var repeatShown by mutableStateOf(false)
 
     // A string resource: what is wrong with the password.
     var problem by mutableStateOf<Int?>(null)
     var riskNeeded by mutableStateOf(false)
 
+    /** Empties both fields and masks them again. */
     fun clear() {
         password = ""
         repeat = ""
+        passwordShown = false
+        repeatShown = false
     }
 }
 
@@ -125,8 +131,8 @@ private fun <T : Any> BackupPasswordDialog(title: String, advice: String, repeat
         }
         Column(Modifier.verticalScroll(rememberScrollState()).padding(horizontal = 24.dp)) {
             Text(advice, Modifier.padding(bottom = 8.dp), MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium)
-            PasswordField(form.password, { form.password = it }, stringResource(R.string.backup_password_hint), !form.unencrypted, form.shown, { form.shown = it }, form.problem?.let { stringResource(it) })
-            if (repeat) PasswordField(form.repeat, { form.repeat = it }, stringResource(R.string.backup_password_repeat), !form.unencrypted, form.shown, { form.shown = it }, null)
+            PasswordField(form.password, { form.password = it }, stringResource(R.string.backup_password_hint), !form.unencrypted, form.passwordShown, { form.passwordShown = it }, form.problem?.let { stringResource(it) })
+            if (repeat) PasswordField(form.repeat, { form.repeat = it }, stringResource(R.string.backup_password_repeat), !form.unencrypted, form.repeatShown, { form.repeatShown = it }, null)
             if (allowUnencrypted) {
                 CheckRow(stringResource(R.string.backup_export_unencrypted), form.unencrypted, Modifier.padding(top = 8.dp)) { form.unencrypted = it }
                 if (form.unencrypted) {

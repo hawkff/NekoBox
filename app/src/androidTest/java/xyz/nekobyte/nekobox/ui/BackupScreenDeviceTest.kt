@@ -10,9 +10,12 @@ import android.os.SystemClock
 import androidx.appcompat.app.AppCompatDelegate
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assertIsOff
+import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.isToggleable
 import androidx.compose.ui.test.junit4.v2.createEmptyComposeRule
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
@@ -121,6 +124,12 @@ class BackupScreenDeviceTest {
                 // The typed password is in no saved state.
                 compose.onNode(repeat).performTextReplacement(marker)
                 assertEquals(marker.length, length(password))
+
+                // Each field is revealed by its own button only.
+                compose.onNode(eye(repeat)).performClick()
+                compose.onNode(repeat).assert(SemanticsMatcher.keyNotDefined(SemanticsProperties.Password))
+                compose.onNode(password).assert(SemanticsMatcher.keyIsDefined(SemanticsProperties.Password))
+                compose.onNode(eye(password)).assertIsOff()
                 var saved = ByteArray(0)
                 scenario.onActivity { activity ->
                     val state = Bundle()
@@ -138,6 +147,11 @@ class BackupScreenDeviceTest {
                 compose.waitForIdle()
                 assertEquals(0, length(password))
                 assertEquals(0, length(repeat))
+                // And masks them again.
+                for (field in listOf(password, repeat)) {
+                    compose.onNode(field).assert(SemanticsMatcher.keyIsDefined(SemanticsProperties.Password))
+                    compose.onNode(eye(field)).assertIsOff()
+                }
 
                 // A recreated screen does not bring the dialog back.
                 compose.onNode(password).performTextReplacement(marker)
@@ -206,6 +220,9 @@ class BackupScreenDeviceTest {
     }
 
     private data class Look(val name: String, val theme: Int, val night: Int, val materialYou: Boolean)
+
+    // The button that shows or hides the text of [field].
+    private fun eye(field: SemanticsMatcher) = isToggleable() and hasAnyAncestor(field)
 
     private fun openExport() {
         compose.onNode(hasText(context.getString(R.string.action_export_file)) and hasClickAction()).performClick()
