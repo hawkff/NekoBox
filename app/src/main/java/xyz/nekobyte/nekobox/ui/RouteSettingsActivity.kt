@@ -156,6 +156,7 @@ class RouteSettingsActivity : ThemedActivity() {
                     onBackPressedDispatcher::onBackPressed,
                     // Closing an editor drops its changes; a rule shown to read just goes back.
                     if (reading) R.drawable.ic_arrow_back else R.drawable.ic_close,
+                    stringResource(if (reading) androidx.appcompat.R.string.abc_action_bar_up_description else R.string.close),
                     sentence,
                     actions = { glass ->
                         // A rule shown to read has nothing to save or delete; one not saved yet has nothing to delete.

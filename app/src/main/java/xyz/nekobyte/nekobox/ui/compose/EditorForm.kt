@@ -46,19 +46,20 @@ import xyz.nekobyte.nekobox.R
 
 /**
  * The house editor (DESIGN's Editor form) in an editor activity: [sentence] on top says what the thing being edited
- * does and is read out when it changes; the fields follow and scroll above the keyboard. The bar's [closeIcon] runs
- * [onClose], which asks before dropping changes; [actions] hold Save and Delete.
+ * does and is read out when it changes; the fields follow and scroll above the keyboard. The bar's [closeIcon], named
+ * [closeDescription], runs [onClose], which asks before dropping changes; [actions] hold Save and Delete.
  */
 @Composable
 fun EditorForm(
     title: String,
     onClose: () -> Unit,
     closeIcon: Int,
+    closeDescription: String,
     sentence: AnnotatedString?,
     actions: @Composable RowScope.(GlassHost?) -> Unit = {},
     content: @Composable ColumnScope.() -> Unit,
 ) {
-    NekoScaffold(title, {}, 0.dp, onUp = onClose, upIcon = closeIcon, actions = actions, liveGlass = false) { padding ->
+    NekoScaffold(title, {}, 0.dp, onUp = onClose, upIcon = closeIcon, upDescription = closeDescription, actions = actions, liveGlass = false) { padding ->
         // The keyboard shrinks the form, so the field being typed in scrolls into view above it.
         Column(
             Modifier.fillMaxSize()
@@ -150,8 +151,9 @@ fun EditorChips(labels: List<String>, checked: (Int) -> Boolean, onClick: (Int) 
             val on = checked(index)
             FilterChip(
                 on,
-                { if (enabled) onClick(index) },
+                { onClick(index) },
                 { Text(label) },
+                enabled = enabled,
                 leadingIcon = if (on) ({ Icon(painterResource(R.drawable.ic_check), null, Modifier.size(18.dp)) }) else null,
             )
         }

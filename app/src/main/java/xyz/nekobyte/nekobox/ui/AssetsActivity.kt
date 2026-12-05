@@ -92,6 +92,9 @@ class AssetsActivity : ThemedActivity() {
     var assets by mutableStateOf<List<RuleSetFile>>(emptyList())
         private set
 
+    // Files removed on screen and not yet deleted: a read of the folder meanwhile leaves them out.
+    private val pendingRemovals = HashSet<File>()
+
     // The files being updated, by name.
     private var updating by mutableStateOf<Set<String>>(emptySet())
 
@@ -100,13 +103,19 @@ class AssetsActivity : ThemedActivity() {
         object : UndoSnackbarManager.Interface<RuleSetFile> {
             override fun undo(actions: List<Pair<Int, RuleSetFile>>) {
                 val list = assets.toMutableList()
-                for ((index, item) in actions) list.add(index.coerceAtMost(list.size), item)
+                for ((index, item) in actions) {
+                    pendingRemovals -= item.file
+                    if (list.none { it.file == item.file }) list.add(index.coerceAtMost(list.size), item)
+                }
                 assets = list
             }
 
             override fun commit(actions: List<Pair<Int, RuleSetFile>>) {
                 val files = actions.map { it.second.file }
-                runOnDefaultDispatcher { files.forEach { it.deleteRecursively() } }
+                runOnDefaultDispatcher {
+                    files.forEach { it.deleteRecursively() }
+                    onMainDispatcher { pendingRemovals -= files.toSet() }
+                }
             }
         },
     )
@@ -126,6 +135,7 @@ class AssetsActivity : ThemedActivity() {
                     0.dp,
                     onUp = ::finish,
                     upIcon = R.drawable.ic_close,
+                    upDescription = stringResource(R.string.close),
                     liveGlass = false,
                     actions = { glass -> BarButton(R.drawable.ic_note_add, stringResource(R.string.action_import_file), { startFilesForResult(importFile, "*/*") }, glass = glass) },
                 ) { padding ->
@@ -174,6 +184,7 @@ class AssetsActivity : ThemedActivity() {
         val list = assets.toMutableList()
         val asset = list.getOrNull(index) ?: return
         list.removeAt(index)
+        pendingRemovals += asset.file
         assets = list
         undoManager.remove(index to asset)
     }
@@ -269,7 +280,7 @@ class AssetsActivity : ThemedActivity() {
         val files = filesDir.listFiles()
             ?.filter { it.isFile && it.name.endsWith(".db") && it.name !in assetNames }
         val fresh = (assetNames.map { File(filesDir, it) } + files.orEmpty()).map { RuleSetFile(it, localVersion(it)) }
-        runOnUiThread { assets = fresh }
+        runOnUiThread { assets = fresh.filter { it.file !in pendingRemovals } }
     }
 
     private fun localVersion(file: File): String {

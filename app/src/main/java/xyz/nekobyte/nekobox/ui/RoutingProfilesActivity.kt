@@ -81,6 +81,7 @@ class RoutingProfilesActivity : ThemedActivity() {
                     0.dp,
                     onUp = ::finish,
                     upIcon = R.drawable.ic_close,
+                    upDescription = stringResource(R.string.close),
                     liveGlass = false,
                     actions = { glass ->
                         BarButton(R.drawable.ic_note_add, stringResource(R.string.routing_profile_save_current), ::saveCurrent, glass = glass)

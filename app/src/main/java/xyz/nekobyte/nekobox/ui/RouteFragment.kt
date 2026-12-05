@@ -165,6 +165,12 @@ class RouteFragment : ComposeToolbarFragment() {
     /** The last removal's write. */
     private var removing: Job? = null
 
+    // Rules removed on screen and not yet deleted, by id: a read meanwhile still finds them, and leaves them out.
+    private val pendingRemovals = HashSet<Long>()
+
+    // Counts changes made on screen: a read begun before one is read again, so it does not bring back what was changed.
+    private var edits = 0
+
     private val undoManager by lazy { UndoSnackbarManager(requireActivity() as ThemedActivity, removals) }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -332,6 +338,8 @@ class RouteFragment : ComposeToolbarFragment() {
             is RulesEvent.Remove -> {
                 val rows = ui.rows.toMutableList()
                 val row = rows.removeAt(event.index)
+                edits++
+                pendingRemovals += row.rule.id
                 ui = ui.copy(rows = rows)
                 test()
                 undoManager.remove(event.index to row)
@@ -371,6 +379,7 @@ class RouteFragment : ComposeToolbarFragment() {
     private fun enable(index: Int, on: Boolean) {
         val row = ui.rows.getOrNull(index)?.takeIf { it.rule.enabled != on } ?: return
         val rule = row.rule.copy(enabled = on)
+        edits++
         ui = ui.copy(rows = ui.rows.toMutableList().also { it[index] = row.with(rule) })
         test()
         runOnDefaultDispatcher {
@@ -391,6 +400,7 @@ class RouteFragment : ComposeToolbarFragment() {
             rows[i] = row.with(row.rule.copy(userOrder = orders[i]))
             moved[row.rule.id] = rows[i].rule
         }
+        edits++
         ui = ui.copy(rows = rows)
     }
 
@@ -400,7 +410,8 @@ class RouteFragment : ComposeToolbarFragment() {
         moved.clear()
         test()
         runOnDefaultDispatcher {
-            ProfileDatabase.rulesDao.updateRules(rules)
+            // Only the order: a switch flipped meanwhile is written on its own and stays.
+            ProfileDatabase.instance.runInTransaction(Runnable { rules.forEach { ProfileDatabase.rulesDao.updateOrder(it.id, it.userOrder) } })
             onMainDispatcher { if (isAdded) needReload() }
         }
     }
@@ -408,14 +419,21 @@ class RouteFragment : ComposeToolbarFragment() {
     private val removals = object : UndoSnackbarManager.Interface<RuleRow> {
         override fun undo(actions: List<Pair<Int, RuleRow>>) {
             val rows = ui.rows.toMutableList()
-            for ((index, row) in actions) rows.add(index.coerceAtMost(rows.size), row)
+            for ((index, row) in actions) {
+                pendingRemovals -= row.rule.id
+                if (rows.none { it.rule.id == row.rule.id }) rows.add(index.coerceAtMost(rows.size), row)
+            }
+            edits++
             ui = ui.copy(rows = rows)
             test()
         }
 
         override fun commit(actions: List<Pair<Int, RuleRow>>) {
             val rules = actions.map { it.second.rule }
-            removing = runOnDefaultDispatcher { ProfileManager.deleteRules(rules) }
+            removing = runOnDefaultDispatcher {
+                ProfileManager.deleteRules(rules)
+                onMainDispatcher { pendingRemovals -= rules.map { it.id }.toSet() }
+            }
         }
     }
 
@@ -423,9 +441,10 @@ class RouteFragment : ComposeToolbarFragment() {
     private fun reload() {
         val context = context ?: return
         val wanted = shownSet
+        val at = edits
         loading?.cancel()
         loading = lifecycleScope.launch {
-            val fresh = withContext(Dispatchers.Default) {
+            val read = withContext(Dispatchers.Default) {
                 val profiles = RoutingProfiles.list()
                 val used = profiles.firstOrNull { it.id == RoutingProfiles.activeId && it.source.isNotEmpty() }?.id ?: 0L
                 val found = listOf(RuleSet(0L, context.getString(R.string.route_rules_mine))) +
@@ -437,6 +456,8 @@ class RouteFragment : ComposeToolbarFragment() {
                 val rules = if (shown == used) ProfileManager.getRules() else RoutingProfiles.storedRules(shown)
                 RoutingUi(found, shown, used, rules.map { it.row(context) }, loaded = true)
             }
+            if (edits != at) return@launch reload()
+            val fresh = if (read.live) read.copy(rows = read.rows.filter { it.rule.id !in pendingRemovals }) else read
             val current = ui
             // Showing the screen again reads everything again: an unchanged read leaves the list as it is.
             val unchanged = current.loaded && fresh.used == current.used && fresh.listed == current.listed && fresh.sets == current.sets &&

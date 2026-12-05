@@ -198,7 +198,7 @@ class RouteScreenDeviceTest {
 
     // RowActions on rules: what a drag or a swipe does, as actions a screen reader offers on each rule it may change.
     @Test
-    fun aScreenReaderMovesAndRemovesRulesWithoutDragging() = routing {
+    fun aScreenReaderMovesAndRemovesRulesWithoutDragging() = routing { scenario ->
         fun order() = ProfileDatabase.rulesDao.allRules().map { it.name }.filter { it in names }
         assertEquals(listOf(names[0], names[1], names[3], names[4]), order())
         compose.onNodeWithTag(ROUTE_LIST).performScrollToNode(ruleMatcher(names[0]))
@@ -215,6 +215,11 @@ class RouteScreenDeviceTest {
         compose.onNodeWithTag(ROUTE_LIST).performScrollToNode(ruleMatcher(names[4]))
         act(names[4], context.getString(R.string.delete))
         compose.waitUntil(5_000) { compose.onAllNodes(ruleMatcher(names[4])).fetchSemanticsNodes().isEmpty() }
+        // Shown again while its Undo waits (the screen reads its rules on resume): the rule stays away.
+        scenario.moveToState(Lifecycle.State.STARTED)
+        scenario.moveToState(Lifecycle.State.RESUMED)
+        settle()
+        assertTrue(compose.onAllNodes(ruleMatcher(names[4])).fetchSemanticsNodes().isEmpty())
         // Kept for Undo until the snackbar goes, then removed.
         await("the removal", 15_000) { names[4] !in order() }
     }
@@ -423,6 +428,10 @@ class RouteScreenDeviceTest {
                 val remove = row.fetchSemanticsNode().config[SemanticsActions.CustomActions].single { it.label == context.getString(R.string.delete) }
                 compose.runOnUiThread { assertTrue(remove.action()) }
                 compose.waitUntil(5_000) { compose.onAllNodes(hasText("route-test.db")).fetchSemanticsNodes().isEmpty() }
+                // A read of the folder while its Undo waits leaves it out.
+                it.onActivity { activity -> activity.reloadAssets() }
+                settle()
+                assertTrue(compose.onAllNodes(hasText("route-test.db")).fetchSemanticsNodes().isEmpty())
                 // Kept for Undo until the snackbar goes, then deleted.
                 await("the file's removal", 15_000) { !custom.exists() }
             }
