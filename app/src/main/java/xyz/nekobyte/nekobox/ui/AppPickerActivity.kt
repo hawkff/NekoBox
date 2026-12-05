@@ -61,6 +61,7 @@ class AppPickerActivity : ThemedActivity() {
                     onOpenDrawer = {},
                     bottomRoom = 0.dp,
                     onUp = ::finish,
+                    liveGlass = false,
                     actions = { glass ->
                         AppListMenu(
                             glass,

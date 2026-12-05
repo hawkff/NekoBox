@@ -81,6 +81,7 @@ class SplitTunnelingActivity : ThemedActivity() {
             onOpenDrawer = {},
             bottomRoom = 0.dp,
             onUp = ::finish,
+            liveGlass = false,
             actions = { glass ->
                 // In the bar's own colors: on a bar of the theme's primary color the default track would vanish.
                 val bar = LocalContentColor.current
