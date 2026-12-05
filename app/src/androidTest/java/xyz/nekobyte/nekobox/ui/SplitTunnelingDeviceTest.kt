@@ -1,0 +1,384 @@
+package xyz.nekobyte.nekobox.ui
+
+import android.Manifest
+import android.app.Activity
+import android.content.pm.ApplicationInfo
+import android.graphics.Bitmap
+import android.os.Build
+import android.os.ParcelFileDescriptor
+import android.os.SystemClock
+import android.widget.TextView
+import androidx.appcompat.app.AppCompatDelegate
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.state.ToggleableState
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assert
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.hasContentDescription
+import androidx.compose.ui.test.hasSetTextAction
+import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.junit4.v2.createEmptyComposeRule
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollToNode
+import androidx.compose.ui.test.performTextReplacement
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.swipeUp
+import androidx.test.core.app.ActivityScenario
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.platform.app.InstrumentationRegistry
+import androidx.test.runner.lifecycle.ActivityLifecycleMonitorRegistry
+import androidx.test.runner.lifecycle.Stage
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.runBlocking
+import org.json.JSONObject
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import xyz.nekobyte.nekobox.BuildConfig
+import xyz.nekobyte.nekobox.Key
+import xyz.nekobyte.nekobox.NekoBox
+import xyz.nekobyte.nekobox.R
+import xyz.nekobyte.nekobox.api.ApiSettings
+import xyz.nekobyte.nekobox.api.ApiUi
+import xyz.nekobyte.nekobox.bg.BaseService
+import xyz.nekobyte.nekobox.database.DataStore
+import xyz.nekobyte.nekobox.database.GroupManager
+import xyz.nekobyte.nekobox.database.ProfileManager
+import xyz.nekobyte.nekobox.database.ProxyGroup
+import xyz.nekobyte.nekobox.fmt.socks.SOCKSBean
+import xyz.nekobyte.nekobox.ui.compose.APP_BAR
+import xyz.nekobyte.nekobox.ui.compose.APP_LIST
+import xyz.nekobyte.nekobox.ui.compose.APP_ROW
+import xyz.nekobyte.nekobox.ui.compose.GLASS_BAR
+import xyz.nekobyte.nekobox.utils.PackageCache
+import xyz.nekobyte.nekobox.utils.Theme
+import java.io.File
+
+/**
+ * The Split tunneling screen and the app picker on a device: ui.navigate apps, search, Show system apps, Invert on an
+ * empty list (all) and Clear (none), a long list scrolled to its end, and the stored values; with the VPN running, a
+ * change reloads it only after Apply, the VPN then covers the apps as chosen, and Home offers Apply once: not again for a
+ * change applied on the screen, but for a change the local API made while Home was away.
+ */
+@RunWith(AndroidJUnit4::class)
+class SplitTunnelingDeviceTest {
+    @get:Rule
+    val compose = createEmptyComposeRule()
+
+    private val instrumentation = InstrumentationRegistry.getInstrumentation()
+    private val context = instrumentation.targetContext
+    private val shots = File(context.getExternalFilesDir(null), "split-shots").apply { mkdirs() }
+
+    /** The settings the tests change, as they were. */
+    private class Saved(val on: Boolean, val bypass: Boolean, val apps: String, val draft: String, val mode: String, val profile: Long, val asking: Boolean)
+
+    private lateinit var saved: Saved
+
+    @Before
+    fun setUp() {
+        saved = Saved(DataStore.proxyApps, DataStore.bypass, DataStore.individual, DataStore.routePackages, DataStore.serviceMode, DataStore.selectedProxy, DataStore.askForBackgroundUse)
+        SplitTunnelingReload.pending = false
+    }
+
+    @After
+    fun tearDown() {
+        DataStore.proxyApps = saved.on
+        DataStore.bypass = saved.bypass
+        DataStore.individual = saved.apps
+        DataStore.routePackages = saved.draft
+        DataStore.serviceMode = saved.mode
+        DataStore.selectedProxy = saved.profile
+        DataStore.askForBackgroundUse = saved.asking
+        runBlocking(Dispatchers.IO) { DataStore.configurationStore.awaitWrites() }
+        SplitTunnelingReload.pending = false
+    }
+
+    private val rows = hasTestTag(APP_ROW)
+
+    private fun row(app: ApplicationInfo) = hasText("${app.packageName} (${app.uid})") and rows
+
+    private val search = hasSetTextAction() and hasAnyAncestor(hasTestTag(APP_LIST))
+
+    private val chosen = SemanticsMatcher.expectValue(SemanticsProperties.ToggleableState, ToggleableState.On)
+
+    private fun awaitNode(matcher: SemanticsMatcher) = compose.waitUntil(30_000) { compose.onAllNodes(matcher).fetchSemanticsNodes().isNotEmpty() }
+
+    // The screen's own ⋮, in its top bar: the screens behind it may have one too.
+    private fun menu(item: Int) {
+        compose.onNode(hasContentDescription(context.getString(R.string.more_options)) and hasAnyAncestor(hasTestTag(GLASS_BAR) or hasTestTag(APP_BAR))).performClick()
+        compose.onNodeWithText(context.getString(item)).performClick()
+        compose.waitForIdle()
+    }
+
+    private fun lines(text: String?) = text.orEmpty().lines().filter { it.isNotEmpty() }.toSet()
+
+    // The installed apps that use the network, as the lists show them (this app left out), with their names.
+    private fun listed(): List<Pair<ApplicationInfo, String>> {
+        PackageCache.reload()
+        return PackageCache.installedPackages.values.mapNotNull { it.applicationInfo }.filter { it.packageName != BuildConfig.APPLICATION_ID }
+            .map { it to it.loadLabel(context.packageManager).toString() }
+    }
+
+    private fun isSystem(app: ApplicationInfo) = app.flags and ApplicationInfo.FLAG_SYSTEM != 0
+
+    @Test
+    fun uiNavigateAppsOpensSplitTunnelingAndChangesNothing() {
+        DataStore.proxyApps = false
+        DataStore.individual = "com.example.absent"
+        ActivityScenario.launch(MainActivity::class.java).use {
+            settle()
+            runBlocking { ApiUi.navigate("apps") }
+            await("the Split tunneling screen") { resumed() is SplitTunnelingActivity }
+            awaitNode(rows)
+            compose.onNode(hasText(context.getString(R.string.split_tunneling)) and hasAnyAncestor(hasTestTag(GLASS_BAR) or hasTestTag(APP_BAR))).assertExists()
+            assertFalse(DataStore.proxyApps)
+            assertEquals("com.example.absent", DataStore.individual)
+            shoot("screen.png")
+            onMain { resumed()!!.finish() }
+        }
+    }
+
+    // Search, Show system apps, Invert from nothing (every app) and Clear (none), and the list scrolled to its last app.
+    @Test
+    fun theListSearchesShowsSystemAppsInvertsClearsAndScrolls() {
+        DataStore.individual = ""
+        val apps = listed()
+        val system = apps.map { it.first }.filter(::isSystem).minBy { it.packageName }
+        ActivityScenario.launch(SplitTunnelingActivity::class.java).use {
+            awaitNode(rows)
+            // System apps show on Split tunneling from the start; hidden, one is found only with the switch.
+            compose.onNodeWithText(context.getString(R.string.show_system_apps)).performClick()
+            compose.onNode(search).performTextReplacement(system.packageName)
+            awaitNode(hasText(context.getString(R.string.app_list_system_hidden), substring = true))
+            shoot("search-system-hidden.png")
+            compose.onNodeWithText(context.getString(R.string.show_system_apps)).performClick()
+            awaitNode(row(system))
+            compose.onNode(row(system)).assertIsDisplayed()
+            compose.onNode(search).performTextReplacement("")
+
+            menu(R.string.invert_selections)
+            assertEquals(apps.map { it.first.packageName }.toSet(), lines(DataStore.individual))
+            menu(R.string.clear_selections)
+            assertEquals("", DataStore.individual)
+            assertTrue(compose.onAllNodes(rows and chosen).fetchSemanticsNodes().isEmpty())
+
+            // A long list: its last app by name is reached, and flings back up show the search again.
+            assertTrue("a long list: ${apps.size} apps", apps.size >= 30)
+            val last = apps.maxWith(compareBy { it.second }).first
+            compose.onNode(hasTestTag(APP_LIST)).performScrollToNode(row(last))
+            compose.onNode(row(last)).assertIsDisplayed()
+            shoot("list-end.png")
+            repeat(3) { compose.onNode(hasTestTag(APP_LIST)).performTouchInput { swipeUp() } }
+            compose.onNode(hasTestTag(APP_LIST)).performScrollToNode(search)
+            compose.onNode(search).assertIsDisplayed()
+        }
+    }
+
+    // The picker of a rule or Tailcat profile: the same list, its answer in the result.
+    @Test
+    fun thePickerAnswersWithThePickedApps() {
+        val apps = listed().map { it.first }
+        ActivityScenario.launchActivityForResult<AppPickerActivity>(AppPickerActivity.intent(context, "")).use { scenario ->
+            awaitNode(rows)
+            menu(R.string.invert_selections)
+            menu(R.string.clear_selections)
+            val app = apps.filterNot(::isSystem).firstOrNull() ?: apps.first()
+            if (isSystem(app)) compose.onNodeWithText(context.getString(R.string.show_system_apps)).performClick()
+            compose.onNode(search).performTextReplacement(app.packageName)
+            awaitNode(row(app))
+            compose.onNode(row(app)).performClick()
+            compose.onNode(row(app)).assert(chosen)
+            scenario.onActivity { it.finish() }
+            val result = scenario.result
+            assertEquals(Activity.RESULT_OK, result.resultCode)
+            assertTrue(app.packageName in lines(result.resultData.getStringExtra(AppPickerActivity.EXTRA_PACKAGES)))
+        }
+    }
+
+    @Test
+    fun applyReloadsTheVpnOnlyWhenTappedAndHomeOffersItOnce() {
+        shell("appops set ${context.packageName} ACTIVATE_VPN allow")
+        if (Build.VERSION.SDK_INT >= 33) shell("pm grant ${context.packageName} ${Manifest.permission.POST_NOTIFICATIONS}")
+        val ownUid = context.applicationInfo.uid
+        // Two other apps with UIDs of their own: one chosen, one left out.
+        val apps = listed().map { it.first }.filter { it.uid != ownUid && it.uid >= 10_000 }.groupBy { it.uid }.filterValues { it.size == 1 }.values.map { it.single() }
+        val picked = apps[0]
+        val other = apps[1]
+        val group = runBlocking(Dispatchers.IO) {
+            GroupManager.createGroup(ProxyGroup(name = "Split tunneling check")).also { group ->
+                // Nothing listens on the port; the VPN connects without using the server.
+                DataStore.selectedProxy = ProfileManager.createProfile(
+                    group.id,
+                    SOCKSBean().apply {
+                        name = "Split tunneling check"
+                        serverAddress = "127.0.0.1"
+                        serverPort = 9
+                    },
+                ).id
+                DataStore.serviceMode = Key.MODE_VPN
+                DataStore.askForBackgroundUse = false
+                DataStore.proxyApps = false
+                DataStore.bypass = false
+                DataStore.individual = ""
+                DataStore.configurationStore.awaitWrites()
+            }
+        }
+        try {
+            ActivityScenario.launch(MainActivity::class.java).use {
+                await("the service's state") { DataStore.serviceState != BaseService.State.Idle }
+                NekoBox.startService()
+                await("the VPN for every app", 60_000) { DataStore.serviceState == BaseService.State.Connected && covers(other.uid) == true }
+
+                runBlocking { ApiUi.navigate("apps") }
+                await("the Split tunneling screen") { resumed() is SplitTunnelingActivity }
+                awaitNode(rows)
+                compose.onNode(search).performTextReplacement(picked.packageName)
+                awaitNode(row(picked))
+                compose.onNode(row(picked)).performClick()
+                compose.onNode(hasContentDescription(context.getString(R.string.split_tunneling)) and SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Switch)).performClick()
+                assertTrue(DataStore.proxyApps)
+                assertEquals(picked.packageName, DataStore.individual)
+
+                // On: nothing reloads before Apply.
+                await("Apply") { snackbarText(resumed()!!) == context.getString(R.string.need_reload) }
+                shoot("apply.png")
+                SystemClock.sleep(3_000)
+                assertEquals(true, covers(other.uid))
+                apply(resumed()!!)
+                await("the VPN for the chosen app only", 60_000) { covers(other.uid) == false && covers(picked.uid) == true }
+                assertFalse(SplitTunnelingReload.pending)
+
+                // Off: the same.
+                compose.onNode(hasContentDescription(context.getString(R.string.split_tunneling)) and SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Switch)).performClick()
+                assertFalse(DataStore.proxyApps)
+                await("Apply") { snackbarText(resumed()!!) == context.getString(R.string.need_reload) }
+                SystemClock.sleep(3_000)
+                assertEquals(false, covers(other.uid))
+                apply(resumed()!!)
+                await("the VPN for every app again", 60_000) { covers(other.uid) == true }
+
+                // Back home: applied on the screen, so Home does not offer it again.
+                onMain { resumed()!!.finish() }
+                await("Home") { resumed() is MainActivity }
+                settle()
+                assertNotEquals(context.getString(R.string.need_reload), snackbarText(resumed()!!))
+
+                // A change the local API makes while Home is away is offered when Home shows again.
+                runBlocking { ApiUi.navigate("apps") }
+                await("the Split tunneling screen") { resumed() is SplitTunnelingActivity }
+                runBlocking(Dispatchers.IO) { ApiSettings(context) { DataStore.serviceState }.patch(JSONObject().put(Key.PROXY_APPS, true), confirm = true) }
+                assertTrue(SplitTunnelingReload.pending)
+                onMain { resumed()!!.finish() }
+                await("Home's Apply") { resumed() is MainActivity && snackbarText(resumed()!!) == context.getString(R.string.need_reload) }
+                SystemClock.sleep(3_000)
+                assertEquals(true, covers(other.uid))
+                apply(resumed()!!)
+                await("the VPN for the chosen app only", 60_000) { covers(other.uid) == false && covers(picked.uid) == true }
+            }
+        } finally {
+            NekoBox.stopService()
+            runCatching { await("the VPN to stop", 30_000) { !DataStore.serviceState.started && covers(0) == null } }
+            runBlocking(Dispatchers.IO) { GroupManager.deleteGroup(group.id) }
+            shell("appops set ${context.packageName} ACTIVATE_VPN default")
+        }
+    }
+
+    // The screen in the screenshot palettes, glass off and on.
+    @Test
+    fun theScreenInEachLook() {
+        val savedLook = listOf(DataStore.appTheme, DataStore.nightTheme)
+        val savedYou = DataStore.materialYou
+        val savedGlass = DataStore.liquidGlass
+        fun look(theme: Int, night: Int, materialYou: Boolean, glass: Boolean) {
+            DataStore.appTheme = theme
+            DataStore.nightTheme = night
+            DataStore.materialYou = materialYou
+            DataStore.liquidGlass = glass
+            Theme.currentNightMode = -1
+            instrumentation.runOnMainSync { AppCompatDelegate.setDefaultNightMode(Theme.getNightMode()) }
+        }
+        DataStore.proxyApps = true
+        DataStore.bypass = false
+        DataStore.individual = listed().map { it.first.packageName }.sorted().take(3).joinToString("\n")
+        try {
+            for ((name, theme, night, materialYou) in listOf(
+                Look("light", Theme.PINK, 2, false),
+                Look("dark", Theme.DARK_HIGH_CONTRAST, 1, false),
+                Look("amoled", Theme.AMOLED, 1, false),
+                Look("nord-material-you", Theme.NORD, 1, true),
+            )) {
+                for (glass in listOf(false, true)) {
+                    look(theme, night, materialYou, glass)
+                    ActivityScenario.launch(SplitTunnelingActivity::class.java).use {
+                        awaitNode(rows)
+                        shoot("screen-$name-glass-${if (glass) "on" else "off"}.png")
+                        if (name == "dark" && !glass) {
+                            compose.onNode(hasContentDescription(context.getString(R.string.more_options)) and hasAnyAncestor(hasTestTag(GLASS_BAR) or hasTestTag(APP_BAR))).performClick()
+                            shoot("menu.png")
+                        }
+                    }
+                }
+            }
+        } finally {
+            look(savedLook[0], savedLook[1], savedYou, savedGlass)
+        }
+    }
+
+    private data class Look(val name: String, val theme: Int, val night: Int, val materialYou: Boolean)
+
+    /**
+     * Whether the running VPN takes [uid]'s traffic, from its UID ranges as the system reports them; null with no VPN up.
+     */
+    private fun covers(uid: Int): Boolean? {
+        val line = shell("dumpsys connectivity").lineSequence().firstOrNull { "NetworkAgentInfo" in it && "Transports: VPN" in it } ?: return null
+        val ranges = Regex("""Uids: <\{([^}]*)\}>""").find(line)?.groupValues?.get(1) ?: error("no UID ranges in: $line")
+        return ranges.split(',').map { it.trim() }.filter { it.isNotEmpty() }.any { range ->
+            val (first, last) = range.split('-').let { ends -> ends[0].toInt() to ends.getOrElse(1) { ends[0] }.toInt() }
+            uid in first..last
+        }
+    }
+
+    private fun snackbarText(activity: Activity) = onMain { activity.findViewById<TextView>(com.google.android.material.R.id.snackbar_text)?.text?.toString() }
+
+    private fun apply(activity: Activity) = onMain { activity.findViewById<TextView>(com.google.android.material.R.id.snackbar_action).performClick() }
+
+    private fun resumed() = onMain { ActivityLifecycleMonitorRegistry.getInstance().getActivitiesInStage(Stage.RESUMED).firstOrNull() }
+
+    private fun <T> onMain(read: () -> T): T {
+        var value: Result<T>? = null
+        instrumentation.runOnMainSync { value = runCatching(read) }
+        return value!!.getOrThrow()
+    }
+
+    private fun shell(command: String) = ParcelFileDescriptor.AutoCloseInputStream(instrumentation.uiAutomation.executeShellCommand(command)).use { String(it.readBytes()) }
+
+    private fun shoot(name: String) {
+        compose.waitForIdle()
+        settle()
+        File(shots, name).outputStream().use { instrumentation.uiAutomation.takeScreenshot().compress(Bitmap.CompressFormat.PNG, 100, it) }
+    }
+
+    private fun settle() {
+        instrumentation.waitForIdleSync()
+        SystemClock.sleep(1_000)
+        instrumentation.waitForIdleSync()
+    }
+
+    private fun await(what: String, timeoutMs: Long = 20_000, condition: () -> Boolean) {
+        val deadline = SystemClock.elapsedRealtime() + timeoutMs
+        while (!condition()) {
+            check(SystemClock.elapsedRealtime() < deadline) { "Timed out waiting for $what" }
+            SystemClock.sleep(200)
+        }
+    }
+}
