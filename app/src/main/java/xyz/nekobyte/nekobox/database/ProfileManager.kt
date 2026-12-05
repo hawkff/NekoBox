@@ -332,31 +332,8 @@ object ProfileManager {
         if (deleted > 0) for (groupId in profiles.map { it.groupId }.distinct()) GroupManager.postReload(groupId)
     }
 
-    /**
-     * The one way one profile, [profileId] as it was shown in [groupId], is deleted. A Tailscale node ([identity]: its
-     * marker as shown) goes only under the node's lease, which a core running it holds too, also as a chain's hop, and
-     * only while it is still a Tailscale node in [groupId] under [identity], checked in the deletion's transaction; any
-     * other profile only while no Tailscale node took its id meanwhile, as a restore can. True when deleted, false when
-     * it changed or is gone; [xyz.nekobyte.nekobox.bg.proto.LeaseBusyException] while the node runs.
-     */
-    suspend fun deleteProfile(groupId: Long, profileId: Long, identity: String = ""): Boolean {
-        val node = ProfileDatabase.proxyDao.getById(profileId)?.type == ProxyEntity.TYPE_TAILSCALE
-        val deleted = (if (node) acquireTailscaleState(listOf(profileId)) else null).use {
-            revokingTailcatChanges {
-                ProfileDatabase.instance.runInTransaction(
-                    Callable {
-                        val stored = ProfileDatabase.proxyDao.getById(profileId)
-                        val allowed = when {
-                            stored == null -> false
-                            stored.type == ProxyEntity.TYPE_TAILSCALE -> node && stored.groupId == groupId && stored.uuid == identity
-                            else -> true
-                        }
-                        allowed && ProfileDatabase.proxyDao.deleteById(profileId) > 0
-                    },
-                )
-            }
-        }
-        if (!deleted) return false
+    suspend fun deleteProfile(groupId: Long, profileId: Long) {
+        if (revokingTailcatChanges { ProfileDatabase.proxyDao.deleteById(profileId) } == 0) return
         if (DataStore.selectedProxy == profileId) {
             DataStore.selectedProxy = 0L
         }
@@ -364,17 +341,36 @@ object ProfileManager {
         if (ProfileDatabase.proxyDao.countByGroup(groupId) > 1) {
             ProfileDatabase.proxyDao.compactOrder(groupId)
         }
+        pruneTailscaleState()
+    }
+
+    /**
+     * Deletes the Tailscale node [target] under its lease, which a core running the node holds too, also as a chain's
+     * hop, and only while the row under its id is still that node: a Tailscale profile in its group under its marker,
+     * checked in the deletion's transaction. A restore meanwhile can put another node, or another kind of profile,
+     * under the id. False when it changed or is gone; [xyz.nekobyte.nekobox.bg.proto.LeaseBusyException] while it runs.
+     */
+    suspend fun deleteTailscaleNode(target: TailscaleTarget): Boolean {
+        val deleted = acquireTailscaleState(listOf(target.id)).use {
+            ProfileDatabase.instance.runInTransaction(
+                Callable { target.matches(ProfileDatabase.proxyDao.getById(target.id)) && ProfileDatabase.proxyDao.deleteById(target.id) > 0 },
+            )
+        }
+        if (!deleted) return false
+        if (DataStore.selectedProxy == target.id) DataStore.selectedProxy = 0L
+        iterator { onRemoved(target.groupId, target.id) }
+        if (ProfileDatabase.proxyDao.countByGroup(target.groupId) > 1) ProfileDatabase.proxyDao.compactOrder(target.groupId)
         // After the lease is let go: pruning takes it again to drop the node's state.
         pruneTailscaleState()
         return true
     }
 
     /**
-     * Saves the editor's [proposed] settings of the Tailscale node [profileId] under the node's lease (refused with
-     * [xyz.nekobyte.nekobox.bg.proto.LeaseBusyException] while a core runs it), only while it is still the node in
-     * [groupId] under [identity] (TailscaleProfileStore.saveEditor checks, in its transaction).
+     * Saves the editor's [proposed] settings into the Tailscale node [target] under its lease (refused with
+     * [xyz.nekobyte.nekobox.bg.proto.LeaseBusyException] while a core runs it), only while the row under its id is still
+     * that node (TailscaleProfileStore.saveEditor checks, in its transaction; "tailscale:conflict" otherwise).
      */
-    fun saveTailscaleNode(profileId: Long, groupId: Long, identity: String, expectedExit: String, proposed: TailscaleBean, exitEdited: Boolean): ProxyEntity = acquireTailscaleState(listOf(profileId)).use { TailscaleProfileStore.saveEditor(profileId, identity, expectedExit, proposed, exitEdited, groupId) }
+    fun saveTailscaleNode(target: TailscaleTarget, expectedExit: String, proposed: TailscaleBean, exitEdited: Boolean): ProxyEntity = acquireTailscaleState(listOf(target.id)).use { TailscaleProfileStore.saveEditor(target, expectedExit, proposed, exitEdited) }
 
     /**
      * Deletes the Tailcat profile [id] while it is still in [groupId] and as [approved] (its settings' digest) was shown,

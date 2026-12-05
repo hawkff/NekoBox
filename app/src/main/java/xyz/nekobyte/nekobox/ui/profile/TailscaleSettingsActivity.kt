@@ -6,6 +6,7 @@ import android.os.SystemClock
 import android.view.View
 import android.widget.Toast
 import androidx.core.net.toUri
+import androidx.core.os.BundleCompat
 import androidx.lifecycle.lifecycleScope
 import androidx.preference.EditTextPreference
 import androidx.preference.Preference
@@ -37,6 +38,7 @@ import xyz.nekobyte.nekobox.database.DataStore
 import xyz.nekobyte.nekobox.database.ProfileDatabase
 import xyz.nekobyte.nekobox.database.ProfileManager
 import xyz.nekobyte.nekobox.database.ProxyEntity
+import xyz.nekobyte.nekobox.database.TailscaleTarget
 import xyz.nekobyte.nekobox.fmt.ConfigBuildResult
 import xyz.nekobyte.nekobox.fmt.buildConfig
 import xyz.nekobyte.nekobox.fmt.tailscale.TailscaleAmneziaWG
@@ -79,12 +81,17 @@ class TailscaleSettingsActivity :
     private var pickingExitNode = false
 
     private var baseline: TailscaleEditorBaseline? = null
+
+    // The node as the draft was first loaded from it, kept with the draft: a recreated editor does not read it again.
+    private var target: TailscaleTarget? = null
+    override val tailscaleTarget get() = target
     private var refreshingExit = false
     private var restoredEditorDirty = false
     private val saveMutex = Mutex()
 
     override fun onCreate(savedInstanceState: Bundle?) {
         restoredEditorDirty = savedInstanceState?.getBoolean("tailscaleEditorDirty") == true
+        target = savedInstanceState?.let { BundleCompat.getParcelable(it, "tailscaleTarget", TailscaleTarget::class.java) }
         savedInstanceState?.getString("tailscaleIdentity")?.let { identity ->
             baseline = TailscaleEditorBaseline(
                 identity,
@@ -98,6 +105,7 @@ class TailscaleSettingsActivity :
 
     override fun onSaveInstanceState(outState: Bundle) {
         outState.putBoolean("tailscaleEditorDirty", DataStore.dirty)
+        outState.putParcelable("tailscaleTarget", target)
         baseline?.let {
             outState.putString("tailscaleIdentity", it.identity)
             outState.putString("tailscaleExit", it.exit)
@@ -144,16 +152,17 @@ class TailscaleSettingsActivity :
             return@withLock
         }
         try {
-            val (draft, group) = withContext(Dispatchers.IO) {
-                val shown = checkNotNull(proxyEntity)
-                (shown.requireBean() as TailscaleBean).clone() to shown.groupId
+            val draft = withContext(Dispatchers.IO) {
+                (checkNotNull(proxyEntity).requireBean() as TailscaleBean).clone()
             }
             val (expected, proposed) = onMainDispatcher {
                 checkNotNull(baseline) to draft.apply { serialize() }
             }
-            // Under the node's lease: a node a core runs, also as a chain's hop, is not saved.
+            // Into the node the draft was loaded from, under its lease: a node a core runs, also as a chain's hop, or
+            // another one put under its id meanwhile, is not saved.
+            val node = checkNotNull(target)
             val saved = withContext(Dispatchers.IO) {
-                ProfileManager.saveTailscaleNode(id, group, expected.identity, expected.exit, proposed, expected.exitEdited)
+                ProfileManager.saveTailscaleNode(node, expected.exit, proposed, expected.exitEdited)
             }
             if (id == DataStore.selectedProxy) NekoBox.stopService()
             ProfileManager.postUpdate(saved)
@@ -188,6 +197,7 @@ class TailscaleSettingsActivity :
 
     override fun TailscaleBean.init() {
         baseline = TailscaleEditorBaseline(proxyEntity?.uuid.orEmpty(), this.exitNode.orEmpty())
+        target = proxyEntity?.let { TailscaleTarget(it.id, it.groupId, it.uuid) }
         pbm.writeToCacheAll(this)
     }
 

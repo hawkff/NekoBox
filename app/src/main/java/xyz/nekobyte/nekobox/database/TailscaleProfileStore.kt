@@ -32,15 +32,21 @@ internal object TailscaleProfileStore {
         expectedExit: String,
         proposedBean: TailscaleBean,
         exitEdited: Boolean,
-        // The group the editor showed it in; null where none was shown.
-        expectedGroup: Long? = null,
     ): ProxyEntity = ProfileDatabase.instance.runInTransaction(
         Callable {
             val current = read(profileId)
-            check(current.uuid == expectedIdentity && (expectedGroup == null || current.groupId == expectedGroup)) { "tailscale:conflict" }
+            check(current.uuid == expectedIdentity) { "tailscale:conflict" }
             val savedExit = current.tailscaleBean!!.exitNode.orEmpty()
             check(!exitEdited || savedExit == expectedExit) { "tailscale:conflict" }
             write(current, proposedBean.clone().apply { if (!exitEdited) exitNode = savedExit })
+        },
+    )
+
+    /** The editor's save into [target]: only while the row under its id is still that node, its group included. */
+    fun saveEditor(target: TailscaleTarget, expectedExit: String, proposedBean: TailscaleBean, exitEdited: Boolean): ProxyEntity = ProfileDatabase.instance.runInTransaction(
+        Callable {
+            check(target.matches(ProfileDatabase.proxyDao.getById(target.id))) { "tailscale:conflict" }
+            saveEditor(target.id, target.marker, expectedExit, proposedBean, exitEdited)
         },
     )
 

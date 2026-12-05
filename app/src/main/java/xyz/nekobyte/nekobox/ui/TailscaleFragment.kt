@@ -61,6 +61,7 @@ import xyz.nekobyte.nekobox.bg.proto.TailscaleAccess
 import xyz.nekobyte.nekobox.database.ProfileDatabase
 import xyz.nekobyte.nekobox.database.ProfileManager
 import xyz.nekobyte.nekobox.database.ProxyEntity
+import xyz.nekobyte.nekobox.database.TailscaleTarget
 import xyz.nekobyte.nekobox.ktx.Logs
 import xyz.nekobyte.nekobox.ktx.app
 import xyz.nekobyte.nekobox.ktx.onMainDispatcher
@@ -104,10 +105,12 @@ class TailscaleFragment : ComposeToolbarFragment() {
             }
 
             is TailscaleEvent.Remove -> unlessRunning(event.card) { card ->
+                // The node as the dialog shows it: only it is deleted on confirmation.
+                val target = TailscaleTarget(card.id, card.groupId, card.identity)
                 MaterialAlertDialogBuilder(requireContext())
                     .setTitle(R.string.delete_confirm_prompt)
                     .setMessage(card.name)
-                    .setPositiveButton(R.string.delete) { _, _ -> (activity as? MainActivity)?.let { remove(it, card) } }
+                    .setPositiveButton(R.string.delete) { _, _ -> (activity as? MainActivity)?.let { remove(it, target) } }
                     .setNegativeButton(android.R.string.cancel, null)
                     .show()
             }
@@ -120,7 +123,7 @@ class TailscaleFragment : ComposeToolbarFragment() {
     private fun unlessRunning(card: TailscaleCard, action: (TailscaleCard) -> Unit) {
         val activity = activity as? MainActivity ?: return
         lifecycleScope.launch {
-            refusal(activity, card)?.let { say(activity, it) } ?: action(card)
+            refusal(activity, card.id)?.let { say(activity, it) } ?: action(card)
         }
     }
 
@@ -130,20 +133,20 @@ class TailscaleFragment : ComposeToolbarFragment() {
         /** Where the screen reaches the service. */
         internal var binder: (MainActivity) -> INekoBoxService? = { it.connection.service }
 
-        // Why [card]'s node may not be changed now, null when it may: the service runs it, or has not said whether.
-        private suspend fun refusal(activity: MainActivity, card: TailscaleCard): String? = when (val running = withContext(Dispatchers.IO) { TailscaleAccess.running { binder(activity) } }) {
+        // Why the node [id] may not be changed now, null when it may: the service runs it, or has not said whether.
+        private suspend fun refusal(activity: MainActivity, id: Long): String? = when (val running = withContext(Dispatchers.IO) { TailscaleAccess.running { binder(activity) } }) {
             TailscaleAccess.Running.Unknown -> activity.getString(R.string.tailscale_service_unknown)
-            is TailscaleAccess.Running.Nodes -> if (card.id in running.ids) activity.getString(R.string.tailscale_node_in_use) else null
+            is TailscaleAccess.Running.Nodes -> if (id in running.ids) activity.getString(R.string.tailscale_node_in_use) else null
             TailscaleAccess.Running.Stopped -> null
         }
 
         // After the confirmation, in one job not tied to the screen, so leaving it does not stop a removal the user
         // confirmed: the service is asked again, then only the node as its card showed it is deleted, under the lease
         // a core running it would hold.
-        private fun remove(activity: MainActivity, card: TailscaleCard) {
+        private fun remove(activity: MainActivity, target: TailscaleTarget) {
             runOnDefaultDispatcher {
-                val message = refusal(activity, card) ?: try {
-                    if (ProfileManager.deleteProfile(card.groupId, card.id, card.identity)) null else app.getString(R.string.tailscale_changed_meanwhile)
+                val message = refusal(activity, target.id) ?: try {
+                    if (ProfileManager.deleteTailscaleNode(target)) null else app.getString(R.string.tailscale_changed_meanwhile)
                 } catch (e: LeaseBusyException) {
                     Logs.w(e)
                     app.getString(R.string.tailscale_node_in_use)

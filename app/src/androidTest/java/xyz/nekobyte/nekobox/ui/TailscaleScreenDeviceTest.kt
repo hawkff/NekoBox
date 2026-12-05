@@ -42,6 +42,7 @@ import xyz.nekobyte.nekobox.database.ProfileDatabase
 import xyz.nekobyte.nekobox.database.ProxyEntity
 import xyz.nekobyte.nekobox.database.ProxyGroup
 import xyz.nekobyte.nekobox.fmt.internal.ChainBean
+import xyz.nekobyte.nekobox.fmt.socks.SOCKSBean
 import xyz.nekobyte.nekobox.fmt.tailscale.TailscaleBean
 import xyz.nekobyte.nekobox.fmt.tailscale.acquireTailscaleState
 import xyz.nekobyte.nekobox.fmt.tailscale.tailscaleRestoreDirectory
@@ -51,6 +52,7 @@ import xyz.nekobyte.nekobox.ui.profile.TailscaleSettingsActivity
 import java.io.File
 import java.lang.reflect.Proxy
 import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 
 /**
@@ -205,9 +207,11 @@ class TailscaleScreenDeviceTest {
     fun aConfirmedRemovalFinishesAfterTheScreenIsLeft() {
         val asked = AtomicInteger()
         val second = CountDownLatch(1)
-        TailscaleFragment.binder = { activity ->
-            if (asked.incrementAndGet() == 2) second.await()
-            bundledBinder(activity)
+        // A stopped service that answers at once: the first check passes on its first ask, the second waits.
+        val stopped = service(BaseService.State.Stopped, "[]")
+        TailscaleFragment.binder = {
+            if (asked.incrementAndGet() == 2) check(second.await(60, TimeUnit.SECONDS)) { "the second check was never let through" }
+            stopped
         }
         ActivityScenario.launch(MainActivity::class.java).use { scenario ->
             open(scenario)
@@ -284,6 +288,49 @@ class TailscaleScreenDeviceTest {
             assertEquals(1, ProfileDatabase.proxyDao.setTailscaleMarker(office, "restored identity"))
             confirmRemoval()
             awaitSnackbar(scenario, R.string.tailscale_changed_meanwhile)
+            assertEquals("restored identity", ProfileDatabase.proxyDao.getById(office)?.uuid)
+        }
+    }
+
+    // A restore while the confirmation is open puts a SOCKS profile under the node's id: the confirmation removes nothing.
+    @Test
+    fun aConfirmationRemovesNothingAfterAnotherKindOfProfileTookTheId() {
+        ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+            open(scenario)
+            menu("Office", R.string.delete)
+            await("the confirmation") { dialog(R.string.delete_confirm_prompt).isNotEmpty() }
+            ProfileDatabase.proxyDao.deleteById(office)
+            ProfileDatabase.proxyDao.addProxy(ProxyEntity(id = office, groupId = group, userOrder = 1L).putBean(SOCKSBean().applyDefaultValues().apply { name = "Restored proxy" }))
+            confirmRemoval()
+            awaitSnackbar(scenario, R.string.tailscale_changed_meanwhile)
+            assertEquals(ProxyEntity.TYPE_SOCKS, ProfileDatabase.proxyDao.getById(office)?.type)
+        }
+    }
+
+    // Another node restored under the id while the editor is open, then the editor recreated (a rotation): it keeps the
+    // node it loaded, so Delete and Save both refuse and the restored node stays as it is.
+    @Test
+    fun theEditorKeepsItsNodeAcrossARestoreAndARecreation() {
+        ActivityScenario.launch<TailscaleSettingsActivity>(Intent(context, TailscaleSettingsActivity::class.java).putExtra(ProfileSettingsActivity.EXTRA_PROFILE_ID, office)).use { editor ->
+            await("the stored node") { menuItemVisible(editor, R.id.action_delete) }
+            assertEquals(1, ProfileDatabase.proxyDao.setTailscaleMarker(office, "restored identity"))
+            editor.recreate()
+            await("the stored node again") { menuItemVisible(editor, R.id.action_delete) }
+            val activity = activityOf(editor)
+            chooseDelete(editor)
+            confirmRemoval()
+            await("the refusal") {
+                var said: String? = null
+                editor.onActivity { said = it.findViewById<TextView>(com.google.android.material.R.id.snackbar_text)?.text?.toString() }
+                said == context.getString(R.string.tailscale_changed_meanwhile)
+            }
+            assertEquals("restored identity", ProfileDatabase.proxyDao.getById(office)?.uuid)
+            val before = ProfileDatabase.proxyDao.getById(office)!!.tailscaleBean
+            // Save: refused, the editor stays open, the restored node is unchanged.
+            runBlocking { activity.saveAndExit() }
+            SystemClock.sleep(1_500)
+            assertFalse(activity.isFinishing)
+            assertEquals(before, ProfileDatabase.proxyDao.getById(office)!!.tailscaleBean)
             assertEquals("restored identity", ProfileDatabase.proxyDao.getById(office)?.uuid)
         }
     }

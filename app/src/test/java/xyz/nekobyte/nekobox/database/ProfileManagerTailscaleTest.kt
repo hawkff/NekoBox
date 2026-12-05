@@ -17,7 +17,10 @@ import xyz.nekobyte.nekobox.fmt.socks.SOCKSBean
 import xyz.nekobyte.nekobox.fmt.tailscale.TailscaleBean
 import xyz.nekobyte.nekobox.fmt.tailscale.acquireTailscaleState
 
-/** A Tailscale node is deleted or saved only as it was shown, and never while a core holds it. */
+/**
+ * A Tailscale node is deleted or saved by its card or editor only as that node ([TailscaleTarget]: id, group, marker),
+ * and never while a core holds it; other deletions behave as before.
+ */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35], application = Application::class)
 class ProfileManagerTailscaleTest {
@@ -31,48 +34,68 @@ class ProfileManagerTailscaleTest {
 
     private fun exists(id: Long) = ConfigBuilderTestEnv.io { ProfileDatabase.proxyDao.getById(id) } != null
 
-    private fun remove(id: Long, identity: String = "", group: Long = groupId) = runBlocking(Dispatchers.IO) { ProfileManager.deleteProfile(group, id, identity) }
+    private fun remove(target: TailscaleTarget) = runBlocking(Dispatchers.IO) { ProfileManager.deleteTailscaleNode(target) }
 
     private fun node() = runBlocking(Dispatchers.IO) { ProfileManager.createProfile(groupId, TailscaleBean().apply { initializeDefaultValues() }) }
 
+    private fun target(node: ProxyEntity) = TailscaleTarget(node.id, node.groupId, node.uuid)
+
     @Test
-    fun aDeletionTakesTheNodeOnlyAsShownAndNotWhileItRuns() {
+    fun aRemovalTakesOnlyTheNodeAsShownAndNotWhileItRuns() {
         val node = node()
-        val shown = node.uuid
-        assertTrue(shown.isNotBlank())
+        val shown = target(node)
+        assertTrue(shown.marker.isNotBlank())
         // A core runs it, alone or as a chain's hop: it holds the node's lease, and nothing is deleted.
         acquireTailscaleState(listOf(node.id)).use {
-            assertTrue(runCatching { remove(node.id, shown) }.exceptionOrNull() is LeaseBusyException)
+            assertTrue(runCatching { remove(shown) }.exceptionOrNull() is LeaseBusyException)
         }
         assertTrue(exists(node.id))
-        // Shown as another kind of profile (no identity), as a restore can swap the row: kept.
-        assertFalse(remove(node.id))
-        assertTrue(exists(node.id))
-        // Another identity under the id, as a restore leaves it: kept.
+        // Another node restored under the id (another marker): kept.
         ConfigBuilderTestEnv.io { ProfileDatabase.proxyDao.setTailscaleMarker(node.id, "restored") }
-        assertFalse(remove(node.id, shown))
+        assertFalse(remove(shown))
         assertTrue(exists(node.id))
-        // In another group: kept.
+        // The same node shown in another group: kept.
         val other = ConfigBuilderTestEnv.io { ProfileDatabase.groupDao.createGroup(ProxyGroup()) }
-        assertFalse(remove(node.id, "restored", other))
+        assertFalse(remove(shown.copy(groupId = other, marker = "restored")))
         assertTrue(exists(node.id))
-        // As shown: deleted.
-        assertTrue(remove(node.id, "restored"))
+        // A blank marker matches only a blank one: a marked node is not taken for a legacy one.
+        assertFalse(remove(shown.copy(marker = "")))
+        ConfigBuilderTestEnv.io { ProfileDatabase.proxyDao.setTailscaleMarker(node.id, "") }
+        assertFalse(remove(shown.copy(marker = "restored")))
+        assertTrue(exists(node.id))
+        // A legacy node as shown: deleted.
+        assertTrue(remove(shown.copy(marker = "")))
         assertFalse(exists(node.id))
-        // Other profiles go as before.
-        val socks = ConfigBuilderTestEnv.io { ProfileDatabase.proxyDao.addProxy(ProxyEntity(groupId = groupId).putBean(SOCKSBean().apply { initializeDefaultValues() })) }
-        assertTrue(remove(socks))
-        assertFalse(exists(socks))
+    }
+
+    // A restore put a SOCKS profile under the node's id while its removal was being confirmed: nothing is deleted.
+    @Test
+    fun aRemovalTakesNoOtherKindOfProfileUnderTheId() {
+        val node = node()
+        val shown = target(node)
+        ConfigBuilderTestEnv.io {
+            ProfileDatabase.proxyDao.deleteById(node.id)
+            ProfileDatabase.proxyDao.addProxy(ProxyEntity(id = node.id, groupId = groupId).putBean(SOCKSBean().apply { initializeDefaultValues() }))
+        }
+        assertFalse(remove(shown))
+        assertEquals(ProxyEntity.TYPE_SOCKS, ConfigBuilderTestEnv.io { ProfileDatabase.proxyDao.getById(node.id)?.type })
+    }
+
+    // Home's row removal and the local API delete as they always did: a stopped Tailscale row goes.
+    @Test
+    fun anOrdinaryDeletionStillTakesAStoppedTailscaleRow() {
+        val node = node()
+        runBlocking(Dispatchers.IO) { ProfileManager.deleteProfile(node.groupId, node.id) }
+        assertFalse(exists(node.id))
     }
 
     @Test
-    fun anEditorSaveWritesTheNodeOnlyAsShownAndNotWhileItRuns() {
+    fun anEditorSaveWritesOnlyTheNodeAsLoadedAndNotWhileItRuns() {
         val node = node()
-        fun save(group: Long = groupId, identity: String = node.uuid) = ConfigBuilderTestEnv.io {
+        val loaded = target(node)
+        fun save(target: TailscaleTarget = loaded) = ConfigBuilderTestEnv.io {
             ProfileManager.saveTailscaleNode(
-                node.id,
-                group,
-                identity,
+                target,
                 "",
                 TailscaleBean().apply {
                     initializeDefaultValues()
@@ -86,10 +109,13 @@ class ProfileManagerTailscaleTest {
             assertTrue(runCatching { save() }.exceptionOrNull() is LeaseBusyException)
         }
         val other = ConfigBuilderTestEnv.io { ProfileDatabase.groupDao.createGroup(ProxyGroup()) }
-        assertTrue(runCatching { save(group = other) }.exceptionOrNull()?.message?.contains("tailscale:conflict") == true)
-        assertTrue(runCatching { save(identity = "restored") }.exceptionOrNull()?.message?.contains("tailscale:conflict") == true)
+        assertTrue(runCatching { save(loaded.copy(groupId = other)) }.exceptionOrNull()?.message?.contains("tailscale:conflict") == true)
+        assertTrue(runCatching { save(loaded.copy(marker = "restored")) }.exceptionOrNull()?.message?.contains("tailscale:conflict") == true)
         assertEquals("", hostname())
         save()
         assertEquals("edited", hostname())
+        // Another node restored under the id: the editor's save, holding what it loaded, refuses.
+        ConfigBuilderTestEnv.io { ProfileDatabase.proxyDao.setTailscaleMarker(node.id, "restored") }
+        assertTrue(runCatching { save() }.exceptionOrNull()?.message?.contains("tailscale:conflict") == true)
     }
 }
