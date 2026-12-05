@@ -1,0 +1,157 @@
+package xyz.nekobyte.nekobox.ui
+
+import android.content.Context
+import android.content.Intent
+import android.os.Bundle
+import androidx.activity.compose.setContent
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.material3.SegmentedButton
+import androidx.compose.material3.SegmentedButtonDefaults
+import androidx.compose.material3.SingleChoiceSegmentedButtonRow
+import androidx.compose.material3.Switch
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.unit.dp
+import xyz.nekobyte.nekobox.NekoBox
+import xyz.nekobyte.nekobox.R
+import xyz.nekobyte.nekobox.database.DataStore
+import xyz.nekobyte.nekobox.ktx.Logs
+import xyz.nekobyte.nekobox.ktx.app
+import xyz.nekobyte.nekobox.ui.compose.AppListMenu
+import xyz.nekobyte.nekobox.ui.compose.AppPicker
+import xyz.nekobyte.nekobox.ui.compose.AppSelection
+import xyz.nekobyte.nekobox.ui.compose.ConfirmDialog
+import xyz.nekobyte.nekobox.ui.compose.NekoScaffold
+import xyz.nekobyte.nekobox.ui.compose.NekoTheme
+import xyz.nekobyte.nekobox.ui.compose.copiedAppList
+import xyz.nekobyte.nekobox.ui.compose.pastedAppList
+import xyz.nekobyte.nekobox.utils.NGUtil
+import xyz.nekobyte.nekobox.utils.PackageCache
+
+/**
+ * Split tunneling: the switch in the top bar turns it on or off, the mode says whether only the chosen apps use the VPN
+ * or the chosen apps skip it, and the list chooses them (DataStore.proxyApps, bypass and individual). Each change is
+ * saved at once; while the VPN runs it applies with Apply.
+ */
+class SplitTunnelingActivity : ThemedActivity() {
+    companion object {
+        /** Opens the screen: every row and link that leads to split tunneling comes here. */
+        fun open(context: Context) = context.startActivity(Intent(context, SplitTunnelingActivity::class.java))
+    }
+
+    private val selection = AppSelection(DataStore.individual) {
+        DataStore.individual = it
+        changed()
+    }
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        setContent { NekoTheme { Screen() } }
+    }
+
+    // System Back only, as on the other Compose screens.
+    override fun canSwipeBack() = false
+
+    private fun changed() {
+        if (DataStore.serviceState.canStop) offerSplitTunnelingReload()
+    }
+
+    @Composable
+    private fun Screen() {
+        var on by remember { mutableStateOf(DataStore.proxyApps) }
+        var bypass by remember { mutableStateOf(DataStore.bypass) }
+        var autoSelecting by rememberSaveable { mutableStateOf(false) }
+        val title = stringResource(R.string.split_tunneling)
+        NekoScaffold(
+            title,
+            onOpenDrawer = {},
+            bottomRoom = 0.dp,
+            onUp = ::finish,
+            actions = { glass ->
+                Switch(
+                    on,
+                    {
+                        on = it
+                        DataStore.proxyApps = it
+                        changed()
+                    },
+                    Modifier.semantics { contentDescription = title },
+                )
+                AppListMenu(
+                    glass,
+                    listOf(
+                        R.string.auto_select_proxy_apps to { autoSelecting = true },
+                        R.string.invert_selections to selection::invert,
+                        R.string.clear_selections to selection::clear,
+                        R.string.action_export_clipboard to ::copyList,
+                        R.string.action_import to { pasteList()?.let { bypass = it } },
+                    ),
+                )
+            },
+        ) { padding ->
+            AppPicker(selection, appsOnly = false, showSystemAtFirst = true, contentPadding = padding) {
+                item(key = "mode") {
+                    SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)) {
+                        listOf(false to R.string.split_tunneling_only_chosen, true to R.string.split_tunneling_skip_chosen).forEachIndexed { index, (skips, label) ->
+                            SegmentedButton(
+                                bypass == skips,
+                                {
+                                    bypass = skips
+                                    DataStore.bypass = skips
+                                    changed()
+                                },
+                                SegmentedButtonDefaults.itemShape(index, 2),
+                            ) { Text(stringResource(label)) }
+                        }
+                    }
+                }
+            }
+        }
+        if (autoSelecting) {
+            ConfirmDialog(stringResource(R.string.confirm), stringResource(R.string.auto_select_proxy_apps_message), stringResource(R.string.yes), { autoSelecting = false }, ::autoSelect)
+        }
+    }
+
+    /**
+     * Chooses the apps of the bundled list of apps that need the proxy (and the system's UID 1000): those in "only chosen
+     * apps" mode, the others when the chosen apps skip the VPN.
+     */
+    private fun autoSelect() {
+        val apps = selection.apps ?: return
+        try {
+            val needProxy = NGUtil.readTextFromAssets(app, "proxy_packagename.txt").split("\n").toSet()
+            val bypass = DataStore.bypass
+            val uids = PackageCache.installedPackages.mapNotNull { (name, info) ->
+                val uid = info.applicationInfo?.uid ?: return@mapNotNull null
+                uid.takeIf { (name in needProxy || uid == 1000) != bypass }
+            }.toSet()
+            selection.replace(apps.filter { it.uid in uids }.joinToString("\n") { it.packageName })
+        } catch (e: Exception) {
+            Logs.e(e)
+        }
+    }
+
+    private fun copyList() {
+        snackbar(if (NekoBox.trySetPrimaryClip(copiedAppList(DataStore.bypass, selection.text))) R.string.action_export_msg else R.string.action_export_err).show()
+    }
+
+    /** Takes the copied mode and apps; the mode when taken, for the buttons. */
+    private fun pasteList(): Boolean? {
+        val (bypass, packages) = pastedAppList(NekoBox.getClipboardText(), android = true) ?: return null.also { snackbar(R.string.action_import_err).show() }
+        // Before the change: while the VPN runs, its Apply takes the message's place.
+        snackbar(R.string.action_import_msg).show()
+        DataStore.bypass = bypass
+        selection.replace(packages)
+        return bypass
+    }
+}

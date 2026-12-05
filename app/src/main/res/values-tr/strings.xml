@@ -95,7 +95,6 @@
     <string name="extra_headers">Ekstra Başlıklar</string>
     <string name="encryption">Şifreleme</string>
     <string name="early_data_header_name">Erken Veri Başlığı Adı</string>
-    <string name="bypass_apps">Atlat</string>
     <string name="route_opt_bypass_lan">Yerel Ağı Atlat</string>
     <string name="route_bypass">Atlat</string>
     <string name="route_need_vpn">%s yönlendirme kuralı VPN\'in etkin olmasına bağlıdır ve bu nedenle görmezden gelindi.</string>

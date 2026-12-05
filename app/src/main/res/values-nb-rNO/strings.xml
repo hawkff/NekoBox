@@ -138,7 +138,6 @@
     <string name="forward_success">Mellomtjener startet.</string>
     <string name="auto_connect_summary">Aktiver mellomtjener ved oppstart/programoppgradering hvis den kjørte før</string>
     <string name="auto_connect">Automatisk tilkobling</string>
-    <string name="bypass_apps">Omgå</string>
     <string name="clear_selections">Fjern markeringene</string>
     <string name="invert_selections">Inverter valg</string>
     <string name="split_tunneling_summary">Konfigurer VPN -modus for utvalgte apper</string>

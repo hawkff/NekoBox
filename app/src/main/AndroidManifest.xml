@@ -298,7 +298,7 @@
             android:name="xyz.nekobyte.nekobox.ui.ShareConnectionActivity"
             android:configChanges="uiMode" />
         <activity
-            android:name="xyz.nekobyte.nekobox.ui.AppListActivity"
+            android:name="xyz.nekobyte.nekobox.ui.AppPickerActivity"
             android:configChanges="uiMode" />
         <activity
             android:name=".QuickToggleShortcut"
@@ -339,7 +339,7 @@
             android:taskAffinity=""
             android:theme="@android:style/Theme.Translucent.NoTitleBar" />
         <activity
-            android:name="xyz.nekobyte.nekobox.ui.AppManagerActivity"
+            android:name="xyz.nekobyte.nekobox.ui.SplitTunnelingActivity"
             android:configChanges="uiMode"
             android:excludeFromRecents="true"
             android:label="@string/split_tunneling"

@@ -211,6 +211,7 @@ class MainActivity :
         // A connect that finished while the app was away asks now. Lifecycle reports RESUMED only
         // after onResume returns, which is why the prompt needs no more than STARTED.
         if (DataStore.serviceState.connected) askForBackgroundUse()
+        if (SplitTunnelingReload.pending && DataStore.serviceState.canStop) offerSplitTunnelingReload()
     }
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {
@@ -745,6 +746,8 @@ class MainActivity :
     private fun changeState(state: BaseService.State, msg: String? = null, animate: Boolean = false) {
         DataStore.serviceState = state
         serviceStates.value = state
+        // The next start reads split tunneling as it is.
+        if (state == BaseService.State.Stopped) SplitTunnelingReload.pending = false
         refreshConfigurationProfileState()
 
         binding.fab.changeState(state, animate)
@@ -880,24 +883,9 @@ class MainActivity :
 
             Key.PROXY_APPS, Key.BYPASS_MODE, Key.INDIVIDUAL -> {
                 if (DataStore.serviceState.canStop) {
-                    snackbar(getString(R.string.need_reload)).setAction(R.string.apply) {
-                        // Await the cached store's async write-through before reload so :bg reads
-                        // the new proxy-apps/bypass/individual values from a durable DB.
-                        runOnDefaultDispatcher {
-                            try {
-                                DataStore.configurationStore.awaitWrites()
-                                NekoBox.reloadService()
-                            } catch (e: Exception) {
-                                Logs.w(e)
-                                onMainDispatcher {
-                                    // The coroutine can outlive the activity; guard fragment/UI APIs.
-                                    if (!isFinishing && !isDestroyed) {
-                                        snackbar(getString(R.string.service_failed)).show()
-                                    }
-                                }
-                            }
-                        }
-                    }.show()
+                    // Offered now when Home shows, else when it shows again, unless applied meanwhile (onResume).
+                    SplitTunnelingReload.pending = true
+                    runOnMainDispatcher { if (lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) offerSplitTunnelingReload() }
                 }
             }
         }

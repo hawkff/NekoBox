@@ -311,7 +311,7 @@ class ThemeSmokeTest {
                 for ((modeName, night) in mapOf("light" to 2, "dark" to 1)) {
                     select(id, night)
                     shoot(MainActivity::class.java, "%02d-%s.png".format(id, modeName))
-                    if (id in appsScreenThemes) shoot(AppManagerActivity::class.java, "%02d-%s-apps.png".format(id, modeName))
+                    if (id in appsScreenThemes) shoot(SplitTunnelingActivity::class.java, "%02d-%s-apps.png".format(id, modeName))
                 }
             }
         } finally {

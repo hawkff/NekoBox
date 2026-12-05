@@ -214,11 +214,12 @@
     <string name="split_tunneling">Split tunneling</string>
     <string name="split_tunneling_summary">Choose which apps use the VPN. With no apps chosen, turning it on opens the app list.</string>
     <string name="split_tunneling_choose_apps">Choose apps</string>
+    <string name="split_tunneling_only_chosen">Only chosen apps use the VPN</string>
+    <string name="split_tunneling_skip_chosen">Chosen apps skip the VPN</string>
     <string name="off">Off</string>
     <string name="search_apps">Search…</string>
     <string name="invert_selections">Invert selections</string>
     <string name="clear_selections">Clear selections</string>
-    <string name="bypass_apps">Bypass</string>
     <string name="show_system_apps">Show system apps</string>
     <string name="auto_connect">Auto-connect</string>
     <string name="auto_connect_summary">Reconnect after a reboot or app update if it was on</string>

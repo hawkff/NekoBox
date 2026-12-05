@@ -93,7 +93,6 @@
 <string name="backup_rules">Правила маршрутизации</string>
 <string name="backup_settings">Настройки</string>
 <string name="backup_summary">Если правила маршрутизации резервируются без конфигураций, то пользовательские исходящие соединения будут потеряны.</string>
-<string name="bypass_apps">Обход</string>
 <string name="bypass_lan_in_core">Обход LAN в ядре</string>
 <string name="cag_dns">DNS</string>
 <string name="cag_ws">Настройки WebSocket</string>
@@ -317,6 +316,8 @@
 <string name="split_tunneling">Раздельное туннелирование</string>
 <string name="split_tunneling_summary">Выберите, какие приложения используют VPN. Если приложения не выбраны, при включении откроется их список.</string>
 <string name="split_tunneling_choose_apps">Выбрать приложения</string>
+<string name="split_tunneling_only_chosen">Только выбранные приложения через VPN</string>
+<string name="split_tunneling_skip_chosen">Выбранные приложения в обход VPN</string>
 <string name="proxy_cat">Настройки сервера</string>
 <string name="proxy_chain">Прокси-цепочка</string>
 <string name="quick_toggle">Переключить</string>
