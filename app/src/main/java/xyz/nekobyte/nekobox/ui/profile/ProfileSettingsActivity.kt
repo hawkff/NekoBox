@@ -35,6 +35,7 @@ import xyz.nekobyte.nekobox.database.ProfileDatabase
 import xyz.nekobyte.nekobox.database.ProfileManager
 import xyz.nekobyte.nekobox.database.ProxyEntity
 import xyz.nekobyte.nekobox.database.ProxyGroup
+import xyz.nekobyte.nekobox.database.TailscaleTarget
 import xyz.nekobyte.nekobox.database.preference.OnPreferenceDataStoreChangeListener
 import xyz.nekobyte.nekobox.fmt.AbstractBean
 import xyz.nekobyte.nekobox.ktx.*
@@ -65,15 +66,23 @@ abstract class ProfileSettingsActivity<T : AbstractBean>(
     }
 
     @Parcelize
-    data class ProfileIdArg(val profileId: Long, val groupId: Long) : Parcelable
+    data class ProfileIdArg(val profileId: Long, val groupId: Long, val tailscale: TailscaleTarget? = null) : Parcelable
     class DeleteConfirmationDialogFragment : AlertDialogFragment<ProfileIdArg, Empty>() {
         override fun AlertDialog.Builder.prepare(listener: DialogInterface.OnClickListener) {
             setTitle(R.string.delete_confirm_prompt)
             setPositiveButton(R.string.yes) { _, _ ->
-                runOnDefaultDispatcher {
-                    ProfileManager.deleteProfile(arg.groupId, arg.profileId)
+                val editor = requireActivity() as ThemedActivity
+                if (arg.tailscale == null) {
+                    val target = arg
+                    runOnDefaultDispatcher {
+                        ProfileManager.deleteProfile(target.groupId, target.profileId)
+                    }
+                    editor.finish()
+                    return@setPositiveButton
                 }
-                requireActivity().finish()
+                // A Tailscale node: deleted by the editor's model, which outlives a recreation; the editor on screen then
+                // closes, or stays open and says why.
+                (editor as? ProfileSettingsActivity<*>)?.deleteTailscaleNode()
             }
             setNegativeButton(R.string.no, null)
         }
@@ -90,6 +99,15 @@ abstract class ProfileSettingsActivity<T : AbstractBean>(
 
         private const val DRAFT_STORE = "draftStore"
     }
+
+    /** The Tailscale node this editor loaded, as it was then; null for any other profile. Delete removes only it. */
+    open val tailscaleTarget: TailscaleTarget? get() = null
+
+    /** Deletes [tailscaleTarget] once its removal is confirmed. */
+    open fun deleteTailscaleNode() = Unit
+
+    /** Whether the editor is busy with an action on the stored profile, which then offers no Delete. */
+    open val actionsBusy: Boolean get() = false
 
     abstract fun createEntity(): T
     abstract fun T.init()
@@ -218,6 +236,9 @@ abstract class ProfileSettingsActivity<T : AbstractBean>(
         // These act on the stored profile. A new profile has none until it is saved, and an existing one is read off
         // the main thread first.
         val stored = DataStore.editingId != 0L && storedProfile.isInitialized()
+        // Delete waits for the stored profile too: a Tailscale node is deleted only as it was read.
+        menu.findItem(R.id.action_delete)?.isVisible = DataStore.editingId == 0L || stored
+        menu.findItem(R.id.action_delete)?.isEnabled = !actionsBusy
         menu.findItem(R.id.action_move)?.isVisible = stored && canMoveToOtherBasicGroup
         menu.findItem(R.id.action_create_shortcut)?.isVisible = stored && Build.VERSION.SDK_INT >= 26
         menu.findItem(R.id.action_custom_outbound_json)?.isVisible = stored
@@ -306,11 +327,14 @@ abstract class ProfileSettingsActivity<T : AbstractBean>(
                 if (DataStore.editingId == 0L) {
                     requireActivity().finish()
                 } else {
+                    // Read here: inside apply below, `activity` would be the dialog's, not yet attached.
+                    val tailscale = (activity as? ProfileSettingsActivity<*>)?.tailscaleTarget
                     DeleteConfirmationDialogFragment().apply {
                         arg(
                             ProfileIdArg(
                                 DataStore.editingId,
                                 DataStore.editingGroup,
+                                tailscale,
                             ),
                         )
                         key()

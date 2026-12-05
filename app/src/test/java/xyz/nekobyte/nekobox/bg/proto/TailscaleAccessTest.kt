@@ -1,6 +1,7 @@
 package xyz.nekobyte.nekobox.bg.proto
 
 import android.app.Application
+import android.os.DeadObjectException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.async
@@ -18,6 +19,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import xyz.nekobyte.nekobox.aidl.INekoBoxService
 import xyz.nekobyte.nekobox.bg.BaseService
+import xyz.nekobyte.nekobox.bg.CORE_NOT_STARTED
 import xyz.nekobyte.nekobox.database.DataStore
 import xyz.nekobyte.nekobox.fmt.ConfigBuilderTestEnv
 import xyz.nekobyte.nekobox.ktx.Logs
@@ -166,12 +168,32 @@ class TailscaleAccessTest {
         assertFalse(started)
     }
 
-    private fun binder(state: () -> BaseService.State) = Proxy.newProxyInstance(
+    // Only the service says which nodes it runs: a binder that has not answered is no stopped service, whatever the
+    // cached state says (MainActivity caches Idle before it binds).
+    @Test
+    fun theRunningNodesAreKnownOnlyFromTheServiceItself() = runTest {
+        ConfigBuilderTestEnv.reset()
+        DataStore.serviceState = BaseService.State.Idle
+        assertEquals(TailscaleAccess.Running.Unknown, TailscaleAccess.running { null })
+        assertEquals(TailscaleAccess.Running.Stopped, TailscaleAccess.running { binder { BaseService.State.Stopped } })
+        assertEquals(TailscaleAccess.Running.Nodes(setOf(7L, 9L)), TailscaleAccess.running { binder({ "[7,9]" }) { BaseService.State.Connected } })
+        // A core still starting cannot say yet.
+        assertEquals(TailscaleAccess.Running.Unknown, TailscaleAccess.running { binder({ error(CORE_NOT_STARTED) }) { BaseService.State.Connecting } })
+        // A closed binder answers Idle once the service has let go of its data: no answer either.
+        val closed = BaseService.Binder().apply { close() }
+        assertEquals(TailscaleAccess.Running.Unknown, TailscaleAccess.running { closed })
+        assertEquals(TailscaleAccess.Running.Unknown, TailscaleAccess.running { binder { BaseService.State.Idle } })
+        // One whose service died.
+        assertEquals(TailscaleAccess.Running.Unknown, TailscaleAccess.running { binder { throw DeadObjectException() } })
+    }
+
+    private fun binder(running: () -> String = { error("Unexpected service call: runningTailscaleProfiles") }, state: () -> BaseService.State) = Proxy.newProxyInstance(
         INekoBoxService::class.java.classLoader,
         arrayOf(INekoBoxService::class.java),
     ) { _, method, _ ->
         when (method.name) {
             "getState" -> state().ordinal
+            "runningTailscaleProfiles" -> running()
             else -> error("Unexpected service call: ${method.name}")
         }
     } as INekoBoxService

@@ -1,14 +1,23 @@
 package xyz.nekobyte.nekobox.ui
 
 import android.net.Uri
-import android.os.Bundle
-import android.view.View
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.core.view.ViewCompat
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.unit.Dp
 import androidx.lifecycle.lifecycleScope
-import androidx.preference.Preference
-import androidx.preference.PreferenceFragmentCompat
-import androidx.preference.SwitchPreference
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -18,115 +27,107 @@ import xyz.nekobyte.nekobox.R
 import xyz.nekobyte.nekobox.database.DataStore
 import xyz.nekobyte.nekobox.ktx.alert
 import xyz.nekobyte.nekobox.ktx.readableMessage
-import xyz.nekobyte.nekobox.widget.ListListener
+import xyz.nekobyte.nekobox.ui.compose.NekoScaffold
+import xyz.nekobyte.nekobox.ui.compose.SettingRow
+import xyz.nekobyte.nekobox.ui.compose.SwitchRow
 import java.text.DateFormat
 import java.util.Date
 
 /** One Nebula network, joined alongside the selected profile: its config and whether to join it. */
-class NebulaFragment : ToolbarFragment(R.layout.layout_config_settings) {
+class NebulaFragment : ComposeToolbarFragment() {
+    override val title = R.string.nebula
 
-    override fun onViewCreated(view: View, savedInstanceState: Bundle?) {
-        super.onViewCreated(view, savedInstanceState)
-        ViewCompat.setOnApplyWindowInsetsListener(view, ListListener)
-        toolbar.setTitle(R.string.nebula)
-        if (savedInstanceState == null) {
-            childFragmentManager.beginTransaction().replace(R.id.settings, NetworkFragment()).commit()
-        }
+    private val import = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) lifecycleScope.launch { import(uri) }
     }
 
-    class NetworkFragment : PreferenceFragmentCompat() {
-
-        private lateinit var enabled: SwitchPreference
-        private lateinit var config: Preference
-        private lateinit var networks: Preference
-
-        private val import = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-            if (uri != null) lifecycleScope.launch { import(uri) }
-        }
-
-        override fun onCreatePreferences(savedInstanceState: Bundle?, rootKey: String?) {
-            preferenceManager.preferenceDataStore = DataStore.configurationStore
-            val context = requireContext()
-            enabled = SwitchPreference(context).apply {
-                key = Key.NEBULA_ENABLED
-                setTitle(R.string.nebula_enabled)
-                setSummary(R.string.nebula_enabled_summary)
-                isIconSpaceReserved = false
-                setOnPreferenceChangeListener { _, _ ->
-                    needReload()
-                    true
-                }
-            }
-            config = Preference(context).apply {
-                setTitle(R.string.nebula_config)
-                isPersistent = false
-                isIconSpaceReserved = false
-                setOnPreferenceClickListener {
-                    // YAML has no registered type; the picker shows every file.
-                    this@NetworkFragment.import.launch(arrayOf("*/*"))
-                    true
-                }
-            }
-            networks = Preference(context).apply {
-                setTitle(R.string.nebula_networks)
-                isPersistent = false
-                isSelectable = false
-                isIconSpaceReserved = false
-            }
-            preferenceScreen = preferenceManager.createPreferenceScreen(context).apply {
-                addPreference(enabled)
-                addPreference(config)
-                addPreference(networks)
-            }
-            show()
-        }
-
-        private fun show() {
-            val info = DataStore.nebulaConfig.takeIf { it.isNotBlank() }?.let { runCatching { Libcore.readNebulaConfig(it) }.getOrNull() }
-            config.summary = info?.let {
-                val expires = it.expires * 1000
-                getString(
-                    if (expires < System.currentTimeMillis()) R.string.nebula_config_expired else R.string.nebula_config_summary,
-                    it.name,
-                    it.addresses.lines().first(),
-                    DateFormat.getDateInstance().format(Date(expires)),
-                )
-            } ?: getString(R.string.nebula_config_none)
-            networks.isVisible = info != null
-            networks.summary = info?.networks?.lines()?.joinToString(", ")
-            // A config that stopped reading, such as one set through the API, can still be turned off.
-            enabled.isEnabled = info != null || enabled.isChecked
-        }
-
-        private suspend fun import(uri: Uri) {
-            val resolver = requireContext().contentResolver
-            val result = withContext(Dispatchers.IO) {
-                runCatching {
-                    val bytes = ByteArray(MAX_CONFIG_BYTES + 1)
-                    val size = resolver.openInputStream(uri)!!.use { input ->
-                        var read = 0
-                        while (read < bytes.size) read += input.read(bytes, read, bytes.size - read).takeIf { it >= 0 } ?: break
-                        read
-                    }
-                    require(size <= MAX_CONFIG_BYTES) { getString(R.string.nebula_config_too_big) }
-                    bytes.decodeToString(0, size).also { Libcore.readNebulaConfig(it) }
-                }
-            }
-            if (!isAdded) return
-            result.onSuccess {
-                DataStore.nebulaConfig = it
-                // Importing a config means using it.
-                enabled.isChecked = true
-                show()
+    @Composable
+    override fun Screen(bottomRoom: Dp) = NekoScaffold(stringResource(title), ::openDrawer, bottomRoom) { padding ->
+        val store = DataStore.configurationStore
+        val enabled by remember { store.flow(Key.NEBULA_ENABLED) { DataStore.nebulaEnabled } }.collectAsState(DataStore.nebulaEnabled)
+        val config by remember { store.flow(Key.NEBULA_CONFIG) { DataStore.nebulaConfig } }.collectAsState(DataStore.nebulaConfig)
+        val info = remember(config) { config.takeIf { it.isNotBlank() }?.let { runCatching { read(it) }.getOrNull() } }
+        NebulaScreen(
+            padding,
+            enabled,
+            info,
+            onEnabled = {
+                DataStore.nebulaEnabled = it
                 needReload()
-            }.onFailure {
-                alert(it.readableMessage).apply { setTitle(R.string.nebula_config_unusable) }.show()
+            },
+            // YAML has no registered type; the picker shows every file.
+            onPickConfig = { import.launch(arrayOf("*/*")) },
+        )
+    }
+
+    private suspend fun import(uri: Uri) {
+        val resolver = requireContext().contentResolver
+        val result = withContext(Dispatchers.IO) {
+            runCatching {
+                val bytes = ByteArray(MAX_CONFIG_BYTES + 1)
+                val size = resolver.openInputStream(uri)!!.use { input ->
+                    var read = 0
+                    while (read < bytes.size) read += input.read(bytes, read, bytes.size - read).takeIf { it >= 0 } ?: break
+                    read
+                }
+                require(size <= MAX_CONFIG_BYTES) { getString(R.string.nebula_config_too_big) }
+                bytes.decodeToString(0, size).also { read(it) }
             }
+        }
+        if (!isAdded) return
+        result.onSuccess {
+            DataStore.nebulaConfig = it
+            // Importing a config means using it.
+            DataStore.nebulaEnabled = true
+            needReload()
+        }.onFailure {
+            alert(it.readableMessage).apply { setTitle(R.string.nebula_config_unusable) }.show()
         }
     }
 
-    private companion object {
+    companion object {
         // A config with its PKI inline is a few kilobytes; this bounds what is read into memory.
-        const val MAX_CONFIG_BYTES = 256 * 1024
+        private const val MAX_CONFIG_BYTES = 256 * 1024
+
+        /** Reads a config for the screen; it throws for one Nebula cannot use. */
+        internal var read: (String) -> NebulaInfo = { config ->
+            Libcore.readNebulaConfig(config).let { NebulaInfo(it.name, it.addresses.lines().first(), it.expires * 1000, it.networks.lines().filter(String::isNotBlank)) }
+        }
     }
 }
+
+/** What the Nebula screen shows of a config: its certificate's name, first address and expiry (ms), and the networks it reaches. */
+@Immutable
+data class NebulaInfo(val name: String, val address: String, val expires: Long, val networks: List<String>)
+
+/**
+ * The Nebula screen: whether to join, the config ([info], null when there is none or it does not read; tapping picks a
+ * file) and the networks it reaches.
+ */
+@Composable
+fun NebulaScreen(padding: PaddingValues, enabled: Boolean, info: NebulaInfo?, onEnabled: (Boolean) -> Unit, onPickConfig: () -> Unit) {
+    Column(Modifier.fillMaxSize().testTag(NEBULA_PAGE).verticalScroll(rememberScrollState()).padding(padding)) {
+        SwitchRow(
+            stringResource(R.string.nebula_enabled),
+            stringResource(R.string.nebula_enabled_summary),
+            null,
+            enabled,
+            onEnabled,
+            // A config that stopped reading, such as one set through the API, can still be turned off.
+            enabled = info != null || enabled,
+        )
+        val summary = info?.let {
+            stringResource(
+                if (it.expires < System.currentTimeMillis()) R.string.nebula_config_expired else R.string.nebula_config_summary,
+                it.name,
+                it.address,
+                DateFormat.getDateInstance().format(Date(it.expires)),
+            )
+        } ?: stringResource(R.string.nebula_config_none)
+        SettingRow(stringResource(R.string.nebula_config), summary, null, onPickConfig)
+        if (info != null) SettingRow(stringResource(R.string.nebula_networks), info.networks.joinToString(", "), null, null)
+    }
+}
+
+/** Test tag of the Nebula page. */
+const val NEBULA_PAGE = "nebula_page"

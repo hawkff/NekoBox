@@ -2,7 +2,10 @@
 <resources>
     <string name="tailscale_status_title">Состояние Tailscale</string>
     <string name="tailscale_add_node">Добавить узел Tailscale</string>
-    <string name="tailscale_node_status">Состояние</string>
+    <string name="tailscale_no_nodes">Нет узлов Tailscale</string>
+    <string name="tailscale_changed_meanwhile">Этот узел за это время изменился, поэтому ничего не удалено.</string>
+    <string name="tailscale_service_unknown">Сервис не ответил, работает ли этот узел; попробуйте ещё раз чуть позже.</string>
+    <string name="tailscale_remove_failed">Не удалось завершить удаление узла. Проверьте список, прежде чем повторить.</string>
     <string name="tailscale_status_entry">Состояние, вход и диагностика узлов для сохранённого профиля. Несохранённые изменения не учитываются.</string>
     <string name="tailscale_status_connecting">Подключение к сервису…</string>
     <string name="tailscale_status_stopped">Этот сохранённый узел не запущен. Открытие этого экрана его не запускает.</string>

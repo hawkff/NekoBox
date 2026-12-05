@@ -10,6 +10,7 @@ import xyz.nekobyte.nekobox.bg.BaseService
 import xyz.nekobyte.nekobox.bg.CORE_NOT_STARTED
 import xyz.nekobyte.nekobox.bg.PROFILE_NOT_RUNNING
 import xyz.nekobyte.nekobox.database.DataStore
+import xyz.nekobyte.nekobox.ktx.Logs
 import xyz.nekobyte.nekobox.ktx.app
 
 // A Tailscale node has one saved identity, so at most one core may run it. The service is the
@@ -41,6 +42,43 @@ object TailscaleAccess {
         if (DataStore.serviceState.ownsTailscaleState) error(app.getString(R.string.tailscale_service_starting))
         // No binder/cached Idle is not proof of availability. The probe must acquire OS leases.
         return null
+    }
+
+    /** Which Tailscale nodes the service runs, as only the service itself can say. */
+    sealed interface Running {
+        /** The service runs these nodes, chains' hops included. */
+        data class Nodes(val ids: Set<Long>) : Running
+
+        /** A live service says Stopped: it runs none. */
+        data object Stopped : Running
+
+        /**
+         * No answer: no binder in time (a cached Idle proves nothing before binding), a closed binder (it answers Idle
+         * once the service has let go of its data), or one that failed to say.
+         */
+        data object Unknown : Running
+    }
+
+    /** What the service answers through [binder], waited for briefly as [service] does; never the cached state. */
+    suspend fun running(binder: () -> INekoBoxService?): Running {
+        repeat(20) {
+            binder()?.let { service ->
+                return try {
+                    val state = BaseService.State.values()[service.state]
+                    when {
+                        state == BaseService.State.Stopped -> Running.Stopped
+                        state.ownsTailscaleState -> JSONArray(service.runningTailscaleProfiles()).let { ids -> Running.Nodes((0 until ids.length()).mapTo(HashSet()) { ids.getLong(it) }) }
+                        else -> Running.Unknown
+                    }
+                } catch (e: Exception) {
+                    // A core still starting, or a service gone meanwhile.
+                    Logs.w(e)
+                    Running.Unknown
+                }
+            }
+            delay(100)
+        }
+        return Running.Unknown
     }
 
     // Runs [viaService] when the service is up, retrying while its core is still initializing.

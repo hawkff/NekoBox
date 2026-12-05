@@ -5,8 +5,11 @@ import android.os.Bundle
 import android.os.SystemClock
 import android.view.View
 import android.widget.Toast
+import androidx.activity.viewModels
 import androidx.core.net.toUri
+import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
+import androidx.lifecycle.repeatOnLifecycle
 import androidx.preference.EditTextPreference
 import androidx.preference.Preference
 import androidx.preference.PreferenceDataStore
@@ -15,6 +18,7 @@ import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.sync.Mutex
@@ -25,6 +29,7 @@ import xyz.nekobyte.nekobox.R
 import xyz.nekobyte.nekobox.aidl.INekoBoxService
 import xyz.nekobyte.nekobox.bg.BaseService
 import xyz.nekobyte.nekobox.bg.NekoBoxConnection
+import xyz.nekobyte.nekobox.bg.proto.LeaseBusyException
 import xyz.nekobyte.nekobox.bg.proto.TAILSCALE_LOGIN_TIMEOUT_MS
 import xyz.nekobyte.nekobox.bg.proto.TailscaleAccess
 import xyz.nekobyte.nekobox.bg.proto.TailscaleLoginDeclined
@@ -36,14 +41,14 @@ import xyz.nekobyte.nekobox.database.DataStore
 import xyz.nekobyte.nekobox.database.ProfileDatabase
 import xyz.nekobyte.nekobox.database.ProfileManager
 import xyz.nekobyte.nekobox.database.ProxyEntity
-import xyz.nekobyte.nekobox.database.TailscaleProfileStore
+import xyz.nekobyte.nekobox.database.TailscaleTarget
 import xyz.nekobyte.nekobox.fmt.ConfigBuildResult
 import xyz.nekobyte.nekobox.fmt.buildConfig
 import xyz.nekobyte.nekobox.fmt.tailscale.TailscaleAmneziaWG
 import xyz.nekobyte.nekobox.fmt.tailscale.TailscaleBean
-import xyz.nekobyte.nekobox.fmt.tailscale.resetTailscaleIdentity
 import xyz.nekobyte.nekobox.ktx.onMainDispatcher
 import xyz.nekobyte.nekobox.ktx.readableMessage
+import xyz.nekobyte.nekobox.ktx.runOnMainDispatcher
 import xyz.nekobyte.nekobox.proxy.PreferenceBinding
 import xyz.nekobyte.nekobox.proxy.PreferenceBindingManager
 import xyz.nekobyte.nekobox.proxy.Type
@@ -79,6 +84,14 @@ class TailscaleSettingsActivity :
     private var pickingExitNode = false
 
     private var baseline: TailscaleEditorBaseline? = null
+
+    // The node as the draft was first loaded from it, under its newest marker; it outlives a recreation of the editor.
+    private val editor by viewModels<TailscaleEditorViewModel>()
+    override val tailscaleTarget get() = editor.target
+
+    override fun deleteTailscaleNode() = editor.deleteNode()
+
+    override val actionsBusy get() = editor.busy.value
     private var refreshingExit = false
     private var restoredEditorDirty = false
     private val saveMutex = Mutex()
@@ -94,6 +107,59 @@ class TailscaleSettingsActivity :
         }
         super.onCreate(savedInstanceState)
         connection.connect(this, this)
+        // How a deletion ended, acted on by whichever editor is on screen when it comes, also one recreated meanwhile.
+        lifecycleScope.launch {
+            repeatOnLifecycle(Lifecycle.State.STARTED) {
+                editor.deletions.filterNotNull().collect { outcome ->
+                    editor.deletionConsumed()
+                    when (outcome) {
+                        TailscaleEditorViewModel.DeleteOutcome.Deleted -> finish()
+
+                        TailscaleEditorViewModel.DeleteOutcome.DeletedIncomplete -> {
+                            // The node is gone, so the editor closes; with no window left to hold a snackbar, a toast.
+                            Toast.makeText(this@TailscaleSettingsActivity, R.string.tailscale_remove_failed, Toast.LENGTH_LONG).show()
+                            finish()
+                        }
+
+                        is TailscaleEditorViewModel.DeleteOutcome.Refused -> snackbar(outcome.message).show()
+                    }
+                }
+            }
+        }
+        // While a reset or a deletion is under way, neither is offered.
+        lifecycleScope.launch {
+            repeatOnLifecycle(Lifecycle.State.STARTED) {
+                editor.busy.collect { busy ->
+                    (supportFragmentManager.findFragmentById(R.id.settings) as? PreferenceFragmentCompat)?.findPreference<Preference>("resetIdentity")?.isEnabled = !busy
+                    invalidateOptionsMenu()
+                }
+            }
+        }
+        // A reset's outcome, shown by whichever editor is on screen when it comes, also one recreated meanwhile.
+        lifecycleScope.launch {
+            repeatOnLifecycle(Lifecycle.State.STARTED) {
+                editor.resets.filterNotNull().collect { outcome ->
+                    editor.consumed()
+                    when (outcome) {
+                        is TailscaleEditorViewModel.ResetOutcome.Done -> {
+                            baseline = baseline?.copy(identity = outcome.marker)
+                            Toast.makeText(this@TailscaleSettingsActivity, R.string.tailscale_reset_identity_done, Toast.LENGTH_SHORT).show()
+                        }
+
+                        is TailscaleEditorViewModel.ResetOutcome.Incomplete -> {
+                            baseline = baseline?.copy(identity = outcome.marker)
+                            Toast.makeText(this@TailscaleSettingsActivity, outcome.error.readableMessage, Toast.LENGTH_LONG).show()
+                        }
+
+                        is TailscaleEditorViewModel.ResetOutcome.Failed -> Toast.makeText(
+                            this@TailscaleSettingsActivity,
+                            if (outcome.error.message?.contains("tailscale:conflict") == true) getString(R.string.tailscale_editor_conflict) else outcome.error.readableMessage,
+                            Toast.LENGTH_LONG,
+                        ).show()
+                    }
+                }
+            }
+        }
     }
 
     override fun onSaveInstanceState(outState: Bundle) {
@@ -150,8 +216,11 @@ class TailscaleSettingsActivity :
             val (expected, proposed) = onMainDispatcher {
                 checkNotNull(baseline) to draft.apply { serialize() }
             }
+            // Into the node the draft was loaded from, under its lease: a node a core runs, also as a chain's hop, or
+            // another one put under its id meanwhile, is not saved.
+            val node = checkNotNull(onMainDispatcher { editor.target })
             val saved = withContext(Dispatchers.IO) {
-                TailscaleProfileStore.saveEditor(id, expected.identity, expected.exit, proposed, expected.exitEdited)
+                ProfileManager.saveTailscaleNode(node, expected.exit, proposed, expected.exitEdited)
             }
             if (id == DataStore.selectedProxy) NekoBox.stopService()
             ProfileManager.postUpdate(saved)
@@ -162,7 +231,9 @@ class TailscaleSettingsActivity :
             onMainDispatcher {
                 Toast.makeText(
                     this@TailscaleSettingsActivity,
-                    if (e.message?.contains("tailscale:conflict") == true) {
+                    if (e is LeaseBusyException) {
+                        R.string.tailscale_node_in_use
+                    } else if (e.message?.contains("tailscale:conflict") == true) {
                         R.string.tailscale_editor_conflict
                     } else {
                         R.string.tailscale_editor_save_failed
@@ -184,6 +255,9 @@ class TailscaleSettingsActivity :
 
     override fun TailscaleBean.init() {
         baseline = TailscaleEditorBaseline(proxyEntity?.uuid.orEmpty(), this.exitNode.orEmpty())
+        val loaded = proxyEntity?.let { TailscaleTarget(it.id, it.groupId, it.uuid) }
+        // The saved state is the main thread's.
+        runOnMainDispatcher { editor.target = loaded }
         pbm.writeToCacheAll(this)
     }
 
@@ -226,6 +300,7 @@ class TailscaleSettingsActivity :
             // The node identity lives under the profile id, so a profile that has not
             // been saved yet has nothing to reset.
             isVisible = DataStore.editingId != 0L
+            isEnabled = !editor.busy.value
             setOnPreferenceClickListener {
                 MaterialAlertDialogBuilder(requireContext())
                     .setTitle(R.string.tailscale_reset_identity)
@@ -373,22 +448,7 @@ class TailscaleSettingsActivity :
             Toast.makeText(this, R.string.tailscale_reset_identity_running, Toast.LENGTH_SHORT).show()
             return
         }
-        val profileId = DataStore.editingId
-        lifecycleScope.launch(Dispatchers.IO) {
-            try {
-                val marker = resetTailscaleIdentity(profileId)
-                // Read here if nothing has read it yet: the main thread must not.
-                val stored = proxyEntity
-                onMainDispatcher {
-                    stored?.uuid = marker
-                    baseline = baseline?.copy(identity = marker)
-                    Toast.makeText(this@TailscaleSettingsActivity, R.string.tailscale_reset_identity_done, Toast.LENGTH_SHORT).show()
-                }
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                onMainDispatcher { Toast.makeText(this@TailscaleSettingsActivity, e.readableMessage, Toast.LENGTH_LONG).show() }
-            }
-        }
+        // Only the node this editor loaded: a replacement put under its id meanwhile is not reset.
+        editor.resetIdentity()
     }
 }

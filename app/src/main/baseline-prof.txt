@@ -6109,10 +6109,6 @@ PLxyz/nekobyte/nekobox/database/StringCollectionConverter$Companion;->toSet(Ljav
 PLxyz/nekobyte/nekobox/database/StringCollectionConverter;-><clinit>()V
 PLxyz/nekobyte/nekobox/database/preference/EditTextPreferenceModifiers$Port;-><clinit>()V
 PLxyz/nekobyte/nekobox/database/preference/EditTextPreferenceModifiers$Port;-><init>()V
-PLxyz/nekobyte/nekobox/databinding/ItemToolBinding;-><init>(Landroid/widget/LinearLayout;Landroid/widget/ImageView;Landroid/widget/TextView;Landroid/widget/TextView;)V
-PLxyz/nekobyte/nekobox/databinding/ItemToolBinding;->bind(Landroid/view/View;)Lxyz/nekobyte/nekobox/databinding/ItemToolBinding;
-PLxyz/nekobyte/nekobox/databinding/ItemToolBinding;->getRoot()Landroid/widget/LinearLayout;
-PLxyz/nekobyte/nekobox/databinding/ItemToolBinding;->inflate(Landroid/view/LayoutInflater;Landroid/view/ViewGroup;Z)Lxyz/nekobyte/nekobox/databinding/ItemToolBinding;
 PLxyz/nekobyte/nekobox/databinding/LayoutAboutBinding;-><init>(Landroid/widget/RelativeLayout;Landroidx/core/widget/NestedScrollView;Landroid/widget/Button;Landroid/widget/TextView;Lxyz/nekobyte/nekobox/widget/CheckCat;Lcom/google/android/material/button/MaterialButton;Landroid/widget/TextView;Landroid/widget/TextView;Landroid/widget/LinearLayout;Lxyz/nekobyte/nekobox/widget/glass/GlassBackdropFrameLayout;Landroid/widget/Button;Landroid/widget/TextView;Landroid/widget/TableRow;Landroid/widget/Button;Landroid/widget/Button;)V
 PLxyz/nekobyte/nekobox/databinding/LayoutAboutBinding;->bind(Landroid/view/View;)Lxyz/nekobyte/nekobox/databinding/LayoutAboutBinding;
 PLxyz/nekobyte/nekobox/databinding/LayoutGroupBinding;-><init>(Landroidx/coordinatorlayout/widget/CoordinatorLayout;Landroid/widget/LinearLayout;Lxyz/nekobyte/nekobox/widget/glass/GlassBackdropFrameLayout;Landroidx/recyclerview/widget/RecyclerView;)V
@@ -11998,3 +11994,8 @@ SPLxyz/nekobyte/nekobox/widget/glass/WarmUp;-><init>()V
 SPLxyz/nekobyte/nekobox/widget/glass/WarmUp;->draw$lambda$5(Landroid/graphics/HardwareRenderer;Landroid/media/ImageReader;)V
 SPLxyz/nekobyte/nekobox/widget/glass/WarmUp;->draw(Landroid/content/Context;)V
 SPLxyz/nekobyte/nekobox/widget/glass/WarmUp;->start(Landroid/content/Context;)V
+HSPLxyz/nekobyte/nekobox/ui/compose/**;->**(**)**
+HSPLxyz/nekobyte/nekobox/ui/ComposeToolbarFragment*;->**(**)**
+HSPLxyz/nekobyte/nekobox/ui/TailscaleFragment*;->**(**)**
+HSPLxyz/nekobyte/nekobox/ui/ComposableSingletons$TailscaleFragmentKt*;->**(**)**
+HSPLxyz/nekobyte/nekobox/ui/TailscaleCard;->**(**)**

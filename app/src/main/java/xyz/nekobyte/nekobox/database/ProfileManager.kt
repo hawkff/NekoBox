@@ -1,6 +1,7 @@
 package xyz.nekobyte.nekobox.database
 
 import android.database.sqlite.SQLiteCantOpenDatabaseException
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import xyz.nekobyte.nekobox.GroupType
@@ -12,6 +13,8 @@ import xyz.nekobyte.nekobox.fmt.KryoConverters
 import xyz.nekobyte.nekobox.fmt.buildConfig
 import xyz.nekobyte.nekobox.fmt.tailcat.TailcatBean
 import xyz.nekobyte.nekobox.fmt.tailcat.TailcatIngest
+import xyz.nekobyte.nekobox.fmt.tailscale.TailscaleBean
+import xyz.nekobyte.nekobox.fmt.tailscale.acquireTailscaleState
 import xyz.nekobyte.nekobox.fmt.tailscale.pruneTailscaleState
 import xyz.nekobyte.nekobox.ktx.Logs
 import xyz.nekobyte.nekobox.ktx.app
@@ -343,6 +346,40 @@ object ProfileManager {
     }
 
     /**
+     * Deletes the Tailscale node [target] under its lease, which a core running the node holds too, also as a chain's
+     * hop, and only while the row under its id is still that node: a Tailscale profile in its group under its marker,
+     * checked in the deletion's transaction. A restore meanwhile can put another node, or another kind of profile,
+     * under the id. False when it changed or is gone; [xyz.nekobyte.nekobox.bg.proto.LeaseBusyException] while it runs.
+     */
+    suspend fun deleteTailscaleNode(target: TailscaleTarget): Boolean {
+        val deleted = acquireTailscaleState(listOf(target.id)).use {
+            ProfileDatabase.instance.runInTransaction(
+                Callable { target.matches(ProfileDatabase.proxyDao.getById(target.id)) && ProfileDatabase.proxyDao.deleteById(target.id) > 0 },
+            )
+        }
+        if (!deleted) return false
+        try {
+            if (DataStore.selectedProxy == target.id) DataStore.selectedProxy = 0L
+            iterator { onRemoved(target.groupId, target.id) }
+            if (ProfileDatabase.proxyDao.countByGroup(target.groupId) > 1) ProfileDatabase.proxyDao.compactOrder(target.groupId)
+            // After the lease is let go: pruning takes it again to drop the node's state.
+            pruneTailscaleState()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            throw TailscaleDeleteIncomplete(e)
+        }
+        return true
+    }
+
+    /**
+     * Saves the editor's [proposed] settings into the Tailscale node [target] under its lease (refused with
+     * [xyz.nekobyte.nekobox.bg.proto.LeaseBusyException] while a core runs it), only while the row under its id is still
+     * that node (TailscaleProfileStore.saveEditor checks, in its transaction; "tailscale:conflict" otherwise).
+     */
+    fun saveTailscaleNode(target: TailscaleTarget, expectedExit: String, proposed: TailscaleBean, exitEdited: Boolean): ProxyEntity = acquireTailscaleState(listOf(target.id)).use { TailscaleProfileStore.saveEditor(target, expectedExit, proposed, exitEdited) }
+
+    /**
      * Deletes the Tailcat profile [id] while it is still in [groupId] and as [approved] (its settings' digest) was shown,
      * in one transaction: a restore or an edit meanwhile, which can put another profile under the id, is never deleted.
      * False when it changed or is gone.
@@ -516,3 +553,6 @@ object ProfileManager {
         return rules
     }
 }
+
+/** A deletion of a Tailscale node that committed though a step after it (selection, lists, order, state) failed. */
+class TailscaleDeleteIncomplete(cause: Throwable) : IllegalStateException("Tailscale node deleted; the steps after it failed.", cause)

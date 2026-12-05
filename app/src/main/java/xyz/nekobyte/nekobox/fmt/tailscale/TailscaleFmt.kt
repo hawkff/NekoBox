@@ -10,6 +10,7 @@ import xyz.nekobyte.nekobox.bg.proto.ProcessLease
 import xyz.nekobyte.nekobox.database.DataStore
 import xyz.nekobyte.nekobox.database.ProfileDatabase
 import xyz.nekobyte.nekobox.database.ProxyEntity
+import xyz.nekobyte.nekobox.database.TailscaleTarget
 import java.io.Closeable
 import java.io.File
 import java.io.FileOutputStream
@@ -162,13 +163,19 @@ internal fun profilesForBackup(alsoRead: () -> Unit = {}): List<ProxyEntity> {
     return profiles
 }
 
-internal fun resetTailscaleIdentity(profileId: Long): String {
+/**
+ * Gives the node [profileId] a new identity and returns its new marker. With [expected] (an editor's node as it loaded
+ * it), only while the row under the id is still that node, checked in the transaction ("tailscale:conflict" otherwise).
+ */
+internal fun resetTailscaleIdentity(profileId: Long, expected: TailscaleTarget? = null): String {
     check(!DataStore.serviceState.ownsTailscaleState) { "Stop the service before resetting the Tailscale identity." }
     return acquireTailscaleState(listOf(profileId)).use {
         val marker = UUID.randomUUID().toString()
         try {
             ProfileDatabase.instance.runInTransaction {
                 val current = ProfileDatabase.proxyDao.getById(profileId)
+                // First: for an editor, a missing node or another kind of profile under the id is a change like any other.
+                check(expected == null || expected.matches(current)) { "tailscale:conflict" }
                 check(current != null && current.type == ProxyEntity.TYPE_TAILSCALE) { "Tailscale profile no longer exists" }
                 stageTailscaleRestore(profileId, current.uuid, marker)
                 check(ProfileDatabase.proxyDao.setTailscaleMarker(profileId, marker) == 1) { "Tailscale profile changed during reset" }
@@ -185,11 +192,14 @@ internal fun resetTailscaleIdentity(profileId: Long): String {
         try {
             recoverTailscaleRestore(profileId)
         } catch (failure: Throwable) {
-            throw IllegalStateException("Tailscale identity reset committed; recovery is required before restarting this node.", failure)
+            throw TailscaleResetIncomplete(marker, failure)
         }
         marker
     }
 }
+
+/** A reset that committed the node's new [marker] though recovering its state afterwards failed. */
+class TailscaleResetIncomplete(val marker: String, cause: Throwable) : IllegalStateException("Tailscale identity reset committed; recovery is required before restarting this node.", cause)
 
 // A cached service state is only a fast refusal; the per-node OS lock is authoritative.
 fun pruneTailscaleState(keep: Set<Long>? = null, profileIds: Collection<Long>? = null) {

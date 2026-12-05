@@ -136,11 +136,11 @@ class GlassScreensDeviceTest {
     }
 
     /**
-     * Opens every View drawer screen and checks it; returns the bars' tint alpha. About and Settings, in Compose, have
-     * AboutScreenDeviceTest and the test above.
+     * Opens every View drawer screen and checks it; returns the bars' tint alpha. The screens in Compose have their own
+     * device tests and the test above.
      */
     private fun everyDrawerScreen(style: String): Int {
-        val screens = listOf(R.id.nav_configuration, R.id.nav_group, R.id.nav_route, R.id.nav_logcat, R.id.nav_connections, R.id.nav_tools, R.id.nav_local_api)
+        val screens = listOf(R.id.nav_configuration, R.id.nav_group, R.id.nav_route, R.id.nav_tools, R.id.nav_local_api)
         var tintAlpha = -1
         ActivityScenario.launch(MainActivity::class.java).use { scenario ->
             for (screen in screens) {
@@ -161,13 +161,13 @@ class GlassScreensDeviceTest {
                     assertEquals(name, 0, content.top)
                     val fade = activity.resources.getDimensionPixelSize(R.dimen.glass_edge_fade)
                     assertEquals(name, bars.height - fade, fragment.glassInset)
-                    // Its lists start below the bars and scroll up beneath them; the log opens at its end.
+                    // Its lists start below the bars and scroll up beneath them.
                     val pages = fragment.childFragmentManager.fragments.mapNotNull { it.view }
                     val scrollers = (listOf(content) + pages).flatMap { Glass.verticalScrollers(it) }.distinct()
                     assertFalse(name, scrollers.isEmpty())
                     for (scroller in scrollers) {
                         assertTrue("$name: ${scroller.javaClass.simpleName}", scroller.paddingTop >= fragment.glassInset)
-                        if (screen != R.id.nav_logcat) assertFalse("$name opens scrolled", scroller.canScrollVertically(-1))
+                        assertFalse("$name opens scrolled", scroller.canScrollVertically(-1))
                     }
                     if (live) assertNotNull("$name: live glass did not draw", (content as GlassBackdropFrameLayout).backdrop.frost)
                 }
