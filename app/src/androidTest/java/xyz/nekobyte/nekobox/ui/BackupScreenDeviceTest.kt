@@ -138,7 +138,13 @@ class BackupScreenDeviceTest {
                 compose.onNode(hasText(context.getString(R.string.backup_export_unencrypted))).performClick()
                 compose.onNode(ok).performClick()
                 awaitNode(hasText(context.getString(R.string.backup_unencrypted_risk_needed)))
+                val risk = hasText(context.getString(R.string.backup_unencrypted_risk)) and isToggleable()
+                compose.onNode(risk).assert(SemanticsMatcher.expectValue(SemanticsProperties.Error, context.getString(R.string.backup_unencrypted_risk_needed)))
                 shoot("risk-needed.png")
+                // Ticked, the warning goes.
+                compose.onNode(risk).performClick()
+                compose.onNode(risk).assert(SemanticsMatcher.keyNotDefined(SemanticsProperties.Error))
+                assertTrue(compose.onAllNodes(hasText(context.getString(R.string.backup_unencrypted_risk_needed))).fetchSemanticsNodes().isEmpty())
                 compose.onNode(hasText(context.getString(R.string.backup_export_unencrypted))).performClick()
                 assertEquals(0, picker.asked)
 

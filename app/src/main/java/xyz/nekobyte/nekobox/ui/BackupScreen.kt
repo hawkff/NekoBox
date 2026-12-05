@@ -40,6 +40,7 @@ import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.error
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
@@ -155,13 +156,19 @@ private fun BackupCard(title: String, content: @Composable ColumnScope.() -> Uni
     }
 }
 
-/** A check box with its label; the whole row toggles it. */
+/** A check box with its label; the whole row toggles it. [error], when set, shows under it and is the box's error for TalkBack. */
 @Composable
-internal fun CheckRow(label: String, checked: Boolean, modifier: Modifier = Modifier, onChange: (Boolean) -> Unit) {
-    Row(Modifier.fillMaxWidth().then(modifier).heightIn(min = 48.dp).toggleable(checked, role = Role.Checkbox, onValueChange = onChange), verticalAlignment = Alignment.CenterVertically) {
-        Checkbox(checked, null)
-        Spacer(Modifier.width(16.dp))
-        Text(label, style = MaterialTheme.typography.bodyLarge)
+internal fun CheckRow(label: String, checked: Boolean, modifier: Modifier = Modifier, error: String? = null, onChange: (Boolean) -> Unit) {
+    Column(Modifier.fillMaxWidth().then(modifier)) {
+        Row(
+            Modifier.fillMaxWidth().heightIn(min = 48.dp).toggleable(checked, role = Role.Checkbox, onValueChange = onChange).semantics { if (error != null) error(error) },
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Checkbox(checked, null)
+            Spacer(Modifier.width(16.dp))
+            Text(label, style = MaterialTheme.typography.bodyLarge)
+        }
+        if (error != null) Text(error, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
     }
 }
 

@@ -136,8 +136,11 @@ private fun <T : Any> BackupPasswordDialog(title: String, advice: String, repeat
             if (allowUnencrypted) {
                 CheckRow(stringResource(R.string.backup_export_unencrypted), form.unencrypted, Modifier.padding(top = 8.dp)) { form.unencrypted = it }
                 if (form.unencrypted) {
-                    CheckRow(stringResource(R.string.backup_unencrypted_risk), form.risk) { form.risk = it }
-                    if (form.riskNeeded) Text(stringResource(R.string.backup_unencrypted_risk_needed), color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
+                    // The warning goes once the risk is accepted.
+                    CheckRow(stringResource(R.string.backup_unencrypted_risk), form.risk, error = stringResource(R.string.backup_unencrypted_risk_needed).takeIf { form.riskNeeded }) {
+                        form.risk = it
+                        if (it) form.riskNeeded = false
+                    }
                 }
             }
         }
