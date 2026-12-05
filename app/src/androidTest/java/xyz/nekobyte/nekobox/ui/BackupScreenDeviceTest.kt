@@ -8,6 +8,7 @@ import android.os.Bundle
 import android.os.Parcel
 import android.os.SystemClock
 import androidx.appcompat.app.AppCompatDelegate
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assert
@@ -21,7 +22,9 @@ import androidx.compose.ui.test.isToggleable
 import androidx.compose.ui.test.junit4.v2.createEmptyComposeRule
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTextReplacement
+import androidx.compose.ui.text.TextLayoutResult
 import androidx.lifecycle.Lifecycle
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -155,9 +158,10 @@ class BackupScreenDeviceTest {
 
                 // Each field is revealed by its own button only.
                 compose.onNode(eye(repeat)).performClick()
-                compose.onNode(repeat).assert(SemanticsMatcher.keyNotDefined(SemanticsProperties.Password))
-                compose.onNode(password).assert(SemanticsMatcher.keyIsDefined(SemanticsProperties.Password))
+                compose.onNode(eye(repeat)).assertIsOn()
                 compose.onNode(eye(password)).assertIsOff()
+                assertEquals(marker, drawn(repeat))
+                assertTrue(drawn(password).all { it == '\u2022' })
                 var saved = ByteArray(0)
                 scenario.onActivity { activity ->
                     val state = Bundle()
@@ -176,10 +180,10 @@ class BackupScreenDeviceTest {
                 assertEquals(0, length(password))
                 assertEquals(0, length(repeat))
                 // And masks them again.
-                for (field in listOf(password, repeat)) {
-                    compose.onNode(field).assert(SemanticsMatcher.keyIsDefined(SemanticsProperties.Password))
-                    compose.onNode(eye(field)).assertIsOff()
-                }
+                for (field in listOf(password, repeat)) compose.onNode(eye(field)).assertIsOff()
+                compose.onNode(repeat).performTextReplacement(marker)
+                assertEquals(marker.length, drawn(repeat).length)
+                assertTrue(drawn(repeat).all { it == '\u2022' })
 
                 // A recreated screen does not bring the dialog back.
                 compose.onNode(password).performTextReplacement(marker)
@@ -248,6 +252,13 @@ class BackupScreenDeviceTest {
     }
 
     private data class Look(val name: String, val theme: Int, val night: Int, val materialYou: Boolean)
+
+    // The text [field] draws: its own, or dots while it is masked.
+    private fun drawn(field: SemanticsMatcher): String {
+        val layouts = mutableListOf<TextLayoutResult>()
+        compose.onNode(field).performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(layouts) }
+        return layouts.first().layoutInput.text.text
+    }
 
     // The button that shows or hides the text of [field].
     private fun eye(field: SemanticsMatcher) = isToggleable() and hasAnyAncestor(field)

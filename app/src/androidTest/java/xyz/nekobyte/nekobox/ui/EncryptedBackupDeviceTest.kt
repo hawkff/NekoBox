@@ -166,7 +166,12 @@ class EncryptedBackupDeviceTest {
                 0,
                 NotificationCompat.Builder(context, AUTO_BACKUP_NOTIFICATION_CHANNEL).setSmallIcon(R.drawable.ic_service_active).setContentTitle(context.getString(R.string.auto_backup_failed_title)).build(),
             )
-            assertTrue(notified())
+            // Posting is asynchronous.
+            val posted = SystemClock.elapsedRealtime() + 10_000
+            while (!notified()) {
+                assertTrue("The notification did not show", SystemClock.elapsedRealtime() < posted)
+                Thread.sleep(100)
+            }
             ActivityScenario.launch(MainActivity::class.java).use { scenario ->
                 scenario.onActivity { it.displayFragmentWithId(R.id.nav_backup) }
                 val toggle = hasText(context.getString(R.string.auto_backup_switch)) and isToggleable()
