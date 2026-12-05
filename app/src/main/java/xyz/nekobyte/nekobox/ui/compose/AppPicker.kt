@@ -249,10 +249,10 @@ internal fun pastedAppList(clip: String?, android: Boolean): Pair<Boolean, Strin
 }
 
 @Composable
-private fun Placeholder(message: String, action: (@Composable () -> Unit)? = null) {
+private fun Placeholder(message: String, content: (@Composable () -> Unit)? = null) {
     Column(Modifier.fillMaxWidth().padding(32.dp), Arrangement.spacedBy(16.dp), Alignment.CenterHorizontally) {
         Text(message, textAlign = TextAlign.Center, style = MaterialTheme.typography.bodyLarge)
-        action?.invoke()
+        content?.invoke()
     }
 }
 
