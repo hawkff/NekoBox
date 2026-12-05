@@ -1,17 +1,28 @@
 package xyz.nekobyte.nekobox.ui
 
+import android.Manifest
+import android.app.NotificationManager
 import android.os.Build
+import android.os.SystemClock
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.isToggleable
 import androidx.compose.ui.test.junit4.v2.createEmptyComposeRule
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextReplacement
+import androidx.core.app.NotificationCompat
+import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.FileProvider
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import androidx.work.ExistingPeriodicWorkPolicy
+import androidx.work.PeriodicWorkRequest
+import androidx.work.WorkManager
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runBlocking
 import org.json.JSONObject
@@ -24,7 +35,9 @@ import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
+import xyz.nekobyte.nekobox.AUTO_BACKUP_NOTIFICATION_CHANNEL
 import xyz.nekobyte.nekobox.R
+import xyz.nekobyte.nekobox.bg.AutoBackupWorker
 import xyz.nekobyte.nekobox.database.ProfileDatabase
 import xyz.nekobyte.nekobox.database.RuleEntity
 import java.io.File
@@ -134,6 +147,51 @@ class EncryptedBackupDeviceTest {
         }
     }
 
+    // Turned off, then the screen left at once: the state, the scheduled work and the failure notification still go.
+    @Test
+    fun turningAutomaticBackupsOffFinishesWhenTheScreenIsLeft() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            instrumentation.uiAutomation.grantRuntimePermission(context.packageName, Manifest.permission.POST_NOTIFICATIONS)
+        }
+        val auto = AutoBackups.of(context)
+        val work = WorkManager.getInstance(context)
+        val notifications = context.getSystemService(NotificationManager::class.java)
+        fun notified() = notifications.activeNotifications.any { it.tag == AUTO_BACKUP_TAG }
+        try {
+            runBlocking { auto.enable("content://${context.packageName}.test/tree/none", password) }
+            // As AutoBackupWorker schedules them, a day away so it does not run here.
+            work.enqueueUniquePeriodicWork(DAILY_WORK, ExistingPeriodicWorkPolicy.KEEP, PeriodicWorkRequest.Builder(AutoBackupWorker::class.java, 1, TimeUnit.DAYS).setInitialDelay(1, TimeUnit.DAYS).build()).result.get()
+            NotificationManagerCompat.from(context).notify(
+                AUTO_BACKUP_TAG,
+                0,
+                NotificationCompat.Builder(context, AUTO_BACKUP_NOTIFICATION_CHANNEL).setSmallIcon(R.drawable.ic_service_active).setContentTitle(context.getString(R.string.auto_backup_failed_title)).build(),
+            )
+            assertTrue(notified())
+            ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+                scenario.onActivity { it.displayFragmentWithId(R.id.nav_backup) }
+                val toggle = hasText(context.getString(R.string.auto_backup_switch)) and isToggleable()
+                awaitNode(toggle)
+                compose.onNode(toggle).assertIsOn()
+                val turnOff = compose.onNode(toggle).fetchSemanticsNode().config[SemanticsActions.OnClick].action!!
+                // The tap and the switch to Home in one step on the main thread: the screen is gone before any of it ends.
+                scenario.onActivity {
+                    turnOff()
+                    it.displayFragmentWithId(R.id.nav_configuration)
+                    it.supportFragmentManager.executePendingTransactions()
+                    assertFalse(it.currentScreen() is BackupFragment)
+                }
+                val deadline = SystemClock.elapsedRealtime() + 20_000
+                while (auto.status() != null || notified() || work.getWorkInfosForUniqueWork(DAILY_WORK).get().any { !it.state.isFinished }) {
+                    assertTrue("Turning off did not finish", SystemClock.elapsedRealtime() < deadline)
+                    Thread.sleep(200)
+                }
+            }
+        } finally {
+            runBlocking { auto.disable() }
+            AutoBackupWorker.cancelAll(context)
+        }
+    }
+
     private fun ruleNames() = ProfileDatabase.rulesDao.allRules().map { it.name }
 
     private fun enterPassword(text: String) {
@@ -144,4 +202,10 @@ class EncryptedBackupDeviceTest {
 
     /** Waits until a node, such as one of a dialog, matches [matcher]. */
     private fun awaitNode(matcher: SemanticsMatcher) = compose.waitUntil(30_000) { compose.onAllNodes(matcher).fetchSemanticsNodes().isNotEmpty() }
+
+    private companion object {
+        // AutoBackupWorker's names for its daily work and its notification.
+        const val DAILY_WORK = "auto-backup-daily"
+        const val AUTO_BACKUP_TAG = "auto-backup"
+    }
 }

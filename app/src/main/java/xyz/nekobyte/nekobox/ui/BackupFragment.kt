@@ -363,26 +363,24 @@ class BackupFragment : ComposeToolbarFragment() {
         }
     }
 
-    /** On: pick a folder, then the password. Off: forget the state and the device key, release the folder. */
+    /**
+     * On: pick a folder, then the password. Off: forget the state and the device key, release the folder, cancel the
+     * work and the failure notification, all in one job that leaving the screen does not cancel.
+     */
     private fun onAutoBackupSwitch(on: Boolean) {
-        val activity = requireActivity()
         if (on) {
             enableFolder.launch(null)
-        } else {
-            viewLifecycleOwner.lifecycleScope.launch {
-                try {
-                    val tree = withContext(Dispatchers.IO) { AutoBackups.of(activity).disable() }
-                    tree?.let(::releaseFolder)
-                    AutoBackupWorker.cancelAll(activity)
-                } catch (e: CancellationException) {
-                    throw e
-                } catch (e: Exception) {
-                    Logs.w(e)
-                    MessageStore.showMessage(activity, e.readableMessage)
-                } finally {
-                    showAutoBackup()
-                }
+            return
+        }
+        runOnIoDispatcher {
+            try {
+                AutoBackups.of(app).disable()?.let(::releaseFolder)
+                AutoBackupWorker.cancelAll(app)
+            } catch (e: Exception) {
+                Logs.w(e)
+                onMainDispatcher { MessageStore.showMessage(e.readableMessage) }
             }
+            onMainDispatcher { showAutoBackup() }
         }
     }
 
