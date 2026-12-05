@@ -41,8 +41,8 @@ abstract class ComposeToolbarFragment : ToolbarFragment() {
         setViewCompositionStrategy(ViewCompositionStrategy.DisposeOnViewTreeLifecycleDestroyed)
         // Before Android 11 a view that consumes the window insets ends their dispatch: the drawer after it would get none.
         consumeWindowInsets = false
-        // shortcut: read when the screen is built, which each visit does; read it on resume once a Compose screen keepsAlive.
         val bottomBar = DataStore.showBottomBar
+        builtWithBottomBar = bottomBar
         setContent {
             NekoTheme {
                 val bottomRoom = if (bottomBar) dimensionResource(R.dimen.bottom_bar_room) else 0.dp
@@ -50,6 +50,11 @@ abstract class ComposeToolbarFragment : ToolbarFragment() {
             }
         }
     }
+
+    private var builtWithBottomBar: Boolean? = null
+
+    // Read when the screen is built: a screen kept alive meanwhile is built anew once it changed.
+    override fun current() = builtWithBottomBar.let { it == null || it == DataStore.showBottomBar }
 
     // Steps of screen-local state that Back undoes, newest last.
     private val backSteps = ArrayList<() -> Unit>()
