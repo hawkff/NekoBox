@@ -11998,3 +11998,8 @@ SPLxyz/nekobyte/nekobox/widget/glass/WarmUp;-><init>()V
 SPLxyz/nekobyte/nekobox/widget/glass/WarmUp;->draw$lambda$5(Landroid/graphics/HardwareRenderer;Landroid/media/ImageReader;)V
 SPLxyz/nekobyte/nekobox/widget/glass/WarmUp;->draw(Landroid/content/Context;)V
 SPLxyz/nekobyte/nekobox/widget/glass/WarmUp;->start(Landroid/content/Context;)V
+HSPLxyz/nekobyte/nekobox/ui/compose/**;->**(**)**
+HSPLxyz/nekobyte/nekobox/ui/ComposeToolbarFragment*;->**(**)**
+HSPLxyz/nekobyte/nekobox/ui/TailscaleFragment*;->**(**)**
+HSPLxyz/nekobyte/nekobox/ui/ComposableSingletons$TailscaleFragmentKt*;->**(**)**
+HSPLxyz/nekobyte/nekobox/ui/TailscaleCard;->**(**)**

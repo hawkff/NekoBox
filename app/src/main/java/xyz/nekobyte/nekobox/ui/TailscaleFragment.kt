@@ -1,6 +1,7 @@
 package xyz.nekobyte.nekobox.ui
 
 import android.content.Intent
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -22,7 +23,6 @@ import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedCard
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
@@ -33,6 +33,11 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawWithCache
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.addOutline
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
@@ -188,13 +193,32 @@ fun TailscaleScreen(padding: PaddingValues, cards: List<TailscaleCard>?, onEvent
                 }
             }
         }
-        items(cards, key = { it.id }) { NodeCard(it, onEvent) }
+        items(cards, key = { it.id }, contentType = { TAILSCALE_CARD }) { NodeCard(it, onEvent) }
     }
 }
 
 @Composable
 private fun NodeCard(card: TailscaleCard, onEvent: (TailscaleEvent) -> Unit) {
-    OutlinedCard({ onEvent(TailscaleEvent.Status(card)) }, Modifier.fillMaxWidth().testTag(TAILSCALE_CARD), shape = RoundedCornerShape(16.dp)) {
+    val fill = MaterialTheme.colorScheme.surface
+    val edge = MaterialTheme.colorScheme.outlineVariant
+    // An outlined card drawn on the canvas, not a Surface: no clipping layer per card, which every scrolled frame, and
+    // with liquid glass its recording too, would draw again. The press ripple stays inside the rounded corners.
+    Column(
+        Modifier.fillMaxWidth().testTag(TAILSCALE_CARD)
+            .drawWithCache {
+                val outline = Path().apply { addOutline(CARD_SHAPE.createOutline(size, layoutDirection, this@drawWithCache)) }
+                val stroke = Stroke(2 * 1.dp.toPx())
+                onDrawWithContent {
+                    clipPath(outline) {
+                        drawPath(outline, fill)
+                        this@onDrawWithContent.drawContent()
+                        // Centered on the edge, half of it shows inside: a 1 dp outline.
+                        drawPath(outline, edge, style = stroke)
+                    }
+                }
+            }
+            .clickable { onEvent(TailscaleEvent.Status(card)) },
+    ) {
         Row(Modifier.padding(start = 16.dp, top = 4.dp), verticalAlignment = Alignment.CenterVertically) {
             Text(card.name, Modifier.weight(1f), style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
             NodeMenu(card, onEvent)
@@ -231,6 +255,8 @@ private fun NodeMenu(card: TailscaleCard, onEvent: (TailscaleEvent) -> Unit) {
         }
     }
 }
+
+private val CARD_SHAPE = RoundedCornerShape(16.dp)
 
 /** Test tags: the list and each node's card. */
 const val TAILSCALE_LIST = "tailscale_list"
