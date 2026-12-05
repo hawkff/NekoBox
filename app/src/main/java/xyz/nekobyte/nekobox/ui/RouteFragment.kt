@@ -122,6 +122,7 @@ import xyz.nekobyte.nekobox.ui.compose.BarButton
 import xyz.nekobyte.nekobox.ui.compose.ConfirmDialog
 import xyz.nekobyte.nekobox.ui.compose.GlassHost
 import xyz.nekobyte.nekobox.ui.compose.NekoScaffold
+import xyz.nekobyte.nekobox.ui.compose.SwipeAway
 import xyz.nekobyte.nekobox.ui.compose.SwitchRow
 import xyz.nekobyte.nekobox.ui.compose.glassPane
 import xyz.nekobyte.nekobox.widget.UndoSnackbarManager
@@ -1096,35 +1097,6 @@ private fun DestinationLabel(text: String, color: Color, modifier: Modifier = Mo
     }
 }
 
-/** While [enabled], a swipe toward the start takes the row away, as Home's rows go. */
-@Composable
-private fun SwipeAway(enabled: Boolean, onSwiped: () -> Unit, modifier: Modifier, content: @Composable () -> Unit) {
-    if (!enabled) return Box(modifier) { content() }
-    val scope = rememberCoroutineScope()
-    val offset = remember { Animatable(0f) }
-    // Toward the start: left, or right in a right-to-left language.
-    val toStart = if (LocalLayoutDirection.current == LayoutDirection.Rtl) 1f else -1f
-    var width by remember { mutableFloatStateOf(0f) }
-    Box(
-        modifier
-            .onSizeChanged { width = it.width.toFloat() }
-            .draggable(
-                rememberDraggableState { delta -> scope.launch { offset.snapTo((offset.value + delta).let { if (toStart < 0) it.coerceAtMost(0f) else it.coerceAtLeast(0f) }) } },
-                Orientation.Horizontal,
-                onDragStopped = { velocity ->
-                    if (offset.value * toStart > width / 2 || velocity * toStart > SWIPE_VELOCITY) {
-                        offset.animateTo(toStart * width, tween(EXIT_SWIPE))
-                        onSwiped()
-                        offset.snapTo(0f)
-                    } else {
-                        offset.animateTo(0f)
-                    }
-                },
-            )
-            .graphicsLayer { translationX = offset.value },
-    ) { content() }
-}
-
 private val CARD_SHAPE = RoundedCornerShape(10.dp)
 
 // Items above the rules: the traffic card and the notice.
@@ -1140,8 +1112,6 @@ private const val POP = 1.12f
 private const val PASSED_ALPHA = 0.38f
 private const val TINT = 26 / 255f
 private const val MAX_EDGE_SCROLL = 40f
-private const val SWIPE_VELOCITY = 1500f
-private const val EXIT_SWIPE = 150
 
 /** Test tags of the Routing screen. */
 const val ROUTE_LIST = "route_list"

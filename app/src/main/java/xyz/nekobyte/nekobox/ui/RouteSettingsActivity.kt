@@ -2,29 +2,48 @@ package xyz.nekobyte.nekobox.ui
 
 import android.content.Intent
 import android.os.Bundle
-import android.text.SpannableString
-import android.text.Spanned
-import android.text.style.ForegroundColorSpan
-import android.view.Menu
-import android.view.MenuItem
-import android.view.ViewGroup
-import android.widget.EditText
 import android.widget.TextView
 import android.widget.Toast
 import androidx.activity.addCallback
+import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Switch
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.pluralStringResource
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.input.KeyboardCapitalization
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.unit.dp
 import androidx.core.os.BundleCompat
-import androidx.core.os.ConfigurationCompat
-import androidx.core.view.ViewCompat
-import androidx.core.view.WindowInsetsCompat
-import androidx.core.view.children
-import androidx.core.view.isNotEmpty
-import androidx.core.view.isVisible
-import androidx.core.view.updatePadding
-import androidx.core.widget.doAfterTextChanged
 import androidx.lifecycle.lifecycleScope
-import com.google.android.material.chip.Chip
-import com.google.android.material.chip.ChipGroup
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -39,42 +58,59 @@ import xyz.nekobyte.nekobox.database.ProfileManager
 import xyz.nekobyte.nekobox.database.ProxyEntity
 import xyz.nekobyte.nekobox.database.RoutingProfiles
 import xyz.nekobyte.nekobox.database.RuleEntity
-import xyz.nekobyte.nekobox.databinding.ItemRouteListChipBinding
-import xyz.nekobyte.nekobox.databinding.LayoutRouteEditorBinding
 import xyz.nekobyte.nekobox.fmt.KryoConverters
 import xyz.nekobyte.nekobox.fmt.RouteVerdict
 import xyz.nekobyte.nekobox.fmt.tailcat.TailcatBean
 import xyz.nekobyte.nekobox.fmt.tailcat.TailcatConfig
 import xyz.nekobyte.nekobox.fmt.tailcat.TailcatIngest
 import xyz.nekobyte.nekobox.fmt.validateDnsRouting
-import xyz.nekobyte.nekobox.ktx.beginFold
-import xyz.nekobyte.nekobox.ktx.getColorAttr
 import xyz.nekobyte.nekobox.ktx.readableMessage
+import xyz.nekobyte.nekobox.ui.compose.BarButton
+import xyz.nekobyte.nekobox.ui.compose.EditorChips
+import xyz.nekobyte.nekobox.ui.compose.EditorField
+import xyz.nekobyte.nekobox.ui.compose.EditorForm
+import xyz.nekobyte.nekobox.ui.compose.EditorNote
+import xyz.nekobyte.nekobox.ui.compose.EditorRow
+import xyz.nekobyte.nekobox.ui.compose.EditorSection
+import xyz.nekobyte.nekobox.ui.compose.MoreOptions
+import xyz.nekobyte.nekobox.ui.compose.NekoTheme
 import xyz.nekobyte.nekobox.ui.profile.ConfigEditActivity
 import xyz.nekobyte.nekobox.utils.PackageCache
 import xyz.nekobyte.nekobox.utils.listByLineOrComma
 import java.util.Locale
 
 /**
- * Makes or changes a route rule. The form edits a draft, which survives the screen being recreated;
- * nothing is stored until Save, and leaving with changes asks first. With [EXTRA_READ_ONLY] a rule shows in full to read,
- * a subscription's or one of a set not in use: nothing on the form changes it and there is no Save.
+ * Makes or changes a route rule in the house editor form. The form edits a draft, which survives the screen being
+ * recreated; nothing is stored until Save, and leaving with changes asks first. With [EXTRA_READ_ONLY] a rule shows in
+ * full to read, a subscription's or one of a set not in use: nothing on the form changes it and there is no Save.
  */
 class RouteSettingsActivity : ThemedActivity() {
 
-    private lateinit var binding: LayoutRouteEditorBinding
     private lateinit var original: RuleEntity
-    private lateinit var draft: RuleEntity
+    private var draft by mutableStateOf<RuleEntity?>(null)
 
-    // Set while the form shows the draft, so that the fields' listeners don't write it back.
-    private var filling = false
+    // What the form shows besides the draft, made off the main thread after each edit.
+    private var sentence by mutableStateOf<AnnotatedString?>(null)
+    private var tailcatNote by mutableStateOf<Pair<String, Boolean>?>(null)
+    private var profileName by mutableStateOf<String?>(null)
+    private var appsSummary by mutableStateOf("")
+    private var more by mutableStateOf(false)
+    private var probe by mutableStateOf("")
+    private var tryResult by mutableStateOf<String?>(null)
+
     private var describing: Job? = null
     private var trying: Job? = null
     private val reading by lazy { intent.getBooleanExtra(EXTRA_READ_ONLY, false) }
 
+    // Edits the draft, then the sentence, the note and the try field follow it.
+    private fun edit(change: RuleEntity.() -> RuleEntity) {
+        draft = draft?.change() ?: return
+        changed()
+    }
+
     private val pickProfile = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
         val id = result.data?.getLongExtra(ProfileSelectActivity.EXTRA_PROFILE_ID, 0L) ?: 0L
-        if (result.resultCode == RESULT_OK && id > 0L) draft.outbound = id
+        if (result.resultCode == RESULT_OK && id > 0L) draft = draft?.copy(outbound = id)
         showOutbound()
         changed()
     }
@@ -88,52 +124,58 @@ class RouteSettingsActivity : ThemedActivity() {
     // The app list reads and writes its choice in the settings store.
     private val pickApps = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) {
         if (!returned(Key.ROUTE_PACKAGES)) return@registerForActivityResult
-        draft.packages = DataStore.routePackages.split('\n').filter { it.isNotBlank() }.toSet()
+        draft = draft?.copy(packages = DataStore.routePackages.split('\n').filter { it.isNotBlank() }.toSet())
         showApps()
         changed()
     }
 
     private val editJson = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) {
         if (!returned(Key.SERVER_CONFIG)) return@registerForActivityResult
-        draft.config = DataStore.serverConfig
-        showJson()
+        draft = draft?.copy(config = DataStore.serverConfig)
         changed()
     }
 
+    // The editor's own Back goes through the system's; the wide swipe does not compete with its fields and chips.
+    override fun canSwipeBack() = false
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        binding = LayoutRouteEditorBinding.inflate(layoutInflater)
-        setContentView(binding.root)
-        setSupportActionBar(findViewById(R.id.toolbar))
         val editingId = intent.getLongExtra(EXTRA_ROUTE_ID, 0L)
-        supportActionBar?.apply {
-            setTitle(
-                when {
-                    reading -> R.string.route_editor_view
-                    editingId == 0L -> R.string.route_editor_new
-                    else -> R.string.route_editor_edit
-                },
-            )
-            setDisplayHomeAsUpEnabled(true)
-            // Closing an editor drops its changes; a rule shown to read just goes back.
-            if (!reading) setHomeAsUpIndicator(R.drawable.ic_close)
-        }
-        val bottom = binding.scroll.paddingBottom
-        ViewCompat.setOnApplyWindowInsetsListener(binding.scroll) { view, insets ->
-            view.updatePadding(bottom = bottom + insets.getInsets(WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.ime()).bottom)
-            insets
+        val title = when {
+            reading -> R.string.route_editor_view
+            editingId == 0L -> R.string.route_editor_new
+            else -> R.string.route_editor_edit
         }
         onBackPressedDispatcher.addCallback(this) {
-            if (!reading && ::draft.isInitialized && draft != original) askToSave() else finish()
+            if (!reading && draft != null && draft != original) askToSave() else finish()
+        }
+        setContent {
+            NekoTheme {
+                EditorForm(
+                    stringResource(title),
+                    onBackPressedDispatcher::onBackPressed,
+                    // Closing an editor drops its changes; a rule shown to read just goes back.
+                    if (reading) R.drawable.ic_arrow_back else R.drawable.ic_close,
+                    sentence,
+                    actions = { glass ->
+                        // A rule shown to read has nothing to save or delete; one not saved yet has nothing to delete.
+                        if (!reading && draft != null) {
+                            if (editingId != 0L) BarButton(R.drawable.ic_delete, stringResource(R.string.delete), ::confirmDelete, glass = glass)
+                            BarButton(R.drawable.ic_check, stringResource(R.string.apply), { save() }, glass = glass)
+                        }
+                    },
+                ) { draft?.let { Form(it) } }
+            }
         }
 
         val savedDraft = savedInstanceState?.let { BundleCompat.getParcelable(it, DRAFT, RuleEntity::class.java) }
         val savedOriginal = savedInstanceState?.let { BundleCompat.getParcelable(it, ORIGINAL, RuleEntity::class.java) }
+        probe = savedInstanceState?.getString(PROBE).orEmpty()
         if (savedDraft != null && savedOriginal != null) {
             storeSeeded = savedInstanceState.getString(DRAFT_STORE) == DataStore.profileCacheStoreId
             start(stored = savedOriginal, edited = savedDraft)
             // Open or folded, the section stays as the person left it.
-            if (savedInstanceState?.containsKey(MORE) == true) showMore(savedInstanceState.getBoolean(MORE), animate = false)
+            if (savedInstanceState?.containsKey(MORE) == true) more = savedInstanceState.getBoolean(MORE)
             return
         }
         lifecycleScope.launch {
@@ -184,197 +226,234 @@ class RouteSettingsActivity : ThemedActivity() {
 
     override fun onSaveInstanceState(outState: Bundle) {
         super.onSaveInstanceState(outState)
+        outState.putString(PROBE, probe)
         // A rule shown to read loads again from where it is kept, as it may be too large for the saved state.
-        if (!::draft.isInitialized || reading) return
+        val draft = draft
+        if (draft == null || reading) return
         outState.putParcelable(DRAFT, draft)
         outState.putParcelable(ORIGINAL, original)
         // Until this screen fills the store again, it stays one a new process emptied.
         if (storeSeeded) outState.putString(DRAFT_STORE, DataStore.profileCacheStoreId)
-        outState.putBoolean(MORE, binding.more.isVisible)
+        outState.putBoolean(MORE, more)
     }
 
     private fun start(stored: RuleEntity, edited: RuleEntity) {
         original = stored
         draft = edited
-        offerLists(binding.siteLists, binding.sites, SITE_LISTS)
-        offerLists(binding.addressLists, binding.addresses, ADDRESS_LISTS)
-        filling = true
-        binding.name.setText(draft.name)
-        binding.sites.setText(draft.domains)
-        binding.addresses.setText(draft.ip)
-        binding.downloaded.setText(draft.ruleset)
-        binding.ports.setText(draft.port)
-        binding.protocols.setText(draft.protocol)
-        binding.source.setText(draft.source)
-        binding.sourcePorts.setText(draft.sourcePort)
-        binding.dns.isChecked = draft.dnsThroughOutbound
-        binding.dnsServer.setText(draft.dnsServer)
-        binding.network.check(
-            when (draft.network) {
-                "tcp" -> R.id.network_tcp
-                "udp" -> R.id.network_udp
-                else -> R.id.network_any
-            },
-        )
-        filling = false
+        // What few rules need stays folded unless the rule uses it.
+        more = edited.protocol.isNotBlank() || edited.source.isNotBlank() || edited.sourcePort.isNotBlank() ||
+            edited.dnsThroughOutbound || edited.dnsServer.isNotBlank() || edited.config.isNotBlank()
         showOutbound()
         showApps()
-        showJson()
-
-        fun EditText.writes(write: RuleEntity.(String) -> Unit) = doAfterTextChanged {
-            if (filling) return@doAfterTextChanged
-            draft.write(it?.toString().orEmpty())
-            changed()
-        }
-        binding.name.writes { name = it.trim() }
-        binding.sites.writes { domains = it }
-        binding.addresses.writes { ip = it }
-        binding.downloaded.writes { ruleset = it }
-        binding.ports.writes { port = it }
-        binding.protocols.writes { protocol = it }
-        binding.source.writes { source = it }
-        binding.sourcePorts.writes { sourcePort = it }
-        binding.dnsServer.writes { dnsServer = it.trim() }
-        binding.dns.setOnCheckedChangeListener { _, on ->
-            if (filling) return@setOnCheckedChangeListener
-            draft.dnsThroughOutbound = on
-            binding.dnsServerLayout.isEnabled = on
-            changed()
-        }
-        binding.dnsServerLayout.isEnabled = draft.dnsThroughOutbound
-        binding.network.setOnCheckedStateChangeListener { _, checked ->
-            if (filling) return@setOnCheckedStateChangeListener
-            draft.network = when (checked.firstOrNull()) {
-                R.id.network_tcp -> "tcp"
-                R.id.network_udp -> "udp"
-                else -> ""
-            }
-            changed()
-        }
-        binding.outbound.setOnCheckedStateChangeListener { _, checked ->
-            if (filling) return@setOnCheckedStateChangeListener
-            draft.outbound = when (checked.firstOrNull()) {
-                R.id.to_bypass -> -1L
-                R.id.to_block -> -2L
-                R.id.to_profile -> return@setOnCheckedStateChangeListener
-                else -> 0L
-            }
-            binding.dnsSection.isVisible = draft.outbound >= 0L || draft.dnsThroughOutbound
-            changed()
-        }
-        // A tap picks a profile, also when one is already picked.
-        binding.toProfile.setOnClickListener {
-            lifecycleScope.launch {
-                val selected = withContext(Dispatchers.IO) { ProfileManager.getProfile(draft.outbound) }
-                pickProfile.launch(Intent(this@RouteSettingsActivity, ProfileSelectActivity::class.java).apply { selected?.let { putExtra(ProfileSelectActivity.EXTRA_SELECTED, it) } })
-            }
-        }
-        binding.apps.setOnClickListener {
-            DataStore.routePackages = draft.packages.joinToString("\n")
-            storeSeeded = true
-            pickApps.launch(Intent(this, AppListActivity::class.java))
-        }
-        binding.customJson.setOnClickListener {
-            if (reading) return@setOnClickListener showJsonToRead()
-            DataStore.serverConfig = draft.config
-            storeSeeded = true
-            editJson.launch(Intent(this, ConfigEditActivity::class.java))
-        }
-        binding.tryProbe.doAfterTextChanged { tryIt() }
-        binding.moreToggle.setOnClickListener { showMore(!binding.more.isVisible, animate = true) }
-        val usesMore = draft.protocol.isNotBlank() || draft.source.isNotBlank() || draft.sourcePort.isNotBlank() ||
-            draft.dnsThroughOutbound || draft.dnsServer.isNotBlank() || draft.config.isNotBlank()
-        showMore(usesMore, animate = false)
         changed()
-        if (reading) readOnly()
     }
 
-    /** The form shows the rule to read: its text can be selected and copied, and no field or choice changes it. Try it still works. */
-    private fun readOnly() {
-        filling = true
-        for (field in listOf(binding.name, binding.sites, binding.addresses, binding.downloaded, binding.ports, binding.protocols, binding.source, binding.sourcePorts, binding.dnsServer)) {
-            field.keyListener = null
-            field.setTextIsSelectable(true)
-            // A rule shown to read loads again after the screen is recreated; a provider's sites can pass the size the
-            // saved state may have.
-            field.isSaveEnabled = false
+    // The form: where the rule sends traffic, what it catches, when, the rarely needed rest folded, and a try field.
+    @Composable
+    private fun Form(rule: RuleEntity) {
+        EditorNote(stringResource(R.string.route_editor_order), Modifier.padding(top = 4.dp))
+        // The field keeps what is typed; the draft takes it trimmed.
+        var name by rememberSaveable { mutableStateOf(rule.name) }
+        EditorField(
+            name,
+            {
+                name = it
+                edit { copy(name = it.trim()) }
+            },
+            stringResource(R.string.route_editor_name),
+            helper = stringResource(R.string.route_editor_name_help),
+            capitalization = KeyboardCapitalization.Sentences,
+            readOnly = reading,
+        )
+
+        EditorSection(stringResource(R.string.route_editor_goes_to))
+        val outbounds = listOf(0L, -1L, -2L)
+        EditorChips(
+            listOf(stringResource(R.string.route_proxy), stringResource(R.string.route_bypass), stringResource(R.string.route_block), profileName ?: stringResource(R.string.route_editor_profile)),
+            { it == outbounds.indexOf(rule.outbound).takeIf { at -> at >= 0 } ?: 3 },
+            // A tap on Profile… picks a profile, also when one is already picked.
+            { if (it < 3) setOutbound(outbounds[it]) else openProfilePicker() },
+            enabled = !reading,
+        )
+        // A Tailcat profile as the target: who it takes, or why Save refuses the rule.
+        tailcatNote?.let { (text, error) ->
+            Text(
+                text,
+                Modifier.fillMaxWidth().semantics { liveRegion = LiveRegionMode.Polite }.testTag(ROUTE_EDITOR_TAILCAT_NOTE),
+                if (error) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
+                style = MaterialTheme.typography.bodySmall,
+            )
         }
-        filling = false
-        val choices = listOf(binding.outbound, binding.network, binding.siteLists, binding.addressLists).flatMap { it.children.toList() }
-        for (view in choices + listOf(binding.dns, binding.apps)) view.isClickable = false
-        binding.appsSummary.setTextIsSelectable(true)
-        binding.customJson.isClickable = draft.config.isNotBlank()
+
+        EditorSection(stringResource(R.string.route_editor_catches))
+        EditorNote(stringResource(R.string.route_editor_catches_note))
+        EditorField(rule.domains, { edit { copy(domains = it) } }, stringResource(R.string.route_editor_sites), helper = stringResource(R.string.route_editor_sites_help), lines = 2, readOnly = reading)
+        ListChips(SITE_LISTS, rule.domains) { edit { copy(domains = it) } }
+        EditorField(rule.ip, { edit { copy(ip = it) } }, stringResource(R.string.route_editor_addresses), helper = stringResource(R.string.route_editor_addresses_help), lines = 2, readOnly = reading)
+        ListChips(ADDRESS_LISTS, rule.ip) { edit { copy(ip = it) } }
+        EditorField(rule.ruleset, { edit { copy(ruleset = it) } }, stringResource(R.string.route_editor_downloaded), helper = stringResource(R.string.route_editor_downloaded_help), multiline = true, keyboardType = KeyboardType.Uri, readOnly = reading)
+
+        EditorSection(stringResource(R.string.route_editor_only_when))
+        EditorNote(stringResource(R.string.route_editor_only_when_note))
+        EditorRow(stringResource(R.string.route_editor_apps), appsSummary, ::openAppList.takeUnless { reading }, Modifier.padding(top = 8.dp).testTag(ROUTE_EDITOR_APPS))
+        Text(stringResource(R.string.route_editor_network), Modifier.padding(top = 8.dp), style = MaterialTheme.typography.titleMedium)
+        val networks = listOf("", "tcp", "udp")
+        EditorChips(
+            listOf(stringResource(R.string.route_editor_any), "TCP", "UDP"),
+            { networks[it] == rule.network || (it == 0 && rule.network !in networks) },
+            { index -> edit { copy(network = networks[index]) } },
+            enabled = !reading,
+        )
+        EditorField(rule.port, { edit { copy(port = it) } }, stringResource(R.string.route_editor_ports), helper = stringResource(R.string.route_editor_ports_help), multiline = true, readOnly = reading)
+
+        MoreOptions(more, { more = it }, stringResource(R.string.route_editor_more), stringResource(R.string.route_editor_fewer)) {
+            EditorField(rule.protocol, { edit { copy(protocol = it) } }, stringResource(R.string.route_editor_protocols), helper = stringResource(R.string.route_editor_protocols_help), readOnly = reading)
+            EditorField(rule.source, { edit { copy(source = it) } }, stringResource(R.string.route_editor_source), helper = stringResource(R.string.route_editor_source_help), multiline = true, readOnly = reading)
+            EditorField(rule.sourcePort, { edit { copy(sourcePort = it) } }, stringResource(R.string.route_editor_source_ports), multiline = true, readOnly = reading)
+            // Only a rule that goes through a proxy can send DNS that way.
+            if (rule.outbound >= 0L || rule.dnsThroughOutbound) {
+                EditorSection(stringResource(R.string.route_dns_title))
+                Row(
+                    Modifier.fillMaxWidth().heightIn(min = 48.dp)
+                        .toggleable(rule.dnsThroughOutbound, enabled = !reading, role = Role.Switch) { on -> edit { copy(dnsThroughOutbound = on) } },
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(stringResource(R.string.route_dns_through_outbound), Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
+                    Switch(rule.dnsThroughOutbound, null)
+                }
+                EditorNote(stringResource(R.string.route_dns_summary))
+                var server by rememberSaveable { mutableStateOf(rule.dnsServer) }
+                EditorField(
+                    server,
+                    {
+                        server = it
+                        edit { copy(dnsServer = it.trim()) }
+                    },
+                    stringResource(R.string.route_dns_server),
+                    helper = stringResource(R.string.route_dns_server_hint),
+                    keyboardType = KeyboardType.Uri,
+                    readOnly = reading,
+                    enabled = rule.dnsThroughOutbound,
+                )
+            }
+            val lines = rule.config.lines().count { it.isNotBlank() }
+            EditorRow(
+                stringResource(R.string.custom_config),
+                if (lines == 0) stringResource(androidx.preference.R.string.not_set) else pluralStringResource(R.plurals.config_lines, lines, lines),
+                if (!reading) {
+                    ::openJsonEditor
+                } else if (rule.config.isNotBlank()) {
+                    ::showJsonToRead
+                } else {
+                    null
+                },
+                Modifier.padding(top = 16.dp),
+            )
+        }
+
+        EditorSection(stringResource(R.string.route_editor_try))
+        OutlinedTextField(
+            probe,
+            {
+                probe = it
+                tryIt()
+            },
+            Modifier.fillMaxWidth().testTag(ROUTE_EDITOR_TRY),
+            label = { Text(stringResource(R.string.route_test_placeholder)) },
+            leadingIcon = { Icon(painterResource(R.drawable.ic_manage_search), null) },
+            trailingIcon = if (probe.isEmpty()) {
+                null
+            } else {
+                {
+                    IconButton({
+                        probe = ""
+                        tryIt()
+                    }) { Icon(painterResource(R.drawable.ic_close), stringResource(androidx.appcompat.R.string.abc_searchview_description_clear)) }
+                }
+            },
+            singleLine = true,
+            keyboardOptions = KeyboardOptions(autoCorrectEnabled = false, keyboardType = KeyboardType.Uri),
+        )
+        tryResult?.let {
+            Text(
+                it,
+                Modifier.fillMaxWidth().padding(top = 8.dp).semantics { liveRegion = LiveRegionMode.Polite }.testTag(ROUTE_EDITOR_TRY_RESULT),
+                style = MaterialTheme.typography.bodyLarge,
+            )
+        }
+    }
+
+    /** Chips for common lists under a field holding [text]: checked while it holds the list; a tap adds or removes it. */
+    @Composable
+    private fun ListChips(lists: List<Pair<String, Int?>>, text: String, onText: (String) -> Unit) {
+        val locale = LocalConfiguration.current.locales[0]
+        val labels = lists.map { (entry, label) ->
+            label?.let { stringResource(it) } ?: Locale("", entry.substringAfter(':').substringAfter("category-").uppercase()).getDisplayCountry(locale)
+        }
+        val entries = text.listByLineOrComma()
+        EditorChips(
+            labels,
+            { lists[it].first in entries },
+            { index ->
+                val entry = lists[index].first
+                val others = entries.filter { it != entry }
+                onText((if (entry in entries) others else others + entry).joinToString("\n"))
+            },
+            Modifier.padding(top = 4.dp),
+            enabled = !reading,
+        )
+    }
+
+    private fun setOutbound(outbound: Long) = edit { copy(outbound = outbound) }.also { showOutbound() }
+
+    private fun openProfilePicker() {
+        val outbound = draft?.outbound ?: return
+        lifecycleScope.launch {
+            val selected = withContext(Dispatchers.IO) { ProfileManager.getProfile(outbound) }
+            pickProfile.launch(Intent(this@RouteSettingsActivity, ProfileSelectActivity::class.java).apply { selected?.let { putExtra(ProfileSelectActivity.EXTRA_SELECTED, it) } })
+        }
+    }
+
+    private fun openAppList() {
+        DataStore.routePackages = draft?.packages.orEmpty().joinToString("\n")
+        storeSeeded = true
+        pickApps.launch(Intent(this, AppListActivity::class.java))
+    }
+
+    private fun openJsonEditor() {
+        DataStore.serverConfig = draft?.config.orEmpty()
+        storeSeeded = true
+        editJson.launch(Intent(this, ConfigEditActivity::class.java))
     }
 
     private fun showJsonToRead() {
         MaterialAlertDialogBuilder(this)
             .setTitle(R.string.custom_config)
-            .setMessage(draft.config)
+            .setMessage(draft?.config)
             .setPositiveButton(android.R.string.ok, null)
             .show()
             .findViewById<TextView>(android.R.id.message)?.setTextIsSelectable(true)
     }
 
-    /** Opens or folds what few rules need: detected protocols, where traffic starts, rule DNS and custom JSON. */
-    private fun showMore(open: Boolean, animate: Boolean) {
-        if (animate) (binding.scroll.getChildAt(0) as ViewGroup).beginFold(binding.moreToggle)
-        binding.more.isVisible = open
-        binding.moreToggle.setText(if (open) R.string.route_editor_fewer else R.string.route_editor_more)
-        binding.moreToggle.setIconResource(if (open) R.drawable.ic_expand_less else R.drawable.ic_expand_more)
-    }
-
-    /** Chips for common lists under [field]: checked while the field holds the list, and tapping one adds or removes it. */
-    private fun offerLists(group: ChipGroup, field: EditText, lists: List<Pair<String, Int?>>) {
-        if (group.isNotEmpty()) return
-        val locale = ConfigurationCompat.getLocales(resources.configuration)[0] ?: Locale.getDefault()
-        for ((entry, label) in lists) {
-            val chip = ItemRouteListChipBinding.inflate(layoutInflater, group, false).root
-            chip.text = label?.let(::getString)
-                ?: Locale("", entry.substringAfter(':').substringAfter("category-").uppercase()).getDisplayCountry(locale)
-            chip.tag = entry
-            chip.setOnCheckedChangeListener { _, on ->
-                if (filling) return@setOnCheckedChangeListener
-                val entries = field.text?.toString().orEmpty().listByLineOrComma().filter { it != entry }
-                field.setText((if (on) entries + entry else entries).joinToString("\n"))
-                field.setSelection(field.length())
-            }
-            group.addView(chip)
-        }
-    }
-
-    private fun showLists() {
-        filling = true
-        for ((group, text) in listOf(binding.siteLists to draft.domains, binding.addressLists to draft.ip)) {
-            val entries = text.listByLineOrComma()
-            for (chip in group.children.filterIsInstance<Chip>()) chip.isChecked = chip.tag in entries
-        }
-        filling = false
-    }
-
     private fun showOutbound() {
-        filling = true
-        binding.outbound.check(
-            when (draft.outbound) {
-                0L -> R.id.to_proxy
-                -1L -> R.id.to_bypass
-                -2L -> R.id.to_block
-                else -> R.id.to_profile
-            },
-        )
-        filling = false
-        val outbound = draft.outbound
-        binding.dnsSection.isVisible = outbound >= 0L || draft.dnsThroughOutbound
-        if (outbound <= 0L) return binding.toProfile.setText(R.string.route_editor_profile)
+        val outbound = draft?.outbound ?: return
+        if (outbound <= 0L) {
+            profileName = null
+            return
+        }
         lifecycleScope.launch {
-            binding.toProfile.text = withContext(Dispatchers.IO) { RuleWords.outbound(this@RouteSettingsActivity, outbound) }
+            profileName = withContext(Dispatchers.IO) { RuleWords.outbound(this@RouteSettingsActivity, outbound) }
         }
     }
 
     private fun showApps() {
-        val packages = draft.packages
-        if (packages.isEmpty()) return binding.appsSummary.setText(R.string.route_editor_any_app)
+        val packages = draft?.packages.orEmpty()
+        if (packages.isEmpty()) {
+            appsSummary = getString(R.string.route_editor_any_app)
+            return
+        }
         lifecycleScope.launch {
-            binding.appsSummary.text = withContext(Dispatchers.Default) {
+            appsSummary = withContext(Dispatchers.Default) {
                 // A rule shown to read has no app list to open, so it names every app.
                 if (!reading) return@withContext RuleWords.apps(this@RouteSettingsActivity, packages)
                 PackageCache.awaitLoadSync()
@@ -383,42 +462,39 @@ class RouteSettingsActivity : ThemedActivity() {
         }
     }
 
-    private fun showJson() {
-        val lines = draft.config.lines().count { it.isNotBlank() }
-        binding.customJsonSummary.text = if (lines == 0) getString(androidx.preference.R.string.not_set) else resources.getQuantityString(R.plurals.config_lines, lines, lines)
-    }
-
-    /** After every edit: the chips, the sentence on top and the try field follow the draft. */
+    /** After every edit: the sentence on top, the Tailcat note and the try field follow the draft. */
     private fun changed() {
-        showLists()
         describing?.cancel()
-        val rule = draft.copy()
+        val rule = draft?.copy() ?: return
         describing = lifecycleScope.launch {
             delay(WORDS)
             val (summary, destination, color) = withContext(Dispatchers.Default) {
                 Triple(RuleWords.summary(this@RouteSettingsActivity, rule), RuleWords.outbound(this@RouteSettingsActivity, rule.outbound), RuleWords.outboundColor(this@RouteSettingsActivity, rule.outbound))
             }
-            showTailcat(withContext(Dispatchers.IO) { tailcatCheck(rule) }, rule)
-            val sentence = SpannableString(getString(R.string.route_editor_sentence, summary, destination))
-            val at = sentence.lastIndexOf(destination)
-            if (at >= 0) sentence.setSpan(ForegroundColorSpan(color), at, at + destination.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
-            binding.sentence.text = sentence
+            val check = withContext(Dispatchers.IO) { tailcatCheck(rule) }
+            // Under the destination: why Save refuses the rule, or, for a rule without apps, who the profile takes.
+            tailcatNote = check?.error?.let { it to true } ?: check?.takeIf { rule.packages.isEmpty() }?.let { getString(R.string.tailcat_rule_helper, it.profile.displayName()) to false }
+            sentence = buildAnnotatedString {
+                val text = getString(R.string.route_editor_sentence, summary, destination)
+                append(text)
+                val at = text.lastIndexOf(destination)
+                if (at >= 0) addStyle(SpanStyle(Color(color)), at, at + destination.length)
+            }
         }
         tryIt()
     }
 
     private fun tryIt() {
         trying?.cancel()
-        val text = binding.tryProbe.text?.toString().orEmpty().trim()
+        val text = probe.trim()
         if (text.isEmpty()) {
-            binding.tryResult.isVisible = false
+            tryResult = null
             return
         }
-        val rule = draft.copy(enabled = true)
+        val rule = draft?.copy(enabled = true) ?: return
         trying = lifecycleScope.launch {
             delay(TYPING)
-            binding.tryResult.text = withContext(Dispatchers.Default) { tryWords(rule, text) }
-            binding.tryResult.isVisible = true
+            tryResult = withContext(Dispatchers.Default) { tryWords(rule, text) }
         }
     }
 
@@ -445,9 +521,9 @@ class RouteSettingsActivity : ThemedActivity() {
     // [targetAs]: the Tailcat target's settings as the user confirmed them; the rule's write stores it only while they
     // still are.
     private fun save(targetAs: ByteArray? = null) {
+        val rule = draft?.copy() ?: return
         if (saving) return
         saving = true
-        val rule = draft.copy()
         lifecycleScope.launch {
             if (rule.domains.isBlank() && rule.ip.isBlank() && rule.port.isBlank() && rule.sourcePort.isBlank() && rule.network.isBlank() &&
                 rule.source.isBlank() && rule.protocol.isBlank() && rule.ruleset.isBlank() && rule.packages.isEmpty() && rule.config.isBlank()
@@ -496,20 +572,11 @@ class RouteSettingsActivity : ThemedActivity() {
         return TailcatCheck(profile, bean, outside, error)
     }
 
-    // Under the destination: why Save refuses the rule, or, for a rule without apps, who the profile takes.
-    private fun showTailcat(check: TailcatCheck?, rule: RuleEntity) {
-        val note = binding.tailcatNote
-        val text = check?.error ?: check?.takeIf { rule.packages.isEmpty() }?.let { getString(R.string.tailcat_rule_helper, it.profile.displayName()) }
-        note.isVisible = text != null
-        note.text = text
-        note.setTextColor(getColorAttr(if (check?.error != null) androidx.appcompat.R.attr.colorError else android.R.attr.textColorSecondary))
-    }
-
     private fun refuseForTailcat(check: TailcatCheck) {
         saving = false
         val dialog = MaterialAlertDialogBuilder(this).setTitle(R.string.error_title).setMessage(check.error).setPositiveButton(android.R.string.ok, null)
         // Only apps outside the list are fixed here; the exit node and custom JSON are the user's to change.
-        if (check.bean.exitNode == true && draft.config.isBlank() && check.outside.isNotEmpty()) {
+        if (check.bean.exitNode == true && draft?.config.isNullOrBlank() && check.outside.isNotEmpty()) {
             dialog.setNeutralButton(getString(R.string.tailcat_add_to_apps, check.profile.displayName())) { _, _ -> addToApps(check) }
         }
         dialog.show()
@@ -518,7 +585,7 @@ class RouteSettingsActivity : ThemedActivity() {
     // Adds the rule's other apps to the profile's list as it stands, then saves the rule. A profile changed since the
     // refusal showed it (a refresh, another editor) is checked again and asks again; nothing older is written back.
     private fun addToApps(check: TailcatCheck) {
-        val rule = draft.copy()
+        val rule = draft?.copy() ?: return
         lifecycleScope.launch {
             var refusal: String? = null
             var again: TailcatCheck? = null
@@ -565,7 +632,7 @@ class RouteSettingsActivity : ThemedActivity() {
 
     // Saves the rule while the target is still as [shown] showed it; checked again in the rule's write.
     private fun saveIfStill(shown: TailcatCheck) {
-        val rule = draft.copy()
+        val rule = draft?.copy() ?: return
         lifecycleScope.launch {
             val now = withContext(Dispatchers.IO) { tailcatCheck(rule) }
             val shownAs = KryoConverters.serialize(shown.bean)
@@ -603,44 +670,19 @@ class RouteSettingsActivity : ThemedActivity() {
             .show()
     }
 
-    override fun onCreateOptionsMenu(menu: Menu): Boolean {
-        // A rule shown to read has nothing to save or delete.
-        if (reading) return false
-        menuInflater.inflate(R.menu.profile_config_menu, menu)
-        // A rule not saved yet has nothing to delete; closing discards it, as in the group editor.
-        menu.findItem(R.id.action_delete)?.isVisible = intent.getLongExtra(EXTRA_ROUTE_ID, 0L) != 0L
-        return true
-    }
-
-    override fun onOptionsItemSelected(item: MenuItem): Boolean {
-        if (!::draft.isInitialized) return super.onOptionsItemSelected(item)
-        when (item.itemId) {
-            R.id.action_apply -> save()
-
-            R.id.action_delete -> {
-                val id = draft.id
-                if (id == 0L) return true.also { finish() }
-                MaterialAlertDialogBuilder(this)
-                    .setTitle(R.string.delete_route_prompt)
-                    .setPositiveButton(R.string.yes) { _, _ ->
-                        lifecycleScope.launch {
-                            withContext(Dispatchers.IO) { ProfileManager.deleteRule(id) }
-                            finish()
-                        }
-                    }
-                    .setNegativeButton(R.string.no, null)
-                    .show()
+    private fun confirmDelete() {
+        val id = draft?.id ?: return
+        if (id == 0L) return finish()
+        MaterialAlertDialogBuilder(this)
+            .setTitle(R.string.delete_route_prompt)
+            .setPositiveButton(R.string.yes) { _, _ ->
+                lifecycleScope.launch {
+                    withContext(Dispatchers.IO) { ProfileManager.deleteRule(id) }
+                    finish()
+                }
             }
-
-            else -> return super.onOptionsItemSelected(item)
-        }
-        return true
-    }
-
-    // The up button goes through Back, which asks before dropping changes.
-    override fun onSupportNavigateUp(): Boolean {
-        onBackPressedDispatcher.onBackPressed()
-        return true
+            .setNegativeButton(R.string.no, null)
+            .show()
     }
 
     companion object {
@@ -659,6 +701,7 @@ class RouteSettingsActivity : ThemedActivity() {
         private const val DRAFT = "draft"
         private const val ORIGINAL = "original"
         private const val MORE = "more"
+        private const val PROBE = "probe"
         private const val DRAFT_STORE = "draftStore"
         private const val WORDS = 120L
         private const val TYPING = 250L
@@ -668,3 +711,9 @@ class RouteSettingsActivity : ThemedActivity() {
         private val ADDRESS_LISTS = listOf("geoip:private" to R.string.route_words_local_network, "geoip:cn" to null, "geoip:ir" to null, "geoip:ru" to null)
     }
 }
+
+/** Test tags of the rule editor: the Tailcat note, the apps row, the try field and its answer. */
+const val ROUTE_EDITOR_TAILCAT_NOTE = "route_editor_tailcat_note"
+const val ROUTE_EDITOR_APPS = "route_editor_apps"
+const val ROUTE_EDITOR_TRY = "route_editor_try"
+const val ROUTE_EDITOR_TRY_RESULT = "route_editor_try_result"

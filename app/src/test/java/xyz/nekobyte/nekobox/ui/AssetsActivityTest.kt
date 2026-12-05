@@ -35,14 +35,14 @@ class AssetsActivityTest {
         try {
             val activity = controller.get()
             shadowOf(Looper.getMainLooper()).idle()
-            val shown = activity.adapter.assets.toList()
+            val shown = activity.assets
             File(activity.getExternalFilesDir(null) ?: activity.filesDir, "custom.db").writeText("")
 
-            thread { activity.adapter.reloadAssets() }.join()
-            assertEquals(shown, activity.adapter.assets)
+            thread { activity.reloadAssets() }.join()
+            assertEquals(shown, activity.assets)
 
             shadowOf(Looper.getMainLooper()).idle()
-            assertTrue(activity.adapter.assets.any { it.name == "custom.db" })
+            assertTrue(activity.assets.any { it.file.name == "custom.db" })
         } finally {
             controller.pause().stop().destroy()
         }

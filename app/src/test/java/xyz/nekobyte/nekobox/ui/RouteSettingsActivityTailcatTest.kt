@@ -7,12 +7,19 @@ import android.content.Intent
 import android.os.Looper
 import android.widget.TextView
 import androidx.appcompat.app.AlertDialog
+import androidx.compose.ui.test.hasContentDescription
+import androidx.compose.ui.test.hasSetTextAction
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.junit4.v2.createEmptyComposeRule
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTextReplacement
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Before
+import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.Robolectric
@@ -21,7 +28,6 @@ import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.android.controller.ActivityController
 import org.robolectric.annotation.Config
-import org.robolectric.fakes.RoboMenuItem
 import org.robolectric.shadows.ShadowDialog
 import xyz.nekobyte.nekobox.R
 import xyz.nekobyte.nekobox.database.ProfileDatabase
@@ -40,6 +46,9 @@ import xyz.nekobyte.nekobox.utils.PackageCache
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35], application = Application::class)
 class RouteSettingsActivityTailcatTest {
+    @get:Rule
+    val compose = createEmptyComposeRule()
+
     private val originalRunner = TailcatTools.runner
     private lateinit var controller: ActivityController<RouteSettingsActivity>
 
@@ -85,8 +94,7 @@ class RouteSettingsActivityTailcatTest {
     private fun openAndRefuse(rule: RuleEntity): AlertDialog {
         val intent = Intent(RuntimeEnvironment.getApplication(), RouteSettingsActivity::class.java).putExtra(RouteSettingsActivity.EXTRA_ROUTE_ID, rule.id)
         controller = Robolectric.buildActivity(RouteSettingsActivity::class.java, intent).setup()
-        idle()
-        controller.get().onOptionsItemSelected(RoboMenuItem(R.id.action_apply))
+        save()
         await("the refusal") { (ShadowDialog.getLatestDialog() as? AlertDialog)?.getButton(DialogInterface.BUTTON_NEUTRAL)?.text == app.getString(R.string.tailcat_add_to_apps, "Mac") }
         return ShadowDialog.getLatestDialog() as AlertDialog
     }
@@ -115,7 +123,7 @@ class RouteSettingsActivityTailcatTest {
         assertRuleKept(rule)
         // Dismissed, then Save again: the rule's write itself finds the target gone.
         gone.dismiss()
-        controller.get().onOptionsItemSelected(RoboMenuItem(R.id.action_apply))
+        save()
         awaitDialog(app.getString(R.string.route_target_gone), gone)
         assertRuleKept(rule)
     }
@@ -154,6 +162,30 @@ class RouteSettingsActivityTailcatTest {
         question.getButton(DialogInterface.BUTTON_POSITIVE).performClick()
         awaitDialog(app.getString(R.string.route_target_gone), question)
         assertRuleKept(rule)
+    }
+
+    // Save in the bar, once the rule has loaded.
+    private fun save() {
+        val apply = hasContentDescription(app.getString(R.string.apply))
+        compose.waitUntil(10_000) { compose.onAllNodes(apply).fetchSemanticsNodes().isNotEmpty() }
+        compose.onNode(apply).performClick()
+    }
+
+    // Back with a change asks before leaving; the change stays unsaved meanwhile.
+    @Test
+    fun backWithAChangeAsksFirst() {
+        val rule = ConfigBuilderTestEnv.io { RuleEntity(name = "Port", enabled = true, port = "8443").apply { id = ProfileDatabase.rulesDao.createRule(this) } }
+        val intent = Intent(RuntimeEnvironment.getApplication(), RouteSettingsActivity::class.java).putExtra(RouteSettingsActivity.EXTRA_ROUTE_ID, rule.id)
+        controller = Robolectric.buildActivity(RouteSettingsActivity::class.java, intent).setup()
+        val ports = hasText(app.getString(R.string.route_editor_ports)) and hasSetTextAction()
+        compose.waitUntil(10_000) { compose.onAllNodes(ports).fetchSemanticsNodes().isNotEmpty() }
+        compose.onNode(ports).performTextReplacement("9443")
+        compose.waitForIdle()
+        controller.get().onBackPressedDispatcher.onBackPressed()
+        idle()
+        assertFalse(controller.get().isFinishing)
+        assertEquals(app.getString(R.string.unsaved_changes_prompt), shadowOf(ShadowDialog.getLatestDialog() as AlertDialog).title)
+        assertEquals("8443", ConfigBuilderTestEnv.io { ProfileDatabase.rulesDao.getById(rule.id) }?.port)
     }
 
     private fun idle() = shadowOf(Looper.getMainLooper()).idle()

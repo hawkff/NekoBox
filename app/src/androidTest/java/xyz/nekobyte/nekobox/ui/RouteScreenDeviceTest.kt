@@ -6,9 +6,7 @@ import android.app.Instrumentation
 import android.content.Intent
 import android.os.Build
 import android.os.SystemClock
-import android.view.View
-import android.widget.EditText
-import android.widget.TextView
+import android.view.accessibility.AccessibilityNodeInfo
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsNode
 import androidx.compose.ui.semantics.SemanticsProperties
@@ -18,6 +16,7 @@ import androidx.compose.ui.test.SemanticsNodeInteraction
 import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.hasAnyDescendant
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasTestTag
@@ -27,9 +26,11 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTextReplacement
+import androidx.lifecycle.Lifecycle
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
@@ -54,13 +55,18 @@ import xyz.nekobyte.nekobox.database.ProxyGroup
 import xyz.nekobyte.nekobox.database.RoutingProfiles
 import xyz.nekobyte.nekobox.database.RuleEntity
 import xyz.nekobyte.nekobox.ui.compose.APP_BAR
+import xyz.nekobyte.nekobox.ui.compose.EDITOR_FORM
+import xyz.nekobyte.nekobox.ui.compose.EDITOR_MORE
+import xyz.nekobyte.nekobox.ui.compose.EDITOR_SENTENCE
 import xyz.nekobyte.nekobox.ui.compose.GLASS_BAR
 import xyz.nekobyte.nekobox.ui.compose.Highlighted
+import java.io.File
 
 /**
  * The Routing screen says where traffic goes with the core's own matching; Global mode and Split tunneling lead it, a
  * screen reader moves and removes rules through actions, its options are a page of it that the Settings search opens,
- * and the local API opens it, its routing profiles and its rule sets. The editor makes the rule it shows.
+ * and the local API opens it, its routing profiles and its rule sets. The editor makes the rule it shows and asks
+ * before dropping changes; Routing profiles switch, and Rule sets remove an imported file.
  */
 @RunWith(AndroidJUnit4::class)
 class RouteScreenDeviceTest {
@@ -287,26 +293,20 @@ class RouteScreenDeviceTest {
     @Test
     fun theEditorMakesTheRuleItDescribes() {
         val intent = Intent(context, RouteSettingsActivity::class.java).putExtra(RouteSettingsActivity.EXTRA_DOMAIN, "example.net")
-        ActivityScenario.launch<RouteSettingsActivity>(intent).use { scenario ->
-            settle()
-            lateinit var root: View
-            scenario.onActivity { root = it.window.decorView }
+        ActivityScenario.launch<RouteSettingsActivity>(intent).use {
+            editorLoaded()
             // A rule without detected protocols, sources, rule DNS or custom JSON keeps them folded.
-            instrumentation.runOnMainSync {
-                assertEquals(View.GONE, root.findViewById<View>(R.id.more).visibility)
-                root.findViewById<View>(R.id.more_toggle).performClick()
-            }
+            field(R.string.route_editor_protocols).assertDoesNotExist()
+            compose.onNodeWithTag(EDITOR_MORE).performScrollTo().performClick()
             settle()
-            instrumentation.runOnMainSync {
-                assertEquals(View.VISIBLE, root.findViewById<View>(R.id.more).visibility)
-                root.findViewById<EditText>(R.id.name).setText(names[2])
-                root.findViewById<View>(R.id.to_block).performClick()
-                root.findViewById<EditText>(R.id.try_probe).setText("www.example.net")
-            }
+            field(R.string.route_editor_protocols).assertExists()
+            field(R.string.route_editor_name).performTextReplacement(names[2])
+            compose.onNode(hasText(context.getString(R.string.route_block)) and hasClickAction() and hasAnyAncestor(hasTestTag(EDITOR_FORM))).performScrollTo().performClick()
+            compose.onNodeWithTag(ROUTE_EDITOR_TRY).performTextReplacement("www.example.net")
             settle()
-            assertEquals(context.getString(R.string.route_editor_sentence, "example.net", context.getString(R.string.route_block)), editorText(root, R.id.sentence))
-            assertEquals(context.getString(R.string.route_editor_try_catches), editorText(root, R.id.try_result))
-            instrumentation.runOnMainSync { root.findViewById<View>(R.id.action_apply).performClick() }
+            assertEquals(context.getString(R.string.route_editor_sentence, "example.net", context.getString(R.string.route_block)), text(EDITOR_SENTENCE))
+            assertEquals(context.getString(R.string.route_editor_try_catches), text(ROUTE_EDITOR_TRY_RESULT))
+            compose.onNodeWithContentDescription(context.getString(R.string.apply)).performClick()
             settle()
         }
         val made = ProfileDatabase.rulesDao.allRules().single { it.name == names[2] }
@@ -327,26 +327,21 @@ class RouteScreenDeviceTest {
             .putExtra(RouteSettingsActivity.EXTRA_RULE_SET, provider.id).putExtra(RouteSettingsActivity.EXTRA_RULE_INDEX, 0)
             .putExtra(RouteSettingsActivity.EXTRA_RULE_HASH, RoutingProfiles.storedRules(provider.id)[1].hashCode())
         try {
-            ActivityScenario.launch<RouteSettingsActivity>(intent).use { scenario ->
+            ActivityScenario.launch<RouteSettingsActivity>(intent).use {
+                editorLoaded()
+                // Its text can be read and selected, not changed.
+                field(R.string.route_editor_sites).assert(hasText(rule.domains)).assert(SemanticsMatcher.expectValue(SemanticsProperties.IsEditable, false))
+                // A choice does nothing.
+                compose.onNode(hasText(context.getString(R.string.route_proxy)) and hasAnyAncestor(hasTestTag(EDITOR_FORM))).performScrollTo().performClick()
                 settle()
-                lateinit var root: View
-                scenario.onActivity { root = it.window.decorView }
-                instrumentation.runOnMainSync {
-                    val sites = root.findViewById<EditText>(R.id.sites)
-                    assertEquals(rule.domains, sites.text.toString())
-                    assertFalse(sites.onCheckIsTextEditor())
-                    assertTrue(sites.isTextSelectable)
-                    assertFalse(sites.isSaveEnabled)
-                    assertFalse(root.findViewById<View>(R.id.to_proxy).isClickable)
-                    assertFalse(root.findViewById<View>(R.id.apps).isClickable)
-                    // Every app by name, as there is no list to open.
-                    assertEquals(label, root.findViewById<TextView>(R.id.apps_summary).text.toString())
-                    assertEquals(null, root.findViewById<View>(R.id.action_apply))
-                    root.findViewById<EditText>(R.id.try_probe).setText("www.example.net")
-                }
+                assertTrue(text(EDITOR_SENTENCE).endsWith(context.getString(R.string.route_block)))
+                // Every app by name, as there is no list to open.
+                compose.onNodeWithTag(ROUTE_EDITOR_APPS).assert(hasText(label)).assert(SemanticsMatcher.keyNotDefined(SemanticsActions.OnClick))
+                compose.onNodeWithContentDescription(context.getString(R.string.apply)).assertDoesNotExist()
+                compose.onNodeWithTag(ROUTE_EDITOR_TRY).performTextReplacement("www.example.net")
                 settle()
                 // Try it checks the rule shown: it catches the site for its app only.
-                assertEquals(context.getString(R.string.route_editor_try_maybe, label), editorText(root, R.id.try_result))
+                assertEquals(context.getString(R.string.route_editor_try_maybe, label), text(ROUTE_EDITOR_TRY_RESULT))
             }
         } finally {
             RoutingProfiles.list().filter { it.id !in before }.forEach { RoutingProfiles.delete(it.id) }
@@ -358,12 +353,81 @@ class RouteScreenDeviceTest {
     fun aRuleThatUsesAFoldedFieldOpensWithItShown() {
         val rule = ProfileDatabase.rulesDao.allRules().single { it.name == names[4] }
         val intent = Intent(context, RouteSettingsActivity::class.java).putExtra(RouteSettingsActivity.EXTRA_ROUTE_ID, rule.id)
+        ActivityScenario.launch<RouteSettingsActivity>(intent).use {
+            editorLoaded()
+            field(R.string.route_editor_protocols).assert(hasText("tls"))
+        }
+    }
+
+    // Leaving with changes asks first; No leaves them unsaved.
+    @Test
+    fun leavingTheEditorWithChangesAsksFirst() {
+        val rule = ProfileDatabase.rulesDao.allRules().single { it.name == names[1] }
+        val intent = Intent(context, RouteSettingsActivity::class.java).putExtra(RouteSettingsActivity.EXTRA_ROUTE_ID, rule.id)
         ActivityScenario.launch<RouteSettingsActivity>(intent).use { scenario ->
+            editorLoaded()
+            field(R.string.route_editor_ports).performTextReplacement("9443")
             settle()
-            scenario.onActivity {
-                assertEquals(View.VISIBLE, it.findViewById<View>(R.id.more).visibility)
-                assertEquals("tls", it.findViewById<EditText>(R.id.protocols).text.toString())
+            field(R.string.route_editor_ports).assert(hasText("9443"))
+            scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }
+            settle()
+            scenario.onActivity { assertFalse(it.isFinishing) }
+            // Yes, No, Cancel: No leaves without saving.
+            clickDialogButton("android:id/button2")
+            await("the editor to close") { scenario.state == Lifecycle.State.DESTROYED }
+        }
+        assertEquals("8443", ProfileDatabase.rulesDao.getById(rule.id)?.port)
+    }
+
+    // Routing profiles: a saved one lists its rules, and its menu puts it in use.
+    @Test
+    fun aRoutingProfileShowsItsRulesAndItsMenuSwitchesToIt() {
+        val before = RoutingProfiles.list().map { it.id }.toSet()
+        val active = RoutingProfiles.activeId
+        val rules = JSONArray().put(BackupFormatV2.encodeRule(RuleEntity(name = names[5], enabled = true, domains = "domain:example.net", outbound = -2)))
+        val profile = runBlocking { RoutingProfiles.store(RoutingProfiles.Profile(0L, "Route test profile", JSONObject().put("rules", rules), "")) }
+        try {
+            ActivityScenario.launch(RoutingProfilesActivity::class.java).use {
+                compose.waitUntil(10_000) { compose.onAllNodes(hasTestTag(ROUTING_PROFILE)).fetchSemanticsNodes().isNotEmpty() }
+                val row = hasTestTag(ROUTING_PROFILE) and hasText("Route test profile")
+                compose.onNodeWithTag(ROUTING_PROFILES_LIST).performScrollToNode(row)
+                compose.onNode(row).assert(hasText(context.resources.getQuantityString(R.plurals.routing_profile_rules, 1, 1))).performClick()
+                compose.onNodeWithText(context.getString(R.string.routing_profile_switch)).performClick()
+                settle()
+                assertEquals(profile.id, RoutingProfiles.activeId)
+                compose.onNode(row).assert(hasText(context.getString(R.string.routing_profile_active, context.resources.getQuantityString(R.plurals.routing_profile_rules, 1, 1))))
             }
+        } finally {
+            runBlocking {
+                if (RoutingProfiles.activeId == profile.id) RoutingProfiles.list().firstOrNull { it.id == active }?.let { RoutingProfiles.switchTo(it.id) } ?: RoutingProfiles.switchToOwn()
+                RoutingProfiles.list().filter { it.id !in before }.forEach { RoutingProfiles.delete(it.id) }
+            }
+        }
+    }
+
+    // Rule sets: the two databases the app updates, and another one, which a screen reader removes with Undo first.
+    @Test
+    fun ruleSetsListTheDatabasesAndAScreenReaderRemovesAnImportedOne() {
+        val folder = context.getExternalFilesDir(null) ?: context.filesDir
+        val custom = File(folder, "route-test.db").apply { writeText("") }
+        try {
+            ActivityScenario.launch(AssetsActivity::class.java).use {
+                compose.waitUntil(10_000) { compose.onAllNodes(hasTestTag(RULE_SET)).fetchSemanticsNodes().size >= 3 }
+                for (name in listOf("geoip.db", "geosite.db")) {
+                    val row = hasTestTag(RULE_SET) and hasAnyDescendant(hasText(name))
+                    compose.onNode(hasText(name) and hasAnyAncestor(row), useUnmergedTree = true).assertExists()
+                    compose.onNode(hasText(context.getString(R.string.group_update)) and hasAnyAncestor(row), useUnmergedTree = true).assertExists()
+                }
+                compose.onNodeWithTag(RULE_SETS_LIST).performScrollToNode(hasText("route-test.db"))
+                val row = compose.onNode(hasAnyDescendant(hasText("route-test.db")) and SemanticsMatcher.keyIsDefined(SemanticsActions.CustomActions), useUnmergedTree = true)
+                val remove = row.fetchSemanticsNode().config[SemanticsActions.CustomActions].single { it.label == context.getString(R.string.delete) }
+                compose.runOnUiThread { assertTrue(remove.action()) }
+                compose.waitUntil(5_000) { compose.onAllNodes(hasText("route-test.db")).fetchSemanticsNodes().isEmpty() }
+                // Kept for Undo until the snackbar goes, then deleted.
+                await("the file's removal", 15_000) { !custom.exists() }
+            }
+        } finally {
+            custom.delete()
         }
     }
 
@@ -377,6 +441,16 @@ class RouteScreenDeviceTest {
         compose.waitUntil(10_000) { compose.onAllNodes(hasTestTag(ROUTE_RULE) or hasTestTag(ROUTE_FALLBACK)).fetchSemanticsNodes().isNotEmpty() }
         compose.onNodeWithTag(ROUTE_TRAFFIC).assertIsDisplayed()
         block(scenario)
+    }
+
+    private fun editorLoaded() = compose.waitUntil(10_000) { compose.onAllNodes(hasTestTag(EDITOR_SENTENCE)).fetchSemanticsNodes().isNotEmpty() }
+
+    // A text field by its label, editable or shown to read.
+    private fun field(label: Int) = compose.onNode(hasText(context.getString(label)) and SemanticsMatcher.keyIsDefined(SemanticsProperties.EditableText))
+
+    private fun clickDialogButton(id: String) {
+        await("the dialog") { instrumentation.uiAutomation.rootInActiveWindow?.findAccessibilityNodeInfosByViewId(id)?.isNotEmpty() == true }
+        instrumentation.uiAutomation.rootInActiveWindow.findAccessibilityNodeInfosByViewId(id).single().performAction(AccessibilityNodeInfo.ACTION_CLICK)
     }
 
     private fun ruleMatcher(name: String) = hasTestTag(ROUTE_RULE) and hasContentDescription(name, substring = true)
@@ -446,12 +520,6 @@ class RouteScreenDeviceTest {
             instrumentation.removeMonitor(monitor)
         }
         return intent
-    }
-
-    private fun editorText(root: View, id: Int): String {
-        var text = ""
-        instrumentation.runOnMainSync { text = root.findViewById<TextView>(id).text.toString() }
-        return text
     }
 
     private fun settle() {

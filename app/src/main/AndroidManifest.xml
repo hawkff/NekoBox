@@ -284,7 +284,8 @@
             android:configChanges="uiMode" />
         <activity
             android:name="xyz.nekobyte.nekobox.ui.RouteSettingsActivity"
-            android:configChanges="uiMode" />
+            android:configChanges="uiMode"
+            android:windowSoftInputMode="adjustResize" />
         <activity
             android:name="xyz.nekobyte.nekobox.ui.AssetsActivity"
             android:configChanges="uiMode" />
