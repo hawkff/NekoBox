@@ -64,7 +64,8 @@ class TailscaleEditorViewModelTest {
         TailscaleEditorViewModel.reset = { throw TailscaleResetIncomplete("B", IOException("cleanup")) }
         val model = model()
         model.resetIdentity()
-        until { model.resets.value != null }
+        // The outcome is published before the job's finally clears busy; the second reset needs both.
+        until { model.resets.value != null && !model.busy.value }
         assertEquals("B", model.target?.marker)
         assertTrue(model.resets.value is TailscaleEditorViewModel.ResetOutcome.Incomplete)
         // A refused reset leaves the node as it was.
