@@ -739,6 +739,13 @@ class MainActivity :
         return true
     }
 
+    /** Routing, at [setting] (on its options page unless it is Split tunneling), or its options page for none. */
+    fun showRoutingSetting(setting: String?) {
+        displayFragmentWithId(R.id.nav_route)
+        supportFragmentManager.executePendingTransactions()
+        (currentScreen() as? RouteFragment)?.showSetting(setting)
+    }
+
     /** DataStore.serviceState as it changes, for Compose screens. */
     val serviceStates = MutableStateFlow(BaseService.State.Idle)
 

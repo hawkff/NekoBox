@@ -107,6 +107,15 @@ class SettingsScreenTest {
         compose.waitForIdle()
     }
 
+    /** Routing on show; with [options], at its options page. */
+    private fun routing(options: Boolean = false) {
+        controller = Robolectric.buildActivity(FragmentActivity::class.java).setup()
+        val screen = RouteFragment()
+        activity.supportFragmentManager.beginTransaction().add(android.R.id.content, screen).commitNow()
+        if (options) screen.showSetting(null)
+        compose.waitForIdle()
+    }
+
     // Lists compose only the rows in view.
     private fun inView(matcher: SemanticsMatcher): SemanticsNodeInteraction {
         compose.onNode(hasTestTag(SETTINGS_LIST)).performScrollToNode(matcher)
@@ -134,11 +143,21 @@ class SettingsScreenTest {
         }
     }
 
+    /** Routing options show every routing setting but Split tunneling, which is on the Routing screen above them. */
+    @Test
+    fun routingOptionsShowTheirRowsButSplitTunneling() {
+        routing(options = true)
+        val followers = setOf(Key.RULES_GEOSITE_URL, Key.RULES_GEOIP_URL)
+        val rows = readSettingsSchema(app, R.xml.settings_route).filter { it.key !in followers && it.key != Key.PROXY_APPS }
+        for (row in rows) inView(hasText(row.title)).assertExists()
+        compose.onNode(hasText(app.getString(R.string.split_tunneling))).assertDoesNotExist()
+    }
+
     @Test
     fun splitTunnelingsBodyOpensTheAppListAndItsSwitchOnlyToggles() {
         DataStore.proxyApps = false
         DataStore.individual = ""
-        settings(R.string.settings_routing)
+        routing()
         // The body opens the list and leaves the setting alone.
         compose.onNode(hasText(app.getString(R.string.split_tunneling)) and hasClickAction() and SemanticsMatcher.keyNotDefined(SemanticsProperties.Role)).performClick()
         assertTrue(startedAppList())
@@ -411,7 +430,7 @@ class SettingsScreenTest {
     @Test
     fun aHiddenRowShowsWhenTheSettingItFollowsAllowsIt() {
         DataStore.rulesProvider = 0
-        settings(R.string.settings_routing)
+        routing(options = true)
         inView(hasText(app.getString(R.string.route_rules_provider)))
         compose.onNode(hasText(app.getString(R.string.rules_geosite_url))).assertDoesNotExist()
         DataStore.rulesProvider = 4

@@ -85,8 +85,8 @@
     <string name="settings_connection_summary">Auto-connect, service mode, TUN, MTU, reconnect behavior</string>
     <string name="settings_protection">Leak protection</string>
     <string name="settings_protection_summary">Kill switch, WebRTC, always-on VPN, battery, GPS spoofing</string>
-    <string name="settings_routing">Routing</string>
-    <string name="settings_route_summary">Split tunneling, LAN bypass, sniffing, IPv6, rule sets</string>
+    <string name="routing_options">Routing options</string>
+    <string name="routing_options_summary">LAN bypass, sniffing, IPv6, rule sets</string>
     <string name="settings_dns_summary">Remote and direct DNS, domain strategy, FakeDNS, hosts</string>
     <string name="settings_inbound_summary">Local proxy port, LAN access, authentication</string>
     <string name="settings_tls_summary">Certificate checks, TLS version, fragmentation</string>
@@ -214,6 +214,15 @@
     <string name="split_tunneling">Split tunneling</string>
     <string name="split_tunneling_summary">Choose which apps use the VPN. With no apps chosen, turning it on opens the app list.</string>
     <string name="split_tunneling_choose_apps">Choose apps</string>
+    <string name="split_tunneling_off">Off</string>
+    <plurals name="split_tunneling_only">
+        <item quantity="one">Only %d app uses the VPN</item>
+        <item quantity="other">Only %d apps use the VPN</item>
+    </plurals>
+    <plurals name="split_tunneling_skip">
+        <item quantity="one">%d app skips the VPN</item>
+        <item quantity="other">%d apps skip the VPN</item>
+    </plurals>
     <string name="off">Off</string>
     <string name="search_apps">Search…</string>
     <string name="invert_selections">Invert selections</string>
@@ -965,6 +974,7 @@
     <string name="webdav_pick_backup">Choose a backup to restore</string>
     <string name="webdav_settings_changed">WebDAV settings changed elsewhere; reopen to edit.</string>
     <string name="global_mode">Global mode</string>
+    <string name="global_mode_summary">Skips your routing rules. Split tunneling, LAN bypass and Tailscale, Tailcat and Nebula routes still apply.</string>
     <string name="mux_preference">Multiplex</string>
     <string name="padding">Padding</string>
     <string name="network_change_reset_connections">Reset connections on network change</string>
@@ -1175,8 +1185,6 @@
     <string name="route_empty">Rules send chosen sites, addresses and apps somewhere other than the proxy, or block them.</string>
     <string name="route_fallback_title">Everything else</string>
     <string name="route_fallback_summary">Goes through the selected profile</string>
-    <string name="route_global_notice">Global mode is on, so these rules are skipped and everything goes through the selected profile.</string>
-    <string name="route_global_off">Turn off</string>
     <string name="route_rules_mine">My rules</string>
     <string name="route_rules_mine_unused">Your own rules. They aren\'t in use while %1$s\'s rules are.</string>
     <string name="route_rules_from_unused">%1$s sent these rules to run in this app. They aren\'t in use, so your own rules decide where traffic goes.</string>

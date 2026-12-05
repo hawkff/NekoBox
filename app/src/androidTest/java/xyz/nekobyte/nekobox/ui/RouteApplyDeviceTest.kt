@@ -1,0 +1,168 @@
+package xyz.nekobyte.nekobox.ui
+
+import android.Manifest
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
+import android.os.Build
+import android.os.ParcelFileDescriptor
+import android.os.SystemClock
+import android.widget.TextView
+import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.junit4.v2.createEmptyComposeRule
+import androidx.compose.ui.test.performClick
+import androidx.test.core.app.ActivityScenario
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.platform.app.InstrumentationRegistry
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.runBlocking
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import xyz.nekobyte.nekobox.Key
+import xyz.nekobyte.nekobox.NekoBox
+import xyz.nekobyte.nekobox.R
+import xyz.nekobyte.nekobox.database.DataStore
+import xyz.nekobyte.nekobox.database.GroupManager
+import xyz.nekobyte.nekobox.database.ProfileDatabase
+import xyz.nekobyte.nekobox.database.ProfileManager
+import xyz.nekobyte.nekobox.database.ProxyGroup
+import xyz.nekobyte.nekobox.database.RuleEntity
+import xyz.nekobyte.nekobox.fmt.socks.SOCKSBean
+import java.io.File
+
+/**
+ * The Apply contract on the Routing screen, with the VPN running: Global mode changed on the screen is saved at once,
+ * but the running VPN keeps its config until Apply; after Apply it runs a new one that shows the change. The config the
+ * service builds is read from the size it logs (cache/neko.log): a rule with many sites makes Global mode's config, which
+ * skips the rules, clearly smaller.
+ */
+@RunWith(AndroidJUnit4::class)
+class RouteApplyDeviceTest {
+    @get:Rule
+    val compose = createEmptyComposeRule()
+
+    private val instrumentation = InstrumentationRegistry.getInstrumentation()
+    private val context = instrumentation.targetContext
+    private val log = File(context.cacheDir, "neko.log")
+    private var group = 0L
+    private var savedProxy = 0L
+    private var savedMode = ""
+    private var savedGlobalMode = false
+    private var savedLogLevel = 0
+    private var savedAsk = true
+
+    @Before
+    fun setUp() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) shell("pm grant ${context.packageName} ${Manifest.permission.POST_NOTIFICATIONS}")
+        shell("appops set ${context.packageName} ACTIVATE_VPN allow")
+        savedProxy = DataStore.selectedProxy
+        savedMode = DataStore.serviceMode
+        savedGlobalMode = DataStore.globalMode
+        savedLogLevel = DataStore.logLevel
+        savedAsk = DataStore.askForBackgroundUse
+        runBlocking(Dispatchers.IO) {
+            group = GroupManager.createGroup(ProxyGroup(name = "Routing apply check")).id
+            // Nothing listens on the port; the VPN connects without using the server.
+            val profile = ProfileManager.createProfile(
+                group,
+                SOCKSBean().apply {
+                    name = "Routing apply check"
+                    serverAddress = "127.0.0.1"
+                    serverPort = 9
+                },
+            )
+            ProfileManager.createRule(RuleEntity(name = RULE, enabled = true, domains = (1..60).joinToString("\n") { "domain:apply-check-$it.example" }, outbound = -2))
+            DataStore.selectedProxy = profile.id
+            DataStore.serviceMode = Key.MODE_VPN
+            DataStore.globalMode = false
+            // The service process logs the size of each config it builds once logs are on when it starts.
+            DataStore.logLevel = 1
+            // A connected app on screen asks for background use, and that dialog would cover the snackbar.
+            DataStore.askForBackgroundUse = false
+            DataStore.configurationStore.awaitWrites()
+        }
+    }
+
+    @After
+    fun tearDown() {
+        NekoBox.stopService()
+        runCatching { await("VPN stopped", 30_000) { !vpnConnected() } }
+        runBlocking(Dispatchers.IO) {
+            ProfileDatabase.rulesDao.allRules().filter { it.name == RULE }.forEach { ProfileManager.deleteRule(it.id) }
+            GroupManager.deleteGroup(group)
+            DataStore.selectedProxy = savedProxy
+            DataStore.serviceMode = savedMode
+            DataStore.globalMode = savedGlobalMode
+            DataStore.logLevel = savedLogLevel
+            DataStore.askForBackgroundUse = savedAsk
+            DataStore.configurationStore.awaitWrites()
+        }
+        shell("appops set ${context.packageName} ACTIVATE_VPN default")
+    }
+
+    @Test
+    fun globalModeReachesTheRunningVpnOnlyOnApply() {
+        NekoBox.startService(byUser = false)
+        await("VPN connected", 60_000) { vpnConnected() && configs().isNotEmpty() }
+        val withRules = configs().last()
+        ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+            await("the screen sees the VPN", 20_000) { DataStore.serviceState.connected }
+            scenario.onActivity { it.displayFragmentWithId(R.id.nav_route) }
+            compose.waitUntil(10_000) { compose.onAllNodes(hasTestTag(ROUTE_TRAFFIC)).fetchSemanticsNodes().isNotEmpty() }
+
+            val withoutRules = switchAndApply(scenario, on = true)
+            assertTrue("Global mode's config $withoutRules is not smaller than $withRules", withoutRules < withRules - 1000)
+
+            val again = switchAndApply(scenario, on = false)
+            assertTrue("the rules' config $again is not back near $withRules", again > withoutRules + 1000)
+        }
+    }
+
+    // Flips Global mode on the screen: saved, but the service builds nothing until Apply; then it builds one config,
+    // whose size is returned.
+    private fun switchAndApply(scenario: ActivityScenario<MainActivity>, on: Boolean): Int {
+        val built = configs().size
+        compose.onNode(hasText(context.getString(R.string.global_mode)) and hasAnyAncestor(hasTestTag(ROUTE_TRAFFIC))).performClick()
+        compose.waitForIdle()
+        assertEquals(on, DataStore.globalMode)
+        // Well within the snackbar's time on screen.
+        SystemClock.sleep(1_500)
+        assertEquals("the VPN reloaded before Apply", built, configs().size)
+        assertTrue(vpnConnected())
+        scenario.onActivity { activity ->
+            val action = activity.findViewById<TextView>(com.google.android.material.R.id.snackbar_action)
+            assertEquals(context.getString(R.string.apply), action.text.toString())
+            action.performClick()
+        }
+        await("a config built after Apply", 60_000) { configs().size > built && vpnConnected() }
+        return configs().last()
+    }
+
+    /** The size of every config the service built since it started, oldest first. */
+    private fun configs() = if (log.isFile) CONFIG.findAll(log.readText()).map { it.groupValues[1].toInt() }.toList() else emptyList()
+
+    private fun vpnConnected() = context.getSystemService(ConnectivityManager::class.java).run {
+        allNetworks.any { getNetworkCapabilities(it)?.hasTransport(NetworkCapabilities.TRANSPORT_VPN) == true }
+    }
+
+    private fun await(what: String, timeoutMs: Long, condition: () -> Boolean) {
+        val deadline = SystemClock.elapsedRealtime() + timeoutMs
+        while (!condition()) {
+            check(SystemClock.elapsedRealtime() < deadline) { "timed out waiting for $what" }
+            SystemClock.sleep(200)
+        }
+    }
+
+    private fun shell(command: String) = ParcelFileDescriptor.AutoCloseInputStream(instrumentation.uiAutomation.executeShellCommand(command)).use { String(it.readBytes()) }
+
+    private companion object {
+        const val RULE = "Routing apply check"
+        val CONFIG = Regex("config_bytes=(\\d+)")
+    }
+}

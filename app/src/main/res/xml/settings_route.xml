@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- A Settings page, opened from its row (screen_route) in global_preferences.xml. -->
+<!-- Routing options, a page of the Routing screen, registered by its row (screen_route) in global_preferences.xml.
+     Split tunneling shows on the Routing screen itself. -->
 <PreferenceScreen xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:app="http://schemas.android.com/apk/res-auto">
     <xyz.nekobyte.nekobox.ui.TwoTargetSwitchPreference
