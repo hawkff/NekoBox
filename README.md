@@ -139,7 +139,9 @@ Proposed links appear in the group settings. The app starts using one after you 
 
 ## Routing
 
-Routing rules, on the Routing screen, control where traffic goes. A rule matches apps, domains, IP addresses, ports, TCP or UDP, the detected protocol, or a rule set in `.srs` or `.json` format. It sends matching traffic through the proxy or a profile you select, lets it bypass the proxy, or blocks it. For split tunneling by app, open Settings > Routing > Split tunneling. Its switch turns it on or off; tap the row to choose the apps. Only the apps you pick use the VPN, or, with Bypass, every app except them. Route rules then split the VPN's traffic by app, domain or address, and Bypass LAN keeps local addresses out of the VPN.
+Routing rules, on the Routing screen, control where traffic goes. A rule matches apps, domains, IP addresses, ports, TCP or UDP, the detected protocol, or a rule set in `.srs` or `.json` format. It sends matching traffic through the proxy or a profile you select, lets it bypass the proxy, or blocks it. For split tunneling by app, use the Split tunneling row at the top of the Routing screen. Its switch turns it on or off; tap the row to choose the apps. Only the apps you pick use the VPN, or, with Bypass, every app except them. Route rules then split the VPN's traffic by app, domain or address, and Bypass LAN keeps local addresses out of the VPN.
+
+Global mode, above Split tunneling, skips your routing rules. Split tunneling, Bypass LAN and the routes to Tailscale, Tailcat and Nebula still apply. While the VPN runs, changes to either take effect when you tap Apply. Routing options, in the Routing screen's ⋮ menu, hold Bypass LAN, traffic sniffing, IPv6 and the rule set sources.
 
 A domain or app rule can also send matching DNS queries through the rule's proxy, so the lookups leave through the same exit as the traffic. You can give it a custom resolver. This setting, DNS through this proxy, is off by default. Those queries do not fall back to another resolver if the proxy fails.
 
