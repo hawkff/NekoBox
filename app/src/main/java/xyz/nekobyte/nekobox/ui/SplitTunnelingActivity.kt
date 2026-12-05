@@ -9,7 +9,10 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.SegmentedButton
 import androidx.compose.material3.SegmentedButtonDefaults
 import androidx.compose.material3.SingleChoiceSegmentedButtonRow
+import androidx.compose.material3.LocalContentColor
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -18,6 +21,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -78,6 +82,8 @@ class SplitTunnelingActivity : ThemedActivity() {
             bottomRoom = 0.dp,
             onUp = ::finish,
             actions = { glass ->
+                // In the bar's own colors: on a bar of the theme's primary color the default track would vanish.
+                val bar = LocalContentColor.current
                 Switch(
                     on,
                     {
@@ -86,6 +92,14 @@ class SplitTunnelingActivity : ThemedActivity() {
                         changed()
                     },
                     Modifier.semantics { contentDescription = title },
+                    colors = SwitchDefaults.colors(
+                        checkedThumbColor = MaterialTheme.colorScheme.primary,
+                        checkedTrackColor = bar,
+                        checkedBorderColor = bar,
+                        uncheckedThumbColor = bar,
+                        uncheckedTrackColor = Color.Transparent,
+                        uncheckedBorderColor = bar,
+                    ),
                 )
                 AppListMenu(
                     glass,

@@ -144,7 +144,7 @@ class SplitTunnelingDeviceTest {
             assertFalse(DataStore.proxyApps)
             assertEquals("com.example.absent", DataStore.individual)
             shoot("screen.png")
-            onMain { resumed()!!.finish() }
+            finish(resumed()!!)
         }
     }
 
@@ -189,11 +189,13 @@ class SplitTunnelingDeviceTest {
     fun thePickerAnswersWithThePickedApps() {
         val apps = listed().map { it.first }
         ActivityScenario.launchActivityForResult<AppPickerActivity>(AppPickerActivity.intent(context, "")).use { scenario ->
+            // The pickers hide system apps at first; an emulator may have no other app that uses the network.
+            awaitNode(search)
+            compose.onNodeWithText(context.getString(R.string.show_system_apps)).performClick()
             awaitNode(rows)
             menu(R.string.invert_selections)
             menu(R.string.clear_selections)
-            val app = apps.filterNot(::isSystem).firstOrNull() ?: apps.first()
-            if (isSystem(app)) compose.onNodeWithText(context.getString(R.string.show_system_apps)).performClick()
+            val app = apps.first()
             compose.onNode(search).performTextReplacement(app.packageName)
             awaitNode(row(app))
             compose.onNode(row(app)).performClick()
@@ -268,7 +270,7 @@ class SplitTunnelingDeviceTest {
                 await("the VPN for every app again", 60_000) { covers(other.uid) == true }
 
                 // Back home: applied on the screen, so Home does not offer it again.
-                onMain { resumed()!!.finish() }
+                finish(resumed()!!)
                 await("Home") { resumed() is MainActivity }
                 settle()
                 assertNotEquals(context.getString(R.string.need_reload), snackbarText(resumed()!!))
@@ -278,7 +280,7 @@ class SplitTunnelingDeviceTest {
                 await("the Split tunneling screen") { resumed() is SplitTunnelingActivity }
                 runBlocking(Dispatchers.IO) { ApiSettings(context) { DataStore.serviceState }.patch(JSONObject().put(Key.PROXY_APPS, true), confirm = true) }
                 assertTrue(SplitTunnelingReload.pending)
-                onMain { resumed()!!.finish() }
+                finish(resumed()!!)
                 await("Home's Apply") { resumed() is MainActivity && snackbarText(resumed()!!) == context.getString(R.string.need_reload) }
                 SystemClock.sleep(3_000)
                 assertEquals(true, covers(other.uid))
@@ -334,13 +336,18 @@ class SplitTunnelingDeviceTest {
         }
     }
 
+    private companion object {
+        val VPN_TRANSPORT = Regex("""Transports: [A-Z_|]*\bVPN\b""")
+    }
+
     private data class Look(val name: String, val theme: Int, val night: Int, val materialYou: Boolean)
 
     /**
      * Whether the running VPN takes [uid]'s traffic, from its UID ranges as the system reports them; null with no VPN up.
      */
     private fun covers(uid: Int): Boolean? {
-        val line = shell("dumpsys connectivity").lineSequence().firstOrNull { "NetworkAgentInfo" in it && "Transports: VPN" in it } ?: return null
+        // Its transports read "WIFI|VPN" or the like: the VPN's and its underlying network's.
+        val line = shell("dumpsys connectivity").lineSequence().firstOrNull { "NetworkAgentInfo" in it && VPN_TRANSPORT.containsMatchIn(it) } ?: return null
         val ranges = Regex("""Uids: <\{([^}]*)\}>""").find(line)?.groupValues?.get(1) ?: error("no UID ranges in: $line")
         return ranges.split(',').map { it.trim() }.filter { it.isNotEmpty() }.any { range ->
             val (first, last) = range.split('-').let { ends -> ends[0].toInt() to ends.getOrElse(1) { ends[0] }.toInt() }
@@ -351,6 +358,8 @@ class SplitTunnelingDeviceTest {
     private fun snackbarText(activity: Activity) = onMain { activity.findViewById<TextView>(com.google.android.material.R.id.snackbar_text)?.text?.toString() }
 
     private fun apply(activity: Activity) = onMain { activity.findViewById<TextView>(com.google.android.material.R.id.snackbar_action).performClick() }
+
+    private fun finish(activity: Activity) = onMain { activity.finish() }
 
     private fun resumed() = onMain { ActivityLifecycleMonitorRegistry.getInstance().getActivitiesInStage(Stage.RESUMED).firstOrNull() }
 
