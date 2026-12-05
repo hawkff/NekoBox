@@ -77,8 +77,10 @@ fun NekoScaffold(
     title: String,
     onOpenDrawer: () -> Unit,
     bottomRoom: Dp,
-    // A back arrow in place of the drawer button, for a page inside the screen.
+    // A back arrow in place of the drawer button, for a page inside the screen; [upIcon] draws it otherwise, as an
+    // editor's close.
     onUp: (() -> Unit)? = null,
+    upIcon: Int = R.drawable.ic_arrow_back,
     // In place of the title, such as a search field.
     titleContent: (@Composable () -> Unit)? = null,
     actions: @Composable RowScope.(GlassHost?) -> Unit = {},
@@ -96,7 +98,7 @@ fun NekoScaffold(
     val scrolling = Modifier.nestedScroll(rememberNestedScrollInteropConnection())
     if (glass == null) {
         Column(Modifier.fillMaxSize()) {
-            TopBar(title, onOpenDrawer, onUp, titleContent, actions, colors, null, Modifier.background(colors.container).windowInsetsPadding(top).height(barHeight).testTag(APP_BAR))
+            TopBar(title, onOpenDrawer, onUp, upIcon, titleContent, actions, colors, null, Modifier.background(colors.container).windowInsetsPadding(top).height(barHeight).testTag(APP_BAR))
             pinned?.invoke(null)
             Box(scrolling.weight(1f)) { content(PaddingValues(bottom = bottom)) }
         }
@@ -113,7 +115,7 @@ fun NekoScaffold(
             // Unbounded, so the pinned part is measured whole and the band grows to it.
             Column(Modifier.wrapContentHeight(Alignment.Top, unbounded = true).padding(top = statusBar)) {
                 // Floating, the bar keeps its button's pane off the screen edge.
-                TopBar(title, onOpenDrawer, onUp, titleContent, actions, colors, glass, Modifier.height(barHeight).padding(horizontal = 8.dp))
+                TopBar(title, onOpenDrawer, onUp, upIcon, titleContent, actions, colors, glass, Modifier.height(barHeight).padding(horizontal = 8.dp))
                 if (pinned != null) Box(Modifier.onSizeChanged { pinnedHeight = with(density) { it.height.toDp() } }) { pinned(glass) }
             }
         }
@@ -125,6 +127,7 @@ private fun TopBar(
     title: String,
     onOpenDrawer: () -> Unit,
     onUp: (() -> Unit)?,
+    upIcon: Int,
     titleContent: (@Composable () -> Unit)?,
     actions: @Composable RowScope.(GlassHost?) -> Unit,
     colors: BarColors,
@@ -133,7 +136,7 @@ private fun TopBar(
 ) {
     Row(modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
         if (onUp != null) {
-            BarButton(R.drawable.ic_arrow_back, stringResource(androidx.appcompat.R.string.abc_action_bar_up_description), onUp, colors.icon, glass)
+            BarButton(upIcon, stringResource(androidx.appcompat.R.string.abc_action_bar_up_description), onUp, colors.icon, glass)
         } else {
             BarButton(R.drawable.ic_menu, stringResource(R.string.open_menu), onOpenDrawer, colors.icon, glass)
         }
