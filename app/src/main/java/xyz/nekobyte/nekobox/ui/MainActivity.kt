@@ -618,13 +618,12 @@ class MainActivity :
     /**
      * Once start-up settles, builds the drawer's items and then the screens visited most, hidden and paused, one at
      * a time while the window is still, so the drawer and each first visit show as they would the second time.
-     * A screen opened before its turn is built as usual. Routing, a Compose screen, is not: its first composition would
-     * hold the main thread while Home is swiped, as other Compose screens build on their first visit.
+     * A screen opened before its turn is built as usual.
      */
     private fun buildAhead() {
         val steps = ahead ?: ArrayDeque<() -> Unit>().also { steps ->
             steps += ::buildDrawerMenu
-            for (screen in listOf(::GroupFragment, ::ToolsFragment)) steps += { buildHidden(screen()) }
+            for (screen in listOf(::GroupFragment, ::RouteFragment, ::ToolsFragment)) steps += { buildHidden(screen()) }
             ahead = steps
         }
         if (buildingAhead) return
