@@ -192,8 +192,8 @@ class BackupFragment : ComposeToolbarFragment() {
     }
 
     private fun onEvent(event: BackupEvent) {
+        // Export and Share take the sections as stored at the tap.
         when (event) {
-            // The sections as stored at the tap.
             BackupEvent.Export -> export(choices.sections.value)
             BackupEvent.Share -> share(choices.sections.value)
             BackupEvent.Import -> startFilesForResult(importFile, "*/*")
