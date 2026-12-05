@@ -192,7 +192,7 @@ class RouteFragment : ComposeToolbarFragment() {
             options = savedInstanceState.getBoolean(OPTIONS)
             savedInstanceState.getString(EDITING)?.let(behavior::reopen)
         }
-        // Rules load as soon as the screen is built: a screen built ahead of its first visit shows them without waiting.
+        // Rules load as soon as the screen is built, while its first frame is composed.
         reload()
     }
 
