@@ -14,7 +14,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
@@ -145,7 +145,7 @@ class AssetsActivity : ThemedActivity() {
                             Modifier.fillMaxSize().testTag(RULE_SETS_LIST),
                             contentPadding = PaddingValues(top = padding.calculateTopPadding(), bottom = padding.calculateBottomPadding()),
                         ) {
-                            itemsIndexed(assets, { _, it -> it.file.name }) { index, asset -> AssetRow(index, asset) }
+                            items(assets, { it.file.name }) { AssetRow(it) }
                         }
                     }
                 }
@@ -155,18 +155,18 @@ class AssetsActivity : ThemedActivity() {
 
     // The two the app updates have an Update button; the others go with a swipe, or with Remove for a screen reader.
     @Composable
-    private fun AssetRow(index: Int, asset: RuleSetFile) {
+    private fun AssetRow(asset: RuleSetFile) {
         val builtIn = asset.file.name in assetNames
         val removeLabel = stringResource(R.string.delete)
         val removable = Modifier.semantics {
             customActions = listOf(
                 CustomAccessibilityAction(removeLabel) {
-                    remove(index)
+                    remove(asset.file)
                     true
                 },
             )
         }
-        SwipeAway(!builtIn, { remove(index) }, if (builtIn) Modifier else removable) {
+        SwipeAway(!builtIn, { remove(asset.file) }, if (builtIn) Modifier else removable) {
             Column(Modifier.fillMaxWidth().testTag(RULE_SET)) {
                 if (asset.file.name in updating) LinearProgressIndicator(Modifier.fillMaxWidth())
                 Row(Modifier.fillMaxWidth().heightIn(min = 64.dp).padding(start = 16.dp, end = 8.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -180,10 +180,11 @@ class AssetsActivity : ThemedActivity() {
         }
     }
 
-    private fun remove(index: Int) {
+    // By file: a row swiped away can have moved meanwhile.
+    private fun remove(file: File) {
         val list = assets.toMutableList()
-        val asset = list.getOrNull(index) ?: return
-        list.removeAt(index)
+        val index = list.indexOfFirst { it.file == file }.takeIf { it >= 0 } ?: return
+        val asset = list.removeAt(index)
         pendingRemovals += asset.file
         assets = list
         undoManager.remove(index to asset)

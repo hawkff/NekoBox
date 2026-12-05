@@ -446,8 +446,8 @@ class RouteScreenDeviceTest {
             it.displayFragmentWithId(R.id.nav_route)
             it.supportFragmentManager.executePendingTransactions()
         }
-        // Loaded: rules or, with none, what everything else does.
-        compose.waitUntil(10_000) { compose.onAllNodes(hasTestTag(ROUTE_RULE) or hasTestTag(ROUTE_FALLBACK)).fetchSemanticsNodes().isNotEmpty() }
+        // Loaded: the tests' rules are there (Everything else shows before the rules are read).
+        compose.waitUntil(10_000) { compose.onAllNodes(hasTestTag(ROUTE_RULE)).fetchSemanticsNodes().isNotEmpty() }
         compose.onNodeWithTag(ROUTE_TRAFFIC).assertIsDisplayed()
         block(scenario)
     }

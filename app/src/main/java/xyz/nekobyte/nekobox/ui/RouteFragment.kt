@@ -37,10 +37,12 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilledTonalButton
@@ -162,8 +164,16 @@ class RouteFragment : ComposeToolbarFragment() {
     // Rules dragged to new places, written once the drag ends.
     private val moved = LinkedHashMap<Long, RuleEntity>()
 
-    /** The last removal's write. */
-    private var removing: Job? = null
+    // The screen's writes to the rules table, one after another in the order they were made.
+    private var writes: Job? = null
+
+    private fun write(block: suspend () -> Unit) {
+        val previous = writes
+        writes = runOnDefaultDispatcher {
+            previous?.join()
+            block()
+        }
+    }
 
     // Rules removed on screen and not yet deleted, by id: a read meanwhile still finds them, and leaves them out.
     private val pendingRemovals = HashSet<Long>()
@@ -335,14 +345,16 @@ class RouteFragment : ComposeToolbarFragment() {
 
             RulesEvent.MoveDone -> commitMove()
 
+            // By id: a row swiped away can have moved meanwhile.
             is RulesEvent.Remove -> {
                 val rows = ui.rows.toMutableList()
-                val row = rows.removeAt(event.index)
+                val index = rows.indexOfFirst { it.rule.id == event.id }.takeIf { it >= 0 && ui.editable } ?: return
+                val row = rows.removeAt(index)
                 edits++
                 pendingRemovals += row.rule.id
                 ui = ui.copy(rows = rows)
                 test()
-                undoManager.remove(event.index to row)
+                undoManager.remove(index to row)
             }
 
             RulesEvent.Add -> startActivity(Intent(requireContext(), RouteSettingsActivity::class.java))
@@ -350,10 +362,8 @@ class RouteFragment : ComposeToolbarFragment() {
             // The table is replaced before the switch records which set is in use, so the list reads both again after it.
             RulesEvent.UseSet -> {
                 val id = ui.listed ?: return
-                // A removal committed on the way to this tab is written before the switch saves the rules.
-                val removal = removing
-                runOnDefaultDispatcher {
-                    removal?.join()
+                // The screen's writes, a removal committed on the way to this tab too, come before the switch saves the rules.
+                write {
                     if (id == 0L) RoutingProfiles.switchToOwn() else RoutingProfiles.switchTo(id)
                     onMainDispatcher { reload() }
                 }
@@ -382,8 +392,9 @@ class RouteFragment : ComposeToolbarFragment() {
         edits++
         ui = ui.copy(rows = ui.rows.toMutableList().also { it[index] = row.with(rule) })
         test()
-        runOnDefaultDispatcher {
-            ProfileDatabase.rulesDao.updateRule(rule)
+        // Only the switch: a move written meanwhile keeps its order.
+        write {
+            ProfileDatabase.rulesDao.updateEnabled(rule.id, on)
             onMainDispatcher { if (isAdded) needReload() }
         }
     }
@@ -409,7 +420,7 @@ class RouteFragment : ComposeToolbarFragment() {
         val rules = moved.values.toList()
         moved.clear()
         test()
-        runOnDefaultDispatcher {
+        write {
             // Only the order: a switch flipped meanwhile is written on its own and stays.
             ProfileDatabase.instance.runInTransaction(Runnable { rules.forEach { ProfileDatabase.rulesDao.updateOrder(it.id, it.userOrder) } })
             onMainDispatcher { if (isAdded) needReload() }
@@ -418,6 +429,11 @@ class RouteFragment : ComposeToolbarFragment() {
 
     private val removals = object : UndoSnackbarManager.Interface<RuleRow> {
         override fun undo(actions: List<Pair<Int, RuleRow>>) {
+            // My rules no longer on show (a set switched elsewhere): the rows, never deleted, come back with them.
+            if (!ui.editable) {
+                pendingRemovals -= actions.map { it.second.rule.id }.toSet()
+                return
+            }
             val rows = ui.rows.toMutableList()
             for ((index, row) in actions) {
                 pendingRemovals -= row.rule.id
@@ -430,7 +446,7 @@ class RouteFragment : ComposeToolbarFragment() {
 
         override fun commit(actions: List<Pair<Int, RuleRow>>) {
             val rules = actions.map { it.second.rule }
-            removing = runOnDefaultDispatcher {
+            write {
                 ProfileManager.deleteRules(rules)
                 onMainDispatcher { pendingRemovals -= rules.map { it.id }.toSet() }
             }
@@ -619,7 +635,7 @@ sealed interface RulesEvent {
     data class Enable(val index: Int, val on: Boolean) : RulesEvent
     data class Move(val from: Int, val to: Int) : RulesEvent
     data object MoveDone : RulesEvent
-    data class Remove(val index: Int) : RulesEvent
+    data class Remove(val id: Long) : RulesEvent
     data object Add : RulesEvent
     data object UseSet : RulesEvent
 }
@@ -783,12 +799,12 @@ fun RoutingTester(ui: RoutingUi, probe: String, glass: GlassHost?, onEvent: (Tes
 }
 
 // Read out when it changes: the answer is the point of typing. An answer brings its deciding rule into view, and
-// TalkBack says so; "nothing called that" leads nowhere.
+// TalkBack says so; "nothing called that" leads nowhere. A long one scrolls, so the rules keep room in a short window.
 @Composable
 private fun Answer(tested: Tested, onEvent: (TesterEvent) -> Unit) {
     val leads = tested.answer != null
     Column(
-        Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag(ROUTE_ANSWER)
+        Modifier.fillMaxWidth().heightIn(min = 48.dp, max = 168.dp).verticalScroll(rememberScrollState()).testTag(ROUTE_ANSWER)
             .semantics { liveRegion = LiveRegionMode.Polite }
             .then(if (leads) Modifier.clickable(onClickLabel = stringResource(R.string.route_answer_show)) { onEvent(TesterEvent.ShowMatch) } else Modifier)
             .padding(horizontal = 20.dp, vertical = 8.dp),
@@ -986,14 +1002,14 @@ private fun RuleCard(index: Int, row: RuleRow, ui: RoutingUi, modifier: Modifier
                 true
             }.takeIf { index < ui.rows.lastIndex },
             CustomAccessibilityAction(remove) {
-                onEvent(RulesEvent.Remove(index))
+                onEvent(RulesEvent.Remove(row.rule.id))
                 true
             },
         )
     } else {
         emptyList()
     }
-    SwipeAway(ui.editable, { onEvent(RulesEvent.Remove(index)) }, modifier) {
+    SwipeAway(ui.editable, { onEvent(RulesEvent.Remove(row.rule.id)) }, modifier) {
         RouteCard(
             Modifier.testTag(ROUTE_RULE).semantics {
                 contentDescription = description
