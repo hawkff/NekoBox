@@ -47,6 +47,7 @@ import xyz.nekobyte.nekobox.fmt.socks.SOCKSBean
 import xyz.nekobyte.nekobox.fmt.tailscale.TailscaleBean
 import xyz.nekobyte.nekobox.fmt.tailscale.acquireTailscaleState
 import xyz.nekobyte.nekobox.fmt.tailscale.tailscaleRestoreDirectory
+import xyz.nekobyte.nekobox.fmt.tailscale.tailscaleStateFile
 import xyz.nekobyte.nekobox.ktx.applyDefaultValues
 import xyz.nekobyte.nekobox.ui.profile.ProfileSettingsActivity
 import xyz.nekobyte.nekobox.ui.profile.TailscaleEditorViewModel
@@ -435,6 +436,41 @@ class TailscaleScreenDeviceTest {
         } finally {
             gate.countDown()
             TailscaleEditorViewModel.delete = bundledDelete
+        }
+    }
+
+    // A confirmed Delete held before it touches the node, and the editor closed while it is held: once it goes through,
+    // the row is gone and the steps after it ran to their end, the node's state pruned last.
+    @Test
+    fun aConfirmedDeletionFinishesAfterTheEditorIsClosed() {
+        val bundledDelete = TailscaleEditorViewModel.delete
+        val entered = CountDownLatch(1)
+        val gate = CountDownLatch(1)
+        val state = tailscaleStateFile(office).apply { mkdirs() }
+        File(state, "tailscaled.state").writeText("fictional")
+        TailscaleEditorViewModel.delete = {
+            entered.countDown()
+            check(gate.await(60, TimeUnit.SECONDS)) { "the deletion was never let through" }
+            bundledDelete(it)
+        }
+        try {
+            ActivityScenario.launch<TailscaleSettingsActivity>(Intent(context, TailscaleSettingsActivity::class.java).putExtra(ProfileSettingsActivity.EXTRA_PROFILE_ID, office)).use { editor ->
+                await("the stored node") { menuItemVisible(editor, R.id.action_delete) }
+                val activity = activityOf(editor)
+                chooseDelete(editor)
+                confirmRemoval()
+                assertTrue(entered.await(20, TimeUnit.SECONDS))
+                instrumentation.runOnMainSync { activity.finish() }
+                await("the editor gone") { activity.isDestroyed }
+                assertNotNull(ProfileDatabase.proxyDao.getById(office))
+                gate.countDown()
+                await("the removal") { ProfileDatabase.proxyDao.getById(office) == null }
+                await("the node's state pruned") { !state.exists() }
+            }
+        } finally {
+            gate.countDown()
+            TailscaleEditorViewModel.delete = bundledDelete
+            state.deleteRecursively()
         }
     }
 
