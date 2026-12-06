@@ -40,7 +40,6 @@ import org.json.JSONObject
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
-import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Rule
@@ -219,6 +218,9 @@ class SplitTunnelingDeviceTest {
         val picked = apps[0]
         val other = apps[1]
         val group = runBlocking(Dispatchers.IO) {
+            // A fresh install makes its default routing rules on first read, and Home offers Apply for them while the VPN
+            // runs: made now, before the VPN, so the offers on Home are the test's own.
+            ProfileManager.getRules()
             GroupManager.createGroup(ProxyGroup(name = "Split tunneling check")).also { group ->
                 // Nothing listens on the port; the VPN connects without using the server.
                 DataStore.selectedProxy = ProfileManager.createProfile(
@@ -243,6 +245,8 @@ class SplitTunnelingDeviceTest {
                 NekoBox.startService()
                 await("the VPN for every app", 60_000) { DataStore.serviceState == BaseService.State.Connected && covers(other.uid) == true }
 
+                // What Home shows before it is left: an offer it shows on return must be a new one to count.
+                val homeBefore = snackbar(resumed()!!)
                 runBlocking { ApiUi.navigate("apps") }
                 await("the Split tunneling screen") { resumed() is SplitTunnelingActivity }
                 awaitNode(rows)
@@ -285,7 +289,11 @@ class SplitTunnelingDeviceTest {
                 finish(resumed()!!)
                 await("Home") { resumed() is MainActivity }
                 settle()
-                assertNotEquals("Home offers Apply, pending ${SplitTunnelingReload.pending}, ${stages()}", context.getString(R.string.need_reload), snackbarText(resumed()!!))
+                val homeAfter = snackbar(resumed()!!)
+                assertTrue(
+                    "Home offers Apply, pending ${SplitTunnelingReload.pending}, ${stages()}",
+                    homeAfter == null || homeAfter === homeBefore || homeAfter.text.toString() != context.getString(R.string.need_reload),
+                )
 
                 // A change the local API makes while Home is away is offered when Home shows again.
                 runBlocking { ApiUi.navigate("apps") }
@@ -368,7 +376,7 @@ class SplitTunnelingDeviceTest {
         }
     }
 
-    private fun snackbarText(activity: Activity) = onMain { activity.findViewById<TextView>(com.google.android.material.R.id.snackbar_text)?.text?.toString() }
+    private fun snackbar(activity: Activity) = onMain { activity.findViewById<TextView>(com.google.android.material.R.id.snackbar_text) }
 
     /** The Apply button of the reload offer the screen on show makes. */
     private fun applyOffered(): TextView {
