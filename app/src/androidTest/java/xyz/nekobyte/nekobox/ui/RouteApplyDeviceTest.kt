@@ -39,6 +39,7 @@ import xyz.nekobyte.nekobox.database.ProxyGroup
 import xyz.nekobyte.nekobox.database.RuleEntity
 import xyz.nekobyte.nekobox.fmt.socks.SOCKSBean
 import xyz.nekobyte.nekobox.utils.SendLog
+import java.io.File
 
 /**
  * The Apply contract on the Routing screen, with the VPN running: Global mode changed on the screen is saved at once,
@@ -153,8 +154,9 @@ class RouteApplyDeviceTest {
         return configs().last()
     }
 
-    // Read through the core, under the lock its writers and trims take.
-    private fun neko() = String(SendLog.getNekoLog(Long.MAX_VALUE))
+    // Read through the core, under the lock its writers and trims take, and straight from the file: on some runs one of
+    // the two reads comes back empty (the test's own process may hold no log of its own).
+    private fun neko() = String(SendLog.getNekoLog(Long.MAX_VALUE)) + "\n" + runCatching { File(context.cacheDir, "neko.log").readText() }.getOrDefault("")
 
     // Each config's log line, kept once seen: the core cuts the log back as it grows (the emulator's GL driver writes
     // there too), which can drop a line read earlier.
