@@ -44,6 +44,7 @@ import xyz.nekobyte.nekobox.database.RuleEntity
 import xyz.nekobyte.nekobox.fmt.socks.SOCKSBean
 import xyz.nekobyte.nekobox.utils.SendLog
 import java.io.File
+import java.util.UUID
 
 /**
  * The Apply contract on the Routing screen, with the VPN running: Global mode and Split tunneling changed on the screen
@@ -59,6 +60,8 @@ class RouteApplyDeviceTest {
 
     private val instrumentation = InstrumentationRegistry.getInstrumentation()
     private val context = instrumentation.targetContext
+    // The group, the profile and the rule of this run, by a name of their own.
+    private val name = "Routing apply check ${UUID.randomUUID().toString().substring(0, 8)}"
     private var group = 0L
     private var rule = 0L
     private var savedProxy = 0L
@@ -86,17 +89,17 @@ class RouteApplyDeviceTest {
         savedBypass = DataStore.bypass
         savedIndividual = DataStore.individual
         runBlocking(Dispatchers.IO) {
-            group = GroupManager.createGroup(ProxyGroup(name = "Routing apply check")).id
+            group = GroupManager.createGroup(ProxyGroup(name = name)).id
             // Nothing listens on the port; the VPN connects without using the server.
             val profile = ProfileManager.createProfile(
                 group,
                 SOCKSBean().apply {
-                    name = "Routing apply check"
+                    name = this@RouteApplyDeviceTest.name
                     serverAddress = "127.0.0.1"
                     serverPort = 9
                 },
             )
-            rule = ProfileManager.createRule(RuleEntity(name = RULE, enabled = true, domains = (1..60).joinToString("\n") { "domain:apply-check-$it.example" }, outbound = -2)).id
+            rule = ProfileManager.createRule(RuleEntity(name = name, enabled = true, domains = (1..60).joinToString("\n") { "domain:apply-check-$it.example" }, outbound = -2)).id
             DataStore.selectedProxy = profile.id
             DataStore.serviceMode = Key.MODE_VPN
             DataStore.globalMode = false
@@ -249,8 +252,6 @@ class RouteApplyDeviceTest {
     private fun shell(command: String) = ParcelFileDescriptor.AutoCloseInputStream(instrumentation.uiAutomation.executeShellCommand(command)).use { String(it.readBytes()) }
 
     private companion object {
-        const val RULE = "Routing apply check"
-
         // The whole line, its time stamp too: two configs of one size are two lines.
         val CONFIG = Regex("^.*config_bytes=(\\d+).*$", RegexOption.MULTILINE)
         val LEFT_OUT = Regex("^.*Add bypass: (.*)$", RegexOption.MULTILINE)

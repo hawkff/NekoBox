@@ -80,11 +80,11 @@ class RouteScreenDeviceTest {
 
     private val instrumentation = InstrumentationRegistry.getInstrumentation()
     private val context = instrumentation.targetContext
-    private val names = listOf("Route test sites", "Route test port", "Route test made", "Route test off", "Route test protocol", "Route test theirs")
-    private val dragged = (1..20).map { "Route test far $it" }
-
-    // The rules there before the test, which it leaves alone.
-    private var existing = emptySet<Long>()
+    // Each run's fixtures have names of their own: rules a profile switch writes anew get new ids, so the names alone
+    // tell the test's rules from any others, those of an earlier run too.
+    private val run = UUID.randomUUID().toString().substring(0, 8)
+    private val names = listOf("sites", "port", "made", "off", "protocol", "theirs").map { "Route test $it $run" }
+    private val dragged = (1..20).map { "Route test far $it $run" }
     private var savedGlobalMode = false
     private var savedProxyApps = false
     private var savedBypass = true
@@ -102,7 +102,6 @@ class RouteScreenDeviceTest {
         DataStore.globalMode = false
         runBlocking {
             ProfileManager.getRules()
-            existing = ProfileDatabase.rulesDao.allRules().map { it.id }.toSet()
             ProfileManager.createRule(RuleEntity(name = names[0], enabled = true, domains = "domain:example.org", outbound = -2))
             ProfileManager.createRule(RuleEntity(name = names[1], enabled = true, port = "8443", outbound = -1))
             ProfileManager.createRule(RuleEntity(name = names[3], enabled = false, domains = "domain:example.com", outbound = -1))
@@ -116,8 +115,7 @@ class RouteScreenDeviceTest {
         DataStore.proxyApps = savedProxyApps
         DataStore.bypass = savedBypass
         DataStore.individual = savedIndividual
-        // A switch of routing profiles writes the table anew, with new ids: what is new and named as the test names it.
-        ProfileDatabase.rulesDao.allRules().filter { it.id !in existing && (it.name in names || it.name in dragged) }.forEach { ProfileManager.deleteRule(it.id) }
+        ProfileDatabase.rulesDao.allRules().filter { it.name in names || it.name in dragged }.forEach { ProfileManager.deleteRule(it.id) }
     }
 
     @Test
@@ -158,9 +156,9 @@ class RouteScreenDeviceTest {
     fun aSubscriptionsRulesHaveATabThatPutsThemInUseAndMyRulesTakesThemBack() {
         val before = RoutingProfiles.list().map { it.id }.toSet()
         val (group, provider) = runBlocking {
-            val group = GroupManager.createGroup(ProxyGroup(name = "Route test provider"))
+            val group = GroupManager.createGroup(ProxyGroup(name = "Route test provider $run"))
             val rules = JSONArray().put(BackupFormatV2.encodeRule(RuleEntity(name = names[5], enabled = true, domains = "domain:example.net", outbound = -2)))
-            group to RoutingProfiles.store(RoutingProfiles.Profile(0L, "Provider", JSONObject().put("rules", rules), RoutingProfiles.subscriptionSource(group.id)))
+            group to RoutingProfiles.store(RoutingProfiles.Profile(0L, "Route test provider $run", JSONObject().put("rules", rules), RoutingProfiles.subscriptionSource(group.id)))
         }
         try {
             routing {
@@ -381,8 +379,8 @@ class RouteScreenDeviceTest {
         val before = RoutingProfiles.list().map { it.id }.toSet()
         val label = context.packageManager.getApplicationLabel(context.applicationInfo).toString()
         val rule = RuleEntity(name = names[5], enabled = true, domains = "domain:example.net\ndomain:example.org", packages = setOf(context.packageName), outbound = -2)
-        val rules = JSONArray().put(BackupFormatV2.encodeRule(RuleEntity(name = "first", domains = "first.example"))).put(BackupFormatV2.encodeRule(rule))
-        val provider = runBlocking { RoutingProfiles.store(RoutingProfiles.Profile(0L, "Provider", JSONObject().put("rules", rules), RoutingProfiles.subscriptionSource(Long.MAX_VALUE))) }
+        val rules = JSONArray().put(BackupFormatV2.encodeRule(RuleEntity(name = "Route test first $run", domains = "first.example"))).put(BackupFormatV2.encodeRule(rule))
+        val provider = runBlocking { RoutingProfiles.store(RoutingProfiles.Profile(0L, "Route test provider $run", JSONObject().put("rules", rules), RoutingProfiles.subscriptionSource(Long.MAX_VALUE))) }
         // A set not in use gives the rule by its place in the set and its hash; a stale place still finds it.
         val intent = Intent(context, RouteSettingsActivity::class.java).putExtra(RouteSettingsActivity.EXTRA_READ_ONLY, true)
             .putExtra(RouteSettingsActivity.EXTRA_RULE_SET, provider.id).putExtra(RouteSettingsActivity.EXTRA_RULE_INDEX, 0)
@@ -440,14 +438,31 @@ class RouteScreenDeviceTest {
         assertEquals("8443", ProfileDatabase.rulesDao.getById(rule.id)?.port)
     }
 
-    // Routing profiles: a saved one lists its rules, and its menu puts it in use.
+    // Routing profiles: a saved one lists its rules, and its menu puts it in use. Rules named like the test's own, there
+    // before (one is made when none is), come back from the switch with new ids and outlast the test's cleanup.
     @Test
     fun aRoutingProfileShowsItsRulesAndItsMenuSwitchesToIt() {
+        val lookAlikes = listOf("Route test sites", "Route test far 1")
+        fun count(name: String) = ProfileDatabase.rulesDao.allRules().count { it.name == name }
+        val made = lookAlikes.filter { count(it) == 0 }
+        runBlocking { made.forEach { ProfileManager.createRule(RuleEntity(name = it, port = "9", outbound = -1)) } }
+        val counts = lookAlikes.associateWith(::count)
+        try {
+            switchesToAProfile()
+            clean()
+            for (name in lookAlikes) assertEquals(name, counts.getValue(name), count(name))
+        } finally {
+            // Only the ones made here: no other rule has their names.
+            runBlocking { ProfileDatabase.rulesDao.allRules().filter { it.name in made }.forEach { ProfileManager.deleteRule(it.id) } }
+        }
+    }
+
+    private fun switchesToAProfile() {
         val before = RoutingProfiles.list().map { it.id }.toSet()
         val active = RoutingProfiles.activeId
         val rules = JSONArray().put(BackupFormatV2.encodeRule(RuleEntity(name = names[5], enabled = true, domains = "domain:example.net", outbound = -2)))
         // A profile of the same name would be replaced: this one's is new.
-        val name = "Route test profile ${UUID.randomUUID()}"
+        val name = "Route test profile $run"
         val profile = runBlocking { RoutingProfiles.store(RoutingProfiles.Profile(0L, name, JSONObject().put("rules", rules), "")) }
         try {
             ActivityScenario.launch(RoutingProfilesActivity::class.java).use {
