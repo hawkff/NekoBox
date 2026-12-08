@@ -1,10 +1,12 @@
 package xyz.nekobyte.nekobox.ui
 
 import android.Manifest
+import android.app.ActivityManager
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
 import android.os.Build
 import android.os.ParcelFileDescriptor
+import android.os.Process
 import android.os.SystemClock
 import android.widget.TextView
 import androidx.compose.ui.test.assertIsDisplayed
@@ -112,6 +114,7 @@ class RouteApplyDeviceTest {
 
     @Test
     fun globalModeReachesTheRunningVpnOnlyOnApply() {
+        stopServiceProcess()
         NekoBox.startService(byUser = false)
         await("VPN connected", 60_000, { "VPN ${vpnConnected()}, log:\n${neko().takeLast(2000)}" }) { vpnConnected() && configs().isNotEmpty() }
         val withRules = configs().last()
@@ -175,6 +178,15 @@ class RouteApplyDeviceTest {
             configs()
             SystemClock.sleep(100)
         }
+    }
+
+    // The service process reads the log level when it starts; one started before setUp (by Room's invalidation service
+    // or a broadcast) keeps its logs off. It is stopped; whatever starts it again starts it with logs on.
+    private fun stopServiceProcess() {
+        fun bg() = context.getSystemService(ActivityManager::class.java).runningAppProcesses.orEmpty().firstOrNull { it.processName == "${context.packageName}:bg" }
+        val old = bg()?.pid ?: return
+        Process.killProcess(old)
+        await("the service process to stop", 10_000) { bg()?.pid != old }
     }
 
     private fun vpnConnected() = context.getSystemService(ConnectivityManager::class.java).run {
