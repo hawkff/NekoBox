@@ -21,6 +21,7 @@ import io.sentry.protocol.SentryStackTrace
 import io.sentry.protocol.User
 import io.sentry.transport.NoOpTransport
 import io.sentry.util.Platform
+import okhttp3.Interceptor
 import okhttp3.Protocol
 import okhttp3.Request
 import okhttp3.Response
@@ -360,6 +361,87 @@ class TelemetryTest {
             assertEquals("{\"process_person_profile\":false}", sentEvent.get("options").toString())
         } finally {
             enabled.set(false)
+            sdk.optOut()
+            client.dispatcher.cancelAll()
+            sdk.close()
+        }
+    }
+
+    @Test
+    fun queuedEventIsDeliveredOnceToCaptureV1WhenTheTransportReturns() {
+        val consent = AtomicBoolean(true)
+        val transport = AtomicBoolean(false)
+        val attempted = CopyOnWriteArrayList<String>()
+        val delivered = CopyOnWriteArrayList<String>()
+        val otherPosts = CopyOnWriteArrayList<String>()
+        val attemptedWhileDown = CountDownLatch(1)
+        val deliveredOnce = CountDownLatch(1)
+        fun uuids(request: Request): List<String> {
+            val buffer = Buffer()
+            request.body?.writeTo(buffer)
+            return JsonParser.parseString(buffer.readUtf8()).asJsonObject.getAsJsonArray("batch")
+                .map { it.asJsonObject.get("event").asString + " " + it.asJsonObject.get("uuid").asString }
+        }
+        // The same gate as a reporting session: consent and the VPN transport.
+        val client = telemetryHttpClient { consent.get() && transport.get() }.newBuilder().apply {
+            // Sees every capture attempt, also those the gate then refuses.
+            interceptors().add(
+                0,
+                Interceptor { chain ->
+                    if (chain.request().method == "POST") {
+                        attempted += uuids(chain.request())
+                        if (!transport.get()) attemptedWhileDown.countDown()
+                    }
+                    chain.proceed(chain.request())
+                },
+            )
+            addInterceptor { chain ->
+                val request = chain.request()
+                val (code, body) = when {
+                    request.method != "POST" -> 200 to "{}"
+
+                    request.url.encodedPath == "/i/v1/analytics/events" -> {
+                        delivered += uuids(request)
+                        deliveredOnce.countDown()
+                        200 to "{\"results\":{}}"
+                    }
+
+                    else -> {
+                        otherPosts += request.url.encodedPath
+                        404 to "{}"
+                    }
+                }
+                Response.Builder().request(request).protocol(Protocol.HTTP_1_1)
+                    .code(code).message("").body(body.toResponseBody()).build()
+            }
+        }.build()
+        val config = postHogConfig("phc_example", "https://example.com", analyticsCache, client, consent::get)
+        val sdk = setupPostHog(null, config)
+        try {
+            sdk.capture("app_opened")
+            sdk.flush()
+            assertTrue("No capture attempt while the transport was down", attemptedWhileDown.await(10, TimeUnit.SECONDS))
+            val original = attempted.first()
+            assertTrue(delivered.isEmpty())
+            val queued = File(requireNotNull(config.storagePrefix)).walkTopDown().filter { it.extension == "event" }.toList()
+            assertTrue("The refused event must stay queued", queued.isNotEmpty())
+
+            transport.set(true)
+            // The queue backs off about a second after the refused attempt.
+            val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(15)
+            while (!deliveredOnce.await(250, TimeUnit.MILLISECONDS) && System.nanoTime() < deadline) sdk.flush()
+            repeat(3) {
+                sdk.flush()
+                Thread.sleep(300)
+            }
+
+            assertEquals("Other POST paths: $otherPosts", emptyList<String>(), otherPosts.toList())
+            assertEquals(listOf(original), delivered.toList())
+            assertEquals("Every attempt carried the original event", setOf(original), attempted.toSet())
+            assertTrue(original.startsWith("app_opened "))
+            assertTrue("The delivered event must leave the queue", queued.none { it.exists() })
+        } finally {
+            consent.set(false)
             sdk.optOut()
             client.dispatcher.cancelAll()
             sdk.close()
