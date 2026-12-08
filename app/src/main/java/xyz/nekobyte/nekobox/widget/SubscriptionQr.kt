@@ -18,12 +18,17 @@ import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
 import android.view.animation.PathInterpolator
+import android.widget.Button
 import android.widget.FrameLayout
 import androidx.appcompat.widget.AppCompatTextView
 import androidx.core.graphics.drawable.toDrawable
 import androidx.core.graphics.withClip
 import androidx.core.graphics.withTranslation
 import androidx.core.os.bundleOf
+import androidx.core.view.AccessibilityDelegateCompat
+import androidx.core.view.ViewCompat
+import androidx.core.view.accessibility.AccessibilityNodeInfoCompat
+import androidx.core.view.accessibility.AccessibilityNodeInfoCompat.AccessibilityActionCompat
 import androidx.fragment.app.DialogFragment
 import androidx.lifecycle.lifecycleScope
 import com.google.zxing.BarcodeFormat
@@ -34,6 +39,7 @@ import com.google.zxing.qrcode.QRCodeWriter
 import com.google.zxing.qrcode.decoder.ErrorCorrectionLevel
 import kotlinx.coroutines.launch
 import xyz.nekobyte.nekobox.GroupType
+import xyz.nekobyte.nekobox.NekoBox
 import xyz.nekobyte.nekobox.R
 import xyz.nekobyte.nekobox.database.ProxyGroup
 import xyz.nekobyte.nekobox.databinding.LayoutSubscriptionQrBinding
@@ -250,6 +256,12 @@ class SubscriptionQrDialog() : DialogFragment() {
         val binding = LayoutSubscriptionQrBinding.inflate(inflater, container, false)
         binding.name.text = name
         binding.code.contentDescription = getString(R.string.subscription_qr_description, name)
+        // A tap copies the link, marked sensitive: whoever has it can use the subscription.
+        binding.code.setOnClickListener {
+            val copied = NekoBox.trySetPrimaryClip(requireArguments().getString(KEY_LINK).orEmpty(), sensitive = true)
+            (activity as? ThemedActivity)?.snackbar(if (copied) R.string.subscription_link_copied else R.string.copy_failed)?.show()
+        }
+        ViewCompat.setAccessibilityDelegate(binding.code, CopyLinkButton)
         this.binding = binding
         shown = savedInstanceState != null
         return binding.root
@@ -326,5 +338,14 @@ class SubscriptionQrDialog() : DialogFragment() {
     private companion object {
         const val KEY_LINK = "link"
         const val KEY_NAME = "name"
+    }
+
+    /** A screen reader hears the code as a button that copies the link. */
+    private object CopyLinkButton : AccessibilityDelegateCompat() {
+        override fun onInitializeAccessibilityNodeInfo(host: View, info: AccessibilityNodeInfoCompat) {
+            super.onInitializeAccessibilityNodeInfo(host, info)
+            info.className = Button::class.java.name
+            info.addAction(AccessibilityActionCompat(AccessibilityNodeInfoCompat.ACTION_CLICK, host.context.getString(R.string.subscription_qr_copy)))
+        }
     }
 }

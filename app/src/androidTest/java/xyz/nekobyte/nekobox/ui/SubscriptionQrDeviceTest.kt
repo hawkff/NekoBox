@@ -1,10 +1,13 @@
 package xyz.nekobyte.nekobox.ui
 
 import android.Manifest
+import android.content.ClipboardManager
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.os.Build
 import android.os.SystemClock
+import android.view.accessibility.AccessibilityNodeInfo
+import android.widget.Button
 import android.widget.TextView
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -18,11 +21,12 @@ import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
+import xyz.nekobyte.nekobox.NekoBox
 import xyz.nekobyte.nekobox.R
 import xyz.nekobyte.nekobox.widget.NeonQrView
 import xyz.nekobyte.nekobox.widget.SubscriptionQrDialog
 
-/** A subscription's card draws its link as a code that reads back, and says who can use it. */
+/** A subscription's card draws its link as a code that reads back, says who can use it, and copies the link on a tap. */
 @RunWith(AndroidJUnit4::class)
 class SubscriptionQrDeviceTest {
     private val instrumentation = InstrumentationRegistry.getInstrumentation()
@@ -66,6 +70,38 @@ class SubscriptionQrDeviceTest {
             assertEquals(link, read)
             assertEquals(context.getString(R.string.subscription_qr_warning), warning)
             assertTrue("a screen reader hears whose link it is: $description", "Night city" in description)
+        }
+    }
+
+    @Test
+    fun aTapOnTheCodeCopiesTheLinkAsSensitive() {
+        ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+            settle()
+            NekoBox.trySetPrimaryClip("before")
+            scenario.onActivity { SubscriptionQrDialog(link, "Night city").show(it.supportFragmentManager, "qr") }
+            settle()
+            var role = ""
+            var label = ""
+            scenario.onActivity { activity ->
+                val code = (activity.supportFragmentManager.findFragmentByTag("qr") as SubscriptionQrDialog).requireView().findViewById<NeonQrView>(R.id.code)
+                val info = code.createAccessibilityNodeInfo()
+                role = info.className.toString()
+                label = info.actionList.single { it.id == AccessibilityNodeInfo.ACTION_CLICK }.label.toString()
+                code.performClick()
+            }
+            settle()
+            var clip: Pair<String?, Boolean>? = null
+            var message = ""
+            scenario.onActivity { activity ->
+                clip = activity.getSystemService(ClipboardManager::class.java).primaryClip?.let {
+                    it.getItemAt(0).text?.toString() to (it.description.extras?.getBoolean("android.content.extra.IS_SENSITIVE") == true)
+                }
+                message = activity.findViewById<TextView>(com.google.android.material.R.id.snackbar_text)?.text.toString()
+            }
+            assertEquals(link to true, clip)
+            assertEquals(context.getString(R.string.subscription_link_copied), message)
+            assertEquals(Button::class.java.name, role)
+            assertEquals(context.getString(R.string.subscription_qr_copy), label)
         }
     }
 }
