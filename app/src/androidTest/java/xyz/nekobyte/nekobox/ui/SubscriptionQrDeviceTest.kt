@@ -6,6 +6,8 @@ import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.os.Build
 import android.os.SystemClock
+import android.view.View
+import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
 import android.widget.Button
 import android.widget.TextView
@@ -17,6 +19,7 @@ import com.google.zxing.RGBLuminanceSource
 import com.google.zxing.common.HybridBinarizer
 import com.google.zxing.qrcode.QRCodeReader
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -25,6 +28,7 @@ import xyz.nekobyte.nekobox.NekoBox
 import xyz.nekobyte.nekobox.R
 import xyz.nekobyte.nekobox.widget.NeonQrView
 import xyz.nekobyte.nekobox.widget.SubscriptionQrDialog
+import java.util.concurrent.TimeoutException
 
 /** A subscription's card draws its link as a code that reads back, says who can use it, and copies the link on a tap. */
 @RunWith(AndroidJUnit4::class)
@@ -80,26 +84,39 @@ class SubscriptionQrDeviceTest {
             NekoBox.trySetPrimaryClip("before")
             scenario.onActivity { SubscriptionQrDialog(link, "Night city").show(it.supportFragmentManager, "qr") }
             settle()
+            var code: NeonQrView? = null
             var role = ""
             var label = ""
             scenario.onActivity { activity ->
-                val code = (activity.supportFragmentManager.findFragmentByTag("qr") as SubscriptionQrDialog).requireView().findViewById<NeonQrView>(R.id.code)
-                val info = code.createAccessibilityNodeInfo()
+                code = (activity.supportFragmentManager.findFragmentByTag("qr") as SubscriptionQrDialog).requireView().findViewById(R.id.code)
+                val info = code!!.createAccessibilityNodeInfo()
                 role = info.className.toString()
                 label = info.actionList.single { it.id == AccessibilityNodeInfo.ACTION_CLICK }.label.toString()
-                code.performClick()
+            }
+            // A toast confirms the copy before Android 13, which confirms it itself from then on.
+            val message = context.getString(R.string.subscription_link_copied)
+            val toasted = try {
+                instrumentation.uiAutomation.executeAndWaitForEvent(
+                    { instrumentation.runOnMainSync { code!!.performClick() } },
+                    { it.eventType == AccessibilityEvent.TYPE_NOTIFICATION_STATE_CHANGED && it.text.any { text -> text.toString() == message } },
+                    5_000,
+                )
+                true
+            } catch (_: TimeoutException) {
+                false
             }
             settle()
             var clip: Pair<String?, Boolean>? = null
-            var message = ""
+            var snackbar: View? = null
             scenario.onActivity { activity ->
                 clip = activity.getSystemService(ClipboardManager::class.java).primaryClip?.let {
                     it.getItemAt(0).text?.toString() to (it.description.extras?.getBoolean("android.content.extra.IS_SENSITIVE") == true)
                 }
-                message = activity.findViewById<TextView>(com.google.android.material.R.id.snackbar_text)?.text.toString()
+                snackbar = activity.findViewById(com.google.android.material.R.id.snackbar_text)
             }
             assertEquals(link to true, clip)
-            assertEquals(context.getString(R.string.subscription_link_copied), message)
+            assertEquals(Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU, toasted)
+            assertNull("no snackbar behind the dialog", snackbar)
             assertEquals(Button::class.java.name, role)
             assertEquals(context.getString(R.string.subscription_qr_copy), label)
         }

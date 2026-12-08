@@ -12,6 +12,7 @@ import android.graphics.Path
 import android.graphics.PorterDuff
 import android.graphics.PorterDuffColorFilter
 import android.graphics.Rect
+import android.os.Build
 import android.os.Bundle
 import android.util.AttributeSet
 import android.view.LayoutInflater
@@ -20,6 +21,7 @@ import android.view.ViewGroup
 import android.view.animation.PathInterpolator
 import android.widget.Button
 import android.widget.FrameLayout
+import android.widget.Toast
 import androidx.appcompat.widget.AppCompatTextView
 import androidx.core.graphics.drawable.toDrawable
 import androidx.core.graphics.withClip
@@ -259,7 +261,10 @@ class SubscriptionQrDialog() : DialogFragment() {
         // A tap copies the link, marked sensitive: whoever has it can use the subscription.
         binding.code.setOnClickListener {
             val copied = NekoBox.trySetPrimaryClip(requireArguments().getString(KEY_LINK).orEmpty(), sensitive = true)
-            (activity as? ThemedActivity)?.snackbar(if (copied) R.string.subscription_link_copied else R.string.copy_failed)?.show()
+            // Android 13 and later confirm a copy themselves; a toast shows above the dialog's dim, where a snackbar would not.
+            if (!copied || Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) {
+                Toast.makeText(requireContext(), if (copied) R.string.subscription_link_copied else R.string.copy_failed, Toast.LENGTH_SHORT).show()
+            }
         }
         ViewCompat.setAccessibilityDelegate(binding.code, CopyLinkButton)
         this.binding = binding
