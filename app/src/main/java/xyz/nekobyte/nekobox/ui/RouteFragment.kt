@@ -639,12 +639,8 @@ data class RoutingUi(
 
     // The table's changes show only with the set in use, and count either way.
 
-    /** A rule added to the table, in place of its row when a read already brought it. */
-    fun added(row: RuleRow): RoutingUi {
-        if (!live) return changed(rows)
-        val index = rows.indexOfFirst { it.rule.id == row.rule.id }
-        return changed(if (index < 0) rows + row else rows.toMutableList().also { it[index] = row })
-    }
+    /** A rule added to the table, at the end; a read that already brought it keeps its row, which may be newer. */
+    fun added(row: RuleRow) = changed(if (live && rows.none { it.rule.id == row.rule.id }) rows + row else rows)
 
     /** A rule changed in the table, in place of its row; one not shown stays away. */
     fun updated(row: RuleRow) = changed(if (live) rows.map { if (it.rule.id == row.rule.id) row else it } else rows)

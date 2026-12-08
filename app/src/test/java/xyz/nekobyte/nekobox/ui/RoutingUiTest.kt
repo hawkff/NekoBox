@@ -60,4 +60,17 @@ class RoutingUiTest {
         assertNull(RoutingUi(listed = 7L, used = 7L, rows = listOf(row(3)), loaded = true).enabled(3, false))
         assertNull(after.enabled(3, false))
     }
+
+    // The read shows the rule just added, the person turns it off, and the add's callback, made with the rule as it was
+    // inserted, comes after: the row stays off and in its place.
+    @Test
+    fun aLateAddKeepsTheNewerRow() {
+        val shown = mine(1, 2).read(mine(1, 2, 3), 0)!!
+        val off = shown.enabled(3, false)!!
+        val inserted = RuleRow(RuleEntity(id = 3, name = "Rule 3", enabled = true, userOrder = 99), "Rule 3", "", "", 0)
+        val after = off.added(inserted)
+        assertEquals(listOf(1L, 2L, 3L), after.ids())
+        assertFalse(after.rows.last().rule.enabled)
+        assertEquals(0L, after.rows.last().rule.userOrder)
+    }
 }
