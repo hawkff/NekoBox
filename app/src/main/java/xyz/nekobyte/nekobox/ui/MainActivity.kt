@@ -17,10 +17,17 @@ import android.view.View
 import androidx.activity.addCallback
 import androidx.annotation.IdRes
 import androidx.appcompat.app.AlertDialog
+import androidx.compose.foundation.layout.consumeWindowInsets
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.testTag
 import androidx.core.app.ActivityCompat
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
 import androidx.core.net.toUri
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.doOnPreDraw
 import androidx.core.view.isNotEmpty
 import androidx.drawerlayout.widget.DrawerLayout
@@ -30,6 +37,7 @@ import androidx.preference.PreferenceDataStore
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.google.android.material.navigation.NavigationView
 import com.google.android.material.snackbar.Snackbar
+import kotlinx.coroutines.flow.MutableStateFlow
 import xyz.nekobyte.nekobox.BuildConfig
 import xyz.nekobyte.nekobox.GroupType
 import xyz.nekobyte.nekobox.Key
@@ -74,6 +82,7 @@ import xyz.nekobyte.nekobox.ktx.runOnMainDispatcher
 import xyz.nekobyte.nekobox.ktx.whenStill
 import xyz.nekobyte.nekobox.plugin.PluginTrust
 import xyz.nekobyte.nekobox.plugin.Plugins
+import xyz.nekobyte.nekobox.ui.compose.NekoTheme
 import xyz.nekobyte.nekobox.utils.Util
 import xyz.nekobyte.nekobox.widget.glass.Glass
 import xyz.nekobyte.nekobox.widget.glass.GlassBackdrop
@@ -168,7 +177,7 @@ class MainActivity :
         connection.connect(this, this)
         DataStore.configurationStore.registerChangeListener(this)
         GroupManager.userInterface = GroupInterfaceAdapter(this)
-        reloadOffer.start()
+        showApplyBar()
 
         // Not when Recents reopens a task the notification started: that offer was answered.
         val fromHistory = (intent?.flags ?: 0) and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0
@@ -752,16 +761,44 @@ class MainActivity :
         if (state == BaseService.State.Connected) askForBackgroundUse()
     }
 
-    private val reloadOffer = HomeReloadOffer(this)
+    /** The height of the Apply bar while it shows, in pixels; 0 while it does not. Lists keep it clear at their end. */
+    val applyBarRoom = MutableStateFlow(0)
 
-    // Each of Home's snackbars tells the Apply offer when it goes, so the offer comes back after a message replaced it.
+    /**
+     * Apply for pending split tunneling changes, on every drawer screen: a bar of its own above the navigation bar, and
+     * above the connect button and the stats bar while they show, so no message takes its place.
+     */
+    private fun showApplyBar() {
+        val bar = binding.applyBar
+        // Before Android 11 a view that consumes the window insets ends their dispatch.
+        bar.consumeWindowInsets = false
+        bar.setContent {
+            NekoTheme {
+                if (rememberApplyOffered()) {
+                    ApplyReloadBar(Modifier.testTag(HOME_APPLY_BAR).onSizeChanged { applyBarRoom.value = it.height }) {
+                        if (!isFinishing && !isDestroyed) snackbar(getString(R.string.service_failed)).show()
+                    }
+                    DisposableEffect(Unit) { onDispose { applyBarRoom.value = 0 } }
+                }
+            }
+        }
+        // Follows the connect button and the stats bar as they show, hide and slide away.
+        binding.coordinator.viewTreeObserver.addOnPreDrawListener {
+            val nav = ViewCompat.getRootWindowInsets(bar)?.getInsets(WindowInsetsCompat.Type.navigationBars())?.bottom ?: 0
+            var limit = (binding.coordinator.height - nav).toFloat()
+            if (binding.stats.isShown) limit = minOf(limit, binding.stats.y)
+            if (binding.fab.isShown) limit = minOf(limit, binding.fab.y)
+            val shift = limit - bar.bottom
+            if (bar.translationY != shift) bar.translationY = shift
+            true
+        }
+    }
+
+    // Messages stack above the Apply bar while it shows, else above the connect button.
     override fun snackbarInternal(text: CharSequence): Snackbar = Snackbar.make(binding.coordinator, text, Snackbar.LENGTH_LONG).apply {
-        addCallback(
-            object : Snackbar.Callback() {
-                override fun onDismissed(transientBottomBar: Snackbar?, event: Int) = reloadOffer.dismissed(transientBottomBar, event)
-            },
-        )
-        if (binding.fab.isShown) {
+        if (applyBarRoom.value > 0) {
+            anchorView = binding.applyBar
+        } else if (binding.fab.isShown) {
             anchorView = binding.fab
         }
     }

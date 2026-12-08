@@ -4,9 +4,11 @@ import android.Manifest
 import android.app.Activity
 import android.content.pm.ApplicationInfo
 import android.graphics.Bitmap
+import android.graphics.Rect
 import android.os.Build
 import android.os.ParcelFileDescriptor
 import android.os.SystemClock
+import android.view.View
 import android.widget.TextView
 import androidx.appcompat.app.AppCompatDelegate
 import androidx.compose.ui.semantics.Role
@@ -24,10 +26,14 @@ import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.v2.createEmptyComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipeUp
+import androidx.core.view.children
+import androidx.recyclerview.widget.LinearLayoutManager
+import androidx.recyclerview.widget.RecyclerView
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
@@ -55,8 +61,10 @@ import xyz.nekobyte.nekobox.bg.BaseService
 import xyz.nekobyte.nekobox.bg.NekoBoxConnection
 import xyz.nekobyte.nekobox.database.DataStore
 import xyz.nekobyte.nekobox.database.GroupManager
+import xyz.nekobyte.nekobox.database.ProfileDatabase
 import xyz.nekobyte.nekobox.database.ProfileManager
 import xyz.nekobyte.nekobox.database.ProxyGroup
+import xyz.nekobyte.nekobox.database.RuleEntity
 import xyz.nekobyte.nekobox.fmt.socks.SOCKSBean
 import xyz.nekobyte.nekobox.ui.compose.APP_BAR
 import xyz.nekobyte.nekobox.ui.compose.APP_LIST
@@ -265,8 +273,6 @@ class SplitTunnelingDeviceTest {
             NekoBox.startService()
             await("the VPN for every app", 60_000) { DataStore.serviceState == BaseService.State.Connected && covers(other.uid) == true }
 
-            // What Home shows before it is left: an offer it shows on return must be a new one to count.
-            val homeBefore = snackbar(resumed()!!)
             runBlocking { ApiUi.navigate("apps") }
             await("the Split tunneling screen") { resumed() is SplitTunnelingActivity }
             chooseAndTurnOn(picked)
@@ -303,11 +309,7 @@ class SplitTunnelingDeviceTest {
             finish(resumed()!!)
             await("Home") { resumed() is MainActivity }
             settle()
-            val homeAfter = snackbar(resumed()!!)
-            assertTrue(
-                "Home offers Apply, pending ${SplitTunnelingReload.pending.value}, ${stages()}",
-                homeAfter == null || homeAfter === homeBefore || homeAfter.text.toString() != context.getString(R.string.need_reload),
-            )
+            assertTrue("Home offers Apply, pending ${SplitTunnelingReload.pending.value}, ${stages()}", compose.onAllNodes(homeApply).fetchSemanticsNodes().isEmpty())
 
             // A change the local API makes while Home is away is offered on Split, and on Home when it shows again.
             runBlocking { ApiUi.navigate("apps") }
@@ -317,20 +319,79 @@ class SplitTunnelingDeviceTest {
             awaitNode(splitApply)
             finish(resumed()!!)
             await("Home") { resumed() is MainActivity }
-            awaitHomeOffer()
-            // Another message replaces the offer; the offer comes back after it.
+            awaitNode(homeApply)
+            compose.onNode(homeApply).assertIsDisplayed()
+            shoot("home-apply.png")
+            // A message stacks above the bar, which stays.
             val shown = resumed() as MainActivity
             onMain { shown.snackbar("Split tunneling test message").show() }
-            await("the message") { snackbar(shown)?.text?.toString() == "Split tunneling test message" }
-            awaitHomeOffer()
+            awaitMessageAboveTheBar(shown, "Split tunneling test message")
             // Recreated, Home hears the service again and offers it again.
             home.recreate()
-            awaitHomeOffer()
+            awaitNode(homeApply)
             SystemClock.sleep(3_000)
             assertEquals(true, covers(other.uid))
-            applyHome()
+            compose.onNode(homeApply).assertIsDisplayed().performClick()
             await("the VPN for the chosen app only", 60_000) { covers(other.uid) == false && covers(picked.uid) == true }
         }
+    }
+
+    // With a split tunneling change pending, the drawer's screens keep Apply in a bar: two rule removals in a row, then
+    // the second Undo brings both rules back; a message from the Backup screen shows above the bar, which stays.
+    @Test
+    fun messagesOnTheDrawersScreensStackAboveTheApplyBar() = withVpnProfile { _, other ->
+        val names = listOf("Split tunneling test rule one", "Split tunneling test rule two")
+        val server = DataStore.webdavServer
+        runBlocking(Dispatchers.IO) { for (name in names) ProfileManager.createRule(RuleEntity(name = name, enabled = true, domains = "domain:example.test", outbound = -1)) }
+        try {
+            ActivityScenario.launch(MainActivity::class.java).use { home ->
+                await("the service's state") { DataStore.serviceState != BaseService.State.Idle }
+                NekoBox.startService()
+                await("the VPN for every app", 60_000) { DataStore.serviceState == BaseService.State.Connected && covers(other.uid) == true }
+                DataStore.proxyApps = true
+                awaitNode(homeApply)
+                shoot("home-bar.png")
+
+                home.onActivity { it.displayFragmentWithId(R.id.nav_route) }
+                settle()
+                val screen = resumed() as MainActivity
+                swipeAway(screen, names[0])
+                awaitMessageAboveTheBar(screen, context.resources.getQuantityString(R.plurals.removed, 1, 1))
+                swipeAway(screen, names[1])
+                val undo = checkNotNull(awaitMessageAboveTheBar(screen, context.resources.getQuantityString(R.plurals.removed, 2, 2))) { "no Undo" }
+                shoot("home-undo.png")
+                onMain { undo.performClick() }
+                // Past the time the removals would have been written.
+                SystemClock.sleep(4_000)
+                val kept = runBlocking(Dispatchers.IO) { ProfileDatabase.rulesDao.allRules().map { it.name } }
+                assertTrue("both rules kept: $kept", names.all { it in kept })
+
+                DataStore.webdavServer = ""
+                home.onActivity { it.displayFragmentWithId(R.id.nav_backup) }
+                val upload = hasText(context.getString(R.string.backup_to_webdav)) and hasClickAction()
+                awaitNode(upload)
+                compose.onNode(upload).performScrollTo().performClick()
+                awaitMessageAboveTheBar(screen, context.getString(R.string.webdav_server_empty))
+
+                compose.onNode(homeApply).performClick()
+                await("applied") { !SplitTunnelingReload.pending.value }
+                compose.waitUntil(10_000) { compose.onAllNodes(homeApply).fetchSemanticsNodes().isEmpty() }
+            }
+        } finally {
+            DataStore.webdavServer = server
+            runBlocking(Dispatchers.IO) { ProfileDatabase.rulesDao.allRules().filter { it.name in names }.forEach { ProfileManager.deleteRule(it.id) } }
+        }
+    }
+
+    // Swipes the routing rule [name] away, from its row in the middle of the list.
+    private fun swipeAway(activity: Activity, name: String) {
+        val list = onMain { activity.findViewById<RecyclerView>(R.id.route_list) }
+        val index = runBlocking(Dispatchers.IO) { ProfileDatabase.rulesDao.allRules() }.indexOfFirst { it.name == name }
+        onMain { (list.layoutManager as LinearLayoutManager).scrollToPositionWithOffset(index, list.height / 3) }
+        settle()
+        val row = Rect()
+        onMain { list.children.first { name in it.contentDescription?.toString().orEmpty() }.getGlobalVisibleRect(row) }
+        shell("input swipe ${row.right - 24} ${row.centerY()} ${row.left + 24} ${row.centerY()} 300")
     }
 
     // Home is gone, as with Don't keep activities, and another connection to the service (as the local API keeps) alone
@@ -433,20 +494,26 @@ class SplitTunnelingDeviceTest {
 
     private val switch get() = hasContentDescription(context.getString(R.string.split_tunneling)) and SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Switch)
 
-    // The Apply button of Home's reload offer, while it is attached and shown.
-    private fun homeApply(): TextView? = onMain {
-        val activity = ActivityLifecycleMonitorRegistry.getInstance().getActivitiesInStage(Stage.RESUMED).firstOrNull()
-        val text = activity?.findViewById<TextView>(com.google.android.material.R.id.snackbar_text)
-        val action = activity?.findViewById<TextView>(com.google.android.material.R.id.snackbar_action)
-        action?.takeIf { text?.text?.toString() == context.getString(R.string.need_reload) && it.isAttachedToWindow && it.isShown }
-    }
+    // The Apply of the drawer's screens, in its bar at the bottom.
+    private val homeApply get() = hasText(context.getString(R.string.apply)) and hasClickAction() and hasAnyAncestor(hasTestTag(HOME_APPLY_BAR))
 
-    private fun awaitHomeOffer() = await("Apply offered on Home") { homeApply() != null }
-
-    /** Taps the Apply Home offers, as a user does: it must be attached and shown then. */
-    private fun applyHome() {
-        val button = checkNotNull(homeApply()) { "no Apply on Home" }
-        onMain { button.performClick() }
+    /**
+     * Waits for [text] in a snackbar of [activity], then checks that it shows in full above Home's Apply bar, which stays
+     * in view; returns the snackbar's action button, if it has one, shown and ready for a tap.
+     */
+    private fun awaitMessageAboveTheBar(activity: Activity, text: String): TextView? {
+        await("the message $text") { snackbar(activity)?.text?.toString() == text }
+        settle()
+        compose.onNode(homeApply).assertIsDisplayed()
+        val bar = compose.onNode(hasTestTag(HOME_APPLY_BAR)).fetchSemanticsNode().positionInWindow.y
+        return onMain {
+            val message = activity.findViewById<TextView>(com.google.android.material.R.id.snackbar_text)
+            val shown = Rect()
+            assertTrue("$text on screen", message.getGlobalVisibleRect(shown))
+            val location = IntArray(2).also { (message.parent as View).getLocationInWindow(it) }
+            assertTrue("$text ends at ${location[1] + (message.parent as View).height}, above the bar at $bar", location[1] + (message.parent as View).height <= bar + 1)
+            activity.findViewById<TextView>(com.google.android.material.R.id.snackbar_action)?.takeIf { it.isShown && it.isAttachedToWindow }
+        }
     }
 
     private fun finish(activity: Activity) = onMain { activity.finish() }

@@ -10,11 +10,14 @@ import androidx.core.view.updatePadding
 import androidx.fragment.app.DialogFragment
 import androidx.fragment.app.Fragment
 import androidx.fragment.app.FragmentManager
+import androidx.lifecycle.lifecycleScope
+import kotlinx.coroutines.launch
 import xyz.nekobyte.nekobox.R
 import xyz.nekobyte.nekobox.database.DataStore
 import xyz.nekobyte.nekobox.widget.glass.Glass
 import xyz.nekobyte.nekobox.widget.glass.GlassBackdropFrameLayout
 import xyz.nekobyte.nekobox.widget.glass.GlassLayout
+import java.util.WeakHashMap
 
 /**
  * A drawer screen with its toolbar. A layout that puts the toolbar, and what rides with it, in
@@ -57,7 +60,23 @@ open class ToolbarFragment : Fragment {
             view.post { clearBottomBar(view) }
             childFragmentManager.registerFragmentLifecycleCallbacks(bottomBarChildren, false)
         }
+        // While Home's Apply bar shows, every list ends above it too.
+        (activity as? MainActivity)?.let { main ->
+            viewLifecycleOwner.lifecycleScope.launch { main.applyBarRoom.collect { clearApplyBar(view, it) } }
+        }
         showDrawerButton()
+    }
+
+    // The room each list keeps for the Apply bar, so it can be taken back exactly.
+    private val applyBarRooms = WeakHashMap<View, Int>()
+
+    private fun clearApplyBar(root: View, room: Int) {
+        val roots = listOf(root) + childFragmentManager.fragments.filter { it !is DialogFragment }.mapNotNull { it.view }
+        for (scroller in roots.flatMap { Glass.verticalScrollers(it) }) {
+            (scroller as? ViewGroup)?.clipToPadding = false
+            scroller.updatePadding(bottom = scroller.paddingBottom - (applyBarRooms[scroller] ?: 0) + room)
+            applyBarRooms[scroller] = room
+        }
     }
 
     /** The navigation button opens the drawer. */

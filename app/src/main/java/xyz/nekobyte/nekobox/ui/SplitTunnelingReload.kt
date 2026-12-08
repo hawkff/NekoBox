@@ -1,17 +1,30 @@
 package xyz.nekobyte.nekobox.ui
 
-import androidx.lifecycle.Lifecycle
-import androidx.lifecycle.lifecycleScope
-import androidx.lifecycle.repeatOnLifecycle
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.unit.dp
 import androidx.preference.PreferenceDataStore
-import com.google.android.material.snackbar.Snackbar
 import kotlinx.coroutines.DelicateCoroutinesApi
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.GlobalScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.launch
 import xyz.nekobyte.nekobox.Key
 import xyz.nekobyte.nekobox.NekoBox
@@ -38,9 +51,6 @@ object SplitTunnelingReload : OnPreferenceDataStoreChangeListener {
 
     private val keys = setOf(Key.PROXY_APPS, Key.BYPASS_MODE, Key.INDIVIDUAL)
     private val watching = AtomicBoolean()
-
-    /** Whether Apply is to be offered now: changes pending while the VPN runs. */
-    val offered get() = pending.value && DataStore.serviceState.canStop
 
     /** Marks the writes of the main process's settings store from now on, and clears what a stopped service leaves. */
     @OptIn(DelicateCoroutinesApi::class)
@@ -85,47 +95,28 @@ object SplitTunnelingReload : OnPreferenceDataStoreChangeListener {
     }
 }
 
+/** Whether Apply is to be offered now: split tunneling changes pending while the VPN runs, as the state goes. */
+@Composable
+fun rememberApplyOffered(): Boolean {
+    val pending by SplitTunnelingReload.pending.collectAsState()
+    val service by DataStore.serviceStates.collectAsState()
+    return pending && service.canStop
+}
+
 /**
- * Home's Apply for pending split tunneling changes: a snackbar shown while [SplitTunnelingReload.offered] holds and Home
- * is resumed. Every event that may change that shows it again or takes it away: the state, a return to Home, and any of
- * Home's snackbars going, this one too unless by its own Apply ([dismissed]).
+ * The pending split tunneling changes and their Apply, as a bar that stays while it is offered ([rememberApplyOffered]):
+ * no message takes its place. [onFailed] tells that Apply could not be done; the changes stay pending.
  */
-class HomeReloadOffer(private val home: ThemedActivity) {
-    private var offer: Snackbar? = null
-
-    fun start() {
-        home.lifecycleScope.launch {
-            home.repeatOnLifecycle(Lifecycle.State.RESUMED) {
-                try {
-                    combine(SplitTunnelingReload.pending, DataStore.serviceStates) { _, _ -> }.collect { update() }
-                } finally {
-                    offer?.dismiss()
-                    offer = null
-                }
-            }
+@Composable
+fun ApplyReloadBar(modifier: Modifier, onFailed: () -> Unit) {
+    Surface(modifier.fillMaxWidth().semantics { liveRegion = LiveRegionMode.Polite }, color = MaterialTheme.colorScheme.surfaceContainerHigh, shadowElevation = 3.dp) {
+        Row(Modifier.heightIn(min = 56.dp).padding(start = 16.dp, end = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text(stringResource(R.string.need_reload), Modifier.weight(1f).padding(vertical = 8.dp), style = MaterialTheme.typography.bodyMedium)
+            TextButton({ SplitTunnelingReload.applyFrom(onFailed) }) { Text(stringResource(R.string.apply)) }
         }
-    }
-
-    /** A snackbar of Home went: the offer comes back unless it went by Apply or by [update] taking it away. */
-    fun dismissed(snackbar: Snackbar?, event: Int) {
-        if (snackbar === offer) {
-            offer = null
-            // Replaced by another message: offered again when that one goes.
-            if (event == Snackbar.Callback.DISMISS_EVENT_ACTION || event == Snackbar.Callback.DISMISS_EVENT_MANUAL || event == Snackbar.Callback.DISMISS_EVENT_CONSECUTIVE) return
-        }
-        update()
-    }
-
-    private fun update() {
-        val wanted = SplitTunnelingReload.offered && home.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)
-        if (!wanted) {
-            offer?.dismiss()
-            offer = null
-            return
-        }
-        if (offer?.isShownOrQueued == true) return
-        offer = home.snackbar(home.getString(R.string.need_reload)).setDuration(Snackbar.LENGTH_INDEFINITE).setAction(R.string.apply) {
-            SplitTunnelingReload.applyFrom { if (!home.isFinishing && !home.isDestroyed) home.snackbar(home.getString(R.string.service_failed)).show() }
-        }.apply { show() }
     }
 }
+
+/** Test tags of the Apply bar on Split tunneling and on the drawer's screens. */
+const val APPLY_BAR = "apply_bar"
+const val HOME_APPLY_BAR = "home_apply_bar"

@@ -7,14 +7,17 @@ import android.view.ViewGroup
 import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.platform.ComposeView
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.ViewCompositionStrategy
 import androidx.compose.ui.res.dimensionResource
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.core.view.GravityCompat
+import kotlinx.coroutines.flow.MutableStateFlow
 import xyz.nekobyte.nekobox.R
 import xyz.nekobyte.nekobox.database.DataStore
 import xyz.nekobyte.nekobox.ui.compose.NekoTheme
@@ -43,9 +46,12 @@ abstract class ComposeToolbarFragment : ToolbarFragment() {
         consumeWindowInsets = false
         // shortcut: read when the screen is built, which each visit does; read it on resume once a Compose screen keepsAlive.
         val bottomBar = DataStore.showBottomBar
+        // While Home's Apply bar shows, the screen ends above it too.
+        val applyBar = (activity as? MainActivity)?.applyBarRoom ?: MutableStateFlow(0)
         setContent {
             NekoTheme {
-                val bottomRoom = if (bottomBar) dimensionResource(R.dimen.bottom_bar_room) else 0.dp
+                val applyBarRoom = with(LocalDensity.current) { applyBar.collectAsState().value.toDp() }
+                val bottomRoom = (if (bottomBar) dimensionResource(R.dimen.bottom_bar_room) else 0.dp) + applyBarRoom
                 Screen(bottomRoom)
             }
         }

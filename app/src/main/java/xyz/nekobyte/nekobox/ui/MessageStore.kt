@@ -18,11 +18,12 @@ object MessageStore {
     fun showMessage(message: String) {
         val activity = currentActivity?.get() ?: return
         try {
-            // findViewById (not ViewBinding): android.R.id.content is a framework id on the
-            // current activity's decor view; there is no app layout binding to use here.
-            val rootView = activity.window.decorView.findViewById<View>(android.R.id.content)
             snackbar?.dismiss()
-            snackbar = Snackbar.make(rootView, message, Snackbar.LENGTH_LONG)
+            // Through the screen's own snackbars, which stack above what it keeps at the bottom (Home's Apply bar).
+            snackbar = (activity as? ThemedActivity)?.snackbar(message)
+                // findViewById (not ViewBinding): android.R.id.content is a framework id on the
+                // current activity's decor view; there is no app layout binding to use here.
+                ?: Snackbar.make(activity.window.decorView.findViewById<View>(android.R.id.content), message, Snackbar.LENGTH_LONG)
             snackbar?.show()
         } catch (e: Exception) {
             Logs.w("Failed to show snackbar", e)

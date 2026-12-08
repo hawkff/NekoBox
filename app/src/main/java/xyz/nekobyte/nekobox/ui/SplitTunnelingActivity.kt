@@ -6,21 +6,17 @@ import android.os.Bundle
 import android.view.KeyEvent
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.SegmentedButton
 import androidx.compose.material3.SegmentedButtonDefaults
 import androidx.compose.material3.SingleChoiceSegmentedButtonRow
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -29,16 +25,13 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import xyz.nekobyte.nekobox.Key
@@ -129,9 +122,7 @@ class SplitTunnelingActivity : ThemedActivity() {
         ) { padding ->
             // Apply stays in view, under the top bar, while changes are pending and the VPN runs: no message or keyboard at
             // the bottom covers it.
-            val pending by SplitTunnelingReload.pending.collectAsState()
-            val service by DataStore.serviceStates.collectAsState()
-            val offered = pending && service.canStop
+            val offered = rememberApplyOffered()
             var barHeight by remember { mutableStateOf(0.dp) }
             val top = padding.calculateTopPadding()
             Box(Modifier.fillMaxSize()) {
@@ -155,23 +146,14 @@ class SplitTunnelingActivity : ThemedActivity() {
                 }
                 if (offered) {
                     val density = LocalDensity.current
-                    ApplyBar(Modifier.padding(top = top).onSizeChanged { barHeight = with(density) { it.height.toDp() } })
+                    ApplyReloadBar(Modifier.padding(top = top).testTag(APPLY_BAR).onSizeChanged { barHeight = with(density) { it.height.toDp() } }) {
+                        if (!isFinishing && !isDestroyed) snackbar(R.string.service_failed).show()
+                    }
                 }
             }
         }
         if (autoSelecting) {
             ConfirmDialog(stringResource(R.string.confirm), stringResource(R.string.auto_select_proxy_apps_message), stringResource(R.string.yes), { autoSelecting = false }, ::autoSelect)
-        }
-    }
-
-    /** The pending changes and their Apply. */
-    @Composable
-    private fun ApplyBar(modifier: Modifier) {
-        Surface(modifier.fillMaxWidth().testTag(APPLY_BAR).semantics { liveRegion = LiveRegionMode.Polite }, color = MaterialTheme.colorScheme.surfaceContainerHigh, shadowElevation = 3.dp) {
-            Row(Modifier.heightIn(min = 56.dp).padding(start = 16.dp, end = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                Text(stringResource(R.string.need_reload), Modifier.weight(1f).padding(vertical = 8.dp), style = MaterialTheme.typography.bodyMedium)
-                TextButton({ SplitTunnelingReload.applyFrom { if (!isFinishing && !isDestroyed) snackbar(R.string.service_failed).show() } }) { Text(stringResource(R.string.apply)) }
-            }
         }
     }
 
@@ -208,5 +190,3 @@ class SplitTunnelingActivity : ThemedActivity() {
     }
 }
 
-/** Test tag of Split tunneling's Apply bar. */
-const val APPLY_BAR = "apply_bar"
