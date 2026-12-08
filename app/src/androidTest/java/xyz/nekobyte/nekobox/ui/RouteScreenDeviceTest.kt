@@ -7,6 +7,7 @@ import android.content.Intent
 import android.os.Build
 import android.os.SystemClock
 import android.view.accessibility.AccessibilityNodeInfo
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsNode
 import androidx.compose.ui.semantics.SemanticsProperties
@@ -31,6 +32,7 @@ import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTextReplacement
+import androidx.compose.ui.test.performTouchInput
 import androidx.lifecycle.Lifecycle
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -66,7 +68,7 @@ import java.util.UUID
 
 /**
  * The Routing screen says where traffic goes with the core's own matching, and says it again when a setting it reads
- * changes; Global mode and Split tunneling lead it, a screen reader
+ * changes; Global mode and Split tunneling lead it, a rule dragged to an end carries the list along, a screen reader
  * moves and removes rules through actions, its options are a page of it that the Settings search opens,
  * and the local API opens it, its routing profiles and its rule sets. The editor makes the rule it shows and asks
  * before dropping changes; Routing profiles switch, and Rule sets remove an imported file.
@@ -79,6 +81,8 @@ class RouteScreenDeviceTest {
     private val instrumentation = InstrumentationRegistry.getInstrumentation()
     private val context = instrumentation.targetContext
     private val names = listOf("Route test sites", "Route test port", "Route test made", "Route test off", "Route test protocol", "Route test theirs")
+    private val dragged = (1..20).map { "Route test far $it" }
+
     // The rules there before the test, which it leaves alone.
     private var existing = emptySet<Long>()
     private var savedGlobalMode = false
@@ -113,7 +117,7 @@ class RouteScreenDeviceTest {
         DataStore.bypass = savedBypass
         DataStore.individual = savedIndividual
         // A switch of routing profiles writes the table anew, with new ids: what is new and named as the test names it.
-        ProfileDatabase.rulesDao.allRules().filter { it.id !in existing && it.name in names }.forEach { ProfileManager.deleteRule(it.id) }
+        ProfileDatabase.rulesDao.allRules().filter { it.id !in existing && (it.name in names || it.name in dragged) }.forEach { ProfileManager.deleteRule(it.id) }
     }
 
     @Test
@@ -260,6 +264,33 @@ class RouteScreenDeviceTest {
             settle()
             assertFalse(DataStore.globalMode)
             compose.waitUntil(10_000) { textOrNull(ROUTE_ANSWER_DESTINATION) == context.getString(R.string.route_block) }
+        }
+    }
+
+    // A rule held at the bottom while dragged carries the list along, past rules that were out of view, to the end.
+    @Test
+    fun aRuleHeldAtTheEdgeWhileDraggedScrollsTheListOnToTheEnd() {
+        runBlocking { dragged.forEachIndexed { i, name -> ProfileManager.createRule(RuleEntity(name = name, enabled = true, port = "${10_000 + i}", outbound = -1)) } }
+        fun order() = ProfileDatabase.rulesDao.allRules().map { it.name }.filter { it in names || it in dragged }
+        routing {
+            val list = compose.onNodeWithTag(ROUTE_LIST)
+            list.performScrollToNode(ruleMatcher(names[0]))
+            settle()
+            assertTrue(compose.onAllNodes(ruleMatcher(dragged.last())).fetchSemanticsNodes().isEmpty())
+            val listBottom = list.fetchSemanticsNode().boundsInRoot.bottom
+            val rule = rule(names[0])
+            val top = rule.fetchSemanticsNode().boundsInRoot.top
+            rule.performTouchInput {
+                down(center)
+                advanceEventTime(viewConfiguration.longPressTimeoutMillis + 100)
+                // To the bottom of the list, and held there: no more moves until the list has scrolled to its end.
+                moveTo(Offset(centerX, listBottom - top - 1f))
+            }
+            compose.waitForIdle()
+            list.performTouchInput { up() }
+            settle()
+            await("the rule at the end") { order().last() == names[0] }
+            assertEquals(listOf(names[1], names[3], names[4]) + dragged + names[0], order())
         }
     }
 

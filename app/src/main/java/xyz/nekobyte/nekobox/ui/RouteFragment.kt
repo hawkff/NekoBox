@@ -69,6 +69,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -880,31 +881,49 @@ fun RoutingRules(padding: PaddingValues, ui: RoutingUi, list: LazyListState, onE
     // The rule being dragged, by its key (its id: only My rules in use move), and how far from its place.
     var dragged by remember { mutableStateOf<Any?>(null) }
     var dragOffset by remember { mutableFloatStateOf(0f) }
+    var following by remember { mutableStateOf<Job?>(null) }
     fun keyOf(index: Int, row: RuleRow): Any = if (ui.live) row.rule.id else "set $index"
 
-    // Moves the dragged rule past the neighbor its middle is over; at an end of the list in view, the list scrolls.
-    fun dragBy(by: Float) {
-        dragOffset += by
+    // One frame of a drag: the dragged rule moves past the neighbor its middle is over, or else, at an end of the list in
+    // view, the list scrolls. False when nothing moved.
+    fun follow(): Boolean {
         val layout = list.layoutInfo
-        val current = layout.visibleItemsInfo.firstOrNull { it.key == dragged } ?: return
+        val current = layout.visibleItemsInfo.firstOrNull { it.key == dragged } ?: return false
+        val middle = current.offset + dragOffset + current.size / 2
+        val target = layout.visibleItemsInfo.firstOrNull { it.key != dragged && it.contentType == RULE && middle >= it.offset && middle < it.offset + it.size }
+        if (target != null) {
+            // The list keeps its first item in place: moving that one would carry the view with it.
+            val firstIndex = list.firstVisibleItemIndex
+            val firstOffset = list.firstVisibleItemScrollOffset
+            event(RulesEvent.Move(current.key as Long, target.key as Long))
+            if (current.index == firstIndex || target.index == firstIndex) scope.launch { list.scrollToItem(firstIndex, firstOffset) }
+            dragOffset += current.offset - if (target.index > current.index) target.offset + target.size - current.size else target.offset
+            return true
+        }
         val top = current.offset + dragOffset
         val start = layout.viewportStartOffset + layout.beforeContentPadding
         val end = layout.viewportEndOffset - layout.afterContentPadding
-        // shortcut: the list scrolls only while the finger moves at an end, not while it rests there; add a ticker if asked.
         val edge = when {
             top < start -> top - start
             top + current.size > end -> top + current.size - end
             else -> 0f
         }
-        if (edge != 0f) dragOffset += list.dispatchRawDelta(edge.coerceIn(-MAX_EDGE_SCROLL, MAX_EDGE_SCROLL))
-        val middle = current.offset + dragOffset + current.size / 2
-        val target = layout.visibleItemsInfo.firstOrNull { it.key != dragged && it.contentType == RULE && middle >= it.offset && middle < it.offset + it.size } ?: return
-        // The list keeps its first item in place: moving that one would carry the view with it.
-        val firstIndex = list.firstVisibleItemIndex
-        val firstOffset = list.firstVisibleItemScrollOffset
-        event(RulesEvent.Move(current.key as Long, target.key as Long))
-        if (current.index == firstIndex || target.index == firstIndex) scope.launch { list.scrollToItem(firstIndex, firstOffset) }
-        dragOffset += current.offset - if (target.index > current.index) target.offset + target.size - current.size else target.offset
+        if (edge == 0f) return false
+        val scrolled = list.dispatchRawDelta(edge.coerceIn(-MAX_EDGE_SCROLL, MAX_EDGE_SCROLL))
+        dragOffset += scrolled
+        return scrolled != 0f
+    }
+
+    // Frame by frame, after the list has laid out the last move, for as long as the rule moves or, held at an end, the
+    // list scrolls; the finger moving again starts it anew.
+    fun dragBy(by: Float) {
+        dragOffset += by
+        if (following?.isActive == true) return
+        following = scope.launch {
+            do {
+                withFrameNanos {}
+            } while (dragged != null && follow())
+        }
     }
 
     LazyColumn(
