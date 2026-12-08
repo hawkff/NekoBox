@@ -21,6 +21,7 @@ import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.isToggleable
 import androidx.compose.ui.test.junit4.v2.createEmptyComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
@@ -64,8 +65,9 @@ import java.io.File
 import java.util.UUID
 
 /**
- * The Routing screen says where traffic goes with the core's own matching; Global mode and Split tunneling lead it, a
- * screen reader moves and removes rules through actions, its options are a page of it that the Settings search opens,
+ * The Routing screen says where traffic goes with the core's own matching, and says it again when a setting it reads
+ * changes; Global mode and Split tunneling lead it, a screen reader
+ * moves and removes rules through actions, its options are a page of it that the Settings search opens,
  * and the local API opens it, its routing profiles and its rule sets. The editor makes the rule it shows and asks
  * before dropping changes; Routing profiles switch, and Rule sets remove an imported file.
  */
@@ -258,6 +260,24 @@ class RouteScreenDeviceTest {
             settle()
             assertFalse(DataStore.globalMode)
             compose.waitUntil(10_000) { textOrNull(ROUTE_ANSWER_DESTINATION) == context.getString(R.string.route_block) }
+        }
+    }
+
+    // The answer follows a setting the tester reads: here an app that split tunneling leaves out, with the switch on the
+    // screen turned off and on again.
+    @Test
+    fun theTesterAnswersAgainWhenSplitTunnelingChanges() {
+        DataStore.bypass = true
+        DataStore.individual = context.packageName
+        DataStore.proxyApps = true
+        routing {
+            val outside = context.getString(R.string.route_answer_app_outside)
+            ask(context.packageName)
+            assertEquals(outside, text(ROUTE_ANSWER_BY))
+            splitSwitch().performClick()
+            compose.waitUntil(10_000) { !DataStore.proxyApps && textOrNull(ROUTE_ANSWER_BY).let { it != null && it != outside } }
+            splitSwitch().performClick()
+            compose.waitUntil(10_000) { DataStore.proxyApps && textOrNull(ROUTE_ANSWER_BY) == outside }
         }
     }
 
@@ -490,6 +510,8 @@ class RouteScreenDeviceTest {
         compose.onNode(hasText(context.getString(R.string.route_rules_use)) and hasClickAction()).performClick()
         settle()
     }
+
+    private fun splitSwitch() = compose.onNode(hasContentDescription(context.getString(R.string.split_tunneling)) and isToggleable() and hasAnyAncestor(hasTestTag(ROUTE_TRAFFIC)))
 
     private fun split() = compose.onNode(hasText(context.getString(R.string.split_tunneling)) and hasClickAction() and hasAnyAncestor(hasTestTag(ROUTE_TRAFFIC)))
 

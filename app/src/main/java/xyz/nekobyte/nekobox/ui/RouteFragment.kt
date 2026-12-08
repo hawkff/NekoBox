@@ -100,6 +100,7 @@ import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
 import androidx.lifecycle.lifecycleScope
+import androidx.preference.PreferenceDataStore
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -113,6 +114,7 @@ import xyz.nekobyte.nekobox.database.ProfileDatabase
 import xyz.nekobyte.nekobox.database.ProfileManager
 import xyz.nekobyte.nekobox.database.RoutingProfiles
 import xyz.nekobyte.nekobox.database.RuleEntity
+import xyz.nekobyte.nekobox.database.preference.OnPreferenceDataStoreChangeListener
 import xyz.nekobyte.nekobox.fmt.RouteAnswer
 import xyz.nekobyte.nekobox.fmt.RouteDecision
 import xyz.nekobyte.nekobox.fmt.RouteVerdict
@@ -178,12 +180,20 @@ class RouteFragment : ComposeToolbarFragment() {
     // Rules removed on screen and not yet deleted, by id: a read meanwhile still finds them, and leaves them out.
     private val pendingRemovals = HashSet<Long>()
 
+    // A setting the tester reads changed, on this screen, its options page or elsewhere: the answer is asked again.
+    private val testerSettings = object : OnPreferenceDataStoreChangeListener {
+        override fun onPreferenceDataStoreChanged(store: PreferenceDataStore, key: String) {
+            if (key in RouteChecks.SETTING_KEYS) lifecycleScope.launch { test() }
+        }
+    }
+
     private val undoManager by lazy { UndoSnackbarManager(requireActivity() as ThemedActivity, removals) }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         DataStore.initGlobal()
         ProfileManager.addListener(rules)
+        DataStore.configurationStore.registerChangeListener(testerSettings)
         if (savedInstanceState != null) {
             probe = savedInstanceState.getString(PROBE).orEmpty()
             options = savedInstanceState.getBoolean(OPTIONS)
@@ -209,6 +219,7 @@ class RouteFragment : ComposeToolbarFragment() {
 
     override fun onDestroy() {
         ProfileManager.removeListener(rules)
+        DataStore.configurationStore.unregisterChangeListener(testerSettings)
         super.onDestroy()
     }
 
@@ -298,7 +309,6 @@ class RouteFragment : ComposeToolbarFragment() {
 
     private fun setGlobalMode(on: Boolean) {
         DataStore.globalMode = on
-        test()
         needReload()
     }
 

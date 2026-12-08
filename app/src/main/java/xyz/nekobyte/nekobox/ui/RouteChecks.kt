@@ -28,6 +28,21 @@ import java.util.Locale
 object RouteChecks {
     fun tester() = RouteTester(settings()) { json, host -> Libcore.matchRouteDestination(json, host) }
 
+    /** The settings [settings] reads, by key. */
+    val SETTING_KEYS = setOf(
+        Key.GLOBAL_MODE,
+        Key.SERVICE_MODE,
+        Key.BYPASS_LAN,
+        Key.BYPASS_LAN_IN_CORE,
+        Key.PROXY_APPS,
+        Key.BYPASS_MODE,
+        Key.INDIVIDUAL,
+        Key.PROFILE_ID,
+        Key.ENABLE_FAKEDNS,
+        Key.IPV6_MODE,
+        Key.REMOTE_DNS,
+    )
+
     fun settings(): RouteSettings {
         // One reading of the installed packages for the rules and the grants, as the config builder takes one.
         val packageUids = packageUids()
