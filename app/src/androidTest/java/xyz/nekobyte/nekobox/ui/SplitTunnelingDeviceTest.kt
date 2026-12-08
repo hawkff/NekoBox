@@ -9,6 +9,7 @@ import android.os.Build
 import android.os.ParcelFileDescriptor
 import android.os.SystemClock
 import android.view.View
+import android.view.ViewGroup
 import android.widget.TextView
 import androidx.appcompat.app.AppCompatDelegate
 import androidx.compose.ui.semantics.Role
@@ -39,6 +40,7 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import androidx.test.runner.lifecycle.ActivityLifecycleMonitorRegistry
 import androidx.test.runner.lifecycle.Stage
+import com.google.android.material.tabs.TabLayout
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runBlocking
 import org.json.JSONObject
@@ -381,6 +383,80 @@ class SplitTunnelingDeviceTest {
             DataStore.webdavServer = server
             runBlocking(Dispatchers.IO) { ProfileDatabase.rulesDao.allRules().filter { it.name in names }.forEach { ProfileManager.deleteRule(it.id) } }
         }
+    }
+
+    // Lists made while Apply already shows end above it: a group's page built only when it opens (beyond the pages built
+    // ahead), with the connect button and the stats bar shown, and Routing opened in a Home made anew while Apply shows.
+    @Test
+    fun listsMadeWhileTheApplyBarShowsEndAboveIt() = withVpnProfile { _, other ->
+        val groups = runBlocking(Dispatchers.IO) {
+            (1..5).map { n ->
+                GroupManager.createGroup(ProxyGroup(name = "Split tunneling list $n")).also { group ->
+                    repeat(25) { i ->
+                        ProfileManager.createProfile(
+                            group.id,
+                            SOCKSBean().apply {
+                                name = "List $n profile $i"
+                                serverAddress = "127.0.0.1"
+                                serverPort = 9
+                            },
+                        )
+                    }
+                }
+            }
+        }
+        try {
+            ActivityScenario.launch(MainActivity::class.java).use { home ->
+                await("the service's state") { DataStore.serviceState != BaseService.State.Idle }
+                NekoBox.startService()
+                await("the VPN for every app", 60_000) { DataStore.serviceState == BaseService.State.Connected && covers(other.uid) == true }
+                DataStore.proxyApps = true
+                awaitNode(homeApply)
+
+                val last = groups.last().displayName()
+                home.onActivity { main ->
+                    val tabs = main.findViewById<TabLayout>(R.id.group_tab)
+                    (0 until tabs.tabCount).mapNotNull { tabs.getTabAt(it) }.first { it.text.toString() == last }.select()
+                }
+                lastRowEndsAboveTheBar(R.id.configuration_list, 25, dock = true)
+                shoot("home-list-end.png")
+
+                home.recreate()
+                awaitNode(homeApply)
+                home.onActivity { it.displayFragmentWithId(R.id.nav_route) }
+                lastRowEndsAboveTheBar(R.id.route_list, 1, dock = false)
+            }
+        } finally {
+            runBlocking(Dispatchers.IO) { groups.forEach { GroupManager.deleteGroup(it.id) } }
+        }
+    }
+
+    /**
+     * Scrolls the list [id] on screen, once it holds [items] rows, to its end: its last row ends above Home's Apply bar
+     * ([dock]: with the connect button and the stats bar shown under the bar).
+     */
+    private fun lastRowEndsAboveTheBar(id: Int, items: Int, dock: Boolean) {
+        await("the list") { onMain { listOnScreen(id)?.adapter?.itemCount?.let { it >= items } == true } }
+        onMain { listOnScreen(id)!!.run { scrollToPosition(adapter!!.itemCount - 1) } }
+        settle()
+        val bar = compose.onNode(hasTestTag(HOME_APPLY_BAR)).fetchSemanticsNode().positionInWindow.y
+        onMain {
+            val list = listOnScreen(id)!!
+            val row = checkNotNull(list.findViewHolderForAdapterPosition(list.adapter!!.itemCount - 1)) { "the last row is not laid out" }.itemView
+            val at = IntArray(2).also { row.getLocationInWindow(it) }
+            assertTrue("the last row ends at ${at[1] + row.height}, the bar starts at $bar", at[1] + row.height <= bar + 1)
+            if (dock) assertTrue("the connect button shows", (list.context as MainActivity).binding.fab.isShown)
+        }
+    }
+
+    // The list [id] that shows on screen, of the screen in front (a pager's pages beside it have the same id).
+    private fun listOnScreen(id: Int): RecyclerView? {
+        val root = ActivityLifecycleMonitorRegistry.getInstance().getActivitiesInStage(Stage.RESUMED).firstOrNull()?.window?.decorView ?: return null
+        fun lists(view: View): Sequence<RecyclerView> = sequence {
+            if (view is RecyclerView && view.id == id) yield(view)
+            if (view is ViewGroup) for (child in view.children) yieldAll(lists(child))
+        }
+        return lists(root).firstOrNull { it.isShown && it.getGlobalVisibleRect(Rect()) }
     }
 
     // Swipes the routing rule [name] away, from its row in the middle of the list.

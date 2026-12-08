@@ -14,6 +14,7 @@ import android.view.KeyEvent
 import android.view.LayoutInflater
 import android.view.MenuItem
 import android.view.View
+import android.view.ViewGroup
 import androidx.activity.addCallback
 import androidx.annotation.IdRes
 import androidx.appcompat.app.AlertDialog
@@ -30,14 +31,20 @@ import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.doOnPreDraw
 import androidx.core.view.isNotEmpty
+import androidx.core.view.updatePadding
 import androidx.drawerlayout.widget.DrawerLayout
+import androidx.fragment.app.DialogFragment
+import androidx.fragment.app.Fragment
+import androidx.fragment.app.FragmentManager
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
 import androidx.preference.PreferenceDataStore
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.google.android.material.navigation.NavigationView
 import com.google.android.material.snackbar.Snackbar
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.launch
 import xyz.nekobyte.nekobox.BuildConfig
 import xyz.nekobyte.nekobox.GroupType
 import xyz.nekobyte.nekobox.Key
@@ -91,7 +98,9 @@ import xyz.nekobyte.nekobox.widget.glass.GlassBand
 import xyz.nekobyte.nekobox.widget.glass.GlassDrawable
 import xyz.nekobyte.nekobox.widget.glass.WarmUp
 import xyz.nekobyte.nekobox.widget.glass.followSwell
+import java.lang.ref.WeakReference
 import java.util.Locale
+import java.util.WeakHashMap
 
 class MainActivity :
     ThemedActivity(),
@@ -764,6 +773,59 @@ class MainActivity :
     /** The height of the Apply bar while it shows, in pixels; 0 while it does not. Lists keep it clear at their end. */
     val applyBarRoom = MutableStateFlow(0)
 
+    // The room each list has taken for the Apply bar, so it can give it back exactly.
+    private val applyBarRooms = WeakHashMap<View, Int>()
+
+    /** The room [list] keeps at its end for the Apply bar now. */
+    fun applyBarRoomOf(list: View) = applyBarRooms[list] ?: 0
+
+    init {
+        // Every list of the drawer's screens, whenever it is made (a group's page, a screen opened for the first time),
+        // keeps its end clear of the Apply bar itself.
+        supportFragmentManager.registerFragmentLifecycleCallbacks(
+            object : FragmentManager.FragmentLifecycleCallbacks() {
+                override fun onFragmentViewCreated(fm: FragmentManager, f: Fragment, v: View, savedInstanceState: Bundle?) {
+                    if (f is DialogFragment) return
+                    keepClearOfApplyBar(v)
+                    // A list that gets its layout manager after its view is made is found once it lays out.
+                    v.doOnPreDraw { keepClearOfApplyBar(v) }
+                }
+            },
+            true,
+        )
+    }
+
+    /** Each list in [root] takes the Apply bar's height when it attaches and on every change, while it stays attached. */
+    private fun keepClearOfApplyBar(root: View) {
+        for (list in Glass.verticalScrollers(root)) {
+            if (list in applyBarRooms) continue
+            applyBarRooms[list] = 0
+            (list as? ViewGroup)?.clipToPadding = false
+            var following: Job? = null
+            val follow = {
+                following?.cancel()
+                following = lifecycleScope.launch {
+                    applyBarRoom.collect { room ->
+                        list.updatePadding(bottom = list.paddingBottom - applyBarRoomOf(list) + room)
+                        applyBarRooms[list] = room
+                    }
+                }
+            }
+            list.addOnAttachStateChangeListener(
+                object : View.OnAttachStateChangeListener {
+                    override fun onViewAttachedToWindow(v: View) = follow()
+                    override fun onViewDetachedFromWindow(v: View) {
+                        following?.cancel()
+                    }
+                },
+            )
+            if (list.isAttachedToWindow) follow()
+        }
+    }
+
+    // The last snackbar made, so it can move when the Apply bar shows or goes.
+    private var lastSnackbar = WeakReference<Snackbar>(null)
+
     /**
      * Apply for pending split tunneling changes, on every drawer screen: a bar of its own above the navigation bar, and
      * above the connect button and the stats bar while they show, so no message takes its place.
@@ -782,6 +844,8 @@ class MainActivity :
                 }
             }
         }
+        // A message on screen moves above the bar when it shows, and back when it goes.
+        lifecycleScope.launch { applyBarRoom.collect { lastSnackbar.get()?.takeIf { it.isShownOrQueued }?.let(::anchor) } }
         // Follows the connect button and the stats bar as they show, hide and slide away.
         binding.coordinator.viewTreeObserver.addOnPreDrawListener {
             val nav = ViewCompat.getRootWindowInsets(bar)?.getInsets(WindowInsetsCompat.Type.navigationBars())?.bottom ?: 0
@@ -794,12 +858,17 @@ class MainActivity :
         }
     }
 
+    override fun snackbarInternal(text: CharSequence): Snackbar = Snackbar.make(binding.coordinator, text, Snackbar.LENGTH_LONG).also {
+        anchor(it)
+        lastSnackbar = WeakReference(it)
+    }
+
     // Messages stack above the Apply bar while it shows, else above the connect button.
-    override fun snackbarInternal(text: CharSequence): Snackbar = Snackbar.make(binding.coordinator, text, Snackbar.LENGTH_LONG).apply {
-        if (applyBarRoom.value > 0) {
-            anchorView = binding.applyBar
-        } else if (binding.fab.isShown) {
-            anchorView = binding.fab
+    private fun anchor(snackbar: Snackbar) {
+        snackbar.anchorView = when {
+            applyBarRoom.value > 0 -> binding.applyBar
+            binding.fab.isShown -> binding.fab
+            else -> null
         }
     }
 
