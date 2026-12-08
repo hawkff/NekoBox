@@ -28,7 +28,7 @@ import xyz.nekobyte.nekobox.NekoBox
 import xyz.nekobyte.nekobox.R
 import xyz.nekobyte.nekobox.widget.NeonQrView
 import xyz.nekobyte.nekobox.widget.SubscriptionQrDialog
-import java.util.concurrent.TimeoutException
+import java.util.concurrent.atomic.AtomicBoolean
 
 /** A subscription's card draws its link as a code that reads back, says who can use it, and copies the link on a tap. */
 @RunWith(AndroidJUnit4::class)
@@ -87,38 +87,39 @@ class SubscriptionQrDeviceTest {
             var code: NeonQrView? = null
             var role = ""
             var label = ""
+            var focusable = false
             scenario.onActivity { activity ->
                 code = (activity.supportFragmentManager.findFragmentByTag("qr") as SubscriptionQrDialog).requireView().findViewById(R.id.code)
                 val info = code!!.createAccessibilityNodeInfo()
                 role = info.className.toString()
+                focusable = code!!.isFocusable
                 label = info.actionList.single { it.id == AccessibilityNodeInfo.ACTION_CLICK }.label.toString()
             }
-            // A toast confirms the copy before Android 13, which confirms it itself from then on.
+            // A toast confirms the copy before Android 13, which confirms it itself from then on; no snackbar shows behind the dialog.
             val message = context.getString(R.string.subscription_link_copied)
-            val toasted = try {
-                instrumentation.uiAutomation.executeAndWaitForEvent(
-                    { instrumentation.runOnMainSync { code!!.performClick() } },
-                    { it.eventType == AccessibilityEvent.TYPE_NOTIFICATION_STATE_CHANGED && it.text.any { text -> text.toString() == message } },
-                    5_000,
-                )
-                true
-            } catch (_: TimeoutException) {
-                false
+            val toasted = AtomicBoolean(false)
+            instrumentation.uiAutomation.setOnAccessibilityEventListener { event ->
+                if (event.eventType == AccessibilityEvent.TYPE_NOTIFICATION_STATE_CHANGED && event.text.any { it.toString() == message }) toasted.set(true)
             }
-            settle()
-            var clip: Pair<String?, Boolean>? = null
+            instrumentation.runOnMainSync { code!!.performClick() }
+            instrumentation.waitForIdleSync()
             var snackbar: View? = null
+            scenario.onActivity { snackbar = it.findViewById(com.google.android.material.R.id.snackbar_text) }
+            assertNull("no snackbar behind the dialog", snackbar)
+            val deadline = SystemClock.elapsedRealtime() + 5_000
+            while (!toasted.get() && SystemClock.elapsedRealtime() < deadline) SystemClock.sleep(100)
+            instrumentation.uiAutomation.setOnAccessibilityEventListener(null)
+            var clip: Pair<String?, Boolean>? = null
             scenario.onActivity { activity ->
                 clip = activity.getSystemService(ClipboardManager::class.java).primaryClip?.let {
                     it.getItemAt(0).text?.toString() to (it.description.extras?.getBoolean("android.content.extra.IS_SENSITIVE") == true)
                 }
-                snackbar = activity.findViewById(com.google.android.material.R.id.snackbar_text)
             }
             assertEquals(link to true, clip)
-            assertEquals(Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU, toasted)
-            assertNull("no snackbar behind the dialog", snackbar)
+            assertEquals(Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU, toasted.get())
             assertEquals(Button::class.java.name, role)
             assertEquals(context.getString(R.string.subscription_qr_copy), label)
+            assertTrue("a keyboard or D-pad reaches the code", focusable)
         }
     }
 }
