@@ -88,16 +88,6 @@ fun Fragment.needReload() {
 }
 
 /**
- * Split tunneling (on or off, its mode, its apps) changed while the VPN runs and is not applied yet: one value for the
- * whole app, so the screen that changed it and Home, when it shows again, offer Apply once, until it is applied or the
- * VPN stops.
- */
-object SplitTunnelingReload {
-    @Volatile
-    var pending = false
-}
-
-/**
  * Compose content for a screen of its own window, whose insets also reach its other views: a snackbar sits above the
  * navigation bar and, with adjustResize, above the keyboard. Before Android 11 a view that consumes the insets ends their
  * dispatch, so this one leaves them.
@@ -108,28 +98,6 @@ fun ThemedActivity.setComposeContent(content: @Composable () -> Unit) = setConte
         setContent(content)
     },
 )
-
-/** Offers Apply for a split tunneling change: it drains the settings writes, then reloads the VPN. */
-fun ThemedActivity.offerSplitTunnelingReload() {
-    SplitTunnelingReload.pending = true
-    snackbar(getString(R.string.need_reload)).setAction(R.string.apply) {
-        SplitTunnelingReload.pending = false
-        runOnDefaultDispatcher {
-            try {
-                DataStore.configurationStore.awaitWrites()
-                NekoBox.reloadService()
-            } catch (e: Exception) {
-                Logs.w(e)
-                // Not applied: offered again while the VPN still runs.
-                SplitTunnelingReload.pending = DataStore.serviceState.canStop
-                // The coroutine can outlive the activity.
-                onMainDispatcher {
-                    if (!isFinishing && !isDestroyed) snackbar(getString(R.string.service_failed)).show()
-                }
-            }
-        }
-    }.show()
-}
 
 fun Fragment.needRestart() {
     snackbar(R.string.need_restart).setAction(R.string.apply) {

@@ -12,7 +12,7 @@ import xyz.nekobyte.nekobox.ui.compose.ListedApp
 class AppPickerScreenshotTest : PaletteScreenshots("app-picker", "Split tunneling") {
     @Composable
     override fun Content(padding: PaddingValues) {
-        val selection = remember { AppSelection("com.example.mail\ncom.example.browser") {}.apply { loaded(APPS) } }
+        val selection = remember { AppSelection({ "com.example.mail\ncom.example.browser" }) {}.apply { loaded(APPS) } }
         AppPicker(selection, appsOnly = false, showSystemAtFirst = true, contentPadding = padding)
     }
 

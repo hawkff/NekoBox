@@ -6,6 +6,7 @@ import android.content.pm.PackageManager
 import android.net.Uri
 import android.provider.Settings
 import android.util.LruCache
+import android.view.KeyEvent
 import androidx.annotation.VisibleForTesting
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.Arrangement
@@ -37,6 +38,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
@@ -76,25 +78,37 @@ internal class ListedApp(val info: ApplicationInfo, override val name: String) :
 }
 
 /**
- * The apps a list holds: package names, one a line, as the settings store them; [store] gets each change at once. Apps
+ * The apps a list holds: package names, one a line, as the settings store them. Each change starts from the list as
+ * [read] gives it now, so a change made elsewhere meanwhile (the local API) is kept, and goes to [write] at once. Apps
  * of one UID go in or out together. A listed name without a row, such as a pasted package that is not installed, stays
  * until Invert or Clear.
  */
 @Stable
-internal class AppSelection(initial: String, private val store: (String) -> Unit) {
-    var text by mutableStateOf(initial)
+internal class AppSelection(private val read: () -> String, private val write: (String) -> Unit) {
+    /** The list as the rows show it. */
+    var text by mutableStateOf(read())
         private set
 
     /** The installed apps, chosen first, then by name; null while they load. */
     var apps by mutableStateOf<List<ListedApp>?>(null)
         private set
 
-    private val chosenUids by derivedStateOf {
-        val names = text.lineSequence().toHashSet()
-        apps.orEmpty().filter { it.packageName in names }.mapTo(HashSet()) { it.uid }
+    private val chosenUids by derivedStateOf { uidsIn(text) }
+
+    private fun uidsIn(list: String): Set<Int> {
+        val names = list.lineSequence().toHashSet()
+        return apps.orEmpty().filter { it.packageName in names }.mapTo(HashSet()) { it.uid }
     }
 
     fun isChosen(app: ListedApp) = app.uid in chosenUids
+
+    /** The list as stored now, for Copy. */
+    fun stored() = read()
+
+    /** Shows [list], changed elsewhere, without writing it. */
+    fun show(list: String) {
+        text = list
+    }
 
     fun loaded(list: List<ListedApp>) {
         apps = list
@@ -102,15 +116,17 @@ internal class AppSelection(initial: String, private val store: (String) -> Unit
     }
 
     fun toggle(app: ListedApp) {
+        val current = read()
         val group = apps.orEmpty().filter { it.uid == app.uid }.map { it.packageName }
-        val others = text.lineSequence().filter { it.isNotEmpty() && it !in group }.toList()
-        set((if (isChosen(app)) others else others + group).joinToString("\n"))
+        val others = current.lineSequence().filter { it.isNotEmpty() && it !in group }.toList()
+        set((if (app.uid in uidsIn(current)) others else others + group).joinToString("\n"))
     }
 
-    // Before the apps are read there is nothing to invert: the list would come out empty.
+    // With no app read there is nothing to invert: the list would come out empty.
     fun invert() {
-        val list = apps ?: return
-        set(list.filter { !isChosen(it) }.joinToString("\n") { it.packageName })
+        val list = apps?.takeIf { it.isNotEmpty() } ?: return
+        val chosen = uidsIn(read())
+        set(list.filter { it.uid !in chosen }.joinToString("\n") { it.packageName })
         resort()
     }
 
@@ -125,8 +141,8 @@ internal class AppSelection(initial: String, private val store: (String) -> Unit
     }
 
     private fun set(value: String) {
+        write(value)
         text = value
-        store(value)
     }
 
     private fun resort() {
@@ -214,23 +230,26 @@ internal fun AppPicker(
 }
 
 /**
- * The top bar's ⋮ of an app list: [entries] by their string ids, each closing the menu before it runs.
+ * The top bar's ⋮ of an app list: [entries] by their string ids, each closing the menu before it runs. [open] is the
+ * screen's, so the hardware Menu key opens it too ([toggleOnMenuKey]).
  */
 @Composable
-internal fun AppListMenu(glass: GlassHost?, entries: List<Pair<Int, () -> Unit>>) {
-    var open by remember { mutableStateOf(false) }
+internal fun AppListMenu(glass: GlassHost?, open: MutableState<Boolean>, entries: List<Pair<Int, () -> Unit>>) {
     Box {
-        BarButton(R.drawable.ic_more_vert, stringResource(R.string.more_options), { open = true }, glass = glass)
-        DropdownMenu(open, { open = false }) {
+        BarButton(R.drawable.ic_more_vert, stringResource(R.string.more_options), { open.value = true }, glass = glass)
+        DropdownMenu(open.value, { open.value = false }) {
             for ((title, action) in entries) {
                 DropdownMenuItem({ Text(stringResource(title)) }, {
-                    open = false
+                    open.value = false
                     action()
                 })
             }
         }
     }
 }
+
+/** Opens or closes the menu [open] holds for the hardware Menu key; false for any other key. */
+internal fun toggleOnMenuKey(keyCode: Int, open: MutableState<Boolean>) = (keyCode == KeyEvent.KEYCODE_MENU).also { if (it) open.value = !open.value }
 
 /** What Copy list puts on the clipboard: the mode line (true: the chosen apps skip the VPN), then the package names. */
 internal fun copiedAppList(bypass: Boolean, packages: String) = "$bypass\n$packages"

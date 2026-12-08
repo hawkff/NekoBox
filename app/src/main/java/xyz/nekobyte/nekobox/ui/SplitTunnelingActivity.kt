@@ -3,6 +3,7 @@ package xyz.nekobyte.nekobox.ui
 import android.content.Context
 import android.content.Intent
 import android.os.Bundle
+import android.view.KeyEvent
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.LocalContentColor
@@ -14,6 +15,8 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -25,6 +28,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
+import xyz.nekobyte.nekobox.Key
 import xyz.nekobyte.nekobox.NekoBox
 import xyz.nekobyte.nekobox.R
 import xyz.nekobyte.nekobox.database.DataStore
@@ -38,6 +42,7 @@ import xyz.nekobyte.nekobox.ui.compose.NekoScaffold
 import xyz.nekobyte.nekobox.ui.compose.NekoTheme
 import xyz.nekobyte.nekobox.ui.compose.copiedAppList
 import xyz.nekobyte.nekobox.ui.compose.pastedAppList
+import xyz.nekobyte.nekobox.ui.compose.toggleOnMenuKey
 import xyz.nekobyte.nekobox.utils.NGUtil
 import xyz.nekobyte.nekobox.utils.PackageCache
 
@@ -52,27 +57,27 @@ class SplitTunnelingActivity : ThemedActivity() {
         fun open(context: Context) = context.startActivity(Intent(context, SplitTunnelingActivity::class.java))
     }
 
-    private val selection = AppSelection(DataStore.individual) {
-        DataStore.individual = it
-        changed()
-    }
+    private val selection = AppSelection({ DataStore.individual }) { DataStore.individual = it }
+    private val menu = mutableStateOf(false)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setComposeContent { NekoTheme { Screen() } }
+        offerSplitTunnelingReload()
     }
 
     // System Back only, as on the other Compose screens.
     override fun canSwipeBack() = false
 
-    private fun changed() {
-        if (DataStore.serviceState.canStop) offerSplitTunnelingReload()
-    }
+    override fun onKeyUp(keyCode: Int, event: KeyEvent?) = toggleOnMenuKey(keyCode, menu) || super.onKeyUp(keyCode, event)
 
     @Composable
     private fun Screen() {
-        var on by remember { mutableStateOf(DataStore.proxyApps) }
-        var bypass by remember { mutableStateOf(DataStore.bypass) }
+        // As stored, also when the local API changes them while the screen shows; the controls only write.
+        val store = DataStore.configurationStore
+        val on by remember { store.flow(Key.PROXY_APPS) { DataStore.proxyApps } }.collectAsState(DataStore.proxyApps)
+        val bypass by remember { store.flow(Key.BYPASS_MODE) { DataStore.bypass } }.collectAsState(DataStore.bypass)
+        LaunchedEffect(Unit) { store.flow(Key.INDIVIDUAL) { DataStore.individual }.collect(selection::show) }
         var autoSelecting by rememberSaveable { mutableStateOf(false) }
         val title = stringResource(R.string.split_tunneling)
         NekoScaffold(
@@ -86,11 +91,7 @@ class SplitTunnelingActivity : ThemedActivity() {
                 val bar = LocalContentColor.current
                 Switch(
                     on,
-                    {
-                        on = it
-                        DataStore.proxyApps = it
-                        changed()
-                    },
+                    { DataStore.proxyApps = it },
                     Modifier.semantics { contentDescription = title },
                     colors = SwitchDefaults.colors(
                         checkedThumbColor = MaterialTheme.colorScheme.primary,
@@ -103,12 +104,13 @@ class SplitTunnelingActivity : ThemedActivity() {
                 )
                 AppListMenu(
                     glass,
+                    menu,
                     listOf(
                         R.string.auto_select_proxy_apps to { autoSelecting = true },
                         R.string.invert_selections to selection::invert,
                         R.string.clear_selections to selection::clear,
                         R.string.action_export_clipboard to ::copyList,
-                        R.string.action_import to { pasteList()?.let { bypass = it } },
+                        R.string.action_import to ::pasteList,
                     ),
                 )
             },
@@ -119,11 +121,7 @@ class SplitTunnelingActivity : ThemedActivity() {
                         listOf(false to R.string.split_tunneling_only_chosen, true to R.string.split_tunneling_skip_chosen).forEachIndexed { index, (skips, label) ->
                             SegmentedButton(
                                 bypass == skips,
-                                {
-                                    bypass = skips
-                                    DataStore.bypass = skips
-                                    changed()
-                                },
+                                { DataStore.bypass = skips },
                                 SegmentedButtonDefaults.itemShape(index, 2),
                             ) { Text(stringResource(label)) }
                         }
@@ -156,16 +154,15 @@ class SplitTunnelingActivity : ThemedActivity() {
     }
 
     private fun copyList() {
-        snackbar(if (NekoBox.trySetPrimaryClip(copiedAppList(DataStore.bypass, selection.text))) R.string.action_export_msg else R.string.action_export_err).show()
+        snackbar(if (NekoBox.trySetPrimaryClip(copiedAppList(DataStore.bypass, DataStore.individual))) R.string.action_export_msg else R.string.action_export_err).show()
     }
 
-    /** Takes the copied mode and apps; the mode when taken, for the buttons. */
-    private fun pasteList(): Boolean? {
-        val (bypass, packages) = pastedAppList(NekoBox.getClipboardText(), android = true) ?: return null.also { snackbar(R.string.action_import_err).show() }
-        // Before the change: while the VPN runs, its Apply takes the message's place.
+    /** Takes the copied mode and apps. */
+    private fun pasteList() {
+        val (bypass, packages) = pastedAppList(NekoBox.getClipboardText(), android = true) ?: return snackbar(R.string.action_import_err).show()
+        // Before the change: an Apply offered for it takes the message's place.
         snackbar(R.string.action_import_msg).show()
         DataStore.bypass = bypass
         selection.replace(packages)
-        return bypass
     }
 }

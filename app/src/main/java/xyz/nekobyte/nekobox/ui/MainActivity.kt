@@ -169,6 +169,7 @@ class MainActivity :
         connection.connect(this, this)
         DataStore.configurationStore.registerChangeListener(this)
         GroupManager.userInterface = GroupInterfaceAdapter(this)
+        offerSplitTunnelingReload()
 
         // Not when Recents reopens a task the notification started: that offer was answered.
         val fromHistory = (intent?.flags ?: 0) and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0
@@ -211,7 +212,6 @@ class MainActivity :
         // A connect that finished while the app was away asks now. Lifecycle reports RESUMED only
         // after onResume returns, which is why the prompt needs no more than STARTED.
         if (DataStore.serviceState.connected) askForBackgroundUse()
-        if (SplitTunnelingReload.pending && DataStore.serviceState.canStop) offerSplitTunnelingReload()
     }
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {
@@ -746,8 +746,8 @@ class MainActivity :
     private fun changeState(state: BaseService.State, msg: String? = null, animate: Boolean = false) {
         DataStore.serviceState = state
         serviceStates.value = state
-        // The next start reads split tunneling as it is.
-        if (state == BaseService.State.Stopped) SplitTunnelingReload.pending = false
+        SplitTunnelingReload.service.value = state
+        if (state == BaseService.State.Stopped) SplitTunnelingReload.stopped()
         refreshConfigurationProfileState()
 
         binding.fab.changeState(state, animate)
@@ -878,17 +878,7 @@ class MainActivity :
     }
 
     override fun onPreferenceDataStoreChanged(store: PreferenceDataStore, key: String) {
-        when (key) {
-            Key.SERVICE_MODE -> onBinderDied()
-
-            Key.PROXY_APPS, Key.BYPASS_MODE, Key.INDIVIDUAL -> {
-                if (DataStore.serviceState.canStop) {
-                    // Offered now when Home shows, else when it shows again, unless applied meanwhile (onResume).
-                    SplitTunnelingReload.pending = true
-                    runOnMainDispatcher { if (lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) offerSplitTunnelingReload() }
-                }
-            }
-        }
+        if (key == Key.SERVICE_MODE) onBinderDied()
     }
 
     override fun onStart() {

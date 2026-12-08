@@ -3,6 +3,8 @@ package xyz.nekobyte.nekobox.ui
 import android.content.Context
 import android.content.Intent
 import android.os.Bundle
+import android.view.KeyEvent
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import xyz.nekobyte.nekobox.NekoBox
@@ -15,6 +17,7 @@ import xyz.nekobyte.nekobox.ui.compose.NekoScaffold
 import xyz.nekobyte.nekobox.ui.compose.NekoTheme
 import xyz.nekobyte.nekobox.ui.compose.copiedAppList
 import xyz.nekobyte.nekobox.ui.compose.pastedAppList
+import xyz.nekobyte.nekobox.ui.compose.toggleOnMenuKey
 
 /**
  * Picks the apps of a routing rule or a Tailcat profile. A caller that passes its list ([EXTRA_PACKAGES]) gets the picked
@@ -40,16 +43,21 @@ class AppPickerActivity : ThemedActivity() {
 
     private val appsOnly by lazy { intent.getBooleanExtra(EXTRA_APPS_ONLY, false) }
     private lateinit var selection: AppSelection
+    private val menu = mutableStateOf(false)
 
-    // The caller's own list (EXTRA_PACKAGES) rather than the editors' draft.
-    private var ownList = false
+    // The caller's own list (EXTRA_PACKAGES); null: the editors' draft.
+    private var own: String? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        val own = savedInstanceState?.getString(EXTRA_PACKAGES) ?: intent.getStringExtra(EXTRA_PACKAGES)
-        ownList = own != null
-        selection = AppSelection(own ?: DataStore.routePackages) {
-            if (ownList) answer(it) else DataStore.routePackages = it
+        own = savedInstanceState?.getString(EXTRA_PACKAGES) ?: intent.getStringExtra(EXTRA_PACKAGES)
+        selection = AppSelection({ own ?: DataStore.routePackages }) {
+            if (own == null) {
+                DataStore.routePackages = it
+            } else {
+                own = it
+                answer(it)
+            }
         }
         // A restored screen answers with what was picked before.
         if (savedInstanceState?.containsKey(EXTRA_PACKAGES) == true) answer(own!!)
@@ -64,6 +72,7 @@ class AppPickerActivity : ThemedActivity() {
                     actions = { glass ->
                         AppListMenu(
                             glass,
+                            menu,
                             listOf(
                                 R.string.invert_selections to selection::invert,
                                 R.string.clear_selections to selection::clear,
@@ -80,10 +89,12 @@ class AppPickerActivity : ThemedActivity() {
     // System Back only, as on the other Compose screens.
     override fun canSwipeBack() = false
 
+    override fun onKeyUp(keyCode: Int, event: KeyEvent?) = toggleOnMenuKey(keyCode, menu) || super.onKeyUp(keyCode, event)
+
     private fun answer(packages: String) = setResult(RESULT_OK, Intent().putExtra(EXTRA_PACKAGES, packages))
 
     private fun copyList() {
-        snackbar(if (NekoBox.trySetPrimaryClip(copiedAppList(false, selection.text))) R.string.action_export_msg else R.string.action_export_err).show()
+        snackbar(if (NekoBox.trySetPrimaryClip(copiedAppList(false, selection.stored()))) R.string.action_export_msg else R.string.action_export_err).show()
     }
 
     // A list this picker copies comes back, android included where it is offered.
@@ -95,6 +106,6 @@ class AppPickerActivity : ThemedActivity() {
 
     override fun onSaveInstanceState(outState: Bundle) {
         super.onSaveInstanceState(outState)
-        if (ownList) outState.putString(EXTRA_PACKAGES, selection.text)
+        own?.let { outState.putString(EXTRA_PACKAGES, it) }
     }
 }

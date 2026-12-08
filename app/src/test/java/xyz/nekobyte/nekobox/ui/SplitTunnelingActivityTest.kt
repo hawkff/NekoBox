@@ -5,10 +5,15 @@ import android.app.Application
 import android.content.ComponentName
 import android.content.pm.ApplicationInfo
 import android.content.pm.PackageInfo
+import android.os.Looper
+import android.view.KeyEvent
 import android.widget.TextView
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assert
+import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
@@ -16,6 +21,8 @@ import androidx.compose.ui.test.junit4.v2.createEmptyComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import java.time.Duration
+import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -58,8 +65,9 @@ class SplitTunnelingActivityTest {
         shadowOf(app).declareComponentUnbindable(ComponentName(app, "androidx.room.MultiInstanceInvalidationService"))
         ConfigBuilderTestEnv.reset()
         DataStore.liquidGlass = false
-        DataStore.serviceState = BaseService.State.Stopped
-        SplitTunnelingReload.pending = false
+        running(false)
+        // The app's main process watches the store from its start; this test's application does not.
+        SplitTunnelingReload.watch()
         install("com.example.browser", 10100)
         install("com.example.mail", 10101)
     }
@@ -67,8 +75,16 @@ class SplitTunnelingActivityTest {
     @After
     fun tearDown() {
         if (::controller.isInitialized && !controller.get().isDestroyed) controller.pause().stop().destroy()
-        DataStore.serviceState = BaseService.State.Idle
-        SplitTunnelingReload.pending = false
+        running(false)
+        DataStore.configurationStore.unregisterChangeListener(SplitTunnelingReload)
+    }
+
+    // The VPN's state as Home hears it from the service; stopped clears what was pending.
+    private fun running(on: Boolean) {
+        val state = if (on) BaseService.State.Connected else BaseService.State.Stopped
+        DataStore.serviceState = state
+        SplitTunnelingReload.service.value = state
+        if (!on) SplitTunnelingReload.stopped()
     }
 
     private fun install(packageName: String, uid: Int) = shadowOf(app.packageManager).installPackage(
@@ -127,7 +143,35 @@ class SplitTunnelingActivityTest {
         assertFalse(DataStore.bypass)
         assertEquals("com.example.mail", DataStore.individual)
         // The VPN is off: nothing to apply.
-        assertFalse(SplitTunnelingReload.pending)
+        assertFalse(SplitTunnelingReload.pending.value)
+    }
+
+    // The local API changes the list and the mode while the screen shows: the screen shows them, Copy copies them, and a
+    // tap keeps them.
+    @Test
+    fun aChangeMadeElsewhereShowsAndIsNotWrittenBackStale() {
+        DataStore.bypass = true
+        DataStore.individual = "com.example.browser"
+        open()
+        DataStore.individual = "com.example.mail"
+        DataStore.bypass = false
+        compose.waitForIdle()
+        row("com.example.mail", 10101).assert(SemanticsMatcher.expectValue(SemanticsProperties.ToggleableState, ToggleableState.On))
+        row("com.example.browser", 10100).assert(SemanticsMatcher.expectValue(SemanticsProperties.ToggleableState, ToggleableState.Off))
+        compose.onNodeWithText(app.getString(R.string.split_tunneling_only_chosen)).assertIsSelected()
+        menu(R.string.action_export_clipboard)
+        assertEquals("false\ncom.example.mail", NekoBox.getClipboardText())
+        row("com.example.browser", 10100).performClick()
+        assertEquals("com.example.mail\ncom.example.browser", DataStore.individual)
+        assertFalse(DataStore.bypass)
+    }
+
+    // The hardware Menu key opens the screen's menu.
+    @Test
+    fun theMenuKeyOpensTheMenu() {
+        open()
+        controller.get().onKeyUp(KeyEvent.KEYCODE_MENU, KeyEvent(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_MENU))
+        compose.onNodeWithText(app.getString(R.string.invert_selections)).assertExists()
     }
 
     // A UID that holds an app of the bundled list goes with the apps that need the proxy, the other app sharing it too.
@@ -149,15 +193,33 @@ class SplitTunnelingActivityTest {
         assertEquals(setOf("com.example.browser", "com.example.mail"), autoSelect(bypass = true))
     }
 
+    // A change while the VPN runs is offered for Apply, also by the screen recreated (rotated) before it is applied; an
+    // Apply while another offer is still on its way leaves nothing pending, and nothing offered.
     @Test
-    fun aChangeWhileTheVpnRunsOffersApply() {
+    fun aChangeWhileTheVpnRunsOffersApplyUntilApplied() {
         DataStore.individual = ""
         open()
         assertNull(snackbarText())
-        DataStore.serviceState = BaseService.State.Connected
+        running(true)
+        compose.waitForIdle()
+        assertNull(snackbarText())
         row("com.example.mail", 10101).performClick()
         compose.waitForIdle()
         assertEquals(app.getString(R.string.need_reload), snackbarText())
-        assertTrue(SplitTunnelingReload.pending)
+        assertTrue(SplitTunnelingReload.pending.value)
+
+        controller.recreate()
+        compose.waitForIdle()
+        assertEquals(app.getString(R.string.need_reload), snackbarText())
+
+        // Another write, and its offer not yet shown: Apply first.
+        DataStore.individual = "com.example.browser"
+        runBlocking { SplitTunnelingReload.apply() }
+        assertFalse(SplitTunnelingReload.pending.value)
+        compose.waitForIdle()
+        // Past the offer's dismissal.
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(2))
+        assertFalse(SplitTunnelingReload.pending.value)
+        assertTrue(controller.get().findViewById<TextView>(com.google.android.material.R.id.snackbar_text)?.isShown != true)
     }
 }

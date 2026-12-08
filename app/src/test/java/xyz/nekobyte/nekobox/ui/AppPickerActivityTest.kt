@@ -7,6 +7,7 @@ import android.content.Intent
 import android.content.pm.ApplicationInfo
 import android.content.pm.PackageInfo
 import android.os.Bundle
+import android.view.KeyEvent
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.test.SemanticsMatcher
@@ -193,6 +194,28 @@ class AppPickerActivityTest {
         awaitRows()
         assertTrue(compose.onAllNodes(rows and SemanticsMatcher.expectValue(SemanticsProperties.ToggleableState, ToggleableState.On)).fetchSemanticsNodes().isEmpty())
         assertEquals("", returned(picker.get()))
+        picker.pause().stop().destroy()
+    }
+
+    // With no app read, Invert leaves the list as it was: nothing is answered.
+    @Test
+    fun invertWithNoAppReadKeepsTheList() {
+        val picker = open(intent)
+        compose.waitUntil(10_000) { compose.onAllNodes(hasText(app.getString(R.string.app_list_permission_denied))).fetchSemanticsNodes().isNotEmpty() }
+        menu(R.string.invert_selections)
+        assertEquals(null, returned(picker.get()))
+        val state = Bundle()
+        picker.pause().stop().saveInstanceState(state)
+        assertEquals("com.example.ssh", state.getString(AppPickerActivity.EXTRA_PACKAGES))
+        picker.destroy()
+    }
+
+    // The hardware Menu key opens the picker's menu.
+    @Test
+    fun theMenuKeyOpensTheMenu() {
+        val picker = open(intent)
+        picker.get().onKeyUp(KeyEvent.KEYCODE_MENU, KeyEvent(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_MENU))
+        compose.onNodeWithText(app.getString(R.string.clear_selections)).assertExists()
         picker.pause().stop().destroy()
     }
 

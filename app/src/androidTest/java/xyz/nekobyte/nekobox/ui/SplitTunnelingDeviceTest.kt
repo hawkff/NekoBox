@@ -88,7 +88,7 @@ class SplitTunnelingDeviceTest {
     @Before
     fun setUp() {
         saved = Saved(DataStore.proxyApps, DataStore.bypass, DataStore.individual, DataStore.routePackages, DataStore.serviceMode, DataStore.selectedProxy, DataStore.askForBackgroundUse)
-        SplitTunnelingReload.pending = false
+        SplitTunnelingReload.stopped()
     }
 
     @After
@@ -101,7 +101,7 @@ class SplitTunnelingDeviceTest {
         DataStore.selectedProxy = saved.profile
         DataStore.askForBackgroundUse = saved.asking
         runBlocking(Dispatchers.IO) { DataStore.configurationStore.awaitWrites() }
-        SplitTunnelingReload.pending = false
+        SplitTunnelingReload.stopped()
     }
 
     private val rows = hasTestTag(APP_ROW)
@@ -240,7 +240,7 @@ class SplitTunnelingDeviceTest {
             }
         }
         try {
-            ActivityScenario.launch(MainActivity::class.java).use {
+            ActivityScenario.launch(MainActivity::class.java).use { home ->
                 await("the service's state") { DataStore.serviceState != BaseService.State.Idle }
                 NekoBox.startService()
                 await("the VPN for every app", 60_000) { DataStore.serviceState == BaseService.State.Connected && covers(other.uid) == true }
@@ -258,7 +258,7 @@ class SplitTunnelingDeviceTest {
                 assertEquals(picked.packageName, DataStore.individual)
 
                 // On: nothing reloads before Apply.
-                var apply = applyOffered()
+                awaitOffer()
                 shoot("apply.png")
                 // The offer shows above the keyboard the search opened.
                 onMain {
@@ -271,19 +271,24 @@ class SplitTunnelingDeviceTest {
                 }
                 SystemClock.sleep(3_000)
                 assertEquals(true, covers(other.uid))
-                tap(apply)
+                // Rotated (recreated) before Apply: the new screen offers it again.
+                val split = resumed()!!
+                onMain { split.recreate() }
+                await("the recreated screen") { resumed().let { it is SplitTunnelingActivity && it !== split } }
+                awaitOffer()
+                applyOffered()
                 await("the VPN for the chosen app only", 60_000) { covers(other.uid) == false && covers(picked.uid) == true }
-                assertFalse(SplitTunnelingReload.pending)
+                assertFalse(SplitTunnelingReload.pending.value)
 
                 // Off: the same.
                 compose.onNode(hasContentDescription(context.getString(R.string.split_tunneling)) and SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Switch)).performClick()
                 assertFalse(DataStore.proxyApps)
-                apply = applyOffered()
+                awaitOffer()
                 SystemClock.sleep(3_000)
                 assertEquals(false, covers(other.uid))
-                tap(apply)
+                applyOffered()
                 await("the VPN for every app again", 60_000) { covers(other.uid) == true }
-                assertFalse(SplitTunnelingReload.pending)
+                assertFalse(SplitTunnelingReload.pending.value)
 
                 // Back home: applied on the screen, so Home does not offer it again.
                 finish(resumed()!!)
@@ -291,7 +296,7 @@ class SplitTunnelingDeviceTest {
                 settle()
                 val homeAfter = snackbar(resumed()!!)
                 assertTrue(
-                    "Home offers Apply, pending ${SplitTunnelingReload.pending}, ${stages()}",
+                    "Home offers Apply, pending ${SplitTunnelingReload.pending.value}, ${stages()}",
                     homeAfter == null || homeAfter === homeBefore || homeAfter.text.toString() != context.getString(R.string.need_reload),
                 )
 
@@ -299,13 +304,16 @@ class SplitTunnelingDeviceTest {
                 runBlocking { ApiUi.navigate("apps") }
                 await("the Split tunneling screen") { resumed() is SplitTunnelingActivity }
                 runBlocking(Dispatchers.IO) { ApiSettings(context) { DataStore.serviceState }.patch(JSONObject().put(Key.PROXY_APPS, true), confirm = true) }
-                assertTrue(SplitTunnelingReload.pending)
+                assertTrue(SplitTunnelingReload.pending.value)
                 finish(resumed()!!)
                 await("Home") { resumed() is MainActivity }
-                apply = applyOffered()
+                awaitOffer()
+                // Recreated, Home hears the service again and offers it again.
+                home.recreate()
+                awaitOffer()
                 SystemClock.sleep(3_000)
                 assertEquals(true, covers(other.uid))
-                tap(apply)
+                applyOffered()
                 await("the VPN for the chosen app only", 60_000) { covers(other.uid) == false && covers(picked.uid) == true }
             }
         } finally {
@@ -378,22 +386,21 @@ class SplitTunnelingDeviceTest {
 
     private fun snackbar(activity: Activity) = onMain { activity.findViewById<TextView>(com.google.android.material.R.id.snackbar_text) }
 
-    /** The Apply button of the reload offer the screen on show makes. */
-    private fun applyOffered(): TextView {
-        var button: TextView? = null
-        await("Apply") {
-            button = onMain {
-                val activity = ActivityLifecycleMonitorRegistry.getInstance().getActivitiesInStage(Stage.RESUMED).firstOrNull()
-                val text = activity?.findViewById<TextView>(com.google.android.material.R.id.snackbar_text)?.text?.toString()
-                if (text == context.getString(R.string.need_reload)) activity.findViewById(com.google.android.material.R.id.snackbar_action) else null
-            }
-            button != null
-        }
-        return button!!
+    // The Apply button of the reload offer on the screen in front, while it is attached and shown.
+    private fun offeredApply(): TextView? = onMain {
+        val activity = ActivityLifecycleMonitorRegistry.getInstance().getActivitiesInStage(Stage.RESUMED).firstOrNull()
+        val text = activity?.findViewById<TextView>(com.google.android.material.R.id.snackbar_text)
+        val action = activity?.findViewById<TextView>(com.google.android.material.R.id.snackbar_action)
+        action?.takeIf { text?.text?.toString() == context.getString(R.string.need_reload) && it.isAttachedToWindow && it.isShown }
     }
 
-    // The offer goes after a few seconds, as snackbars do; its button still answers a tap the test holds back.
-    private fun tap(button: TextView) = onMain { button.performClick() }
+    private fun awaitOffer() = await("Apply offered") { offeredApply() != null }
+
+    /** Taps the Apply the screen in front offers, as a user does: it must be attached and shown then. */
+    private fun applyOffered() {
+        val button = checkNotNull(offeredApply()) { "no Apply on screen" }
+        onMain { button.performClick() }
+    }
 
     private fun finish(activity: Activity) = onMain { activity.finish() }
 
