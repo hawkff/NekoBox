@@ -615,14 +615,11 @@ internal class SettingsBehavior(private val fragment: Fragment) {
                 systemChanged()
             }
 
-            // The switch only toggles, both ways, and a running VPN takes it once applied; turning it on with no apps chosen
-            // opens the list to pick some.
-            Key.PROXY_APPS -> {
-                if (value == true) {
-                    DataStore.dirty = true
-                    if (DataStore.individual.isBlank()) openAppList()
-                }
-                fragment.needReload()
+            // The switch only toggles, both ways; turning it on with no apps chosen opens the list to pick some. A running
+            // VPN takes it on Apply, which MainActivity offers for every change of the apps that use it.
+            Key.PROXY_APPS -> if (value == true) {
+                DataStore.dirty = true
+                if (DataStore.individual.isBlank()) openAppList()
             }
 
             // Spoofing stops at once, the VPN staying connected; it starts with the next reload.

@@ -9,11 +9,14 @@ import android.os.ParcelFileDescriptor
 import android.os.Process
 import android.os.SystemClock
 import android.widget.TextView
+import androidx.compose.ui.test.SemanticsNodeInteraction
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isRoot
+import androidx.compose.ui.test.isToggleable
 import androidx.compose.ui.test.junit4.v2.createEmptyComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
@@ -43,10 +46,11 @@ import xyz.nekobyte.nekobox.utils.SendLog
 import java.io.File
 
 /**
- * The Apply contract on the Routing screen, with the VPN running: Global mode changed on the screen is saved at once,
- * but the running VPN keeps its config until Apply; after Apply it runs a new one that shows the change. The config the
- * service builds is read from the size it logs (cache/neko.log, read through the core): a rule with many sites makes Global mode's config, which
- * skips the rules, clearly smaller.
+ * The Apply contract on the Routing screen, with the VPN running: Global mode and Split tunneling changed on the screen
+ * are saved at once, but the running VPN keeps its config and its apps until Apply; after Apply it runs anew with the
+ * change. What the service builds is read from what it logs (cache/neko.log, read through the core): the size of each
+ * config, where a rule with many sites makes Global mode's config, which skips the rules, clearly smaller; and the apps
+ * each new tunnel leaves out.
  */
 @RunWith(AndroidJUnit4::class)
 class RouteApplyDeviceTest {
@@ -62,6 +66,12 @@ class RouteApplyDeviceTest {
     private var savedGlobalMode = false
     private var savedLogLevel = 0
     private var savedAsk = true
+    private var savedProxyApps = false
+    private var savedBypass = true
+    private var savedIndividual = ""
+
+    // Split tunneling leaves the test package out of the VPN: installed, and not the app itself, which stays in.
+    private val leftOut = instrumentation.context.packageName
 
     @Before
     fun setUp() {
@@ -72,6 +82,9 @@ class RouteApplyDeviceTest {
         savedGlobalMode = DataStore.globalMode
         savedLogLevel = DataStore.logLevel
         savedAsk = DataStore.askForBackgroundUse
+        savedProxyApps = DataStore.proxyApps
+        savedBypass = DataStore.bypass
+        savedIndividual = DataStore.individual
         runBlocking(Dispatchers.IO) {
             group = GroupManager.createGroup(ProxyGroup(name = "Routing apply check")).id
             // Nothing listens on the port; the VPN connects without using the server.
@@ -87,6 +100,9 @@ class RouteApplyDeviceTest {
             DataStore.selectedProxy = profile.id
             DataStore.serviceMode = Key.MODE_VPN
             DataStore.globalMode = false
+            DataStore.proxyApps = false
+            DataStore.bypass = true
+            DataStore.individual = leftOut
             // The service process logs the size of each config it builds once logs are on when it starts.
             DataStore.logLevel = 1
             // A connected app on screen asks for background use, and that dialog would cover the snackbar.
@@ -107,17 +123,46 @@ class RouteApplyDeviceTest {
             DataStore.globalMode = savedGlobalMode
             DataStore.logLevel = savedLogLevel
             DataStore.askForBackgroundUse = savedAsk
+            DataStore.proxyApps = savedProxyApps
+            DataStore.bypass = savedBypass
+            DataStore.individual = savedIndividual
             DataStore.configurationStore.awaitWrites()
         }
         shell("appops set ${context.packageName} ACTIVATE_VPN default")
     }
 
     @Test
-    fun globalModeReachesTheRunningVpnOnlyOnApply() {
+    fun globalModeReachesTheRunningVpnOnlyOnApply() = routingOnRunningVpn { scenario ->
+        val withRules = configs().last()
+        val globalMode = compose.onNode(hasText(context.getString(R.string.global_mode)) and hasAnyAncestor(hasTestTag(ROUTE_TRAFFIC)))
+        tapAndApply(scenario, globalMode, on = true) { DataStore.globalMode }
+        val withoutRules = configs().last()
+        assertTrue("Global mode's config $withoutRules is not smaller than $withRules", withoutRules < withRules - 1000)
+
+        tapAndApply(scenario, globalMode, on = false) { DataStore.globalMode }
+        val again = configs().last()
+        assertTrue("the rules' config $again is not back near $withRules", again > withoutRules + 1000)
+    }
+
+    @Test
+    fun splitTunnelingReachesTheRunningVpnOnlyOnApply() = routingOnRunningVpn { scenario ->
+        val start = leftOuts().size
+        val split = compose.onNode(hasContentDescription(context.getString(R.string.split_tunneling)) and isToggleable() and hasAnyAncestor(hasTestTag(ROUTE_TRAFFIC)))
+        tapAndApply(scenario, split, on = true) { DataStore.proxyApps }
+        await("the new tunnel to leave the app out", 30_000) { leftOuts().drop(start).any { leftOut in it } }
+
+        val before = leftOuts().size
+        tapAndApply(scenario, split, on = false) { DataStore.proxyApps }
+        // The tunnel built after Apply leaves no app out.
+        watch(3_000)
+        assertEquals(before, leftOuts().size)
+    }
+
+    // The VPN running with logs on, and the Routing screen showing.
+    private fun routingOnRunningVpn(block: (ActivityScenario<MainActivity>) -> Unit) {
         stopServiceProcess()
         NekoBox.startService(byUser = false)
         await("VPN connected", 60_000, { "VPN ${vpnConnected()}, log:\n${neko().takeLast(2000)}" }) { vpnConnected() && configs().isNotEmpty() }
-        val withRules = configs().last()
         ActivityScenario.launch(MainActivity::class.java).use { scenario ->
             await("the screen sees the VPN", 20_000) { DataStore.serviceState.connected }
             // The screen is built ahead, hidden: it shows once the transaction has run.
@@ -127,26 +172,22 @@ class RouteApplyDeviceTest {
             }
             compose.waitUntil(10_000) { compose.onAllNodes(hasTestTag(ROUTE_TRAFFIC)).fetchSemanticsNodes().isNotEmpty() }
             compose.onNodeWithTag(ROUTE_TRAFFIC).assertIsDisplayed()
-
-            val withoutRules = switchAndApply(scenario, on = true)
-            assertTrue("Global mode's config $withoutRules is not smaller than $withRules", withoutRules < withRules - 1000)
-
-            val again = switchAndApply(scenario, on = false)
-            assertTrue("the rules' config $again is not back near $withRules", again > withoutRules + 1000)
+            block(scenario)
         }
     }
 
-    // Flips Global mode on the screen: saved, but the service builds nothing until Apply; then it builds one config,
-    // whose size is returned.
-    private fun switchAndApply(scenario: ActivityScenario<MainActivity>, on: Boolean): Int {
+    // Taps [control] to turn its [setting] [on]: saved, but the service builds nothing until Apply; then it builds a
+    // config.
+    private fun tapAndApply(scenario: ActivityScenario<MainActivity>, control: SemanticsNodeInteraction, on: Boolean, setting: () -> Boolean) {
         val built = configs().size
-        val row = compose.onNode(hasText(context.getString(R.string.global_mode)) and hasAnyAncestor(hasTestTag(ROUTE_TRAFFIC)))
-        row.performClick()
+        val tunnels = leftOuts().size
+        control.performClick()
         compose.waitForIdle()
-        assertEquals("Global mode after a tap on ${row.fetchSemanticsNode().boundsInWindow}\n${compose.onAllNodes(isRoot()).printToString()}", on, DataStore.globalMode)
+        assertEquals("the setting after a tap on ${control.fetchSemanticsNode().boundsInWindow}\n${compose.onAllNodes(isRoot()).printToString()}", on, setting())
         // Well within the snackbar's time on screen.
         watch(1_500)
         assertEquals("the VPN reloaded before Apply", built, configs().size)
+        assertEquals("the VPN took the apps before Apply", tunnels, leftOuts().size)
         assertTrue(vpnConnected())
         scenario.onActivity { activity ->
             val action = activity.findViewById<TextView>(com.google.android.material.R.id.snackbar_action)
@@ -154,28 +195,32 @@ class RouteApplyDeviceTest {
             action.performClick()
         }
         await("a config built after Apply", 60_000) { configs().size > built && vpnConnected() }
-        return configs().last()
     }
 
     // Read through the core, under the lock its writers and trims take, and straight from the file: on some runs one of
     // the two reads comes back empty (the test's own process may hold no log of its own).
     private fun neko() = String(SendLog.getNekoLog(Long.MAX_VALUE)) + "\n" + runCatching { File(context.cacheDir, "neko.log").readText() }.getOrDefault("")
 
-    // Each config's log line, kept once seen: the core cuts the log back as it grows (the emulator's GL driver writes
-    // there too), which can drop a line read earlier.
+    // Each line of a config or a tunnel, kept once seen: the core cuts the log back as it grows (the emulator's GL driver
+    // writes there too), which can drop a line read earlier.
     private val seen = LinkedHashSet<String>()
 
-    /** The size of every config the service built since it started, oldest first. */
-    private fun configs(): List<Int> {
-        CONFIG.findAll(neko()).forEach { seen += it.value }
-        return seen.map { CONFIG.find(it)!!.groupValues[1].toInt() }
+    private fun read(): List<String> {
+        for (pattern in listOf(CONFIG, LEFT_OUT)) pattern.findAll(neko()).forEach { seen += it.value }
+        return seen.toList()
     }
+
+    /** The size of every config the service built since it started, oldest first. */
+    private fun configs() = read().mapNotNull { CONFIG.find(it)?.groupValues?.get(1)?.toInt() }
+
+    /** The apps each tunnel left out, of those that leave some out, oldest first. */
+    private fun leftOuts() = read().mapNotNull { LEFT_OUT.find(it)?.groupValues?.get(1) }
 
     // Reads the log for [ms], so a line cut back meanwhile is still counted.
     private fun watch(ms: Long) {
         val end = SystemClock.elapsedRealtime() + ms
         while (SystemClock.elapsedRealtime() < end) {
-            configs()
+            read()
             SystemClock.sleep(100)
         }
     }
@@ -208,5 +253,6 @@ class RouteApplyDeviceTest {
 
         // The whole line, its time stamp too: two configs of one size are two lines.
         val CONFIG = Regex("^.*config_bytes=(\\d+).*$", RegexOption.MULTILINE)
+        val LEFT_OUT = Regex("^.*Add bypass: (.*)$", RegexOption.MULTILINE)
     }
 }
