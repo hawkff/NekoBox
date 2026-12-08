@@ -292,6 +292,23 @@ class RouteScreenDeviceTest {
         }
     }
 
+    // A finger that drags a rule past its neighbor and lifts at once, before the next frame: the rule stays where it went.
+    @Test
+    fun aRuleDroppedRightAfterPassingItsNeighborStaysThere() = routing {
+        fun order() = ProfileDatabase.rulesDao.allRules().map { it.name }.filter { it in names }
+        compose.onNodeWithTag(ROUTE_LIST).performScrollToNode(ruleMatcher(names[0]))
+        settle()
+        val by = rule(names[1]).fetchSemanticsNode().boundsInRoot.center.y - rule(names[0]).fetchSemanticsNode().boundsInRoot.center.y
+        rule(names[0]).performTouchInput {
+            down(center)
+            advanceEventTime(viewConfiguration.longPressTimeoutMillis + 100)
+            moveBy(Offset(0f, by))
+            up()
+        }
+        settle()
+        await("the drop") { order() == listOf(names[1], names[0], names[3], names[4]) }
+    }
+
     // The answer follows a setting the tester reads: here an app that split tunneling leaves out, with the switch on the
     // screen turned off and on again.
     @Test
