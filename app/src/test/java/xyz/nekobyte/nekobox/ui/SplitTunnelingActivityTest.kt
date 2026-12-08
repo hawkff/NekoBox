@@ -5,7 +5,6 @@ import android.app.Application
 import android.content.ComponentName
 import android.content.pm.ApplicationInfo
 import android.content.pm.PackageInfo
-import android.os.Looper
 import android.view.KeyEvent
 import android.widget.TextView
 import androidx.compose.ui.semantics.Role
@@ -14,6 +13,8 @@ import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertIsSelected
+import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
@@ -25,7 +26,6 @@ import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
-import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Rule
@@ -43,7 +43,6 @@ import xyz.nekobyte.nekobox.bg.BaseService
 import xyz.nekobyte.nekobox.database.DataStore
 import xyz.nekobyte.nekobox.fmt.ConfigBuilderTestEnv
 import xyz.nekobyte.nekobox.ui.compose.APP_ROW
-import java.time.Duration
 
 /**
  * Split tunneling's screen keeps the stored values as they were: proxyApps from the switch, bypass from the mode,
@@ -66,6 +65,7 @@ class SplitTunnelingActivityTest {
         ConfigBuilderTestEnv.reset()
         DataStore.liquidGlass = false
         running(false)
+        SplitTunnelingReload.stopped()
         // The app's main process watches the store from its start; this test's application does not.
         SplitTunnelingReload.watch()
         install("com.example.browser", 10100)
@@ -76,15 +76,13 @@ class SplitTunnelingActivityTest {
     fun tearDown() {
         if (::controller.isInitialized && !controller.get().isDestroyed) controller.pause().stop().destroy()
         running(false)
+        SplitTunnelingReload.stopped()
         DataStore.configurationStore.unregisterChangeListener(SplitTunnelingReload)
     }
 
-    // The VPN's state as Home hears it from the service; stopped clears what was pending.
+    // The VPN's state as a connection to the service hears it.
     private fun running(on: Boolean) {
-        val state = if (on) BaseService.State.Connected else BaseService.State.Stopped
-        DataStore.serviceState = state
-        SplitTunnelingReload.service.value = state
-        if (!on) SplitTunnelingReload.stopped()
+        DataStore.serviceState = if (on) BaseService.State.Connected else BaseService.State.Stopped
     }
 
     private fun install(packageName: String, uid: Int) = shadowOf(app.packageManager).installPackage(
@@ -193,33 +191,50 @@ class SplitTunnelingActivityTest {
         assertEquals(setOf("com.example.browser", "com.example.mail"), autoSelect(bypass = true))
     }
 
-    // A change while the VPN runs is offered for Apply, also by the screen recreated (rotated) before it is applied; an
-    // Apply while another offer is still on its way leaves nothing pending, and nothing offered.
+    // A change while the VPN runs is offered for Apply, in view whatever message shows (a paste), and by the screen
+    // recreated (rotated) before it is applied; Apply on the screen applies it. An Apply while another write's offer is on
+    // its way leaves nothing pending, and nothing offered.
     @Test
     fun aChangeWhileTheVpnRunsOffersApplyUntilApplied() {
         DataStore.individual = ""
         open()
-        assertNull(snackbarText())
         running(true)
         compose.waitForIdle()
-        assertNull(snackbarText())
+        assertFalse(offered())
         row("com.example.mail", 10101).performClick()
         compose.waitForIdle()
-        assertEquals(app.getString(R.string.need_reload), snackbarText())
+        assertTrue(offered())
         assertTrue(SplitTunnelingReload.pending.value)
+
+        NekoBox.trySetPrimaryClip("false\ncom.example.mail\ncom.example.browser")
+        menu(R.string.action_import)
+        assertEquals(app.getString(R.string.action_import_msg), snackbarText())
+        assertTrue(offered())
 
         controller.recreate()
         compose.waitForIdle()
-        assertEquals(app.getString(R.string.need_reload), snackbarText())
+        assertTrue(offered())
 
-        // Another write, and its offer not yet shown: Apply first.
+        compose.onNode(apply).performClick()
+        compose.waitUntil(10_000) { !SplitTunnelingReload.pending.value }
+        compose.waitForIdle()
+        assertFalse(offered())
+
+        // Another write, its offer not yet drawn: Apply first.
         DataStore.individual = "com.example.browser"
         runBlocking { SplitTunnelingReload.apply() }
-        assertFalse(SplitTunnelingReload.pending.value)
         compose.waitForIdle()
-        // Past the offer's dismissal.
-        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(2))
         assertFalse(SplitTunnelingReload.pending.value)
-        assertTrue(controller.get().findViewById<TextView>(com.google.android.material.R.id.snackbar_text)?.isShown != true)
+        assertFalse(offered())
+
+        // A stop, as any connection hears it, clears what is pending.
+        row("com.example.mail", 10101).performClick()
+        assertTrue(SplitTunnelingReload.pending.value)
+        DataStore.serviceState = BaseService.State.Stopped
+        compose.waitUntil(5_000) { !SplitTunnelingReload.pending.value }
     }
+
+    private val apply = hasText(app.getString(R.string.apply)) and hasClickAction() and hasAnyAncestor(hasTestTag(APPLY_BAR))
+
+    private fun offered() = compose.onAllNodes(apply).fetchSemanticsNodes().isNotEmpty()
 }

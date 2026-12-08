@@ -30,7 +30,6 @@ import androidx.preference.PreferenceDataStore
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.google.android.material.navigation.NavigationView
 import com.google.android.material.snackbar.Snackbar
-import kotlinx.coroutines.flow.MutableStateFlow
 import xyz.nekobyte.nekobox.BuildConfig
 import xyz.nekobyte.nekobox.GroupType
 import xyz.nekobyte.nekobox.Key
@@ -169,7 +168,7 @@ class MainActivity :
         connection.connect(this, this)
         DataStore.configurationStore.registerChangeListener(this)
         GroupManager.userInterface = GroupInterfaceAdapter(this)
-        offerSplitTunnelingReload()
+        reloadOffer.start()
 
         // Not when Recents reopens a task the notification started: that offer was answered.
         val fromHistory = (intent?.flags ?: 0) and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0
@@ -741,13 +740,10 @@ class MainActivity :
     }
 
     /** DataStore.serviceState as it changes, for Compose screens. */
-    val serviceStates = MutableStateFlow(BaseService.State.Idle)
+    val serviceStates get() = DataStore.serviceStates
 
     private fun changeState(state: BaseService.State, msg: String? = null, animate: Boolean = false) {
         DataStore.serviceState = state
-        serviceStates.value = state
-        SplitTunnelingReload.service.value = state
-        if (state == BaseService.State.Stopped) SplitTunnelingReload.stopped()
         refreshConfigurationProfileState()
 
         binding.fab.changeState(state, animate)
@@ -756,7 +752,15 @@ class MainActivity :
         if (state == BaseService.State.Connected) askForBackgroundUse()
     }
 
+    private val reloadOffer = HomeReloadOffer(this)
+
+    // Each of Home's snackbars tells the Apply offer when it goes, so the offer comes back after a message replaced it.
     override fun snackbarInternal(text: CharSequence): Snackbar = Snackbar.make(binding.coordinator, text, Snackbar.LENGTH_LONG).apply {
+        addCallback(
+            object : Snackbar.Callback() {
+                override fun onDismissed(transientBottomBar: Snackbar?, event: Int) = reloadOffer.dismissed(transientBottomBar, event)
+            },
+        )
         if (binding.fab.isShown) {
             anchorView = binding.fab
         }

@@ -4,11 +4,9 @@ import android.Manifest
 import android.app.Activity
 import android.content.pm.ApplicationInfo
 import android.graphics.Bitmap
-import android.graphics.Rect
 import android.os.Build
 import android.os.ParcelFileDescriptor
 import android.os.SystemClock
-import android.view.View
 import android.widget.TextView
 import androidx.appcompat.app.AppCompatDelegate
 import androidx.compose.ui.semantics.Role
@@ -18,6 +16,7 @@ import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasTestTag
@@ -49,9 +48,11 @@ import xyz.nekobyte.nekobox.BuildConfig
 import xyz.nekobyte.nekobox.Key
 import xyz.nekobyte.nekobox.NekoBox
 import xyz.nekobyte.nekobox.R
+import xyz.nekobyte.nekobox.aidl.INekoBoxService
 import xyz.nekobyte.nekobox.api.ApiSettings
 import xyz.nekobyte.nekobox.api.ApiUi
 import xyz.nekobyte.nekobox.bg.BaseService
+import xyz.nekobyte.nekobox.bg.NekoBoxConnection
 import xyz.nekobyte.nekobox.database.DataStore
 import xyz.nekobyte.nekobox.database.GroupManager
 import xyz.nekobyte.nekobox.database.ProfileManager
@@ -208,15 +209,12 @@ class SplitTunnelingDeviceTest {
         }
     }
 
-    @Test
-    fun applyReloadsTheVpnOnlyWhenTappedAndHomeOffersItOnce() {
+    /** A VPN profile and two other apps with UIDs of their own, one to choose and one left out; the VPN stopped after. */
+    private fun withVpnProfile(block: (picked: ApplicationInfo, other: ApplicationInfo) -> Unit) {
         shell("appops set ${context.packageName} ACTIVATE_VPN allow")
         if (Build.VERSION.SDK_INT >= 33) shell("pm grant ${context.packageName} ${Manifest.permission.POST_NOTIFICATIONS}")
         val ownUid = context.applicationInfo.uid
-        // Two other apps with UIDs of their own: one chosen, one left out.
         val apps = listed().map { it.first }.filter { it.uid != ownUid && it.uid >= 10_000 }.groupBy { it.uid }.filterValues { it.size == 1 }.values.map { it.single() }
-        val picked = apps[0]
-        val other = apps[1]
         val group = runBlocking(Dispatchers.IO) {
             // A fresh install makes its default routing rules on first read, and Home offers Apply for them while the VPN
             // runs: made now, before the VPN, so the offers on Home are the test's own.
@@ -240,87 +238,131 @@ class SplitTunnelingDeviceTest {
             }
         }
         try {
-            ActivityScenario.launch(MainActivity::class.java).use { home ->
-                await("the service's state") { DataStore.serviceState != BaseService.State.Idle }
-                NekoBox.startService()
-                await("the VPN for every app", 60_000) { DataStore.serviceState == BaseService.State.Connected && covers(other.uid) == true }
-
-                // What Home shows before it is left: an offer it shows on return must be a new one to count.
-                val homeBefore = snackbar(resumed()!!)
-                runBlocking { ApiUi.navigate("apps") }
-                await("the Split tunneling screen") { resumed() is SplitTunnelingActivity }
-                awaitNode(rows)
-                compose.onNode(search).performTextReplacement(picked.packageName)
-                awaitNode(row(picked))
-                compose.onNode(row(picked)).performClick()
-                compose.onNode(hasContentDescription(context.getString(R.string.split_tunneling)) and SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Switch)).performClick()
-                assertTrue(DataStore.proxyApps)
-                assertEquals(picked.packageName, DataStore.individual)
-
-                // On: nothing reloads before Apply.
-                awaitOffer()
-                shoot("apply.png")
-                // The offer shows above the keyboard the search opened.
-                onMain {
-                    val activity = ActivityLifecycleMonitorRegistry.getInstance().getActivitiesInStage(Stage.RESUMED).single()
-                    val shown = Rect()
-                    val visible = Rect()
-                    assertTrue("Apply on screen", activity.findViewById<View>(com.google.android.material.R.id.snackbar_action).getGlobalVisibleRect(shown))
-                    activity.window.decorView.getWindowVisibleDisplayFrame(visible)
-                    assertTrue("Apply $shown within $visible", visible.contains(shown))
-                }
-                SystemClock.sleep(3_000)
-                assertEquals(true, covers(other.uid))
-                // Rotated (recreated) before Apply: the new screen offers it again.
-                val split = resumed()!!
-                onMain { split.recreate() }
-                await("the recreated screen") { resumed().let { it is SplitTunnelingActivity && it !== split } }
-                awaitOffer()
-                applyOffered()
-                await("the VPN for the chosen app only", 60_000) { covers(other.uid) == false && covers(picked.uid) == true }
-                assertFalse(SplitTunnelingReload.pending.value)
-
-                // Off: the same.
-                compose.onNode(hasContentDescription(context.getString(R.string.split_tunneling)) and SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Switch)).performClick()
-                assertFalse(DataStore.proxyApps)
-                awaitOffer()
-                SystemClock.sleep(3_000)
-                assertEquals(false, covers(other.uid))
-                applyOffered()
-                await("the VPN for every app again", 60_000) { covers(other.uid) == true }
-                assertFalse(SplitTunnelingReload.pending.value)
-
-                // Back home: applied on the screen, so Home does not offer it again.
-                finish(resumed()!!)
-                await("Home") { resumed() is MainActivity }
-                settle()
-                val homeAfter = snackbar(resumed()!!)
-                assertTrue(
-                    "Home offers Apply, pending ${SplitTunnelingReload.pending.value}, ${stages()}",
-                    homeAfter == null || homeAfter === homeBefore || homeAfter.text.toString() != context.getString(R.string.need_reload),
-                )
-
-                // A change the local API makes while Home is away is offered when Home shows again.
-                runBlocking { ApiUi.navigate("apps") }
-                await("the Split tunneling screen") { resumed() is SplitTunnelingActivity }
-                runBlocking(Dispatchers.IO) { ApiSettings(context) { DataStore.serviceState }.patch(JSONObject().put(Key.PROXY_APPS, true), confirm = true) }
-                assertTrue(SplitTunnelingReload.pending.value)
-                finish(resumed()!!)
-                await("Home") { resumed() is MainActivity }
-                awaitOffer()
-                // Recreated, Home hears the service again and offers it again.
-                home.recreate()
-                awaitOffer()
-                SystemClock.sleep(3_000)
-                assertEquals(true, covers(other.uid))
-                applyOffered()
-                await("the VPN for the chosen app only", 60_000) { covers(other.uid) == false && covers(picked.uid) == true }
-            }
+            block(apps[0], apps[1])
         } finally {
             NekoBox.stopService()
             runCatching { await("the VPN to stop", 30_000) { !DataStore.serviceState.started && covers(0) == null } }
             runBlocking(Dispatchers.IO) { GroupManager.deleteGroup(group.id) }
             shell("appops set ${context.packageName} ACTIVATE_VPN default")
+        }
+    }
+
+    // Split tunneling's search, the app's row and the switch on.
+    private fun chooseAndTurnOn(picked: ApplicationInfo) {
+        awaitNode(rows)
+        compose.onNode(search).performTextReplacement(picked.packageName)
+        awaitNode(row(picked))
+        compose.onNode(row(picked)).performClick()
+        compose.onNode(switch).performClick()
+        assertTrue(DataStore.proxyApps)
+        assertEquals(picked.packageName, DataStore.individual)
+    }
+
+    @Test
+    fun applyReloadsTheVpnOnlyWhenTappedAndHomeOffersItOnce() = withVpnProfile { picked, other ->
+        ActivityScenario.launch(MainActivity::class.java).use { home ->
+            await("the service's state") { DataStore.serviceState != BaseService.State.Idle }
+            NekoBox.startService()
+            await("the VPN for every app", 60_000) { DataStore.serviceState == BaseService.State.Connected && covers(other.uid) == true }
+
+            // What Home shows before it is left: an offer it shows on return must be a new one to count.
+            val homeBefore = snackbar(resumed()!!)
+            runBlocking { ApiUi.navigate("apps") }
+            await("the Split tunneling screen") { resumed() is SplitTunnelingActivity }
+            chooseAndTurnOn(picked)
+
+            // On: nothing reloads before Apply; a message meanwhile (a paste) leaves Apply in view, keyboard up or not.
+            awaitNode(splitApply)
+            menu(R.string.action_export_clipboard)
+            menu(R.string.action_import)
+            compose.onNode(splitApply).assertIsDisplayed()
+            shoot("apply.png")
+            SystemClock.sleep(3_000)
+            assertEquals(true, covers(other.uid))
+            // Rotated (recreated) before Apply: the new screen offers it too.
+            val split = resumed()!!
+            onMain { split.recreate() }
+            await("the recreated screen") { resumed().let { it is SplitTunnelingActivity && it !== split } }
+            awaitNode(splitApply)
+            compose.onNode(splitApply).assertIsDisplayed().performClick()
+            await("the VPN for the chosen app only", 60_000) { covers(other.uid) == false && covers(picked.uid) == true }
+            assertFalse(SplitTunnelingReload.pending.value)
+            compose.waitUntil(10_000) { compose.onAllNodes(splitApply).fetchSemanticsNodes().isEmpty() }
+
+            // Off: the same.
+            compose.onNode(switch).performClick()
+            assertFalse(DataStore.proxyApps)
+            awaitNode(splitApply)
+            SystemClock.sleep(3_000)
+            assertEquals(false, covers(other.uid))
+            compose.onNode(splitApply).assertIsDisplayed().performClick()
+            await("the VPN for every app again", 60_000) { covers(other.uid) == true }
+            assertFalse(SplitTunnelingReload.pending.value)
+
+            // Back home: applied on the screen, so Home does not offer it again.
+            finish(resumed()!!)
+            await("Home") { resumed() is MainActivity }
+            settle()
+            val homeAfter = snackbar(resumed()!!)
+            assertTrue(
+                "Home offers Apply, pending ${SplitTunnelingReload.pending.value}, ${stages()}",
+                homeAfter == null || homeAfter === homeBefore || homeAfter.text.toString() != context.getString(R.string.need_reload),
+            )
+
+            // A change the local API makes while Home is away is offered on Split, and on Home when it shows again.
+            runBlocking { ApiUi.navigate("apps") }
+            await("the Split tunneling screen") { resumed() is SplitTunnelingActivity }
+            runBlocking(Dispatchers.IO) { ApiSettings(context) { DataStore.serviceState }.patch(JSONObject().put(Key.PROXY_APPS, true), confirm = true) }
+            assertTrue(SplitTunnelingReload.pending.value)
+            awaitNode(splitApply)
+            finish(resumed()!!)
+            await("Home") { resumed() is MainActivity }
+            awaitHomeOffer()
+            // Another message replaces the offer; the offer comes back after it.
+            val shown = resumed() as MainActivity
+            onMain { shown.snackbar("Split tunneling test message").show() }
+            await("the message") { snackbar(shown)?.text?.toString() == "Split tunneling test message" }
+            awaitHomeOffer()
+            // Recreated, Home hears the service again and offers it again.
+            home.recreate()
+            awaitHomeOffer()
+            SystemClock.sleep(3_000)
+            assertEquals(true, covers(other.uid))
+            applyHome()
+            await("the VPN for the chosen app only", 60_000) { covers(other.uid) == false && covers(picked.uid) == true }
+        }
+    }
+
+    // Home is gone, as with Don't keep activities, and another connection to the service (as the local API keeps) alone
+    // hears the VPN start: Split tunneling still offers Apply for its edit.
+    @Test
+    fun applyIsOfferedWhenAnotherConnectionHearsTheStart() = withVpnProfile { picked, other ->
+        ActivityScenario.launch(MainActivity::class.java).use { home ->
+            await("the service's state") { DataStore.serviceState != BaseService.State.Idle }
+            runBlocking { ApiUi.navigate("apps") }
+            await("the Split tunneling screen") { resumed() is SplitTunnelingActivity }
+            home.onActivity { it.finish() }
+            await("Home gone") { stages()[Stage.DESTROYED].orEmpty().contains(MainActivity::class.java.simpleName) }
+            val connection = NekoBoxConnection(NekoBoxConnection.CONNECTION_ID_LOCAL_API)
+            onMain {
+                connection.connect(
+                    context,
+                    object : NekoBoxConnection.Callback {
+                        override fun stateChanged(state: BaseService.State, profileName: String?, msg: String?) = Unit
+                        override fun onServiceConnected(service: INekoBoxService) = Unit
+                    },
+                )
+            }
+            try {
+                NekoBox.startService()
+                await("the VPN for every app", 60_000) { DataStore.serviceState == BaseService.State.Connected && covers(other.uid) == true }
+                chooseAndTurnOn(picked)
+                awaitNode(splitApply)
+                compose.onNode(splitApply).assertIsDisplayed().performClick()
+                await("the VPN for the chosen app only", 60_000) { covers(other.uid) == false && covers(picked.uid) == true }
+            } finally {
+                onMain { connection.disconnect(context) }
+            }
         }
     }
 
@@ -386,19 +428,24 @@ class SplitTunnelingDeviceTest {
 
     private fun snackbar(activity: Activity) = onMain { activity.findViewById<TextView>(com.google.android.material.R.id.snackbar_text) }
 
-    // The Apply button of the reload offer on the screen in front, while it is attached and shown.
-    private fun offeredApply(): TextView? = onMain {
+    // Split tunneling's Apply, in its bar under the top bar.
+    private val splitApply get() = hasText(context.getString(R.string.apply)) and hasClickAction() and hasAnyAncestor(hasTestTag(APPLY_BAR))
+
+    private val switch get() = hasContentDescription(context.getString(R.string.split_tunneling)) and SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Switch)
+
+    // The Apply button of Home's reload offer, while it is attached and shown.
+    private fun homeApply(): TextView? = onMain {
         val activity = ActivityLifecycleMonitorRegistry.getInstance().getActivitiesInStage(Stage.RESUMED).firstOrNull()
         val text = activity?.findViewById<TextView>(com.google.android.material.R.id.snackbar_text)
         val action = activity?.findViewById<TextView>(com.google.android.material.R.id.snackbar_action)
         action?.takeIf { text?.text?.toString() == context.getString(R.string.need_reload) && it.isAttachedToWindow && it.isShown }
     }
 
-    private fun awaitOffer() = await("Apply offered") { offeredApply() != null }
+    private fun awaitHomeOffer() = await("Apply offered on Home") { homeApply() != null }
 
-    /** Taps the Apply the screen in front offers, as a user does: it must be attached and shown then. */
-    private fun applyOffered() {
-        val button = checkNotNull(offeredApply()) { "no Apply on screen" }
+    /** Taps the Apply Home offers, as a user does: it must be attached and shown then. */
+    private fun applyHome() {
+        val button = checkNotNull(homeApply()) { "no Apply on Home" }
         onMain { button.performClick() }
     }
 
