@@ -107,17 +107,19 @@ class TelemetryTest {
         assertEquals(PersonProfiles.NEVER, config.personProfiles)
         assertFalse(config.preloadFeatureFlags)
         assertFalse(config.sessionReplay)
+        assertFalse(config.surveys)
         assertFalse(config.errorTrackingConfig.autoCapture)
         val filter = config.beforeSendList.single()
         val event = PostHogEvent("app_opened", "random-session", mutableMapOf("profile" to "private", "\$ip" to "192.0.2.1"))
+        event.options = mutableMapOf("process_person_profile" to true, "cookieless_mode" to "private")
         val safe = requireNotNull(filter.run(event))
         assertEquals(event.distinctId, safe.distinctId)
         assertEquals(
-            setOf("app_version", "app_build", "android_api", "build_type", "\$geoip_disable", "\$process_person_profile"),
+            setOf("app_version", "app_build", "android_api", "build_type", "\$geoip_disable"),
             safe.properties?.keys,
         )
         assertEquals(true, safe.properties?.get("\$geoip_disable"))
-        assertEquals(false, safe.properties?.get("\$process_person_profile"))
+        assertEquals(mapOf("process_person_profile" to false), safe.options)
         assertNull(filter.run(event.copy(event = "\$screen")))
         enabled = false
         assertNull(filter.run(event))
@@ -139,7 +141,7 @@ class TelemetryTest {
             assertEquals(outcome.name.lowercase(), safe.properties?.get("outcome"))
             assertEquals(321L, safe.properties?.get("duration_ms"))
             assertNull(safe.properties?.get("profile"))
-            assertEquals(8, safe.properties?.size)
+            assertEquals(7, safe.properties?.size)
             assertNull(filter.run(event.copy(properties = mutableMapOf("outcome" to "private endpoint", "duration_ms" to 321L))))
             for (duration in listOf(-1L, 300_001L, "private value", Double.NaN)) {
                 assertNull(filter.run(event.copy(properties = mutableMapOf("outcome" to outcome.name.lowercase(), "duration_ms" to duration))))
@@ -149,7 +151,7 @@ class TelemetryTest {
             enabled = true
         }
         val interrupted = PostHogEvent("connection_interrupted", "random-session", mutableMapOf("message" to "private config"))
-        assertEquals(6, requireNotNull(filter.run(interrupted)).properties?.size)
+        assertEquals(5, requireNotNull(filter.run(interrupted)).properties?.size)
         enabled = false
         assertNull(filter.run(interrupted))
     }
@@ -354,6 +356,8 @@ class TelemetryTest {
             assertTrue("Observed requests: $requests", sent.await(10, TimeUnit.SECONDS))
             assertTrue(payload.contains("app_opened"))
             assertFalse(payload.contains("private_payload"))
+            val sentEvent = JsonParser.parseString(payload).asJsonObject.getAsJsonArray("batch").single().asJsonObject
+            assertEquals("{\"process_person_profile\":false}", sentEvent.get("options").toString())
         } finally {
             enabled.set(false)
             sdk.optOut()
