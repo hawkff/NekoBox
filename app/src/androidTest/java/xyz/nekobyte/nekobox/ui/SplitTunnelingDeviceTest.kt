@@ -476,12 +476,13 @@ class SplitTunnelingDeviceTest {
     private data class Look(val name: String, val theme: Int, val night: Int, val materialYou: Boolean)
 
     /**
-     * Whether the running VPN takes [uid]'s traffic, from its UID ranges as the system reports them; null with no VPN up.
+     * Whether the running VPN takes [uid]'s traffic, from its UID ranges as the system reports them; null with no VPN up,
+     * or while Android 10 still reports a VPN just set up without its ranges.
      */
     private fun covers(uid: Int): Boolean? {
         // Its transports read "WIFI|VPN" or the like: the VPN's and its underlying network's.
         val line = shell("dumpsys connectivity").lineSequence().firstOrNull { "NetworkAgentInfo" in it && VPN_TRANSPORT.containsMatchIn(it) } ?: return null
-        val ranges = Regex("""Uids: <\{([^}]*)\}>""").find(line)?.groupValues?.get(1) ?: error("no UID ranges in: $line")
+        val ranges = Regex("""Uids: <\{([^}]*)\}>""").find(line)?.groupValues?.get(1) ?: return null
         return ranges.split(',').map { it.trim() }.filter { it.isNotEmpty() }.any { range ->
             val (first, last) = range.split('-').let { ends -> ends[0].toInt() to ends.getOrElse(1) { ends[0] }.toInt() }
             uid in first..last
