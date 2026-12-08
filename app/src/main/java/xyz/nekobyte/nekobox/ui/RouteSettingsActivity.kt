@@ -183,7 +183,8 @@ class RouteSettingsActivity : ThemedActivity() {
             val rule = withContext(Dispatchers.IO) {
                 when {
                     intent.hasExtra(EXTRA_RULE_SET) -> setRule()
-                    editingId == 0L -> newRule()
+                    // Only a rule that exists is shown to read: without one, nothing opens.
+                    editingId == 0L -> if (reading) null else newRule()
                     else -> ProfileDatabase.rulesDao.getById(editingId)
                 }
             }

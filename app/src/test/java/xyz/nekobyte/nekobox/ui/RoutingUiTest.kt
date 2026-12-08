@@ -73,4 +73,19 @@ class RoutingUiTest {
         assertFalse(after.rows.last().rule.enabled)
         assertEquals(0L, after.rows.last().rule.userOrder)
     }
+
+    // A tap on a row of the set that showed when it was drawn: another set shown since refuses it, and a read-only row
+    // never opens the editor without a rule.
+    @Test
+    fun aTapOpensOnlyInTheSetItWasShownIn() {
+        val stored = RuleEntity(id = 0L, name = "Theirs")
+        // Drawn on a subscription's tab, not in use; My rules show by the time the tap comes.
+        assertFalse(mine(1).opens(stored, listed = 7L, used = 0L))
+        assertTrue(RoutingUi(listed = 7L, used = 0L, rows = listOf(RuleRow(stored, "", "", "", 0)), loaded = true).opens(stored, listed = 7L, used = 0L))
+        // The set in use changed meanwhile.
+        assertFalse(RoutingUi(listed = 7L, used = 7L).opens(stored, listed = 7L, used = 0L))
+        // A rule of the table in use always has an id; one without would start a new rule.
+        assertFalse(RoutingUi(listed = 7L, used = 7L).opens(stored, listed = 7L, used = 7L))
+        assertTrue(mine(1).opens(mine(1).rows[0].rule, listed = 0L, used = 0L))
+    }
 }

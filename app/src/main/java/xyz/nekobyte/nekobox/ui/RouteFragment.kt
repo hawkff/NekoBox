@@ -345,7 +345,7 @@ class RouteFragment : ComposeToolbarFragment() {
 
     private fun onRulesEvent(event: RulesEvent) {
         when (event) {
-            is RulesEvent.Open -> openRule(event.index, event.rule)
+            is RulesEvent.Open -> if (ui.opens(event.rule, event.listed, event.used)) openRule(event.index, event.rule)
 
             is RulesEvent.Enable -> enable(event.id, event.on)
 
@@ -624,7 +624,10 @@ data class RoutingUi(
     val live get() = listed == used
     val editable get() = live && used == 0L
 
-    /** Where the rule [id] is, while it shows and can change; null otherwise. */
+    /**
+     * Where the rule [id] is, while it shows and can change; null otherwise. Only one set can change, My rules in use, so
+     * an action from a row of it finds the set it came from or nothing.
+     */
     fun editableIndex(id: Long) = rows.indexOfFirst { it.rule.id == id }.takeIf { it >= 0 && editable }
 
     /** These [rows] in place of the shown ones, counted as a change. */
@@ -648,6 +651,12 @@ data class RoutingUi(
     /** The rule [id] gone from the table, or removed on screen. */
     fun removed(id: Long) = changed(if (live) rows.filter { it.rule.id != id } else rows)
 
+    /**
+     * Whether a tap on [rule], shown in the set [listed] while [used] was in use, opens it: the same set shows still,
+     * and a rule of the table has an id (without one the editor would start a new rule).
+     */
+    fun opens(rule: RuleEntity, listed: Long?, used: Long) = listed == this.listed && used == this.used && (!live || rule.id != 0L)
+
     /** [read], begun at generation [at], to show in place of this; null when the rows changed since, so it is read again. */
     fun read(read: RoutingUi, at: Int): RoutingUi? = read.copy(tested = tested, generation = generation).takeIf { generation == at }
 }
@@ -662,7 +671,8 @@ sealed interface TesterEvent {
 
 /** What the rules list asks its host to do, with the rule a row showed: its place may hold another by then. */
 sealed interface RulesEvent {
-    data class Open(val index: Int, val rule: RuleEntity) : RulesEvent
+    /** [rule], at [index] of the set [listed] while [used] was in use. */
+    data class Open(val index: Int, val rule: RuleEntity, val listed: Long?, val used: Long) : RulesEvent
     data class Enable(val id: Long, val on: Boolean) : RulesEvent
 
     /** The rule [id] takes the place of the rule [to]. */
@@ -1063,7 +1073,7 @@ private fun RuleCard(index: Int, row: RuleRow, ui: RoutingUi, modifier: Modifier
             },
             lit = matched,
             delay = delay,
-            onClick = { onEvent(RulesEvent.Open(index, row.rule)) },
+            onClick = { onEvent(RulesEvent.Open(index, row.rule, ui.listed, ui.used)) },
         ) {
             Column(Modifier.padding(start = 16.dp, top = 8.dp, end = 12.dp, bottom = 12.dp)) {
                 Row(Modifier.heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
