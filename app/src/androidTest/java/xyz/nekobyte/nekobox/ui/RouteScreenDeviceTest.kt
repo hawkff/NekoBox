@@ -80,6 +80,7 @@ class RouteScreenDeviceTest {
 
     private val instrumentation = InstrumentationRegistry.getInstrumentation()
     private val context = instrumentation.targetContext
+
     // Each run's fixtures have names of their own: rules a profile switch writes anew get new ids, so the names alone
     // tell the test's rules from any others, those of an earlier run too.
     private val run = UUID.randomUUID().toString().substring(0, 8)

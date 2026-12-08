@@ -60,6 +60,7 @@ class RouteApplyDeviceTest {
 
     private val instrumentation = InstrumentationRegistry.getInstrumentation()
     private val context = instrumentation.targetContext
+
     // The group, the profile and the rule of this run, by a name of their own.
     private val name = "Routing apply check ${UUID.randomUUID().toString().substring(0, 8)}"
     private var group = 0L
