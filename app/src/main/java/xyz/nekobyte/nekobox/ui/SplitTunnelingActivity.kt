@@ -189,4 +189,3 @@ class SplitTunnelingActivity : ThemedActivity() {
         selection.replace(packages)
     }
 }
-
