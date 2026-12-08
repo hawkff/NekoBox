@@ -391,7 +391,8 @@ class SplitTunnelingDeviceTest {
         settle()
         val row = Rect()
         onMain { list.children.first { name in it.contentDescription?.toString().orEmpty() }.getGlobalVisibleRect(row) }
-        shell("input swipe ${row.right - 24} ${row.centerY()} ${row.left + 24} ${row.centerY()} 300")
+        // From well inside the row: the system's back gesture takes a swipe that starts at the screen's edge.
+        shell("input swipe ${row.left + row.width() * 4 / 5} ${row.centerY()} ${row.left + row.width() / 10} ${row.centerY()} 300")
     }
 
     // Home is gone, as with Don't keep activities, and another connection to the service (as the local API keeps) alone
