@@ -178,9 +178,6 @@ class RouteFragment : ComposeToolbarFragment() {
     // Rules removed on screen and not yet deleted, by id: a read meanwhile still finds them, and leaves them out.
     private val pendingRemovals = HashSet<Long>()
 
-    // Counts changes made on screen: a read begun before one is read again, so it does not bring back what was changed.
-    private var edits = 0
-
     private val undoManager by lazy { UndoSnackbarManager(requireActivity() as ThemedActivity, removals) }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -337,22 +334,20 @@ class RouteFragment : ComposeToolbarFragment() {
 
     private fun onRulesEvent(event: RulesEvent) {
         when (event) {
-            is RulesEvent.Open -> openRule(event.index)
+            is RulesEvent.Open -> openRule(event.index, event.rule)
 
-            is RulesEvent.Enable -> enable(event.index, event.on)
+            is RulesEvent.Enable -> enable(event.id, event.on)
 
-            is RulesEvent.Move -> move(event.from, event.to)
+            is RulesEvent.Move -> move(event.id, event.to)
 
             RulesEvent.MoveDone -> commitMove()
 
             // By id: a row swiped away can have moved meanwhile.
             is RulesEvent.Remove -> {
-                val rows = ui.rows.toMutableList()
-                val index = rows.indexOfFirst { it.rule.id == event.id }.takeIf { it >= 0 && ui.editable } ?: return
-                val row = rows.removeAt(index)
-                edits++
+                val index = ui.editableIndex(event.id) ?: return
+                val row = ui.rows[index]
                 pendingRemovals += row.rule.id
-                ui = ui.copy(rows = rows)
+                ui = ui.removed(row.rule.id)
                 test()
                 undoManager.remove(index to row)
             }
@@ -371,38 +366,37 @@ class RouteFragment : ComposeToolbarFragment() {
         }
     }
 
-    // A rule of the table opens by its id, one of a set not in use by its place in that set.
-    private fun openRule(index: Int) {
+    // A rule of the table opens by its id, one of a set not in use by its place in that set and its hash.
+    private fun openRule(index: Int, rule: RuleEntity) {
         val current = ui
-        val row = current.rows.getOrNull(index) ?: return
         val intent = Intent(requireContext(), RouteSettingsActivity::class.java).putExtra(RouteSettingsActivity.EXTRA_READ_ONLY, !current.editable)
         if (current.live) {
-            intent.putExtra(RouteSettingsActivity.EXTRA_ROUTE_ID, row.rule.id)
+            intent.putExtra(RouteSettingsActivity.EXTRA_ROUTE_ID, rule.id)
         } else {
             intent.putExtra(RouteSettingsActivity.EXTRA_RULE_SET, current.listed ?: return)
                 .putExtra(RouteSettingsActivity.EXTRA_RULE_INDEX, index)
-                .putExtra(RouteSettingsActivity.EXTRA_RULE_HASH, row.rule.hashCode())
+                .putExtra(RouteSettingsActivity.EXTRA_RULE_HASH, rule.hashCode())
         }
         startActivity(intent)
     }
 
-    private fun enable(index: Int, on: Boolean) {
-        val row = ui.rows.getOrNull(index)?.takeIf { it.rule.enabled != on } ?: return
-        val rule = row.rule.copy(enabled = on)
-        edits++
-        ui = ui.copy(rows = ui.rows.toMutableList().also { it[index] = row.with(rule) })
+    private fun enable(id: Long, on: Boolean) {
+        ui = ui.enabled(id, on) ?: return
         test()
         // Only the switch: a move written meanwhile keeps its order.
         write {
-            ProfileDatabase.rulesDao.updateEnabled(rule.id, on)
+            ProfileDatabase.rulesDao.updateEnabled(id, on)
             onMainDispatcher { if (isAdded) needReload() }
         }
     }
 
-    // The places keep their order numbers: the rule takes the one where it lands, those it passes shift by one.
-    private fun move(from: Int, to: Int) {
+    // [id] takes the place of [toId]. The places keep their order numbers: the rule takes the one where it lands, those
+    // it passes shift by one.
+    private fun move(id: Long, toId: Long) {
+        val from = ui.editableIndex(id) ?: return
+        val to = ui.editableIndex(toId) ?: return
         val rows = ui.rows.toMutableList()
-        if (from !in rows.indices || to !in rows.indices || from == to) return
+        if (from == to) return
         val orders = rows.map { it.rule.userOrder }
         rows.add(to, rows.removeAt(from))
         for (i in minOf(from, to)..maxOf(from, to)) {
@@ -411,8 +405,7 @@ class RouteFragment : ComposeToolbarFragment() {
             rows[i] = row.with(row.rule.copy(userOrder = orders[i]))
             moved[row.rule.id] = rows[i].rule
         }
-        edits++
-        ui = ui.copy(rows = rows)
+        ui = ui.changed(rows)
     }
 
     private fun commitMove() {
@@ -439,8 +432,7 @@ class RouteFragment : ComposeToolbarFragment() {
                 pendingRemovals -= row.rule.id
                 if (rows.none { it.rule.id == row.rule.id }) rows.add(index.coerceAtMost(rows.size), row)
             }
-            edits++
-            ui = ui.copy(rows = rows)
+            ui = ui.changed(rows)
             test()
         }
 
@@ -453,13 +445,18 @@ class RouteFragment : ComposeToolbarFragment() {
         }
     }
 
-    /** Reads the sets and the shown one's rules again; a newer read replaces one still running. */
+    /**
+     * Reads the sets and the shown one's rules again; a newer read replaces one still running, and one begun before the
+     * rows changed, on screen or by the table, is read again.
+     */
     private fun reload() {
         val context = context ?: return
         val wanted = shownSet
-        val at = edits
+        val at = ui.generation
         loading?.cancel()
         loading = lifecycleScope.launch {
+            // The screen's own writes land first.
+            writes?.join()
             val read = withContext(Dispatchers.Default) {
                 val profiles = RoutingProfiles.list()
                 val used = profiles.firstOrNull { it.id == RoutingProfiles.activeId && it.source.isNotEmpty() }?.id ?: 0L
@@ -472,9 +469,8 @@ class RouteFragment : ComposeToolbarFragment() {
                 val rules = if (shown == used) ProfileManager.getRules() else RoutingProfiles.storedRules(shown)
                 RoutingUi(found, shown, used, rules.map { it.row(context) }, loaded = true)
             }
-            if (edits != at) return@launch reload()
-            val fresh = if (read.live) read.copy(rows = read.rows.filter { it.rule.id !in pendingRemovals }) else read
             val current = ui
+            val fresh = current.read(if (read.live) read.copy(rows = read.rows.filter { it.rule.id !in pendingRemovals }) else read, at) ?: return@launch reload()
             // Showing the screen again reads everything again: an unchanged read leaves the list as it is.
             val unchanged = current.loaded && fresh.used == current.used && fresh.listed == current.listed && fresh.sets == current.sets &&
                 fresh.rows.map { it.words() } == current.rows.map { it.words() }
@@ -484,7 +480,7 @@ class RouteFragment : ComposeToolbarFragment() {
                 return@launch
             }
             shownSet = fresh.listed
-            ui = fresh.copy(tested = current.tested)
+            ui = fresh
             test()
         }
     }
@@ -497,10 +493,8 @@ class RouteFragment : ComposeToolbarFragment() {
             val row = rule.row(context ?: return)
             onMainDispatcher {
                 if (!isAdded) return@onMainDispatcher
-                if (ui.live) {
-                    ui = ui.copy(rows = ui.rows + row)
-                    test()
-                }
+                ui = ui.added(row)
+                if (ui.live) test()
                 needReload()
             }
         }
@@ -508,23 +502,20 @@ class RouteFragment : ComposeToolbarFragment() {
         override suspend fun onUpdated(rule: RuleEntity) {
             val row = rule.row(context ?: return)
             onMainDispatcher {
-                val index = ui.rows.indexOfFirst { it.rule.id == rule.id }
-                if (!isAdded || (ui.live && index < 0)) return@onMainDispatcher
-                if (ui.live) {
-                    ui = ui.copy(rows = ui.rows.toMutableList().also { it[index] = row })
-                    test()
-                }
+                if (!isAdded) return@onMainDispatcher
+                val shown = ui.rows.any { it.rule.id == rule.id }
+                ui = ui.updated(row)
+                // One waiting for Undo stays away, and has nothing to apply.
+                if (ui.live && !shown) return@onMainDispatcher
+                if (ui.live) test()
                 needReload()
             }
         }
 
         override suspend fun onRemoved(ruleId: Long) = onMainDispatcher {
             if (!isAdded) return@onMainDispatcher
-            val index = ui.rows.indexOfFirst { it.rule.id == ruleId }
-            if (ui.live && index >= 0) {
-                ui = ui.copy(rows = ui.rows.filterIndexed { i, _ -> i != index })
-                test()
-            }
+            ui = ui.removed(ruleId)
+            if (ui.live) test()
             needReload()
         }
 
@@ -606,7 +597,8 @@ data class Tested(val answer: RouteAnswer?, val destination: String?, @param:Col
 /**
  * What the Routing screen shows: the [sets] (tabs), the one [listed] and the one [used], the listed set's [rows] once
  * [loaded], and the tester's answer. Only the set in use is [live] (the tester checks it), and only My rules in use are
- * [editable].
+ * [editable]. Rows change by rule id, as the place a row was shown at may hold another by the time a change comes;
+ * [generation] counts the changes, so a read of the table begun before one does not replace it.
  */
 @Immutable
 data class RoutingUi(
@@ -616,9 +608,41 @@ data class RoutingUi(
     val rows: List<RuleRow> = emptyList(),
     val loaded: Boolean = false,
     val tested: Tested? = null,
+    val generation: Int = 0,
 ) {
     val live get() = listed == used
     val editable get() = live && used == 0L
+
+    /** Where the rule [id] is, while it shows and can change; null otherwise. */
+    fun editableIndex(id: Long) = rows.indexOfFirst { it.rule.id == id }.takeIf { it >= 0 && editable }
+
+    /** These [rows] in place of the shown ones, counted as a change. */
+    fun changed(rows: List<RuleRow>) = copy(rows = rows, generation = generation + 1)
+
+    /** The rule [id] switched [on]; null when it does not show to change, or already is. */
+    fun enabled(id: Long, on: Boolean): RoutingUi? {
+        val index = editableIndex(id) ?: return null
+        val row = rows[index].takeIf { it.rule.enabled != on } ?: return null
+        return changed(rows.toMutableList().also { it[index] = row.with(row.rule.copy(enabled = on)) })
+    }
+
+    // The table's changes show only with the set in use, and count either way.
+
+    /** A rule added to the table, in place of its row when a read already brought it. */
+    fun added(row: RuleRow): RoutingUi {
+        if (!live) return changed(rows)
+        val index = rows.indexOfFirst { it.rule.id == row.rule.id }
+        return changed(if (index < 0) rows + row else rows.toMutableList().also { it[index] = row })
+    }
+
+    /** A rule changed in the table, in place of its row; one not shown stays away. */
+    fun updated(row: RuleRow) = changed(if (live) rows.map { if (it.rule.id == row.rule.id) row else it } else rows)
+
+    /** The rule [id] gone from the table, or removed on screen. */
+    fun removed(id: Long) = changed(if (live) rows.filter { it.rule.id != id } else rows)
+
+    /** [read], begun at generation [at], to show in place of this; null when the rows changed since, so it is read again. */
+    fun read(read: RoutingUi, at: Int): RoutingUi? = read.copy(tested = tested, generation = generation).takeIf { generation == at }
 }
 
 /** What the tester under the bar asks its host to do. */
@@ -629,11 +653,13 @@ sealed interface TesterEvent {
     data class PickSet(val id: Long) : TesterEvent
 }
 
-/** What the rules list asks its host to do, by the rule's place in the list. */
+/** What the rules list asks its host to do, with the rule a row showed: its place may hold another by then. */
 sealed interface RulesEvent {
-    data class Open(val index: Int) : RulesEvent
-    data class Enable(val index: Int, val on: Boolean) : RulesEvent
-    data class Move(val from: Int, val to: Int) : RulesEvent
+    data class Open(val index: Int, val rule: RuleEntity) : RulesEvent
+    data class Enable(val id: Long, val on: Boolean) : RulesEvent
+
+    /** The rule [id] takes the place of the rule [to]. */
+    data class Move(val id: Long, val to: Long) : RulesEvent
     data object MoveDone : RulesEvent
     data class Remove(val id: Long) : RulesEvent
     data object Add : RulesEvent
@@ -840,9 +866,8 @@ fun TrafficCard(globalMode: Boolean, onGlobalMode: (Boolean) -> Unit, content: @
 @Composable
 fun RoutingRules(padding: PaddingValues, ui: RoutingUi, list: LazyListState, onEvent: (RulesEvent) -> Unit, content: @Composable () -> Unit) {
     val event by rememberUpdatedState(onEvent)
-    val rows by rememberUpdatedState(ui.rows)
     val scope = rememberCoroutineScope()
-    // The rule being dragged, by its key, and how far from its place.
+    // The rule being dragged, by its key (its id: only My rules in use move), and how far from its place.
     var dragged by remember { mutableStateOf<Any?>(null) }
     var dragOffset by remember { mutableFloatStateOf(0f) }
     fun keyOf(index: Int, row: RuleRow): Any = if (ui.live) row.rule.id else "set $index"
@@ -864,15 +889,12 @@ fun RoutingRules(padding: PaddingValues, ui: RoutingUi, list: LazyListState, onE
         if (edge != 0f) dragOffset += list.dispatchRawDelta(edge.coerceIn(-MAX_EDGE_SCROLL, MAX_EDGE_SCROLL))
         val middle = current.offset + dragOffset + current.size / 2
         val target = layout.visibleItemsInfo.firstOrNull { it.key != dragged && it.contentType == RULE && middle >= it.offset && middle < it.offset + it.size } ?: return
-        val from = current.index - HEAD
-        val to = target.index - HEAD
-        if (from !in rows.indices || to !in rows.indices) return
         // The list keeps its first item in place: moving that one would carry the view with it.
         val firstIndex = list.firstVisibleItemIndex
         val firstOffset = list.firstVisibleItemScrollOffset
-        event(RulesEvent.Move(from, to))
+        event(RulesEvent.Move(current.key as Long, target.key as Long))
         if (current.index == firstIndex || target.index == firstIndex) scope.launch { list.scrollToItem(firstIndex, firstOffset) }
-        dragOffset += current.offset - if (to > from) target.offset + target.size - current.size else target.offset
+        dragOffset += current.offset - if (target.index > current.index) target.offset + target.size - current.size else target.offset
     }
 
     LazyColumn(
@@ -990,17 +1012,16 @@ private fun RuleCard(index: Int, row: RuleRow, ui: RoutingUi, modifier: Modifier
     val moveDown = stringResource(R.string.move_down)
     val remove = stringResource(R.string.delete)
     val actions = if (ui.editable) {
+        fun moveTo(label: String, neighbor: RuleRow?) = neighbor?.let {
+            CustomAccessibilityAction(label) {
+                onEvent(RulesEvent.Move(row.rule.id, it.rule.id))
+                onEvent(RulesEvent.MoveDone)
+                true
+            }
+        }
         listOfNotNull(
-            CustomAccessibilityAction(moveUp) {
-                onEvent(RulesEvent.Move(index, index - 1))
-                onEvent(RulesEvent.MoveDone)
-                true
-            }.takeIf { index > 0 },
-            CustomAccessibilityAction(moveDown) {
-                onEvent(RulesEvent.Move(index, index + 1))
-                onEvent(RulesEvent.MoveDone)
-                true
-            }.takeIf { index < ui.rows.lastIndex },
+            moveTo(moveUp, ui.rows.getOrNull(index - 1)),
+            moveTo(moveDown, ui.rows.getOrNull(index + 1)),
             CustomAccessibilityAction(remove) {
                 onEvent(RulesEvent.Remove(row.rule.id))
                 true
@@ -1017,7 +1038,7 @@ private fun RuleCard(index: Int, row: RuleRow, ui: RoutingUi, modifier: Modifier
             },
             lit = matched,
             delay = delay,
-            onClick = { onEvent(RulesEvent.Open(index)) },
+            onClick = { onEvent(RulesEvent.Open(index, row.rule)) },
         ) {
             Column(Modifier.padding(start = 16.dp, top = 8.dp, end = 12.dp, bottom = 12.dp)) {
                 Row(Modifier.heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -1033,7 +1054,7 @@ private fun RuleCard(index: Int, row: RuleRow, ui: RoutingUi, modifier: Modifier
                     )
                     Switch(
                         row.rule.enabled,
-                        { onEvent(RulesEvent.Enable(index, it)) },
+                        { onEvent(RulesEvent.Enable(row.rule.id, it)) },
                         Modifier.padding(start = 8.dp).semantics { contentDescription = row.title },
                         enabled = ui.editable,
                     )
