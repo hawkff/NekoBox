@@ -61,6 +61,7 @@ import xyz.nekobyte.nekobox.ui.compose.EDITOR_SENTENCE
 import xyz.nekobyte.nekobox.ui.compose.GLASS_BAR
 import xyz.nekobyte.nekobox.ui.compose.Highlighted
 import java.io.File
+import java.util.UUID
 
 /**
  * The Routing screen says where traffic goes with the core's own matching; Global mode and Split tunneling lead it, a
@@ -76,6 +77,8 @@ class RouteScreenDeviceTest {
     private val instrumentation = InstrumentationRegistry.getInstrumentation()
     private val context = instrumentation.targetContext
     private val names = listOf("Route test sites", "Route test port", "Route test made", "Route test off", "Route test protocol", "Route test theirs")
+    // The rules there before the test, which it leaves alone.
+    private var existing = emptySet<Long>()
     private var savedGlobalMode = false
     private var savedProxyApps = false
     private var savedBypass = true
@@ -93,6 +96,7 @@ class RouteScreenDeviceTest {
         DataStore.globalMode = false
         runBlocking {
             ProfileManager.getRules()
+            existing = ProfileDatabase.rulesDao.allRules().map { it.id }.toSet()
             ProfileManager.createRule(RuleEntity(name = names[0], enabled = true, domains = "domain:example.org", outbound = -2))
             ProfileManager.createRule(RuleEntity(name = names[1], enabled = true, port = "8443", outbound = -1))
             ProfileManager.createRule(RuleEntity(name = names[3], enabled = false, domains = "domain:example.com", outbound = -1))
@@ -106,7 +110,8 @@ class RouteScreenDeviceTest {
         DataStore.proxyApps = savedProxyApps
         DataStore.bypass = savedBypass
         DataStore.individual = savedIndividual
-        ProfileDatabase.rulesDao.allRules().filter { it.name in names }.forEach { ProfileManager.deleteRule(it.id) }
+        // A switch of routing profiles writes the table anew, with new ids: what is new and named as the test names it.
+        ProfileDatabase.rulesDao.allRules().filter { it.id !in existing && it.name in names }.forEach { ProfileManager.deleteRule(it.id) }
     }
 
     @Test
@@ -390,11 +395,13 @@ class RouteScreenDeviceTest {
         val before = RoutingProfiles.list().map { it.id }.toSet()
         val active = RoutingProfiles.activeId
         val rules = JSONArray().put(BackupFormatV2.encodeRule(RuleEntity(name = names[5], enabled = true, domains = "domain:example.net", outbound = -2)))
-        val profile = runBlocking { RoutingProfiles.store(RoutingProfiles.Profile(0L, "Route test profile", JSONObject().put("rules", rules), "")) }
+        // A profile of the same name would be replaced: this one's is new.
+        val name = "Route test profile ${UUID.randomUUID()}"
+        val profile = runBlocking { RoutingProfiles.store(RoutingProfiles.Profile(0L, name, JSONObject().put("rules", rules), "")) }
         try {
             ActivityScenario.launch(RoutingProfilesActivity::class.java).use {
                 compose.waitUntil(10_000) { compose.onAllNodes(hasTestTag(ROUTING_PROFILE)).fetchSemanticsNodes().isNotEmpty() }
-                val row = hasTestTag(ROUTING_PROFILE) and hasText("Route test profile")
+                val row = hasTestTag(ROUTING_PROFILE) and hasText(name)
                 compose.onNodeWithTag(ROUTING_PROFILES_LIST).performScrollToNode(row)
                 compose.onNode(row).assert(hasText(context.resources.getQuantityString(R.plurals.routing_profile_rules, 1, 1))).performClick()
                 compose.onNodeWithText(context.getString(R.string.routing_profile_switch)).performClick()
@@ -414,7 +421,8 @@ class RouteScreenDeviceTest {
     @Test
     fun ruleSetsListTheDatabasesAndAScreenReaderRemovesAnImportedOne() {
         val folder = context.getExternalFilesDir(null) ?: context.filesDir
-        val custom = File(folder, "route-test.db").apply { writeText("") }
+        // A new file: one already there stays as it is.
+        val custom = File.createTempFile("route-test", ".db", folder)
         try {
             ActivityScenario.launch(AssetsActivity::class.java).use {
                 compose.waitUntil(10_000) { compose.onAllNodes(hasTestTag(RULE_SET)).fetchSemanticsNodes().size >= 3 }
@@ -423,15 +431,15 @@ class RouteScreenDeviceTest {
                     compose.onNode(hasText(name) and hasAnyAncestor(row), useUnmergedTree = true).assertExists()
                     compose.onNode(hasText(context.getString(R.string.group_update)) and hasAnyAncestor(row), useUnmergedTree = true).assertExists()
                 }
-                compose.onNodeWithTag(RULE_SETS_LIST).performScrollToNode(hasText("route-test.db"))
-                val row = compose.onNode(hasAnyDescendant(hasText("route-test.db")) and SemanticsMatcher.keyIsDefined(SemanticsActions.CustomActions), useUnmergedTree = true)
+                compose.onNodeWithTag(RULE_SETS_LIST).performScrollToNode(hasText(custom.name))
+                val row = compose.onNode(hasAnyDescendant(hasText(custom.name)) and SemanticsMatcher.keyIsDefined(SemanticsActions.CustomActions), useUnmergedTree = true)
                 val remove = row.fetchSemanticsNode().config[SemanticsActions.CustomActions].single { it.label == context.getString(R.string.delete) }
                 compose.runOnUiThread { assertTrue(remove.action()) }
-                compose.waitUntil(5_000) { compose.onAllNodes(hasText("route-test.db")).fetchSemanticsNodes().isEmpty() }
+                compose.waitUntil(5_000) { compose.onAllNodes(hasText(custom.name)).fetchSemanticsNodes().isEmpty() }
                 // A read of the folder while its Undo waits leaves it out.
                 it.onActivity { activity -> activity.reloadAssets() }
                 settle()
-                assertTrue(compose.onAllNodes(hasText("route-test.db")).fetchSemanticsNodes().isEmpty())
+                assertTrue(compose.onAllNodes(hasText(custom.name)).fetchSemanticsNodes().isEmpty())
                 // Kept for Undo until the snackbar goes, then deleted.
                 await("the file's removal", 15_000) { !custom.exists() }
             }

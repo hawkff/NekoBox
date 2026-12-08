@@ -35,7 +35,6 @@ import xyz.nekobyte.nekobox.NekoBox
 import xyz.nekobyte.nekobox.R
 import xyz.nekobyte.nekobox.database.DataStore
 import xyz.nekobyte.nekobox.database.GroupManager
-import xyz.nekobyte.nekobox.database.ProfileDatabase
 import xyz.nekobyte.nekobox.database.ProfileManager
 import xyz.nekobyte.nekobox.database.ProxyGroup
 import xyz.nekobyte.nekobox.database.RuleEntity
@@ -57,6 +56,7 @@ class RouteApplyDeviceTest {
     private val instrumentation = InstrumentationRegistry.getInstrumentation()
     private val context = instrumentation.targetContext
     private var group = 0L
+    private var rule = 0L
     private var savedProxy = 0L
     private var savedMode = ""
     private var savedGlobalMode = false
@@ -83,7 +83,7 @@ class RouteApplyDeviceTest {
                     serverPort = 9
                 },
             )
-            ProfileManager.createRule(RuleEntity(name = RULE, enabled = true, domains = (1..60).joinToString("\n") { "domain:apply-check-$it.example" }, outbound = -2))
+            rule = ProfileManager.createRule(RuleEntity(name = RULE, enabled = true, domains = (1..60).joinToString("\n") { "domain:apply-check-$it.example" }, outbound = -2)).id
             DataStore.selectedProxy = profile.id
             DataStore.serviceMode = Key.MODE_VPN
             DataStore.globalMode = false
@@ -100,7 +100,7 @@ class RouteApplyDeviceTest {
         NekoBox.stopService()
         runCatching { await("VPN stopped", 30_000) { !vpnConnected() } }
         runBlocking(Dispatchers.IO) {
-            ProfileDatabase.rulesDao.allRules().filter { it.name == RULE }.forEach { ProfileManager.deleteRule(it.id) }
+            ProfileManager.deleteRule(rule)
             GroupManager.deleteGroup(group)
             DataStore.selectedProxy = savedProxy
             DataStore.serviceMode = savedMode
