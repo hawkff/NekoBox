@@ -40,6 +40,7 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import androidx.test.runner.lifecycle.ActivityLifecycleMonitorRegistry
 import androidx.test.runner.lifecycle.Stage
+import androidx.viewpager2.widget.ViewPager2
 import com.google.android.material.tabs.TabLayout
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runBlocking
@@ -414,9 +415,11 @@ class SplitTunnelingDeviceTest {
                 awaitNode(homeApply)
 
                 val last = groups.last().displayName()
+                // Straight to the page, without the pager's slide, so one page shows when the list is read.
                 home.onActivity { main ->
                     val tabs = main.findViewById<TabLayout>(R.id.group_tab)
-                    (0 until tabs.tabCount).mapNotNull { tabs.getTabAt(it) }.first { it.text.toString() == last }.select()
+                    val index = (0 until tabs.tabCount).first { tabs.getTabAt(it)?.text.toString() == last }
+                    main.findViewById<ViewPager2>(R.id.group_pager).setCurrentItem(index, false)
                 }
                 lastRowEndsAboveTheBar(R.id.configuration_list, 25, dock = true)
                 shoot("home-list-end.png")
@@ -437,7 +440,9 @@ class SplitTunnelingDeviceTest {
      */
     private fun lastRowEndsAboveTheBar(id: Int, items: Int, dock: Boolean) {
         await("the list") { onMain { listOnScreen(id)?.adapter?.itemCount?.let { it >= items } == true } }
-        onMain { listOnScreen(id)!!.run { scrollToPosition(adapter!!.itemCount - 1) } }
+        await("the last row laid out") {
+            onMain { listOnScreen(id)!!.run { adapter!!.itemCount.let { findViewHolderForAdapterPosition(it - 1) != null || false.also { _ -> scrollToPosition(it - 1) } } } }
+        }
         settle()
         val bar = compose.onNode(hasTestTag(HOME_APPLY_BAR)).fetchSemanticsNode().positionInWindow.y
         onMain {
@@ -456,7 +461,8 @@ class SplitTunnelingDeviceTest {
             if (view is RecyclerView && view.id == id) yield(view)
             if (view is ViewGroup) for (child in view.children) yieldAll(lists(child))
         }
-        return lists(root).firstOrNull { it.isShown && it.getGlobalVisibleRect(Rect()) }
+        // In full: not a page that slides in or out.
+        return lists(root).firstOrNull { list -> list.isShown && Rect().let { list.getGlobalVisibleRect(it) && it.width() == list.width } }
     }
 
     // Swipes the routing rule [name] away, from its row in the middle of the list.
