@@ -128,6 +128,9 @@ object RoutingProfiles {
     // active with another's rules or overwrite saved content with a half-applied live state.
     private val applyLock = Mutex()
 
+    /** Returns once no switch, import or save of the live state is under way: what one writes is then all written. */
+    suspend fun awaitLive() = applyLock.withLock {}
+
     private fun <T> mutate(block: (MutableList<Profile>) -> T): T = synchronized(listLock) {
         val profiles = list().toMutableList()
         val result = block(profiles)

@@ -88,4 +88,22 @@ class RoutingUiTest {
         assertFalse(RoutingUi(listed = 7L, used = 7L).opens(stored, listed = 7L, used = 7L))
         assertTrue(mine(1).opens(mine(1).rows[0].rule, listed = 0L, used = 0L))
     }
+
+    // Distinct order numbers stay with their places; equal ones (from an imported profile) are made distinct, so the move
+    // has something to write and the stored order follows it.
+    @Test
+    fun aMoveBetweenRulesOfEqualOrderGivesThemDistinctOrders() {
+        fun ordered(vararg orders: Long) = mine().changed(orders.mapIndexed { i, order -> RuleRow(RuleEntity(id = i + 1L, name = "Rule ${i + 1}", userOrder = order), "", "", "", 0) })
+        fun RoutingUi.orders() = rows.associate { it.rule.id to it.rule.userOrder }
+
+        assertEquals(mapOf(1L to 20L, 2L to 10L, 3L to 30L), ordered(10, 20, 30).moved(2, 1)!!.orders())
+
+        val equal = ordered(5, 5, 5).moved(2, 1)!!
+        assertEquals(listOf(2L, 1L, 3L), equal.ids())
+        assertEquals(listOf(5L, 6L, 7L), equal.rows.map { it.rule.userOrder })
+        // Sorted by the stored order, as a read gives them, the rules come back in the moved order.
+        assertEquals(equal.ids(), equal.rows.sortedBy { it.rule.userOrder }.map { it.rule.id })
+        assertNull(equal.moved(2, 2))
+        assertNull(RoutingUi(listed = 7L, used = 7L, rows = equal.rows, loaded = true).moved(2, 1))
+    }
 }

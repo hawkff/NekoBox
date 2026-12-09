@@ -32,6 +32,7 @@ import xyz.nekobyte.nekobox.NekoBox
 import xyz.nekobyte.nekobox.R
 import xyz.nekobyte.nekobox.bg.BaseService
 import xyz.nekobyte.nekobox.database.DataStore
+import xyz.nekobyte.nekobox.database.RoutingProfiles
 import xyz.nekobyte.nekobox.database.preference.OnPreferenceDataStoreChangeListener
 import xyz.nekobyte.nekobox.ktx.Logs
 import xyz.nekobyte.nekobox.ktx.onMainDispatcher
@@ -135,10 +136,12 @@ object ServiceReload : OnPreferenceDataStoreChangeListener {
     }
 
     /**
-     * Drains the settings writes (the store's ordered disk queue, up to the last write marked) and reloads the VPN; what
-     * was written meanwhile stays pending.
+     * Waits for a routing profile switch or import under way, drains the settings writes (the store's ordered disk queue,
+     * up to the last write marked) and reloads the VPN; what was written meanwhile stays pending.
      */
     suspend fun apply() {
+        // A profile writes its settings before its rules: a reload in between would pair the new settings with the old rules.
+        RoutingProfiles.awaitLive()
         // A service stopped meanwhile reads everything when it starts: nothing to apply.
         val covered = event { applying() } ?: return
         DataStore.configurationStore.awaitWrites()

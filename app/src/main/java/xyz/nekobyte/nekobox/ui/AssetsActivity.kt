@@ -34,6 +34,12 @@ import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.lifecycleScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.job
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import libcore.Libcore
 import org.json.JSONObject
 import xyz.nekobyte.nekobox.R
@@ -272,16 +278,22 @@ class AssetsActivity : ThemedActivity() {
         }
     }
 
-    /**
-     * Reads the folder again, the versions too, on the calling thread; updates call it from worker threads. The list
-     * changes on the main thread.
-     */
+    // The folder's read under way: a newer one replaces it.
+    private var reading: Job? = null
+
+    /** Reads the folder again, the versions too, off the main thread; from any thread. The list changes on the main thread. */
     fun reloadAssets() {
-        val filesDir = getExternalFilesDir(null) ?: filesDir
-        val files = filesDir.listFiles()
-            ?.filter { it.isFile && it.name.endsWith(".db") && it.name !in assetNames }
-        val fresh = (assetNames.map { File(filesDir, it) } + files.orEmpty()).map { RuleSetFile(it, localVersion(it)) }
-        runOnUiThread { assets = fresh.filter { it.file !in pendingRemovals } }
+        lifecycleScope.launch {
+            reading?.cancel()
+            reading = coroutineContext.job
+            val fresh = withContext(Dispatchers.IO) {
+                val filesDir = getExternalFilesDir(null) ?: filesDir
+                val files = filesDir.listFiles()
+                    ?.filter { it.isFile && it.name.endsWith(".db") && it.name !in assetNames }
+                (assetNames.map { File(filesDir, it) } + files.orEmpty()).map { RuleSetFile(it, localVersion(it)) }
+            }
+            assets = fresh.filter { it.file !in pendingRemovals }
+        }
     }
 
     private fun localVersion(file: File): String {

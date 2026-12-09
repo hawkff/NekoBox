@@ -79,6 +79,7 @@ import xyz.nekobyte.nekobox.ui.compose.GLASS_BAR
 import xyz.nekobyte.nekobox.utils.PackageCache
 import xyz.nekobyte.nekobox.utils.Theme
 import java.io.File
+import java.util.UUID
 
 /**
  * The Split tunneling screen and the app picker on a device: ui.navigate apps, search, Show system apps, Invert on an
@@ -94,6 +95,9 @@ class SplitTunnelingDeviceTest {
     private val instrumentation = InstrumentationRegistry.getInstrumentation()
     private val context = instrumentation.targetContext
     private val shots = File(context.getExternalFilesDir(null), "split-shots").apply { mkdirs() }
+
+    // Names of this test's fixtures, one per run.
+    private val run = UUID.randomUUID().toString().substring(0, 8)
 
     /** The settings the tests change, as they were. */
     private class Saved(val on: Boolean, val bypass: Boolean, val apps: String, val draft: String, val mode: String, val profile: Long, val asking: Boolean)
@@ -348,9 +352,9 @@ class SplitTunnelingDeviceTest {
     // the second Undo brings both rules back; a message from the Backup screen shows above the bar, which stays.
     @Test
     fun messagesOnTheDrawersScreensStackAboveTheApplyBar() = withVpnProfile { _, other ->
-        val names = listOf("Split tunneling test rule one", "Split tunneling test rule two")
+        val names = listOf("Split tunneling test rule one $run", "Split tunneling test rule two $run")
         val server = DataStore.webdavServer
-        runBlocking(Dispatchers.IO) { for (name in names) ProfileManager.createRule(RuleEntity(name = name, enabled = true, domains = "domain:example.test", outbound = -1)) }
+        val ids = createRules(names)
         try {
             ActivityScenario.launch(MainActivity::class.java).use { home ->
                 await("the service's state") { DataStore.serviceState != BaseService.State.Idle }
@@ -387,16 +391,23 @@ class SplitTunnelingDeviceTest {
             }
         } finally {
             DataStore.webdavServer = server
-            runBlocking(Dispatchers.IO) { ProfileDatabase.rulesDao.allRules().filter { it.name in names }.forEach { ProfileManager.deleteRule(it.id) } }
+            deleteRules(ids)
         }
     }
+
+    // Rules named for this run only, so the screen's finders and the cleanup never meet a rule that was there before.
+    private fun createRules(names: List<String>) = runBlocking(Dispatchers.IO) {
+        names.map { ProfileManager.createRule(RuleEntity(name = it, enabled = true, domains = "domain:example.test", outbound = -1)).id }
+    }
+
+    private fun deleteRules(ids: List<Long>) = runBlocking(Dispatchers.IO) { ids.forEach { ProfileManager.deleteRule(it) } }
 
     // A rule switched while another rule's Undo waits offers Apply in the bar only: the Undo stays, above the bar, and
     // brings the swiped rule back.
     @Test
     fun switchingARuleKeepsTheUndoOfAnother() = withVpnProfile { _, other ->
-        val names = listOf("Split tunneling test swiped rule", "Split tunneling test switched rule")
-        runBlocking(Dispatchers.IO) { for (name in names) ProfileManager.createRule(RuleEntity(name = name, enabled = true, domains = "domain:example.test", outbound = -1)) }
+        val names = listOf("Split tunneling test swiped rule $run", "Split tunneling test switched rule $run")
+        val ids = createRules(names)
         try {
             ActivityScenario.launch(MainActivity::class.java).use { home ->
                 await("the service's state") { DataStore.serviceState != BaseService.State.Idle }
@@ -424,7 +435,7 @@ class SplitTunnelingDeviceTest {
                 await("applied") { !ServiceReload.pending.value }
             }
         } finally {
-            runBlocking(Dispatchers.IO) { ProfileDatabase.rulesDao.allRules().filter { it.name in names }.forEach { ProfileManager.deleteRule(it.id) } }
+            deleteRules(ids)
         }
     }
 
@@ -434,7 +445,7 @@ class SplitTunnelingDeviceTest {
     fun listsMadeWhileTheApplyBarShowsEndAboveIt() = withVpnProfile { _, other ->
         val groups = runBlocking(Dispatchers.IO) {
             (1..5).map { n ->
-                GroupManager.createGroup(ProxyGroup(name = "Split tunneling list $n")).also { group ->
+                GroupManager.createGroup(ProxyGroup(name = "Split tunneling list $n $run")).also { group ->
                     repeat(25) { i ->
                         ProfileManager.createProfile(
                             group.id,
@@ -560,8 +571,8 @@ class SplitTunnelingDeviceTest {
         }
     }
 
-    // Swipes the routing rule [name] away toward the start with a real touch, from well inside its row: the system's back
-    // gesture takes a swipe that starts at the screen's edge.
+    // Swipes the routing rule [name] away toward the start (left, or right in a right-to-left language) with a real touch,
+    // from well inside its row to well inside it: the system's back gesture takes a swipe at the screen's edge.
     private fun swipeAway(name: String) {
         val rule = hasTestTag(ROUTE_RULE) and hasContentDescription(name, substring = true)
         awaitNode(hasTestTag(ROUTE_RULE))
@@ -575,7 +586,9 @@ class SplitTunnelingDeviceTest {
         compose.waitForIdle()
         val row = compose.onNode(rule).fetchSemanticsNode().boundsInWindow
         val y = row.center.y.toInt()
-        shell("input swipe ${(row.left + row.width * 4 / 5).toInt()} $y ${(row.left + row.width / 10).toInt()} $y 300")
+        val rtl = resumed()!!.resources.configuration.layoutDirection == View.LAYOUT_DIRECTION_RTL
+        val (from, to) = if (rtl) row.right - row.width * 4 / 5 to row.right - row.width / 10 else row.left + row.width * 4 / 5 to row.left + row.width / 10
+        shell("input swipe ${from.toInt()} $y ${to.toInt()} $y 300")
         compose.waitUntil(5_000) { compose.onAllNodes(rule).fetchSemanticsNodes().isEmpty() }
     }
 

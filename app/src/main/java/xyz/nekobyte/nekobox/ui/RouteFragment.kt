@@ -111,9 +111,11 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import xyz.nekobyte.nekobox.Key
 import xyz.nekobyte.nekobox.R
+import xyz.nekobyte.nekobox.aidl.TrafficData
 import xyz.nekobyte.nekobox.database.DataStore
 import xyz.nekobyte.nekobox.database.ProfileDatabase
 import xyz.nekobyte.nekobox.database.ProfileManager
+import xyz.nekobyte.nekobox.database.ProxyEntity
 import xyz.nekobyte.nekobox.database.RoutingProfiles
 import xyz.nekobyte.nekobox.database.RuleEntity
 import xyz.nekobyte.nekobox.database.preference.OnPreferenceDataStoreChangeListener
@@ -189,12 +191,27 @@ class RouteFragment : ComposeToolbarFragment() {
         }
     }
 
+    // The tester reads the stored Tailcat profiles too (RouteChecks.settings): one added, changed or removed asks again.
+    private val tailcatProfiles = object : ProfileManager.Listener {
+        override suspend fun onAdd(profile: ProxyEntity) = retestFor(profile)
+        override suspend fun onUpdated(data: TrafficData) = Unit
+        override suspend fun onUpdated(profile: ProxyEntity, noTraffic: Boolean) = retestFor(profile)
+
+        // Its type went with it.
+        override suspend fun onRemoved(groupId: Long, profileId: Long) = onMainDispatcher { test() }
+
+        private suspend fun retestFor(profile: ProxyEntity) {
+            if (profile.type == ProxyEntity.TYPE_TAILCAT) onMainDispatcher { test() }
+        }
+    }
+
     private val undoManager by lazy { UndoSnackbarManager(requireActivity() as ThemedActivity, removals) }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         DataStore.initGlobal()
         ProfileManager.addListener(rules)
+        ProfileManager.addListener(tailcatProfiles)
         DataStore.configurationStore.registerChangeListener(testerSettings)
         if (savedInstanceState != null) {
             probe = savedInstanceState.getString(PROBE).orEmpty()
@@ -221,6 +238,7 @@ class RouteFragment : ComposeToolbarFragment() {
 
     override fun onDestroy() {
         ProfileManager.removeListener(rules)
+        ProfileManager.removeListener(tailcatProfiles)
         DataStore.configurationStore.unregisterChangeListener(testerSettings)
         super.onDestroy()
     }
@@ -402,22 +420,14 @@ class RouteFragment : ComposeToolbarFragment() {
         }
     }
 
-    // [id] takes the place of [toId]. The places keep their order numbers: the rule takes the one where it lands, those
-    // it passes shift by one.
+    // [id] takes the place of [toId] (RoutingUi.moved); the rules whose order numbers changed are written on the drop.
     private fun move(id: Long, toId: Long) {
-        val from = ui.editableIndex(id) ?: return
-        val to = ui.editableIndex(toId) ?: return
-        val rows = ui.rows.toMutableList()
-        if (from == to) return
-        val orders = rows.map { it.rule.userOrder }
-        rows.add(to, rows.removeAt(from))
-        for (i in minOf(from, to)..maxOf(from, to)) {
-            val row = rows[i]
-            if (row.rule.userOrder == orders[i]) continue
-            rows[i] = row.with(row.rule.copy(userOrder = orders[i]))
-            moved[row.rule.id] = rows[i].rule
-        }
-        ui = ui.changed(rows)
+        val before = ui.rows.associate { it.rule.id to it.rule.userOrder }
+        ui = ui.moved(id, toId) ?: return
+        for (row in ui.rows) if (row.rule.userOrder != before[row.rule.id]) moved[row.rule.id] = row.rule
+        // The answer named rules by their places: it goes until the drop asks again.
+        testing?.cancel()
+        show(null)
     }
 
     private fun commitMove() {
@@ -434,18 +444,10 @@ class RouteFragment : ComposeToolbarFragment() {
 
     private val removals = object : UndoSnackbarManager.Interface<RuleRow> {
         override fun undo(actions: List<Pair<Int, RuleRow>>) {
-            // My rules no longer on show (a set switched elsewhere): the rows, never deleted, come back with them.
-            if (!ui.editable) {
-                pendingRemovals -= actions.map { it.second.rule.id }.toSet()
-                return
-            }
-            val rows = ui.rows.toMutableList()
-            for ((index, row) in actions) {
-                pendingRemovals -= row.rule.id
-                if (rows.none { it.rule.id == row.rule.id }) rows.add(index.coerceAtMost(rows.size), row)
-            }
-            ui = ui.changed(rows)
-            test()
+            pendingRemovals -= actions.map { it.second.rule.id }.toSet()
+            // The rows come back as stored now (an edit made while they waited shows), read with the rest, which tests
+            // them again. My rules no longer on show (a set switched elsewhere): they come back with them.
+            if (ui.editable) reload()
         }
 
         override fun commit(actions: List<Pair<Int, RuleRow>>) {
@@ -517,9 +519,8 @@ class RouteFragment : ComposeToolbarFragment() {
                 if (!isAdded) return@onMainDispatcher
                 val shown = ui.rows.any { it.rule.id == rule.id }
                 ui = ui.updated(row)
-                // One waiting for Undo stays away, and has nothing to apply.
-                if (ui.live && !shown) return@onMainDispatcher
-                if (ui.live) test()
+                // One waiting for Undo stays away until it ends; the stored edit waits for Apply either way.
+                if (ui.live && shown) test()
                 ServiceReload.changed()
             }
         }
@@ -639,6 +640,20 @@ data class RoutingUi(
         val index = editableIndex(id) ?: return null
         val row = rows[index].takeIf { it.rule.enabled != on } ?: return null
         return changed(rows.toMutableList().also { it[index] = row.with(row.rule.copy(enabled = on)) })
+    }
+
+    /**
+     * The rule [id] in the place of the rule [to]; null when either does not show to change. The places keep their order
+     * numbers, so the rule takes the one where it lands and those it passes shift by one; equal numbers (an imported
+     * profile can hold them) could not tell the new order, so each place gets at least one more than the place before.
+     */
+    fun moved(id: Long, to: Long): RoutingUi? {
+        val from = editableIndex(id) ?: return null
+        val target = editableIndex(to) ?: return null
+        if (from == target) return null
+        val orders = rows.map { it.rule.userOrder }.runningReduce { previous, order -> maxOf(order, previous + 1) }
+        val moved = rows.toMutableList().apply { add(target, removeAt(from)) }
+        return changed(moved.mapIndexed { i, row -> if (row.rule.userOrder == orders[i]) row else row.with(row.rule.copy(userOrder = orders[i])) })
     }
 
     // The table's changes show only with the set in use, and count either way.

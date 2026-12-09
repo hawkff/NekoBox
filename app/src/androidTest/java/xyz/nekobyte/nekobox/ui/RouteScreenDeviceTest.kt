@@ -48,6 +48,7 @@ import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
+import xyz.nekobyte.nekobox.Key
 import xyz.nekobyte.nekobox.R
 import xyz.nekobyte.nekobox.api.ApiUi
 import xyz.nekobyte.nekobox.database.DataStore
@@ -311,20 +312,26 @@ class RouteScreenDeviceTest {
     }
 
     // The answer follows a setting the tester reads: here an app that split tunneling leaves out, with the switch on the
-    // screen turned off and on again.
+    // screen turned off and on again. Split tunneling is the VPN's: in proxy only mode no app is left out.
     @Test
     fun theTesterAnswersAgainWhenSplitTunnelingChanges() {
+        val mode = DataStore.serviceMode
+        DataStore.serviceMode = Key.MODE_VPN
         DataStore.bypass = true
         DataStore.individual = context.packageName
         DataStore.proxyApps = true
-        routing {
-            val outside = context.getString(R.string.route_answer_app_outside)
-            ask(context.packageName)
-            assertEquals(outside, text(ROUTE_ANSWER_BY))
-            splitSwitch().performClick()
-            compose.waitUntil(10_000) { !DataStore.proxyApps && textOrNull(ROUTE_ANSWER_BY).let { it != null && it != outside } }
-            splitSwitch().performClick()
-            compose.waitUntil(10_000) { DataStore.proxyApps && textOrNull(ROUTE_ANSWER_BY) == outside }
+        try {
+            routing {
+                val outside = context.getString(R.string.route_answer_app_outside)
+                ask(context.packageName)
+                assertEquals(outside, text(ROUTE_ANSWER_BY))
+                splitSwitch().performClick()
+                compose.waitUntil(10_000) { !DataStore.proxyApps && textOrNull(ROUTE_ANSWER_BY).let { it != null && it != outside } }
+                splitSwitch().performClick()
+                compose.waitUntil(10_000) { DataStore.proxyApps && textOrNull(ROUTE_ANSWER_BY) == outside }
+            }
+        } finally {
+            DataStore.serviceMode = mode
         }
     }
 
