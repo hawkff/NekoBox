@@ -140,13 +140,15 @@ object ServiceReload : OnPreferenceDataStoreChangeListener {
      * up to the last write marked) and reloads the VPN; what was written meanwhile stays pending.
      */
     suspend fun apply() {
-        // A profile writes its settings before its rules: a reload in between would pair the new settings with the old rules.
-        RoutingProfiles.awaitLive()
-        // A service stopped meanwhile reads everything when it starts: nothing to apply.
-        val covered = event { applying() } ?: return
-        DataStore.configurationStore.awaitWrites()
-        NekoBox.reloadService()
-        event { applied(covered) }
+        // A profile writes its settings before its rules: a reload in between would pair the new settings with the old
+        // rules. None runs from before the drain until the reload is sent; one after marks its own change.
+        RoutingProfiles.withLiveSettled {
+            // A service stopped meanwhile reads everything when it starts: nothing to apply.
+            val covered = event { applying() } ?: return@withLiveSettled
+            DataStore.configurationStore.awaitWrites()
+            NekoBox.reloadService()
+            event { applied(covered) }
+        }
     }
 
     /** Apply from a screen: [failed] runs on the main thread when it could not be done; the change stays pending. */

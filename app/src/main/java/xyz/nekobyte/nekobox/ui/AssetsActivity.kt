@@ -120,7 +120,11 @@ class AssetsActivity : ThemedActivity() {
                 val files = actions.map { it.second.file }
                 runOnDefaultDispatcher {
                     files.forEach { it.deleteRecursively() }
-                    onMainDispatcher { pendingRemovals -= files.toSet() }
+                    // A read begun before the delete may still list them: a fresh one replaces it.
+                    onMainDispatcher {
+                        pendingRemovals -= files.toSet()
+                        reloadAssets()
+                    }
                 }
             }
         },

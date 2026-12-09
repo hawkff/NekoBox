@@ -113,9 +113,11 @@ import xyz.nekobyte.nekobox.Key
 import xyz.nekobyte.nekobox.R
 import xyz.nekobyte.nekobox.aidl.TrafficData
 import xyz.nekobyte.nekobox.database.DataStore
+import xyz.nekobyte.nekobox.database.GroupManager
 import xyz.nekobyte.nekobox.database.ProfileDatabase
 import xyz.nekobyte.nekobox.database.ProfileManager
 import xyz.nekobyte.nekobox.database.ProxyEntity
+import xyz.nekobyte.nekobox.database.ProxyGroup
 import xyz.nekobyte.nekobox.database.RoutingProfiles
 import xyz.nekobyte.nekobox.database.RuleEntity
 import xyz.nekobyte.nekobox.database.preference.OnPreferenceDataStoreChangeListener
@@ -191,14 +193,20 @@ class RouteFragment : ComposeToolbarFragment() {
         }
     }
 
-    // The tester reads the stored Tailcat profiles too (RouteChecks.settings): one added, changed or removed asks again.
-    private val tailcatProfiles = object : ProfileManager.Listener {
+    // The tester reads the stored Tailcat profiles too (RouteChecks.settings): one added, changed or removed, alone or
+    // with its group, asks again.
+    private val tailcatProfiles = object : ProfileManager.Listener, GroupManager.Listener {
         override suspend fun onAdd(profile: ProxyEntity) = retestFor(profile)
         override suspend fun onUpdated(data: TrafficData) = Unit
         override suspend fun onUpdated(profile: ProxyEntity, noTraffic: Boolean) = retestFor(profile)
 
         // Its type went with it.
         override suspend fun onRemoved(groupId: Long, profileId: Long) = onMainDispatcher { test() }
+
+        override suspend fun groupRemoved(groupId: Long) = onMainDispatcher { test() }
+        override suspend fun groupAdd(group: ProxyGroup) = Unit
+        override suspend fun groupUpdated(group: ProxyGroup) = Unit
+        override suspend fun groupUpdated(groupId: Long) = Unit
 
         private suspend fun retestFor(profile: ProxyEntity) {
             if (profile.type == ProxyEntity.TYPE_TAILCAT) onMainDispatcher { test() }
@@ -212,6 +220,7 @@ class RouteFragment : ComposeToolbarFragment() {
         DataStore.initGlobal()
         ProfileManager.addListener(rules)
         ProfileManager.addListener(tailcatProfiles)
+        GroupManager.addListener(tailcatProfiles)
         DataStore.configurationStore.registerChangeListener(testerSettings)
         if (savedInstanceState != null) {
             probe = savedInstanceState.getString(PROBE).orEmpty()
@@ -239,6 +248,7 @@ class RouteFragment : ComposeToolbarFragment() {
     override fun onDestroy() {
         ProfileManager.removeListener(rules)
         ProfileManager.removeListener(tailcatProfiles)
+        GroupManager.removeListener(tailcatProfiles)
         DataStore.configurationStore.unregisterChangeListener(testerSettings)
         super.onDestroy()
     }
