@@ -440,8 +440,15 @@ class SplitTunnelingDeviceTest {
      */
     private fun lastRowEndsAboveTheBar(id: Int, items: Int, dock: Boolean) {
         await("the list") { onMain { listOnScreen(id)?.adapter?.itemCount?.let { it >= items } == true } }
+        // Scrolled to its end again until the last row is there: a list may still be filling.
         await("the last row laid out") {
-            onMain { listOnScreen(id)!!.run { adapter!!.itemCount.let { findViewHolderForAdapterPosition(it - 1) != null || false.also { _ -> scrollToPosition(it - 1) } } } }
+            onMain {
+                listOnScreen(id)!!.run {
+                    val last = adapter!!.itemCount - 1
+                    scrollToPosition(last)
+                    findViewHolderForAdapterPosition(last) != null
+                }
+            }
         }
         settle()
         val bar = compose.onNode(hasTestTag(HOME_APPLY_BAR)).fetchSemanticsNode().positionInWindow.y
