@@ -444,6 +444,7 @@ internal fun postHogConfig(token: String, host: String, cache: File, client: OkH
         setDefaultPersonProperties = false
         sendFeatureFlagEvent = false
         sessionReplay = false
+        // On by default since PostHog 7.
         surveys = false
         errorTrackingConfig.autoCapture = false
         maxQueueSize = 20
@@ -488,6 +489,7 @@ internal fun postHogConfig(token: String, host: String, cache: File, client: OkH
 
                         else -> return@runCatching null
                     }
+                    // Capture options are allowlisted too: only person processing, always off.
                     PostHogEvent(
                         event = event.event,
                         distinctId = event.distinctId,
@@ -499,9 +501,8 @@ internal fun postHogConfig(token: String, host: String, cache: File, client: OkH
                             "android_api" to Build.VERSION.SDK_INT,
                             "build_type" to BuildConfig.BUILD_TYPE,
                             "\$geoip_disable" to true,
-                            "\$process_person_profile" to false,
                         ).apply { putAll(diagnosticProperties) },
-                    )
+                    ).apply { options = mutableMapOf("process_person_profile" to false) }
                 } else {
                     null
                 }
