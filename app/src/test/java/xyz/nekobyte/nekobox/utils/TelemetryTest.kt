@@ -374,7 +374,7 @@ class TelemetryTest {
         val attempted = CopyOnWriteArrayList<String>()
         val delivered = CopyOnWriteArrayList<String>()
         val otherPosts = CopyOnWriteArrayList<String>()
-        val attemptedWhileDown = CountDownLatch(1)
+        val refusedWhileDown = CountDownLatch(1)
         val deliveredOnce = CountDownLatch(1)
         fun uuids(request: Request): List<String> {
             val buffer = Buffer()
@@ -388,11 +388,14 @@ class TelemetryTest {
             interceptors().add(
                 0,
                 Interceptor { chain ->
-                    if (chain.request().method == "POST") {
-                        attempted += uuids(chain.request())
-                        if (!transport.get()) attemptedWhileDown.countDown()
+                    val post = chain.request().method == "POST"
+                    if (post) attempted += uuids(chain.request())
+                    try {
+                        chain.proceed(chain.request())
+                    } catch (refused: IOException) {
+                        if (post) refusedWhileDown.countDown()
+                        throw refused
                     }
-                    chain.proceed(chain.request())
                 },
             )
             addInterceptor { chain ->
@@ -420,7 +423,7 @@ class TelemetryTest {
         try {
             sdk.capture("app_opened")
             sdk.flush()
-            assertTrue("No capture attempt while the transport was down", attemptedWhileDown.await(10, TimeUnit.SECONDS))
+            assertTrue("The gate refused no capture while the transport was down", refusedWhileDown.await(10, TimeUnit.SECONDS))
             val original = attempted.first()
             assertTrue(delivered.isEmpty())
             val queued = File(requireNotNull(config.storagePrefix)).walkTopDown().filter { it.extension == "event" }.toList()
