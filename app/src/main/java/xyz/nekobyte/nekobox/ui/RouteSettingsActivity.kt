@@ -421,7 +421,7 @@ class RouteSettingsActivity : ThemedActivity() {
     private fun openAppList() {
         DataStore.routePackages = draft?.packages.orEmpty().joinToString("\n")
         storeSeeded = true
-        pickApps.launch(Intent(this, AppListActivity::class.java))
+        pickApps.launch(AppPickerActivity.intent(this))
     }
 
     private fun openJsonEditor() {

@@ -80,6 +80,8 @@ import xyz.nekobyte.nekobox.fmt.tailcat.TailcatBean
 import xyz.nekobyte.nekobox.fmt.tailcat.TailcatTools
 import xyz.nekobyte.nekobox.fmt.toUniversalLink
 import xyz.nekobyte.nekobox.ktx.applyDefaultValues
+import xyz.nekobyte.nekobox.ui.compose.APP_BAR
+import xyz.nekobyte.nekobox.ui.compose.GLASS_BAR
 import xyz.nekobyte.nekobox.ui.profile.ProfileSettingsActivity
 import xyz.nekobyte.nekobox.ui.profile.TailcatSettingsActivity
 import xyz.nekobyte.nekobox.utils.PackageCache
@@ -423,17 +425,16 @@ class TailcatScreensDeviceTest {
                 click()
                 click()
             }
-            await("the picker") { resumed() is AppListActivity }
+            await("the picker") { resumed() is AppPickerActivity }
             settle()
             assertEquals(1, pickers().size)
-            val picker = resumed() as AppListActivity
-            instrumentation.runOnMainSync {
-                val clear = PopupMenu(picker, picker.window.decorView).apply { menuInflater.inflate(R.menu.app_list_menu, menu) }.menu.findItem(R.id.action_clear_selections)
-                picker.onOptionsItemSelected(clear)
-            }
+            val picker = resumed() as AppPickerActivity
+            // The picker's ⋮ is the one in a top bar: the cards behind it have their own.
+            compose.onNode(hasContentDescription(context.getString(R.string.more_options)) and hasAnyAncestor(hasTestTag(GLASS_BAR) or hasTestTag(APP_BAR))).performClick()
+            compose.onNodeWithText(context.getString(R.string.clear_selections)).performClick()
             settle()
             instrumentation.runOnMainSync { picker.recreate() }
-            await("the rebuilt picker") { (resumed() as? AppListActivity)?.let { it !== picker } == true }
+            await("the rebuilt picker") { (resumed() as? AppPickerActivity)?.let { it !== picker } == true }
             val rebuilt = resumed()!!
             instrumentation.runOnMainSync { rebuilt.finish() }
             await("the picked apps") { (ProfileDatabase.proxyDao.getById(mac.id)!!.requireBean() as TailcatBean).apps.isNullOrEmpty() }
@@ -744,7 +745,7 @@ class TailcatScreensDeviceTest {
 
     // Every app picker alive, whatever its stage.
     private fun pickers() = onMain {
-        Stage.values().flatMap { ActivityLifecycleMonitorRegistry.getInstance().getActivitiesInStage(it) }.filterIsInstance<AppListActivity>().distinct()
+        Stage.values().flatMap { ActivityLifecycleMonitorRegistry.getInstance().getActivitiesInStage(it) }.filterIsInstance<AppPickerActivity>().distinct()
     }
 
     private fun resumed() = onMain { ActivityLifecycleMonitorRegistry.getInstance().getActivitiesInStage(Stage.RESUMED).firstOrNull() }

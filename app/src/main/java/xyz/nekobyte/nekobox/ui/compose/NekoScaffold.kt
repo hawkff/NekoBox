@@ -71,6 +71,8 @@ import xyz.nekobyte.nekobox.ktx.resolveStyle
  * gets the padding that keeps it clear of the bar, the navigation bar and, above that, the shell's [bottomRoom] (the
  * connect button and the stats bar, when they show over this screen); it scrolls into that padding. [pinned] rides
  * under the bar, as part of it, and its panes are glass too: the content's padding keeps clear of it as well.
+ * [liveGlass] false keeps the glass flat, as the screens of their own window have it: live glass is for the drawer's
+ * screens.
  */
 @Composable
 fun NekoScaffold(
@@ -86,7 +88,6 @@ fun NekoScaffold(
     titleContent: (@Composable () -> Unit)? = null,
     actions: @Composable RowScope.(GlassHost?) -> Unit = {},
     pinned: (@Composable (GlassHost?) -> Unit)? = null,
-    // Off on activity screens: recording a whole page behind the panes every frame costs more than they show there.
     liveGlass: Boolean = true,
     content: @Composable (PaddingValues) -> Unit,
 ) {

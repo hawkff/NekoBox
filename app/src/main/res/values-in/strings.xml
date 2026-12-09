@@ -122,7 +122,6 @@
     <string name="vpn_permission_denied">Izin ditolak untuk membuat layanan VPN</string>
     <string name="auto_connect_summary">Aktifkan proxy pada pembaruan startup/aplikasi jika sudah berjalan sebelumnya</string>
     <string name="show_system_apps">Tampilkan aplikasi sistem</string>
-    <string name="bypass_apps">Jalan pintas</string>
     <string name="clear_selections">Hapus pilihan</string>
     <string name="invert_selections">Balikkan pilihan</string>
     <string name="split_tunneling_summary">Konfigurasikan mode VPN untuk aplikasi yang dipilih</string>

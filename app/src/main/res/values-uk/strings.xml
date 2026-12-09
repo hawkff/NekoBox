@@ -125,7 +125,6 @@
     <string name="search_apps">Пошук…</string>
     <string name="invert_selections">Інвертувати вибір</string>
     <string name="clear_selections">Очистити вибір</string>
-    <string name="bypass_apps">В обхід</string>
     <string name="show_system_apps">Показувати системні програми</string>
     <string name="auto_connect">Автоматичне підключення</string>
     <string name="auto_connect_summary">Вмикати проксі під час запуску/оновлення програми, якщо він працював раніше</string>

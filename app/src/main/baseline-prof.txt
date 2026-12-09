@@ -4458,7 +4458,7 @@ Lxyz/nekobyte/nekobox/proxy/config/ConfigBean;
 Lxyz/nekobyte/nekobox/proxy/config/ConfigSettingActivity;
 Lxyz/nekobyte/nekobox/proxy/shadowtls/ShadowTLSBean;
 Lxyz/nekobyte/nekobox/proxy/shadowtls/ShadowTLSSettingsActivity;
-Lxyz/nekobyte/nekobox/ui/AppManagerActivity;
+Lxyz/nekobyte/nekobox/ui/SplitTunnelingActivity;
 Lxyz/nekobyte/nekobox/ui/AssetsActivity;
 Lxyz/nekobyte/nekobox/ui/ConfigurationFragment$$ExternalSyntheticLambda10;
 Lxyz/nekobyte/nekobox/ui/ConfigurationFragment$$ExternalSyntheticLambda12;

@@ -21,6 +21,7 @@ import io.sentry.protocol.SentryStackTrace
 import io.sentry.protocol.User
 import io.sentry.transport.NoOpTransport
 import io.sentry.util.Platform
+import okhttp3.Interceptor
 import okhttp3.Protocol
 import okhttp3.Request
 import okhttp3.Response
@@ -107,17 +108,19 @@ class TelemetryTest {
         assertEquals(PersonProfiles.NEVER, config.personProfiles)
         assertFalse(config.preloadFeatureFlags)
         assertFalse(config.sessionReplay)
+        assertFalse(config.surveys)
         assertFalse(config.errorTrackingConfig.autoCapture)
         val filter = config.beforeSendList.single()
         val event = PostHogEvent("app_opened", "random-session", mutableMapOf("profile" to "private", "\$ip" to "192.0.2.1"))
+        event.options = mutableMapOf("process_person_profile" to true, "cookieless_mode" to "private")
         val safe = requireNotNull(filter.run(event))
         assertEquals(event.distinctId, safe.distinctId)
         assertEquals(
-            setOf("app_version", "app_build", "android_api", "build_type", "\$geoip_disable", "\$process_person_profile"),
+            setOf("app_version", "app_build", "android_api", "build_type", "\$geoip_disable"),
             safe.properties?.keys,
         )
         assertEquals(true, safe.properties?.get("\$geoip_disable"))
-        assertEquals(false, safe.properties?.get("\$process_person_profile"))
+        assertEquals(mapOf("process_person_profile" to false), safe.options)
         assertNull(filter.run(event.copy(event = "\$screen")))
         enabled = false
         assertNull(filter.run(event))
@@ -139,7 +142,7 @@ class TelemetryTest {
             assertEquals(outcome.name.lowercase(), safe.properties?.get("outcome"))
             assertEquals(321L, safe.properties?.get("duration_ms"))
             assertNull(safe.properties?.get("profile"))
-            assertEquals(8, safe.properties?.size)
+            assertEquals(7, safe.properties?.size)
             assertNull(filter.run(event.copy(properties = mutableMapOf("outcome" to "private endpoint", "duration_ms" to 321L))))
             for (duration in listOf(-1L, 300_001L, "private value", Double.NaN)) {
                 assertNull(filter.run(event.copy(properties = mutableMapOf("outcome" to outcome.name.lowercase(), "duration_ms" to duration))))
@@ -149,7 +152,7 @@ class TelemetryTest {
             enabled = true
         }
         val interrupted = PostHogEvent("connection_interrupted", "random-session", mutableMapOf("message" to "private config"))
-        assertEquals(6, requireNotNull(filter.run(interrupted)).properties?.size)
+        assertEquals(5, requireNotNull(filter.run(interrupted)).properties?.size)
         enabled = false
         assertNull(filter.run(interrupted))
     }
@@ -354,8 +357,94 @@ class TelemetryTest {
             assertTrue("Observed requests: $requests", sent.await(10, TimeUnit.SECONDS))
             assertTrue(payload.contains("app_opened"))
             assertFalse(payload.contains("private_payload"))
+            val sentEvent = JsonParser.parseString(payload).asJsonObject.getAsJsonArray("batch").single().asJsonObject
+            assertEquals("{\"process_person_profile\":false}", sentEvent.get("options").toString())
         } finally {
             enabled.set(false)
+            sdk.optOut()
+            client.dispatcher.cancelAll()
+            sdk.close()
+        }
+    }
+
+    @Test
+    fun queuedEventIsDeliveredOnceToCaptureV1WhenTheTransportReturns() {
+        val consent = AtomicBoolean(true)
+        val transport = AtomicBoolean(false)
+        val attempted = CopyOnWriteArrayList<String>()
+        val delivered = CopyOnWriteArrayList<String>()
+        val otherPosts = CopyOnWriteArrayList<String>()
+        val refusedWhileDown = CountDownLatch(1)
+        val deliveredOnce = CountDownLatch(1)
+        fun uuids(request: Request): List<String> {
+            val buffer = Buffer()
+            request.body?.writeTo(buffer)
+            return JsonParser.parseString(buffer.readUtf8()).asJsonObject.getAsJsonArray("batch")
+                .map { it.asJsonObject.get("event").asString + " " + it.asJsonObject.get("uuid").asString }
+        }
+        // The same gate as a reporting session: consent and the VPN transport.
+        val client = telemetryHttpClient { consent.get() && transport.get() }.newBuilder().apply {
+            // Sees every capture attempt, also those the gate then refuses.
+            interceptors().add(
+                0,
+                Interceptor { chain ->
+                    val post = chain.request().method == "POST"
+                    if (post) attempted += uuids(chain.request())
+                    try {
+                        chain.proceed(chain.request())
+                    } catch (refused: IOException) {
+                        if (post) refusedWhileDown.countDown()
+                        throw refused
+                    }
+                },
+            )
+            addInterceptor { chain ->
+                val request = chain.request()
+                val (code, body) = when {
+                    request.method != "POST" -> 200 to "{}"
+
+                    request.url.encodedPath == "/i/v1/analytics/events" -> {
+                        delivered += uuids(request)
+                        deliveredOnce.countDown()
+                        200 to "{\"results\":{}}"
+                    }
+
+                    else -> {
+                        otherPosts += request.url.encodedPath
+                        404 to "{}"
+                    }
+                }
+                Response.Builder().request(request).protocol(Protocol.HTTP_1_1)
+                    .code(code).message("").body(body.toResponseBody()).build()
+            }
+        }.build()
+        val config = postHogConfig("phc_example", "https://example.com", analyticsCache, client, consent::get)
+        val sdk = setupPostHog(null, config)
+        try {
+            sdk.capture("app_opened")
+            sdk.flush()
+            assertTrue("The gate refused no capture while the transport was down", refusedWhileDown.await(10, TimeUnit.SECONDS))
+            val original = attempted.first()
+            assertTrue(delivered.isEmpty())
+            val queued = File(requireNotNull(config.storagePrefix)).walkTopDown().filter { it.extension == "event" }.toList()
+            assertTrue("The refused event must stay queued", queued.isNotEmpty())
+
+            transport.set(true)
+            // The queue backs off about a second after the refused attempt.
+            val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(15)
+            while (!deliveredOnce.await(250, TimeUnit.MILLISECONDS) && System.nanoTime() < deadline) sdk.flush()
+            repeat(3) {
+                sdk.flush()
+                Thread.sleep(300)
+            }
+
+            assertEquals("Other POST paths: $otherPosts", emptyList<String>(), otherPosts.toList())
+            assertEquals(listOf(original), delivered.toList())
+            assertEquals("Every attempt carried the original event", setOf(original), attempted.toSet())
+            assertTrue(original.startsWith("app_opened "))
+            assertTrue("The delivered event must leave the queue", queued.none { it.exists() })
+        } finally {
+            consent.set(false)
             sdk.optOut()
             client.dispatcher.cancelAll()
             sdk.close()

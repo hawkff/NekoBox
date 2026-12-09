@@ -113,7 +113,7 @@ class TailcatFragment : ComposeToolbarFragment() {
     private var appsGroup = 0L
     private var appsFrom: ByteArray? = null
 
-    private val pickApps = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { savePickedApps(it.data?.getStringExtra(AppListActivity.EXTRA_PACKAGES)) }
+    private val pickApps = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { savePickedApps(it.data?.getStringExtra(AppPickerActivity.EXTRA_PACKAGES)) }
 
     private val importFile = registerForActivityResult(ActivityResultContracts.GetContent()) { file ->
         if (file != null) {
@@ -262,7 +262,7 @@ class TailcatFragment : ComposeToolbarFragment() {
         appsOf = card.id
         appsGroup = card.groupId
         appsFrom = card.digest.hexToByteArray()
-        pickApps.launch(Intent(requireContext(), AppListActivity::class.java).putExtra(AppListActivity.EXTRA_PACKAGES, card.apps.joinToString("\n")).putExtra(AppListActivity.EXTRA_APPS_ONLY, true))
+        pickApps.launch(AppPickerActivity.intent(requireContext(), card.apps.joinToString("\n"), appsOnly = true))
     }
 
     // [picked]: the picker's list, null when nothing was picked. Stored only into the profile the picker was opened for,

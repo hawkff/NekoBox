@@ -53,8 +53,8 @@ class GlassHost internal constructor(
 }
 
 /**
- * Liquid glass for this screen, or null while the setting is off. Settings changes recreate the activity. Without
- * [live] the panes stay flat, as below Android 13: nothing is recorded behind them.
+ * Liquid glass for this screen, or null while the setting is off. Settings changes recreate the activity. [live] false
+ * draws the panes flat, as on Android 12 and older: nothing is recorded.
  */
 @Composable
 fun rememberGlassHost(live: Boolean = true): GlassHost? {

@@ -126,7 +126,6 @@
     <string name="search_apps">در حال جستجو...</string>
     <string name="invert_selections">برعکس‌کردن گزینه‌های انتخاب‌شده</string>
     <string name="clear_selections">برداشتن انتخاب‌ها</string>
-    <string name="bypass_apps">پراکسی نشوند</string>
     <string name="show_system_apps">نمایش برنامه‌های سیستمی</string>
     <string name="auto_connect">اتصال خودکار</string>
     <string name="auto_connect_summary">فعال کردن پراکسی در هنگام راه‌اندازی/به‌روزرسانی برنامه اگر قبلاً در حال اجرا بوده است</string>

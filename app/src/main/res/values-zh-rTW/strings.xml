@@ -66,7 +66,6 @@
     <string name="search_apps">搜尋…</string>
     <string name="invert_selections">反向選取</string>
     <string name="clear_selections">清除選取</string>
-    <string name="bypass_apps">略過</string>
     <string name="show_system_apps">顯示系統應用程式</string>
     <string name="auto_connect">自動連線</string>
     <string name="auto_connect_summary">如果代理在開機或應用更新前正在執行則自動啟動</string>

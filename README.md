@@ -211,7 +211,7 @@ POSTHOG_HOST=https://us.i.posthog.com
 SENTRY_DSN=https://examplePublicKey@o0.ingest.us.sentry.io/0
 ```
 
-Replace the examples with values from your project dashboards. EU PostHog projects use `https://eu.i.posthog.com`. Environment variables override `local.properties`. An empty token or DSN turns that service off. Rebuild the app after you change these values.
+Replace the examples with values from your project dashboards. EU PostHog projects use `https://eu.i.posthog.com`. A self-hosted PostHog instance or proxy must serve the capture v1 route, `/i/v1/analytics/events`. Environment variables override `local.properties`. An empty token or DSN turns that service off. Rebuild the app after you change these values.
 
 The build embeds these values in the APK, so use public ingestion keys. It rejects PostHog personal API keys, which start with `phx_`. Keep Sentry auth tokens out of these settings too. Release builds keep Java and Kotlin class names and line numbers, so Sentry shows readable stack traces without uploaded mapping files. Native Go and NDK crashes stay in Android's local logs.
 

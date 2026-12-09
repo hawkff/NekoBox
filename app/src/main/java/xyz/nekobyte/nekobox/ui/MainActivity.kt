@@ -14,23 +14,35 @@ import android.view.KeyEvent
 import android.view.LayoutInflater
 import android.view.MenuItem
 import android.view.View
+import android.view.ViewGroup
 import androidx.activity.addCallback
 import androidx.annotation.IdRes
 import androidx.appcompat.app.AlertDialog
+import androidx.compose.foundation.layout.consumeWindowInsets
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
 import androidx.core.app.ActivityCompat
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
 import androidx.core.net.toUri
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.doOnPreDraw
 import androidx.core.view.isNotEmpty
+import androidx.core.view.updatePadding
 import androidx.drawerlayout.widget.DrawerLayout
+import androidx.fragment.app.DialogFragment
+import androidx.fragment.app.Fragment
+import androidx.fragment.app.FragmentManager
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
 import androidx.preference.PreferenceDataStore
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.google.android.material.navigation.NavigationView
 import com.google.android.material.snackbar.Snackbar
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.launch
 import xyz.nekobyte.nekobox.BuildConfig
 import xyz.nekobyte.nekobox.GroupType
 import xyz.nekobyte.nekobox.Key
@@ -75,6 +87,7 @@ import xyz.nekobyte.nekobox.ktx.runOnMainDispatcher
 import xyz.nekobyte.nekobox.ktx.whenStill
 import xyz.nekobyte.nekobox.plugin.PluginTrust
 import xyz.nekobyte.nekobox.plugin.Plugins
+import xyz.nekobyte.nekobox.ui.compose.NekoTheme
 import xyz.nekobyte.nekobox.utils.Util
 import xyz.nekobyte.nekobox.widget.glass.Glass
 import xyz.nekobyte.nekobox.widget.glass.GlassBackdrop
@@ -83,7 +96,10 @@ import xyz.nekobyte.nekobox.widget.glass.GlassBand
 import xyz.nekobyte.nekobox.widget.glass.GlassDrawable
 import xyz.nekobyte.nekobox.widget.glass.WarmUp
 import xyz.nekobyte.nekobox.widget.glass.followSwell
+import java.lang.ref.WeakReference
 import java.util.Locale
+import java.util.WeakHashMap
+import kotlin.math.roundToInt
 
 class MainActivity :
     ThemedActivity(),
@@ -169,6 +185,7 @@ class MainActivity :
         connection.connect(this, this)
         DataStore.configurationStore.registerChangeListener(this)
         GroupManager.userInterface = GroupInterfaceAdapter(this)
+        showApplyBar()
 
         // Not when Recents reopens a task the notification started: that offer was answered.
         val fromHistory = (intent?.flags ?: 0) and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0
@@ -747,11 +764,10 @@ class MainActivity :
     }
 
     /** DataStore.serviceState as it changes, for Compose screens. */
-    val serviceStates = MutableStateFlow(BaseService.State.Idle)
+    val serviceStates get() = DataStore.serviceStates
 
     private fun changeState(state: BaseService.State, msg: String? = null, animate: Boolean = false) {
         DataStore.serviceState = state
-        serviceStates.value = state
         refreshConfigurationProfileState()
 
         binding.fab.changeState(state, animate)
@@ -760,9 +776,126 @@ class MainActivity :
         if (state == BaseService.State.Connected) askForBackgroundUse()
     }
 
-    override fun snackbarInternal(text: CharSequence): Snackbar = Snackbar.make(binding.coordinator, text, Snackbar.LENGTH_LONG).apply {
-        if (binding.fab.isShown) {
-            anchorView = binding.fab
+    /**
+     * How far the Apply bar's top is from the bottom of the screen while it shows, in pixels, with the connect button and
+     * the stats bar where they are laid out (not slid away); 0 while it does not show. Lists keep that much clear at
+     * their end.
+     */
+    val applyBarReach = MutableStateFlow(0)
+
+    // The room each list has taken for the Apply bar, so it can give it back exactly.
+    private val applyBarRooms = WeakHashMap<View, Int>()
+
+    /** The room [list] keeps at its end for the Apply bar now. */
+    fun applyBarRoomOf(list: View) = applyBarRooms[list] ?: 0
+
+    init {
+        // Every list of the drawer's screens, whenever it is made (a group's page, a screen opened for the first time),
+        // keeps its end clear of the Apply bar itself.
+        supportFragmentManager.registerFragmentLifecycleCallbacks(
+            object : FragmentManager.FragmentLifecycleCallbacks() {
+                override fun onFragmentViewCreated(fm: FragmentManager, f: Fragment, v: View, savedInstanceState: Bundle?) {
+                    if (f is DialogFragment) return
+                    keepClearOfApplyBar(v)
+                    // A list that gets its layout manager after its view is made is found once it lays out.
+                    v.doOnPreDraw { keepClearOfApplyBar(v) }
+                }
+            },
+            true,
+        )
+    }
+
+    /** Each list in [root] takes the Apply bar's height when it attaches and on every change, while it stays attached. */
+    private fun keepClearOfApplyBar(root: View) {
+        for (list in Glass.verticalScrollers(root)) {
+            if (list in applyBarRooms) continue
+            applyBarRooms[list] = 0
+            (list as? ViewGroup)?.clipToPadding = false
+            var following: Job? = null
+            val follow = {
+                following?.cancel()
+                following = lifecycleScope.launch { applyBarReach.collect { fitToApplyBar(list) } }
+            }
+            list.addOnAttachStateChangeListener(
+                object : View.OnAttachStateChangeListener {
+                    override fun onViewAttachedToWindow(v: View) = follow()
+                    override fun onViewDetachedFromWindow(v: View) {
+                        following?.cancel()
+                    }
+                },
+            )
+            if (list.isAttachedToWindow) follow()
+        }
+    }
+
+    /**
+     * Gives [list] the room at its end the Apply bar needs now: only what its own room (for the connect button, the
+     * navigation bar) leaves short. Again whenever that own room changes, so nothing is counted twice.
+     */
+    fun fitToApplyBar(list: View) {
+        if (list !in applyBarRooms) return
+        val own = list.paddingBottom - applyBarRoomOf(list)
+        val room = maxOf(0, applyBarReach.value - own)
+        list.updatePadding(bottom = own + room)
+        applyBarRooms[list] = room
+    }
+
+    // The last snackbar made, so it can move when the Apply bar shows or goes.
+    private var lastSnackbar = WeakReference<Snackbar>(null)
+
+    /**
+     * Apply for pending split tunneling changes, on every drawer screen: a bar of its own above the navigation bar, and
+     * above the connect button and the stats bar while they show, so no message takes its place.
+     */
+    private fun showApplyBar() {
+        val bar = binding.applyBar
+        // Before Android 11 a view that consumes the window insets ends their dispatch.
+        bar.consumeWindowInsets = false
+        bar.setContent {
+            NekoTheme {
+                if (rememberApplyOffered()) {
+                    ApplyReloadBar(Modifier.testTag(HOME_APPLY_BAR)) {
+                        if (!isFinishing && !isDestroyed) snackbar(getString(R.string.service_failed)).show()
+                    }
+                }
+            }
+        }
+        // A message on screen moves above the bar when it shows, and back when it goes.
+        lifecycleScope.launch { applyBarReach.collect { lastSnackbar.get()?.takeIf { it.isShownOrQueued }?.let(::anchor) } }
+        // Follows the connect button and the stats bar as they show, hide and slide away.
+        binding.coordinator.viewTreeObserver.addOnPreDrawListener {
+            val nav = ViewCompat.getRootWindowInsets(bar)?.getInsets(WindowInsetsCompat.Type.navigationBars())?.bottom ?: 0
+            val bottom = binding.coordinator.height - nav
+            // Where they are now, and where they are with the stats bar shown in full while it comes back with a scroll:
+            // lists keep room for the latter, so it does not change while the stats bar slides away (the button cradled in
+            // it moves along). A stats bar put away on purpose (Home only, not connected) takes no room.
+            val returns = binding.stats.allowShow && binding.stats.hideOnScroll
+            val slide = if (returns) binding.stats.translationY else 0f
+            var now = bottom.toFloat()
+            var shown = bottom.toFloat()
+            for (dock in listOf(binding.stats, binding.fab)) {
+                if (!dock.isShown) continue
+                now = minOf(now, dock.y)
+                shown = minOf(shown, dock.y - slide)
+            }
+            val shift = now - bar.bottom
+            if (bar.translationY != shift) bar.translationY = shift
+            applyBarReach.value = if (bar.height > 0) (binding.coordinator.height - shown).roundToInt() + bar.height else 0
+            true
+        }
+    }
+
+    override fun snackbarInternal(text: CharSequence): Snackbar = Snackbar.make(binding.coordinator, text, Snackbar.LENGTH_LONG).also {
+        anchor(it)
+        lastSnackbar = WeakReference(it)
+    }
+
+    // Messages stack above the Apply bar while it shows, else above the connect button.
+    private fun anchor(snackbar: Snackbar) {
+        snackbar.anchorView = when {
+            applyBarReach.value > 0 -> binding.applyBar
+            binding.fab.isShown -> binding.fab
+            else -> null
         }
     }
 
@@ -882,32 +1015,7 @@ class MainActivity :
     }
 
     override fun onPreferenceDataStoreChanged(store: PreferenceDataStore, key: String) {
-        when (key) {
-            Key.SERVICE_MODE -> onBinderDied()
-
-            Key.PROXY_APPS, Key.BYPASS_MODE, Key.INDIVIDUAL -> {
-                if (DataStore.serviceState.canStop) {
-                    snackbar(getString(R.string.need_reload)).setAction(R.string.apply) {
-                        // Await the cached store's async write-through before reload so :bg reads
-                        // the new proxy-apps/bypass/individual values from a durable DB.
-                        runOnDefaultDispatcher {
-                            try {
-                                DataStore.configurationStore.awaitWrites()
-                                NekoBox.reloadService()
-                            } catch (e: Exception) {
-                                Logs.w(e)
-                                onMainDispatcher {
-                                    // The coroutine can outlive the activity; guard fragment/UI APIs.
-                                    if (!isFinishing && !isDestroyed) {
-                                        snackbar(getString(R.string.service_failed)).show()
-                                    }
-                                }
-                            }
-                        }
-                    }.show()
-                }
-            }
-        }
+        if (key == Key.SERVICE_MODE) onBinderDied()
     }
 
     override fun onStart() {

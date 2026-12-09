@@ -140,7 +140,6 @@
     <string name="search_apps">検索…</string>
     <string name="invert_selections">選択を反転</string>
     <string name="clear_selections">選択をクリア</string>
-    <string name="bypass_apps">バイパス</string>
     <string name="show_system_apps">システムアプリを表示</string>
     <string name="auto_connect">自動接続</string>
     <string name="auto_connect_summary">以前実行中だった場合、起動時/アプリ更新時にプロキシを有効化</string>
