@@ -7,8 +7,6 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.os.Build
-import android.os.Handler
-import android.os.Looper
 import android.provider.Settings
 import android.widget.Toast
 import androidx.compose.foundation.Image
@@ -616,18 +614,18 @@ internal class SettingsBehavior(private val fragment: Fragment) {
             }
 
             // The switch only toggles, both ways; turning it on with no apps chosen opens the list to pick some. A running
-            // VPN takes it on Apply, which SplitTunnelingReload offers for every change of the apps that use it.
+            // VPN takes it on Apply, which ServiceReload offers for every change of the apps that use it.
             Key.PROXY_APPS -> if (value == true) {
                 DataStore.dirty = true
                 if (DataStore.individual.isBlank()) openAppList()
             }
 
             // Spoofing stops at once, the VPN staying connected; it starts with the next reload.
-            Key.GPS_SPOOFING -> if (value == false) context.sendBroadcast(Intent(context, LocationTurnOffReceiver::class.java)) else fragment.needReload()
+            Key.GPS_SPOOFING -> if (value == false) context.sendBroadcast(Intent(context, LocationTurnOffReceiver::class.java)) else ServiceReload.changed()
 
             Key.TRUST_USER_CERTIFICATES, Key.LOG_LEVEL -> fragment.needRestart()
 
-            in RELOADS -> fragment.needReload()
+            in RELOADS -> ServiceReload.changed()
         }
     }
 
@@ -771,7 +769,7 @@ internal class SettingsBehavior(private val fragment: Fragment) {
             val relativeCache = File(cacheDir.parentFile, "cache")
             if (relativeCache.exists() && relativeCache.isDirectory) clearDirFiles(relativeCache)
             Toast.makeText(context, R.string.clear_cache_success, Toast.LENGTH_SHORT).show()
-            Handler(Looper.getMainLooper()).postDelayed({ if (fragment.isAdded) fragment.needReload() }, 500)
+            ServiceReload.changed()
         } catch (e: Exception) {
             Toast.makeText(context, context.getString(R.string.clear_cache_failed, e.message), Toast.LENGTH_SHORT).show()
             Logs.w(e)

@@ -25,6 +25,7 @@ import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.isToggleable
 import androidx.compose.ui.test.junit4.v2.createEmptyComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
@@ -102,7 +103,7 @@ class SplitTunnelingDeviceTest {
     @Before
     fun setUp() {
         saved = Saved(DataStore.proxyApps, DataStore.bypass, DataStore.individual, DataStore.routePackages, DataStore.serviceMode, DataStore.selectedProxy, DataStore.askForBackgroundUse)
-        SplitTunnelingReload.reset()
+        ServiceReload.reset()
     }
 
     @After
@@ -115,7 +116,7 @@ class SplitTunnelingDeviceTest {
         DataStore.selectedProxy = saved.profile
         DataStore.askForBackgroundUse = saved.asking
         runBlocking(Dispatchers.IO) { DataStore.configurationStore.awaitWrites() }
-        SplitTunnelingReload.reset()
+        ServiceReload.reset()
     }
 
     private val rows = hasTestTag(APP_ROW)
@@ -299,7 +300,7 @@ class SplitTunnelingDeviceTest {
             awaitNode(splitApply)
             compose.onNode(splitApply).assertIsDisplayed().performClick()
             await("the VPN for the chosen app only", 60_000) { covers(other.uid) == false && covers(picked.uid) == true }
-            assertFalse(SplitTunnelingReload.pending.value)
+            assertFalse(ServiceReload.pending.value)
             compose.waitUntil(10_000) { compose.onAllNodes(splitApply).fetchSemanticsNodes().isEmpty() }
 
             // Off: the same.
@@ -310,19 +311,19 @@ class SplitTunnelingDeviceTest {
             assertEquals(false, covers(other.uid))
             compose.onNode(splitApply).assertIsDisplayed().performClick()
             await("the VPN for every app again", 60_000) { covers(other.uid) == true }
-            assertFalse(SplitTunnelingReload.pending.value)
+            assertFalse(ServiceReload.pending.value)
 
             // Back home: applied on the screen, so Home does not offer it again.
             finish(resumed()!!)
             await("Home") { resumed() is MainActivity }
             settle()
-            assertTrue("Home offers Apply, pending ${SplitTunnelingReload.pending.value}, ${stages()}", compose.onAllNodes(homeApply).fetchSemanticsNodes().isEmpty())
+            assertTrue("Home offers Apply, pending ${ServiceReload.pending.value}, ${stages()}", compose.onAllNodes(homeApply).fetchSemanticsNodes().isEmpty())
 
             // A change the local API makes while Home is away is offered on Split, and on Home when it shows again.
             runBlocking { ApiUi.navigate("apps") }
             await("the Split tunneling screen") { resumed() is SplitTunnelingActivity }
             runBlocking(Dispatchers.IO) { ApiSettings(context) { DataStore.serviceState }.patch(JSONObject().put(Key.PROXY_APPS, true), confirm = true) }
-            assertTrue(SplitTunnelingReload.pending.value)
+            assertTrue(ServiceReload.pending.value)
             awaitNode(splitApply)
             finish(resumed()!!)
             await("Home") { resumed() is MainActivity }
@@ -381,11 +382,48 @@ class SplitTunnelingDeviceTest {
                 awaitMessageAboveTheBar(screen, context.getString(R.string.webdav_server_empty))
 
                 compose.onNode(homeApply).performClick()
-                await("applied") { !SplitTunnelingReload.pending.value }
+                await("applied") { !ServiceReload.pending.value }
                 compose.waitUntil(10_000) { compose.onAllNodes(homeApply).fetchSemanticsNodes().isEmpty() }
             }
         } finally {
             DataStore.webdavServer = server
+            runBlocking(Dispatchers.IO) { ProfileDatabase.rulesDao.allRules().filter { it.name in names }.forEach { ProfileManager.deleteRule(it.id) } }
+        }
+    }
+
+    // A rule switched while another rule's Undo waits offers Apply in the bar only: the Undo stays, above the bar, and
+    // brings the swiped rule back.
+    @Test
+    fun switchingARuleKeepsTheUndoOfAnother() = withVpnProfile { _, other ->
+        val names = listOf("Split tunneling test swiped rule", "Split tunneling test switched rule")
+        runBlocking(Dispatchers.IO) { for (name in names) ProfileManager.createRule(RuleEntity(name = name, enabled = true, domains = "domain:example.test", outbound = -1)) }
+        try {
+            ActivityScenario.launch(MainActivity::class.java).use { home ->
+                await("the service's state") { DataStore.serviceState != BaseService.State.Idle }
+                NekoBox.startService()
+                await("the VPN for every app", 60_000) { DataStore.serviceState == BaseService.State.Connected && covers(other.uid) == true }
+                home.onActivity { it.displayFragmentWithId(R.id.nav_route) }
+                settle()
+                val screen = resumed() as MainActivity
+                assertTrue("Apply offered before any change", compose.onAllNodes(homeApply).fetchSemanticsNodes().isEmpty())
+                val removed = context.resources.getQuantityString(R.plurals.removed, 1, 1)
+                swipeAway(names[0])
+                await("the Undo") { snackbar(screen)?.text?.toString() == removed }
+                compose.onNode(hasContentDescription(names[1], substring = true) and isToggleable() and hasAnyAncestor(hasTestTag(ROUTE_RULE))).performClick()
+                awaitNode(homeApply)
+                await("the switch written") { runBlocking(Dispatchers.IO) { ProfileDatabase.rulesDao.allRules().single { it.name == names[1] }.enabled } == false }
+                val undo = checkNotNull(awaitMessageAboveTheBar(screen, removed)) { "no Undo" }
+                onMain { undo.performClick() }
+                awaitNode(hasTestTag(ROUTE_RULE) and hasContentDescription(names[0], substring = true))
+                // Past the time the removal would have been written.
+                SystemClock.sleep(4_000)
+                val kept = runBlocking(Dispatchers.IO) { ProfileDatabase.rulesDao.allRules().map { it.name } }
+                assertTrue("the swiped rule kept: $kept", names[0] in kept)
+
+                compose.onNode(homeApply).performClick()
+                await("applied") { !ServiceReload.pending.value }
+            }
+        } finally {
             runBlocking(Dispatchers.IO) { ProfileDatabase.rulesDao.allRules().filter { it.name in names }.forEach { ProfileManager.deleteRule(it.id) } }
         }
     }

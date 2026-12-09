@@ -159,7 +159,7 @@ class ConnectionsFragment : ComposeToolbarFragment() {
                     open = false
                     // From the stored value, which may have changed since the menu was drawn.
                     DataStore.connectionDiagnostics = !DataStore.connectionDiagnostics
-                    needReload()
+                    ServiceReload.changed()
                 }
             }
         }

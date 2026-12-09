@@ -19,7 +19,6 @@ import xyz.nekobyte.nekobox.bg.BaseService
 import xyz.nekobyte.nekobox.bg.NekoBoxConnection
 import xyz.nekobyte.nekobox.database.DataStore
 import xyz.nekobyte.nekobox.ktx.Logs
-import xyz.nekobyte.nekobox.ktx.onMainDispatcher
 import xyz.nekobyte.nekobox.ktx.runOnDefaultDispatcher
 
 // UI-layer extension helpers. These live in the `ui` package (not `ktx`) because they
@@ -62,28 +61,6 @@ fun Context.applyHideFromRecentApps(hide: Boolean) {
         activityManager.appTasks.forEach { it.setExcludeFromRecents(hide) }
     } catch (e: Exception) {
         Logs.w("Failed to set excludeFromRecents: ${e.message}")
-    }
-}
-
-fun Fragment.needReload() {
-    if (DataStore.serviceState.started) {
-        snackbar(getString(R.string.need_reload)).setAction(R.string.apply) {
-            // Drain the cached settings store's async write-through commits before telling :bg to
-            // reload, so the service re-reads the just-changed setting from a durable DB rather
-            // than a stale row.
-            runOnDefaultDispatcher {
-                try {
-                    DataStore.configurationStore.awaitWrites()
-                    NekoBox.reloadService()
-                } catch (e: Exception) {
-                    Logs.w(e)
-                    // The coroutine can outlive the fragment; only touch fragment APIs while attached.
-                    onMainDispatcher {
-                        if (isAdded) snackbar(getString(R.string.service_failed)).show()
-                    }
-                }
-            }
-        }.show()
     }
 }
 

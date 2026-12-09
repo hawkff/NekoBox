@@ -309,7 +309,7 @@ class RouteFragment : ComposeToolbarFragment() {
         }
     }
 
-    // A running VPN takes it on Apply, in the drawer's Apply bar (SplitTunnelingReload): no message to replace an Undo.
+    // A running VPN takes it on Apply, in the drawer's Apply bar (ServiceReload): no message to replace an Undo.
     private fun setGlobalMode(on: Boolean) {
         DataStore.globalMode = on
     }
@@ -398,7 +398,7 @@ class RouteFragment : ComposeToolbarFragment() {
         // Only the switch: a move written meanwhile keeps its order.
         write {
             ProfileDatabase.rulesDao.updateEnabled(id, on)
-            onMainDispatcher { if (isAdded) needReload() }
+            ServiceReload.changed()
         }
     }
 
@@ -428,7 +428,7 @@ class RouteFragment : ComposeToolbarFragment() {
         write {
             // Only the order: a switch flipped meanwhile is written on its own and stays.
             ProfileDatabase.instance.runInTransaction(Runnable { rules.forEach { ProfileDatabase.rulesDao.updateOrder(it.id, it.userOrder) } })
-            onMainDispatcher { if (isAdded) needReload() }
+            ServiceReload.changed()
         }
     }
 
@@ -507,7 +507,7 @@ class RouteFragment : ComposeToolbarFragment() {
                 if (!isAdded) return@onMainDispatcher
                 ui = ui.added(row)
                 if (ui.live) test()
-                needReload()
+                ServiceReload.changed()
             }
         }
 
@@ -520,7 +520,7 @@ class RouteFragment : ComposeToolbarFragment() {
                 // One waiting for Undo stays away, and has nothing to apply.
                 if (ui.live && !shown) return@onMainDispatcher
                 if (ui.live) test()
-                needReload()
+                ServiceReload.changed()
             }
         }
 
@@ -528,13 +528,13 @@ class RouteFragment : ComposeToolbarFragment() {
             if (!isAdded) return@onMainDispatcher
             ui = ui.removed(ruleId)
             if (ui.live) test()
-            needReload()
+            ServiceReload.changed()
         }
 
         // The whole table was replaced, by a routing profile or a reset: read it again.
         override suspend fun onCleared() = onMainDispatcher {
             reload()
-            if (isAdded) needReload()
+            ServiceReload.changed()
         }
     }
 

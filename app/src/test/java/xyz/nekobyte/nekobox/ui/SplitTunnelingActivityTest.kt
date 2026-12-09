@@ -65,9 +65,9 @@ class SplitTunnelingActivityTest {
         ConfigBuilderTestEnv.reset()
         DataStore.liquidGlass = false
         running(false)
-        SplitTunnelingReload.reset()
+        ServiceReload.reset()
         // The app's main process watches the store from its start; this test's application does not.
-        SplitTunnelingReload.watch()
+        ServiceReload.watch()
         install("com.example.browser", 10100)
         install("com.example.mail", 10101)
     }
@@ -76,8 +76,8 @@ class SplitTunnelingActivityTest {
     fun tearDown() {
         if (::controller.isInitialized && !controller.get().isDestroyed) controller.pause().stop().destroy()
         running(false)
-        SplitTunnelingReload.reset()
-        DataStore.configurationStore.unregisterChangeListener(SplitTunnelingReload)
+        ServiceReload.reset()
+        DataStore.configurationStore.unregisterChangeListener(ServiceReload)
     }
 
     // The VPN's state as a connection to the service hears it.
@@ -141,7 +141,7 @@ class SplitTunnelingActivityTest {
         assertFalse(DataStore.bypass)
         assertEquals("com.example.mail", DataStore.individual)
         // The VPN is off: nothing to apply.
-        assertFalse(SplitTunnelingReload.pending.value)
+        assertFalse(ServiceReload.pending.value)
     }
 
     // The local API changes the list and the mode while the screen shows: the screen shows them, Copy copies them, and a
@@ -204,7 +204,7 @@ class SplitTunnelingActivityTest {
         row("com.example.mail", 10101).performClick()
         compose.waitForIdle()
         assertTrue(offered())
-        assertTrue(SplitTunnelingReload.pending.value)
+        assertTrue(ServiceReload.pending.value)
 
         NekoBox.trySetPrimaryClip("false\ncom.example.mail\ncom.example.browser")
         menu(R.string.action_import)
@@ -216,15 +216,15 @@ class SplitTunnelingActivityTest {
         assertTrue(offered())
 
         compose.onNode(apply).performClick()
-        compose.waitUntil(10_000) { !SplitTunnelingReload.pending.value }
+        compose.waitUntil(10_000) { !ServiceReload.pending.value }
         compose.waitForIdle()
         assertFalse(offered())
 
         // Another write, its offer not yet drawn: Apply first.
         DataStore.individual = "com.example.browser"
-        runBlocking { SplitTunnelingReload.apply() }
+        runBlocking { ServiceReload.apply() }
         compose.waitForIdle()
-        assertFalse(SplitTunnelingReload.pending.value)
+        assertFalse(ServiceReload.pending.value)
         assertFalse(offered())
 
         // The reload restarts the service, which any connection hears; a stop after that clears what is pending.
@@ -232,19 +232,19 @@ class SplitTunnelingActivityTest {
         DataStore.serviceState = BaseService.State.Connecting
         DataStore.serviceState = BaseService.State.Connected
         row("com.example.mail", 10101).performClick()
-        assertTrue(SplitTunnelingReload.pending.value)
+        assertTrue(ServiceReload.pending.value)
         DataStore.serviceState = BaseService.State.Stopped
-        compose.waitUntil(5_000) { !SplitTunnelingReload.pending.value }
+        compose.waitUntil(5_000) { !ServiceReload.pending.value }
     }
 
     // Global mode (Routing, Home's menu, the local API) waits for the same Apply while the VPN runs.
     @Test
     fun globalModeWaitsForTheSameApplyWhileTheVpnRuns() {
         DataStore.globalMode = true
-        assertFalse(SplitTunnelingReload.pending.value)
+        assertFalse(ServiceReload.pending.value)
         running(true)
         DataStore.globalMode = false
-        assertTrue(SplitTunnelingReload.pending.value)
+        assertTrue(ServiceReload.pending.value)
     }
 
     private val apply = hasText(app.getString(R.string.apply)) and hasClickAction() and hasAnyAncestor(hasTestTag(APPLY_BAR))

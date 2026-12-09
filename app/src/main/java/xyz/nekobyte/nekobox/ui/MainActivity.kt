@@ -860,8 +860,17 @@ class MainActivity :
                 }
             }
         }
-        // A message on screen moves above the bar when it shows, and back when it goes.
-        lifecycleScope.launch { applyBarReach.collect { lastSnackbar.get()?.takeIf { it.isShownOrQueued }?.let(::anchor) } }
+        // A message on screen moves above the bar when it shows, and back when it goes: a shown snackbar takes a new anchor's
+        // place only at a layout its anchor listener hears.
+        lifecycleScope.launch {
+            applyBarReach.collect {
+                lastSnackbar.get()?.takeIf { it.isShownOrQueued }?.let {
+                    anchor(it)
+                    it.isAnchorViewLayoutListenerEnabled = true
+                    it.view.requestLayout()
+                }
+            }
+        }
         // Follows the connect button and the stats bar as they show, hide and slide away.
         binding.coordinator.viewTreeObserver.addOnPreDrawListener {
             val nav = ViewCompat.getRootWindowInsets(bar)?.getInsets(WindowInsetsCompat.Type.navigationBars())?.bottom ?: 0

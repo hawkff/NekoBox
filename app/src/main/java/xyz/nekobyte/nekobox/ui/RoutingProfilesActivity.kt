@@ -29,10 +29,13 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.lifecycleScope
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
@@ -42,7 +45,6 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import xyz.nekobyte.nekobox.NekoBox
 import xyz.nekobyte.nekobox.R
-import xyz.nekobyte.nekobox.database.DataStore
 import xyz.nekobyte.nekobox.database.RoutingProfiles
 import xyz.nekobyte.nekobox.ktx.Logs
 import xyz.nekobyte.nekobox.ktx.onMainDispatcher
@@ -100,7 +102,21 @@ class RoutingProfilesActivity : ThemedActivity() {
                             }
                         }
                     },
-                ) { padding -> profiles?.let { ProfileList(it, padding) } }
+                ) { padding ->
+                    // Apply stays in view under the top bar while changes are pending and the VPN runs, as on Split tunneling.
+                    val offered = rememberApplyOffered()
+                    var barHeight by remember { mutableStateOf(0.dp) }
+                    val top = padding.calculateTopPadding()
+                    Box(Modifier.fillMaxSize()) {
+                        profiles?.let { ProfileList(it, top + if (offered) barHeight else 0.dp, padding.calculateBottomPadding()) }
+                        if (offered) {
+                            val density = LocalDensity.current
+                            ApplyReloadBar(Modifier.padding(top = top).testTag(APPLY_BAR).onSizeChanged { barHeight = with(density) { it.height.toDp() } }) {
+                                if (!isFinishing && !isDestroyed) snackbar(R.string.service_failed).show()
+                            }
+                        }
+                    }
+                }
             }
         }
     }
@@ -125,11 +141,11 @@ class RoutingProfilesActivity : ThemedActivity() {
     }
 
     @Composable
-    private fun ProfileList(profiles: List<RoutingProfiles.Profile>, padding: PaddingValues) {
+    private fun ProfileList(profiles: List<RoutingProfiles.Profile>, top: Dp, bottom: Dp) {
         val active = RoutingProfiles.activeId
         LazyColumn(
             Modifier.fillMaxSize().testTag(ROUTING_PROFILES_LIST),
-            contentPadding = PaddingValues(top = padding.calculateTopPadding(), bottom = padding.calculateBottomPadding()),
+            contentPadding = PaddingValues(top = top, bottom = bottom),
         ) {
             if (profiles.isEmpty()) {
                 item {
@@ -244,12 +260,9 @@ class RoutingProfilesActivity : ThemedActivity() {
         runOnDefaultDispatcher {
             val stored = runCatching { RoutingProfiles.store(candidate) }.onFailure { Logs.w(it) }.getOrNull()
             onMainDispatcher {
+                if (stored?.id == RoutingProfiles.activeId) ServiceReload.changed()
                 // The screen showing now, which an import that outlived its own screen reaches too.
-                val screen = shown ?: return@onMainDispatcher
-                screen.reload()
-                if (stored?.id == RoutingProfiles.activeId && DataStore.serviceState.started) {
-                    screen.snackbar(R.string.need_reload).setAction(R.string.apply) { NekoBox.reloadService() }.show()
-                }
+                shown?.reload()
             }
         }
     }
@@ -285,13 +298,8 @@ class RoutingProfilesActivity : ThemedActivity() {
     private fun switchTo(profile: RoutingProfiles.Profile) {
         runOnDefaultDispatcher {
             RoutingProfiles.switchTo(profile.id)
-            onMainDispatcher {
-                val screen = shown ?: return@onMainDispatcher
-                screen.reload()
-                if (DataStore.serviceState.started) {
-                    screen.snackbar(R.string.need_reload).setAction(R.string.apply) { NekoBox.reloadService() }.show()
-                }
-            }
+            ServiceReload.changed()
+            onMainDispatcher { shown?.reload() }
         }
     }
 

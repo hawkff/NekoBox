@@ -42,15 +42,15 @@ class SplitTunnelingListTest {
         shadowOf(app).declareComponentUnbindable(ComponentName(app, "androidx.room.MultiInstanceInvalidationService"))
         ConfigBuilderTestEnv.reset()
         DataStore.serviceState = BaseService.State.Stopped
-        SplitTunnelingReload.reset()
-        SplitTunnelingReload.watch()
+        ServiceReload.reset()
+        ServiceReload.watch()
     }
 
     @After
     fun tearDown() {
-        DataStore.configurationStore.unregisterChangeListener(SplitTunnelingReload)
+        DataStore.configurationStore.unregisterChangeListener(ServiceReload)
         DataStore.serviceState = BaseService.State.Stopped
-        SplitTunnelingReload.reset()
+        ServiceReload.reset()
     }
 
     // The local API writes the list after the screen read it and before it wrote its change: the API's write waits and
@@ -98,20 +98,20 @@ class SplitTunnelingListTest {
     fun aWriteAfterApplyDrainedStaysPendingThroughTheReload() {
         DataStore.serviceState = BaseService.State.Connected
         DataStore.proxyApps = true
-        assertTrue(SplitTunnelingReload.pending.value)
-        runBlocking { SplitTunnelingReload.apply() }
-        assertFalse(SplitTunnelingReload.pending.value)
+        assertTrue(ServiceReload.pending.value)
+        runBlocking { ServiceReload.apply() }
+        assertFalse(ServiceReload.pending.value)
 
         DataStore.individual = "com.example.late"
-        assertTrue(SplitTunnelingReload.pending.value)
+        assertTrue(ServiceReload.pending.value)
         DataStore.serviceState = BaseService.State.Stopped
         Thread.sleep(100)
-        assertTrue(SplitTunnelingReload.pending.value)
+        assertTrue(ServiceReload.pending.value)
 
         DataStore.serviceState = BaseService.State.Connected
         DataStore.serviceState = BaseService.State.Stopped
         val deadline = System.currentTimeMillis() + 2_000
-        while (SplitTunnelingReload.pending.value && System.currentTimeMillis() < deadline) Thread.sleep(20)
-        assertFalse(SplitTunnelingReload.pending.value)
+        while (ServiceReload.pending.value && System.currentTimeMillis() < deadline) Thread.sleep(20)
+        assertFalse(ServiceReload.pending.value)
     }
 }
