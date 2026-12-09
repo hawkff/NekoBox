@@ -99,6 +99,7 @@ import xyz.nekobyte.nekobox.widget.glass.followSwell
 import java.lang.ref.WeakReference
 import java.util.Locale
 import java.util.WeakHashMap
+import kotlin.math.roundToInt
 
 class MainActivity :
     ThemedActivity(),
@@ -854,18 +855,19 @@ class MainActivity :
         binding.coordinator.viewTreeObserver.addOnPreDrawListener {
             val nav = ViewCompat.getRootWindowInsets(bar)?.getInsets(WindowInsetsCompat.Type.navigationBars())?.bottom ?: 0
             val bottom = binding.coordinator.height - nav
-            // Where they are now, and where they are laid out: lists keep room for the latter, so it does not change
-            // while they slide away with a scroll.
+            // Where they are now, and where they are with the stats bar shown in full: lists keep room for the latter,
+            // so it does not change while the stats bar slides away with a scroll (the button cradled in it moves along).
+            val slide = binding.stats.translationY
             var now = bottom.toFloat()
-            var laidOut = bottom
+            var shown = bottom.toFloat()
             for (dock in listOf(binding.stats, binding.fab)) {
                 if (!dock.isShown) continue
                 now = minOf(now, dock.y)
-                laidOut = minOf(laidOut, dock.top)
+                shown = minOf(shown, dock.y - slide)
             }
             val shift = now - bar.bottom
             if (bar.translationY != shift) bar.translationY = shift
-            applyBarReach.value = if (bar.height > 0) binding.coordinator.height - laidOut + bar.height else 0
+            applyBarReach.value = if (bar.height > 0) (binding.coordinator.height - shown).roundToInt() + bar.height else 0
             true
         }
     }
