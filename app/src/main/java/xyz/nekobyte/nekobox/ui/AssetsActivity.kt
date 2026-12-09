@@ -4,29 +4,66 @@ import android.os.Bundle
 import android.provider.OpenableColumns
 import android.system.Os
 import android.text.format.DateFormat
-import android.view.Menu
-import android.view.MenuItem
-import android.view.ViewGroup
+import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.appcompat.widget.Toolbar
-import androidx.core.view.isInvisible
-import androidx.recyclerview.widget.ItemTouchHelper
-import androidx.recyclerview.widget.RecyclerView
-import com.google.android.material.snackbar.Snackbar
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.CustomAccessibilityAction
+import androidx.compose.ui.semantics.customActions
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.lifecycleScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.job
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import libcore.Libcore
 import org.json.JSONObject
 import xyz.nekobyte.nekobox.R
 import xyz.nekobyte.nekobox.bg.throughRunningProxy
 import xyz.nekobyte.nekobox.database.DataStore
-import xyz.nekobyte.nekobox.databinding.LayoutAssetItemBinding
-import xyz.nekobyte.nekobox.databinding.LayoutAssetsBinding
-import xyz.nekobyte.nekobox.ktx.*
+import xyz.nekobyte.nekobox.ktx.Logs
+import xyz.nekobyte.nekobox.ktx.alert
+import xyz.nekobyte.nekobox.ktx.app
+import xyz.nekobyte.nekobox.ktx.filterIsInstance
+import xyz.nekobyte.nekobox.ktx.getStr
+import xyz.nekobyte.nekobox.ktx.onMainDispatcher
+import xyz.nekobyte.nekobox.ktx.readableMessage
+import xyz.nekobyte.nekobox.ktx.runOnDefaultDispatcher
+import xyz.nekobyte.nekobox.ktx.tryToShow
+import xyz.nekobyte.nekobox.ktx.use
+import xyz.nekobyte.nekobox.ui.compose.BarButton
+import xyz.nekobyte.nekobox.ui.compose.NekoScaffold
+import xyz.nekobyte.nekobox.ui.compose.NekoTheme
+import xyz.nekobyte.nekobox.ui.compose.SwipeAway
 import xyz.nekobyte.nekobox.widget.UndoSnackbarManager
-import xyz.nekobyte.nekobox.widget.attachItemTouch
 import java.io.File
 import java.io.FileWriter
-import java.util.*
-import java.util.concurrent.atomic.AtomicInteger
+import java.util.Date
+import java.util.Locale
 
 private const val MAX_HTTP_JSON_BYTES = 10L * 1024 * 1024
 private const val MAX_RULE_ASSET_BYTES = 256L * 1024 * 1024
@@ -48,71 +85,137 @@ fun sanitizeAssetFileName(raw: String): String? {
     return base
 }
 
+/** A rule set file and the version it says it has, as Rule sets lists it. */
+class RuleSetFile(val file: File, val version: String)
+
+/**
+ * Rule sets: the geoip and geosite databases the rules' lists come from, which update from the provider Routing options
+ * name, and any other .db file imported here, which a swipe or a screen reader's Remove takes away (with Undo).
+ */
 class AssetsActivity : ThemedActivity() {
 
-    lateinit var adapter: AssetAdapter
-    lateinit var layout: LayoutAssetsBinding
-    lateinit var undoManager: UndoSnackbarManager<File>
+    /** The files listed, the two the app updates first. */
+    var assets by mutableStateOf<List<RuleSetFile>>(emptyList())
+        private set
 
+    // Files removed on screen and not yet deleted: a read of the folder meanwhile leaves them out.
+    private val pendingRemovals = HashSet<File>()
+
+    // The files being updated, by name.
+    private var updating by mutableStateOf<Set<String>>(emptySet())
+
+    private val undoManager = UndoSnackbarManager(
+        this,
+        object : UndoSnackbarManager.Interface<RuleSetFile> {
+            override fun undo(actions: List<Pair<Int, RuleSetFile>>) {
+                val list = assets.toMutableList()
+                for ((index, item) in actions) {
+                    pendingRemovals -= item.file
+                    if (list.none { it.file == item.file }) list.add(index.coerceAtMost(list.size), item)
+                }
+                assets = list
+            }
+
+            override fun commit(actions: List<Pair<Int, RuleSetFile>>) {
+                val files = actions.map { it.second.file }
+                runOnDefaultDispatcher {
+                    files.forEach { it.deleteRecursively() }
+                    // A read begun before the delete may still list them: a fresh one replaces it.
+                    onMainDispatcher {
+                        pendingRemovals -= files.toSet()
+                        reloadAssets()
+                    }
+                }
+            }
+        },
+    )
+
+    override fun canSwipeBack() = false
+
+    // The pull to refresh is still marked experimental.
+    @OptIn(ExperimentalMaterial3Api::class)
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-
-        val binding = LayoutAssetsBinding.inflate(layoutInflater)
-        layout = binding
-        setContentView(binding.root)
-
-        setSupportActionBar(findViewById<Toolbar>(R.id.toolbar))
-        supportActionBar?.apply {
-            setTitle(R.string.route_assets)
-            setDisplayHomeAsUpEnabled(true)
-            setHomeAsUpIndicator(R.drawable.ic_close)
-        }
-
-        binding.recyclerView.layoutManager = FixedLinearLayoutManager(binding.recyclerView)
-        adapter = AssetAdapter()
-        binding.recyclerView.adapter = adapter
-
-        binding.refreshLayout.setOnRefreshListener {
-            adapter.reloadAssets()
-            binding.refreshLayout.isRefreshing = false
-        }
-        binding.refreshLayout.setColorSchemeColors(getColorAttr(R.attr.primaryOrTextPrimary))
-
-        undoManager = UndoSnackbarManager(this, adapter)
-
-        binding.recyclerView.attachItemTouch(object : ItemTouchHelper.SimpleCallback(
-            0,
-            ItemTouchHelper.START,
-        ) {
-
-            override fun getSwipeDirs(recyclerView: RecyclerView, viewHolder: RecyclerView.ViewHolder): Int {
-                val index = viewHolder.bindingAdapterPosition
-                if (index < 2) return 0
-                return super.getSwipeDirs(recyclerView, viewHolder)
+        reloadAssets()
+        setContent {
+            NekoTheme {
+                NekoScaffold(
+                    stringResource(R.string.route_assets),
+                    {},
+                    0.dp,
+                    onUp = ::finish,
+                    upIcon = R.drawable.ic_close,
+                    upDescription = stringResource(R.string.close),
+                    liveGlass = false,
+                    actions = { glass -> BarButton(R.drawable.ic_note_add, stringResource(R.string.action_import_file), { startFilesForResult(importFile, "*/*") }, glass = glass) },
+                ) { padding ->
+                    // A pull reads the folder again, unless an update is writing to it.
+                    PullToRefreshBox(false, { if (updating.isEmpty()) reloadAssets() }, Modifier.fillMaxSize()) {
+                        LazyColumn(
+                            Modifier.fillMaxSize().testTag(RULE_SETS_LIST),
+                            contentPadding = PaddingValues(top = padding.calculateTopPadding(), bottom = padding.calculateBottomPadding()),
+                        ) {
+                            items(assets, { it.file.name }) { AssetRow(it) }
+                        }
+                    }
+                }
             }
-
-            override fun onSwiped(viewHolder: RecyclerView.ViewHolder, direction: Int) {
-                val index = viewHolder.bindingAdapterPosition
-                adapter.remove(index)
-                undoManager.remove(index to (viewHolder as AssetHolder).file)
-            }
-
-            override fun onMove(
-                recyclerView: RecyclerView,
-                viewHolder: RecyclerView.ViewHolder,
-                target: RecyclerView.ViewHolder,
-            ) = false
-        })
+        }
     }
 
-    override fun snackbarInternal(text: CharSequence): Snackbar = Snackbar.make(layout.coordinator, text, Snackbar.LENGTH_LONG)
+    // The two the app updates have an Update button; the others go with a swipe, or with Remove for a screen reader.
+    @Composable
+    private fun AssetRow(asset: RuleSetFile) {
+        val builtIn = asset.file.name in assetNames
+        val removeLabel = stringResource(R.string.delete)
+        val removable = Modifier.semantics {
+            customActions = listOf(
+                CustomAccessibilityAction(removeLabel) {
+                    remove(asset.file)
+                    true
+                },
+            )
+        }
+        SwipeAway(!builtIn, { remove(asset.file) }, if (builtIn) Modifier else removable) {
+            Column(Modifier.fillMaxWidth().testTag(RULE_SET)) {
+                if (asset.file.name in updating) LinearProgressIndicator(Modifier.fillMaxWidth())
+                Row(Modifier.fillMaxWidth().heightIn(min = 64.dp).padding(start = 16.dp, end = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f).padding(vertical = 8.dp)) {
+                        Text(asset.file.name, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleMedium)
+                        Text(stringResource(R.string.route_asset_status, asset.version), color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium)
+                    }
+                    if (builtIn && asset.file.name !in updating) TextButton({ update(asset) }) { Text(stringResource(R.string.group_update)) }
+                }
+            }
+        }
+    }
+
+    // By file: a row swiped away can have moved meanwhile.
+    private fun remove(file: File) {
+        val list = assets.toMutableList()
+        val index = list.indexOfFirst { it.file == file }.takeIf { it >= 0 } ?: return
+        val asset = list.removeAt(index)
+        pendingRemovals += asset.file
+        assets = list
+        undoManager.remove(index to asset)
+    }
+
+    private fun update(asset: RuleSetFile) {
+        val file = asset.file
+        updating = updating + file.name
+        runOnDefaultDispatcher {
+            runCatching {
+                updateAsset(file, File(file.parentFile, "${file.nameWithoutExtension}.version.txt"), asset.version)
+            }.onFailure {
+                onMainDispatcher {
+                    alert(it.readableMessage).tryToShow()
+                }
+            }
+            onMainDispatcher { updating = updating - file.name }
+        }
+    }
 
     val assetNames = arrayOf("geoip.db", "geosite.db")
-
-    override fun onCreateOptionsMenu(menu: Menu): Boolean {
-        menuInflater.inflate(R.menu.import_asset_menu, menu)
-        return true
-    }
 
     val importFile = registerForActivityResult(ActivityResultContracts.GetContent()) { file ->
         if (file != null) {
@@ -166,7 +269,7 @@ class AssetsActivity : ThemedActivity() {
                         FileWriter(this).use { it.write("Custom") }
                     }
 
-                    adapter.reloadAssets()
+                    reloadAssets()
                 }.onFailure {
                     Logs.w(it)
                     onMainDispatcher {
@@ -179,120 +282,33 @@ class AssetsActivity : ThemedActivity() {
         }
     }
 
-    override fun onOptionsItemSelected(item: MenuItem): Boolean {
-        when (item.itemId) {
-            R.id.action_import_file -> {
-                startFilesForResult(importFile, "*/*")
-                return true
+    // The folder's read under way: a newer one replaces it.
+    private var reading: Job? = null
+
+    /** Reads the folder again, the versions too, off the main thread; from any thread. The list changes on the main thread. */
+    fun reloadAssets() {
+        lifecycleScope.launch {
+            reading?.cancel()
+            reading = coroutineContext.job
+            val fresh = withContext(Dispatchers.IO) {
+                val filesDir = getExternalFilesDir(null) ?: filesDir
+                val files = filesDir.listFiles()
+                    ?.filter { it.isFile && it.name.endsWith(".db") && it.name !in assetNames }
+                (assetNames.map { File(filesDir, it) } + files.orEmpty()).map { RuleSetFile(it, localVersion(it)) }
             }
-        }
-        return false
-    }
-
-    inner class AssetAdapter :
-        RecyclerView.Adapter<AssetHolder>(),
-        UndoSnackbarManager.Interface<File> {
-
-        val assets = ArrayList<File>()
-
-        init {
-            reloadAssets()
-        }
-
-        fun reloadAssets() {
-            val filesDir = getExternalFilesDir(null) ?: filesDir
-            val files = filesDir.listFiles()
-                ?.filter { it.isFile && it.name.endsWith(".db") && it.name !in assetNames }
-            val fresh = assetNames.map { File(filesDir, it) } + files.orEmpty()
-
-            // Updates call this from worker threads; the list changes on the main thread, with its notice.
-            layout.refreshLayout.post {
-                assets.clear()
-                assets.addAll(fresh)
-                notifyDataSetChanged()
-            }
-        }
-
-        override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): AssetHolder = AssetHolder(LayoutAssetItemBinding.inflate(layoutInflater, parent, false))
-
-        override fun onBindViewHolder(holder: AssetHolder, position: Int) {
-            holder.bind(assets[position])
-        }
-
-        override fun getItemCount(): Int = assets.size
-
-        fun remove(index: Int) {
-            assets.removeAt(index)
-            notifyItemRemoved(index)
-        }
-
-        override fun undo(actions: List<Pair<Int, File>>) {
-            for ((index, item) in actions) {
-                assets.add(index, item)
-                notifyItemInserted(index)
-            }
-        }
-
-        override fun commit(actions: List<Pair<Int, File>>) {
-            val groups = actions.map { it.second }.toTypedArray()
-            runOnDefaultDispatcher {
-                groups.forEach { it.deleteRecursively() }
-            }
+            assets = fresh.filter { it.file !in pendingRemovals }
         }
     }
 
-    val updating = AtomicInteger()
-
-    inner class AssetHolder(val binding: LayoutAssetItemBinding) : RecyclerView.ViewHolder(binding.root) {
-        lateinit var file: File
-
-        fun bind(file: File) {
-            this.file = file
-
-            binding.assetName.text = file.name
-            val versionFile = File(file.parentFile, "${file.nameWithoutExtension}.version.txt")
-
-            val localVersion = if (file.isFile) {
-                if (versionFile.isFile) {
-                    try {
-                        versionFile.readText().trim()
-                    } catch (e: Throwable) {
-                        snackbar(e.readableMessage)
-                        "<unknown>"
-                    }
-                } else {
-                    "Unknown-" + DateFormat.getDateFormat(app).format(Date(file.lastModified()))
-                }
-            } else {
-                "<unknown>"
-            }
-
-            binding.assetStatus.text = getString(R.string.route_asset_status, localVersion)
-
-            binding.rulesUpdate.isInvisible = file.name !in assetNames
-            binding.rulesUpdate.setOnClickListener {
-                updating.incrementAndGet()
-                layout.refreshLayout.isEnabled = false
-                binding.subscriptionUpdateProgress.isInvisible = false
-                binding.rulesUpdate.isInvisible = true
-                runOnDefaultDispatcher {
-                    runCatching {
-                        updateAsset(file, versionFile, localVersion)
-                    }.onFailure {
-                        onMainDispatcher {
-                            alert(it.readableMessage).tryToShow()
-                        }
-                    }
-
-                    onMainDispatcher {
-                        binding.rulesUpdate.isInvisible = false
-                        binding.subscriptionUpdateProgress.isInvisible = true
-                        if (updating.decrementAndGet() == 0) {
-                            layout.refreshLayout.isEnabled = true
-                        }
-                    }
-                }
-            }
+    private fun localVersion(file: File): String {
+        val versionFile = File(file.parentFile, "${file.nameWithoutExtension}.version.txt")
+        if (!file.isFile) return "<unknown>"
+        if (!versionFile.isFile) return "Unknown-" + DateFormat.getDateFormat(app).format(Date(file.lastModified()))
+        return try {
+            versionFile.readText().trim()
+        } catch (e: Throwable) {
+            Logs.w(e)
+            "<unknown>"
         }
     }
 
@@ -386,7 +402,7 @@ class AssetsActivity : ThemedActivity() {
                 if (cacheFile.exists()) cacheFile.delete()
             }
 
-            adapter.reloadAssets()
+            reloadAssets()
 
             onMainDispatcher {
                 snackbar(R.string.route_asset_updated).show()
@@ -425,7 +441,7 @@ class AssetsActivity : ThemedActivity() {
                 if (cacheFile.exists()) cacheFile.delete()
             }
 
-            adapter.reloadAssets()
+            reloadAssets()
             onMainDispatcher {
                 snackbar(R.string.route_asset_updated).show()
             }
@@ -437,17 +453,9 @@ class AssetsActivity : ThemedActivity() {
         }
     }
 
-    override fun onSupportNavigateUp(): Boolean {
-        finish()
-        return true
-    }
-
     override fun onResume() {
         super.onResume()
-
-        if (::adapter.isInitialized) {
-            adapter.reloadAssets()
-        }
+        reloadAssets()
     }
 
     private data class RuleAssetsProvider(
@@ -464,3 +472,7 @@ class AssetsActivity : ThemedActivity() {
         )
     }
 }
+
+/** Test tags of Rule sets: the list and each file's row. */
+const val RULE_SETS_LIST = "rule_sets_list"
+const val RULE_SET = "rule_set"

@@ -80,7 +80,6 @@ class ThemeSmokeTest {
             R.layout.layout_profile,
             R.layout.layout_profile_compact,
             R.layout.layout_profile_section,
-            R.layout.layout_route_item,
         )
         for (id in allThemes) {
             for (dialog in booleanArrayOf(false, true)) {

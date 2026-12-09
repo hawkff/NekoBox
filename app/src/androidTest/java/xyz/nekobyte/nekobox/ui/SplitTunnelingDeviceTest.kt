@@ -13,6 +13,7 @@ import android.view.ViewGroup
 import android.widget.TextView
 import androidx.appcompat.app.AppCompatDelegate
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.test.SemanticsMatcher
@@ -24,16 +25,18 @@ import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.isToggleable
 import androidx.compose.ui.test.junit4.v2.createEmptyComposeRule
+import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToNode
+import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipeUp
 import androidx.core.view.children
-import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -76,6 +79,7 @@ import xyz.nekobyte.nekobox.ui.compose.GLASS_BAR
 import xyz.nekobyte.nekobox.utils.PackageCache
 import xyz.nekobyte.nekobox.utils.Theme
 import java.io.File
+import java.util.UUID
 
 /**
  * The Split tunneling screen and the app picker on a device: ui.navigate apps, search, Show system apps, Invert on an
@@ -92,6 +96,9 @@ class SplitTunnelingDeviceTest {
     private val context = instrumentation.targetContext
     private val shots = File(context.getExternalFilesDir(null), "split-shots").apply { mkdirs() }
 
+    // Names of this test's fixtures, one per run.
+    private val run = UUID.randomUUID().toString().substring(0, 8)
+
     /** The settings the tests change, as they were. */
     private class Saved(val on: Boolean, val bypass: Boolean, val apps: String, val draft: String, val mode: String, val profile: Long, val asking: Boolean)
 
@@ -100,7 +107,7 @@ class SplitTunnelingDeviceTest {
     @Before
     fun setUp() {
         saved = Saved(DataStore.proxyApps, DataStore.bypass, DataStore.individual, DataStore.routePackages, DataStore.serviceMode, DataStore.selectedProxy, DataStore.askForBackgroundUse)
-        SplitTunnelingReload.reset()
+        ServiceReload.reset()
     }
 
     @After
@@ -113,7 +120,7 @@ class SplitTunnelingDeviceTest {
         DataStore.selectedProxy = saved.profile
         DataStore.askForBackgroundUse = saved.asking
         runBlocking(Dispatchers.IO) { DataStore.configurationStore.awaitWrites() }
-        SplitTunnelingReload.reset()
+        ServiceReload.reset()
     }
 
     private val rows = hasTestTag(APP_ROW)
@@ -297,7 +304,7 @@ class SplitTunnelingDeviceTest {
             awaitNode(splitApply)
             compose.onNode(splitApply).assertIsDisplayed().performClick()
             await("the VPN for the chosen app only", 60_000) { covers(other.uid) == false && covers(picked.uid) == true }
-            assertFalse(SplitTunnelingReload.pending.value)
+            assertFalse(ServiceReload.pending.value)
             compose.waitUntil(10_000) { compose.onAllNodes(splitApply).fetchSemanticsNodes().isEmpty() }
 
             // Off: the same.
@@ -308,19 +315,19 @@ class SplitTunnelingDeviceTest {
             assertEquals(false, covers(other.uid))
             compose.onNode(splitApply).assertIsDisplayed().performClick()
             await("the VPN for every app again", 60_000) { covers(other.uid) == true }
-            assertFalse(SplitTunnelingReload.pending.value)
+            assertFalse(ServiceReload.pending.value)
 
             // Back home: applied on the screen, so Home does not offer it again.
             finish(resumed()!!)
             await("Home") { resumed() is MainActivity }
             settle()
-            assertTrue("Home offers Apply, pending ${SplitTunnelingReload.pending.value}, ${stages()}", compose.onAllNodes(homeApply).fetchSemanticsNodes().isEmpty())
+            assertTrue("Home offers Apply, pending ${ServiceReload.pending.value}, ${stages()}", compose.onAllNodes(homeApply).fetchSemanticsNodes().isEmpty())
 
             // A change the local API makes while Home is away is offered on Split, and on Home when it shows again.
             runBlocking { ApiUi.navigate("apps") }
             await("the Split tunneling screen") { resumed() is SplitTunnelingActivity }
             runBlocking(Dispatchers.IO) { ApiSettings(context) { DataStore.serviceState }.patch(JSONObject().put(Key.PROXY_APPS, true), confirm = true) }
-            assertTrue(SplitTunnelingReload.pending.value)
+            assertTrue(ServiceReload.pending.value)
             awaitNode(splitApply)
             finish(resumed()!!)
             await("Home") { resumed() is MainActivity }
@@ -345,9 +352,9 @@ class SplitTunnelingDeviceTest {
     // the second Undo brings both rules back; a message from the Backup screen shows above the bar, which stays.
     @Test
     fun messagesOnTheDrawersScreensStackAboveTheApplyBar() = withVpnProfile { _, other ->
-        val names = listOf("Split tunneling test rule one", "Split tunneling test rule two")
+        val names = listOf("Split tunneling test rule one $run", "Split tunneling test rule two $run")
         val server = DataStore.webdavServer
-        runBlocking(Dispatchers.IO) { for (name in names) ProfileManager.createRule(RuleEntity(name = name, enabled = true, domains = "domain:example.test", outbound = -1)) }
+        val ids = createRules(names)
         try {
             ActivityScenario.launch(MainActivity::class.java).use { home ->
                 await("the service's state") { DataStore.serviceState != BaseService.State.Idle }
@@ -360,9 +367,9 @@ class SplitTunnelingDeviceTest {
                 home.onActivity { it.displayFragmentWithId(R.id.nav_route) }
                 settle()
                 val screen = resumed() as MainActivity
-                swipeAway(screen, names[0])
+                swipeAway(names[0])
                 awaitMessageAboveTheBar(screen, context.resources.getQuantityString(R.plurals.removed, 1, 1))
-                swipeAway(screen, names[1])
+                swipeAway(names[1])
                 val undo = checkNotNull(awaitMessageAboveTheBar(screen, context.resources.getQuantityString(R.plurals.removed, 2, 2))) { "no Undo" }
                 shoot("home-undo.png")
                 onMain { undo.performClick() }
@@ -379,12 +386,56 @@ class SplitTunnelingDeviceTest {
                 awaitMessageAboveTheBar(screen, context.getString(R.string.webdav_server_empty))
 
                 compose.onNode(homeApply).performClick()
-                await("applied") { !SplitTunnelingReload.pending.value }
+                await("applied") { !ServiceReload.pending.value }
                 compose.waitUntil(10_000) { compose.onAllNodes(homeApply).fetchSemanticsNodes().isEmpty() }
             }
         } finally {
             DataStore.webdavServer = server
-            runBlocking(Dispatchers.IO) { ProfileDatabase.rulesDao.allRules().filter { it.name in names }.forEach { ProfileManager.deleteRule(it.id) } }
+            deleteRules(ids)
+        }
+    }
+
+    // Rules named for this run only, so the screen's finders and the cleanup never meet a rule that was there before.
+    private fun createRules(names: List<String>) = runBlocking(Dispatchers.IO) {
+        names.map { ProfileManager.createRule(RuleEntity(name = it, enabled = true, domains = "domain:example.test", outbound = -1)).id }
+    }
+
+    private fun deleteRules(ids: List<Long>) = runBlocking(Dispatchers.IO) { ids.forEach { ProfileManager.deleteRule(it) } }
+
+    // A rule switched while another rule's Undo waits offers Apply in the bar only: the Undo stays, above the bar, and
+    // brings the swiped rule back.
+    @Test
+    fun switchingARuleKeepsTheUndoOfAnother() = withVpnProfile { _, other ->
+        val names = listOf("Split tunneling test swiped rule $run", "Split tunneling test switched rule $run")
+        val ids = createRules(names)
+        try {
+            ActivityScenario.launch(MainActivity::class.java).use { home ->
+                await("the service's state") { DataStore.serviceState != BaseService.State.Idle }
+                NekoBox.startService()
+                await("the VPN for every app", 60_000) { DataStore.serviceState == BaseService.State.Connected && covers(other.uid) == true }
+                home.onActivity { it.displayFragmentWithId(R.id.nav_route) }
+                settle()
+                val screen = resumed() as MainActivity
+                assertTrue("Apply offered before any change", compose.onAllNodes(homeApply).fetchSemanticsNodes().isEmpty())
+                val removed = context.resources.getQuantityString(R.plurals.removed, 1, 1)
+                swipeAway(names[0])
+                await("the Undo") { snackbar(screen)?.text?.toString() == removed }
+                compose.onNode(hasContentDescription(names[1], substring = true) and isToggleable() and hasAnyAncestor(hasTestTag(ROUTE_RULE))).performClick()
+                awaitNode(homeApply)
+                await("the switch written") { runBlocking(Dispatchers.IO) { ProfileDatabase.rulesDao.allRules().single { it.name == names[1] }.enabled } == false }
+                val undo = checkNotNull(awaitMessageAboveTheBar(screen, removed)) { "no Undo" }
+                onMain { undo.performClick() }
+                awaitNode(hasTestTag(ROUTE_RULE) and hasContentDescription(names[0], substring = true))
+                // Past the time the removal would have been written.
+                SystemClock.sleep(4_000)
+                val kept = runBlocking(Dispatchers.IO) { ProfileDatabase.rulesDao.allRules().map { it.name } }
+                assertTrue("the swiped rule kept: $kept", names[0] in kept)
+
+                compose.onNode(homeApply).performClick()
+                await("applied") { !ServiceReload.pending.value }
+            }
+        } finally {
+            deleteRules(ids)
         }
     }
 
@@ -394,7 +445,7 @@ class SplitTunnelingDeviceTest {
     fun listsMadeWhileTheApplyBarShowsEndAboveIt() = withVpnProfile { _, other ->
         val groups = runBlocking(Dispatchers.IO) {
             (1..5).map { n ->
-                GroupManager.createGroup(ProxyGroup(name = "Split tunneling list $n")).also { group ->
+                GroupManager.createGroup(ProxyGroup(name = "Split tunneling list $n $run")).also { group ->
                     repeat(25) { i ->
                         ProfileManager.createProfile(
                             group.id,
@@ -429,7 +480,13 @@ class SplitTunnelingDeviceTest {
                 home.recreate()
                 awaitNode(homeApply)
                 home.onActivity { it.displayFragmentWithId(R.id.nav_route) }
-                lastRowEndsAboveTheBar(R.id.route_list, 1, dock = false)
+                // Routing's last row is Everything else, after the rules.
+                awaitNode(hasTestTag(ROUTE_RULE))
+                compose.onNodeWithTag(ROUTE_LIST).performScrollToNode(hasTestTag(ROUTE_FALLBACK))
+                settle()
+                val end = compose.onNodeWithTag(ROUTE_FALLBACK).fetchSemanticsNode().boundsInWindow.bottom
+                val bar = compose.onNode(hasTestTag(HOME_APPLY_BAR)).fetchSemanticsNode().positionInWindow.y
+                assertTrue("Routing's last row ends at $end, the bar starts at $bar", end <= bar + 1)
             }
         } finally {
             runBlocking(Dispatchers.IO) { groups.forEach { GroupManager.deleteGroup(it.id) } }
@@ -514,16 +571,25 @@ class SplitTunnelingDeviceTest {
         }
     }
 
-    // Swipes the routing rule [name] away, from its row in the middle of the list.
-    private fun swipeAway(activity: Activity, name: String) {
-        val list = onMain { activity.findViewById<RecyclerView>(R.id.route_list) }
-        val index = runBlocking(Dispatchers.IO) { ProfileDatabase.rulesDao.allRules() }.indexOfFirst { it.name == name }
-        onMain { (list.layoutManager as LinearLayoutManager).scrollToPositionWithOffset(index, list.height / 3) }
-        settle()
-        val row = Rect()
-        onMain { list.children.first { name in it.contentDescription?.toString().orEmpty() }.getGlobalVisibleRect(row) }
-        // From well inside the row: the system's back gesture takes a swipe that starts at the screen's edge.
-        shell("input swipe ${row.left + row.width() * 4 / 5} ${row.centerY()} ${row.left + row.width() / 10} ${row.centerY()} 300")
+    // Swipes the routing rule [name] away toward the start (left, or right in a right-to-left language) with a real touch,
+    // from well inside its row to well inside it: the system's back gesture takes a swipe at the screen's edge.
+    private fun swipeAway(name: String) {
+        val rule = hasTestTag(ROUTE_RULE) and hasContentDescription(name, substring = true)
+        awaitNode(hasTestTag(ROUTE_RULE))
+        val list = compose.onNodeWithTag(ROUTE_LIST)
+        list.performScrollToNode(rule)
+        // Up to a third of the list's height: clear of the messages above the Apply bar, which a swipe would take away.
+        // Quickly: an Undo already shown must still be there for the next removal.
+        val top = compose.onNode(rule).fetchSemanticsNode().boundsInWindow.top
+        val shown = list.fetchSemanticsNode().boundsInWindow
+        list.performSemanticsAction(SemanticsActions.ScrollBy) { it(0f, top - (shown.top + shown.height / 3)) }
+        compose.waitForIdle()
+        val row = compose.onNode(rule).fetchSemanticsNode().boundsInWindow
+        val y = row.center.y.toInt()
+        val rtl = resumed()!!.resources.configuration.layoutDirection == View.LAYOUT_DIRECTION_RTL
+        val (from, to) = if (rtl) row.right - row.width * 4 / 5 to row.right - row.width / 10 else row.left + row.width * 4 / 5 to row.left + row.width / 10
+        shell("input swipe ${from.toInt()} $y ${to.toInt()} $y 300")
+        compose.waitUntil(5_000) { compose.onAllNodes(rule).fetchSemanticsNodes().isEmpty() }
     }
 
     // Home is gone, as with Don't keep activities, and another connection to the service (as the local API keeps) alone

@@ -43,6 +43,9 @@ data class RuleEntity(
         @Query("UPDATE rules SET userOrder = :order WHERE id = :id")
         fun updateOrder(id: Long, order: Long): Int
 
+        @Query("UPDATE rules SET enabled = :enabled WHERE id = :id")
+        fun updateEnabled(id: Long, enabled: Boolean): Int
+
         @Query("SELECT MAX(userOrder) + 1 FROM rules")
         fun nextOrder(): Long?
 

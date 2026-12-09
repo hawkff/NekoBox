@@ -53,7 +53,7 @@ class NebulaFragment : ComposeToolbarFragment() {
             info,
             onEnabled = {
                 DataStore.nebulaEnabled = it
-                needReload()
+                ServiceReload.changed()
             },
             // YAML has no registered type; the picker shows every file.
             onPickConfig = { import.launch(arrayOf("*/*")) },
@@ -79,7 +79,7 @@ class NebulaFragment : ComposeToolbarFragment() {
             DataStore.nebulaConfig = it
             // Importing a config means using it.
             DataStore.nebulaEnabled = true
-            needReload()
+            ServiceReload.changed()
         }.onFailure {
             alert(it.readableMessage).apply { setTitle(R.string.nebula_config_unusable) }.show()
         }

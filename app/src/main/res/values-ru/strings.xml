@@ -316,6 +316,19 @@
 <string name="split_tunneling">Раздельное туннелирование</string>
 <string name="split_tunneling_summary">Выберите, какие приложения используют VPN. Если приложения не выбраны, при включении откроется их список.</string>
 <string name="split_tunneling_choose_apps">Выбрать приложения</string>
+<string name="split_tunneling_off">Выключено</string>
+<plurals name="split_tunneling_only">
+    <item quantity="one">Только %d приложение через VPN</item>
+    <item quantity="few">Только %d приложения через VPN</item>
+    <item quantity="many">Только %d приложений через VPN</item>
+    <item quantity="other">Только %d приложения через VPN</item>
+</plurals>
+<plurals name="split_tunneling_skip">
+    <item quantity="one">%d приложение в обход VPN</item>
+    <item quantity="few">%d приложения в обход VPN</item>
+    <item quantity="many">%d приложений в обход VPN</item>
+    <item quantity="other">%d приложения в обход VPN</item>
+</plurals>
 <string name="split_tunneling_only_chosen">Только выбранные приложения через VPN</string>
 <string name="split_tunneling_skip_chosen">Выбранные приложения в обход VPN</string>
 <string name="proxy_cat">Настройки сервера</string>
@@ -522,6 +535,7 @@
     <string name="webdav_pick_backup">Выберите резервную копию для восстановления</string>
     <string name="webdav_settings_changed">Настройки WebDAV изменены в другом месте; откройте их заново, чтобы изменить.</string>
     <string name="global_mode">Глобальный режим</string>
+    <string name="global_mode_summary">Пропускает ваши правила маршрутизации. Раздельное туннелирование, обход LAN и маршруты Tailscale, Tailcat и Nebula продолжают действовать.</string>
     <string name="backup_in_progress">Резервное копирование уже выполняется</string>
     <string name="restore_in_progress">Восстановление уже выполняется</string>
     <string name="restore_cancelled">Операция восстановления отменена</string>
@@ -592,8 +606,8 @@
     <string name="settings_connection_summary">Автоподключение, режим сервиса, TUN, MTU, переподключение</string>
     <string name="settings_protection">Защита от утечек</string>
     <string name="settings_protection_summary">Kill switch, WebRTC, постоянная VPN, батарея, подмена GPS</string>
-    <string name="settings_routing">Маршрутизация</string>
-    <string name="settings_route_summary">Раздельное туннелирование, обход LAN, анализ трафика, IPv6, наборы правил</string>
+    <string name="routing_options">Параметры маршрутизации</string>
+    <string name="routing_options_summary">Обход LAN, анализ трафика, IPv6, наборы правил</string>
     <string name="settings_dns_summary">Удаленный и прямой DNS, стратегия доменов, FakeDNS, hosts</string>
     <string name="settings_inbound_summary">Порт локального прокси, доступ из LAN, авторизация</string>
     <string name="settings_tls_summary">Проверка сертификатов, версия TLS, фрагментация</string>
@@ -1137,8 +1151,6 @@
 <string name="route_empty">Правила направляют выбранные сайты, адреса и приложения мимо прокси или блокируют их.</string>
 <string name="route_fallback_title">Всё остальное</string>
 <string name="route_fallback_summary">Идёт через выбранный профиль</string>
-<string name="route_global_notice">Глобальный режим включён: эти правила пропускаются, и весь трафик идёт через выбранный профиль.</string>
-<string name="route_global_off">Выключить</string>
 <string name="route_rules_mine">Мои правила</string>
 <string name="route_rules_mine_unused">Ваши собственные правила. Сейчас они не используются: действуют правила подписки «%1$s».</string>
 <string name="route_rules_from_unused">Подписка «%1$s» прислала эти правила для работы в приложении. Сейчас они не используются, и куда пойдёт трафик, решают ваши собственные правила.</string>

@@ -32,17 +32,26 @@ class AssetsActivityTest {
     @Test
     fun reloadFromAWorkerChangesTheListOnTheMainThread() {
         val controller = Robolectric.buildActivity(AssetsActivity::class.java).setup()
+
+        // The folder is read on a worker: the main thread takes its answer when it comes.
+        fun idleUntil(done: () -> Boolean) {
+            val until = System.currentTimeMillis() + 5_000
+            while (!done() && System.currentTimeMillis() < until) {
+                shadowOf(Looper.getMainLooper()).idle()
+                Thread.sleep(10)
+            }
+        }
         try {
             val activity = controller.get()
-            shadowOf(Looper.getMainLooper()).idle()
-            val shown = activity.adapter.assets.toList()
+            idleUntil { activity.assets.isNotEmpty() }
+            val shown = activity.assets
             File(activity.getExternalFilesDir(null) ?: activity.filesDir, "custom.db").writeText("")
 
-            thread { activity.adapter.reloadAssets() }.join()
-            assertEquals(shown, activity.adapter.assets)
+            thread { activity.reloadAssets() }.join()
+            assertEquals(shown, activity.assets)
 
-            shadowOf(Looper.getMainLooper()).idle()
-            assertTrue(activity.adapter.assets.any { it.name == "custom.db" })
+            idleUntil { activity.assets.any { it.file.name == "custom.db" } }
+            assertTrue(activity.assets.any { it.file.name == "custom.db" })
         } finally {
             controller.pause().stop().destroy()
         }

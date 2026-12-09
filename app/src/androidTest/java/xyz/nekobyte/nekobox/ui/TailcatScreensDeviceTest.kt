@@ -319,8 +319,8 @@ class TailcatScreensDeviceTest {
         ActivityScenario.launch<RouteSettingsActivity>(intent).use { scenario ->
             settle()
             val refusal = context.getString(R.string.tailcat_rule_apps_outside, label(settings), "Mac")
-            await("the note") { scenario.text(R.id.tailcat_note) == refusal }
-            scenario.onActivity { it.findViewById<View>(R.id.action_apply).performClick() }
+            await("the note") { compose.onAllNodes(hasTestTag(ROUTE_EDITOR_TAILCAT_NOTE) and hasText(refusal)).fetchSemanticsNodes().isNotEmpty() }
+            compose.onNodeWithContentDescription(context.getString(R.string.apply)).performClick()
             settle()
             val add = context.getString(R.string.tailcat_add_to_apps, "Mac")
             // The dialog has the refusal and the way to add the app; the form's own note says it too.
@@ -333,9 +333,9 @@ class TailcatScreensDeviceTest {
 
         // A rule without apps says who it sends.
         runBlocking { ProfileManager.updateRule(rule.copy(packages = emptySet())) }
-        ActivityScenario.launch<RouteSettingsActivity>(intent).use { scenario ->
+        ActivityScenario.launch<RouteSettingsActivity>(intent).use {
             settle()
-            await("the helper") { scenario.text(R.id.tailcat_note) == context.getString(R.string.tailcat_rule_helper, "Mac") }
+            await("the helper") { compose.onAllNodes(hasTestTag(ROUTE_EDITOR_TAILCAT_NOTE) and hasText(context.getString(R.string.tailcat_rule_helper, "Mac"))).fetchSemanticsNodes().isNotEmpty() }
         }
     }
 

@@ -94,6 +94,8 @@ class SettingsFragment : ComposeToolbarFragment() {
         // An open search, even a blank one, closes first: a page has no search, and Back must close the page.
         fun open(pageKey: String, setting: String? = null) {
             query = null
+            // Routing options are a page of the Routing screen.
+            if (pageKey == ROUTING_OPTIONS) return (requireActivity() as MainActivity).showRoutingSetting(setting)
             highlight = setting
             page = pageKey
         }
@@ -142,34 +144,10 @@ class SettingsFragment : ComposeToolbarFragment() {
 
                     RESULTS -> SearchResults(text, padding) { open(it.pageKey, it.key) }
 
-                    else -> SettingsPage(target, highlight, padding) { highlight = null }
+                    else -> behavior.Page(target, highlight, padding) { highlight = null }
                 }
             }
             behavior.Dialog()
-        }
-    }
-
-    @Composable
-    private fun SettingsPage(key: String, highlight: String?, padding: PaddingValues, onHighlighted: () -> Unit) {
-        val context = LocalContext.current
-        val items = remember(key) {
-            val unavailable = SettingsPages.unavailableKeys()
-            readSettingsSchema(context, SettingsPages.byKey.getValue(key)).filter { it.key !in unavailable }
-        }
-        val shown = items.filter { behavior.visible(it) }
-        val list = rememberLazyListState()
-        var flashing by remember { mutableStateOf<String?>(null) }
-        // Keyed, so a row that shows above meanwhile (the simulated-location removal) leaves the flashing one in view.
-        SettingsList(shown, list, padding, { it.key ?: "category ${it.title}" }) { behavior.Row(it, it.key != null && it.key == flashing) }
-        // A row hidden here, such as one this Android lacks, is skipped. Shown, it comes into view and flashes for a second.
-        LaunchedEffect(highlight) {
-            val index = shown.indexOfFirst { it.key == highlight }
-            if (highlight == null || index < 0) return@LaunchedEffect
-            list.scrollToItem(index)
-            flashing = highlight
-            delay(1000)
-            flashing = null
-            onHighlighted()
         }
     }
 

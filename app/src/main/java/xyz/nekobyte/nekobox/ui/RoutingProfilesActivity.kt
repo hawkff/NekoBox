@@ -1,59 +1,124 @@
 package xyz.nekobyte.nekobox.ui
 
 import android.os.Bundle
-import android.view.Menu
-import android.view.MenuItem
-import android.view.ViewGroup
 import android.widget.EditText
+import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.appcompat.widget.PopupMenu
-import androidx.appcompat.widget.Toolbar
-import androidx.core.view.isVisible
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.pluralStringResource
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
 import androidx.lifecycle.lifecycleScope
-import androidx.recyclerview.widget.RecyclerView
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
-import com.google.android.material.snackbar.Snackbar
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import xyz.nekobyte.nekobox.NekoBox
 import xyz.nekobyte.nekobox.R
-import xyz.nekobyte.nekobox.database.DataStore
 import xyz.nekobyte.nekobox.database.RoutingProfiles
-import xyz.nekobyte.nekobox.databinding.LayoutRoutingProfilesBinding
-import xyz.nekobyte.nekobox.databinding.LayoutTwoLineItemBinding
-import xyz.nekobyte.nekobox.ktx.FixedLinearLayoutManager
 import xyz.nekobyte.nekobox.ktx.Logs
 import xyz.nekobyte.nekobox.ktx.onMainDispatcher
 import xyz.nekobyte.nekobox.ktx.readTextBounded
 import xyz.nekobyte.nekobox.ktx.readableMessage
 import xyz.nekobyte.nekobox.ktx.runOnDefaultDispatcher
+import xyz.nekobyte.nekobox.ui.compose.BarButton
+import xyz.nekobyte.nekobox.ui.compose.NekoScaffold
+import xyz.nekobyte.nekobox.ui.compose.NekoTheme
 
+/**
+ * Routing profiles: saved sets of rules, DNS and split tunneling settings, the user's own and those subscriptions
+ * bring. A profile's menu switches to it, renames, exports or removes it; the bar saves the current setup as a profile
+ * and imports one from the clipboard or a file.
+ */
 class RoutingProfilesActivity : ThemedActivity() {
     private companion object {
         // Only between onStart and onStop, so no screen is held after it hides.
         var shown: RoutingProfilesActivity? = null
     }
 
-    private lateinit var binding: LayoutRoutingProfilesBinding
-    private val adapter = ProfileAdapter()
+    // Null until the first read.
+    private var profiles by mutableStateOf<List<RoutingProfiles.Profile>?>(null)
+    private var loading: Job? = null
     private var pendingExport: RoutingProfiles.Profile? = null
+
+    override fun canSwipeBack() = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        binding = LayoutRoutingProfilesBinding.inflate(layoutInflater)
-        setContentView(binding.root)
-
-        setSupportActionBar(findViewById<Toolbar>(R.id.toolbar))
-        supportActionBar?.apply {
-            setTitle(R.string.routing_profiles)
-            setDisplayHomeAsUpEnabled(true)
-            setHomeAsUpIndicator(R.drawable.ic_close)
+        setContent {
+            NekoTheme {
+                NekoScaffold(
+                    stringResource(R.string.routing_profiles),
+                    {},
+                    0.dp,
+                    onUp = ::finish,
+                    upIcon = R.drawable.ic_close,
+                    upDescription = stringResource(R.string.close),
+                    liveGlass = false,
+                    actions = { glass ->
+                        BarButton(R.drawable.ic_note_add, stringResource(R.string.routing_profile_save_current), ::saveCurrent, glass = glass)
+                        var open by remember { mutableStateOf(false) }
+                        Box {
+                            BarButton(R.drawable.ic_more_vert, stringResource(R.string.more_options), { open = true }, glass = glass)
+                            DropdownMenu(open, { open = false }) {
+                                DropdownMenuItem({ Text(stringResource(R.string.action_import)) }, {
+                                    open = false
+                                    importText(NekoBox.getClipboardText())
+                                })
+                                DropdownMenuItem({ Text(stringResource(R.string.action_import_file)) }, {
+                                    open = false
+                                    importFile.launch("*/*")
+                                })
+                            }
+                        }
+                    },
+                ) { padding ->
+                    // Apply stays in view under the top bar while changes are pending and the VPN runs, as on Split tunneling.
+                    val offered = rememberApplyOffered()
+                    var barHeight by remember { mutableStateOf(0.dp) }
+                    val top = padding.calculateTopPadding()
+                    Box(Modifier.fillMaxSize()) {
+                        profiles?.let { ProfileList(it, top + if (offered) barHeight else 0.dp, padding.calculateBottomPadding()) }
+                        if (offered) {
+                            val density = LocalDensity.current
+                            ApplyReloadBar(Modifier.padding(top = top).testTag(APPLY_BAR).onSizeChanged { barHeight = with(density) { it.height.toDp() } }) {
+                                if (!isFinishing && !isDestroyed) snackbar(R.string.service_failed).show()
+                            }
+                        }
+                    }
+                }
+            }
         }
-        binding.recyclerView.layoutManager = FixedLinearLayoutManager(binding.recyclerView)
-        binding.recyclerView.adapter = adapter
-        binding.emptySave.setOnClickListener { saveCurrent() }
     }
 
     // The list is read whenever the screen shows: a subscription update or an import begun on a screen since rebuilt
@@ -61,7 +126,7 @@ class RoutingProfilesActivity : ThemedActivity() {
     override fun onStart() {
         super.onStart()
         shown = this
-        adapter.reload()
+        reload()
     }
 
     override fun onStop() {
@@ -69,28 +134,73 @@ class RoutingProfilesActivity : ThemedActivity() {
         super.onStop()
     }
 
-    override fun snackbarInternal(text: CharSequence): Snackbar = Snackbar.make(binding.coordinator, text, Snackbar.LENGTH_LONG)
+    // Stored profiles can be megabytes of JSON: they are read off the main thread, and only the latest read shows.
+    private fun reload() {
+        loading?.cancel()
+        loading = lifecycleScope.launch { profiles = withContext(Dispatchers.Default) { RoutingProfiles.list() } }
+    }
 
-    override fun onCreateOptionsMenu(menu: Menu): Boolean {
-        menuInflater.inflate(R.menu.routing_profiles_menu, menu)
-        return true
+    @Composable
+    private fun ProfileList(profiles: List<RoutingProfiles.Profile>, top: Dp, bottom: Dp) {
+        val active = RoutingProfiles.activeId
+        LazyColumn(
+            Modifier.fillMaxSize().testTag(ROUTING_PROFILES_LIST),
+            contentPadding = PaddingValues(top = top, bottom = bottom),
+        ) {
+            if (profiles.isEmpty()) {
+                item {
+                    Column(Modifier.fillMaxWidth().padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                        Text(stringResource(R.string.routing_profiles_empty), style = MaterialTheme.typography.bodyMedium)
+                        FilledTonalButton(::saveCurrent, Modifier.padding(top = 16.dp)) { Text(stringResource(R.string.routing_profile_save_current)) }
+                    }
+                }
+            }
+            items(profiles, { it.id }) { ProfileRow(it, it.id == active) }
+        }
+    }
+
+    // A tap anywhere on the row opens its menu, as the button at its end does.
+    @Composable
+    private fun ProfileRow(profile: RoutingProfiles.Profile, active: Boolean) {
+        var open by remember { mutableStateOf(false) }
+        val rules = pluralStringResource(R.plurals.routing_profile_rules, profile.ruleCount, profile.ruleCount)
+        Row(
+            Modifier.fillMaxWidth().heightIn(min = 64.dp).clickable { open = true }.padding(start = 16.dp, end = 4.dp).testTag(ROUTING_PROFILE),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Column(Modifier.weight(1f).padding(vertical = 8.dp)) {
+                Text(profile.name, style = MaterialTheme.typography.titleMedium)
+                Text(if (active) stringResource(R.string.routing_profile_active, rules) else rules, color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium)
+            }
+            Box {
+                IconButton({ open = true }) { Icon(painterResource(R.drawable.ic_more_vert), stringResource(R.string.more_options)) }
+                DropdownMenu(open, { open = false }) {
+                    val entries = listOfNotNull(
+                        (R.string.routing_profile_switch to { switchTo(profile) }).takeIf { !active },
+                        R.string.routing_profile_rename to { rename(profile) },
+                        R.string.action_export_clipboard to { copyLink(profile) },
+                        R.string.action_export_file to {
+                            pendingExport = profile
+                            exportFile.launch("routing-${profile.name}.json")
+                        },
+                        R.string.delete to { confirmDelete(profile) },
+                    )
+                    for ((text, action) in entries) {
+                        DropdownMenuItem({ Text(stringResource(text)) }, {
+                            open = false
+                            action()
+                        })
+                    }
+                }
+            }
+        }
     }
 
     private fun saveCurrent() = askName(getString(R.string.routing_profile_save_current), "") { name ->
         runOnDefaultDispatcher {
             RoutingProfiles.saveLiveAs(name)
-            onMainDispatcher { shown?.adapter?.reload() }
+            onMainDispatcher { shown?.reload() }
         }
-    }
-
-    override fun onOptionsItemSelected(item: MenuItem): Boolean {
-        when (item.itemId) {
-            R.id.action_save_current -> saveCurrent()
-            R.id.action_import_file -> importFile.launch("*/*")
-            R.id.action_import_clipboard -> importText(NekoBox.getClipboardText())
-            else -> return super.onOptionsItemSelected(item)
-        }
-        return true
     }
 
     private val importFile = registerForActivityResult(ActivityResultContracts.GetContent()) { uri ->
@@ -150,12 +260,9 @@ class RoutingProfilesActivity : ThemedActivity() {
         runOnDefaultDispatcher {
             val stored = runCatching { RoutingProfiles.store(candidate) }.onFailure { Logs.w(it) }.getOrNull()
             onMainDispatcher {
+                if (stored?.id == RoutingProfiles.activeId) ServiceReload.changed()
                 // The screen showing now, which an import that outlived its own screen reaches too.
-                val screen = shown ?: return@onMainDispatcher
-                screen.adapter.reload()
-                if (stored?.id == RoutingProfiles.activeId && DataStore.serviceState.started) {
-                    screen.snackbar(R.string.need_reload).setAction(R.string.apply) { NekoBox.reloadService() }.show()
-                }
+                shown?.reload()
             }
         }
     }
@@ -191,95 +298,40 @@ class RoutingProfilesActivity : ThemedActivity() {
     private fun switchTo(profile: RoutingProfiles.Profile) {
         runOnDefaultDispatcher {
             RoutingProfiles.switchTo(profile.id)
-            onMainDispatcher {
-                val screen = shown ?: return@onMainDispatcher
-                screen.adapter.reload()
-                if (DataStore.serviceState.started) {
-                    screen.snackbar(R.string.need_reload).setAction(R.string.apply) { NekoBox.reloadService() }.show()
+            ServiceReload.changed()
+            onMainDispatcher { shown?.reload() }
+        }
+    }
+
+    private fun rename(profile: RoutingProfiles.Profile) = askName(getString(R.string.routing_profile_rename), profile.name) { name ->
+        runOnDefaultDispatcher {
+            RoutingProfiles.rename(profile.id, name)
+            onMainDispatcher { shown?.reload() }
+        }
+    }
+
+    private fun copyLink(profile: RoutingProfiles.Profile) = runOnDefaultDispatcher {
+        val link = (RoutingProfiles.exportable(profile.id) ?: profile).toLink()
+        onMainDispatcher {
+            snackbar(if (NekoBox.trySetPrimaryClip(link)) R.string.action_export_msg else R.string.action_export_err).show()
+        }
+    }
+
+    private fun confirmDelete(profile: RoutingProfiles.Profile) {
+        MaterialAlertDialogBuilder(this)
+            .setTitle(R.string.confirm)
+            .setMessage(getString(R.string.routing_profile_delete_message, profile.name))
+            .setPositiveButton(R.string.yes) { _, _ ->
+                runOnDefaultDispatcher {
+                    RoutingProfiles.delete(profile.id)
+                    onMainDispatcher { shown?.reload() }
                 }
             }
-        }
-    }
-
-    private fun showMenu(anchor: android.view.View, profile: RoutingProfiles.Profile) {
-        PopupMenu(this, anchor).apply {
-            menuInflater.inflate(R.menu.routing_profile_item_menu, menu)
-            menu.findItem(R.id.action_switch).isVisible = profile.id != RoutingProfiles.activeId
-            setOnMenuItemClickListener { item ->
-                when (item.itemId) {
-                    R.id.action_switch -> switchTo(profile)
-
-                    R.id.action_rename -> askName(getString(R.string.routing_profile_rename), profile.name) { name ->
-                        runOnDefaultDispatcher {
-                            RoutingProfiles.rename(profile.id, name)
-                            onMainDispatcher { shown?.adapter?.reload() }
-                        }
-                    }
-
-                    R.id.action_export_clipboard -> runOnDefaultDispatcher {
-                        val link = (RoutingProfiles.exportable(profile.id) ?: profile).toLink()
-                        onMainDispatcher {
-                            snackbar(if (NekoBox.trySetPrimaryClip(link)) R.string.action_export_msg else R.string.action_export_err).show()
-                        }
-                    }
-
-                    R.id.action_export -> {
-                        pendingExport = profile
-                        exportFile.launch("routing-${profile.name}.json")
-                    }
-
-                    R.id.action_delete -> MaterialAlertDialogBuilder(this@RoutingProfilesActivity)
-                        .setTitle(R.string.confirm)
-                        .setMessage(getString(R.string.routing_profile_delete_message, profile.name))
-                        .setPositiveButton(R.string.yes) { _, _ ->
-                            runOnDefaultDispatcher {
-                                RoutingProfiles.delete(profile.id)
-                                onMainDispatcher { shown?.adapter?.reload() }
-                            }
-                        }
-                        .setNegativeButton(R.string.no, null)
-                        .show()
-                }
-                true
-            }
-            show()
-        }
-    }
-
-    inner class ProfileAdapter : RecyclerView.Adapter<ProfileHolder>() {
-        private val profiles = ArrayList<RoutingProfiles.Profile>()
-        private var loading: Job? = null
-
-        // Stored profiles can be megabytes of JSON: they are read off the main thread, and only the latest read shows.
-        fun reload() {
-            loading?.cancel()
-            loading = lifecycleScope.launch {
-                val fresh = withContext(Dispatchers.Default) { RoutingProfiles.list() }
-                profiles.clear()
-                profiles.addAll(fresh)
-                notifyDataSetChanged()
-                binding.empty.isVisible = profiles.isEmpty()
-            }
-        }
-
-        override fun onCreateViewHolder(parent: ViewGroup, viewType: Int) = ProfileHolder(LayoutTwoLineItemBinding.inflate(layoutInflater, parent, false))
-
-        override fun getItemCount() = profiles.size
-
-        override fun onBindViewHolder(holder: ProfileHolder, position: Int) = holder.bind(profiles[position])
-    }
-
-    inner class ProfileHolder(private val binding: LayoutTwoLineItemBinding) : RecyclerView.ViewHolder(binding.root) {
-        fun bind(profile: RoutingProfiles.Profile) {
-            binding.title.text = profile.name
-            val rules = resources.getQuantityString(R.plurals.routing_profile_rules, profile.ruleCount, profile.ruleCount)
-            binding.summary.text = if (profile.id == RoutingProfiles.activeId) {
-                getString(R.string.routing_profile_active, rules)
-            } else {
-                rules
-            }
-            binding.root.setOnClickListener { showMenu(binding.more, profile) }
-            binding.more.setOnClickListener { showMenu(it, profile) }
-        }
+            .setNegativeButton(R.string.no, null)
+            .show()
     }
 }
+
+/** Test tags of Routing profiles: the list and each profile's row. */
+const val ROUTING_PROFILES_LIST = "routing_profiles_list"
+const val ROUTING_PROFILE = "routing_profile"

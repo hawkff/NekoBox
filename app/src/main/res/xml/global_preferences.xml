@@ -25,11 +25,13 @@
         app:summary="@string/settings_protection_summary"
         app:title="@string/settings_protection" />
 
+    <!-- Routing options: a page of the Routing screen, which the search opens there. -->
     <PreferenceScreen
         app:icon="@drawable/ic_alt_route"
+        app:isPreferenceVisible="false"
         app:key="screen_route"
-        app:summary="@string/settings_route_summary"
-        app:title="@string/settings_routing" />
+        app:summary="@string/routing_options_summary"
+        app:title="@string/routing_options" />
 
     <PreferenceScreen
         app:icon="@drawable/ic_dns"

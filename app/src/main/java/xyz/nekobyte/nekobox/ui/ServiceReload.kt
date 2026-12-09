@@ -32,6 +32,7 @@ import xyz.nekobyte.nekobox.NekoBox
 import xyz.nekobyte.nekobox.R
 import xyz.nekobyte.nekobox.bg.BaseService
 import xyz.nekobyte.nekobox.database.DataStore
+import xyz.nekobyte.nekobox.database.RoutingProfiles
 import xyz.nekobyte.nekobox.database.preference.OnPreferenceDataStoreChangeListener
 import xyz.nekobyte.nekobox.ktx.Logs
 import xyz.nekobyte.nekobox.ktx.onMainDispatcher
@@ -39,7 +40,7 @@ import xyz.nekobyte.nekobox.ktx.runOnDefaultDispatcher
 import java.util.concurrent.atomic.AtomicBoolean
 
 /**
- * Whether split tunneling changes wait for Apply, from plain events: writes, an Apply, and the service's states as any
+ * Whether changes wait for Apply, from plain events: writes, an Apply, and the service's states as any
  * connection hears them. A write marks only while the service runs (a stopped one reads the settings as they are when it
  * starts). An Apply while it runs covers the writes made so far and starts a reload: the service stops and connects
  * again. Until it has, a Connected is the connection it replaces (ignored), its Stopped clears only if nothing was
@@ -92,18 +93,18 @@ internal class ApplyPending(private var running: Boolean = false) {
 }
 
 /**
- * Split tunneling (on or off, its mode, its apps) changed while the VPN runs and is not applied yet, for the whole app
- * ([ApplyPending] keeps it). Only a write marks it, as the store takes the write; an Apply or a stop clears it. The
- * service's state is DataStore.serviceState, which every connection to the service writes. Screens offer Apply from
- * these and never change them.
+ * A change the running VPN takes only on a reload, made and not applied yet, for the whole app ([ApplyPending] keeps it):
+ * split tunneling (on or off, its mode, its apps) and Global mode as the store takes their writes, anything else when
+ * its screen calls [changed]. An Apply or a stop clears it. The service's state is DataStore.serviceState, which every
+ * connection to the service writes. Screens offer Apply in a bar from these, never in a message an Undo could share.
  */
-object SplitTunnelingReload : OnPreferenceDataStoreChangeListener {
+object ServiceReload : OnPreferenceDataStoreChangeListener {
     private val unapplied = MutableStateFlow(false)
     val pending: StateFlow<Boolean> = unapplied.asStateFlow()
 
     private var state = ApplyPending()
 
-    private val keys = setOf(Key.PROXY_APPS, Key.BYPASS_MODE, Key.INDIVIDUAL)
+    private val keys = setOf(Key.PROXY_APPS, Key.BYPASS_MODE, Key.INDIVIDUAL, Key.GLOBAL_MODE)
     private val watching = AtomicBoolean()
 
     // Each event under one lock, the flow following.
@@ -121,8 +122,11 @@ object SplitTunnelingReload : OnPreferenceDataStoreChangeListener {
     }
 
     override fun onPreferenceDataStoreChanged(store: PreferenceDataStore, key: String) {
-        if (key in keys) event { written() }
+        if (key in keys) changed()
     }
+
+    /** A change the running VPN reads only when it reloads was written; from any thread. */
+    fun changed() = event { written() }
 
     /** Forgets everything pending, as a fresh process starts. */
     @VisibleForTesting
@@ -132,15 +136,19 @@ object SplitTunnelingReload : OnPreferenceDataStoreChangeListener {
     }
 
     /**
-     * Drains the settings writes (the store's ordered disk queue, up to the last write marked) and reloads the VPN; what
-     * was written meanwhile stays pending.
+     * Waits for a routing profile switch or import under way, drains the settings writes (the store's ordered disk queue,
+     * up to the last write marked) and reloads the VPN; what was written meanwhile stays pending.
      */
     suspend fun apply() {
-        // A service stopped meanwhile reads everything when it starts: nothing to apply.
-        val covered = event { applying() } ?: return
-        DataStore.configurationStore.awaitWrites()
-        NekoBox.reloadService()
-        event { applied(covered) }
+        // A profile writes its settings before its rules: a reload in between would pair the new settings with the old
+        // rules. None runs from before the drain until the reload is sent; one after marks its own change.
+        RoutingProfiles.withLiveSettled {
+            // A service stopped meanwhile reads everything when it starts: nothing to apply.
+            val covered = event { applying() } ?: return@withLiveSettled
+            DataStore.configurationStore.awaitWrites()
+            NekoBox.reloadService()
+            event { applied(covered) }
+        }
     }
 
     /** Apply from a screen: [failed] runs on the main thread when it could not be done; the change stays pending. */
@@ -154,28 +162,29 @@ object SplitTunnelingReload : OnPreferenceDataStoreChangeListener {
     }
 }
 
-/** Whether Apply is to be offered now: split tunneling changes pending while the VPN runs, as the state goes. */
+/** Whether Apply is to be offered now: changes pending while the VPN runs, as the state goes. */
 @Composable
 fun rememberApplyOffered(): Boolean {
-    val pending by SplitTunnelingReload.pending.collectAsState()
+    val pending by ServiceReload.pending.collectAsState()
     val service by DataStore.serviceStates.collectAsState()
     return pending && service.canStop
 }
 
 /**
- * The pending split tunneling changes and their Apply, as a bar that stays while it is offered ([rememberApplyOffered]):
- * no message takes its place. [onFailed] tells that Apply could not be done; the changes stay pending.
+ * The pending changes and their Apply, as a bar that stays while it is offered
+ * ([rememberApplyOffered]): no message takes its place. [onFailed] tells that Apply could not be done; the changes stay
+ * pending.
  */
 @Composable
 fun ApplyReloadBar(modifier: Modifier, onFailed: () -> Unit) {
     Surface(modifier.fillMaxWidth().semantics { liveRegion = LiveRegionMode.Polite }, color = MaterialTheme.colorScheme.surfaceContainerHigh, shadowElevation = 3.dp) {
         Row(Modifier.heightIn(min = 56.dp).padding(start = 16.dp, end = 8.dp), verticalAlignment = Alignment.CenterVertically) {
             Text(stringResource(R.string.need_reload), Modifier.weight(1f).padding(vertical = 8.dp), style = MaterialTheme.typography.bodyMedium)
-            TextButton({ SplitTunnelingReload.applyFrom(onFailed) }) { Text(stringResource(R.string.apply)) }
+            TextButton({ ServiceReload.applyFrom(onFailed) }) { Text(stringResource(R.string.apply)) }
         }
     }
 }
 
-/** Test tags of the Apply bar on Split tunneling and on the drawer's screens. */
+/** Test tags of the Apply bar on the screens of their own window, and on the drawer's screens. */
 const val APPLY_BAR = "apply_bar"
 const val HOME_APPLY_BAR = "home_apply_bar"

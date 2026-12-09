@@ -7,15 +7,19 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.os.Build
-import android.os.Handler
-import android.os.Looper
 import android.provider.Settings
 import android.widget.Toast
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -25,13 +29,16 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.core.app.ActivityCompat
+import androidx.fragment.app.Fragment
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import xyz.nekobyte.nekobox.Key
@@ -124,11 +131,11 @@ private const val STAGE = "/"
 private const val MTU_CUSTOM = "custom"
 
 /**
- * What each setting of the Settings screen does besides being saved, by its key: what it asks first, what it changes at
- * once, how it reads and when it shows. Rows come from the Settings files ([SettingItem]); values come from the store as
- * it changes, also from another process or a restore.
+ * What each setting of the Settings screen, and of Routing's options, does besides being saved, by its key: what it asks
+ * first, what it changes at once, how it reads and when it shows. Rows come from the Settings files ([SettingItem]);
+ * values come from the store as it changes, also from another process or a restore.
  */
-internal class SettingsBehavior(private val fragment: SettingsFragment) {
+internal class SettingsBehavior(private val fragment: Fragment) {
     private val context: Context get() = fragment.requireContext()
     private val store get() = DataStore.configurationStore
 
@@ -191,8 +198,14 @@ internal class SettingsBehavior(private val fragment: SettingsFragment) {
     @Composable
     fun visible(item: SettingItem): Boolean = when (item.key) {
         Key.GPS_SPOOFING_REMOVE -> mayRemain()
+
         Key.RULES_GEOSITE_URL, Key.RULES_GEOIP_URL -> stored(Key.RULES_PROVIDER) { DataStore.rulesProvider } == 4
+
         Key.CHECK_UPDATES -> AppUpdates.checksReleases
+
+        // On the Routing screen above its options page.
+        Key.PROXY_APPS -> false
+
         else -> item.visible
     }
 
@@ -201,6 +214,35 @@ internal class SettingsBehavior(private val fragment: SettingsFragment) {
     private fun mayRemain(): Boolean {
         val context = LocalContext.current
         return produceState(false, systemReads) { value = withContext(Dispatchers.Default) { LocationSpoofing.mayRemain(context) } }.value
+    }
+
+    /**
+     * The page of the hub row [key]: its rows as they show here. A [highlight]ed setting, such as a search result's, comes
+     * into view and flashes for a second, then [onHighlighted] runs; one hidden here, as one this Android lacks, is skipped.
+     */
+    @Composable
+    fun Page(key: String, highlight: String?, padding: PaddingValues, onHighlighted: () -> Unit) {
+        val context = LocalContext.current
+        val items = remember(key) {
+            val unavailable = SettingsPages.unavailableKeys()
+            readSettingsSchema(context, SettingsPages.byKey.getValue(key)).filter { it.key !in unavailable }
+        }
+        val shown = items.filter { visible(it) }
+        val list = rememberLazyListState()
+        var flashing by remember { mutableStateOf<String?>(null) }
+        // Keyed, so a row that shows above meanwhile (the simulated-location removal) leaves the flashing one in view.
+        LazyColumn(Modifier.fillMaxSize().testTag(SETTINGS_LIST), list, padding) {
+            items(shown, { it.key ?: "category ${it.title}" }) { Row(it, it.key != null && it.key == flashing) }
+        }
+        LaunchedEffect(highlight) {
+            val index = shown.indexOfFirst { it.key == highlight }
+            if (highlight == null || index < 0) return@LaunchedEffect
+            list.scrollToItem(index)
+            flashing = highlight
+            delay(1000)
+            flashing = null
+            onHighlighted()
+        }
     }
 
     @Composable
@@ -225,7 +267,7 @@ internal class SettingsBehavior(private val fragment: SettingsFragment) {
 
             SettingKind.TWO_TARGET_SWITCH -> TwoTargetSwitchRow(
                 item.title,
-                item.summary,
+                summary(item, value),
                 icon,
                 value as Boolean,
                 { change(item, it) },
@@ -298,6 +340,17 @@ internal class SettingsBehavior(private val fragment: SettingsFragment) {
             )
 
             Key.MTU -> return value as String
+
+            // Which apps use the VPN, counted.
+            Key.PROXY_APPS -> {
+                val count = stored(Key.INDIVIDUAL) { DataStore.individual }.lines().count { it.isNotBlank() }
+                val bypass = stored(Key.BYPASS_MODE) { DataStore.bypass }
+                return when {
+                    value != true -> stringResource(R.string.split_tunneling_off)
+                    bypass -> pluralStringResource(R.plurals.split_tunneling_skip, count, count)
+                    else -> pluralStringResource(R.plurals.split_tunneling_only, count, count)
+                }
+            }
 
             // The hosts list can be long: its entries are counted, comment lines left out.
             Key.DNS_HOSTS -> {
@@ -560,18 +613,19 @@ internal class SettingsBehavior(private val fragment: SettingsFragment) {
                 systemChanged()
             }
 
-            // The switch only toggles, both ways; turning it on with no apps chosen opens the list to pick some.
+            // The switch only toggles, both ways; turning it on with no apps chosen opens the list to pick some. A running
+            // VPN takes it on Apply, which ServiceReload offers for every change of the apps that use it.
             Key.PROXY_APPS -> if (value == true) {
                 DataStore.dirty = true
                 if (DataStore.individual.isBlank()) openAppList()
             }
 
             // Spoofing stops at once, the VPN staying connected; it starts with the next reload.
-            Key.GPS_SPOOFING -> if (value == false) context.sendBroadcast(Intent(context, LocationTurnOffReceiver::class.java)) else fragment.needReload()
+            Key.GPS_SPOOFING -> if (value == false) context.sendBroadcast(Intent(context, LocationTurnOffReceiver::class.java)) else ServiceReload.changed()
 
             Key.TRUST_USER_CERTIFICATES, Key.LOG_LEVEL -> fragment.needRestart()
 
-            in RELOADS -> fragment.needReload()
+            in RELOADS -> ServiceReload.changed()
         }
     }
 
@@ -715,7 +769,7 @@ internal class SettingsBehavior(private val fragment: SettingsFragment) {
             val relativeCache = File(cacheDir.parentFile, "cache")
             if (relativeCache.exists() && relativeCache.isDirectory) clearDirFiles(relativeCache)
             Toast.makeText(context, R.string.clear_cache_success, Toast.LENGTH_SHORT).show()
-            Handler(Looper.getMainLooper()).postDelayed({ if (fragment.isAdded) fragment.needReload() }, 500)
+            ServiceReload.changed()
         } catch (e: Exception) {
             Toast.makeText(context, context.getString(R.string.clear_cache_failed, e.message), Toast.LENGTH_SHORT).show()
             Logs.w(e)
