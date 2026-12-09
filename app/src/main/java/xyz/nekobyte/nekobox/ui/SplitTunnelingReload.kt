@@ -39,13 +39,14 @@ import xyz.nekobyte.nekobox.ktx.runOnDefaultDispatcher
 import java.util.concurrent.atomic.AtomicBoolean
 
 /**
- * Whether split tunneling changes wait for Apply, from plain events: writes marked while the VPN runs, an Apply, and the
- * service's states as any connection hears them. An Apply covers the writes made so far and starts a reload: the
- * service stops and connects again. Until it has, a Connected is the connection it replaces (ignored), its Stopped clears
- * only if nothing was written after the Apply, and the Connected after that Stopped ends the reload. Outside a reload a
- * Stopped (the user's stop) clears: the next start reads the settings as they are. Not thread-safe; its owner locks.
+ * Whether split tunneling changes wait for Apply, from plain events: writes, an Apply, and the service's states as any
+ * connection hears them. A write marks only while the service runs (a stopped one reads the settings as they are when it
+ * starts). An Apply while it runs covers the writes made so far and starts a reload: the service stops and connects
+ * again. Until it has, a Connected is the connection it replaces (ignored), its Stopped clears only if nothing was
+ * written after the Apply, and the Connected after that Stopped ends the reload; a second Stopped instead is a real stop
+ * (the restart was canceled). Outside a reload a Stopped (the user's stop) clears. Not thread-safe; its owner locks.
  */
-internal class ApplyPending {
+internal class ApplyPending(private var running: Boolean = false) {
     var pending = false
         private set
 
@@ -58,12 +59,13 @@ internal class ApplyPending {
     private var reload: Reload? = null
 
     fun written() {
+        if (!running) return
         writes++
         pending = true
     }
 
-    /** An Apply is about to drain the writes: returns what it covers, for [applied]. */
-    fun applying(): Long = writes.also { reload = Reload(it) }
+    /** An Apply is about to drain the writes: what it covers, for [applied]; null with the service already stopped. */
+    fun applying(): Long? = if (running) writes.also { reload = Reload(it) } else null
 
     /** The Apply's reload is sent: done, unless something was written after it drained. */
     fun applied(covered: Long) {
@@ -71,10 +73,12 @@ internal class ApplyPending {
     }
 
     fun service(state: BaseService.State) {
+        running = state.canStop
         val reload = reload
         when (state) {
-            BaseService.State.Stopped -> if (reload == null) {
+            BaseService.State.Stopped -> if (reload == null || reload.sawStop) {
                 pending = false
+                this.reload = null
             } else {
                 reload.sawStop = true
                 if (writes == reload.covered) pending = false
@@ -103,9 +107,8 @@ object SplitTunnelingReload : OnPreferenceDataStoreChangeListener {
     private val watching = AtomicBoolean()
 
     // Each event under one lock, the flow following.
-    private fun event(change: ApplyPending.() -> Unit) = synchronized(this) {
-        state.change()
-        unapplied.value = state.pending
+    private fun <T> event(change: ApplyPending.() -> T): T = synchronized(this) {
+        state.change().also { unapplied.value = state.pending }
     }
 
     /** Marks the writes of the main process's settings store from now on, and follows the service's states. */
@@ -118,14 +121,13 @@ object SplitTunnelingReload : OnPreferenceDataStoreChangeListener {
     }
 
     override fun onPreferenceDataStoreChanged(store: PreferenceDataStore, key: String) {
-        // A stopped VPN reads the settings as they are when it starts.
-        if (key in keys && DataStore.serviceState.canStop) event { written() }
+        if (key in keys) event { written() }
     }
 
     /** Forgets everything pending, as a fresh process starts. */
     @VisibleForTesting
     internal fun reset() = synchronized(this) {
-        state = ApplyPending()
+        state = ApplyPending(DataStore.serviceState.canStop)
         unapplied.value = false
     }
 
@@ -134,8 +136,8 @@ object SplitTunnelingReload : OnPreferenceDataStoreChangeListener {
      * was written meanwhile stays pending.
      */
     suspend fun apply() {
-        var covered = 0L
-        event { covered = applying() }
+        // A service stopped meanwhile reads everything when it starts: nothing to apply.
+        val covered = event { applying() } ?: return
         DataStore.configurationStore.awaitWrites()
         NekoBox.reloadService()
         event { applied(covered) }
