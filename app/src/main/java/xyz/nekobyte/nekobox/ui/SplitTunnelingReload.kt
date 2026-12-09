@@ -1,5 +1,6 @@
 package xyz.nekobyte.nekobox.ui
 
+import androidx.annotation.VisibleForTesting
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
@@ -38,55 +39,94 @@ import xyz.nekobyte.nekobox.ktx.runOnDefaultDispatcher
 import java.util.concurrent.atomic.AtomicBoolean
 
 /**
- * Split tunneling (on or off, its mode, its apps) changed while the VPN runs and is not applied yet, for the whole app.
- * Only a write marks it, as the store takes the write; only a finished Apply or a stopped service clears it. The service's
- * state is DataStore.serviceState, as any connection hears it. Screens offer Apply from these and never change them.
+ * Whether split tunneling changes wait for Apply, from plain events: writes marked while the VPN runs, an Apply, and the
+ * service's states as any connection hears them. An Apply covers the writes made so far and starts a reload: the
+ * service stops and connects again. Until it has, a Connected is the connection it replaces (ignored), its Stopped clears
+ * only if nothing was written after the Apply, and the Connected after that Stopped ends the reload. Outside a reload a
+ * Stopped (the user's stop) clears: the next start reads the settings as they are. Not thread-safe; its owner locks.
+ */
+internal class ApplyPending {
+    var pending = false
+        private set
+
+    // Writes marked so far.
+    private var writes = 0L
+
+    // An Apply's reload under way: the writes it covers, and whether the service has stopped for it yet.
+    private class Reload(val covered: Long, var sawStop: Boolean = false)
+
+    private var reload: Reload? = null
+
+    fun written() {
+        writes++
+        pending = true
+    }
+
+    /** An Apply is about to drain the writes: returns what it covers, for [applied]. */
+    fun applying(): Long = writes.also { reload = Reload(it) }
+
+    /** The Apply's reload is sent: done, unless something was written after it drained. */
+    fun applied(covered: Long) {
+        if (writes == covered) pending = false
+    }
+
+    fun service(state: BaseService.State) {
+        val reload = reload
+        when (state) {
+            BaseService.State.Stopped -> if (reload == null) {
+                pending = false
+            } else {
+                reload.sawStop = true
+                if (writes == reload.covered) pending = false
+            }
+
+            BaseService.State.Connected -> if (reload?.sawStop == true) this.reload = null
+
+            else -> Unit
+        }
+    }
+}
+
+/**
+ * Split tunneling (on or off, its mode, its apps) changed while the VPN runs and is not applied yet, for the whole app
+ * ([ApplyPending] keeps it). Only a write marks it, as the store takes the write; an Apply or a stop clears it. The
+ * service's state is DataStore.serviceState, which every connection to the service writes. Screens offer Apply from
+ * these and never change them.
  */
 object SplitTunnelingReload : OnPreferenceDataStoreChangeListener {
     private val unapplied = MutableStateFlow(false)
     val pending: StateFlow<Boolean> = unapplied.asStateFlow()
 
-    // Writes marked so far, so an Apply clears only what it drained.
-    private var writes = 0L
-
-    // The writes an Apply's reload covers, until the service is connected again: a stop on the way (the reload's own)
-    // clears only those, not a write the restarted service may not have read.
-    private var reloading: Long? = null
+    private var state = ApplyPending()
 
     private val keys = setOf(Key.PROXY_APPS, Key.BYPASS_MODE, Key.INDIVIDUAL)
     private val watching = AtomicBoolean()
 
-    /** Marks the writes of the main process's settings store from now on, and clears what a stopped service leaves. */
+    // Each event under one lock, the flow following.
+    private fun event(change: ApplyPending.() -> Unit) = synchronized(this) {
+        state.change()
+        unapplied.value = state.pending
+    }
+
+    /** Marks the writes of the main process's settings store from now on, and follows the service's states. */
     @OptIn(DelicateCoroutinesApi::class)
     fun watch() {
         DataStore.configurationStore.registerChangeListener(this)
         if (watching.getAndSet(true)) return
-        // Unconfined: cleared in the thread that hears the stop, before anything reads it.
-        GlobalScope.launch(Dispatchers.Unconfined) {
-            DataStore.serviceStates.collect {
-                when (it) {
-                    BaseService.State.Stopped -> stopped()
-                    BaseService.State.Connected -> synchronized(this@SplitTunnelingReload) { reloading = null }
-                    else -> Unit
-                }
-            }
-        }
+        // Unconfined: each state handled in the thread that sets it, before the next, none skipped.
+        GlobalScope.launch(Dispatchers.Unconfined) { DataStore.serviceStates.collect { event { service(it) } } }
     }
 
     override fun onPreferenceDataStoreChanged(store: PreferenceDataStore, key: String) {
-        if (key !in keys) return
-        synchronized(this) {
-            // A stopped VPN reads the settings as they are when it starts.
-            if (!DataStore.serviceState.canStop) return
-            writes++
-            unapplied.value = true
-        }
+        // A stopped VPN reads the settings as they are when it starts.
+        if (key in keys && DataStore.serviceState.canStop) event { written() }
     }
 
-    /** The VPN stopped: its next start reads the settings as they are, all of them but those after an Apply's drain. */
-    fun stopped() = synchronized(this) {
-        if (writes <= (reloading ?: writes)) unapplied.value = false
-        reloading = null
+    /** Forgets everything pending, as a fresh process starts. */
+    @VisibleForTesting
+    internal fun reset() = synchronized(this) {
+        state = ApplyPending()
+        unapplied.value = false
     }
 
     /**
@@ -94,10 +134,11 @@ object SplitTunnelingReload : OnPreferenceDataStoreChangeListener {
      * was written meanwhile stays pending.
      */
     suspend fun apply() {
-        val drained = synchronized(this) { writes.also { reloading = it } }
+        var covered = 0L
+        event { covered = applying() }
         DataStore.configurationStore.awaitWrites()
         NekoBox.reloadService()
-        synchronized(this) { if (writes == drained) unapplied.value = false }
+        event { applied(covered) }
     }
 
     /** Apply from a screen: [failed] runs on the main thread when it could not be done; the change stays pending. */

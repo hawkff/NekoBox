@@ -100,7 +100,7 @@ class SplitTunnelingDeviceTest {
     @Before
     fun setUp() {
         saved = Saved(DataStore.proxyApps, DataStore.bypass, DataStore.individual, DataStore.routePackages, DataStore.serviceMode, DataStore.selectedProxy, DataStore.askForBackgroundUse)
-        SplitTunnelingReload.stopped()
+        SplitTunnelingReload.reset()
     }
 
     @After
@@ -113,7 +113,7 @@ class SplitTunnelingDeviceTest {
         DataStore.selectedProxy = saved.profile
         DataStore.askForBackgroundUse = saved.asking
         runBlocking(Dispatchers.IO) { DataStore.configurationStore.awaitWrites() }
-        SplitTunnelingReload.stopped()
+        SplitTunnelingReload.reset()
     }
 
     private val rows = hasTestTag(APP_ROW)
@@ -454,13 +454,20 @@ class SplitTunnelingDeviceTest {
         }
         settle()
         val bar = compose.onNode(hasTestTag(HOME_APPLY_BAR)).fetchSemanticsNode().positionInWindow.y
-        onMain {
-            val list = listOnScreen(id)!!
-            val row = checkNotNull(list.findViewHolderForAdapterPosition(list.adapter!!.itemCount - 1)) { "the last row is not laid out" }.itemView
-            val at = IntArray(2).also { row.getLocationInWindow(it) }
-            assertTrue("the last row ends at ${at[1] + row.height}, the bar starts at $bar", at[1] + row.height <= bar + 1)
-            if (dock) assertTrue("the connect button shows", (list.context as MainActivity).binding.fab.isShown)
+        // Measured once the row is there: a list being updated (as profiles' states come in) has none for a moment.
+        var end: Int? = null
+        await("the last row measured") {
+            onMain {
+                val list = listOnScreen(id)!!
+                val last = list.adapter!!.itemCount - 1
+                val row = list.findViewHolderForAdapterPosition(last)?.itemView
+                if (row == null) list.scrollToPosition(last)
+                end = row?.let { IntArray(2).also { at -> it.getLocationInWindow(at) }[1] + it.height }
+                if (dock) assertTrue("the connect button shows", (list.context as MainActivity).binding.fab.isShown)
+            }
+            end != null
         }
+        assertTrue("the last row ends at $end, the bar starts at $bar", end!! <= bar + 1)
     }
 
     // The list [id] that shows on screen, of the screen in front (a pager's pages beside it have the same id).

@@ -65,7 +65,7 @@ class SplitTunnelingActivityTest {
         ConfigBuilderTestEnv.reset()
         DataStore.liquidGlass = false
         running(false)
-        SplitTunnelingReload.stopped()
+        SplitTunnelingReload.reset()
         // The app's main process watches the store from its start; this test's application does not.
         SplitTunnelingReload.watch()
         install("com.example.browser", 10100)
@@ -76,7 +76,7 @@ class SplitTunnelingActivityTest {
     fun tearDown() {
         if (::controller.isInitialized && !controller.get().isDestroyed) controller.pause().stop().destroy()
         running(false)
-        SplitTunnelingReload.stopped()
+        SplitTunnelingReload.reset()
         DataStore.configurationStore.unregisterChangeListener(SplitTunnelingReload)
     }
 
@@ -227,7 +227,8 @@ class SplitTunnelingActivityTest {
         assertFalse(SplitTunnelingReload.pending.value)
         assertFalse(offered())
 
-        // The reloads restart the service, which any connection hears; a stop after that clears what is pending.
+        // The reload restarts the service, which any connection hears; a stop after that clears what is pending.
+        DataStore.serviceState = BaseService.State.Stopped
         DataStore.serviceState = BaseService.State.Connecting
         DataStore.serviceState = BaseService.State.Connected
         row("com.example.mail", 10101).performClick()

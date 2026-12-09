@@ -42,7 +42,7 @@ class SplitTunnelingListTest {
         shadowOf(app).declareComponentUnbindable(ComponentName(app, "androidx.room.MultiInstanceInvalidationService"))
         ConfigBuilderTestEnv.reset()
         DataStore.serviceState = BaseService.State.Stopped
-        SplitTunnelingReload.stopped()
+        SplitTunnelingReload.reset()
         SplitTunnelingReload.watch()
     }
 
@@ -50,7 +50,7 @@ class SplitTunnelingListTest {
     fun tearDown() {
         DataStore.configurationStore.unregisterChangeListener(SplitTunnelingReload)
         DataStore.serviceState = BaseService.State.Stopped
-        SplitTunnelingReload.stopped()
+        SplitTunnelingReload.reset()
     }
 
     // The local API writes the list after the screen read it and before it wrote its change: the API's write waits and
