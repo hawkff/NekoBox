@@ -19,9 +19,7 @@ import androidx.activity.addCallback
 import androidx.annotation.IdRes
 import androidx.appcompat.app.AlertDialog
 import androidx.compose.foundation.layout.consumeWindowInsets
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.testTag
 import androidx.core.app.ActivityCompat
 import androidx.core.app.NotificationManagerCompat
@@ -770,8 +768,12 @@ class MainActivity :
         if (state == BaseService.State.Connected) askForBackgroundUse()
     }
 
-    /** The height of the Apply bar while it shows, in pixels; 0 while it does not. Lists keep it clear at their end. */
-    val applyBarRoom = MutableStateFlow(0)
+    /**
+     * How far the Apply bar's top is from the bottom of the screen while it shows, in pixels, with the connect button and
+     * the stats bar where they are laid out (not slid away); 0 while it does not show. Lists keep that much clear at
+     * their end.
+     */
+    val applyBarReach = MutableStateFlow(0)
 
     // The room each list has taken for the Apply bar, so it can give it back exactly.
     private val applyBarRooms = WeakHashMap<View, Int>()
@@ -805,8 +807,11 @@ class MainActivity :
             val follow = {
                 following?.cancel()
                 following = lifecycleScope.launch {
-                    applyBarRoom.collect { room ->
-                        list.updatePadding(bottom = list.paddingBottom - applyBarRoomOf(list) + room)
+                    applyBarReach.collect { reach ->
+                        // Only what the list's own room (for the connect button, the navigation bar) leaves short.
+                        val own = list.paddingBottom - applyBarRoomOf(list)
+                        val room = maxOf(0, reach - own)
+                        list.updatePadding(bottom = own + room)
                         applyBarRooms[list] = room
                     }
                 }
@@ -837,23 +842,30 @@ class MainActivity :
         bar.setContent {
             NekoTheme {
                 if (rememberApplyOffered()) {
-                    ApplyReloadBar(Modifier.testTag(HOME_APPLY_BAR).onSizeChanged { applyBarRoom.value = it.height }) {
+                    ApplyReloadBar(Modifier.testTag(HOME_APPLY_BAR)) {
                         if (!isFinishing && !isDestroyed) snackbar(getString(R.string.service_failed)).show()
                     }
-                    DisposableEffect(Unit) { onDispose { applyBarRoom.value = 0 } }
                 }
             }
         }
         // A message on screen moves above the bar when it shows, and back when it goes.
-        lifecycleScope.launch { applyBarRoom.collect { lastSnackbar.get()?.takeIf { it.isShownOrQueued }?.let(::anchor) } }
+        lifecycleScope.launch { applyBarReach.collect { lastSnackbar.get()?.takeIf { it.isShownOrQueued }?.let(::anchor) } }
         // Follows the connect button and the stats bar as they show, hide and slide away.
         binding.coordinator.viewTreeObserver.addOnPreDrawListener {
             val nav = ViewCompat.getRootWindowInsets(bar)?.getInsets(WindowInsetsCompat.Type.navigationBars())?.bottom ?: 0
-            var limit = (binding.coordinator.height - nav).toFloat()
-            if (binding.stats.isShown) limit = minOf(limit, binding.stats.y)
-            if (binding.fab.isShown) limit = minOf(limit, binding.fab.y)
-            val shift = limit - bar.bottom
+            val bottom = binding.coordinator.height - nav
+            // Where they are now, and where they are laid out: lists keep room for the latter, so it does not change
+            // while they slide away with a scroll.
+            var now = bottom.toFloat()
+            var laidOut = bottom
+            for (dock in listOf(binding.stats, binding.fab)) {
+                if (!dock.isShown) continue
+                now = minOf(now, dock.y)
+                laidOut = minOf(laidOut, dock.top)
+            }
+            val shift = now - bar.bottom
             if (bar.translationY != shift) bar.translationY = shift
+            applyBarReach.value = if (bar.height > 0) binding.coordinator.height - laidOut + bar.height else 0
             true
         }
     }
@@ -866,7 +878,7 @@ class MainActivity :
     // Messages stack above the Apply bar while it shows, else above the connect button.
     private fun anchor(snackbar: Snackbar) {
         snackbar.anchorView = when {
-            applyBarRoom.value > 0 -> binding.applyBar
+            applyBarReach.value > 0 -> binding.applyBar
             binding.fab.isShown -> binding.fab
             else -> null
         }

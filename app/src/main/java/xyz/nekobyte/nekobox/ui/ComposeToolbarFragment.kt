@@ -4,7 +4,10 @@ import android.os.Bundle
 import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.consumeWindowInsets
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.collectAsState
@@ -47,11 +50,13 @@ abstract class ComposeToolbarFragment : ToolbarFragment() {
         // shortcut: read when the screen is built, which each visit does; read it on resume once a Compose screen keepsAlive.
         val bottomBar = DataStore.showBottomBar
         // While Home's Apply bar shows, the screen ends above it too.
-        val applyBar = (activity as? MainActivity)?.applyBarRoom ?: MutableStateFlow(0)
+        val applyBar = (activity as? MainActivity)?.applyBarReach ?: MutableStateFlow(0)
         setContent {
             NekoTheme {
-                val applyBarRoom = with(LocalDensity.current) { applyBar.collectAsState().value.toDp() }
-                val bottomRoom = (if (bottomBar) dimensionResource(R.dimen.bottom_bar_room) else 0.dp) + applyBarRoom
+                // The scaffold keeps the navigation bar clear, and the room on top of it.
+                val nav = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+                val applyBarRoom = with(LocalDensity.current) { applyBar.collectAsState().value.toDp() } - nav
+                val bottomRoom = maxOf(if (bottomBar) dimensionResource(R.dimen.bottom_bar_room) else 0.dp, applyBarRoom)
                 Screen(bottomRoom)
             }
         }
