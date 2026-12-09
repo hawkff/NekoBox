@@ -234,6 +234,9 @@ class GroupSettingsActivity : ThemedActivity() {
     // This open of the editor, under which its full draft is kept in memory across a recreation.
     private var openKey = ""
 
+    // The saved state this screen was rebuilt from, until its draft is shown: rebuilt again before then, it passes it on.
+    private var restoring: Bundle? = null
+
     private fun edit(change: GroupDraft.() -> GroupDraft) {
         draft = draft?.change()
     }
@@ -275,6 +278,7 @@ class GroupSettingsActivity : ThemedActivity() {
         val savedDraft = savedInstanceState?.let { BundleCompat.getParcelable(it, DRAFT, GroupDraft::class.java) }
         val savedOriginal = savedInstanceState?.let { BundleCompat.getParcelable(it, ORIGINAL, GroupDraft::class.java) }
         if (savedDraft != null && savedOriginal != null) {
+            restoring = savedInstanceState
             openKey = savedInstanceState.getString(OPEN_KEY).orEmpty()
             more = savedInstanceState.getBoolean(MORE)
             val held = synchronized(heldDrafts) { heldDrafts[openKey] }
@@ -312,6 +316,7 @@ class GroupSettingsActivity : ThemedActivity() {
     private fun ProxyGroup?.offers() = this?.subscription.let { Offers(it?.offeredLink.orEmpty(), it?.offeredBackupLink.orEmpty()) }
 
     private fun start(group: ProxyGroup?, original: GroupDraft, edited: GroupDraft, offers: Offers) {
+        restoring = null
         this.original = original
         stored = group
         this.offers = offers
@@ -324,7 +329,17 @@ class GroupSettingsActivity : ThemedActivity() {
 
     override fun onSaveInstanceState(outState: Bundle) {
         super.onSaveInstanceState(outState)
-        val draft = draft ?: return
+        val draft = draft
+        if (draft == null) {
+            // Rebuilt again before its draft showed: the state it was rebuilt from goes on.
+            restoring?.let { saved ->
+                outState.putString(OPEN_KEY, saved.getString(OPEN_KEY))
+                outState.putParcelable(DRAFT, BundleCompat.getParcelable(saved, DRAFT, GroupDraft::class.java))
+                outState.putParcelable(ORIGINAL, BundleCompat.getParcelable(saved, ORIGINAL, GroupDraft::class.java))
+                outState.putBoolean(MORE, saved.getBoolean(MORE))
+            }
+            return
+        }
         synchronized(heldDrafts) { heldDrafts[openKey] = Held(original, draft, offers) }
         outState.putString(OPEN_KEY, openKey)
         outState.putParcelable(DRAFT, draft.withoutLinks())

@@ -292,9 +292,13 @@ class GroupsScreenDeviceTest {
             it.displayFragmentWithId(R.id.nav_group)
             it.supportFragmentManager.executePendingTransactions()
         }
-        compose.waitUntil(10_000) { compose.onAllNodes(rowMatcher(names[1])).fetchSemanticsNodes().isNotEmpty() }
-        // The groups made here are the last ones: bring the end of the list into view.
-        compose.onNodeWithTag(GROUP_LIST).performScrollToNode(rowMatcher(names[1]))
+        // The groups made here are the last ones: the list scrolls to them once a read has brought them (a lazy list
+        // composes only the rows in view).
+        val listed = SystemClock.uptimeMillis() + 10_000
+        while (runCatching { compose.onNodeWithTag(GROUP_LIST).performScrollToNode(rowMatcher(names[1])) }.isFailure) {
+            check(SystemClock.uptimeMillis() < listed) { "the group never showed" }
+            Thread.sleep(200)
+        }
         settle()
         block(scenario)
     }

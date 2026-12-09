@@ -298,8 +298,12 @@ class TailcatScreensDeviceTest {
             }
             // A row reads out its name first.
             val row = hasTestTag(GROUP_ROW) and hasContentDescription("Tailcat test. ", substring = true)
-            compose.waitUntil(10_000) { compose.onAllNodes(row).fetchSemanticsNodes().isNotEmpty() }
-            compose.onNodeWithTag(GROUP_LIST).performScrollToNode(row)
+            // A lazy list composes only the rows in view: it scrolls to the row once a read has brought it.
+            val listed = SystemClock.uptimeMillis() + 10_000
+            while (runCatching { compose.onNodeWithTag(GROUP_LIST).performScrollToNode(row) }.isFailure) {
+                check(SystemClock.uptimeMillis() < listed) { "the group never showed" }
+                Thread.sleep(200)
+            }
             compose.onNode(row).performClick()
             settle()
             compose.onNode(hasText(context.getString(R.string.share)) and hasClickAction() and hasAnyAncestor(row)).performClick()

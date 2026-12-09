@@ -321,10 +321,15 @@ class ProxiesScreenDeviceTest {
             settle()
             // A row reads out its name first.
             fun group(name: String) = hasTestTag(GROUP_ROW) and hasContentDescription("$name. ", substring = true)
-            compose.waitUntil(10_000) { compose.onAllNodes(hasTestTag(GROUP_ROW)).fetchSemanticsNodes().isNotEmpty() }
-            compose.onNodeWithTag(GROUP_LIST).performScrollToNode(group(serversName))
+            // A lazy list composes only the rows in view: it scrolls to the row once a read has brought it.
+            val listed = SystemClock.uptimeMillis() + 10_000
+            while (runCatching { compose.onNodeWithTag(GROUP_LIST).performScrollToNode(group(serversName)) }.isFailure) {
+                check(SystemClock.uptimeMillis() < listed) { "the group never showed" }
+                Thread.sleep(200)
+            }
             compose.onNode(group(serversName)).assertExists()
-            assertTrue("Groups leaves the proxy list out", compose.onAllNodes(group(listName)).fetchSemanticsNodes().isEmpty())
+            // Searched through the whole list, not only the rows in view.
+            assertTrue("Groups leaves the proxy list out", runCatching { compose.onNodeWithTag(GROUP_LIST).performScrollToNode(group(listName)) }.isFailure)
         }
     }
 

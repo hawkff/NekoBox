@@ -13,6 +13,7 @@ import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.v2.createEmptyComposeRule
 import androidx.compose.ui.test.performTextReplacement
+import androidx.core.os.BundleCompat
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -86,6 +87,12 @@ class EditorProcessRestoreTest {
         first.saveInstanceState(saved).pause().stop().destroy()
         val state = newProcess(saved)
         assertFalse("no link in the saved state", state.holds(stored) || state.holds(typed))
+
+        // Rebuilt again before it has shown the draft: the state it came with goes on.
+        val early = Robolectric.buildActivity(GroupSettingsActivity::class.java, intent).create(state)
+        val again = Bundle()
+        early.saveInstanceState(again).destroy()
+        assertEquals("Home", BundleCompat.getParcelable(again, "draft", GroupDraft::class.java)?.name)
 
         val restored = Robolectric.buildActivity(GroupSettingsActivity::class.java, intent).setup(state)
         try {

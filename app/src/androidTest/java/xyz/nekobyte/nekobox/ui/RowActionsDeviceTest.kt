@@ -2,6 +2,7 @@ package xyz.nekobyte.nekobox.ui
 
 import android.Manifest
 import android.os.Build
+import android.os.SystemClock
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.hasContentDescription
@@ -59,9 +60,13 @@ class RowActionsDeviceTest {
                     it.displayFragmentWithId(R.id.nav_group)
                     it.supportFragmentManager.executePendingTransactions()
                 }
-                compose.waitUntil(10_000) { compose.onAllNodes(row(names[2])).fetchSemanticsNodes().isNotEmpty() }
-                // The groups made here are the last ones: bring the end of the list into view.
-                compose.onNodeWithTag(GROUP_LIST).performScrollToNode(row(names[2]))
+                // The groups made here are the last ones: the list scrolls to them once a read has brought them (a lazy
+                // list composes only the rows in view).
+                val listed = SystemClock.uptimeMillis() + 10_000
+                while (runCatching { compose.onNodeWithTag(GROUP_LIST).performScrollToNode(row(names[2])) }.isFailure) {
+                    check(SystemClock.uptimeMillis() < listed) { "the group never showed" }
+                    Thread.sleep(200)
+                }
                 settle()
                 val labels = actions(names[0]).map { it.label }
                 assertTrue(labels.containsAll(listOf(context.getString(R.string.move_down), context.getString(R.string.delete))))

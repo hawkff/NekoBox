@@ -132,8 +132,10 @@ class GroupFragment : ComposeToolbarFragment() {
     // Groups taken off the list while their deletion waits for Undo, by id: a read meanwhile leaves them out.
     private val pending = HashSet<Long>()
 
-    // Groups dragged to new places and their order numbers, written once the drag ends.
+    // Groups dragged to new places and their order numbers, written once the drag ends; a read meanwhile, which would
+    // bring the stored order back, waits for the drop.
     private val moved = LinkedHashMap<Long, Long>()
+    private var readAfterDrop = false
 
     // The screen's writes of the order, one after another in the order they were made; a read waits for them.
     private var writes: Job? = null
@@ -398,6 +400,10 @@ class GroupFragment : ComposeToolbarFragment() {
         val orders = moved.toMap()
         moved.clear()
         write { ProfileDatabase.instance.runInTransaction { orders.forEach { (id, order) -> ProfileDatabase.groupDao.updateOrder(id, order) } } }
+        if (readAfterDrop) {
+            readAfterDrop = false
+            reload()
+        }
     }
 
     // By id: a row swiped away can have moved meanwhile.
@@ -459,6 +465,10 @@ class GroupFragment : ComposeToolbarFragment() {
             // The screen's own writes land first.
             writes?.join()
             val read = withContext(Dispatchers.IO) { readGroups() }
+            if (moved.isNotEmpty()) {
+                readAfterDrop = true
+                return@launch
+            }
             ui = ui.read(read.copy(rows = read.rows.filter { it.group.id !in pending }), at) ?: return@launch reload()
         }
     }
