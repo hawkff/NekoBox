@@ -5,9 +5,9 @@ import android.content.Intent
 import android.os.Build
 import android.os.SystemClock
 import android.view.KeyEvent
-import android.view.MotionEvent
 import android.view.View
 import android.view.ViewConfiguration
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
@@ -22,6 +22,7 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performSemanticsAction
+import androidx.compose.ui.test.performTouchInput
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
@@ -346,28 +347,16 @@ class GroupsScreenDeviceTest {
 
     /**
      * A finger resting on the row [name] past the long press timeout, then moving [by] pixels down in [steps] before it
-     * lifts, sent as the screen gets touches.
+     * lifts. The rule's clock runs Compose: the hold lasts on it, not in real time.
      */
     private fun hold(name: String, by: Float = 0f, steps: Int = 5) {
-        val node = row(name).fetchSemanticsNode()
-        val x = node.positionOnScreen.x + node.size.width / 4f
-        val y = node.positionOnScreen.y + node.size.height / 2f
-        val down = SystemClock.uptimeMillis()
-        fun send(action: Int, moved: Float) {
-            val event = MotionEvent.obtain(down, SystemClock.uptimeMillis(), action, x, y + moved, 0)
-            instrumentation.sendPointerSync(event)
-            event.recycle()
+        row(name).performTouchInput {
+            down(Offset(width / 4f, centerY))
+            advanceEventTime(viewConfiguration.longPressTimeoutMillis * 2)
+            // Without a move, the lift is the first event after the long press, as from a finger held still.
+            if (by != 0f) repeat(steps) { moveBy(Offset(0f, by / steps), 50) }
+            up()
         }
-        send(MotionEvent.ACTION_DOWN, 0f)
-        Thread.sleep(ViewConfiguration.getLongPressTimeout() * 2L)
-        // Without a move, the lift is the first event after the long press, as from a finger held still.
-        if (by != 0f) {
-            for (step in 1..steps) {
-                send(MotionEvent.ACTION_MOVE, by * step / steps)
-                if (step < steps) Thread.sleep(50)
-            }
-        }
-        send(MotionEvent.ACTION_UP, by)
         settle()
     }
 }
