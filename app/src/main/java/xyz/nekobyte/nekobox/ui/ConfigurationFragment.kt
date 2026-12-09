@@ -67,6 +67,7 @@ import xyz.nekobyte.nekobox.Protocols.getProtocolColor
 import xyz.nekobyte.nekobox.R
 import xyz.nekobyte.nekobox.aidl.TrafficData
 import xyz.nekobyte.nekobox.bg.BaseService
+import xyz.nekobyte.nekobox.bg.proto.LeaseBusyException
 import xyz.nekobyte.nekobox.bg.proto.UrlTest
 import xyz.nekobyte.nekobox.bg.updateBannerShown
 import xyz.nekobyte.nekobox.database.DataStore
@@ -507,7 +508,14 @@ open class ConfigurationFragment @JvmOverloads constructor(
                         if (group.id in GroupUpdater.updating) {
                             snackbar(R.string.group_wait_update).show()
                         } else {
-                            runOnDefaultDispatcher { GroupManager.deleteGroup(listOf(group)) }
+                            runOnDefaultDispatcher {
+                                try {
+                                    GroupManager.deleteGroup(listOf(group))
+                                } catch (_: LeaseBusyException) {
+                                    // A Tailscale node in it runs: the group stays, whole.
+                                    onMainDispatcher { if (isAdded) snackbar(R.string.tailscale_node_in_use).show() }
+                                }
+                            }
                         }
                     }
                     .setNegativeButton(android.R.string.cancel, null)

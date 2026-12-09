@@ -2,8 +2,10 @@ package xyz.nekobyte.nekobox.database
 
 import xyz.nekobyte.nekobox.GroupType
 import xyz.nekobyte.nekobox.bg.SubscriptionUpdater
+import xyz.nekobyte.nekobox.fmt.tailscale.acquireTailscaleState
 import xyz.nekobyte.nekobox.fmt.tailscale.pruneTailscaleState
 import xyz.nekobyte.nekobox.ktx.applyDefaultValues
+import java.util.concurrent.Callable
 
 object GroupManager {
 
@@ -105,7 +107,7 @@ object GroupManager {
         val clearSelected =
             selected != 0L && ProfileDatabase.proxyDao.getById(selected)?.groupId == groupId
         ProfileManager.revokingTailcatChanges {
-            ProfileDatabase.instance.runInTransaction {
+            underNodeLeases(longArrayOf(groupId)) {
                 ProfileDatabase.proxyDao.deleteByGroup(groupId)
                 ProfileDatabase.groupDao.deleteById(groupId)
             }
@@ -125,7 +127,7 @@ object GroupManager {
         val clearSelected =
             selected != 0L && ProfileDatabase.proxyDao.getById(selected)?.groupId in ids
         ProfileManager.revokingTailcatChanges {
-            ProfileDatabase.instance.runInTransaction {
+            underNodeLeases(ids.toLongArray()) {
                 ProfileDatabase.proxyDao.deleteByGroup(ids.toLongArray())
                 ProfileDatabase.groupDao.deleteGroup(group)
             }
@@ -135,6 +137,24 @@ object GroupManager {
         pruneTailscaleState()
         for (proxyGroup in group) iterator { groupRemoved(proxyGroup.id) }
         reconfigureUpdater()
+    }
+
+    /**
+     * Runs [delete], which removes the groups [groupIds] with their profiles, in one transaction under the lease of every
+     * Tailscale node in them, which a core running one holds, also as a chain's hop: while one runs, nothing is deleted
+     * and [xyz.nekobyte.nekobox.bg.proto.LeaseBusyException] says so. A node moved into one of the groups after the
+     * leases were taken is found in the transaction, and the leases are taken again with it.
+     */
+    private fun underNodeLeases(groupIds: LongArray, delete: () -> Unit) {
+        while (true) {
+            val nodes = ProfileDatabase.proxyDao.getIdsByTypeInGroups(ProxyEntity.TYPE_TAILSCALE, groupIds).toSet()
+            val deleted = (if (nodes.isEmpty()) null else acquireTailscaleState(nodes)).use {
+                ProfileDatabase.instance.runInTransaction(
+                    Callable { (ProfileDatabase.proxyDao.getIdsByTypeInGroups(ProxyEntity.TYPE_TAILSCALE, groupIds).toSet() == nodes).also { if (it) delete() } },
+                )
+            }
+            if (deleted) return
+        }
     }
 
     internal fun clearDeletedSelection(selectedBeforeDelete: Long, selectedWasDeleted: Boolean) {
