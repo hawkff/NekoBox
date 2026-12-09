@@ -12,6 +12,7 @@ import android.widget.TextView
 import androidx.compose.ui.test.SemanticsNodeInteraction
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
@@ -28,6 +29,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Rule
@@ -109,7 +111,7 @@ class RouteApplyDeviceTest {
             DataStore.individual = leftOut
             // The service process logs the size of each config it builds once logs are on when it starts.
             DataStore.logLevel = 1
-            // A connected app on screen asks for background use, and that dialog would cover the snackbar.
+            // A connected app on screen asks for background use, and that dialog would cover the Apply bar.
             DataStore.askForBackgroundUse = false
             DataStore.configurationStore.awaitWrites()
         }
@@ -180,24 +182,25 @@ class RouteApplyDeviceTest {
         }
     }
 
-    // Taps [control] to turn its [setting] [on]: saved, but the service builds nothing until Apply; then it builds a
-    // config.
+    // Taps [control] to turn its [setting] [on]: saved, but the service builds nothing until Apply, which the drawer's
+    // Apply bar offers (no message that an Undo could replace); then it builds a config.
     private fun tapAndApply(scenario: ActivityScenario<MainActivity>, control: SemanticsNodeInteraction, on: Boolean, setting: () -> Boolean) {
         val built = configs().size
         val tunnels = leftOuts().size
         control.performClick()
         compose.waitForIdle()
         assertEquals("the setting after a tap on ${control.fetchSemanticsNode().boundsInWindow}\n${compose.onAllNodes(isRoot()).printToString()}", on, setting())
-        // Well within the snackbar's time on screen.
         watch(1_500)
         assertEquals("the VPN reloaded before Apply", built, configs().size)
         assertEquals("the VPN took the apps before Apply", tunnels, leftOuts().size)
         assertTrue(vpnConnected())
+        val apply = hasText(context.getString(R.string.apply)) and hasClickAction() and hasAnyAncestor(hasTestTag(HOME_APPLY_BAR))
+        compose.onNode(apply).assertIsDisplayed()
         scenario.onActivity { activity ->
             val action = activity.findViewById<TextView>(com.google.android.material.R.id.snackbar_action)
-            assertEquals(context.getString(R.string.apply), action.text.toString())
-            action.performClick()
+            assertFalse("Apply offered in a message too", action?.isShown == true && action.text.toString() == context.getString(R.string.apply))
         }
+        compose.onNode(apply).performClick()
         await("a config built after Apply", 60_000) { configs().size > built && vpnConnected() }
     }
 

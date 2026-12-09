@@ -92,10 +92,10 @@ internal class ApplyPending(private var running: Boolean = false) {
 }
 
 /**
- * Split tunneling (on or off, its mode, its apps) changed while the VPN runs and is not applied yet, for the whole app
- * ([ApplyPending] keeps it). Only a write marks it, as the store takes the write; an Apply or a stop clears it. The
- * service's state is DataStore.serviceState, which every connection to the service writes. Screens offer Apply from
- * these and never change them.
+ * Split tunneling (on or off, its mode, its apps) or Global mode changed while the VPN runs and is not applied yet, for
+ * the whole app ([ApplyPending] keeps it). Only a write marks it, as the store takes the write; an Apply or a stop
+ * clears it. The service's state is DataStore.serviceState, which every connection to the service writes. Screens offer
+ * Apply from these and never change them.
  */
 object SplitTunnelingReload : OnPreferenceDataStoreChangeListener {
     private val unapplied = MutableStateFlow(false)
@@ -103,7 +103,7 @@ object SplitTunnelingReload : OnPreferenceDataStoreChangeListener {
 
     private var state = ApplyPending()
 
-    private val keys = setOf(Key.PROXY_APPS, Key.BYPASS_MODE, Key.INDIVIDUAL)
+    private val keys = setOf(Key.PROXY_APPS, Key.BYPASS_MODE, Key.INDIVIDUAL, Key.GLOBAL_MODE)
     private val watching = AtomicBoolean()
 
     // Each event under one lock, the flow following.
@@ -154,7 +154,10 @@ object SplitTunnelingReload : OnPreferenceDataStoreChangeListener {
     }
 }
 
-/** Whether Apply is to be offered now: split tunneling changes pending while the VPN runs, as the state goes. */
+/**
+ * Whether Apply is to be offered now: split tunneling or Global mode changes pending while the VPN runs, as the state
+ * goes.
+ */
 @Composable
 fun rememberApplyOffered(): Boolean {
     val pending by SplitTunnelingReload.pending.collectAsState()
@@ -163,8 +166,9 @@ fun rememberApplyOffered(): Boolean {
 }
 
 /**
- * The pending split tunneling changes and their Apply, as a bar that stays while it is offered ([rememberApplyOffered]):
- * no message takes its place. [onFailed] tells that Apply could not be done; the changes stay pending.
+ * The pending split tunneling and Global mode changes and their Apply, as a bar that stays while it is offered
+ * ([rememberApplyOffered]): no message takes its place. [onFailed] tells that Apply could not be done; the changes stay
+ * pending.
  */
 @Composable
 fun ApplyReloadBar(modifier: Modifier, onFailed: () -> Unit) {

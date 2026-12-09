@@ -237,6 +237,16 @@ class SplitTunnelingActivityTest {
         compose.waitUntil(5_000) { !SplitTunnelingReload.pending.value }
     }
 
+    // Global mode (Routing, Home's menu, the local API) waits for the same Apply while the VPN runs.
+    @Test
+    fun globalModeWaitsForTheSameApplyWhileTheVpnRuns() {
+        DataStore.globalMode = true
+        assertFalse(SplitTunnelingReload.pending.value)
+        running(true)
+        DataStore.globalMode = false
+        assertTrue(SplitTunnelingReload.pending.value)
+    }
+
     private val apply = hasText(app.getString(R.string.apply)) and hasClickAction() and hasAnyAncestor(hasTestTag(APPLY_BAR))
 
     private fun offered() = compose.onAllNodes(apply).fetchSemanticsNodes().isNotEmpty()

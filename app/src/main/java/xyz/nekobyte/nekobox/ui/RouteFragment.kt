@@ -309,9 +309,9 @@ class RouteFragment : ComposeToolbarFragment() {
         }
     }
 
+    // A running VPN takes it on Apply, in the drawer's Apply bar (SplitTunnelingReload): no message to replace an Undo.
     private fun setGlobalMode(on: Boolean) {
         DataStore.globalMode = on
-        needReload()
     }
 
     private fun resetRules() {

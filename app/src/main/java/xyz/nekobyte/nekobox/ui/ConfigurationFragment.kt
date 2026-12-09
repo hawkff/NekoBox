@@ -1554,8 +1554,8 @@ open class ConfigurationFragment @JvmOverloads constructor(
 
             R.id.action_global_mode -> {
                 item.isChecked = !item.isChecked
+                // A running VPN takes it on Apply, in the Apply bar (SplitTunnelingReload).
                 DataStore.globalMode = item.isChecked
-                needReload()
                 return true
             }
         }

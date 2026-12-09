@@ -616,7 +616,7 @@ internal class SettingsBehavior(private val fragment: Fragment) {
             }
 
             // The switch only toggles, both ways; turning it on with no apps chosen opens the list to pick some. A running
-            // VPN takes it on Apply, which MainActivity offers for every change of the apps that use it.
+            // VPN takes it on Apply, which SplitTunnelingReload offers for every change of the apps that use it.
             Key.PROXY_APPS -> if (value == true) {
                 DataStore.dirty = true
                 if (DataStore.individual.isBlank()) openAppList()

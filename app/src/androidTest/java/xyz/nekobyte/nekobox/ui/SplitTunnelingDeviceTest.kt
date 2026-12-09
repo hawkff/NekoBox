@@ -13,6 +13,7 @@ import android.view.ViewGroup
 import android.widget.TextView
 import androidx.appcompat.app.AppCompatDelegate
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.test.SemanticsMatcher
@@ -30,9 +31,9 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToNode
+import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.performTouchInput
-import androidx.compose.ui.test.swipeLeft
 import androidx.compose.ui.test.swipeUp
 import androidx.core.view.children
 import androidx.recyclerview.widget.RecyclerView
@@ -521,13 +522,23 @@ class SplitTunnelingDeviceTest {
         }
     }
 
-    // Swipes the routing rule [name] away toward the start, from well inside its row.
+    // Swipes the routing rule [name] away toward the start with a real touch, from well inside its row: the system's back
+    // gesture takes a swipe that starts at the screen's edge.
     private fun swipeAway(name: String) {
         val rule = hasTestTag(ROUTE_RULE) and hasContentDescription(name, substring = true)
         awaitNode(hasTestTag(ROUTE_RULE))
-        compose.onNodeWithTag(ROUTE_LIST).performScrollToNode(rule)
-        settle()
-        compose.onNode(rule).performTouchInput { swipeLeft(startX = width * 0.8f, endX = width * 0.1f, durationMillis = 300) }
+        val list = compose.onNodeWithTag(ROUTE_LIST)
+        list.performScrollToNode(rule)
+        // Up to a third of the list's height: clear of the messages above the Apply bar, which a swipe would take away.
+        // Quickly: an Undo already shown must still be there for the next removal.
+        val top = compose.onNode(rule).fetchSemanticsNode().boundsInWindow.top
+        val shown = list.fetchSemanticsNode().boundsInWindow
+        list.performSemanticsAction(SemanticsActions.ScrollBy) { it(0f, top - (shown.top + shown.height / 3)) }
+        compose.waitForIdle()
+        val row = compose.onNode(rule).fetchSemanticsNode().boundsInWindow
+        val y = row.center.y.toInt()
+        shell("input swipe ${(row.left + row.width * 4 / 5).toInt()} $y ${(row.left + row.width / 10).toInt()} $y 300")
+        compose.waitUntil(5_000) { compose.onAllNodes(rule).fetchSemanticsNodes().isEmpty() }
     }
 
     // Home is gone, as with Don't keep activities, and another connection to the service (as the local API keeps) alone
