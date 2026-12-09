@@ -568,30 +568,9 @@ object DataStore : OnPreferenceDataStoreChangeListener {
 
     var routePackages by profileCacheStore.string(Key.ROUTE_PACKAGES)
 
-    var frontProxy by profileCacheStore.long(Key.GROUP_FRONT_PROXY + "Long")
-    var landingProxy by profileCacheStore.long(Key.GROUP_LANDING_PROXY + "Long")
-    var frontProxyTmp by profileCacheStore.stringToInt(Key.GROUP_FRONT_PROXY)
-    var landingProxyTmp by profileCacheStore.stringToInt(Key.GROUP_LANDING_PROXY)
-
     var serverConfig by profileCacheStore.string(Key.SERVER_CONFIG)
     var serverCustom by profileCacheStore.string(Key.SERVER_CUSTOM)
     var serverCustomOutbound by profileCacheStore.string(Key.SERVER_CUSTOM_OUTBOUND)
-
-    var groupName by profileCacheStore.string(Key.GROUP_NAME)
-    var groupType by profileCacheStore.stringToInt(Key.GROUP_TYPE)
-    var groupOrder by profileCacheStore.stringToInt(Key.GROUP_ORDER)
-    var groupIsSelector by profileCacheStore.boolean(Key.GROUP_IS_SELECTOR)
-    var groupAutoSelect by profileCacheStore.boolean(Key.GROUP_AUTO_SELECT)
-
-    var subscriptionLink by profileCacheStore.string(Key.SUBSCRIPTION_LINK)
-    var subscriptionFormat by profileCacheStore.stringToInt(Key.SUBSCRIPTION_FORMAT) { 0 }
-    var subscriptionImportWarning by profileCacheStore.string(Key.SUBSCRIPTION_IMPORT_WARNING)
-    var subscriptionBackupLinks by profileCacheStore.string(Key.SUBSCRIPTION_BACKUP_LINKS)
-    var subscriptionForceResolve by profileCacheStore.boolean(Key.SUBSCRIPTION_FORCE_RESOLVE)
-    var subscriptionDeduplication by profileCacheStore.boolean(Key.SUBSCRIPTION_DEDUPLICATION)
-    var subscriptionUpdateWhenConnectedOnly by profileCacheStore.boolean(Key.SUBSCRIPTION_UPDATE_WHEN_CONNECTED_ONLY)
-    var subscriptionUserAgent by profileCacheStore.string(Key.SUBSCRIPTION_USER_AGENT)
-    var subscriptionSendDeviceId by profileCacheStore.boolean(Key.SUBSCRIPTION_SEND_DEVICE_ID)
 
     var subscriptionDeviceId by configurationStore.string(Key.SUBSCRIPTION_DEVICE_ID)
 
@@ -600,12 +579,6 @@ object DataStore : OnPreferenceDataStoreChangeListener {
     fun subscriptionDeviceId(): String = subscriptionDeviceId.ifBlank {
         java.util.UUID.randomUUID().toString().also { subscriptionDeviceId = it }
     }
-
-    var subscriptionAutoUpdate by profileCacheStore.boolean(Key.SUBSCRIPTION_AUTO_UPDATE)
-    var subscriptionAutoUpdateDelay by profileCacheStore.stringToInt(Key.SUBSCRIPTION_AUTO_UPDATE_DELAY) { 360 }
-    var subscriptionFilterMode by profileCacheStore.stringToInt(Key.SUBSCRIPTION_FILTER_MODE) { 0 }
-    var subscriptionFilterRegex by profileCacheStore.string(Key.SUBSCRIPTION_FILTER_REGEX)
-    var subscriptionCustomDns by profileCacheStore.string(Key.SUBSCRIPTION_CUSTOM_DNS)
 
     var rulesFirstCreate by profileCacheStore.boolean("rulesFirstCreate")
 

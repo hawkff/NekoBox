@@ -5,6 +5,11 @@ import android.os.Build
 import android.os.SystemClock
 import android.view.View
 import android.widget.TextView
+import androidx.compose.ui.test.hasContentDescription
+import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.junit4.v2.createEmptyComposeRule
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.performScrollToNode
 import androidx.recyclerview.widget.RecyclerView
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -17,6 +22,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Before
+import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import xyz.nekobyte.nekobox.GroupLayout
@@ -36,6 +42,9 @@ import xyz.nekobyte.nekobox.ktx.applyDefaultValues
 /** Lists of proxies live on the Proxies screen, which shows them alone; Home and Groups leave them out. */
 @RunWith(AndroidJUnit4::class)
 class ProxiesScreenDeviceTest {
+    @get:Rule
+    val compose = createEmptyComposeRule()
+
     private val instrumentation = InstrumentationRegistry.getInstrumentation()
     private val context = instrumentation.targetContext
     private val serversName = "Proxies test servers"
@@ -307,13 +316,15 @@ class ProxiesScreenDeviceTest {
                 // Proxy rows keep Connect and Use as exit under ⋮: the card buttons stay hidden.
                 assertTrue(list.findViewById<View>(R.id.double_column_menu).visibility == View.VISIBLE)
                 activity.displayFragmentWithId(R.id.nav_group)
+                activity.supportFragmentManager.executePendingTransactions()
             }
             settle()
-            scenario.onActivity { activity ->
-                val rows = allTexts(activity.findViewById(R.id.group_list))
-                assertTrue("Groups lists the servers", rows.any { it == serversName })
-                assertFalse("Groups leaves the proxy list out", rows.any { it == listName })
-            }
+            // A row reads out its name first.
+            fun group(name: String) = hasTestTag(GROUP_ROW) and hasContentDescription("$name. ", substring = true)
+            compose.waitUntil(10_000) { compose.onAllNodes(hasTestTag(GROUP_ROW)).fetchSemanticsNodes().isNotEmpty() }
+            compose.onNodeWithTag(GROUP_LIST).performScrollToNode(group(serversName))
+            compose.onNode(group(serversName)).assertExists()
+            assertTrue("Groups leaves the proxy list out", compose.onAllNodes(group(listName)).fetchSemanticsNodes().isEmpty())
         }
     }
 
