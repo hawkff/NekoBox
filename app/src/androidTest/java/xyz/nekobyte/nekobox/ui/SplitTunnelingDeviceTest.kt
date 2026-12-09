@@ -185,15 +185,17 @@ class SplitTunnelingDeviceTest {
             assertEquals("", DataStore.individual)
             assertTrue(compose.onAllNodes(rows and chosen).fetchSemanticsNodes().isEmpty())
 
-            // A long list: its last app by name is reached, and flings back up show the search again.
-            assertTrue("a long list: ${apps.size} apps", apps.size >= 30)
-            val last = apps.maxWith(compareBy { it.second }).first
-            compose.onNode(hasTestTag(APP_LIST)).performScrollToNode(row(last))
-            compose.onNode(row(last)).assertIsDisplayed()
-            shoot("list-end.png")
-            repeat(3) { compose.onNode(hasTestTag(APP_LIST)).performTouchInput { swipeUp() } }
-            compose.onNode(hasTestTag(APP_LIST)).performScrollToNode(search)
-            compose.onNode(search).assertIsDisplayed()
+            // A long list, where the device has one: its last app by name is reached, and flings back up show the search
+            // again.
+            if (apps.size >= 30) {
+                val last = apps.maxWith(compareBy { it.second }).first
+                compose.onNode(hasTestTag(APP_LIST)).performScrollToNode(row(last))
+                compose.onNode(row(last)).assertIsDisplayed()
+                shoot("list-end.png")
+                repeat(3) { compose.onNode(hasTestTag(APP_LIST)).performTouchInput { swipeUp() } }
+                compose.onNode(hasTestTag(APP_LIST)).performScrollToNode(search)
+                compose.onNode(search).assertIsDisplayed()
+            }
         }
     }
 
@@ -470,6 +472,39 @@ class SplitTunnelingDeviceTest {
         }
         // In full: not a page that slides in or out.
         return lists(root).firstOrNull { list -> list.isShown && Rect().let { list.getGlobalVisibleRect(it) && it.width() == list.width } }
+    }
+
+    // With the connect button off the drawer's screens and Apply shown, Logs ends just above the bar: no room is kept for
+    // the stats bar that is put away there.
+    @Test
+    fun withTheDockOffLogsEndsJustAboveTheApplyBar() = withVpnProfile { _, other ->
+        val dock = DataStore.showBottomBar
+        val read = LogcatFragment.read
+        DataStore.showBottomBar = false
+        LogcatFragment.read = { (1..400).joinToString("\n") { "Split tunneling test log line $it" }.toByteArray() }
+        try {
+            ActivityScenario.launch(MainActivity::class.java).use { home ->
+                await("the service's state") { DataStore.serviceState != BaseService.State.Idle }
+                NekoBox.startService()
+                await("the VPN for every app", 60_000) { DataStore.serviceState == BaseService.State.Connected && covers(other.uid) == true }
+                DataStore.proxyApps = true
+                awaitNode(homeApply)
+                home.onActivity { it.displayFragmentWithId(R.id.nav_logcat) }
+                awaitNode(hasTestTag(LOG_TEXT))
+                repeat(4) { compose.onNode(hasTestTag(LOG_PAGE)).performTouchInput { swipeUp() } }
+                settle()
+                val text = compose.onNode(hasTestTag(LOG_TEXT)).fetchSemanticsNode()
+                val end = text.positionInWindow.y + text.size.height
+                val bar = compose.onNode(hasTestTag(HOME_APPLY_BAR)).fetchSemanticsNode().positionInWindow.y
+                // The page's own padding around the log.
+                val padding = 8 * context.resources.displayMetrics.density
+                shoot("logs-end.png")
+                assertTrue("the log ends at $end, the bar starts at $bar", end <= bar + 1 && bar - end <= padding + 2)
+            }
+        } finally {
+            DataStore.showBottomBar = dock
+            LogcatFragment.read = read
+        }
     }
 
     // Swipes the routing rule [name] away, from its row in the middle of the list.

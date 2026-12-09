@@ -63,7 +63,7 @@ class SplitTunnelingActivity : ThemedActivity() {
         fun open(context: Context) = context.startActivity(Intent(context, SplitTunnelingActivity::class.java))
     }
 
-    private val selection = AppSelection({ DataStore.individual }) { DataStore.individual = it }
+    private val selection = AppSelection({ DataStore.individual }, DataStore.individualLock) { DataStore.individual = it }
     private val menu = mutableStateOf(false)
 
     override fun onCreate(savedInstanceState: Bundle?) {

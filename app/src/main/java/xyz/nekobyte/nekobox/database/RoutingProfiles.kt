@@ -162,14 +162,17 @@ object RoutingProfiles {
         val rules = BackupFormatV2.decodeRules(content.optJSONArray("rules") ?: JSONArray())
         val settings = content.optJSONArray("settings")?.takeIf { includeSettings }?.let(::settingValues).orEmpty()
         val store = DataStore.configurationStore
-        for ((key, value) in settings) {
-            when (value) {
-                null -> store.remove(key)
-                is Boolean -> store.putBoolean(key, value)
-                is Float -> store.putFloat(key, value)
-                is Long -> store.putLong(key, value)
-                is String -> store.putString(key, value)
-                is Set<*> -> store.putStringSet(key, value.filterIsInstance<String>().toMutableSet())
+        // The split tunneling list among them: not between another writer's read and write of it.
+        synchronized(DataStore.individualLock) {
+            for ((key, value) in settings) {
+                when (value) {
+                    null -> store.remove(key)
+                    is Boolean -> store.putBoolean(key, value)
+                    is Float -> store.putFloat(key, value)
+                    is Long -> store.putLong(key, value)
+                    is String -> store.putString(key, value)
+                    is Set<*> -> store.putStringSet(key, value.filterIsInstance<String>().toMutableSet())
+                }
             }
         }
         store.awaitWrites()

@@ -807,15 +807,7 @@ class MainActivity :
             var following: Job? = null
             val follow = {
                 following?.cancel()
-                following = lifecycleScope.launch {
-                    applyBarReach.collect { reach ->
-                        // Only what the list's own room (for the connect button, the navigation bar) leaves short.
-                        val own = list.paddingBottom - applyBarRoomOf(list)
-                        val room = maxOf(0, reach - own)
-                        list.updatePadding(bottom = own + room)
-                        applyBarRooms[list] = room
-                    }
-                }
+                following = lifecycleScope.launch { applyBarReach.collect { fitToApplyBar(list) } }
             }
             list.addOnAttachStateChangeListener(
                 object : View.OnAttachStateChangeListener {
@@ -827,6 +819,18 @@ class MainActivity :
             )
             if (list.isAttachedToWindow) follow()
         }
+    }
+
+    /**
+     * Gives [list] the room at its end the Apply bar needs now: only what its own room (for the connect button, the
+     * navigation bar) leaves short. Again whenever that own room changes, so nothing is counted twice.
+     */
+    fun fitToApplyBar(list: View) {
+        if (list !in applyBarRooms) return
+        val own = list.paddingBottom - applyBarRoomOf(list)
+        val room = maxOf(0, applyBarReach.value - own)
+        list.updatePadding(bottom = own + room)
+        applyBarRooms[list] = room
     }
 
     // The last snackbar made, so it can move when the Apply bar shows or goes.
@@ -855,9 +859,11 @@ class MainActivity :
         binding.coordinator.viewTreeObserver.addOnPreDrawListener {
             val nav = ViewCompat.getRootWindowInsets(bar)?.getInsets(WindowInsetsCompat.Type.navigationBars())?.bottom ?: 0
             val bottom = binding.coordinator.height - nav
-            // Where they are now, and where they are with the stats bar shown in full: lists keep room for the latter,
-            // so it does not change while the stats bar slides away with a scroll (the button cradled in it moves along).
-            val slide = binding.stats.translationY
+            // Where they are now, and where they are with the stats bar shown in full while it comes back with a scroll:
+            // lists keep room for the latter, so it does not change while the stats bar slides away (the button cradled in
+            // it moves along). A stats bar put away on purpose (Home only, not connected) takes no room.
+            val returns = binding.stats.allowShow && binding.stats.hideOnScroll
+            val slide = if (returns) binding.stats.translationY else 0f
             var now = bottom.toFloat()
             var shown = bottom.toFloat()
             for (dock in listOf(binding.stats, binding.fab)) {

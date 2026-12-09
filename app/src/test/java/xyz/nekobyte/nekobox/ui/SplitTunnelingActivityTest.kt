@@ -227,7 +227,9 @@ class SplitTunnelingActivityTest {
         assertFalse(SplitTunnelingReload.pending.value)
         assertFalse(offered())
 
-        // A stop, as any connection hears it, clears what is pending.
+        // The reloads restart the service, which any connection hears; a stop after that clears what is pending.
+        DataStore.serviceState = BaseService.State.Connecting
+        DataStore.serviceState = BaseService.State.Connected
         row("com.example.mail", 10101).performClick()
         assertTrue(SplitTunnelingReload.pending.value)
         DataStore.serviceState = BaseService.State.Stopped

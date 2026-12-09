@@ -84,7 +84,7 @@ internal class ListedApp(val info: ApplicationInfo, override val name: String) :
  * until Invert or Clear.
  */
 @Stable
-internal class AppSelection(private val read: () -> String, private val write: (String) -> Unit) {
+internal class AppSelection(private val read: () -> String, private val lock: Any = Any(), private val write: (String) -> Unit) {
     /** The list as the rows show it. */
     var text by mutableStateOf(read())
         private set
@@ -115,34 +115,33 @@ internal class AppSelection(private val read: () -> String, private val write: (
         resort()
     }
 
-    fun toggle(app: ListedApp) {
-        val current = read()
+    fun toggle(app: ListedApp) = change { current ->
         val group = apps.orEmpty().filter { it.uid == app.uid }.map { it.packageName }
         val others = current.lineSequence().filter { it.isNotEmpty() && it !in group }.toList()
-        set((if (app.uid in uidsIn(current)) others else others + group).joinToString("\n"))
+        (if (app.uid in uidsIn(current)) others else others + group).joinToString("\n")
     }
 
     // With no app read there is nothing to invert: the list would come out empty.
     fun invert() {
         val list = apps?.takeIf { it.isNotEmpty() } ?: return
-        val chosen = uidsIn(read())
-        set(list.filter { it.uid !in chosen }.joinToString("\n") { it.packageName })
+        change { current -> uidsIn(current).let { chosen -> list.filter { it.uid !in chosen }.joinToString("\n") { it.packageName } } }
         resort()
     }
 
     fun clear() {
-        set("")
+        change { "" }
         resort()
     }
 
     fun replace(value: String) {
-        set(value)
+        change { value }
         resort()
     }
 
-    private fun set(value: String) {
-        write(value)
-        text = value
+    // Read, changed and written under [lock], which every other writer of the list takes too: a change written
+    // meanwhile (the local API) is not lost.
+    private fun change(edit: (String) -> String) {
+        text = synchronized(lock) { edit(read()).also(write) }
     }
 
     private fun resort() {
@@ -256,16 +255,17 @@ internal fun copiedAppList(bypass: Boolean, packages: String) = "$bypass\n$packa
 
 /**
  * A pasted list as [copiedAppList] writes it: its mode and its package names, one a line, spaces and blank lines dropped.
- * Null when the clipboard holds none, when its first line is no mode, or when a line is no package name, such as an
- * address from a copied profile list: the paste is then refused whole. [android] accepts the system package android,
- * which has no dot.
+ * Null when the clipboard holds none, when its first line is no mode, when no package follows it, or when a line is no
+ * package name, such as an address from a copied profile list: the paste is then refused whole. [android] accepts the
+ * system package android, which has no dot.
  */
 internal fun pastedAppList(clip: String?, android: Boolean): Pair<Boolean, String>? {
     if (clip.isNullOrEmpty()) return null
     val modeEnd = clip.indexOf('\n').let { if (it < 0) clip.length else it }
     val mode = clip.substring(0, modeEnd).trim().lowercase().toBooleanStrictOrNull() ?: return null
     val lines = clip.substring(modeEnd).lineSequence().map { it.trim() }.filter { it.isNotEmpty() }.toList()
-    if (!lines.all { PackageCache.isPackageName(it) || (android && it == SYSTEM_PACKAGE) }) return null
+    // A mode alone is no list: it would clear the list.
+    if (lines.isEmpty() || !lines.all { PackageCache.isPackageName(it) || (android && it == SYSTEM_PACKAGE) }) return null
     return mode to lines.joinToString("\n")
 }
 

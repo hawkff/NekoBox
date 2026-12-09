@@ -49,6 +49,10 @@ object SplitTunnelingReload : OnPreferenceDataStoreChangeListener {
     // Writes marked so far, so an Apply clears only what it drained.
     private var writes = 0L
 
+    // The writes an Apply's reload covers, until the service is connected again: a stop on the way (the reload's own)
+    // clears only those, not a write the restarted service may not have read.
+    private var reloading: Long? = null
+
     private val keys = setOf(Key.PROXY_APPS, Key.BYPASS_MODE, Key.INDIVIDUAL)
     private val watching = AtomicBoolean()
 
@@ -59,7 +63,13 @@ object SplitTunnelingReload : OnPreferenceDataStoreChangeListener {
         if (watching.getAndSet(true)) return
         // Unconfined: cleared in the thread that hears the stop, before anything reads it.
         GlobalScope.launch(Dispatchers.Unconfined) {
-            DataStore.serviceStates.collect { if (it == BaseService.State.Stopped) stopped() }
+            DataStore.serviceStates.collect {
+                when (it) {
+                    BaseService.State.Stopped -> stopped()
+                    BaseService.State.Connected -> synchronized(this@SplitTunnelingReload) { reloading = null }
+                    else -> Unit
+                }
+            }
         }
     }
 
@@ -73,12 +83,18 @@ object SplitTunnelingReload : OnPreferenceDataStoreChangeListener {
         }
     }
 
-    /** The VPN stopped: its next start reads the settings as they are. */
-    fun stopped() = synchronized(this) { unapplied.value = false }
+    /** The VPN stopped: its next start reads the settings as they are, all of them but those after an Apply's drain. */
+    fun stopped() = synchronized(this) {
+        if (writes <= (reloading ?: writes)) unapplied.value = false
+        reloading = null
+    }
 
-    /** Drains the settings writes and reloads the VPN; what was written meanwhile stays pending. */
+    /**
+     * Drains the settings writes (the store's ordered disk queue, up to the last write marked) and reloads the VPN; what
+     * was written meanwhile stays pending.
+     */
     suspend fun apply() {
-        val drained = synchronized(this) { writes }
+        val drained = synchronized(this) { writes.also { reloading = it } }
         DataStore.configurationStore.awaitWrites()
         NekoBox.reloadService()
         synchronized(this) { if (writes == drained) unapplied.value = false }

@@ -474,6 +474,12 @@ object DataStore : OnPreferenceDataStoreChangeListener {
     var proxyApps by configurationStore.boolean(Key.PROXY_APPS)
     var bypass by configurationStore.boolean(Key.BYPASS_MODE) { true }
     var individual by configurationStore.string(Key.INDIVIDUAL)
+
+    /**
+     * Held by every writer of [individual] (the Split tunneling screen, the local API, a routing profile switch) while it
+     * reads, changes and writes the list, so a change made from the list as read is not lost to one written meanwhile.
+     */
+    val individualLock = Any()
     var showDirectSpeed by configurationStore.boolean(Key.SHOW_DIRECT_SPEED) { true }
 
     val persistAcrossReboot by configurationStore.boolean(Key.PERSIST_ACROSS_REBOOT) { false }
