@@ -34,7 +34,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.LazyListLayoutInfo
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -63,21 +62,17 @@ import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
-import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
@@ -100,7 +95,6 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.zIndex
 import androidx.lifecycle.lifecycleScope
 import androidx.preference.PreferenceDataStore
 import kotlinx.coroutines.CoroutineScope
@@ -131,10 +125,13 @@ import xyz.nekobyte.nekobox.ktx.runOnDefaultDispatcher
 import xyz.nekobyte.nekobox.ui.compose.BarButton
 import xyz.nekobyte.nekobox.ui.compose.ConfirmDialog
 import xyz.nekobyte.nekobox.ui.compose.GlassHost
+import xyz.nekobyte.nekobox.ui.compose.HighlightCard
 import xyz.nekobyte.nekobox.ui.compose.NekoScaffold
 import xyz.nekobyte.nekobox.ui.compose.SwipeAway
 import xyz.nekobyte.nekobox.ui.compose.SwitchRow
 import xyz.nekobyte.nekobox.ui.compose.glassPane
+import xyz.nekobyte.nekobox.ui.compose.lifted
+import xyz.nekobyte.nekobox.ui.compose.rememberListReorder
 import xyz.nekobyte.nekobox.widget.UndoSnackbarManager
 
 /**
@@ -894,7 +891,7 @@ private fun Answer(tested: Tested, onEvent: (TesterEvent) -> Unit) {
 /** Global mode and, below it, [content] (Split tunneling): what decides where traffic goes before any rule. */
 @Composable
 fun TrafficCard(globalMode: Boolean, onGlobalMode: (Boolean) -> Unit, content: @Composable () -> Unit) {
-    RouteCard(Modifier.testTag(ROUTE_TRAFFIC)) {
+    HighlightCard(Modifier.testTag(ROUTE_TRAFFIC)) {
         Column {
             SwitchRow(stringResource(R.string.global_mode), stringResource(R.string.global_mode_summary), painterResource(R.drawable.ic_public), globalMode, onGlobalMode)
             content()
@@ -909,65 +906,9 @@ fun TrafficCard(globalMode: Boolean, onGlobalMode: (Boolean) -> Unit, content: @
 @Composable
 fun RoutingRules(padding: PaddingValues, ui: RoutingUi, list: LazyListState, onEvent: (RulesEvent) -> Unit, content: @Composable () -> Unit) {
     val event by rememberUpdatedState(onEvent)
-    val scope = rememberCoroutineScope()
-    // The rule being dragged, by its key (its id: only My rules in use move), and how far from its place.
-    var dragged by remember { mutableStateOf<Any?>(null) }
-    var dragOffset by remember { mutableFloatStateOf(0f) }
-    var following by remember { mutableStateOf<Job?>(null) }
-    // The layout a move was made in: until the list lays the move out, its places are the old ones.
-    var movedIn by remember { mutableStateOf<LazyListLayoutInfo?>(null) }
+    // The rule being dragged is keyed by its id: only My rules in use move.
+    val reorder = rememberListReorder(list, RULE) { id, to -> event(RulesEvent.Move(id, to)) }
     fun keyOf(index: Int, row: RuleRow): Any = if (ui.live) row.rule.id else "set $index"
-
-    // The dragged rule takes the place of the neighbor its middle is over. False when it did not move.
-    fun cross(): Boolean {
-        val layout = list.layoutInfo
-        if (layout === movedIn) return false
-        val current = layout.visibleItemsInfo.firstOrNull { it.key == dragged } ?: return false
-        val middle = current.offset + dragOffset + current.size / 2
-        val target = layout.visibleItemsInfo.firstOrNull { it.key != dragged && it.contentType == RULE && middle >= it.offset && middle < it.offset + it.size } ?: return false
-        // The list keeps its first item in place: moving that one would carry the view with it.
-        val firstIndex = list.firstVisibleItemIndex
-        val firstOffset = list.firstVisibleItemScrollOffset
-        event(RulesEvent.Move(current.key as Long, target.key as Long))
-        if (current.index == firstIndex || target.index == firstIndex) scope.launch { list.scrollToItem(firstIndex, firstOffset) }
-        dragOffset += current.offset - if (target.index > current.index) target.offset + target.size - current.size else target.offset
-        movedIn = layout
-        return true
-    }
-
-    // At an end of the list in view, the list scrolls toward the dragged rule. False when it did not scroll.
-    fun scrollAtEdge(): Boolean {
-        val layout = list.layoutInfo
-        val current = layout.visibleItemsInfo.firstOrNull { it.key == dragged } ?: return false
-        val top = current.offset + dragOffset
-        val start = layout.viewportStartOffset + layout.beforeContentPadding
-        val end = layout.viewportEndOffset - layout.afterContentPadding
-        val edge = when {
-            top < start -> top - start
-            top + current.size > end -> top + current.size - end
-            else -> 0f
-        }
-        if (edge == 0f) return false
-        val scrolled = list.dispatchRawDelta(edge.coerceIn(-MAX_EDGE_SCROLL, MAX_EDGE_SCROLL))
-        dragOffset += scrolled
-        return scrolled != 0f
-    }
-
-    // The finger moves the rule and passes neighbors at once, so a drop right after commits the move. Held at an end, the
-    // list scrolls frame by frame, the rule passing the rows that scroll under it, until it is no longer at an end.
-    fun dragBy(by: Float) {
-        dragOffset += by
-        cross()
-        if (following?.isActive == true) return
-        following = scope.launch {
-            while (dragged != null) {
-                withFrameNanos {}
-                // A move waits for its layout before anything is measured against it.
-                if (list.layoutInfo === movedIn || cross()) continue
-                if (!scrollAtEdge()) break
-            }
-        }
-    }
 
     LazyColumn(
         Modifier.fillMaxSize().testTag(ROUTE_LIST),
@@ -979,27 +920,20 @@ fun RoutingRules(padding: PaddingValues, ui: RoutingUi, list: LazyListState, onE
         item(key = "notice", contentType = "notice") { if (ui.loaded && !ui.editable) RulesNotice(ui, onEvent) }
         itemsIndexed(ui.rows, { index, row -> keyOf(index, row) }, { _, _ -> RULE }) { index, row ->
             val key = keyOf(index, row)
-            val moving = dragged == key
-            val reorder = if (ui.editable) {
+            val drag = if (ui.editable) {
                 Modifier.pointerInput(key) {
                     detectDragGesturesAfterLongPress(
-                        onDragStart = {
-                            dragged = key
-                            dragOffset = 0f
-                            movedIn = null
-                        },
+                        onDragStart = { reorder.start(key) },
                         onDrag = { change, amount ->
                             change.consume()
-                            dragBy(amount.y)
+                            reorder.dragBy(amount.y)
                         },
                         onDragEnd = {
-                            dragged = null
-                            dragOffset = 0f
+                            reorder.stop()
                             event(RulesEvent.MoveDone)
                         },
                         onDragCancel = {
-                            dragged = null
-                            dragOffset = 0f
+                            reorder.stop()
                             event(RulesEvent.MoveDone)
                         },
                     )
@@ -1007,12 +941,8 @@ fun RoutingRules(padding: PaddingValues, ui: RoutingUi, list: LazyListState, onE
             } else {
                 Modifier
             }
-            val place = if (moving) {
-                Modifier.zIndex(1f).graphicsLayer { translationY = dragOffset }
-            } else {
-                Modifier.animateItem()
-            }
-            RuleCard(index, row, ui, place.then(reorder), onEvent)
+            val place = if (reorder.dragged == key) Modifier.lifted(reorder) else Modifier.animateItem()
+            RuleCard(index, row, ui, place.then(drag), onEvent)
         }
         item(key = "end", contentType = "end") { RulesEnd(ui, onEvent) }
     }
@@ -1023,7 +953,7 @@ fun RoutingRules(padding: PaddingValues, ui: RoutingUi, list: LazyListState, onE
 private fun RulesNotice(ui: RoutingUi, onEvent: (RulesEvent) -> Unit) {
     val name = ui.sets.firstOrNull { it.id == ui.listed }?.name
     val usedName = ui.sets.firstOrNull { it.id == ui.used }?.name
-    RouteCard(Modifier.testTag(ROUTE_NOTICE)) {
+    HighlightCard(Modifier.testTag(ROUTE_NOTICE)) {
         Column(Modifier.padding(16.dp)) {
             val text = when {
                 ui.listed == 0L -> stringResource(R.string.route_rules_mine_unused, usedName.orEmpty())
@@ -1104,7 +1034,7 @@ private fun RuleCard(index: Int, row: RuleRow, ui: RoutingUi, modifier: Modifier
         emptyList()
     }
     SwipeAway(ui.editable, { onEvent(RulesEvent.Remove(row.rule.id)) }, modifier) {
-        RouteCard(
+        HighlightCard(
             Modifier.testTag(ROUTE_RULE).semantics {
                 contentDescription = description
                 customActions = actions
@@ -1173,7 +1103,7 @@ private fun RulesEnd(ui: RoutingUi, onEvent: (RulesEvent) -> Unit) {
                 Text(stringResource(R.string.route_add))
             }
         }
-        RouteCard(Modifier.testTag(ROUTE_FALLBACK).semantics(mergeDescendants = true) { if (matched) stateDescription = catches }, lit = matched, delay = delay) {
+        HighlightCard(Modifier.testTag(ROUTE_FALLBACK).semantics(mergeDescendants = true) { if (matched) stateDescription = catches }, lit = matched, delay = delay) {
             Row(Modifier.heightIn(min = 72.dp).padding(start = 16.dp, top = 12.dp, end = 12.dp, bottom = 12.dp), verticalAlignment = Alignment.CenterVertically) {
                 Icon(painterResource(R.drawable.ic_router), null, Modifier.size(28.dp).padding(2.dp), MaterialTheme.colorScheme.onSurfaceVariant)
                 Column(Modifier.weight(1f).padding(start = 16.dp)) {
@@ -1186,23 +1116,6 @@ private fun RulesEnd(ui: RoutingUi, onEvent: (RulesEvent) -> Unit) {
             }
         }
     }
-}
-
-/**
- * A card of the Routing screen, drawn as Home's profile cards are: an outline over the surface; [lit], a thicker outline
- * in the primary color over a faint tint of it, faded in after [delay] ms.
- */
-@Composable
-private fun RouteCard(modifier: Modifier = Modifier, lit: Boolean = false, delay: Int = 0, onClick: (() -> Unit)? = null, content: @Composable () -> Unit) {
-    val light by animateFloatAsState(if (lit) 1f else 0f, tween(LIGHT, delay), label = "lit")
-    val colors = MaterialTheme.colorScheme
-    val fill = lerp(colors.surface, lerp(colors.surface, colors.primary, TINT), light)
-    Box(
-        modifier.fillMaxWidth()
-            .background(fill, CARD_SHAPE)
-            .border((1 + light).dp, lerp(colors.outlineVariant, colors.primary, light), CARD_SHAPE)
-            .then(if (onClick != null) Modifier.clip(CARD_SHAPE).clickable(onClick = onClick) else Modifier),
-    ) { content() }
 }
 
 /** Where a rule sends traffic: a small label in the destination's color. [pop] swells it once, as the answer's rule. */
@@ -1228,21 +1141,16 @@ private fun DestinationLabel(text: String, color: Color, modifier: Modifier = Mo
     }
 }
 
-private val CARD_SHAPE = RoundedCornerShape(10.dp)
-
 // Items above the rules: the traffic card and the notice.
 private const val HEAD = 2
 private const val RULE = "rule"
 
 // The fade runs down the list the way the core reads it, one row after another.
 private const val FADE = 160
-private const val LIGHT = 220
 private const val STAGGER = 24
 private const val MAX_STAGGER = 10
 private const val POP = 1.12f
 private const val PASSED_ALPHA = 0.38f
-private const val TINT = 26 / 255f
-private const val MAX_EDGE_SCROLL = 40f
 
 /** Test tags of the Routing screen. */
 const val ROUTE_LIST = "route_list"
