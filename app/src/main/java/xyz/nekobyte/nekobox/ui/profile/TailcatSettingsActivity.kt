@@ -26,13 +26,13 @@ import xyz.nekobyte.nekobox.ktx.onMainDispatcher
 import xyz.nekobyte.nekobox.proxy.PreferenceBinding
 import xyz.nekobyte.nekobox.proxy.PreferenceBindingManager
 import xyz.nekobyte.nekobox.proxy.Type
-import xyz.nekobyte.nekobox.ui.AppListActivity
+import xyz.nekobyte.nekobox.ui.AppPickerActivity
 import xyz.nekobyte.nekobox.ui.RouteSettingsActivity
 import xyz.nekobyte.nekobox.utils.PackageCache
 
 /**
  * A Tailcat profile: the computer's address, the apps that may reach it as server.tailcat, this device's key and the
- * exit node. The app list lives in the settings store under DataStore.routePackages, where AppListActivity picks.
+ * exit node. The app list lives in the settings store under DataStore.routePackages, where AppPickerActivity picks.
  */
 class TailcatSettingsActivity : ProfileSettingsActivity<TailcatBean>() {
 
@@ -160,7 +160,7 @@ class TailcatSettingsActivity : ProfileSettingsActivity<TailcatBean>() {
         }
         appsPreference = findPreference("apps")!!
         appsPreference.setOnPreferenceClickListener {
-            pickApps.launch(Intent(this@TailcatSettingsActivity, AppListActivity::class.java).putExtra(AppListActivity.EXTRA_APPS_ONLY, true))
+            pickApps.launch(AppPickerActivity.intent(this@TailcatSettingsActivity, appsOnly = true))
             true
         }
         keyPreference = findPreference("tailcatKey")!!

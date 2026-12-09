@@ -298,8 +298,9 @@
             android:name="xyz.nekobyte.nekobox.ui.ShareConnectionActivity"
             android:configChanges="uiMode" />
         <activity
-            android:name="xyz.nekobyte.nekobox.ui.AppListActivity"
-            android:configChanges="uiMode" />
+            android:name="xyz.nekobyte.nekobox.ui.AppPickerActivity"
+            android:configChanges="uiMode"
+            android:windowSoftInputMode="adjustResize" />
         <activity
             android:name=".QuickToggleShortcut"
             android:excludeFromRecents="true"
@@ -339,12 +340,13 @@
             android:taskAffinity=""
             android:theme="@android:style/Theme.Translucent.NoTitleBar" />
         <activity
-            android:name="xyz.nekobyte.nekobox.ui.AppManagerActivity"
+            android:name="xyz.nekobyte.nekobox.ui.SplitTunnelingActivity"
             android:configChanges="uiMode"
             android:excludeFromRecents="true"
             android:label="@string/split_tunneling"
             android:launchMode="singleTask"
-            android:parentActivityName=".ui.MainActivity" />
+            android:parentActivityName=".ui.MainActivity"
+            android:windowSoftInputMode="adjustResize" />
         <activity
             android:name="xyz.nekobyte.nekobox.ui.ScannerActivity"
             android:configChanges="uiMode"

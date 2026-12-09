@@ -41,6 +41,7 @@ import xyz.nekobyte.nekobox.net.LocalResolverImpl
 import xyz.nekobyte.nekobox.ui.ConnectWidgets
 import xyz.nekobyte.nekobox.ui.LauncherIcon
 import xyz.nekobyte.nekobox.ui.MainActivity
+import xyz.nekobyte.nekobox.ui.SplitTunnelingReload
 import xyz.nekobyte.nekobox.ui.migratePinnedProfileShortcuts
 import xyz.nekobyte.nekobox.utils.*
 import xyz.nekobyte.nekobox.utils.JavaUtil
@@ -140,6 +141,7 @@ class NekoBox :
         }
 
         if (isMainProcess) {
+            SplitTunnelingReload.watch()
             Theme.apply(this)
             Theme.applyNightTheme()
             AppLocale.apply()

@@ -272,7 +272,7 @@ class RouteSettingsActivity : ThemedActivity() {
         binding.apps.setOnClickListener {
             DataStore.routePackages = draft.packages.joinToString("\n")
             storeSeeded = true
-            pickApps.launch(Intent(this, AppListActivity::class.java))
+            pickApps.launch(AppPickerActivity.intent(this))
         }
         binding.customJson.setOnClickListener {
             if (reading) return@setOnClickListener showJsonToRead()

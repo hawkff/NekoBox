@@ -575,7 +575,7 @@ internal class SettingsBehavior(private val fragment: SettingsFragment) {
         }
     }
 
-    private fun openAppList() = fragment.startActivity(Intent(context, AppManagerActivity::class.java))
+    private fun openAppList() = SplitTunnelingActivity.open(context)
 
     private fun message(text: Int) {
         MaterialAlertDialogBuilder(context).setMessage(text).setPositiveButton(android.R.string.ok, null).show()

@@ -117,7 +117,7 @@ class SettingsScreenTest {
 
     private fun switch(title: Int) = compose.onNode(SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Switch) and (hasText(app.getString(title)) or hasContentDescription(app.getString(title))))
 
-    private fun startedAppList() = shadowOf(activity).nextStartedActivity?.component?.className == AppManagerActivity::class.java.name
+    private fun startedAppList() = shadowOf(activity).nextStartedActivity?.component?.className == SplitTunnelingActivity::class.java.name
 
     /** Each page opens from its hub row and shows every row its file has, but those that follow another setting. */
     @Test

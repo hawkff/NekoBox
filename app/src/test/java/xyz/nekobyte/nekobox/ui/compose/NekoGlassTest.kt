@@ -29,11 +29,11 @@ class NekoGlassTest {
         Glass.setStyle(RuntimeEnvironment.getApplication().resources, "${Glass.DEFAULT_OPACITY}", "${Glass.DEFAULT_BLUR_DP}")
     }
 
-    private fun host(enabled: Boolean, blur: String = "12"): GlassHost? {
+    private fun host(enabled: Boolean, blur: String = "12", live: Boolean = true): GlassHost? {
         Glass.enabled = enabled
         Glass.setStyle(RuntimeEnvironment.getApplication().resources, "50", blur)
         var host: GlassHost? = null
-        compose.setContent { host = rememberGlassHost() }
+        compose.setContent { host = rememberGlassHost(live) }
         compose.waitForIdle()
         return host
     }
@@ -51,4 +51,8 @@ class NekoGlassTest {
     @Test
     @Config(sdk = [31])
     fun android12DrawsFlatGlass() = assertFalse(host(enabled = true)!!.live)
+
+    // A screen of its own window keeps the flat look its View bar had.
+    @Test
+    fun aScreenAskingForFlatGlassRecordsNothingOnAndroid13() = assertFalse(host(enabled = true, live = false)!!.live)
 }

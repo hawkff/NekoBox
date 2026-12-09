@@ -16,7 +16,6 @@ import androidx.core.graphics.drawable.toDrawable
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
-import androidx.core.view.updateLayoutParams
 import androidx.core.view.updatePadding
 import com.google.android.material.snackbar.Snackbar
 import xyz.nekobyte.nekobox.R
@@ -62,8 +61,6 @@ abstract class ThemedActivity : AppCompatActivity {
             )
             // Every app bar: Home stays, hidden, under the other screens, so a window can hold more than one.
             content.forEachWithId(R.id.appbar) { it.updatePadding(top = bars.top) }
-            // An app bar that scrolls away moves its status bar padding with it: the scrim stays there.
-            findViewById<View>(R.id.status_scrim)?.updateLayoutParams { height = bars.top }
             // Lift the bottom bar (and the FAB docked into it, plus the FAB's
             // progress ring anchored to the FAB) above the navigation bar so the
             // ring isn't clipped by the system inset under edge-to-edge.

@@ -52,15 +52,18 @@ class GlassHost internal constructor(
     internal val dark = canvas.luminance() < 0.5f
 }
 
-/** Liquid glass for this screen, or null while the setting is off. Settings changes recreate the activity. */
+/**
+ * Liquid glass for this screen, or null while the setting is off. Settings changes recreate the activity. [live] false
+ * draws the panes flat, as on Android 12 and older: nothing is recorded.
+ */
 @Composable
-fun rememberGlassHost(): GlassHost? {
+fun rememberGlassHost(live: Boolean = true): GlassHost? {
     if (!Glass.enabled) return null
     val context = LocalContext.current
     val canvas = remember(context) { Color(Glass.canvasColor(context)) }
     val bezel = dimensionResource(R.dimen.glass_bezel)
     val refraction = dimensionResource(R.dimen.glass_refraction)
-    val layer = if (Build.VERSION.SDK_INT >= 33) {
+    val layer = if (live && Build.VERSION.SDK_INT >= 33) {
         // The canvas first: the recording is the whole window behind the panes, not only what the content paints.
         rememberLayerBackdrop {
             drawRect(canvas)

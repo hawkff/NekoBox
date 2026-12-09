@@ -91,6 +91,14 @@
             app:layout_anchor="@id/stats"
             app:pressedTranslationZ="6dp" />
 
+        <!-- Apply for pending split tunneling changes, a bar of its own: snackbars stack above it. MainActivity keeps
+             it above the navigation bar, and above the connect button and the stats bar while they show. -->
+        <androidx.compose.ui.platform.ComposeView
+            android:id="@+id/apply_bar"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_gravity="bottom" />
+
     </xyz.nekobyte.nekobox.widget.glass.GlassBackdropCoordinatorLayout>
 
     <com.google.android.material.navigation.NavigationView

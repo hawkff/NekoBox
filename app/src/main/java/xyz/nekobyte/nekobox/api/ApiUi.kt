@@ -38,7 +38,7 @@ internal object ApiUi {
         "routing" to RoutingProfilesActivity::class.java,
         "automation" to NetworkAutomationActivity::class.java,
         "sharing" to ShareConnectionActivity::class.java,
-        "apps" to AppManagerActivity::class.java,
+        "apps" to SplitTunnelingActivity::class.java,
     )
 
     suspend fun status() = withContext(Dispatchers.Main) {

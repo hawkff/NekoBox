@@ -121,9 +121,14 @@ internal class ApiSettings(private val context: Context, private val serviceStat
             // The tabs' layout goes as the menu sets it, in turn with the menu's changes, so Favorites keeps the layout it
             // shows while it holds a favorite.
             if (key == Key.GROUP_LAYOUT_MODE) return@forEach withContext(DataStore.layoutChanges) { DataStore.setTabsLayout(changes.getString(key).toInt()) }
-            when (settings.getValue(key).type) {
-                "boolean" -> store.putBoolean(key, changes.getBoolean(key))
-                "integer" -> store.putInt(key, changes.getInt(key))
+            when {
+                settings.getValue(key).type == "boolean" -> store.putBoolean(key, changes.getBoolean(key))
+
+                settings.getValue(key).type == "integer" -> store.putInt(key, changes.getInt(key))
+
+                // Not between the Split tunneling screen's read and write of the list.
+                key == Key.INDIVIDUAL -> synchronized(DataStore.individualLock) { store.putString(key, changes.getString(key)) }
+
                 else -> store.putString(key, changes.getString(key))
             }
         }

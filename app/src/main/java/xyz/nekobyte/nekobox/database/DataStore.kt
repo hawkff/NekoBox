@@ -7,6 +7,7 @@ import androidx.preference.PreferenceDataStore
 import kotlinx.coroutines.DelicateCoroutinesApi
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.GlobalScope
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
@@ -48,9 +49,15 @@ val DEFAULT_HTTP_PROXY_BYPASS = listOf(
 
 object DataStore : OnPreferenceDataStoreChangeListener {
 
+    /** The service's state as any connection to it last heard it (Home, the local API, a tile); [serviceState] to read. */
+    val serviceStates = MutableStateFlow(BaseService.State.Idle)
+
     // share service state in main & bg process
-    @Volatile
-    var serviceState = BaseService.State.Idle
+    var serviceState: BaseService.State
+        get() = serviceStates.value
+        set(value) {
+            serviceStates.value = value
+        }
 
     val configurationStore = RoomPreferenceDataStore(
         PublicDatabase.kvPairDao,
@@ -467,6 +474,12 @@ object DataStore : OnPreferenceDataStoreChangeListener {
     var proxyApps by configurationStore.boolean(Key.PROXY_APPS)
     var bypass by configurationStore.boolean(Key.BYPASS_MODE) { true }
     var individual by configurationStore.string(Key.INDIVIDUAL)
+
+    /**
+     * Held by every writer of [individual] (the Split tunneling screen, the local API, a routing profile switch) while it
+     * reads, changes and writes the list, so a change made from the list as read is not lost to one written meanwhile.
+     */
+    val individualLock = Any()
     var showDirectSpeed by configurationStore.boolean(Key.SHOW_DIRECT_SPEED) { true }
 
     val persistAcrossReboot by configurationStore.boolean(Key.PERSIST_ACROSS_REBOOT) { false }

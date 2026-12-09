@@ -104,7 +104,11 @@ open class ToolbarFragment : Fragment {
         val room = root.resources.getDimensionPixelSize(R.dimen.bottom_bar_room)
         for (scroller in Glass.verticalScrollers(root)) {
             (scroller as? ViewGroup)?.clipToPadding = false
-            scroller.updatePadding(bottom = maxOf(scroller.paddingBottom, room))
+            // The list's own room, under what it keeps for the Apply bar (MainActivity), which is then fitted again.
+            val main = activity as? MainActivity
+            val applyBar = main?.applyBarRoomOf(scroller) ?: 0
+            scroller.updatePadding(bottom = maxOf(scroller.paddingBottom - applyBar, room) + applyBar)
+            main?.fitToApplyBar(scroller)
         }
     }
 

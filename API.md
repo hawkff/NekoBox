@@ -133,7 +133,7 @@ Requests for a `closed` or `error` session fail with `session_closed`. If the se
 
 `settings.describe` lists writable settings with their storage types and choices. Several numeric preference values, including ports and enum selections, use strings because the existing preference store does. `settings.set` accepts a `values` object and validates the whole patch before writing. Internal state and plugin approval keys are not generic writable settings.
 
-Split tunneling is three settings: `proxyApps` turns it on or off, `bypassMode` true leaves the listed apps out of the VPN and false sends only them through it, and `individual` lists the package names, one per line. `apps.list` names the installed packages. `ui.navigate` to `apps` opens the app list without turning split tunneling on.
+Split tunneling is three settings: `proxyApps` turns it on or off, `bypassMode` true leaves the listed apps out of the VPN and false sends only them through it, and `individual` lists the package names, one per line. `apps.list` names the installed packages. `ui.navigate` to `apps` opens the Split tunneling screen without turning split tunneling on.
 
 The API requires confirmation before enabling LAN sharing, insecure TLS options, trust in certificates installed in Android Settings, unauthenticated system HTTP proxying or mock location, and before setting a non-blank `globalCustomConfig`, which can replace every certificate the core trusts. Android permissions remain necessary. `sharing.get` reveals the shared proxy credential only with `includeSecrets: true`; `sharing.rotate` changes that credential and requires a subsequent reload.
 
