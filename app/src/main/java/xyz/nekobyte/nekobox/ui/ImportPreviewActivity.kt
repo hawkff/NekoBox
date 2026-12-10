@@ -196,15 +196,21 @@ class ImportPreviewActivity : ThemedActivity() {
                 }?.let { (read, name, shown) ->
                     beans = read
                     groupName = name
-                    ticked = saved.get<BooleanArray>(TICKED)?.takeIf { it.size == read.size } ?: BooleanArray(read.size) { shown[it].duplicate == null }
+                    // Kept from the start, so a restore shows these ticks even if the group changed meanwhile.
+                    tick(saved.get<BooleanArray>(TICKED)?.takeIf { it.size == read.size } ?: BooleanArray(read.size) { shown[it].duplicate == null })
                     rows = shown
                 } ?: run { gone.value = true }
             }
         }
 
-        fun toggle(index: Int) = tick(ticked.copyOf().also { it[index] = !it[index] })
+        // A started store took the ticks it saw: they stay as they are until it ends.
+        fun toggle(index: Int) {
+            if (!storing) tick(ticked.copyOf().also { it[index] = !it[index] })
+        }
 
-        fun tickAll(on: Boolean) = tick(BooleanArray(ticked.size) { on })
+        fun tickAll(on: Boolean) {
+            if (!storing) tick(BooleanArray(ticked.size) { on })
+        }
 
         private fun tick(value: BooleanArray) {
             ticked = value

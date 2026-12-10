@@ -221,7 +221,8 @@ class ScannerActivity : ThemedActivity() {
     private val importCodeFile = registerForActivityResult(
         ActivityResultContracts.GetMultipleContents(),
     ) { uris ->
-        if (uris.isEmpty()) return@registerForActivityResult
+        // The picked codes take the scanner's one preview: the camera does not open another meanwhile.
+        if (uris.isEmpty() || finished.getAndSet(true)) return@registerForActivityResult
         runOnDefaultDispatcher {
             var foundQr = false
             val found = mutableListOf<AbstractBean>()
@@ -254,8 +255,8 @@ class ScannerActivity : ThemedActivity() {
                     Toast.makeText(app, e.readableMessage, Toast.LENGTH_LONG).show()
                 }
             }
-            // Every picked code's profiles in one preview.
-            if (found.isNotEmpty()) review(found)
+            // Every picked code's profiles in one preview; without any, the camera scans again.
+            if (found.isNotEmpty()) review(found) else finished.set(false)
         }
     }
 
