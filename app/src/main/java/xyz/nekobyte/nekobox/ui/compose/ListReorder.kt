@@ -1,6 +1,5 @@
 package xyz.nekobyte.nekobox.ui.compose
 
-import android.animation.ValueAnimator
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
@@ -30,11 +29,13 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
+import xyz.nekobyte.nekobox.ktx.animationsOn
 
 /**
  * Dragging rows of a lazy list into new places. The row whose key is [dragged] follows the finger by [offset]; it takes
@@ -163,7 +164,8 @@ fun HighlightCard(
 // How strong a breathing outline is now: full to faint and back, one way in BREATH ms.
 @Composable
 private fun breath(): Float {
-    if (!ValueAnimator.areAnimatorsEnabled()) return FAINT
+    val context = LocalContext.current
+    if (!remember(context) { context.animationsOn() }) return FAINT
     val breath = rememberInfiniteTransition(label = "breath")
     return breath.animateFloat(1f, FAINT, infiniteRepeatable(tween(BREATH), RepeatMode.Reverse), label = "strength").value
 }

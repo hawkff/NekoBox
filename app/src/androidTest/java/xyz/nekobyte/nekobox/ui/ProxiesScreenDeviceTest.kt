@@ -295,20 +295,18 @@ class ProxiesScreenDeviceTest {
     fun theProxiesScreenShowsOnlyProxyListsAndHomeNone() {
         ActivityScenario.launch(MainActivity::class.java).use { scenario ->
             settle()
-            scenario.onActivity { activity ->
-                val home = activity.currentScreen() as ConfigurationFragment
-                assertTrue("Home shows the servers", serversName in tabs(home))
-                assertFalse("Home leaves the proxy list out", listName in tabs(home))
-                activity.displayFragmentWithId(R.id.nav_proxies)
-            }
+            lateinit var home: ConfigurationFragment
+            scenario.onActivity { home = it.currentScreen() as ConfigurationFragment }
+            assertTrue("Home shows the servers", serversName in tabs(home))
+            assertFalse("Home leaves the proxy list out", listName in tabs(home))
+            scenario.onActivity { it.displayFragmentWithId(R.id.nav_proxies) }
             settle()
-            scenario.onActivity { activity ->
-                val proxies = activity.currentScreen() as ConfigurationFragment
-                assertTrue(proxies.proxies)
-                assertEquals(listOf(listName), tabs(proxies).filter { it.startsWith("Proxies test") })
-                assertFalse(serversName in tabs(proxies))
-                assertTrue(proxies.showGroup(groups[1]))
-            }
+            lateinit var proxies: ConfigurationFragment
+            scenario.onActivity { proxies = it.currentScreen() as ConfigurationFragment }
+            assertTrue(proxies.proxies)
+            assertEquals(listOf(listName), tabs(proxies).filter { it.startsWith("Proxies test") })
+            assertFalse(serversName in tabs(proxies))
+            scenario.onActivity { assertTrue(proxies.showGroup(groups[1])) }
             settle()
             // Home stays under it with a bar of its own: this screen's names it, and a screen with a list shows no empty state.
             compose.onShownNode(hasText(context.getString(R.string.menu_proxies)))
@@ -388,7 +386,8 @@ class ProxiesScreenDeviceTest {
             fun tap(title: String) {
                 val before = rows(screen).size
                 val started = SystemClock.uptimeMillis()
-                compose.onNode(header(title)).performClick()
+                // A header reads its title without the flag.
+                compose.onNode(header(rows(screen).filterIsInstance<HeaderRow>().first { it.title == title }.spoken)).performClick()
                 // The whole fold: its click and the rows it shows, composed.
                 compose.waitUntil(5_000) { rows(screen).size != before }
                 compose.waitForIdle()

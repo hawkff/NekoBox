@@ -296,6 +296,7 @@ internal class ProfilePage(
             countriesSeen = answers
             made.clear()
         }
+        loaded = true
         val tree = showsTree()
         val sections = if (!tree && showsSections()) ProfileSections.of(masterIds.map { masterProfiles.getValue(it).displayName() }) else emptyList()
         val headers = HashMap<Long, HeaderRow>()
@@ -352,7 +353,6 @@ internal class ProfilePage(
             }
         }
         rows = built
-        loaded = true
         val target = pendingScrollId.takeIf { it != 0L }?.let { id -> built.indexOfFirst { it is ProfileRow && it.id == id } }?.takeIf { it >= 0 }
         if (target != null) {
             pendingScrollId = 0L
@@ -677,7 +677,10 @@ internal class ProfilePage(
             return
         }
         submitAfterDrag = false
-        runOnDefaultDispatcher {
+        // One write after another, in the order of the drops; a failed one does not stop the next.
+        val previous = writes
+        writes = runOnDefaultDispatcher {
+            previous?.join()
             try {
                 ProfileDatabase.proxyDao.updateOrders(orders)
             } catch (e: Exception) {
@@ -686,6 +689,8 @@ internal class ProfilePage(
             reloadProfiles()
         }
     }
+
+    private var writes: Job? = null
 
     /** Takes [profileId] off the list while its removal waits for Undo; its place and profile, or null. */
     fun removeById(profileId: Long): Pair<Int, ProxyEntity>? {
@@ -761,6 +766,19 @@ internal class ProfilePage(
         }
     }
 
+    /**
+     * A change came in: a read begun before it is dropped, as it may not hold it. Before the first read has shown, the
+     * list is read again whole instead, so the change does not stand in for it.
+     */
+    private fun changed(): Boolean {
+        if (loaded) {
+            reloadGeneration.incrementAndGet()
+            return true
+        }
+        scope.launch { reloadProfiles() }
+        return false
+    }
+
     // A change to a profile: its rows are made again, in Recent too.
     private fun forget(profileId: Long) {
         made.remove(profileId)
@@ -772,7 +790,7 @@ internal class ProfilePage(
         onDefaultDispatcher { ServerCountries.lookUp(listOf(ProfileWords.serverIp(profile))) }
         onMainDispatcher {
             if (disposed) return@onMainDispatcher
-            reloadGeneration.incrementAndGet()
+            if (!changed()) return@onMainDispatcher
             masterProfiles[profile.id] = profile
             forget(profile.id)
             scheduleSubmit()
@@ -785,7 +803,7 @@ internal class ProfilePage(
         onMainDispatcher {
             if (disposed || profile.id in pendingRemovalIds) return@onMainDispatcher
             if (isFavorites && profile.id !in masterProfiles) return@onMainDispatcher
-            reloadGeneration.incrementAndGet()
+            if (!changed()) return@onMainDispatcher
             val old = masterProfiles[profile.id]
             if (noTraffic && old != null) {
                 profile.rx = old.rx
@@ -823,7 +841,7 @@ internal class ProfilePage(
         if (groupId != group.id && !isFavorites) return
         onMainDispatcher {
             if (disposed) return@onMainDispatcher
-            reloadGeneration.incrementAndGet()
+            if (!changed()) return@onMainDispatcher
             pendingRemovalIds.add(profileId)
             masterIds.remove(profileId)
             masterProfiles.remove(profileId)

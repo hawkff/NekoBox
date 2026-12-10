@@ -67,9 +67,9 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
@@ -909,9 +909,10 @@ open class ConfigurationFragment @JvmOverloads constructor(
         override suspend fun groupAdd(group: ProxyGroup) {
             if (!shows(group)) return
             onMainDispatcher {
-                tabs = tabs + group
+                // A read of the tabs may have brought it already.
+                if (tabs.none { it.id == group.id }) tabs = tabs + group
                 tabsLoaded = true
-                showTab(tabs.lastIndex)
+                showTab(tabs.indexOfFirst { it.id == group.id })
             }
         }
 
@@ -1224,7 +1225,7 @@ open class ConfigurationFragment @JvmOverloads constructor(
 
             is HomeDialog.DeleteGroup -> ConfirmDialog(
                 stringResource(R.string.group_delete),
-                "${shown.group.displayName()} · ${LocalContext.current.resources.getQuantityString(R.plurals.group_profiles, shown.count, shown.count)}",
+                "${shown.group.displayName()} · ${pluralStringResource(R.plurals.group_profiles, shown.count, shown.count)}",
                 stringResource(R.string.delete),
                 close,
             ) { deleteGroup(shown.group) }
