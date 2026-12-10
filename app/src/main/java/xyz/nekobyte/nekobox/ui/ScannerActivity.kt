@@ -335,7 +335,7 @@ class ScannerActivity : ThemedActivity() {
             onMainDispatcher { Toast.makeText(app, e.readableMessage, Toast.LENGTH_LONG).show() }
             return
         }
-        onMainDispatcher { if (!isDestroyed) reviewImport.launch(intent) }
+        onMainDispatcher { if (!isDestroyed) reviewImport.launch(intent) else ImportPreviewActivity.discard(intent) }
     }
 
     // A closed preview stored nothing: the camera scans again. An import ends the scanner.

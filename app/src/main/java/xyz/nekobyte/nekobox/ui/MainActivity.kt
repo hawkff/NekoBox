@@ -190,7 +190,8 @@ class MainActivity :
         // Not when Recents reopens a task the notification started: that offer was answered.
         val fromHistory = (intent?.flags ?: 0) and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0
         val fromNotification = savedInstanceState == null && !fromHistory
-        if (intent?.action == Intent.ACTION_VIEW || (intent?.action in setOf(AppUpdates.ACTION_OFFER, AutoBackupWorker.ACTION_OPEN_BACKUP, TailcatFragment.ACTION_OPEN) && fromNotification)) {
+        // A link is offered once: a recreated Home, after process death too, does not offer it again.
+        if ((intent?.action == Intent.ACTION_VIEW && savedInstanceState == null) || (intent?.action in setOf(AppUpdates.ACTION_OFFER, AutoBackupWorker.ACTION_OPEN_BACKUP, TailcatFragment.ACTION_OPEN) && fromNotification)) {
             onNewIntent(intent)
         }
 
@@ -436,7 +437,7 @@ class MainActivity :
             }
             return
         }
-        onMainDispatcher { if (!isFinishing && !isDestroyed) reviewImport.launch(intent) }
+        onMainDispatcher { if (!isFinishing && !isDestroyed) reviewImport.launch(intent) else ImportPreviewActivity.discard(intent) }
     }
 
     // Home opens on the group that took the profile, which the message names; a Tailcat profile has its own screen.

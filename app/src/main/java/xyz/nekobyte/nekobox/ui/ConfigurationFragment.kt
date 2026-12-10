@@ -881,7 +881,7 @@ open class ConfigurationFragment @JvmOverloads constructor(
     private suspend fun confirmImport(preview: ImportPreview?, proxies: List<AbstractBean>) {
         val context = requireContext()
         val intent = ImportPreviewActivity.intent(context, proxies, preview?.let { ImportPreviewActivity.describe(context, it) })
-        onMainDispatcher { if (isAdded) reviewImport.launch(intent) }
+        onMainDispatcher { if (isAdded) reviewImport.launch(intent) else ImportPreviewActivity.discard(intent) }
     }
 
     // A subscription's group cannot take them, so the message names the group that did; Home opens its tab. A Tailcat

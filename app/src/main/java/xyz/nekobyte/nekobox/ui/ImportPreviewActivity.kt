@@ -103,6 +103,11 @@ class ImportPreviewActivity : ThemedActivity() {
             .putExtra(EXTRA_TARGET, importTarget())
             .putExtra(EXTRA_SUMMARY, summary)
 
+        /** Removes the profiles of a preview made by [intent] that is not opened after all. */
+        fun discard(intent: Intent) {
+            intent.getStringExtra(EXTRA_PENDING)?.let(PendingImports::delete)
+        }
+
         /** What the parse keeps and drops; it names no value from the source. */
         fun describe(context: Context, preview: ImportPreview): String = buildString {
             append(context.getString(R.string.import_preview_accepted, preview.acceptedCount))
@@ -153,7 +158,9 @@ class ImportPreviewActivity : ThemedActivity() {
     /** The pending profiles and what is ticked (in the saved state); the store, which a rotation does not stop. */
     class Model(private val saved: SavedStateHandle) : ViewModel() {
         private val pending: String = saved[EXTRA_PENDING]!!
-        private val target: Long = saved[EXTRA_TARGET] ?: 0L
+
+        // 0: none yet, made on Import; one made by an Import that was then refused is used again.
+        private var target: Long = saved[EXTRA_TARGET] ?: 0L
         val summary: String? = saved[EXTRA_SUMMARY]
         private var beans = emptyList<AbstractBean>()
 
@@ -212,7 +219,8 @@ class ImportPreviewActivity : ThemedActivity() {
                 // Leaving the screen does not stop a store that started.
                 result.value = withContext(Dispatchers.IO + NonCancellable) {
                     try {
-                        val group = if (target > 0L) target else GroupManager.createGroup(ProxyGroup(ungrouped = true)).id
+                        if (target == 0L) target = GroupManager.createGroup(ProxyGroup(ungrouped = true)).id
+                        val group = target
                         storeOrExplain({ refusals.send(it) }) { ProfileManager.createProfiles(group, chosen) } ?: return@withContext null
                         PendingImports.delete(pending)
                         ImportResult(group, ProfileDatabase.groupDao.getById(group)?.displayName().orEmpty(), chosen.size, chosen.any { it is TailcatBean })
@@ -251,7 +259,7 @@ class ImportPreviewActivity : ThemedActivity() {
     override fun onDestroy() {
         super.onDestroy()
         // Closed, imported or ended by the app: the profiles no longer wait. Process death leaves them for the restore.
-        if (isFinishing) intent.getStringExtra(EXTRA_PENDING)?.let(PendingImports::delete)
+        if (isFinishing) discard(intent)
     }
 }
 
@@ -339,13 +347,19 @@ internal object PendingImports {
         dir.listFiles()?.filter { it.lastModified() < stale }?.forEach { it.delete() }
         val name = UUID.randomUUID().toString()
         val file = File(dir, name).apply { createNewFile() }.ownerOnly()
-        DataOutputStream(file.outputStream().buffered()).use { out ->
-            out.writeInt(beans.size)
-            for (bean in beans) {
-                val bytes = KryoConverters.serialize(ProxyEntity().putBean(bean.applyDefaultValues()))
-                out.writeInt(bytes.size)
-                out.write(bytes)
+        try {
+            DataOutputStream(file.outputStream().buffered()).use { out ->
+                out.writeInt(beans.size)
+                for (bean in beans) {
+                    val bytes = KryoConverters.serialize(ProxyEntity().putBean(bean.applyDefaultValues()))
+                    out.writeInt(bytes.size)
+                    out.write(bytes)
+                }
             }
+        } catch (e: Exception) {
+            // A part written is not kept: it holds what the import's profiles hold.
+            file.delete()
+            throw e
         }
         return name
     }
