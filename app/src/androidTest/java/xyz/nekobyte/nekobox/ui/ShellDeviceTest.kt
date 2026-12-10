@@ -1,0 +1,345 @@
+package xyz.nekobyte.nekobox.ui
+
+import android.Manifest
+import android.content.Intent
+import android.net.Uri
+import android.os.Build
+import android.os.SystemClock
+import android.view.accessibility.AccessibilityNodeInfo
+import androidx.activity.BackEventCompat
+import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.hasClickAction
+import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.junit4.v2.createEmptyComposeRule
+import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollToNode
+import androidx.lifecycle.Lifecycle
+import androidx.test.core.app.ActivityScenario
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.platform.app.InstrumentationRegistry
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertSame
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import xyz.nekobyte.nekobox.R
+import xyz.nekobyte.nekobox.database.DataStore
+import xyz.nekobyte.nekobox.database.ProfileDatabase
+import xyz.nekobyte.nekobox.database.ProxyEntity
+import xyz.nekobyte.nekobox.database.ProxyGroup
+import xyz.nekobyte.nekobox.fmt.socks.SOCKSBean
+import xyz.nekobyte.nekobox.ui.Destination.Diagnostics
+import xyz.nekobyte.nekobox.ui.Destination.Groups
+import xyz.nekobyte.nekobox.ui.Destination.Home
+import xyz.nekobyte.nekobox.ui.Destination.LocalApi
+import xyz.nekobyte.nekobox.ui.Destination.Logs
+import xyz.nekobyte.nekobox.ui.Destination.Settings
+import java.net.InetAddress
+import java.net.ServerSocket
+
+/**
+ * The main window's shell: Back takes one step at a time (the drawer, the screen's own state, the back stack, then the
+ * task leaves), its gesture previews only that step and a cancel leaves the screen as it was, a screen off the top of
+ * the stack keeps its state through recreation, an import link acts once, and work Home started goes on while another
+ * screen shows. Process death is checked outside the instrumentation, which runs in the app's own process.
+ */
+@RunWith(AndroidJUnit4::class)
+class ShellDeviceTest {
+    @get:Rule
+    val compose = createEmptyComposeRule()
+
+    private val instrumentation = InstrumentationRegistry.getInstrumentation()
+    private val context = instrumentation.targetContext
+
+    // Fixture names of this run, so leftovers of another run are never taken for this one's.
+    private val run = SystemClock.elapsedRealtimeNanos().toString(36)
+    private val groups = mutableListOf<Long>()
+    private var savedGroup = 0L
+
+    @Before
+    fun setUp() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            instrumentation.uiAutomation.grantRuntimePermission(context.packageName, Manifest.permission.POST_NOTIFICATIONS)
+        }
+        savedGroup = DataStore.selectedGroup
+    }
+
+    @After
+    fun tearDown() {
+        DataStore.selectedGroup = savedGroup
+        for (group in groups) {
+            ProfileDatabase.proxyDao.deleteAll(group)
+            ProfileDatabase.groupDao.deleteById(group)
+        }
+    }
+
+    @Test
+    fun backClosesTheDrawerThenTheScreensStateThenPopsThenLeaves() = launch { scenario ->
+        scenario.onActivity { it.show(Settings) }
+        settle()
+        openSettingsSearch()
+        scenario.onActivity { it.openDrawer() }
+        settle()
+        assertTrue(onMain(scenario) { it.drawerOpen })
+
+        back(scenario)
+        assertFalse("the drawer closes", onMain(scenario) { it.drawerOpen })
+        assertTrue("the search stays", searchOpen())
+        assertEquals(listOf(Home, Settings), stack(scenario))
+
+        back(scenario)
+        assertFalse("the search closes", searchOpen())
+        assertEquals(listOf(Home, Settings), stack(scenario))
+
+        // A page of Settings closes before Settings goes.
+        settingsRow(R.string.settings_appearance).performClick()
+        settle()
+        back(scenario)
+        compose.onNode(settingsRowMatcher(context.getString(R.string.settings_appearance))).assertExists()
+        assertEquals(listOf(Home, Settings), stack(scenario))
+
+        // Local API, pushed on Settings: its bar goes back up, as Back does.
+        compose.onNodeWithTag(SETTINGS_LIST).performScrollToNode(settingsRowMatcher(context.getString(R.string.menu_api)))
+        settingsRow(R.string.menu_api).performClick()
+        settle()
+        assertEquals(listOf(Home, Settings, LocalApi), stack(scenario))
+        scenario.onActivity {
+            val screen = it.currentScreen() as LocalApiFragment
+            assertEquals(context.getString(androidx.appcompat.R.string.abc_action_bar_up_description), screen.toolbar.navigationContentDescription)
+        }
+        assertEquals(listOf(context.getString(R.string.settings)), compose.drawerItems().filter { it.selected }.map { it.label })
+
+        back(scenario)
+        assertEquals(listOf(Home, Settings), stack(scenario))
+        assertTrue(onMain(scenario) { it.currentScreen() is SettingsFragment })
+
+        back(scenario)
+        assertEquals(listOf(Home), stack(scenario))
+        assertTrue(onMain(scenario) { it.currentScreen() is ConfigurationFragment })
+
+        // Home is the root: Back leaves the task, which stays as it was.
+        back(scenario)
+        await("the task leaves") { scenario.state == Lifecycle.State.CREATED }
+    }
+
+    @Test
+    fun theBackGesturePreviewsOnlyTheStepItRunsAndACancelChangesNothing() = launch { scenario ->
+        scenario.onActivity { it.show(Logs) }
+        settle()
+        assertEquals(listOf(Home, Diagnostics, Logs), stack(scenario))
+
+        // A pop: the screen under it shows while the gesture goes on; cancelled, all stays.
+        gesture(scenario)
+        assertTrue("the preview shows Diagnostics", hubComposed())
+        scenario.onActivity { it.onBackPressedDispatcher.dispatchOnBackCancelled() }
+        settle()
+        assertFalse(hubComposed())
+        assertEquals(listOf(Home, Diagnostics, Logs), stack(scenario))
+        assertTrue(onMain(scenario) { it.currentScreen() is LogcatFragment })
+
+        // Let go: one step.
+        gesture(scenario)
+        scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }
+        settle()
+        assertEquals(listOf(Home, Diagnostics), stack(scenario))
+        assertTrue(onMain(scenario) { it.currentScreen() is DiagnosticsFragment })
+
+        // The drawer open: the gesture closes it, Home does not show beneath.
+        scenario.onActivity { it.openDrawer() }
+        settle()
+        gesture(scenario)
+        assertNotEquals("Home shows under the drawer's gesture", Lifecycle.State.RESUMED, homeState(scenario))
+        scenario.onActivity { it.onBackPressedDispatcher.dispatchOnBackCancelled() }
+        settle()
+        assertTrue("a cancel leaves the drawer open", onMain(scenario) { it.drawerOpen })
+        gesture(scenario)
+        scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }
+        settle()
+        assertFalse(onMain(scenario) { it.drawerOpen })
+        assertEquals(listOf(Home, Diagnostics), stack(scenario))
+
+        // The screen's own state: the search closes, Home does not show beneath.
+        scenario.onActivity { it.show(Settings) }
+        settle()
+        openSettingsSearch()
+        gesture(scenario)
+        assertNotEquals("Home shows under the search's gesture", Lifecycle.State.RESUMED, homeState(scenario))
+        scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }
+        settle()
+        assertFalse(searchOpen())
+        assertEquals(listOf(Home, Settings), stack(scenario))
+    }
+
+    @Test
+    fun aScreenUnderAnotherKeepsItsStateThroughRecreation() = launch { scenario ->
+        scenario.onActivity { it.show(Settings) }
+        settle()
+        settingsRow(R.string.settings_appearance).performClick()
+        settle()
+        // Settings goes off screen with its page open, under Local API.
+        scenario.onActivity { it.show(LocalApi) }
+        settle()
+        // A theme change recreates the activity the same way.
+        scenario.recreate()
+        settle()
+        assertEquals(listOf(Home, Settings, LocalApi), stack(scenario))
+        assertTrue(onMain(scenario) { it.currentScreen() is LocalApiFragment })
+        back(scenario)
+        assertTrue(onMain(scenario) { it.currentScreen() is SettingsFragment })
+        // The page is open again, its title in the bar with the way back to the hub.
+        compose.onNode(hasText(context.getString(R.string.settings_appearance)) and !hasAnyAncestor(hasTestTag(SETTINGS_LIST))).assertExists()
+        compose.onNodeWithContentDescription(context.getString(androidx.appcompat.R.string.abc_action_bar_up_description)).assertExists()
+    }
+
+    @Test
+    fun anImportLinkActsOnceColdOrWarm() {
+        val subscription = "Shell test subscription $run"
+        val link = Uri.Builder().scheme("sn").authority("subscription").appendQueryParameter("url", "https://sub.invalid/$run").appendQueryParameter("name", subscription).build()
+        launch(Intent(Intent.ACTION_VIEW, link, context, MainActivity::class.java)) { scenario ->
+            // Cold: Groups opens with the question.
+            awaitDialog(subscription)
+            assertEquals(listOf(Home, Groups), stack(scenario))
+            dialogButton("android:id/button2")
+            // Recreated, the link is not taken again.
+            scenario.recreate()
+            settle()
+            assertFalse("the import asked again", dialogShows(subscription))
+            assertEquals(listOf(Home, Groups), stack(scenario))
+            assertTrue(ProfileDatabase.groupDao.allGroups().none { it.name == subscription })
+
+            // Warm: a profile link while the window shows.
+            val profile = "Shell test profile $run"
+            val target = ProfileDatabase.groupDao.createGroup(ProxyGroup(name = "Shell test import $run", userOrder = 1_000_000L)).also(groups::add)
+            DataStore.selectedGroup = target
+            context.startActivity(
+                Intent(Intent.ACTION_VIEW, Uri.parse("socks5://192.0.2.9:1080#" + Uri.encode(profile))).setClass(context, MainActivity::class.java)
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+            )
+            awaitDialog(profile)
+            dialogButton("android:id/button1")
+            await("the profile") { ProfileDatabase.proxyDao.getByGroup(target).count { it.displayName() == profile } == 1 }
+            await("Home") { stack(scenario) == listOf(Home) }
+            scenario.recreate()
+            settle()
+            assertFalse("the import asked again", dialogShows(profile))
+            assertEquals(1, ProfileDatabase.proxyDao.getByGroup(target).count { it.displayName() == profile })
+        }
+    }
+
+    @Test
+    fun aTestHomeStartedFinishesWhileAnotherScreenShows() {
+        // A port that takes two connections and then lets the rest time out: the test outlasts the visit elsewhere.
+        val server = ServerSocket(0, 1, InetAddress.getLoopbackAddress())
+        val savedConcurrency = DataStore.connectionTestConcurrent
+        val group = ProfileDatabase.groupDao.createGroup(ProxyGroup(name = "Shell test servers $run", userOrder = 1_000_000L)).also(groups::add)
+        repeat(4) { index ->
+            ProfileDatabase.proxyDao.addProxy(
+                ProxyEntity(groupId = group, userOrder = index + 1L).putBean(
+                    SOCKSBean().applyDefaultValues().apply {
+                        name = "Shell test $run ${index + 1}"
+                        serverAddress = "127.0.0.1"
+                        serverPort = server.localPort
+                    },
+                ),
+            )
+        }
+        DataStore.selectedGroup = group
+        DataStore.connectionTestConcurrent = 1
+        try {
+            launch { scenario ->
+                lateinit var home: ConfigurationFragment
+                scenario.onActivity {
+                    home = it.currentScreen() as ConfigurationFragment
+                    home.pingTest(false)
+                }
+                SystemClock.sleep(500)
+                assertTrue("the test ended before Home was left", DataStore.runningTest)
+                scenario.onActivity { it.show(Settings) }
+                settle()
+                assertTrue(onMain(scenario) { it.currentScreen() is SettingsFragment })
+                scenario.onActivity { it.show(Home) }
+                settle()
+                assertSame("Home was built anew", home, onMain(scenario) { it.currentScreen() })
+                await("the test's end", 30_000) { !DataStore.runningTest }
+                assertTrue("a profile kept no result", ProfileDatabase.proxyDao.getByGroup(group).all { it.status != 0 })
+            }
+        } finally {
+            server.close()
+            DataStore.connectionTestConcurrent = savedConcurrency
+        }
+    }
+
+    private fun launch(intent: Intent = Intent(context, MainActivity::class.java), block: (ActivityScenario<MainActivity>) -> Unit) = ActivityScenario.launch<MainActivity>(intent).use { scenario ->
+        settle()
+        block(scenario)
+    }
+
+    // A back gesture from the left edge, under way.
+    private fun gesture(scenario: ActivityScenario<MainActivity>) {
+        scenario.onActivity {
+            it.onBackPressedDispatcher.dispatchOnBackStarted(BackEventCompat(10f, 800f, 0f, BackEventCompat.EDGE_LEFT))
+            it.onBackPressedDispatcher.dispatchOnBackProgressed(BackEventCompat(200f, 800f, 0.5f, BackEventCompat.EDGE_LEFT))
+        }
+        settle()
+    }
+
+    private fun hubComposed() = compose.onAllNodes(hasTestTag(DIAGNOSTICS_HUB)).fetchSemanticsNodes().isNotEmpty()
+
+    private fun homeState(scenario: ActivityScenario<MainActivity>) = onMain(scenario) { it.supportFragmentManager.findFragmentByTag(Home.toString())?.lifecycle?.currentState }
+
+    private fun openSettingsSearch() {
+        compose.onNodeWithContentDescription(context.getString(R.string.settings_search_hint)).performClick()
+        settle()
+        assertTrue(searchOpen())
+    }
+
+    private fun searchOpen() = compose.onAllNodes(hasTestTag(SETTINGS_SEARCH)).fetchSemanticsNodes().isNotEmpty()
+
+    private fun settingsRowMatcher(title: String) = hasText(title) and hasClickAction() and hasAnyAncestor(hasTestTag(SETTINGS_LIST))
+
+    private fun settingsRow(title: Int) = compose.onNode(settingsRowMatcher(context.getString(title)))
+
+    private fun stack(scenario: ActivityScenario<MainActivity>) = onMain(scenario) { it.backStack.toList() }
+
+    private fun back(scenario: ActivityScenario<MainActivity>) {
+        scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }
+        settle()
+    }
+
+    private fun dialogShows(text: String) = instrumentation.uiAutomation.windows.any { window -> window.root?.findAccessibilityNodeInfosByText(text)?.isNotEmpty() == true }
+
+    private fun awaitDialog(text: String) = await("the question naming $text") { dialogShows(text) }
+
+    private fun dialogButton(id: String) {
+        instrumentation.uiAutomation.rootInActiveWindow.findAccessibilityNodeInfosByViewId(id).single().performAction(AccessibilityNodeInfo.ACTION_CLICK)
+        settle()
+    }
+
+    private fun <T> onMain(scenario: ActivityScenario<MainActivity>, read: (MainActivity) -> T): T {
+        var value: Result<T>? = null
+        scenario.onActivity { value = runCatching { read(it) } }
+        return value!!.getOrThrow()
+    }
+
+    private fun await(what: String, timeout: Long = 20_000, condition: () -> Boolean) {
+        val deadline = SystemClock.elapsedRealtime() + timeout
+        while (!condition()) {
+            check(SystemClock.elapsedRealtime() < deadline) { "Timed out waiting for $what" }
+            SystemClock.sleep(200)
+        }
+    }
+
+    private fun settle() {
+        compose.waitForIdle()
+        instrumentation.waitForIdleSync()
+        SystemClock.sleep(800)
+    }
+}
