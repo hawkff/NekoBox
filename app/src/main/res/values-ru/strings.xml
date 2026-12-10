@@ -682,11 +682,26 @@
     <string name="plugin_approval_conflict_title">Конфликт пакетов плагина</string>
     <string name="plugin_approval_conflict_message">Этот плагин предоставляют несколько недоверенных пакетов: %s\n\nУстраните конфликт, прежде чем одобрять пакет.</string>
     <string name="import_preview_title">Предпросмотр импорта</string>
-    <string name="import_preview_confirm">Импортировать</string>
     <string name="import_preview_accepted">Принято узлов: %d</string>
     <string name="import_preview_skipped_builtin">Пропущено встроенных и групповых исходящих: %d</string>
     <string name="import_preview_skipped_unparsed">Пропущено неподдерживаемых или нераспознанных записей: %d</string>
     <string name="import_preview_dropped">Не импортировано: %s. Импортируются только узлы, поэтому результат будет работать иначе, чем исходная конфигурация.</string>
+    <string name="import_preview_select_all">Выбрать все</string>
+    <string name="import_preview_select_none">Снять выбор</string>
+    <string name="import_preview_in_group">Уже есть в «%s»</string>
+    <string name="import_preview_repeated">Повторяется в этом импорте</string>
+    <plurals name="import_preview_duplicates">
+        <item quantity="one">%d дубликат не выбран</item>
+        <item quantity="few">%d дубликата не выбраны</item>
+        <item quantity="many">%d дубликатов не выбрано</item>
+        <item quantity="other">%d дубликата не выбрано</item>
+    </plurals>
+    <plurals name="import_preview_import">
+        <item quantity="one">Импортировать %d профиль</item>
+        <item quantity="few">Импортировать %d профиля</item>
+        <item quantity="many">Импортировать %d профилей</item>
+        <item quantity="other">Импортировать %d профиля</item>
+    </plurals>
     <string name="import_section_proxy_groups">группы прокси</string>
     <string name="import_section_rules">правила маршрутизации</string>
     <string name="import_section_rule_providers">провайдеры правил</string>

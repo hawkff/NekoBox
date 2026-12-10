@@ -142,4 +142,25 @@ class ImportPreviewTest {
         assertEquals(0, preview.unparsedCount)
         assertTrue(preview.skipped.isEmpty())
     }
+
+    // A profile the target group has and a repeat inside the import come unticked; the first copy and other servers do
+    // not, names aside.
+    @Test
+    fun duplicatesAreTheGroupsProfilesAndRepeatsAfterTheFirstCopy() = runTest {
+        val existing = RawUpdater.parseImport("socks://192.0.2.1:1080#stored")!!.proxies
+        val incoming = RawUpdater.parseImport(
+            listOf(
+                "socks://192.0.2.1:1080#same server, other name",
+                "socks://192.0.2.2:1080#first copy",
+                "socks://192.0.2.2:1080#repeat",
+                "socks://192.0.2.2:1081#other port",
+                "http://192.0.2.2:1080#other protocol",
+            ).joinToString("\n"),
+        )!!.proxies
+        assertEquals(
+            mapOf(0 to ImportPreview.Duplicate.IN_GROUP, 2 to ImportPreview.Duplicate.IN_IMPORT),
+            ImportPreview.duplicates(existing, incoming),
+        )
+        assertTrue(ImportPreview.duplicates(emptyList(), incoming.drop(3)).isEmpty())
+    }
 }
