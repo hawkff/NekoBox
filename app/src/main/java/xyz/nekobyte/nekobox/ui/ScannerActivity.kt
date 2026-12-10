@@ -8,12 +8,10 @@ import android.graphics.ImageDecoder
 import android.os.Build
 import android.os.Bundle
 import android.util.Size
-import android.view.Menu
-import android.view.MenuItem
 import android.widget.Toast
+import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.annotation.VisibleForTesting
-import androidx.appcompat.widget.Toolbar
 import androidx.camera.core.CameraSelector
 import androidx.camera.core.ExperimentalGetImage
 import androidx.camera.core.ImageAnalysis
@@ -22,6 +20,34 @@ import androidx.camera.core.Preview
 import androidx.camera.core.resolutionselector.ResolutionSelector
 import androidx.camera.core.resolutionselector.ResolutionStrategy
 import androidx.camera.lifecycle.ProcessCameraProvider
+import androidx.camera.view.PreviewView
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
+import androidx.compose.material3.FloatingActionButton
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.BlendMode
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.CompositingStrategy
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.ContextCompat
 import androidx.core.content.getSystemService
 import androidx.core.net.toUri
@@ -34,23 +60,30 @@ import com.google.mlkit.vision.common.InputImage
 import xyz.nekobyte.nekobox.R
 import xyz.nekobyte.nekobox.database.DataStore
 import xyz.nekobyte.nekobox.database.ProfileManager
-import xyz.nekobyte.nekobox.databinding.LayoutScannerBinding
 import xyz.nekobyte.nekobox.fmt.tailcat.TailcatBean
 import xyz.nekobyte.nekobox.group.RawUpdater
 import xyz.nekobyte.nekobox.ktx.*
+import xyz.nekobyte.nekobox.ui.compose.BarButton
+import xyz.nekobyte.nekobox.ui.compose.NekoScaffold
+import xyz.nekobyte.nekobox.ui.compose.NekoTheme
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
+import kotlin.math.min
 import androidx.annotation.OptIn as AndroidXOptIn
+import androidx.compose.ui.geometry.Size as Area
 
 class ScannerActivity : ThemedActivity() {
 
-    private lateinit var binding: LayoutScannerBinding
+    private lateinit var preview: PreviewView
     private lateinit var cameraExecutor: ExecutorService
     private var cameraProvider: ProcessCameraProvider? = null
     private var camera: androidx.camera.core.Camera? = null
-    private var torchOn = false
+    private var torchOn by mutableStateOf(false)
+
+    // Shown once the camera runs and has a flash unit.
+    private var hasFlash by mutableStateOf(false)
 
     // Bundled ML Kit barcode scanner restricted to QR for speed; works fully offline.
     private val barcodeScanner = CloseOnceHolder<BarcodeScanner> {
@@ -88,17 +121,43 @@ class ScannerActivity : ThemedActivity() {
         super.onCreate(savedInstanceState)
 
         if (Build.VERSION.SDK_INT >= 25) getSystemService<ShortcutManager>()!!.reportShortcutUsed("scan")
-        binding = LayoutScannerBinding.inflate(layoutInflater)
-        setContentView(binding.root)
-        setSupportActionBar(findViewById<Toolbar>(R.id.toolbar))
-        supportActionBar?.apply {
-            setTitle(R.string.add_profile_methods_scan_qr_code)
-            setDisplayHomeAsUpEnabled(true)
-            setHomeAsUpIndicator(R.drawable.ic_close)
+        preview = PreviewView(this)
+        setContent {
+            NekoTheme {
+                NekoScaffold(
+                    stringResource(R.string.add_profile_methods_scan_qr_code),
+                    {},
+                    0.dp,
+                    onUp = ::finish,
+                    upIcon = R.drawable.ic_close,
+                    upDescription = stringResource(R.string.close),
+                    liveGlass = false,
+                    actions = { glass -> BarButton(R.drawable.ic_image, stringResource(R.string.action_import_file), { importCodeFile.launch("image/*") }, glass = glass) },
+                ) { padding ->
+                    Box(Modifier.fillMaxSize().testTag(SCANNER)) {
+                        AndroidView({ preview }, Modifier.fillMaxSize())
+                        Viewfinder()
+                        Text(
+                            stringResource(R.string.scan_qr_hint),
+                            Modifier.align(Alignment.TopCenter).padding(top = padding.calculateTopPadding() + 64.dp).background(Color(0x66000000)).padding(horizontal = 16.dp, vertical = 8.dp),
+                            Color.White,
+                            style = MaterialTheme.typography.bodyMedium,
+                        )
+                        if (hasFlash) {
+                            FloatingActionButton(::toggleTorch, Modifier.align(Alignment.BottomCenter).padding(bottom = padding.calculateBottomPadding() + 48.dp)) {
+                                Icon(
+                                    painterResource(if (torchOn) R.drawable.ic_flash_on else R.drawable.ic_flash_off),
+                                    // Says what a tap will do.
+                                    stringResource(if (torchOn) R.string.scan_torch_turn_off else R.string.scan_torch_turn_on),
+                                )
+                            }
+                        }
+                    }
+                }
+            }
         }
 
         cameraExecutor = Executors.newSingleThreadExecutor()
-        binding.fabTorch.setOnClickListener { toggleTorch() }
 
         if (ContextCompat.checkSelfPermission(this, Manifest.permission.CAMERA)
             == PackageManager.PERMISSION_GRANTED
@@ -123,7 +182,7 @@ class ScannerActivity : ThemedActivity() {
             cameraProvider = provider
 
             val preview = Preview.Builder().build().also {
-                it.surfaceProvider = binding.previewView.surfaceProvider
+                it.surfaceProvider = preview.surfaceProvider
             }
 
             val resolutionSelector = ResolutionSelector.Builder()
@@ -149,14 +208,7 @@ class ScannerActivity : ThemedActivity() {
                     preview,
                     analysis,
                 )
-                // Hide the torch button if the device has no flash unit.
-                binding.fabTorch.visibility =
-                    if (camera?.cameraInfo?.hasFlashUnit() == true) {
-                        android.view.View.VISIBLE
-                    } else {
-                        android.view.View.GONE
-                    }
-                binding.fabTorch.contentDescription = getString(R.string.scan_torch_turn_on)
+                hasFlash = camera?.cameraInfo?.hasFlashUnit() == true
             } catch (e: Exception) {
                 Logs.w(e)
                 Toast.makeText(app, e.readableMessage, Toast.LENGTH_LONG).show()
@@ -197,25 +249,6 @@ class ScannerActivity : ThemedActivity() {
         if (cam.cameraInfo.hasFlashUnit() != true) return
         torchOn = !torchOn
         cam.cameraControl.enableTorch(torchOn)
-        binding.fabTorch.setImageResource(
-            if (torchOn) R.drawable.ic_flash_on else R.drawable.ic_flash_off,
-        )
-        // Keep the accessibility label describing the action the button will perform.
-        binding.fabTorch.contentDescription = getString(
-            if (torchOn) R.string.scan_torch_turn_off else R.string.scan_torch_turn_on,
-        )
-    }
-
-    override fun onCreateOptionsMenu(menu: Menu): Boolean {
-        menuInflater.inflate(R.menu.scanner_menu, menu)
-        return true
-    }
-
-    override fun onOptionsItemSelected(item: MenuItem): Boolean = if (item.itemId == R.id.action_import_file) {
-        importCodeFile.launch("image/*")
-        true
-    } else {
-        super.onOptionsItemSelected(item)
     }
 
     private val importCodeFile = registerForActivityResult(
@@ -352,9 +385,26 @@ class ScannerActivity : ThemedActivity() {
     }
 
     companion object {
+        /** Test tag of the scanner's camera view. */
+        const val SCANNER = "scanner"
+
         // Bound for decoding imported images; large enough for ML Kit to read dense QR
         // codes, small enough to avoid OOM on arbitrary full-resolution gallery photos.
         private const val MAX_IMPORT_DIMEN = 2048
+    }
+}
+
+/** Dims the camera view around a clear square, ~70 % of its shorter side, with a white rim: where a code is read. */
+@Composable
+private fun Viewfinder() {
+    // Its own layer, so the clear square cuts through the dim and not through the camera view under it.
+    Canvas(Modifier.fillMaxSize().graphicsLayer(compositingStrategy = CompositingStrategy.Offscreen)) {
+        val side = min(size.width, size.height) * 0.7f
+        val corner = Offset((size.width - side) / 2, (size.height - side) / 2)
+        val radius = CornerRadius(16.dp.toPx())
+        drawRect(Color(0x99000000))
+        drawRoundRect(Color.Transparent, corner, Area(side, side), radius, blendMode = BlendMode.Clear)
+        drawRoundRect(Color.White, corner, Area(side, side), radius, Stroke(3.dp.toPx()))
     }
 }
 
