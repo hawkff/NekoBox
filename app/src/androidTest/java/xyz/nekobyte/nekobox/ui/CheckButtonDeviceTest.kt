@@ -10,6 +10,8 @@ import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assert
+import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
@@ -96,14 +98,14 @@ class CheckButtonDeviceTest {
             compose.waitForIdle()
             val running = context.getString(R.string.check_running)
             // A circle that says what runs, cannot be tapped twice and spins.
-            button().assert(hasContentDescription(running)).assert(SemanticsMatcher.keyNotDefined(SemanticsActions.OnClick))
+            button().assert(hasContentDescription(running)).assertIsNotEnabled()
             val round = button().fetchSemanticsNode().boundsInRoot
             assertEquals(round.height, round.width, 1.5f)
             assertTrue(compose.onAllNodes(SemanticsMatcher.keyIsDefined(SemanticsProperties.ProgressBarRangeInfo), useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty())
 
             release.countDown()
             compose.waitUntil(10_000) { compose.onAllNodes(hasTestTag(CHECK_BUTTON) and hasText(context.getString(R.string.check_again))).fetchSemanticsNodes().isNotEmpty() }
-            button().assert(SemanticsMatcher.keyIsDefined(SemanticsActions.OnClick))
+            button().assertIsEnabled()
             val back = button().fetchSemanticsNode().boundsInRoot
             assertEquals(idle.width, back.width, 1.5f)
             assertTrue(compose.onAllNodes(SemanticsMatcher.keyIsDefined(SemanticsProperties.ProgressBarRangeInfo), useUnmergedTree = true).fetchSemanticsNodes().isEmpty())
