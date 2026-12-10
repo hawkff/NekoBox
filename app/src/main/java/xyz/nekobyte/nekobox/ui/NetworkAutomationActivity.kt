@@ -90,7 +90,9 @@ class NetworkAutomationActivity : ThemedActivity() {
                     liveGlass = false,
                     actions = { glass -> BarButton(R.drawable.ic_note_add, stringResource(R.string.network_rule_add), { asking = Ask.Network }, glass = glass) },
                 ) { padding ->
-                    val rules by remember { DataStore.configurationStore.flow(Key.NETWORK_AUTOMATION_RULES, NetworkAutomation::rules) }.collectAsState(NetworkAutomation.rules())
+                    val stored by remember { DataStore.configurationStore.flow(Key.NETWORK_AUTOMATION_RULES, NetworkAutomation::rules) }.collectAsState(NetworkAutomation.rules())
+                    // The rules as this composition shows them, which a removal checks against.
+                    val rules = stored
                     LazyColumn(Modifier.fillMaxSize().testTag(NETWORK_RULES), contentPadding = padding) {
                         item("explanation") {
                             val explanation = stringResource(R.string.network_automation_explanation)
@@ -102,7 +104,7 @@ class NetworkAutomationActivity : ThemedActivity() {
                         }
                         // A rule's place and content name it: the list holds no ids, and the same rule can be listed twice.
                         itemsIndexed(rules, { index, rule -> "$index:$rule" }) { index, rule ->
-                            SwipeAway(true, { remove(index, rule) }, Modifier.animateItem()) { RuleRow(rule) { remove(index, rule) } }
+                            SwipeAway(true, { remove(rules, index) }, Modifier.animateItem()) { RuleRow(rule) { remove(rules, index) } }
                         }
                     }
                     asking?.let { Asking(it) }
@@ -213,14 +215,12 @@ class NetworkAutomationActivity : ThemedActivity() {
         }
     }
 
-    // Removes the rule shown at [index] from the rules as stored now: there if it is still there, else its first
-    // copy; nothing once it is gone, as after a second tap on a row already going away.
-    private fun remove(index: Int, rule: Rule) {
-        val rules = NetworkAutomation.rules().toMutableList()
-        val at = if (rules.getOrNull(index) == rule) index else rules.indexOf(rule)
-        if (at < 0) return
-        rules.removeAt(at)
-        save(rules)
+    // Removes the rule at [index] of the rules [shown], only while the stored rules are still those: a second tap on a
+    // row already going away, or a change made elsewhere since, removes nothing (the list shows the stored rules again).
+    private fun remove(shown: List<Rule>, index: Int) {
+        val rules = NetworkAutomation.rules()
+        if (rules != shown || index !in rules.indices) return
+        save(rules.toMutableList().apply { removeAt(index) })
     }
 
     // The watcher runs only while a connect rule exists.
