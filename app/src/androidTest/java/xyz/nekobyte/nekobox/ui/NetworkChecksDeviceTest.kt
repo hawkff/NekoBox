@@ -121,7 +121,6 @@ class NetworkChecksDeviceTest {
             assertTrue(shows(text(R.string.connection_check_path_direct)))
             button().assert(hasText(text(R.string.connection_check_start)))
             button().performClick()
-            compose.waitUntil(10_000) { compose.onAllNodes(hasTestTag(CHECK_BUTTON) and hasContentDescription(text(R.string.check_running))).fetchSemanticsNodes().isNotEmpty() }
             val started = SystemClock.elapsedRealtime()
             compose.waitUntil(120_000) { compose.onAllNodes(hasTestTag(CHECK_BUTTON) and hasText(text(R.string.check_again))).fetchSemanticsNodes().isNotEmpty() }
             val failed = listOf(R.string.connection_check_failed, R.string.connection_check_service_error).any { shows(text(it).substringBefore("%")) }

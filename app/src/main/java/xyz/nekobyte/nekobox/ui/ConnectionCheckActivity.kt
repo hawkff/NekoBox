@@ -234,6 +234,8 @@ class ConnectionCheckActivity : ThemedActivity() {
     }
 
     private fun hideResults() {
+        // A lookup asked for on the results going away describes them alone.
+        lookup?.cancel()
         dns = null
         failure = null
         rows = null
