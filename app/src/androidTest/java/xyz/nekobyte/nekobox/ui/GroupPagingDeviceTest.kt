@@ -156,9 +156,11 @@ class GroupPagingDeviceTest {
         }
     }
 
+    // The rule's clock drives Compose, the pager's settling too: what the test changed shows once it has caught up.
     private fun settle() {
         instrumentation.waitForIdleSync()
         Thread.sleep(800)
+        compose.waitForIdle()
     }
 
     /** A horizontal drag across [view] from and to fractions of its width; with [rest] the finger stops before lifting. */

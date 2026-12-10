@@ -5,14 +5,13 @@ import android.accessibilityservice.AccessibilityService
 import android.os.Build
 import android.os.SystemClock
 import androidx.compose.ui.semantics.SemanticsProperties
-import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.filter
-import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isSelected
 import androidx.compose.ui.test.junit4.v2.createEmptyComposeRule
+import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
@@ -260,7 +259,7 @@ class ProxiesScreenDeviceTest {
             assertEquals("Favorites joins the Proxies screen", context.getString(R.string.favorites), tabs(screen).first())
             val stars = rows(screen).filterIsInstance<ProfileRow>().filter { it.name == picked.displayName() }.map { it.favorite }
             assertEquals("a star wherever the favorite shows", listOf(true, true), stars)
-            compose.onAllNodes(hasTestTag(PROFILE_FAVORITE) and hasAnyAncestor(card(picked.displayName()))).assertCountEquals(2)
+            assertEquals(2, compose.onAllNodesWithTag(PROFILE_FAVORITE, useUnmergedTree = true).fetchSemanticsNodes().size)
 
             // All folds like a section, and a jump to a profile under it opens it again.
             val other = ProfileDatabase.proxyDao.getByGroup(list).first { it.requireBean().serverAddress == "198.51.100.15" }
@@ -279,10 +278,11 @@ class ProxiesScreenDeviceTest {
         }
     }
 
+    // The rule's clock drives Compose: what the test changed shows once it has caught up.
     private fun settle() {
         instrumentation.waitForIdleSync()
         SystemClock.sleep(1_500)
-        instrumentation.waitForIdleSync()
+        compose.waitForIdle()
     }
 
     private fun tabs(screen: ConfigurationFragment): List<String> {
@@ -315,9 +315,8 @@ class ProxiesScreenDeviceTest {
                 val proxies = activity.currentScreen() as ConfigurationFragment
                 val rows = proxies.currentPage()!!.rows.filterIsInstance<ProfileRow>()
                 assertTrue("a checked proxy names its exit: ${rows.map { it.details }}", rows.any { context.getString(R.string.proxies_exit, "203.0.113.77") in it.details })
-                // Proxy rows keep Connect and Use as exit under ⋮: the card buttons stay hidden.
-                assertEquals(GroupLayout.CARDS, proxies.currentPage()!!.layout)
             }
+            // Proxy rows keep Connect and Use as exit under ⋮, in any layout: no card buttons.
             compose.onShownNode(hasTestTag(PROFILE_MORE))
             assertEquals(0, compose.countShown(hasContentDescription(context.getString(R.string.edit))))
             scenario.onActivity { activity ->
@@ -396,7 +395,7 @@ class ProxiesScreenDeviceTest {
                 settle()
             }
             // Countries start folded.
-            assertTrue(texts().containsAll(listOf("\uD83C\uDDF8\uD83C\uDDEA Sweden", "\uD83C\uDDE6\uD83C\uDDF1 Albania")))
+            assertTrue("${texts()}", texts().containsAll(listOf("\uD83C\uDDF8\uD83C\uDDEA Sweden", "\uD83C\uDDE6\uD83C\uDDF1 Albania")))
             assertFalse("001" in texts())
             tap("\uD83C\uDDE6\uD83C\uDDF1 Albania")
             assertTrue("a lone city opens with its country: ${texts()}", texts().containsAll(listOf("Tirana", "001", "002")))

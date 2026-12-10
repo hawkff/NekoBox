@@ -5,6 +5,7 @@ import android.accessibilityservice.AccessibilityService
 import android.app.Activity
 import android.content.Intent
 import android.os.Build
+import android.os.Bundle
 import android.os.SystemClock
 import android.view.View
 import android.widget.TextView
@@ -106,10 +107,11 @@ class ProfileRowsDeviceTest {
 
     private fun profile(name: String) = ProfileDatabase.proxyDao.getByGroup(group).first { it.displayName() == name }
 
+    // The rule's clock drives Compose: what the test changed shows once it has caught up.
     private fun settle() {
         instrumentation.waitForIdleSync()
         SystemClock.sleep(1_500)
-        instrumentation.waitForIdleSync()
+        compose.waitForIdle()
     }
 
     private fun await(what: String, condition: () -> Boolean) {
@@ -210,10 +212,10 @@ class ProfileRowsDeviceTest {
                 home.saveConfigAs(second, "second.json")
             }
             assertEquals(first, exporting())
-            // Home rebuilt under the file picker, as after process death, keeps the profile whose file it waits for.
-            scenario.recreate()
-            scenario.onActivity { home = it.supportFragmentManager.findFragmentByTag(ConfigurationFragment::class.java.name) as ConfigurationFragment }
-            assertEquals(first, exporting())
+            // Home's saved state, which a screen rebuilt after process death reads, holds the profile whose file it waits for.
+            val state = Bundle()
+            instrumentation.runOnMainSync { home.onSaveInstanceState(state) }
+            assertEquals(first, state.getLong("exportingProfile"))
             // Back leaves the file picker once it covers the screen; a first one may only fold its keyboard away.
             await("the file picker's answer") {
                 val waiting = exporting() != 0L

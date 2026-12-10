@@ -79,7 +79,6 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
-import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
 import androidx.core.net.toUri
 import androidx.core.view.isVisible
@@ -705,6 +704,8 @@ open class ConfigurationFragment @JvmOverloads constructor(
             val empty = if (select) stringResource(R.string.profile_list_empty) else stringResource(R.string.profile_list_empty) + "\n\n" + stringResource(R.string.profile_list_empty_hint)
             return PageEmpty(empty, padding)
         }
+        // The connect button comes back once the list stands still, however it was scrolled.
+        LaunchedEffect(grid) { snapshotFlow { grid.isScrollInProgress }.collect { if (!it) fabOnScroll.showIfSteady() } }
         Box(Modifier.nestedScroll(fabOnScroll)) {
             ProfileList(page, padding, grid, proxies, select, ::menuOf, ::onProfileEvent)
         }
@@ -712,24 +713,26 @@ open class ConfigurationFragment @JvmOverloads constructor(
 
     // The connect button hides while the list scrolls down, so it never covers the last card, and comes back on the way
     // up or when the list settles; only in a steady state, so it does not fight its own animation while connecting.
-    private val fabOnScroll = object : NestedScrollConnection {
-        private fun steady() = DataStore.serviceState.let { it == BaseService.State.Stopped || it == BaseService.State.Connected }
+    private val fabOnScroll = FabOnScroll()
+
+    private inner class FabOnScroll : NestedScrollConnection {
+        // The button of the screen on show: a screen kept under another leaves it alone.
+        private fun fab() = (activity as? MainActivity)?.takeIf { !select && it.currentScreen() === this@ConfigurationFragment }?.binding?.fab
+            ?.takeIf { DataStore.serviceState.let { state -> state == BaseService.State.Stopped || state == BaseService.State.Connected } }
 
         override fun onPostScroll(consumed: Offset, available: Offset, source: NestedScrollSource): Offset {
-            if (!select && steady()) {
-                val fab = (activity as? MainActivity)?.binding?.fab
+            fab()?.let { fab ->
                 if (consumed.y < -4) {
-                    fab?.hide()
+                    fab.hide()
                 } else if (consumed.y > 4) {
-                    fab?.show()
+                    fab.show()
                 }
             }
             return Offset.Zero
         }
 
-        override suspend fun onPostFling(consumed: Velocity, available: Velocity): Velocity {
-            if (!select && steady()) (activity as? MainActivity)?.binding?.fab?.show()
-            return Velocity.Zero
+        fun showIfSteady() {
+            fab()?.show()
         }
     }
 
