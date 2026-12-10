@@ -1,22 +1,28 @@
 package xyz.nekobyte.nekobox.ui.profile
 
-import android.os.Bundle
-import android.widget.Toast
-import androidx.preference.EditTextPreference
-import androidx.preference.PreferenceFragmentCompat
+import androidx.compose.runtime.Composable
 import xyz.nekobyte.nekobox.R
-import xyz.nekobyte.nekobox.database.preference.EditTextPreferenceModifiers
 import xyz.nekobyte.nekobox.fmt.amneziawg.AmneziaWGBean
-import xyz.nekobyte.nekobox.fmt.wireguard.MAX_WIREGUARD_PEERS
-import xyz.nekobyte.nekobox.ktx.applyDefaultValues
-import xyz.nekobyte.nekobox.ktx.onMainDispatcher
 import xyz.nekobyte.nekobox.proxy.PreferenceBinding
 import xyz.nekobyte.nekobox.proxy.PreferenceBindingManager
 import xyz.nekobyte.nekobox.proxy.Type
+import xyz.nekobyte.nekobox.ui.SettingItem
+import xyz.nekobyte.nekobox.ui.compose.ProfileEditorActivity
 
-class AmneziaWGSettingsActivity : ProfileSettingsActivity<AmneziaWGBean>() {
+class AmneziaWGSettingsActivity : ProfileEditorActivity<AmneziaWGBean>() {
 
     override fun createEntity() = AmneziaWGBean()
+
+    override val schema = R.xml.amneziawg_preferences
+    override val secrets = WireGuardForm.secrets + "headerProtectionKey"
+    override val numbers = WireGuardForm.numbers + listOf("jc", "jmin", "jmax", "s1", "s2", "s3", "s4").associateWith { WHOLE_NUMBER }
+
+    // The AmneziaWG 2 settings stay folded too, until one is in use.
+    override val folded = WireGuardForm.folded + listOf(
+        "headerProtectionKey", "contentPaddingAddition", "rekeyAfterTime", "rekeyTimeout", "rejectAfterTime", "keepaliveTimeout",
+        "maxHandshakeAttempts", "randomTrailers", "disableCookies",
+    )
+    override val multiline = WireGuardForm.multiline
 
     private val pbm = PreferenceBindingManager()
     private val name = pbm.add(PreferenceBinding(Type.Text, "name"))
@@ -73,35 +79,8 @@ class AmneziaWGSettingsActivity : ProfileSettingsActivity<AmneziaWGBean>() {
         pbm.fromCacheAll(this)
     }
 
-    override suspend fun saveAndExit() {
-        val draft = ((proxyEntity?.requireBean() as? AmneziaWGBean)?.clone() ?: createEntity().applyDefaultValues()).apply { serialize() }
-        val problem = wireGuardDraftProblem(draft)
-        if (problem != null) {
-            onMainDispatcher { Toast.makeText(this@AmneziaWGSettingsActivity, problem, Toast.LENGTH_LONG).show() }
-            return
-        }
-        super.saveAndExit()
-    }
+    override fun draftProblem() = wireGuardDraftProblem(edited())
 
-    override fun PreferenceFragmentCompat.createPreferences(savedInstanceState: Bundle?, rootKey: String?) {
-        addPreferencesFromResource(R.xml.amneziawg_preferences)
-        pbm.setPreferenceFragment(this)
-
-        (serverPort.preference as EditTextPreference)
-            .setOnBindEditTextListener(EditTextPreferenceModifiers.Port)
-        (privateKey.preference as EditTextPreference).summaryProvider = PasswordSummaryProvider
-        (headerProtectionKey.preference as EditTextPreference).summaryProvider = PasswordSummaryProvider
-        (mtu.preference as EditTextPreference).setOnBindEditTextListener(EditTextPreferenceModifiers.Number)
-        (persistentKeepalive.preference as EditTextPreference).acceptNumbers(0..65535)
-        (serverPeerPosition.preference as EditTextPreference).acceptNumbers(0..MAX_WIREGUARD_PEERS - 1)
-        (extraPeers.preference as EditTextPreference).apply {
-            setOnBindEditTextListener(EditTextPreferenceModifiers.Monospace)
-            summaryProvider = ExtraPeersSummaryProvider
-        }
-        status.bind(findPreference("wireguardStatus")!!)
-        for (intPref in listOf(jc, jmin, jmax, s1, s2, s3, s4)) {
-            (intPref.preference as EditTextPreference)
-                .setOnBindEditTextListener(EditTextPreferenceModifiers.Number)
-        }
-    }
+    @Composable
+    override fun drawField(item: SettingItem) = status.drawRow(item)
 }

@@ -1,22 +1,23 @@
 package xyz.nekobyte.nekobox.ui.profile
 
-import android.os.Bundle
-import android.widget.Toast
-import androidx.preference.EditTextPreference
-import androidx.preference.PreferenceFragmentCompat
+import androidx.compose.runtime.Composable
 import xyz.nekobyte.nekobox.R
-import xyz.nekobyte.nekobox.database.preference.EditTextPreferenceModifiers
-import xyz.nekobyte.nekobox.fmt.wireguard.MAX_WIREGUARD_PEERS
 import xyz.nekobyte.nekobox.fmt.wireguard.WireGuardBean
-import xyz.nekobyte.nekobox.ktx.applyDefaultValues
-import xyz.nekobyte.nekobox.ktx.onMainDispatcher
 import xyz.nekobyte.nekobox.proxy.PreferenceBinding
 import xyz.nekobyte.nekobox.proxy.PreferenceBindingManager
 import xyz.nekobyte.nekobox.proxy.Type
+import xyz.nekobyte.nekobox.ui.SettingItem
+import xyz.nekobyte.nekobox.ui.compose.ProfileEditorActivity
 
-class WireGuardSettingsActivity : ProfileSettingsActivity<WireGuardBean>() {
+class WireGuardSettingsActivity : ProfileEditorActivity<WireGuardBean>() {
 
     override fun createEntity() = WireGuardBean()
+
+    override val schema = R.xml.wireguard_preferences
+    override val secrets = WireGuardForm.secrets
+    override val numbers = WireGuardForm.numbers
+    override val folded = WireGuardForm.folded
+    override val multiline = WireGuardForm.multiline
 
     private val pbm = PreferenceBindingManager()
     private val name = pbm.add(PreferenceBinding(Type.Text, "name"))
@@ -47,30 +48,8 @@ class WireGuardSettingsActivity : ProfileSettingsActivity<WireGuardBean>() {
         pbm.fromCacheAll(this)
     }
 
-    override suspend fun saveAndExit() {
-        val draft = ((proxyEntity?.requireBean() as? WireGuardBean)?.clone() ?: createEntity().applyDefaultValues()).apply { serialize() }
-        val problem = wireGuardDraftProblem(draft)
-        if (problem != null) {
-            onMainDispatcher { Toast.makeText(this@WireGuardSettingsActivity, problem, Toast.LENGTH_LONG).show() }
-            return
-        }
-        super.saveAndExit()
-    }
+    override fun draftProblem() = wireGuardDraftProblem(edited())
 
-    override fun PreferenceFragmentCompat.createPreferences(savedInstanceState: Bundle?, rootKey: String?) {
-        addPreferencesFromResource(R.xml.wireguard_preferences)
-        pbm.setPreferenceFragment(this)
-
-        (serverPort.preference as EditTextPreference)
-            .setOnBindEditTextListener(EditTextPreferenceModifiers.Port)
-        (privateKey.preference as EditTextPreference).summaryProvider = PasswordSummaryProvider
-        (mtu.preference as EditTextPreference).setOnBindEditTextListener(EditTextPreferenceModifiers.Number)
-        (persistentKeepalive.preference as EditTextPreference).acceptNumbers(0..65535)
-        (serverPeerPosition.preference as EditTextPreference).acceptNumbers(0..MAX_WIREGUARD_PEERS - 1)
-        (extraPeers.preference as EditTextPreference).apply {
-            setOnBindEditTextListener(EditTextPreferenceModifiers.Monospace)
-            summaryProvider = ExtraPeersSummaryProvider
-        }
-        status.bind(findPreference("wireguardStatus")!!)
-    }
+    @Composable
+    override fun drawField(item: SettingItem) = status.drawRow(item)
 }

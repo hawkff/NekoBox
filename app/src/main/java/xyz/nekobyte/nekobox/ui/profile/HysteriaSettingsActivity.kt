@@ -1,23 +1,39 @@
 package xyz.nekobyte.nekobox.ui.profile
 
-import android.os.Bundle
-import android.widget.Toast
-import androidx.preference.EditTextPreference
-import androidx.preference.PreferenceFragmentCompat
-import androidx.preference.SwitchPreference
 import xyz.nekobyte.nekobox.Key
 import xyz.nekobyte.nekobox.R
 import xyz.nekobyte.nekobox.database.DataStore
-import xyz.nekobyte.nekobox.database.preference.EditTextPreferenceModifiers
 import xyz.nekobyte.nekobox.fmt.hysteria.HysteriaBean
 import xyz.nekobyte.nekobox.fmt.hysteria.canonicalHysteria2ECHConfig
 import xyz.nekobyte.nekobox.ktx.applyDefaultValues
-import xyz.nekobyte.nekobox.ktx.onMainDispatcher
-import xyz.nekobyte.nekobox.ui.ChoicePreference
+import xyz.nekobyte.nekobox.ui.compose.ProfileEditorActivity
 
-class HysteriaSettingsActivity : ProfileSettingsActivity<HysteriaBean>() {
+class HysteriaSettingsActivity : ProfileEditorActivity<HysteriaBean>() {
 
     override fun createEntity() = HysteriaBean().applyDefaultValues()
+
+    override val schema = R.xml.hysteria_preferences
+    override val secrets = setOf(Key.SERVER_PASSWORD, Key.SERVER_OBFS)
+    override val folded = setOf(Key.SERVER_UPLOAD_SPEED, Key.SERVER_DOWNLOAD_SPEED, Key.SERVER_HOP_INTERVAL, "serverHy2EchCategory")
+    override val numbers = listOf(Key.SERVER_HY2_GECKO_MIN_PACKET, Key.SERVER_HY2_GECKO_MAX_PACKET, Key.SERVER_UPLOAD_SPEED, Key.SERVER_DOWNLOAD_SPEED, Key.SERVER_HOP_INTERVAL)
+        .associateWith { WHOLE_NUMBER }
+    override val multiline = setOf(Key.SERVER_CERTIFICATES, Key.SERVER_HY2_ECH_CONFIG)
+
+    override fun shown(key: String): Boolean {
+        val obfs = text(Key.SERVER_HY2_OBFS_TYPE).toIntOrNull() ?: HysteriaBean.OBFS_NONE
+        return when (key) {
+            Key.SERVER_HY2_ECH_CONFIG -> flag(Key.SERVER_HY2_ECH_ENABLED)
+            Key.SERVER_OBFS -> obfs != HysteriaBean.OBFS_NONE
+            Key.SERVER_HY2_GECKO_MIN_PACKET, Key.SERVER_HY2_GECKO_MAX_PACKET -> obfs == HysteriaBean.OBFS_GECKO
+            else -> true
+        }
+    }
+
+    override fun problem(key: String, value: String) = if (key == Key.SERVER_HY2_ECH_CONFIG) {
+        runCatching { canonicalHysteria2ECHConfig(value) }.exceptionOrNull()?.let { it.message ?: getString(R.string.hysteria2_ech_config_invalid) }
+    } else {
+        null
+    }
 
     override fun HysteriaBean.init() {
         DataStore.profileName = name!!
@@ -38,25 +54,6 @@ class HysteriaSettingsActivity : ProfileSettingsActivity<HysteriaBean>() {
         DataStore.serverHopInterval = hopInterval!!
     }
 
-    override suspend fun saveAndExit() {
-        if (DataStore.serverHy2EchEnabled) {
-            val failure = runCatching {
-                canonicalHysteria2ECHConfig(DataStore.serverHy2EchConfig)
-            }.exceptionOrNull()
-            if (failure != null) {
-                onMainDispatcher {
-                    Toast.makeText(
-                        this@HysteriaSettingsActivity,
-                        failure.message ?: getString(R.string.hysteria2_ech_config_invalid),
-                        Toast.LENGTH_LONG,
-                    ).show()
-                }
-                return
-            }
-        }
-        super.saveAndExit()
-    }
-
     override fun HysteriaBean.serialize() {
         check(protocolVersion == 2) { getString(R.string.hysteria1_retired) }
         name = DataStore.profileName
@@ -75,41 +72,5 @@ class HysteriaSettingsActivity : ProfileSettingsActivity<HysteriaBean>() {
         uploadMbps = DataStore.serverUploadSpeed
         downloadMbps = DataStore.serverDownloadSpeed
         hopInterval = DataStore.serverHopInterval
-    }
-
-    override fun PreferenceFragmentCompat.createPreferences(savedInstanceState: Bundle?, rootKey: String?) {
-        addPreferencesFromResource(R.xml.hysteria_preferences)
-
-        val enableECH = findPreference<SwitchPreference>(Key.SERVER_HY2_ECH_ENABLED)!!
-        val echConfig = findPreference<EditTextPreference>(Key.SERVER_HY2_ECH_CONFIG)!!
-        echConfig.isVisible = DataStore.serverHy2EchEnabled
-        enableECH.setOnPreferenceChangeListener { _, newValue ->
-            echConfig.isVisible = newValue as Boolean
-            true
-        }
-
-        val obfsType = findPreference<ChoicePreference>(Key.SERVER_HY2_OBFS_TYPE)!!
-        val obfsPassword = findPreference<EditTextPreference>(Key.SERVER_OBFS)!!
-        val geckoMin = findPreference<EditTextPreference>(Key.SERVER_HY2_GECKO_MIN_PACKET)!!
-        val geckoMax = findPreference<EditTextPreference>(Key.SERVER_HY2_GECKO_MAX_PACKET)!!
-        geckoMin.setOnBindEditTextListener(EditTextPreferenceModifiers.Number)
-        geckoMax.setOnBindEditTextListener(EditTextPreferenceModifiers.Number)
-
-        fun updateObfs(type: Int) {
-            obfsPassword.isVisible = type != HysteriaBean.OBFS_NONE
-            geckoMin.isVisible = type == HysteriaBean.OBFS_GECKO
-            geckoMax.isVisible = type == HysteriaBean.OBFS_GECKO
-        }
-        obfsType.setOnPreferenceChangeListener { _, newValue ->
-            updateObfs(newValue.toString().toIntOrNull() ?: HysteriaBean.OBFS_NONE)
-            true
-        }
-        updateObfs(DataStore.serverHy2ObfsType)
-
-        for (key in listOf(Key.SERVER_UPLOAD_SPEED, Key.SERVER_DOWNLOAD_SPEED, Key.SERVER_HOP_INTERVAL)) {
-            findPreference<EditTextPreference>(key)!!.setOnBindEditTextListener(EditTextPreferenceModifiers.Number)
-        }
-        findPreference<EditTextPreference>(Key.SERVER_PASSWORD)!!.summaryProvider = PasswordSummaryProvider
-        obfsPassword.summaryProvider = PasswordSummaryProvider
     }
 }

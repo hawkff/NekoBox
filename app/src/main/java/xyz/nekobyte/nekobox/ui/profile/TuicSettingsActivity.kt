@@ -1,18 +1,24 @@
 package xyz.nekobyte.nekobox.ui.profile
 
-import android.os.Bundle
-import androidx.preference.EditTextPreference
-import androidx.preference.PreferenceFragmentCompat
-import androidx.preference.SwitchPreference
 import xyz.nekobyte.nekobox.Key
 import xyz.nekobyte.nekobox.R
 import xyz.nekobyte.nekobox.database.DataStore
 import xyz.nekobyte.nekobox.fmt.tuic.TuicBean
 import xyz.nekobyte.nekobox.ktx.applyDefaultValues
+import xyz.nekobyte.nekobox.ui.compose.ProfileEditorActivity
 
-class TuicSettingsActivity : ProfileSettingsActivity<TuicBean>() {
+class TuicSettingsActivity : ProfileEditorActivity<TuicBean>() {
 
     override fun createEntity() = TuicBean().applyDefaultValues()
+
+    override val schema = R.xml.tuic_preferences
+    override val secrets = setOf(Key.SERVER_PASSWORD)
+    override val folded = setOf(Key.SERVER_CERTIFICATES, Key.SERVER_DISABLE_SNI, Key.SERVER_REDUCE_RTT)
+    override val numbers = mapOf(Key.SERVER_PORT to PORT)
+    override val multiline = setOf(Key.SERVER_CERTIFICATES)
+
+    // Without SNI there is no name to send.
+    override fun shown(key: String) = key != Key.SERVER_SNI || !flag(Key.SERVER_DISABLE_SNI)
 
     override fun TuicBean.init() {
         DataStore.profileName = name!!
@@ -44,21 +50,5 @@ class TuicSettingsActivity : ProfileSettingsActivity<TuicBean>() {
         sni = DataStore.serverSNI
         reduceRTT = DataStore.serverReduceRTT
         allowInsecure = DataStore.serverAllowInsecure
-    }
-
-    override fun PreferenceFragmentCompat.createPreferences(savedInstanceState: Bundle?, rootKey: String?) {
-        addPreferencesFromResource(R.xml.tuic_preferences)
-
-        val disableSNI = findPreference<SwitchPreference>(Key.SERVER_DISABLE_SNI)!!
-        val sni = findPreference<EditTextPreference>(Key.SERVER_SNI)!!
-        sni.isEnabled = !disableSNI.isChecked
-        disableSNI.setOnPreferenceChangeListener { _, newValue ->
-            sni.isEnabled = !(newValue as Boolean)
-            true
-        }
-
-        findPreference<EditTextPreference>(Key.SERVER_PASSWORD)!!.apply {
-            summaryProvider = PasswordSummaryProvider
-        }
     }
 }

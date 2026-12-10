@@ -1,18 +1,20 @@
 package xyz.nekobyte.nekobox.proxy.shadowtls
 
-import android.os.Bundle
-import androidx.preference.EditTextPreference
-import androidx.preference.PreferenceFragmentCompat
 import xyz.nekobyte.nekobox.R
-import xyz.nekobyte.nekobox.database.preference.EditTextPreferenceModifiers
 import xyz.nekobyte.nekobox.proxy.PreferenceBinding
 import xyz.nekobyte.nekobox.proxy.PreferenceBindingManager
 import xyz.nekobyte.nekobox.proxy.Type
-import xyz.nekobyte.nekobox.ui.profile.ProfileSettingsActivity
+import xyz.nekobyte.nekobox.ui.compose.ProfileEditorActivity
 
-class ShadowTLSSettingsActivity : ProfileSettingsActivity<ShadowTLSBean>() {
+class ShadowTLSSettingsActivity : ProfileEditorActivity<ShadowTLSBean>() {
 
     override fun createEntity() = ShadowTLSBean()
+
+    override val schema = R.xml.shadowtls_preferences
+    override val secrets = setOf("password")
+    override val folded = setOf("alpn", "certificates", "utlsFingerprint")
+    override val numbers = mapOf("serverPort" to PORT)
+    override val multiline = setOf("certificates")
 
     private val pbm = PreferenceBindingManager()
     private val name = pbm.add(PreferenceBinding(Type.Text, "name"))
@@ -32,19 +34,5 @@ class ShadowTLSSettingsActivity : ProfileSettingsActivity<ShadowTLSBean>() {
 
     override fun ShadowTLSBean.serialize() {
         pbm.fromCacheAll(this)
-    }
-
-    override fun PreferenceFragmentCompat.createPreferences(savedInstanceState: Bundle?, rootKey: String?) {
-        addPreferencesFromResource(R.xml.shadowtls_preferences)
-        pbm.setPreferenceFragment(this)
-
-        serverPort.preference.apply {
-            this as EditTextPreference
-            setOnBindEditTextListener(EditTextPreferenceModifiers.Port)
-        }
-        password.preference.apply {
-            this as EditTextPreference
-            summaryProvider = PasswordSummaryProvider
-        }
     }
 }

@@ -1,19 +1,20 @@
 package xyz.nekobyte.nekobox.proxy.anytls
 
-import android.os.Bundle
-import androidx.preference.EditTextPreference
-import androidx.preference.PreferenceFragmentCompat
-import xyz.nekobyte.nekobox.Key
 import xyz.nekobyte.nekobox.R
-import xyz.nekobyte.nekobox.database.preference.EditTextPreferenceModifiers
 import xyz.nekobyte.nekobox.ktx.applyDefaultValues
 import xyz.nekobyte.nekobox.proxy.PreferenceBinding
 import xyz.nekobyte.nekobox.proxy.PreferenceBindingManager
 import xyz.nekobyte.nekobox.proxy.Type
-import xyz.nekobyte.nekobox.ui.profile.ProfileSettingsActivity
+import xyz.nekobyte.nekobox.ui.compose.ProfileEditorActivity
 
-class AnyTLSSettingsActivity : ProfileSettingsActivity<AnyTLSBean>() {
+class AnyTLSSettingsActivity : ProfileEditorActivity<AnyTLSBean>() {
     override fun createEntity() = AnyTLSBean().applyDefaultValues()
+
+    override val schema = R.xml.anytls_preferences
+    override val secrets = setOf("password")
+    override val folded = setOf("alpn", "certificates", "utlsFingerprint", "realityPubKey", "realityShortId")
+    override val numbers = mapOf("serverPort" to PORT)
+    override val multiline = setOf("certificates")
 
     private val pbm = PreferenceBindingManager()
     private val name = pbm.add(PreferenceBinding(Type.Text, "name"))
@@ -34,16 +35,5 @@ class AnyTLSSettingsActivity : ProfileSettingsActivity<AnyTLSBean>() {
 
     override fun AnyTLSBean.serialize() {
         pbm.fromCacheAll(this)
-    }
-
-    override fun PreferenceFragmentCompat.createPreferences(savedInstanceState: Bundle?, rootKey: String?) {
-        addPreferencesFromResource(R.xml.anytls_preferences)
-
-        findPreference<EditTextPreference>(Key.SERVER_PORT)!!.apply {
-            setOnBindEditTextListener(EditTextPreferenceModifiers.Port)
-        }
-        findPreference<EditTextPreference>("password")!!.apply {
-            summaryProvider = PasswordSummaryProvider
-        }
     }
 }

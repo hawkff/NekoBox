@@ -20,6 +20,7 @@ import xyz.nekobyte.nekobox.ktx.Logs
 import xyz.nekobyte.nekobox.ktx.app
 import xyz.nekobyte.nekobox.ktx.applyDefaultValues
 import java.io.IOException
+import java.lang.reflect.Modifier
 import java.sql.SQLException
 import java.util.*
 import java.util.concurrent.Callable
@@ -246,6 +247,30 @@ object ProfileManager {
      * Null when the row is gone.
      */
     suspend fun updateBean(id: Long, bean: AbstractBean): ProxyEntity? = ingested(bean, id) { ProfileDatabase.proxyDao.updateBean(id, bean) }
+
+    /**
+     * Writes over the profile [id] the settings [edited] changed from [original], read and written in one transaction:
+     * what the editor left alone stays as stored now. Null, and nothing written, when the profile is gone or of another
+     * kind, or a setting changed both here and in the store to different values.
+     */
+    suspend fun updateChangedFields(id: Long, original: AbstractBean, edited: AbstractBean): ProxyEntity? = ingested(edited, id) {
+        ProfileDatabase.instance.runInTransaction(
+            Callable {
+                val current = ProfileDatabase.proxyDao.getById(id)?.requireBean()?.takeIf { it.javaClass == edited.javaClass } ?: return@Callable null
+                val merged = current.clone()
+                for (field in edited.javaClass.fields) {
+                    if (Modifier.isStatic(field.modifiers) || Modifier.isTransient(field.modifiers)) continue
+                    val mine = field.get(edited)
+                    val was = field.get(original)
+                    if (Objects.deepEquals(mine, was)) continue
+                    val theirs = field.get(current)
+                    if (!Objects.deepEquals(theirs, was) && !Objects.deepEquals(theirs, mine)) return@Callable null
+                    field.set(merged, mine)
+                }
+                ProfileDatabase.proxyDao.updateBean(id, merged)
+            },
+        )
+    }
 
     // A probe may finish after an edit, subscription refresh or restore.
     internal suspend fun updateTestResults(results: List<ProfileTestResult>) {

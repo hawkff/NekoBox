@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- The profile editors' form. %1$s is the field's name. -->
+    <string name="profile_editor_show">Show %1$s</string>
+    <string name="profile_editor_hide">Hide %1$s</string>
+    <string name="profile_editor_number">Enter a whole number</string>
+    <string name="profile_editor_secret_again">Not kept when the app was closed: enter it again</string>
+    <string name="profile_editor_fix_errors">Fix the marked fields first</string>
+    <string name="profile_editor_conflict">This profile was changed elsewhere meanwhile, so nothing was saved</string>
+</resources>
