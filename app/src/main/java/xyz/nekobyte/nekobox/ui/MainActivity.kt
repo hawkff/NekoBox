@@ -69,10 +69,8 @@ import xyz.nekobyte.nekobox.database.SubscriptionBean
 import xyz.nekobyte.nekobox.database.preference.OnPreferenceDataStoreChangeListener
 import xyz.nekobyte.nekobox.databinding.LayoutDontShowAgainBinding
 import xyz.nekobyte.nekobox.databinding.LayoutMainBinding
-import xyz.nekobyte.nekobox.fmt.AbstractBean
 import xyz.nekobyte.nekobox.fmt.KryoConverters
 import xyz.nekobyte.nekobox.fmt.PluginEntry
-import xyz.nekobyte.nekobox.fmt.tailcat.TailcatBean
 import xyz.nekobyte.nekobox.group.GroupInterfaceAdapter
 import xyz.nekobyte.nekobox.group.GroupUpdater
 import xyz.nekobyte.nekobox.ktx.FabContainer
@@ -427,42 +425,25 @@ class MainActivity :
     }
 
     suspend fun importProfile(uri: Uri) {
-        val profile = try {
-            parseProxies(uri.toString()).getOrNull(0) ?: error(getString(R.string.no_proxies_found))
+        val intent = try {
+            val profile = parseProxies(uri.toString()).getOrNull(0) ?: error(getString(R.string.no_proxies_found))
+            ImportPreviewActivity.intent(this, listOf(profile))
         } catch (e: Exception) {
             onMainDispatcher {
                 alert(e.readableMessage).show()
             }
             return
         }
-
-        onMainDispatcher {
-            MaterialAlertDialogBuilder(this@MainActivity).setTitle(R.string.profile_import)
-                .setMessage(getString(R.string.profile_import_message, profile.displayName()))
-                .setPositiveButton(R.string.yes) { _, _ ->
-                    runOnDefaultDispatcher {
-                        finishImportProfile(profile)
-                    }
-                }
-                .setNegativeButton(android.R.string.cancel, null)
-                .show()
-        }
+        onMainDispatcher { if (!isFinishing && !isDestroyed) reviewImport.launch(intent) }
     }
 
-    private suspend fun finishImportProfile(profile: AbstractBean) {
-        val targetId = DataStore.selectedGroupForImport()
-
-        storeOrExplain({ onMainDispatcher { alert(it).show() } }) { ProfileManager.createProfile(targetId, profile) } ?: return
-        val group = ProfileDatabase.groupDao.getById(targetId)?.displayName().orEmpty()
-
-        onMainDispatcher {
-            // Home opens on the group that took the profile, which the message names; a Tailcat profile has its own screen.
-            DataStore.selectedGroup = targetId
-            DataStore.editingGroup = targetId
-            displayFragmentWithId(if (profile is TailcatBean) R.id.nav_tailcat else R.id.nav_configuration)
-
-            snackbar(resources.getQuantityString(R.plurals.added_to, 1, 1, group)).show()
-        }
+    // Home opens on the group that took the profile, which the message names; a Tailcat profile has its own screen.
+    private val reviewImport = registerForActivityResult(ImportPreviewActivity.Review()) { result ->
+        if (result == null) return@registerForActivityResult
+        DataStore.selectedGroup = result.groupId
+        DataStore.editingGroup = result.groupId
+        displayFragmentWithId(if (result.tailcat) R.id.nav_tailcat else R.id.nav_configuration)
+        snackbar(resources.getQuantityString(R.plurals.added_to, result.count, result.count, result.groupName)).show()
     }
 
     override fun missingPlugin(profileName: String, pluginName: String) {

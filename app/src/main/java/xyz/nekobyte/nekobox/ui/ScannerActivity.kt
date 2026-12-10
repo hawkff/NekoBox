@@ -32,10 +32,8 @@ import com.google.mlkit.vision.barcode.BarcodeScanning
 import com.google.mlkit.vision.barcode.common.Barcode
 import com.google.mlkit.vision.common.InputImage
 import xyz.nekobyte.nekobox.R
-import xyz.nekobyte.nekobox.database.DataStore
-import xyz.nekobyte.nekobox.database.ProfileManager
 import xyz.nekobyte.nekobox.databinding.LayoutScannerBinding
-import xyz.nekobyte.nekobox.fmt.tailcat.TailcatBean
+import xyz.nekobyte.nekobox.fmt.AbstractBean
 import xyz.nekobyte.nekobox.group.RawUpdater
 import xyz.nekobyte.nekobox.ktx.*
 import java.util.concurrent.ExecutorService
@@ -179,12 +177,11 @@ class ScannerActivity : ThemedActivity() {
                 val text = barcodes.firstOrNull { !it.rawValue.isNullOrBlank() }?.rawValue
                 // A result that lands after onStop (closed or recreated scanner) must not import unseen.
                 if (text != null && lifecycle.currentState >= Lifecycle.State.STARTED && !finished.getAndSet(true)) {
-                    // First successful scan wins. Import first, then finish on the main
-                    // thread, so importedN is populated before onDestroy() reads it for
-                    // the "N profile(s)" toast (finishing first raced the background import).
+                    // First successful scan wins: its profiles go to the import preview, and a code without any ends
+                    // the scanner.
                     runOnDefaultDispatcher {
-                        importText(text)
-                        onMainDispatcher { finishImport() }
+                        val found = parsed(text)
+                        if (found.isEmpty()) onMainDispatcher { finishImport() } else review(found)
                     }
                 }
             }
@@ -224,7 +221,7 @@ class ScannerActivity : ThemedActivity() {
         if (uris.isEmpty()) return@registerForActivityResult
         runOnDefaultDispatcher {
             var foundQr = false
-            var imported = 0
+            val found = mutableListOf<AbstractBean>()
             try {
                 uris.forEachTry { uri ->
                     val bitmap = decodeBoundedBitmap(uri)
@@ -240,7 +237,7 @@ class ScannerActivity : ThemedActivity() {
                     val text = barcodes.firstOrNull { !it.rawValue.isNullOrBlank() }?.rawValue
                     if (text != null) {
                         foundQr = true
-                        imported += importText(text)
+                        found += parsed(text)
                     }
                 }
                 if (!foundQr) {
@@ -253,11 +250,9 @@ class ScannerActivity : ThemedActivity() {
                 onMainDispatcher {
                     Toast.makeText(app, e.readableMessage, Toast.LENGTH_LONG).show()
                 }
-            } finally {
-                // Only finish once the import actually completed (importText is awaited
-                // above) and at least one profile was created.
-                if (imported > 0) onMainDispatcher { finishImport() }
             }
+            // Every picked code's profiles in one preview.
+            if (found.isNotEmpty()) review(found)
         }
     }
 
@@ -300,28 +295,15 @@ class ScannerActivity : ThemedActivity() {
     }
 
     /**
-     * Parse a decoded QR payload and create the resulting profile(s). Suspends until the
-     * import completes and returns the number of profiles created (0 if none / on error),
-     * so callers can wait before finishing. A SubscriptionFoundException opens the
-     * subscription import flow instead.
+     * The profiles of a decoded QR payload; none when it holds none or cannot be read, which a Toast says. A subscription
+     * link (SubscriptionFoundException) opens the subscription import instead.
      */
-    private suspend fun importText(text: String): Int = try {
-        val results = RawUpdater.parseRaw(text)
-        if (!results.isNullOrEmpty()) {
-            val currentGroupId = DataStore.selectedGroupForImport()
-            if (DataStore.selectedGroup != currentGroupId) {
-                DataStore.selectedGroup = currentGroupId
-            }
-            // One payload is one batch: all of it is stored, or none and the reason is shown.
-            ProfileManager.createProfiles(currentGroupId, results)
-            importedN.addAndGet(results.size)
-            if (results.any { it is TailcatBean }) importedTailcat.set(true)
-            results.size
-        } else {
+    private suspend fun parsed(text: String): List<AbstractBean> = try {
+        RawUpdater.parseRaw(text).orEmpty().ifEmpty {
             onMainDispatcher {
                 Toast.makeText(app, R.string.action_import_err, Toast.LENGTH_SHORT).show()
             }
-            0
+            emptyList()
         }
     } catch (e: SubscriptionFoundException) {
         startActivity(
@@ -330,14 +312,38 @@ class ScannerActivity : ThemedActivity() {
                 data = e.link.toUri()
             },
         )
-        0
+        emptyList()
     } catch (e: Throwable) {
         Logs.w(e)
         onMainDispatcher {
             val msg = getString(R.string.action_import_err) + "\n" + e.readableMessage
             Toast.makeText(app, msg, Toast.LENGTH_SHORT).show()
         }
-        0
+        emptyList()
+    }
+
+    // The import preview of [found]; when it cannot be made, a Toast says why and the camera scans again.
+    private suspend fun review(found: List<AbstractBean>) {
+        val intent = try {
+            ImportPreviewActivity.intent(this, found)
+        } catch (e: Exception) {
+            Logs.w(e)
+            finished.set(false)
+            onMainDispatcher { Toast.makeText(app, e.readableMessage, Toast.LENGTH_LONG).show() }
+            return
+        }
+        onMainDispatcher { if (!isDestroyed) reviewImport.launch(intent) }
+    }
+
+    // A closed preview stored nothing: the camera scans again. An import ends the scanner.
+    private val reviewImport = registerForActivityResult(ImportPreviewActivity.Review()) { result ->
+        if (result == null) {
+            finished.set(false)
+            return@registerForActivityResult
+        }
+        importedN.addAndGet(result.count)
+        if (result.tailcat) importedTailcat.set(true)
+        finishImport()
     }
 
     override fun onDestroy() {

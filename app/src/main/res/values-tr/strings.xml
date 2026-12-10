@@ -121,7 +121,6 @@
     <string name="hysteria_auth_type">Doğrulama Türü</string>
     <string name="select_apps">Uygulama Seç</string>
     <string name="clear_profiles_message">Bu grubu temizlemek istediğinize emin misiniz\?</string>
-    <string name="profile_import_message">%s profilini gerçekten içe aktarmak istiyor musunuz\?</string>
     <string name="profile_import">Profili içe aktar</string>
     <string name="subscription_import_message">%s aboneliğini içe aktarmayı gerçekten istiyor musunuz\? Eğer güvenilir olmayan bir kaynaktan geliyorsanız bu IP adresinizin ve davranışınızın sızdırılmasına sebep olabilir.</string>
     <string name="subscription_import">Aboneliği içe aktar</string>

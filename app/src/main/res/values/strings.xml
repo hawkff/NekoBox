@@ -555,7 +555,6 @@
         are coming from an untrusted source, doing this may result in your IP and this behavior
         being leaked.</string>
     <string name="profile_import">Import profile</string>
-    <string name="profile_import_message">Confirm you want to import profile %s?</string>
     <string name="clear_profiles_message">Are you sure you want to clear this group?</string>
     <string name="select_apps">Select apps</string>
     <string name="hysteria_obfs">Obfuscation password</string>

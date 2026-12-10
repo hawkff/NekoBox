@@ -169,7 +169,6 @@
     <string name="hysteria_obfs">كلمة مرور التشويش</string>
     <string name="select_apps">حدد التطبيقات</string>
     <string name="clear_profiles_message">هل أنت متأكد أنك تريد مسح هذه المجموعة؟</string>
-    <string name="profile_import_message">هل تريد تأكيد رغبتك في استيراد ملف التعريف %s؟</string>
     <string name="profile_import">استيراد ملف التعريف</string>
     <string name="subscription_import_message">هل تريد تأكيد رغبتك في استيراد اشتراك %s؟ إذا كنت قادمًا من مصدر غير موثوق به، فقد يؤدي القيام بذلك إلى تسريب عنوان IP الخاص بك وهذا السلوك.</string>
     <string name="subscription_import">اشتراك الاستيراد</string>
