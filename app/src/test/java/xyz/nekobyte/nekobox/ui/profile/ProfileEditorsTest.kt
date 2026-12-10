@@ -6,6 +6,7 @@ import android.content.Intent
 import android.os.Looper
 import android.widget.TextView
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertAll
@@ -21,6 +22,7 @@ import androidx.compose.ui.test.isOff
 import androidx.compose.ui.test.junit4.v2.createEmptyComposeRule
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTextReplacement
 import org.junit.After
 import org.junit.Assert.assertArrayEquals
@@ -375,22 +377,13 @@ class ProfileEditorsTest {
         val editor = Robolectric.buildActivity(SocksSettingsActivity::class.java, intent).setup().also { controller = it }
         compose.waitUntil(10_000) { compose.onAllNodes(hasTestTag(EDITOR_SENTENCE)).fetchSemanticsNodes().isNotEmpty() }
         compose.onNode(nameField).performTextReplacement("Held")
-        // The database is held, so the save waits in its write.
-        val holding = CountDownLatch(1)
-        val release = CountDownLatch(1)
-        val holder = thread {
-            ProfileDatabase.instance.runInTransaction {
-                holding.countDown()
-                release.await()
-            }
+        whileTheDatabaseIsHeld {
+            save()
+            editor.recreate()
+            // The rebuilt editor shows the draft, its fields disabled while the save runs.
+            compose.waitUntil(10_000) { compose.onAllNodes(hasText(app.getString(R.string.profile_name)) and hasText("Held")).fetchSemanticsNodes().isNotEmpty() }
+            save()
         }
-        holding.await()
-        save()
-        editor.recreate()
-        compose.waitUntil(10_000) { compose.onAllNodes(nameField and hasText("Held")).fetchSemanticsNodes().isNotEmpty() }
-        save()
-        release.countDown()
-        holder.join()
         await("the rebuilt editor to close") { editor.get().isFinishing }
         idle()
         assertEquals(listOf("Held"), ConfigBuilderTestEnv.io { ProfileDatabase.proxyDao.getByGroup(group) }.map { it.requireBean().name })
@@ -409,7 +402,8 @@ class ProfileEditorsTest {
         )
         open(SSHSettingsActivity::class.java, id)
         val toggle = hasContentDescription(app.getString(com.google.android.material.R.string.password_toggle_content_description))
-        compose.onNode(toggle).performClick().assertIsOn()
+        compose.onNode(toggle).performSemanticsAction(SemanticsActions.OnClick)
+        compose.onNode(toggle).assertIsOn()
         pick(R.string.hysteria_auth_type, app.getString(R.string.ssh_public_key))
         compose.onNode(hasText(app.getString(R.string.ssh_private_key)) and hasSetTextAction()).assertExists()
         compose.onAllNodes(toggle).assertCountEquals(2).assertAll(isOff())
@@ -422,21 +416,12 @@ class ProfileEditorsTest {
         val id = store(cases.first().bean())
         val editor = open(SocksSettingsActivity::class.java, id)
         compose.onNode(nameField).performTextReplacement("Saved name")
-        val holding = CountDownLatch(1)
-        val release = CountDownLatch(1)
-        val holder = thread {
-            ProfileDatabase.instance.runInTransaction {
-                holding.countDown()
-                release.await()
-            }
+        whileTheDatabaseIsHeld {
+            save()
+            compose.onNode(hasText(app.getString(R.string.profile_name)) and hasText("Saved name")).assertIsNotEnabled()
+            compose.onNode(hasContentDescription(app.getString(R.string.more_options))).assertDoesNotExist()
+            compose.onNode(hasContentDescription(app.getString(R.string.delete))).assertDoesNotExist()
         }
-        holding.await()
-        save()
-        compose.onNode(hasText(app.getString(R.string.profile_name)) and hasText("Saved name")).assertIsNotEnabled()
-        compose.onNode(hasContentDescription(app.getString(R.string.more_options))).assertDoesNotExist()
-        compose.onNode(hasContentDescription(app.getString(R.string.delete))).assertDoesNotExist()
-        release.countDown()
-        holder.join()
         await("the save") { editor.isFinishing }
         assertEquals("Saved name", bean(id).name)
     }
@@ -592,6 +577,26 @@ class ProfileEditorsTest {
     private fun close() {
         controller?.takeIf { !it.get().isDestroyed }?.pause()?.stop()?.destroy()
         controller = null
+    }
+
+    // Runs [block] while another thread holds the database, so a save waits in its write; then lets it go, also when
+    // [block] fails, so later tests are not held.
+    private fun whileTheDatabaseIsHeld(block: () -> Unit) {
+        val holding = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        val holder = thread {
+            ProfileDatabase.instance.runInTransaction {
+                holding.countDown()
+                release.await()
+            }
+        }
+        holding.await()
+        try {
+            block()
+        } finally {
+            release.countDown()
+            holder.join()
+        }
     }
 
     private fun save() = compose.onNode(hasContentDescription(app.getString(R.string.apply)) and hasClickAction()).performClick()
