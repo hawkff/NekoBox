@@ -250,7 +250,7 @@ class ShellDeviceTest {
     @Test
     fun aTestHomeStartedFinishesWhileAnotherScreenShows() {
         // A port that takes two connections and then lets the rest time out: the test outlasts the visit elsewhere.
-        val server = ServerSocket(0, 1, InetAddress.getLoopbackAddress())
+        val server = ServerSocket(0, 1, InetAddress.getByName("127.0.0.1"))
         val savedConcurrency = DataStore.connectionTestConcurrent
         val group = ProfileDatabase.groupDao.createGroup(ProxyGroup(name = "Shell test servers $run", userOrder = 1_000_000L)).also(groups::add)
         repeat(4) { index ->
