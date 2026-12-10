@@ -7,6 +7,7 @@ import android.content.Intent
 import android.os.Bundle
 import android.os.Looper
 import android.os.Parcel
+import org.junit.After
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -22,12 +23,14 @@ import org.robolectric.Shadows.shadowOf
 import org.robolectric.android.controller.ActivityController
 import org.robolectric.annotation.Config
 import xyz.nekobyte.nekobox.database.DataStore
+import xyz.nekobyte.nekobox.database.GroupManager
 import xyz.nekobyte.nekobox.database.ProfileDatabase
 import xyz.nekobyte.nekobox.database.ProxyEntity
 import xyz.nekobyte.nekobox.database.ProxyGroup
 import xyz.nekobyte.nekobox.fmt.ConfigBuilderTestEnv
 import xyz.nekobyte.nekobox.fmt.socks.SOCKSBean
 import xyz.nekobyte.nekobox.group.ImportPreview
+import xyz.nekobyte.nekobox.ktx.Logs
 import java.io.File
 
 /**
@@ -42,6 +45,7 @@ class ImportPreviewActivityTest {
     // Where PendingImports keeps them: the app's context, which ConfigBuilderTestEnv installs.
     private val pending get() = File(xyz.nekobyte.nekobox.ktx.app.noBackupFilesDir, "import-pending")
     private var groupId = 0L
+    private lateinit var originalLogSink: (String) -> Unit
 
     @Before
     fun setUp() {
@@ -49,6 +53,14 @@ class ImportPreviewActivityTest {
         shadowOf(app).declareComponentUnbindable(ComponentName(app, "androidx.room.MultiInstanceInvalidationService"))
         ConfigBuilderTestEnv.reset()
         pending.deleteRecursively()
+        // The core, which logs on the device, is not in a JVM test.
+        originalLogSink = Logs.sink
+        Logs.sink = {}
+    }
+
+    @After
+    fun tearDown() {
+        Logs.sink = originalLogSink
     }
 
     private fun socks(name: String, host: String) = SOCKSBean().apply {
@@ -68,9 +80,9 @@ class ImportPreviewActivityTest {
 
     private fun names(group: Long) = ConfigBuilderTestEnv.io { ProfileDatabase.proxyDao.getByGroup(group).map { it.displayName() } }
 
-    // The stored one again, a new one, a repeat of it, another new one.
+    // The stored one again, a new one, a repeat of it, another new one; a summary that only the pending file may hold.
     private fun preview() = ConfigBuilderTestEnv.io {
-        ImportPreviewActivity.intent(app, listOf(socks("stored again", "192.0.2.1"), socks("b", "192.0.2.2"), socks("b again", "192.0.2.2"), socks("c", "192.0.2.3")))
+        ImportPreviewActivity.intent(app, listOf(socks("stored again", "192.0.2.1"), socks("b", "192.0.2.2"), socks("b again", "192.0.2.2"), socks("c", "192.0.2.3")), SUMMARY)
     }
 
     private fun open(intent: Intent, saved: Bundle? = null): ActivityController<ImportPreviewActivity> = Robolectric.buildActivity(ImportPreviewActivity::class.java, intent).run { if (saved == null) setup() else setup(saved) }.also { opened ->
@@ -83,6 +95,7 @@ class ImportPreviewActivityTest {
         val intent = preview()
         val first = open(intent)
         val model = first.get().model
+        assertEquals(SUMMARY, model.summary)
         assertEquals(listOf(ImportPreview.Duplicate.IN_GROUP, null, ImportPreview.Duplicate.IN_IMPORT, null), model.rows!!.map { it.duplicate })
         assertArrayEquals(booleanArrayOf(false, true, false, true), model.ticked)
         // A duplicate ticked again, a new one unticked.
@@ -95,9 +108,12 @@ class ImportPreviewActivityTest {
         first.pause().stop().destroy()
         assertFalse(first.get().isFinishing)
         assertEquals(1, pending.listFiles()!!.size)
-        for (bytes in listOf(parceled, parcel(intent.extras!!))) assertFalse(String(bytes, Charsets.UTF_16LE).contains(SECRET) || String(bytes, Charsets.UTF_8).contains(SECRET))
+        for (bytes in listOf(parceled, parcel(intent.extras!!))) {
+            for (hidden in listOf(SECRET, SUMMARY)) assertFalse(String(bytes, Charsets.UTF_16LE).contains(hidden) || String(bytes, Charsets.UTF_8).contains(hidden))
+        }
 
         val second = open(intent, unparcel(parceled))
+        assertEquals(SUMMARY, second.get().model.summary)
         assertArrayEquals(booleanArrayOf(true, true, false, false), second.get().model.ticked)
         second.get().model.store()
         await("the answer") { second.get().isFinishing }
@@ -127,6 +143,50 @@ class ImportPreviewActivityTest {
         val made = ConfigBuilderTestEnv.io { ProfileDatabase.groupDao.allGroups() }.single()
         assertEquals(listOf("stored again", "b", "c"), names(made.id))
         imported.pause().stop().destroy()
+    }
+
+    // Stored is stored: a screen that fails to hear of the new profiles neither fails the import nor lets it run again.
+    @Test
+    fun aListenerFailingAfterTheStoreLeavesOneImport() {
+        basicGroup()
+        val failing = object : GroupManager.Listener {
+            override suspend fun groupAdd(group: ProxyGroup) = Unit
+            override suspend fun groupUpdated(group: ProxyGroup) = Unit
+            override suspend fun groupRemoved(groupId: Long) = Unit
+            override suspend fun groupUpdated(groupId: Long) = throw IllegalStateException("listener failed")
+        }
+        GroupManager.addListener(failing)
+        try {
+            val opened = open(preview())
+            opened.get().model.store()
+            await("the answer") { opened.get().isFinishing }
+            assertEquals(2, ImportPreviewActivity.Review().parseResult(shadowOf(opened.get()).resultCode, shadowOf(opened.get()).resultIntent)!!.count)
+            assertEquals(listOf("stored", "b", "c"), names(groupId))
+            opened.pause().stop().destroy()
+        } finally {
+            GroupManager.removeListener(failing)
+        }
+    }
+
+    // A preview that opens touches its file, so the sweep when the next import starts keeps it; an untouched week-old file
+    // goes.
+    @Test
+    fun theSweepKeepsAnOpenedPreviewsFile() {
+        basicGroup()
+        val weekAgo = System.currentTimeMillis() - 8 * 24 * 60 * 60 * 1000L
+        preview()
+        val abandonedFile = pending.listFiles()!!.single()
+        abandonedFile.setLastModified(weekAgo)
+        val intent = preview()
+        assertFalse(abandonedFile.exists())
+        val kept = pending.listFiles()!!.single()
+        kept.setLastModified(weekAgo)
+        val opened = open(intent)
+        preview()
+        assertTrue(kept.exists())
+        assertEquals(2, pending.listFiles()!!.size)
+        assertEquals(4, opened.get().model.rows!!.size)
+        opened.pause().stop().destroy()
     }
 
     // A file that is gone (imported already, or swept) closes the screen.
@@ -164,5 +224,6 @@ class ImportPreviewActivityTest {
 
     private companion object {
         const val SECRET = "import-preview-secret-0123456789"
+        const val SUMMARY = "import-preview-summary-9876543210"
     }
 }

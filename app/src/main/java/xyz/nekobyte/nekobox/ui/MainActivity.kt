@@ -190,8 +190,8 @@ class MainActivity :
         // Not when Recents reopens a task the notification started: that offer was answered.
         val fromHistory = (intent?.flags ?: 0) and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0
         val fromNotification = savedInstanceState == null && !fromHistory
-        // A link is offered once: a recreated Home, after process death too, does not offer it again.
-        if ((intent?.action == Intent.ACTION_VIEW && savedInstanceState == null) || (intent?.action in setOf(AppUpdates.ACTION_OFFER, AutoBackupWorker.ACTION_OPEN_BACKUP, TailcatFragment.ACTION_OPEN) && fromNotification)) {
+        offerStartLink(savedInstanceState)
+        if (intent?.action in setOf(AppUpdates.ACTION_OFFER, AutoBackupWorker.ACTION_OPEN_BACKUP, TailcatFragment.ACTION_OPEN) && fromNotification) {
             onNewIntent(intent)
         }
 
@@ -339,6 +339,15 @@ class MainActivity :
         }
     }
 
+    // The link that started Home is offered until it is answered: the profile preview opened, or the subscription or
+    // routing question replied to. A recreation before then, after process death too, offers it again; after, never.
+    private var startLinkAnswered = false
+
+    private fun offerStartLink(savedInstanceState: Bundle?) {
+        startLinkAnswered = savedInstanceState?.getBoolean(START_LINK_ANSWERED) == true
+        if (intent?.action == Intent.ACTION_VIEW && !startLinkAnswered) onNewIntent(intent)
+    }
+
     private suspend fun importRoutingProfile(uri: Uri) {
         val candidate = RoutingProfiles.parse(uri.toString())
         onMainDispatcher {
@@ -355,6 +364,7 @@ class MainActivity :
                     }
                 }
                 .setNegativeButton(android.R.string.cancel, null)
+                .setOnDismissListener { startLinkAnswered = true }
                 .show()
         }
     }
@@ -413,6 +423,7 @@ class MainActivity :
                     }
                 }
                 .setNegativeButton(android.R.string.cancel, null)
+                .setOnDismissListener { startLinkAnswered = true }
                 .show()
         }
     }
@@ -437,7 +448,11 @@ class MainActivity :
             }
             return
         }
-        onMainDispatcher { if (!isFinishing && !isDestroyed) reviewImport.launch(intent) else ImportPreviewActivity.discard(intent) }
+        onMainDispatcher {
+            val open = !isFinishing && !isDestroyed
+            ImportPreviewActivity.launch(reviewImport, intent, open)
+            if (open) startLinkAnswered = true
+        }
     }
 
     // Home opens on the group that took the profile, which the message names; a Tailcat profile has its own screen.
@@ -940,6 +955,7 @@ class MainActivity :
     override fun onSaveInstanceState(outState: Bundle) {
         super.onSaveInstanceState(outState)
         outState.putBoolean(BACKGROUND_USE_ASKED, backgroundUseAsked)
+        outState.putBoolean(START_LINK_ANSWERED, startLinkAnswered)
     }
 
     val connection = NekoBoxConnection(NekoBoxConnection.CONNECTION_ID_MAIN_ACTIVITY_FOREGROUND, true)
@@ -1078,6 +1094,7 @@ class MainActivity :
 }
 
 private const val BACKGROUND_USE_ASKED = "backgroundUseAsked"
+private const val START_LINK_ANSWERED = "startLinkAnswered"
 
 /**
  * Whether the wide swipe may start: never over an open drawer. On Home ([searchOpen] not null) a

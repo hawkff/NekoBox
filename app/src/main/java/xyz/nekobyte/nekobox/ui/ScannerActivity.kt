@@ -35,6 +35,7 @@ import com.google.mlkit.vision.barcode.common.Barcode
 import com.google.mlkit.vision.common.InputImage
 import kotlinx.coroutines.launch
 import xyz.nekobyte.nekobox.R
+import xyz.nekobyte.nekobox.database.DataStore
 import xyz.nekobyte.nekobox.databinding.LayoutScannerBinding
 import xyz.nekobyte.nekobox.fmt.AbstractBean
 import xyz.nekobyte.nekobox.group.RawUpdater
@@ -43,6 +44,7 @@ import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicReference
 import androidx.annotation.OptIn as AndroidXOptIn
 
 class ScannerActivity : ThemedActivity() {
@@ -241,7 +243,7 @@ class ScannerActivity : ThemedActivity() {
                     val text = barcodes.firstOrNull { !it.rawValue.isNullOrBlank() }?.rawValue
                     if (text != null) {
                         foundQr = true
-                        found += parsed(text)
+                        found += parsed(text, deferSubscription = true)
                     }
                 }
                 if (!foundQr) {
@@ -255,8 +257,14 @@ class ScannerActivity : ThemedActivity() {
                     Toast.makeText(app, e.readableMessage, Toast.LENGTH_LONG).show()
                 }
             }
-            // Every picked code's profiles in one preview; without any, the camera scans again.
-            if (found.isNotEmpty()) review(found) else finished.set(false)
+            // Every picked code's profiles in one preview, then a picked subscription; without profiles, the camera scans
+            // again.
+            if (found.isNotEmpty()) {
+                review(found)
+            } else {
+                finished.set(false)
+                onMainDispatcher { if (openDeferredSubscription()) finish() }
+            }
         }
     }
 
@@ -300,9 +308,10 @@ class ScannerActivity : ThemedActivity() {
 
     /**
      * The profiles of a decoded QR payload; none when it holds none or cannot be read, which a Toast says. A subscription
-     * link (SubscriptionFoundException) opens the subscription import instead.
+     * link (SubscriptionFoundException) opens the subscription import instead; with [deferSubscription], only after the
+     * profiles of the other picked codes have been reviewed (Home's start ends the scanner).
      */
-    private suspend fun parsed(text: String): List<AbstractBean> = try {
+    private suspend fun parsed(text: String, deferSubscription: Boolean = false): List<AbstractBean> = try {
         RawUpdater.parseRaw(text).orEmpty().ifEmpty {
             onMainDispatcher {
                 Toast.makeText(app, R.string.action_import_err, Toast.LENGTH_SHORT).show()
@@ -310,12 +319,8 @@ class ScannerActivity : ThemedActivity() {
             emptyList()
         }
     } catch (e: SubscriptionFoundException) {
-        startActivity(
-            Intent(this@ScannerActivity, MainActivity::class.java).apply {
-                action = Intent.ACTION_VIEW
-                data = e.link.toUri()
-            },
-        )
+        deferredSubscription.compareAndSet(null, e.link)
+        if (!deferSubscription) onMainDispatcher { openDeferredSubscription() }
         emptyList()
     } catch (e: Throwable) {
         Logs.w(e)
@@ -336,19 +341,33 @@ class ScannerActivity : ThemedActivity() {
             onMainDispatcher { Toast.makeText(app, e.readableMessage, Toast.LENGTH_LONG).show() }
             return
         }
-        onMainDispatcher { if (!isDestroyed) reviewImport.launch(intent) else ImportPreviewActivity.discard(intent) }
+        onMainDispatcher { ImportPreviewActivity.launch(reviewImport, intent, !isDestroyed) }
     }
 
-    // A closed preview stored nothing: the camera scans again. An import ends the scanner.
+    // A picked subscription link, opened once the picked codes' profiles have been reviewed. Not kept past process death:
+    // the link can carry the subscription's credentials.
+    private val deferredSubscription = AtomicReference<String?>(null)
+
+    private fun openDeferredSubscription(): Boolean {
+        val link = deferredSubscription.getAndSet(null) ?: return false
+        startActivity(Intent(this, MainActivity::class.java).setAction(Intent.ACTION_VIEW).setData(link.toUri()))
+        return true
+    }
+
+    // A closed preview stored nothing: the camera scans again. An import ends the scanner and selects the group that took
+    // it, as Home's imports do. A picked subscription link opens after either.
     private val reviewImport = registerForActivityResult(ImportPreviewActivity.Review()) { result ->
         if (result == null) {
             finished.set(false)
+            if (openDeferredSubscription()) finish()
             return@registerForActivityResult
         }
+        DataStore.selectedGroup = result.groupId
+        DataStore.editingGroup = result.groupId
         importedN.addAndGet(result.count)
         if (result.tailcat) importedTailcat.set(true)
         // The answer comes while the scanner starts again: it ends once back in front, as after a scan.
-        lifecycleScope.launch { withResumed { finishImport() } }
+        lifecycleScope.launch { withResumed { if (openDeferredSubscription()) finish() else finishImport() } }
     }
 
     override fun onDestroy() {
