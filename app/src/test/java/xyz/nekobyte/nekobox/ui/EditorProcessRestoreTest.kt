@@ -187,7 +187,7 @@ class EditorProcessRestoreTest {
         val saved = Bundle()
         first.saveInstanceState(saved).pause().stop().destroy()
         val state = newProcess(saved)
-        assertEquals(exit, state.getLong("pick"))
+        assertEquals(exit, state.getLong("pickFirst"))
 
         val restored = Robolectric.buildActivity(GroupSettingsActivity::class.java, intent).setup(state)
         try {

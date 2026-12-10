@@ -7,6 +7,7 @@ import android.os.SystemClock
 import android.view.KeyEvent
 import android.view.View
 import android.view.ViewConfiguration
+import android.view.accessibility.AccessibilityEvent
 import android.widget.TextView
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.semantics.SemanticsActions
@@ -27,6 +28,7 @@ import androidx.compose.ui.test.performTouchInput
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import com.google.zxing.WriterException
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -47,11 +49,14 @@ import xyz.nekobyte.nekobox.fmt.socks.SOCKSBean
 import xyz.nekobyte.nekobox.fmt.tailscale.TailscaleBean
 import xyz.nekobyte.nekobox.fmt.tailscale.acquireTailscaleState
 import xyz.nekobyte.nekobox.ktx.applyDefaultValues
+import xyz.nekobyte.nekobox.ktx.readableMessage
 import xyz.nekobyte.nekobox.ui.compose.EDITOR_MORE
 import xyz.nekobyte.nekobox.ui.compose.EDITOR_SENTENCE
 import xyz.nekobyte.nekobox.utils.toBytesString
+import xyz.nekobyte.nekobox.widget.NeonQr
 import xyz.nekobyte.nekobox.widget.SubscriptionQrDialog
 import java.util.UUID
+import java.util.concurrent.atomic.AtomicBoolean
 
 /**
  * The groups list opens a row in place with what the provider reports, reorders a held row and removes held rows
@@ -190,7 +195,8 @@ class GroupsScreenDeviceTest {
         assertEquals(0, compose.onAllNodes(rowMatcher(names[0]) or rowMatcher(names[1])).fetchSemanticsNodes().size)
         title(context.getString(R.string.menu_group))
         scenario.onActivity { it.findViewById<View>(com.google.android.material.R.id.snackbar_action).performClick() }
-        settle()
+        // Undo reads the list again off the main thread.
+        compose.waitUntil(10_000) { shown().size == names.size }
         assertEquals(names, shown())
 
         // A screen reader selects with the row's long press action. Without Undo, the snackbar going away deletes the
@@ -241,11 +247,20 @@ class GroupsScreenDeviceTest {
     @Test
     fun aQrCodeThatCannotBeMadeLeavesTheUndoInPlace() {
         val name = "Groups test long link $run"
+        val longLink = "https://sub.example.org/" + "a".repeat(4_000)
         groups += ProfileDatabase.groupDao.createGroup(
             ProxyGroup(name = name, type = GroupType.SUBSCRIPTION, userOrder = 1_000_002L).apply {
-                subscription = SubscriptionBean().applyDefaultValues().apply { link = "https://sub.example.org/" + "a".repeat(4_000) }
+                subscription = SubscriptionBean().applyDefaultValues().apply { link = longLink }
             },
         )
+        // What the card says when the code cannot be made.
+        val failure = try {
+            NeonQr.render(longLink)
+            null
+        } catch (e: WriterException) {
+            e.readableMessage
+        }
+        assertNotNull("the link is too long for a code", failure)
         groupsScreen { scenario ->
             compose.onNodeWithTag(GROUP_LIST).performScrollToNode(rowMatcher(name))
             val remove = row(names[1]).fetchSemanticsNode().config[SemanticsActions.CustomActions].single { it.label == context.getString(R.string.delete) }
@@ -256,9 +271,19 @@ class GroupsScreenDeviceTest {
             compose.waitForIdle()
             compose.onNode(hasText(context.getString(R.string.share)) and hasClickAction() and hasAnyAncestor(rowMatcher(name))).performClick()
             compose.waitForIdle()
-            compose.onNode(hasText(context.getString(R.string.group_share_qr)) and hasClickAction()).performClick()
-            instrumentation.waitForIdleSync()
-            // The card reads the link and fails to encode it off the main thread, then closes.
+            // The card reads the link and fails to encode it off the main thread, says so in a toast, then closes. The
+            // toast proves the code failed, and is heard even if the card opens and closes between two looks.
+            val toasted = AtomicBoolean(false)
+            instrumentation.uiAutomation.setOnAccessibilityEventListener { event ->
+                if (event.eventType == AccessibilityEvent.TYPE_NOTIFICATION_STATE_CHANGED && event.text.any { it.toString() == failure }) toasted.set(true)
+            }
+            try {
+                compose.onNode(hasText(context.getString(R.string.group_share_qr)) and hasClickAction()).performClick()
+                instrumentation.waitForIdleSync()
+                await("the failure's toast") { toasted.get() }
+            } finally {
+                instrumentation.uiAutomation.setOnAccessibilityEventListener(null)
+            }
             await("the card to close") {
                 var open = true
                 scenario.onActivity { open = it.supportFragmentManager.fragments.any { f -> f is SubscriptionQrDialog } }

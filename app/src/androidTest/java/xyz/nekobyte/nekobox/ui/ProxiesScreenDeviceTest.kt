@@ -5,6 +5,7 @@ import android.os.Build
 import android.os.SystemClock
 import android.view.View
 import android.widget.TextView
+import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.v2.createEmptyComposeRule
@@ -328,8 +329,10 @@ class ProxiesScreenDeviceTest {
                 Thread.sleep(200)
             }
             compose.onNode(group(serversName)).assertExists()
-            // Searched through the whole list, not only the rows in view.
-            assertTrue("Groups leaves the proxy list out", runCatching { compose.onNodeWithTag(GROUP_LIST).performScrollToNode(group(listName)) }.isFailure)
+            // The list's rows are keyed by group id, so its keys tell what it holds, in view or not.
+            val indexOf = compose.onNodeWithTag(GROUP_LIST).fetchSemanticsNode().config[SemanticsProperties.IndexForKey]
+            assertTrue("the servers are listed", indexOf(groups[0]) >= 0)
+            assertEquals("Groups leaves the proxy list out", -1, indexOf(groups[1]))
         }
     }
 

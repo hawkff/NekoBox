@@ -100,6 +100,22 @@ object GroupManager {
         }
     }
 
+    /**
+     * Reads the group [groupId], changes it with [change] and writes it back in one transaction, so a write that lands
+     * meanwhile is read first, never written over; listeners hear of it once committed. [change] returns null to write
+     * nothing. The written group, or null when it is gone or [change] wrote nothing.
+     */
+    suspend fun updateGroup(groupId: Long, change: (ProxyGroup) -> ProxyGroup?): ProxyGroup? {
+        val group = ProfileDatabase.instance.runInTransaction(
+            Callable { ProfileDatabase.groupDao.getById(groupId)?.let(change)?.also { ProfileDatabase.groupDao.updateGroup(it) } },
+        ) ?: return null
+        iterator { groupUpdated(group) }
+        if (group.type == GroupType.SUBSCRIPTION) {
+            SubscriptionUpdater.reconfigureUpdater()
+        }
+        return group
+    }
+
     suspend fun deleteGroup(groupId: Long) = deleteGroup(groupId) { SubscriptionUpdater.reconfigureUpdater() }
 
     internal suspend fun deleteGroup(groupId: Long, reconfigureUpdater: suspend () -> Unit) {

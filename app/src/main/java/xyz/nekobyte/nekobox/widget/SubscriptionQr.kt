@@ -261,7 +261,8 @@ class SubscriptionQrDialog() : DialogFragment() {
         val binding = LayoutSubscriptionQrBinding.inflate(inflater, container, false)
         binding.name.text = name
         binding.code.contentDescription = getString(R.string.subscription_qr_description, name)
-        // A tap copies the link, marked sensitive: whoever has it can use the subscription.
+        // A tap copies the link, marked sensitive: whoever has it can use the subscription. Off until the link is read.
+        binding.code.isEnabled = false
         binding.code.setOnClickListener {
             val copied = NekoBox.trySetPrimaryClip(link ?: return@setOnClickListener, sensitive = true)
             // Android 13 and later confirm a copy themselves; a toast shows above the dialog's dim, where a snackbar would not.
@@ -282,6 +283,7 @@ class SubscriptionQrDialog() : DialogFragment() {
         viewLifecycleOwner.lifecycleScope.launch {
             val link = onDefaultDispatcher { ProfileDatabase.groupDao.getById(groupId)?.subscriptionLink() } ?: return@launch dismissAllowingStateLoss()
             this@SubscriptionQrDialog.link = link
+            binding?.code?.isEnabled = true
             val code = try {
                 onDefaultDispatcher { NeonQr.render(link) }
             } catch (e: WriterException) {
@@ -357,7 +359,7 @@ class SubscriptionQrDialog() : DialogFragment() {
         override fun onInitializeAccessibilityNodeInfo(host: View, info: AccessibilityNodeInfoCompat) {
             super.onInitializeAccessibilityNodeInfo(host, info)
             info.className = Button::class.java.name
-            info.addAction(AccessibilityActionCompat(AccessibilityNodeInfoCompat.ACTION_CLICK, host.context.getString(R.string.subscription_qr_copy)))
+            if (host.isEnabled) info.addAction(AccessibilityActionCompat(AccessibilityNodeInfoCompat.ACTION_CLICK, host.context.getString(R.string.subscription_qr_copy)))
         }
     }
 }

@@ -401,18 +401,22 @@ class GroupFragment : ComposeToolbarFragment() {
     }
 
     // Only the order is stored: a group on show can be older than the stored one, which an update writes meanwhile. Once
-    // written, the list is read again.
+    // written, the list is read again. A write that fails says so; its moves stay unstored and go with the next drop.
     private fun commitMove() {
-        val orders = ui.unstored
+        val orders = ui.unstored.mapValues { it.value.order }
         if (orders.isEmpty()) return
+        val through = ui.moves
         write {
             try {
                 ProfileDatabase.instance.runInTransaction { orders.forEach { (id, order) -> ProfileDatabase.groupDao.updateOrder(id, order) } }
-            } finally {
-                onMainDispatcher {
-                    ui = ui.stored(orders)
-                    reload()
-                }
+            } catch (e: Exception) {
+                Logs.w(e)
+                onMainDispatcher { if (isAdded) say(e.readableMessage) }
+                return@write
+            }
+            onMainDispatcher {
+                ui = ui.stored(through)
+                reload()
             }
         }
     }
@@ -567,7 +571,8 @@ class GroupRow(val group: ProxyGroup, val count: Long, val updating: Boolean, va
  * change by group id, as the place a row was shown at may hold another by the time a change comes; [generation] counts
  * the changes, so a read begun before one does not replace it. Only groups that may be removed stay selected. The order
  * numbers moves gave and that are not stored yet, [unstored] by group id, win over any read and group event until
- * their write is [stored].
+ * their write is [stored]. [moves] counts the moves: a write stores the moves up to the count it was given, so a newer
+ * move stays unstored even when it gives the same numbers.
  */
 @Immutable
 data class GroupsUi(
@@ -576,7 +581,8 @@ data class GroupsUi(
     val selected: Set<Long> = emptySet(),
     val open: Long = 0L,
     val generation: Int = 0,
-    val unstored: Map<Long, Long> = emptyMap(),
+    val unstored: Map<Long, UnstoredOrder> = emptyMap(),
+    val moves: Int = 0,
 ) {
     val selecting get() = selected.isNotEmpty()
 
@@ -614,10 +620,10 @@ data class GroupsUi(
     }
 
     // [row] as stored, with the order number a move gave it here if that is not stored yet.
-    private fun local(row: GroupRow) = unstored[row.group.id]?.let { row.with(row.group.copy(userOrder = it)) } ?: row
+    private fun local(row: GroupRow) = unstored[row.group.id]?.let { row.with(row.group.copy(userOrder = it.order)) } ?: row
 
-    /** The order numbers [orders] are stored: a read begun before is read again. */
-    fun stored(orders: Map<Long, Long>) = copy(unstored = unstored.filterNot { (id, order) -> orders[id] == order }, generation = generation + 1)
+    /** The order numbers of the moves up to [through] are stored: a read begun before is read again. */
+    fun stored(through: Int) = copy(unstored = unstored.filterValues { it.move > through }, generation = generation + 1)
 
     /** How far the update of [id] is; not a change of the stored groups. */
     fun progressed(id: Long, progress: Float?) = copy(rows = rows.map { if (it.group.id == id) GroupRow(it.group, it.count, it.updating, progress) else it })
@@ -625,16 +631,21 @@ data class GroupsUi(
     /**
      * The group [id] in the place of the group [to]; null when either does not show, [id] may not move, or both are the
      * same. The places keep their order numbers, so the group takes the one where it lands and those it passes shift by
-     * one; equal numbers could not tell the new order, so each place gets at least one more than the place before.
+     * one; equal numbers could not tell the new order, so each place gets at least one more than the place before. With
+     * no room above the place before (numbers at the top of the range, as a restored backup can hold), the places are
+     * numbered anew from 1.
      */
     fun moved(id: Long, to: Long): GroupsUi? {
         val from = rows.indexOfFirst { it.group.id == id }.takeIf { it >= 0 && rows[it].removable } ?: return null
         val target = rows.indexOfFirst { it.group.id == to }.takeIf { it >= 0 } ?: return null
         if (from == target) return null
-        val orders = rows.map { it.group.userOrder }.runningReduce { previous, order -> maxOf(order, previous + 1) }
+        val kept = rows.map { it.group.userOrder }.runningReduce { previous, order -> if (previous == Long.MAX_VALUE) order else maxOf(order, previous + 1) }
+        val orders = if (kept.zipWithNext().all { (a, b) -> a < b }) kept else List(rows.size) { it + 1L }
         val moved = rows.toMutableList().apply { add(target, removeAt(from)) }
-        val changes = moved.withIndex().filter { (i, row) -> row.group.userOrder != orders[i] }.associate { (i, row) -> row.group.id to orders[i] }
-        return changed(moved.mapIndexed { i, row -> if (row.group.id in changes) row.with(row.group.copy(userOrder = orders[i])) else row }).copy(unstored = unstored + changes)
+        val move = moves + 1
+        val changes = moved.withIndex().filter { (i, row) -> row.group.userOrder != orders[i] }.associate { (i, row) -> row.group.id to UnstoredOrder(orders[i], move) }
+        return changed(moved.mapIndexed { i, row -> changes[row.group.id]?.let { row.with(row.group.copy(userOrder = it.order)) } ?: row })
+            .copy(unstored = unstored + changes, moves = move)
     }
 
     /**
@@ -647,6 +658,9 @@ data class GroupsUi(
         else -> read.copy(generation = generation, open = open, selected = kept(read.rows))
     }
 }
+
+/** The order number [order] the move numbered [move] gave a group, not stored yet. */
+data class UnstoredOrder(val order: Long, val move: Int)
 
 /** What the list of groups asks its host to do, by group id: the place a row was shown at may hold another by then. */
 sealed interface GroupsEvent {

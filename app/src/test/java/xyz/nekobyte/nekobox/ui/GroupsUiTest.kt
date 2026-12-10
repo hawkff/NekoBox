@@ -19,6 +19,8 @@ class GroupsUiTest {
 
     private fun GroupsUi.orders() = rows.map { it.group.userOrder }
 
+    private fun Map<Long, UnstoredOrder>.orders() = mapValues { it.value.order }
+
     // A group event comes while a read runs: the read, begun before, is dropped, and the next one is taken.
     @Test
     fun aReadBegunBeforeAChangeIsReadAgain() {
@@ -73,7 +75,7 @@ class GroupsUiTest {
         assertEquals(listOf(1L, 2L), event.orders())
         val back = event.moved(1, 2)!!
         assertEquals(listOf(1L, 2L), back.ids())
-        val stored = mapOf(1L to 1L, 2L to 2L) + back.unstored
+        val stored = mapOf(1L to 1L, 2L to 2L) + back.unstored.orders()
         assertEquals(back.ids(), stored.entries.sortedBy { it.value }.map { it.key })
         assertEquals(2, stored.values.toSet().size)
         // A group added again while its move waits shows the moved order number too.
@@ -87,14 +89,50 @@ class GroupsUiTest {
         val moved = shown(1, 2).moved(1, 2)!!
         val at = moved.generation
         assertEquals(listOf(2L, 1L), moved.read(shown(1, 2), at)!!.ids())
-        val stored = moved.stored(moved.unstored)
+        val stored = moved.stored(moved.moves)
         assertTrue(stored.unstored.isEmpty())
         assertNull(stored.read(shown(1, 2), at))
         val after = GroupsUi(listOf(row(2, order = 1), row(1, order = 2)), loaded = true)
         assertEquals(listOf(2L, 1L), stored.read(after, stored.generation)!!.ids())
         // A write stored after a newer move keeps the newer order number waiting.
         val again = moved.moved(1, 2)!!
-        assertEquals(mapOf(1L to 1L, 2L to 2L), again.stored(moved.unstored).unstored)
+        assertEquals(mapOf(1L to 1L, 2L to 2L), again.stored(moved.moves).unstored.orders())
+    }
+
+    // [A1, B2]: dropped as B,A (write 1), then as A,B (write 2) while write 1 runs, then dragged to B,A again and held
+    // when write 1 ends. The third move gives the numbers write 1 wrote, but is newer: it stays unstored, its drop writes
+    // it after write 2, and the stored order is the screen's.
+    @Test
+    fun aWriteStoresOnlyTheMovesMadeBeforeIt() {
+        val stored = mutableMapOf(1L to 1L, 2L to 2L)
+        val first = shown(1, 2).moved(2, 1)!!
+        val write1 = first.unstored.orders() to first.moves
+        val second = first.moved(1, 2)!!
+        val write2 = second.unstored.orders() to second.moves
+        val third = second.moved(2, 1)!!
+        assertEquals(listOf(2L, 1L), third.ids())
+        stored += write1.first
+        val afterWrite1 = third.stored(write1.second)
+        assertEquals(mapOf(2L to 1L, 1L to 2L), afterWrite1.unstored.orders())
+        // The third drop.
+        val write3 = afterWrite1.unstored.orders() to afterWrite1.moves
+        stored += write2.first
+        val afterWrite2 = afterWrite1.stored(write2.second)
+        assertEquals(listOf(2L, 1L), afterWrite2.ids())
+        stored += write3.first
+        assertTrue(afterWrite2.stored(write3.second).unstored.isEmpty())
+        assertEquals(listOf(2L, 1L), stored.entries.sortedBy { it.value }.map { it.key })
+    }
+
+    // Order numbers at the top of the range, as a restored backup can hold, leave no room above the place before: the
+    // places are numbered anew, distinct and in the screen's order.
+    @Test
+    fun aMoveWithNoRoomAboveRenumbersThePlaces() {
+        val top = GroupsUi(listOf(row(1, order = Long.MAX_VALUE - 1), row(2, order = Long.MAX_VALUE - 1), row(3, order = Long.MAX_VALUE)), loaded = true)
+        val moved = top.moved(3, 2)!!
+        assertEquals(listOf(1L, 3L, 2L), moved.ids())
+        assertEquals(listOf(1L, 2L, 3L), moved.orders())
+        assertEquals(mapOf(1L to 1L, 3L to 2L, 2L to 3L), moved.unstored.orders())
     }
 
     // The default group, one being updated, an unknown target or the same place: no move.

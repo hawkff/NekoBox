@@ -511,9 +511,11 @@ open class ConfigurationFragment @JvmOverloads constructor(
                             runOnDefaultDispatcher {
                                 try {
                                     GroupManager.deleteGroup(listOf(group))
-                                } catch (_: LeaseBusyException) {
-                                    // A Tailscale node in it runs: the group stays, whole.
-                                    onMainDispatcher { if (isAdded) snackbar(R.string.tailscale_node_in_use).show() }
+                                } catch (e: Exception) {
+                                    // A Tailscale node in it runs, or its lease could not be taken: the group stays, whole.
+                                    Logs.w(e)
+                                    val message = if (e is LeaseBusyException) app.getString(R.string.tailscale_node_in_use) else e.readableMessage
+                                    onMainDispatcher { if (isAdded) snackbar(message).show() }
                                 }
                             }
                         }
