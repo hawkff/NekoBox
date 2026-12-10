@@ -493,6 +493,8 @@ class SplitTunnelingDeviceTest {
         await("the last row laid out") {
             runCatching { compose.onShownNode(hasTestTag(PROFILE_LIST)).performScrollToNode(card) }.isSuccess
         }
+        // A lazy list composes a row as soon as it nears the end in view: on to the end itself, as a finger goes.
+        repeat(3) { compose.onShownNode(hasTestTag(PROFILE_LIST)).performTouchInput { swipeUp() } }
         settle()
         val bar = compose.onNode(hasTestTag(HOME_APPLY_BAR)).fetchSemanticsNode().positionInWindow.y
         val end = compose.onNode(card).fetchSemanticsNode().boundsInWindow.bottom

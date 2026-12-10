@@ -720,10 +720,11 @@ class TailcatScreensDeviceTest {
     // Waits for the dialog that says [message], shoots it to [shot] and taps its positive button: a View dialog's, or a
     // Compose dialog's [button].
     private fun confirm(message: String, shot: String, button: String? = null) {
-        await("the dialog") {
-            // A Compose dialog shows once the rule's clock has caught up.
-            if (button != null) compose.waitForIdle()
-            instrumentation.uiAutomation.rootInActiveWindow?.findAccessibilityNodeInfosByText(message)?.isNotEmpty() == true
+        if (button != null) {
+            // A Compose dialog: its text is a node of the rule's tree.
+            compose.waitUntil(20_000) { compose.onAllNodesWithText(message).fetchSemanticsNodes().isNotEmpty() }
+        } else {
+            await("the dialog") { instrumentation.uiAutomation.rootInActiveWindow?.findAccessibilityNodeInfosByText(message)?.isNotEmpty() == true }
         }
         shoot(shot)
         if (button != null) {
