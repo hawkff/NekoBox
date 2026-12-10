@@ -296,7 +296,8 @@ internal class ProfilePage(
             countriesSeen = answers
             made.clear()
         }
-        loaded = true
+        // Until the first full read there is nothing whole to show.
+        if (!loaded) return
         val tree = showsTree()
         val sections = if (!tree && showsSections()) ProfileSections.of(masterIds.map { masterProfiles.getValue(it).displayName() }) else emptyList()
         val headers = HashMap<Long, HeaderRow>()
@@ -632,9 +633,13 @@ internal class ProfilePage(
         if (!sameSection(moved, other)) return false
         val sectioned = rows.any { it is HeaderRow }
         val profiles = rows.map { (it as? ProfileRow)?.let { row -> masterProfiles[row.id] } }
+        // A profile removed meanwhile is still on show until the drop: such a move is not made.
+        val path = if (from < target) from..target else target..from
+        if (path.any { profiles[it] == null }) return false
         if (layout == GroupLayout.TWO_COLUMNS && !sectioned) {
             // The whole list is numbered again in its new order.
             val list = rows.toMutableList().apply { add(target, removeAt(from)) }
+            if (profiles.any { it == null }) return false
             list.forEachIndexed { index, row ->
                 val profile = masterProfiles[(row as ProfileRow).id] ?: return@forEachIndexed
                 val order = index + 1L
@@ -650,7 +655,7 @@ internal class ProfilePage(
             var previous = profiles[from]!!.userOrder
             var i = from
             while (i != target) {
-                val next = profiles[i + step] ?: return false
+                val next = profiles[i + step]!!
                 val order = next.userOrder
                 next.userOrder = previous
                 updated[next.id] = previous
@@ -724,6 +729,8 @@ internal class ProfilePage(
             // Removing from Favorites unpins the profile; it stays in its group, which drops its star.
             runOnDefaultDispatcher {
                 DataStore.updateFavoriteProfiles { it - profileIds.toSet() }
+                // Unpinned for good: pinned again, it shows again.
+                onMainDispatcher { pendingRemovalIds.removeAll(profileIds.toSet()) }
                 GroupManager.postReload(FAVORITES_GROUP_ID)
                 for (id in profileIds) ProfileManager.postUpdate(id, noTraffic = true)
             }
@@ -892,13 +899,15 @@ internal class ProfilePage(
             read
         }
         onMainDispatcher {
-            if (disposed || generation != reloadGeneration.get()) return@onMainDispatcher
+            // A drag under way moves the rows on show; its drop reads the list again.
+            if (disposed || dragging || generation != reloadGeneration.get()) return@onMainDispatcher
             batching?.cancel()
             masterProfiles.clear()
             for (profile in profiles) if (profile.id !in pendingRemovalIds && host.offers(profile)) masterProfiles[profile.id] = profile
             made.clear()
             sortMaster()
             val first = !loaded
+            loaded = true
             submit()
             // The open page shows its selected profile at first, unless its section is folded; others start at the top.
             if (first) {

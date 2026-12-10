@@ -237,6 +237,9 @@ open class ConfigurationFragment @JvmOverloads constructor(
 
     override val keepsAlive get() = true
 
+    // They show over Home and the Proxies screen whatever the setting (MainActivity.fitBottomBar); a picker has none.
+    override val showsBottomBar get() = !select
+
     override fun current() = super.current() && alwaysShowAddress == DataStore.alwaysShowAddress && recentsShown == DataStore.recentsOn
 
     /** Whether this screen has a tab for [group]: Home the servers, the Proxies screen the proxy lists, a picker both. */
@@ -865,7 +868,11 @@ open class ConfigurationFragment @JvmOverloads constructor(
 
     // The tabs as stored: Favorites first while it holds a profile, the default group only while it holds profiles or is
     // alone, and the open group's tab on screen.
+    private var tabReads = 0
+
     private fun reloadTabs() {
+        // Only the newest read is shown: an older one may still hold a group removed since.
+        val read = ++tabReads
         lifecycleScope.launch {
             var groups = onDefaultDispatcher { ArrayList(ProfileDatabase.groupDao.allGroups().filter(::shows)) }
             if (groups.isEmpty() && !proxies) {
@@ -887,6 +894,7 @@ open class ConfigurationFragment @JvmOverloads constructor(
                 if (gone.isNotEmpty()) DataStore.updateFavoriteProfiles { it - gone }
                 groups to live
             }
+            if (read != tabReads) return@launch
             if (favorites.isNotEmpty() && (!proxies || shown.isNotEmpty())) shown.add(0, ProxyGroup(id = FAVORITES_GROUP_ID, name = app.getString(R.string.favorites)))
             val wasFavorites = favoritesShown
             var wanted = selectedItem?.groupId ?: if (proxies) DataStore.selectedProxyList else DataStore.currentGroupId()
@@ -1668,7 +1676,8 @@ open class ConfigurationFragment @JvmOverloads constructor(
      */
     private fun pasteProxies() {
         val binding = LayoutPasteProxiesBinding.inflate(layoutInflater)
-        val open = openTab()
+        // Favorites is no list: there the first paste names a new one.
+        val open = openTab()?.takeIf { it.id > 0L }
         binding.listLayout.isVisible = open == null
         binding.listName.setText(R.string.proxies_default_list)
         val dialog = MaterialAlertDialogBuilder(requireContext())

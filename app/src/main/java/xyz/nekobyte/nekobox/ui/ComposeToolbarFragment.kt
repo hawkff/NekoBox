@@ -47,7 +47,7 @@ abstract class ComposeToolbarFragment : ToolbarFragment() {
         setViewCompositionStrategy(ViewCompositionStrategy.DisposeOnViewTreeLifecycleDestroyed)
         // Before Android 11 a view that consumes the window insets ends their dispatch: the drawer after it would get none.
         consumeWindowInsets = false
-        val bottomBar = DataStore.showBottomBar
+        val bottomBar = showsBottomBar
         builtWithBottomBar = bottomBar
         // While Home's Apply bar shows, the screen ends above it too.
         val applyBar = (activity as? MainActivity)?.applyBarReach ?: MutableStateFlow(0)
@@ -65,7 +65,13 @@ abstract class ComposeToolbarFragment : ToolbarFragment() {
     private var builtWithBottomBar: Boolean? = null
 
     // Read when the screen is built: a screen kept alive meanwhile is built anew once it changed.
-    override fun current() = builtWithBottomBar.let { it == null || it == DataStore.showBottomBar }
+    override fun current() = builtWithBottomBar.let { it == null || it == showsBottomBar }
+
+    /**
+     * Whether the connect button and the stats bar show over this screen: on the drawer's screens while the user wants
+     * them there.
+     */
+    protected open val showsBottomBar get() = DataStore.showBottomBar
 
     // Steps of screen-local state that Back undoes, newest last.
     private val backSteps = ArrayList<() -> Unit>()

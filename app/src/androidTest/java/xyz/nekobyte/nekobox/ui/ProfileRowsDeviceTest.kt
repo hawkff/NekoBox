@@ -18,6 +18,9 @@ import androidx.compose.ui.test.junit4.v2.createEmptyComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollToNode
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.swipeUp
 import androidx.lifecycle.Lifecycle
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -153,6 +156,40 @@ class ProfileRowsDeviceTest {
         var message: String? = null
         scenario.onActivity { message = it.findViewById<TextView>(com.google.android.material.R.id.snackbar_text)?.text?.toString() }
         message == context.getString(R.string.action_export_msg)
+    }
+
+    // The connect button and the stats bar always show over Home, whatever the bottom bar setting: the list's last row
+    // scrolls above them.
+    @Test
+    fun homesLastRowScrollsAboveTheConnectButton() {
+        val dock = DataStore.showBottomBar
+        DataStore.showBottomBar = false
+        val last = "Row test last $run"
+        (4..30).forEach { index ->
+            ProfileDatabase.proxyDao.addProxy(
+                ProxyEntity(groupId = group, userOrder = index.toLong()).putBean(
+                    SOCKSBean().applyDefaultValues().apply {
+                        name = if (index == 30) last else "Row test filler $index $run"
+                        serverAddress = "192.0.2.${index + 1}"
+                        serverPort = 1080
+                    },
+                ),
+            )
+        }
+        try {
+            ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+                settle()
+                await("the last row") { runCatching { compose.onShownNode(hasTestTag(PROFILE_LIST)).performScrollToNode(card(last)) }.isSuccess }
+                repeat(3) { compose.onShownNode(hasTestTag(PROFILE_LIST)).performTouchInput { swipeUp() } }
+                settle()
+                val end = compose.onNode(card(last)).fetchSemanticsNode().boundsInWindow.bottom
+                var button = 0
+                scenario.onActivity { button = IntArray(2).also { at -> it.binding.fab.getLocationInWindow(at) }[1] }
+                assertTrue("the last row ends at $end, the connect button starts at $button", end <= button)
+            }
+        } finally {
+            DataStore.showBottomBar = dock
+        }
     }
 
     // The list on show was read before the service stored a session's traffic; the move must not write that row back.
