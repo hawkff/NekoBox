@@ -140,7 +140,7 @@ class GlassScreensDeviceTest {
      * device tests and the test above.
      */
     private fun everyDrawerScreen(style: String): Int {
-        val screens = listOf(R.id.nav_configuration, R.id.nav_group, R.id.nav_tools, R.id.nav_local_api)
+        val screens = listOf(R.id.nav_configuration, R.id.nav_tools, R.id.nav_local_api)
         var tintAlpha = -1
         ActivityScenario.launch(MainActivity::class.java).use { scenario ->
             for (screen in screens) {

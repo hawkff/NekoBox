@@ -43,6 +43,7 @@ import kotlinx.coroutines.launch
 import xyz.nekobyte.nekobox.GroupType
 import xyz.nekobyte.nekobox.NekoBox
 import xyz.nekobyte.nekobox.R
+import xyz.nekobyte.nekobox.database.ProfileDatabase
 import xyz.nekobyte.nekobox.database.ProxyGroup
 import xyz.nekobyte.nekobox.databinding.LayoutSubscriptionQrBinding
 import xyz.nekobyte.nekobox.ktx.EaseOut
@@ -50,7 +51,6 @@ import xyz.nekobyte.nekobox.ktx.Logs
 import xyz.nekobyte.nekobox.ktx.animationsOn
 import xyz.nekobyte.nekobox.ktx.onDefaultDispatcher
 import xyz.nekobyte.nekobox.ktx.readableMessage
-import xyz.nekobyte.nekobox.ui.ThemedActivity
 import java.nio.charset.StandardCharsets
 import kotlin.math.min
 
@@ -246,10 +246,13 @@ class NeonQrView @JvmOverloads constructor(context: Context, attrs: AttributeSet
  * the subscription, which the card says.
  */
 class SubscriptionQrDialog() : DialogFragment() {
-    constructor(link: String, name: String) : this() {
-        arguments = bundleOf(KEY_LINK to link, KEY_NAME to name)
+    // The group's id, not its link: the arguments go into saved state, and the link can carry the provider's access token.
+    constructor(groupId: Long, name: String) : this() {
+        arguments = bundleOf(KEY_GROUP to groupId, KEY_NAME to name)
     }
 
+    // Read from the stored group when the card shows, and kept in memory only.
+    private var link: String? = null
     private var binding: LayoutSubscriptionQrBinding? = null
     private var shown = false
 
@@ -258,9 +261,10 @@ class SubscriptionQrDialog() : DialogFragment() {
         val binding = LayoutSubscriptionQrBinding.inflate(inflater, container, false)
         binding.name.text = name
         binding.code.contentDescription = getString(R.string.subscription_qr_description, name)
-        // A tap copies the link, marked sensitive: whoever has it can use the subscription.
+        // A tap copies the link, marked sensitive: whoever has it can use the subscription. Off until the link is read.
+        binding.code.isEnabled = false
         binding.code.setOnClickListener {
-            val copied = NekoBox.trySetPrimaryClip(requireArguments().getString(KEY_LINK).orEmpty(), sensitive = true)
+            val copied = NekoBox.trySetPrimaryClip(link ?: return@setOnClickListener, sensitive = true)
             // Android 13 and later confirm a copy themselves; a toast shows above the dialog's dim, where a snackbar would not.
             if (!copied || Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) {
                 Toast.makeText(requireContext(), if (copied) R.string.subscription_link_copied else R.string.copy_failed, Toast.LENGTH_SHORT).show()
@@ -272,15 +276,20 @@ class SubscriptionQrDialog() : DialogFragment() {
         return binding.root
     }
 
-    // The code is made off the main thread, as a long link takes a moment, while the card switches on.
+    // The code is made off the main thread, as a long link takes a moment, while the card switches on. A group gone or
+    // without a link to share meanwhile closes the card.
     override fun onViewCreated(view: View, savedInstanceState: Bundle?) {
-        val link = requireArguments().getString(KEY_LINK).orEmpty()
+        val groupId = requireArguments().getLong(KEY_GROUP)
         viewLifecycleOwner.lifecycleScope.launch {
+            val link = onDefaultDispatcher { ProfileDatabase.groupDao.getById(groupId)?.subscriptionLink() } ?: return@launch dismissAllowingStateLoss()
+            this@SubscriptionQrDialog.link = link
+            binding?.code?.isEnabled = true
             val code = try {
                 onDefaultDispatcher { NeonQr.render(link) }
             } catch (e: WriterException) {
                 Logs.w(e)
-                (activity as? ThemedActivity)?.snackbar(e.readableMessage)?.show()
+                // A toast, not a snackbar: the screen behind may be holding an Undo.
+                Toast.makeText(requireContext(), e.readableMessage, Toast.LENGTH_LONG).show()
                 dismissAllowingStateLoss()
                 return@launch
             }
@@ -341,7 +350,7 @@ class SubscriptionQrDialog() : DialogFragment() {
     }
 
     private companion object {
-        const val KEY_LINK = "link"
+        const val KEY_GROUP = "group"
         const val KEY_NAME = "name"
     }
 
@@ -350,7 +359,7 @@ class SubscriptionQrDialog() : DialogFragment() {
         override fun onInitializeAccessibilityNodeInfo(host: View, info: AccessibilityNodeInfoCompat) {
             super.onInitializeAccessibilityNodeInfo(host, info)
             info.className = Button::class.java.name
-            info.addAction(AccessibilityActionCompat(AccessibilityNodeInfoCompat.ACTION_CLICK, host.context.getString(R.string.subscription_qr_copy)))
+            if (host.isEnabled) info.addAction(AccessibilityActionCompat(AccessibilityNodeInfoCompat.ACTION_CLICK, host.context.getString(R.string.subscription_qr_copy)))
         }
     }
 }

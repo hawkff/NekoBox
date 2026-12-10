@@ -32,6 +32,7 @@ import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.isDialog
 import androidx.compose.ui.test.isRoot
 import androidx.compose.ui.test.junit4.v2.createEmptyComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
@@ -290,21 +291,28 @@ class TailcatScreensDeviceTest {
         NekoBox.trySetPrimaryClip("before")
         ActivityScenario.launch(MainActivity::class.java).use { scenario ->
             settle()
-            scenario.onActivity { it.displayFragmentWithId(R.id.nav_group) }
-            settle()
-            lateinit var groups: GroupFragment
+            // The screen is built ahead, hidden: it shows once the transaction has run.
             scenario.onActivity {
-                groups = it.currentScreen() as GroupFragment
-                groups.groupListView.scrollToPosition(groups.groupAdapter.groupList.indexOfFirst { item -> item.id == group })
+                it.displayFragmentWithId(R.id.nav_group)
+                it.supportFragmentManager.executePendingTransactions()
             }
-            fun holder() = (0 until groups.groupListView.childCount).map { groups.groupListView.getChildViewHolder(groups.groupListView.getChildAt(it)) as GroupFragment.GroupHolder }.firstOrNull { it.proxyGroup.id == group }
-            await("the group") { onMain { holder() } != null }
-            instrumentation.runOnMainSync {
-                val holder = holder()!!
-                val menu = PopupMenu(holder.itemView.context, holder.itemView).apply { menuInflater.inflate(R.menu.group_share_menu, menu) }.menu
-                holder.onMenuItemClick(menu.findItem(R.id.action_export_clipboard))
+            // A row reads out its name first.
+            val row = hasTestTag(GROUP_ROW) and hasContentDescription("Tailcat test. ", substring = true)
+            // A lazy list composes only the rows in view: it scrolls to the row once a read has brought it.
+            val listed = SystemClock.uptimeMillis() + 10_000
+            while (runCatching { compose.onNodeWithTag(GROUP_LIST).performScrollToNode(row) }.isFailure) {
+                check(SystemClock.uptimeMillis() < listed) { "the group never showed" }
+                Thread.sleep(200)
             }
-            confirm(context.resources.getQuantityString(R.plurals.tailcat_bulk_share, 1, 1), "group-share-confirm.png")
+            compose.onNode(row).performClick()
+            settle()
+            compose.onNode(hasText(context.getString(R.string.share)) and hasClickAction() and hasAnyAncestor(row)).performClick()
+            settle()
+            compose.onNode(hasText(context.getString(R.string.group_copy_profiles)) and hasClickAction()).performClick()
+            val asks = context.resources.getQuantityString(R.plurals.tailcat_bulk_share, 1, 1)
+            compose.waitUntil(5_000) { compose.onAllNodes(hasText(asks)).fetchSemanticsNodes().isNotEmpty() }
+            shoot("group-share-confirm.png")
+            compose.onNode(hasText(context.getString(R.string.share)) and hasClickAction() and hasAnyAncestor(isDialog())).performClick()
             // The SOCKS profile's link and the address, one per line.
             await("the copied list") { clip()?.let { (text, sensitive) -> sensitive && text.orEmpty().lines().let { it.size == 2 && mac.tailcatBean!!.address in it } } == true }
         }

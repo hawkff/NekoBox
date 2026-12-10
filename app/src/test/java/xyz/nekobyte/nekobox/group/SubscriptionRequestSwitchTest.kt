@@ -14,7 +14,6 @@ import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
-import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import xyz.nekobyte.nekobox.GroupType
@@ -38,7 +37,7 @@ import xyz.nekobyte.nekobox.ktx.Logs
 import xyz.nekobyte.nekobox.ktx.USER_AGENT
 import xyz.nekobyte.nekobox.ktx.app
 import xyz.nekobyte.nekobox.ktx.applyDefaultValues
-import xyz.nekobyte.nekobox.ui.GroupSettingsActivity
+import xyz.nekobyte.nekobox.ui.GroupDraft
 
 /**
  * Updates through the same path as the app, from the settings screen's save to the fetch, with the
@@ -111,18 +110,13 @@ class SubscriptionRequestSwitchTest {
     }
 
     /** Saves the group through the settings screen with [format] chosen, as the user would. */
-    private fun saveFormat(format: Int) = save { DataStore.subscriptionFormat = format }
+    private fun saveFormat(format: Int) = save { copy(format = format) }
 
-    /** Saves the group through the settings screen after [edit] changes its settings. */
-    private fun save(edit: () -> Unit) {
-        val activity = Robolectric.buildActivity(GroupSettingsActivity::class.java).get()
+    /** Saves the group as the group editor does after [edit] changes its draft. */
+    private fun save(edit: GroupDraft.() -> GroupDraft) {
         ConfigBuilderTestEnv.io {
             val stored = ProfileDatabase.groupDao.getById(group.id)!!
-            with(activity) {
-                stored.init()
-                edit()
-                stored.serialize()
-            }
+            GroupDraft.of(stored).edit().applyTo(stored, "Group")
             ProfileDatabase.groupDao.updateGroup(stored)
             group = stored
             subscription = stored.subscription!!
@@ -242,7 +236,7 @@ class SubscriptionRequestSwitchTest {
         }
         assertEquals(DEFAULT, subscription.negotiatedFormat)
         val before = withContext(Dispatchers.IO) { rows().map { it.id to it.displayName() } }
-        save { DataStore.subscriptionUserAgent = "" }
+        save { copy(userAgent = "") }
         assertEquals(SubscriptionFormat.CHANGED, subscription.negotiatedFormat)
         // Choosing Auto afterwards keeps the marker; Auto compares the formats.
         saveFormat(AUTO)
@@ -280,7 +274,7 @@ class SubscriptionRequestSwitchTest {
             update { clash("5.0 GB") }
         }
         assertEquals(UNKNOWN, subscription.negotiatedFormat)
-        save { DataStore.subscriptionUserAgent = "custom/2.0" }
+        save { copy(userAgent = "custom/2.0") }
         assertEquals(SubscriptionFormat.CHANGED, subscription.negotiatedFormat)
         withContext(Dispatchers.IO) {
             assertEquals(app.getString(R.string.subscription_request_changed_kept, 3), runCatching { update { links("4.2 GB") } }.exceptionOrNull()?.message)
@@ -293,10 +287,10 @@ class SubscriptionRequestSwitchTest {
             subscription.negotiatedFormat = DEFAULT
             ProfileDatabase.groupDao.updateGroup(group)
         }
-        save { DataStore.subscriptionLink = "https://subscription.example/list" }
+        save { copy(link = "https://subscription.example/list") }
         assertEquals(SubscriptionFormat.CHANGED, subscription.negotiatedFormat)
         // An unchanged save keeps the marker, and a link to another link is no change of kind.
-        save { DataStore.subscriptionLink = "https://moved.example/list" }
+        save { copy(link = "https://moved.example/list") }
         assertEquals(SubscriptionFormat.CHANGED, subscription.negotiatedFormat)
     }
 

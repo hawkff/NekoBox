@@ -67,6 +67,7 @@ import xyz.nekobyte.nekobox.Protocols.getProtocolColor
 import xyz.nekobyte.nekobox.R
 import xyz.nekobyte.nekobox.aidl.TrafficData
 import xyz.nekobyte.nekobox.bg.BaseService
+import xyz.nekobyte.nekobox.bg.proto.LeaseBusyException
 import xyz.nekobyte.nekobox.bg.proto.UrlTest
 import xyz.nekobyte.nekobox.bg.updateBannerShown
 import xyz.nekobyte.nekobox.database.DataStore
@@ -455,8 +456,8 @@ open class ConfigurationFragment @JvmOverloads constructor(
     private fun shareSubscription(groupId: Long) {
         viewLifecycleOwner.lifecycleScope.launch {
             val stored = onDefaultDispatcher { ProfileDatabase.groupDao.getById(groupId) } ?: return@launch
-            val link = stored.subscriptionLink() ?: return@launch
-            withResumed { SubscriptionQrDialog(link, stored.displayName()).show(parentFragmentManager, null) }
+            if (stored.subscriptionLink() == null) return@launch
+            withResumed { SubscriptionQrDialog(stored.id, stored.displayName()).show(parentFragmentManager, null) }
         }
     }
 
@@ -507,7 +508,16 @@ open class ConfigurationFragment @JvmOverloads constructor(
                         if (group.id in GroupUpdater.updating) {
                             snackbar(R.string.group_wait_update).show()
                         } else {
-                            runOnDefaultDispatcher { GroupManager.deleteGroup(listOf(group)) }
+                            runOnDefaultDispatcher {
+                                try {
+                                    GroupManager.deleteGroup(listOf(group))
+                                } catch (e: Exception) {
+                                    // A Tailscale node in it runs, or its lease could not be taken: the group stays, whole.
+                                    Logs.w(e)
+                                    val message = if (e is LeaseBusyException) app.getString(R.string.tailscale_node_in_use) else e.readableMessage
+                                    onMainDispatcher { if (isAdded) snackbar(message).show() }
+                                }
+                            }
                         }
                     }
                     .setNegativeButton(android.R.string.cancel, null)

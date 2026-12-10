@@ -1,16 +1,25 @@
 package xyz.nekobyte.nekobox.ui
 
+import android.app.Activity
 import android.app.Application
 import android.content.ComponentName
+import android.content.DialogInterface
 import android.content.Intent
 import android.os.Bundle
 import android.os.Looper
 import android.os.Parcel
 import androidx.appcompat.app.AlertDialog
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasSetTextAction
+import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.v2.createEmptyComposeRule
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextReplacement
+import androidx.core.os.BundleCompat
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -26,12 +35,17 @@ import org.robolectric.annotation.Config
 import org.robolectric.shadows.ShadowDialog
 import xyz.nekobyte.nekobox.GroupType
 import xyz.nekobyte.nekobox.R
-import xyz.nekobyte.nekobox.database.DataStore
 import xyz.nekobyte.nekobox.database.ProfileDatabase
+import xyz.nekobyte.nekobox.database.ProxyEntity
 import xyz.nekobyte.nekobox.database.ProxyGroup
 import xyz.nekobyte.nekobox.database.RuleEntity
+import xyz.nekobyte.nekobox.database.SubscriptionBean
 import xyz.nekobyte.nekobox.fmt.ConfigBuilderTestEnv
+import xyz.nekobyte.nekobox.fmt.socks.SOCKSBean
 import xyz.nekobyte.nekobox.ktx.app
+import xyz.nekobyte.nekobox.ktx.applyDefaultValues
+import xyz.nekobyte.nekobox.ui.compose.EDITOR_MORE
+import xyz.nekobyte.nekobox.ui.compose.EDITOR_SENTENCE
 import xyz.nekobyte.nekobox.ui.profile.SocksSettingsActivity
 import xyz.nekobyte.nekobox.utils.PackageCache
 
@@ -50,27 +64,194 @@ class EditorProcessRestoreTest {
         ConfigBuilderTestEnv.reset()
     }
 
+    // The group editor's draft is in its saved state but for the subscription's links, which can carry the provider's
+    // access token: recreated in this process it has them back from memory; in a new process the name typed survives,
+    // the link is the stored one, and leaving still asks.
     @Test
-    fun groupEditorStartsOverFromTheStoredGroup() {
+    fun groupEditorKeepsItsDraftButNotItsLinks() {
+        val stored = "https://sub.example.org/stored-token"
+        val typed = "https://other.example.org/typed-token"
         val id = ConfigBuilderTestEnv.io {
-            ProfileDatabase.groupDao.createGroup(ProxyGroup(name = "Work", type = GroupType.SUBSCRIPTION, userOrder = 1L))
+            ProfileDatabase.groupDao.createGroup(
+                ProxyGroup(name = "Work", type = GroupType.SUBSCRIPTION, userOrder = 1L).apply {
+                    subscription = SubscriptionBean().applyDefaultValues().apply { link = stored }
+                },
+            )
         }
-        DataStore.editingId = 0L
-        DataStore.groupName = ""
-        DataStore.groupType = GroupType.BASIC
-        val intent = Intent(RuntimeEnvironment.getApplication(), GroupSettingsActivity::class.java)
-            .putExtra(GroupSettingsActivity.EXTRA_GROUP_ID, id)
-        val controller = Robolectric.buildActivity(GroupSettingsActivity::class.java, intent).create(Bundle())
+        val intent = Intent(RuntimeEnvironment.getApplication(), GroupSettingsActivity::class.java).putExtra(GroupSettingsActivity.EXTRA_GROUP_ID, id)
+        val name = hasText(app.getString(R.string.group_name)) and hasSetTextAction()
+        val link = hasTestTag(GROUP_EDITOR_LINK)
+        val first = Robolectric.buildActivity(GroupSettingsActivity::class.java, intent).setup()
+        compose.waitUntil(10_000) { compose.onAllNodes(name and hasText("Work")).fetchSemanticsNodes().isNotEmpty() }
+        compose.onNode(name).performTextReplacement("Home")
+        compose.onNode(link).performTextReplacement(typed)
+        compose.waitForIdle()
+
+        // Recreated in this process: the link typed is back.
+        first.recreate()
+        compose.waitUntil(10_000) { compose.onAllNodes(link and hasText(typed)).fetchSemanticsNodes().isNotEmpty() }
+        compose.onNode(name and hasText("Home")).assertExists()
+
+        val saved = Bundle()
+        first.saveInstanceState(saved).pause().stop().destroy()
+        val state = newProcess(saved)
+        assertFalse("no link in the saved state", state.holds(stored) || state.holds(typed))
+
+        // Rebuilt again before it has shown the draft: the state it came with goes on.
+        val early = Robolectric.buildActivity(GroupSettingsActivity::class.java, intent).create(state)
+        val again = Bundle()
+        early.saveInstanceState(again).destroy()
+        assertEquals("Home", BundleCompat.getParcelable(again, "draft", GroupDraft::class.java)?.name)
+
+        val restored = Robolectric.buildActivity(GroupSettingsActivity::class.java, intent).setup(state)
         try {
-            val deadline = System.currentTimeMillis() + 10_000
-            while (DataStore.editingId != id || DataStore.groupName != "Work") {
-                check(System.currentTimeMillis() < deadline) { "the editor never read the stored group" }
+            // Back while the draft is still being restored waits for it, then asks.
+            restored.get().onBackPressedDispatcher.onBackPressed()
+            compose.waitUntil(10_000) { compose.onAllNodes(name and hasText("Home")).fetchSemanticsNodes().isNotEmpty() }
+            compose.onNode(link and hasText(stored)).assertExists()
+            shadowOf(Looper.getMainLooper()).idle()
+            assertFalse(restored.get().isFinishing)
+            assertEquals(app.getString(R.string.unsaved_changes_prompt), shadowOf(ShadowDialog.getLatestDialog() as AlertDialog).title)
+            assertEquals("Work", ConfigBuilderTestEnv.io { ProfileDatabase.groupDao.getById(id) }?.name)
+        } finally {
+            restored.pause().stop().destroy()
+        }
+    }
+
+    // A new subscription opened with a link, which was replaced by another: in a new process neither link is back, not
+    // even the one it was opened with, and the form says to enter it again.
+    @Test
+    fun aNewSubscriptionAsksForItsLinkAgainInANewProcess() {
+        val imported = "https://imported.example.org/imported-token"
+        val typed = "https://new.example.org/typed-token"
+        val intent = Intent(RuntimeEnvironment.getApplication(), GroupSettingsActivity::class.java).putExtra(GroupSettingsActivity.EXTRA_GROUP_SUBSCRIPTION_LINK, imported)
+        val link = hasTestTag(GROUP_EDITOR_LINK)
+        val first = Robolectric.buildActivity(GroupSettingsActivity::class.java, intent).setup()
+        compose.waitUntil(10_000) { compose.onAllNodes(link and hasText(imported)).fetchSemanticsNodes().isNotEmpty() }
+        compose.onNode(link).performTextReplacement(typed)
+        compose.waitForIdle()
+        val saved = Bundle()
+        first.saveInstanceState(saved).pause().stop().destroy()
+        val state = newProcess(saved)
+        assertFalse("no link in the saved state", state.holds(typed) || state.holds(imported))
+
+        val restored = Robolectric.buildActivity(GroupSettingsActivity::class.java, intent).setup(state)
+        try {
+            val missing = app.getString(R.string.group_editor_link_missing)
+            compose.waitUntil(10_000) { compose.onAllNodes(hasText(missing), useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty() }
+            compose.onNode(link and hasText(typed)).assertDoesNotExist()
+            compose.onNode(link and hasText(imported)).assertDoesNotExist()
+            assertEquals(app.getString(R.string.group_editor_sentence_new), compose.onNode(hasTestTag(EDITOR_SENTENCE)).fetchSemanticsNode().config[SemanticsProperties.Text].joinToString(""))
+        } finally {
+            restored.pause().stop().destroy()
+        }
+    }
+
+    // A hop picked just before the editor went, still being checked, is in its saved state; in a new process, Yes in the
+    // restored unsaved-changes dialog waits for the draft and the hop's check, then saves both.
+    @Test
+    fun yesInARestoredDialogWaitsForTheDraftAndThePickedHop() {
+        val id = ConfigBuilderTestEnv.io { ProfileDatabase.groupDao.createGroup(ProxyGroup(name = "Work", userOrder = 1L)) }
+        val exit = ConfigBuilderTestEnv.io {
+            ProfileDatabase.proxyDao.addProxy(
+                ProxyEntity(groupId = id).putBean(
+                    SOCKSBean().apply {
+                        initializeDefaultValues()
+                        name = "Exit"
+                        serverAddress = "192.0.2.1"
+                        serverPort = 1080
+                    },
+                ),
+            )
+        }
+        val intent = Intent(RuntimeEnvironment.getApplication(), GroupSettingsActivity::class.java).putExtra(GroupSettingsActivity.EXTRA_GROUP_ID, id)
+        val name = hasText(app.getString(R.string.group_name)) and hasSetTextAction()
+        val first = Robolectric.buildActivity(GroupSettingsActivity::class.java, intent).setup()
+        val activity = first.get()
+        compose.waitUntil(10_000) { compose.onAllNodes(name and hasText("Work")).fetchSemanticsNodes().isNotEmpty() }
+        compose.onNode(name).performTextReplacement("Home")
+        compose.onNodeWithTag(EDITOR_MORE).performClick()
+        compose.onNode(hasText(app.getString(R.string.group_editor_first), substring = true) and hasClickAction()).performScrollTo().performClick()
+        var request: Int? = null
+        val deadline = System.currentTimeMillis() + 10_000
+        while (request == null) {
+            check(System.currentTimeMillis() < deadline) { "the picker never opened" }
+            shadowOf(Looper.getMainLooper()).idle()
+            request = shadowOf(activity).nextStartedActivityForResult?.requestCode
+        }
+        activity.onBackPressedDispatcher.onBackPressed()
+        shadowOf(Looper.getMainLooper()).idle()
+        assertEquals(app.getString(R.string.unsaved_changes_prompt), shadowOf(ShadowDialog.getLatestDialog() as AlertDialog).title)
+        // The pick comes back and is checked off the main thread; the editor goes before the check ends.
+        activity.activityResultRegistry.dispatchResult(request, Activity.RESULT_OK, Intent().putExtra(ProfileSelectActivity.EXTRA_PROFILE_ID, exit))
+        val saved = Bundle()
+        first.saveInstanceState(saved).pause().stop().destroy()
+        val state = newProcess(saved)
+        assertEquals(exit, state.getLong("pickFirst"))
+
+        val restored = Robolectric.buildActivity(GroupSettingsActivity::class.java, intent).setup(state)
+        try {
+            (ShadowDialog.getLatestDialog() as AlertDialog).getButton(DialogInterface.BUTTON_POSITIVE).performClick()
+            val stored = System.currentTimeMillis() + 10_000
+            while (!restored.get().isFinishing) {
+                check(System.currentTimeMillis() < stored) { "the group was never saved" }
                 shadowOf(Looper.getMainLooper()).idle()
                 Thread.sleep(10)
             }
-            assertEquals(GroupType.SUBSCRIPTION, DataStore.groupType)
+            val group = ConfigBuilderTestEnv.io { ProfileDatabase.groupDao.getById(id) }!!
+            assertEquals("Home", group.name)
+            assertEquals(exit, group.frontProxy)
         } finally {
-            controller.destroy()
+            restored.pause().stop().destroy()
+        }
+    }
+
+    // A new subscription opened with a link and left with the unsaved-changes dialog open: in a new process its link is
+    // gone, so the draft looks unchanged; Yes still saves, and Save's check asks for the link instead of closing.
+    @Test
+    fun yesInARestoredDialogAsksForTheLinkOfANewSubscription() {
+        val intent = Intent(RuntimeEnvironment.getApplication(), GroupSettingsActivity::class.java)
+            .putExtra(GroupSettingsActivity.EXTRA_GROUP_SUBSCRIPTION_LINK, "https://imported.example.org/imported-token")
+        val link = hasTestTag(GROUP_EDITOR_LINK)
+        val first = Robolectric.buildActivity(GroupSettingsActivity::class.java, intent).setup()
+        compose.waitUntil(10_000) { compose.onAllNodes(link).fetchSemanticsNodes().isNotEmpty() }
+        first.get().onBackPressedDispatcher.onBackPressed()
+        shadowOf(Looper.getMainLooper()).idle()
+        assertEquals(app.getString(R.string.unsaved_changes_prompt), shadowOf(ShadowDialog.getLatestDialog() as AlertDialog).title)
+        val saved = Bundle()
+        first.saveInstanceState(saved).pause().stop().destroy()
+
+        val restored = Robolectric.buildActivity(GroupSettingsActivity::class.java, intent).setup(newProcess(saved))
+        try {
+            // Tapped before the draft is back: it waits for it.
+            (ShadowDialog.getLatestDialog() as AlertDialog).getButton(DialogInterface.BUTTON_POSITIVE).performClick()
+            val missing = app.getString(R.string.group_editor_link_missing)
+            compose.waitUntil(10_000) { compose.onAllNodes(hasText(missing), useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty() }
+            shadowOf(Looper.getMainLooper()).idle()
+            assertFalse(restored.get().isFinishing)
+            assertTrue(ConfigBuilderTestEnv.io { ProfileDatabase.groupDao.allGroups() }.none { it.type == GroupType.SUBSCRIPTION })
+        } finally {
+            restored.pause().stop().destroy()
+        }
+    }
+
+    // The saved state as a new process gets it: written out and read back. The group editor's links stay in the memory
+    // of the process that ended.
+    private fun newProcess(saved: Bundle) = Parcel.obtain().run {
+        writeBundle(saved)
+        setDataPosition(0)
+        readBundle(GroupDraft::class.java.classLoader)!!.also { recycle() }
+    }.also { it.remove("openKey") }
+
+    // Whether [text] is anywhere in the bundle as written out, as Parcel writes strings.
+    private fun Bundle.holds(text: String): Boolean {
+        val parcel = Parcel.obtain()
+        try {
+            parcel.writeBundle(this)
+            val bytes = parcel.marshall()
+            return listOf(Charsets.UTF_16LE, Charsets.UTF_8).any { charset -> String(bytes, charset).contains(text) }
+        } finally {
+            parcel.recycle()
         }
     }
 

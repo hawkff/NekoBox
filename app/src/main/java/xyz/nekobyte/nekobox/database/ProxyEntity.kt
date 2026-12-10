@@ -390,6 +390,9 @@ data class ProxyEntity(
         @Query("SELECT id FROM proxy_entities WHERE type = :type")
         fun getIdsByType(type: Int): List<Long>
 
+        @Query("SELECT id FROM proxy_entities WHERE type = :type AND groupId IN (:groupIds)")
+        fun getIdsByTypeInGroups(type: Int, groupIds: LongArray): List<Long>
+
         // Room reads again after every write to the table, from any process: the Tailcat screen follows it.
         @Query("SELECT * FROM proxy_entities WHERE type = :type ORDER BY id")
         fun observeByType(type: Int): Flow<List<ProxyEntity>>

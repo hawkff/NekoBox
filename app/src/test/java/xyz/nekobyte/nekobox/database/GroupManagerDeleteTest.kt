@@ -8,12 +8,17 @@ import kotlinx.coroutines.withContext
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import xyz.nekobyte.nekobox.bg.proto.LeaseBusyException
 import xyz.nekobyte.nekobox.fmt.ConfigBuilderTestEnv
+import xyz.nekobyte.nekobox.fmt.tailscale.TailscaleBean
+import xyz.nekobyte.nekobox.fmt.tailscale.acquireTailscaleState
+import xyz.nekobyte.nekobox.ktx.applyDefaultValues
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35], application = Application::class)
@@ -189,6 +194,40 @@ class GroupManagerDeleteTest {
                     ProfileDatabase.proxyDao.getIdsByGroup(batchGroup.id),
                 )
                 assertEquals(emptyList<Long>(), listener.removedGroupIds)
+            } finally {
+                GroupManager.removeListener(listener)
+            }
+        }
+    }
+
+    // A Tailscale node in the group runs (its lease is held, as a core running it holds it): neither deletion takes the
+    // group, its profiles or another group of the same batch, and none says a group went. Once it stops, the batch goes.
+    @Test
+    fun deleteGroup_refusedWhileATailscaleNodeInItRuns() = runTest {
+        withContext(Dispatchers.IO) {
+            val (other, otherProfile) = createGroupWithProfile(1L)
+            val (group, profile) = createGroupWithProfile(2L)
+            val node = ProfileDatabase.proxyDao.addProxy(ProxyEntity(groupId = group.id, userOrder = 2L).putBean(TailscaleBean().applyDefaultValues()))
+            val listener = RecordingListener()
+            var reconfigurationCount = 0
+            GroupManager.addListener(listener)
+            try {
+                acquireTailscaleState(listOf(node)).use {
+                    assertTrue(runCatching { GroupManager.deleteGroup(group.id) { reconfigurationCount++ } }.exceptionOrNull() is LeaseBusyException)
+                    assertTrue(runCatching { GroupManager.deleteGroup(listOf(other, group)) { reconfigurationCount++ } }.exceptionOrNull() is LeaseBusyException)
+                }
+                assertNotNull(ProfileDatabase.groupDao.getById(other.id))
+                assertEquals(listOf(otherProfile.id), ProfileDatabase.proxyDao.getIdsByGroup(other.id))
+                assertNotNull(ProfileDatabase.groupDao.getById(group.id))
+                assertEquals(setOf(profile.id, node), ProfileDatabase.proxyDao.getIdsByGroup(group.id).toSet())
+                assertEquals(emptyList<Long>(), listener.removedGroupIds)
+                assertEquals(0, reconfigurationCount)
+
+                GroupManager.deleteGroup(listOf(other, group)) { reconfigurationCount++ }
+                assertNull(ProfileDatabase.groupDao.getById(other.id))
+                assertNull(ProfileDatabase.groupDao.getById(group.id))
+                assertNull(ProfileDatabase.proxyDao.getById(node))
+                assertEquals(listOf(other.id, group.id), listener.removedGroupIds)
             } finally {
                 GroupManager.removeListener(listener)
             }

@@ -6,6 +6,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
@@ -22,19 +23,26 @@ import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
@@ -94,8 +102,9 @@ fun EditorNote(text: String, modifier: Modifier = Modifier) {
 }
 
 /**
- * A text field of the form, its [label] in its outline and [helper] under it. [readOnly], its text can still be
- * selected and copied. [lines] above 1 gives a box that grows with what is typed.
+ * A text field of the form, its [label] in its outline and [helper] under it, or in its place the [error] that keeps the
+ * form from being saved. [readOnly], its text can still be selected and copied. [lines] above 1 gives a box that grows
+ * with what is typed. [placeholder] shows while it is empty; [clearable], a button at its end empties it.
  */
 @Composable
 fun EditorField(
@@ -104,12 +113,15 @@ fun EditorField(
     label: String,
     modifier: Modifier = Modifier,
     helper: String? = null,
+    error: String? = null,
     lines: Int = 1,
     multiline: Boolean = lines > 1,
     keyboardType: KeyboardType = KeyboardType.Text,
     capitalization: KeyboardCapitalization = KeyboardCapitalization.None,
     readOnly: Boolean = false,
     enabled: Boolean = true,
+    placeholder: String? = null,
+    clearable: Boolean = false,
 ) {
     OutlinedTextField(
         value,
@@ -118,11 +130,31 @@ fun EditorField(
         enabled = enabled,
         readOnly = readOnly,
         label = { Text(label) },
-        supportingText = helper?.let { { Text(it) } },
+        placeholder = placeholder?.let { { Text(it) } },
+        trailingIcon = if (clearable && value.isNotEmpty() && !readOnly) {
+            { IconButton({ onChange("") }) { Icon(painterResource(R.drawable.ic_close), stringResource(androidx.appcompat.R.string.abc_searchview_description_clear)) } }
+        } else {
+            null
+        },
+        supportingText = (error ?: helper)?.let { { Text(it) } },
+        isError = error != null,
         singleLine = !multiline,
         minLines = lines,
         keyboardOptions = KeyboardOptions(capitalization, autoCorrectEnabled = false, keyboardType = keyboardType),
     )
+}
+
+/** A setting of the form that is on or off: the whole row toggles it, and a screen reader hears a switch named [title]. */
+@Composable
+fun EditorSwitch(title: String, checked: Boolean, onChange: (Boolean) -> Unit, modifier: Modifier = Modifier, enabled: Boolean = true) {
+    Row(
+        modifier.fillMaxWidth().padding(top = 12.dp).heightIn(min = 48.dp)
+            .toggleable(checked, enabled = enabled, role = Role.Switch, onValueChange = onChange),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(title, Modifier.weight(1f).alpha(if (enabled) 1f else 0.38f), style = MaterialTheme.typography.titleMedium)
+        Switch(checked, null, enabled = enabled)
+    }
 }
 
 /** A row that opens a picker or an editor of its own: [title], and [summary] for what it holds. */

@@ -5,11 +5,19 @@ import android.app.Application
 import android.content.ComponentName
 import android.content.Intent
 import android.os.Looper
-import android.view.View
 import android.widget.TextView
+import androidx.compose.ui.test.hasClickAction
+import androidx.compose.ui.test.hasContentDescription
+import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.junit4.v2.createEmptyComposeRule
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Before
+import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.Robolectric
@@ -18,9 +26,7 @@ import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.android.controller.ActivityController
 import org.robolectric.annotation.Config
-import org.robolectric.fakes.RoboMenuItem
 import xyz.nekobyte.nekobox.R
-import xyz.nekobyte.nekobox.database.DataStore
 import xyz.nekobyte.nekobox.database.ProfileDatabase
 import xyz.nekobyte.nekobox.database.ProxyEntity
 import xyz.nekobyte.nekobox.database.ProxyGroup
@@ -29,11 +35,15 @@ import xyz.nekobyte.nekobox.fmt.ConfigBuilderTestEnv
 import xyz.nekobyte.nekobox.fmt.socks.SOCKSBean
 import xyz.nekobyte.nekobox.fmt.tailcat.TailcatBean
 import xyz.nekobyte.nekobox.ktx.app
+import xyz.nekobyte.nekobox.ui.compose.EDITOR_MORE
 
 /** The group editor's exit picker refuses a Tailcat profile with the shared hop check, and stores nothing for it. */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35], application = Application::class)
 class GroupSettingsTailcatTest {
+    @get:Rule
+    val compose = createEmptyComposeRule()
+
     private lateinit var controller: ActivityController<GroupSettingsActivity>
 
     @Before
@@ -76,10 +86,15 @@ class GroupSettingsTailcatTest {
         val intent = Intent(RuntimeEnvironment.getApplication(), GroupSettingsActivity::class.java).putExtra(GroupSettingsActivity.EXTRA_GROUP_ID, group)
         controller = Robolectric.buildActivity(GroupSettingsActivity::class.java, intent).setup()
         val activity = controller.get()
-        await("the stored group") { DataStore.editingId == group && DataStore.groupName == "Work" && activity.findViewById<View>(R.id.last).hasOnClickListeners() }
+        compose.waitUntil(10_000) { compose.onAllNodes(hasTestTag(EDITOR_MORE)).fetchSemanticsNodes().isNotEmpty() }
+        // The exit is under More options.
+        compose.onNodeWithTag(EDITOR_MORE).performClick()
+        compose.waitUntil(10_000) { compose.onAllNodes(hasTestTag(GROUP_EDITOR_LAST)).fetchSemanticsNodes().isNotEmpty() }
+        val last = hasText(app.getString(R.string.group_editor_last), substring = true) and hasClickAction()
 
         fun pickExit(id: Long) {
-            activity.findViewById<View>(R.id.last).performClick()
+            // The form is taller than the test's window: the row comes into view first.
+            compose.onNode(last).performScrollTo().performClick()
             var request: Int? = null
             await("the picker") { shadowOf(activity).nextStartedActivityForResult?.also { request = it.requestCode } != null }
             activity.activityResultRegistry.dispatchResult(request!!, Activity.RESULT_OK, Intent().putExtra(ProfileSelectActivity.EXTRA_PROFILE_ID, id))
@@ -88,44 +103,13 @@ class GroupSettingsTailcatTest {
         pickExit(mac)
         val refusal = app.getString(R.string.tailcat_chain_hop, "Mac")
         await("the refusal") { activity.findViewById<TextView>(com.google.android.material.R.id.snackbar_text)?.text?.toString() == refusal }
-        assertEquals(0, DataStore.landingProxyTmp)
+        compose.onNode(last and hasText(app.getString(R.string.group_editor_none), substring = true)).assertExists()
 
         pickExit(socks)
-        await("the exit") { DataStore.landingProxy == socks && DataStore.landingProxyTmp != 0 }
-        activity.onOptionsItemSelected(RoboMenuItem(R.id.action_apply))
+        compose.waitUntil(10_000) { compose.onAllNodes(last and hasText("Exit", substring = true)).fetchSemanticsNodes().isNotEmpty() }
+        compose.onNode(hasContentDescription(app.getString(R.string.apply)) and hasClickAction()).performClick()
         await("the group to be stored") { ConfigBuilderTestEnv.io { ProfileDatabase.groupDao.getById(group)!!.landingProxy } == socks }
-    }
-
-    // A's picker answers after B's editor claimed the shared draft: the pick goes nowhere, and B's exit stays B's.
-    @Test
-    fun aPickForAnEditorWhoseDraftWasTakenIsIgnored() {
-        fun group(name: String) = ConfigBuilderTestEnv.io { ProfileDatabase.groupDao.createGroup(ProxyGroup(name = name, userOrder = 1L)) }
-        val first = group("A")
-        val second = group("B")
-        val socks = add(
-            first,
-            SOCKSBean().apply {
-                name = "Exit"
-                serverAddress = "192.0.2.1"
-                serverPort = 1080
-            },
-        )
-        fun open(id: Long) = Robolectric.buildActivity(
-            GroupSettingsActivity::class.java,
-            Intent(RuntimeEnvironment.getApplication(), GroupSettingsActivity::class.java).putExtra(GroupSettingsActivity.EXTRA_GROUP_ID, id),
-        ).setup()
-        val a = open(first)
-        await("A's form") { DataStore.editingId == first && DataStore.groupName == "A" && a.get().findViewById<View>(R.id.last).hasOnClickListeners() }
-        a.get().findViewById<View>(R.id.last).performClick()
-        var request: Int? = null
-        await("A's picker") { shadowOf(a.get()).nextStartedActivityForResult?.also { request = it.requestCode } != null }
-        controller = open(second)
-        await("B's form") { DataStore.editingId == second && DataStore.groupName == "B" }
-        a.get().activityResultRegistry.dispatchResult(request!!, Activity.RESULT_OK, Intent().putExtra(ProfileSelectActivity.EXTRA_PROFILE_ID, socks))
-        await("A's answer") { true }
-        assertEquals(-1L, DataStore.landingProxy)
-        assertEquals(0, DataStore.landingProxyTmp)
-        a.pause().stop().destroy()
+        assertEquals(-1L, ConfigBuilderTestEnv.io { ProfileDatabase.groupDao.getById(group)!!.frontProxy })
     }
 
     private fun await(what: String, condition: () -> Boolean) {

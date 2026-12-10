@@ -205,29 +205,7 @@ object Key {
 
     const val ROUTE_PACKAGES = "routePackages"
 
-    const val GROUP_NAME = "groupName"
-    const val GROUP_TYPE = "groupType"
-    const val GROUP_ORDER = "groupOrder"
-    const val GROUP_IS_SELECTOR = "groupIsSelector"
-    const val GROUP_AUTO_SELECT = "groupAutoSelect"
-    const val GROUP_FRONT_PROXY = "groupFrontProxy"
-    const val GROUP_LANDING_PROXY = "groupLandingProxy"
-
-    const val SUBSCRIPTION_LINK = "subscriptionLink"
-    const val SUBSCRIPTION_FORMAT = "subscriptionFormat"
-    const val SUBSCRIPTION_IMPORT_WARNING = "subscriptionImportWarning"
-    const val SUBSCRIPTION_BACKUP_LINKS = "subscriptionBackupLinks"
-    const val SUBSCRIPTION_FORCE_RESOLVE = "subscriptionForceResolve"
-    const val SUBSCRIPTION_DEDUPLICATION = "subscriptionDeduplication"
-    const val SUBSCRIPTION_UPDATE_WHEN_CONNECTED_ONLY = "subscriptionUpdateWhenConnectedOnly"
-    const val SUBSCRIPTION_USER_AGENT = "subscriptionUserAgent"
-    const val SUBSCRIPTION_SEND_DEVICE_ID = "subscriptionSendDeviceId"
     const val SUBSCRIPTION_DEVICE_ID = "subscriptionDeviceId"
-    const val SUBSCRIPTION_AUTO_UPDATE = "subscriptionAutoUpdate"
-    const val SUBSCRIPTION_AUTO_UPDATE_DELAY = "subscriptionAutoUpdateDelay"
-    const val SUBSCRIPTION_FILTER_MODE = "subscriptionFilterMode"
-    const val SUBSCRIPTION_FILTER_REGEX = "subscriptionFilterRegex"
-    const val SUBSCRIPTION_CUSTOM_DNS = "subscriptionCustomDns"
 
     //
 
