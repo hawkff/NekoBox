@@ -11,8 +11,10 @@ import android.os.Parcel
 import android.widget.TextView
 import androidx.activity.ComponentActivity
 import androidx.appcompat.app.AlertDialog
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasSetTextAction
@@ -22,6 +24,7 @@ import androidx.compose.ui.test.junit4.v2.createEmptyComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTextReplacement
 import androidx.core.os.BundleCompat
 import org.junit.Assert.assertEquals
@@ -315,7 +318,8 @@ class EditorProcessRestoreTest {
         // Recreated in this process: the draft, the password typed included, is back.
         first.recreate()
         compose.waitUntil(10_000) { compose.onAllNodes(name and hasText("Home")).fetchSemanticsNodes().isNotEmpty() }
-        compose.onNode(hasContentDescription(app.getString(com.google.android.material.R.string.password_toggle_content_description))).performClick()
+        compose.onNode(hasContentDescription(app.getString(com.google.android.material.R.string.password_toggle_content_description))).performSemanticsAction(SemanticsActions.OnClick)
+        compose.onNode(hasContentDescription(app.getString(com.google.android.material.R.string.password_toggle_content_description))).assertIsOn()
         compose.onNode(password and hasText(typed)).assertExists()
         val saved = Bundle()
         first.saveInstanceState(saved).pause().stop().destroy()
