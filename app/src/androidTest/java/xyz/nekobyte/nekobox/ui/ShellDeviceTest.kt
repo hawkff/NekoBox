@@ -210,14 +210,15 @@ class ShellDeviceTest {
         val subscription = "Shell test subscription $run"
         val link = Uri.Builder().scheme("sn").authority("subscription").appendQueryParameter("url", "https://sub.invalid/$run").appendQueryParameter("name", subscription).build()
         launch(Intent(Intent.ACTION_VIEW, link, context, MainActivity::class.java)) { scenario ->
-            // Cold: Groups opens with the question.
-            awaitDialog(subscription)
+            // Cold: Groups opens with the question. The question is told by its message: the name shows on the screens too.
+            val askedSubscription = context.getString(R.string.subscription_import_message, subscription)
+            awaitDialog(askedSubscription)
             assertEquals(listOf(Home, Groups), stack(scenario))
             dialogButton("android:id/button2")
             // Recreated, the link is not taken again.
             scenario.recreate()
             settle()
-            assertFalse("the import asked again", dialogShows(subscription))
+            assertFalse("the import asked again", dialogShows(askedSubscription))
             assertEquals(listOf(Home, Groups), stack(scenario))
             assertTrue(ProfileDatabase.groupDao.allGroups().none { it.name == subscription })
 
@@ -229,13 +230,14 @@ class ShellDeviceTest {
                 Intent(Intent.ACTION_VIEW, Uri.parse("socks5://192.0.2.9:1080#" + Uri.encode(profile))).setClass(context, MainActivity::class.java)
                     .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
             )
-            awaitDialog(profile)
+            val askedProfile = context.getString(R.string.profile_import_message, profile)
+            awaitDialog(askedProfile)
             dialogButton("android:id/button1")
             await("the profile") { ProfileDatabase.proxyDao.getByGroup(target).count { it.displayName() == profile } == 1 }
             await("Home") { stack(scenario) == listOf(Home) }
             scenario.recreate()
             settle()
-            assertFalse("the import asked again", dialogShows(profile))
+            assertFalse("the import asked again", dialogShows(askedProfile))
             assertEquals(1, ProfileDatabase.proxyDao.getByGroup(target).count { it.displayName() == profile })
         }
     }

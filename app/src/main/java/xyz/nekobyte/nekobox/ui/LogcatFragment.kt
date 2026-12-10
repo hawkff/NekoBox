@@ -19,6 +19,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -124,6 +125,12 @@ fun LogScreen(padding: PaddingValues, log: AnnotatedString, reads: Int) {
         // Once the new log is laid out, where its end is is known.
         withFrameNanos {}
         scroll.scrollTo(scroll.maxValue)
+        // Room the page gets after that (the window's insets, the bars) moves its end: a log at its end stays there.
+        var end = scroll.maxValue
+        snapshotFlow { scroll.maxValue }.collect {
+            if (scroll.value == end) scroll.scrollTo(it)
+            end = it
+        }
     }
     Column(Modifier.fillMaxSize().testTag(LOG_PAGE).verticalScroll(scroll).padding(padding).padding(8.dp)) {
         val color = MaterialTheme.colorScheme.onSurfaceVariant
