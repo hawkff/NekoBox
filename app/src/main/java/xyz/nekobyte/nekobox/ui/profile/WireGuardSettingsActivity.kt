@@ -3,55 +3,45 @@ package xyz.nekobyte.nekobox.ui.profile
 import androidx.compose.runtime.Composable
 import xyz.nekobyte.nekobox.R
 import xyz.nekobyte.nekobox.fmt.wireguard.WireGuardBean
-import xyz.nekobyte.nekobox.proxy.PreferenceBinding
-import xyz.nekobyte.nekobox.proxy.PreferenceBindingManager
-import xyz.nekobyte.nekobox.proxy.Type
 import xyz.nekobyte.nekobox.ui.SettingItem
+import xyz.nekobyte.nekobox.ui.compose.FieldKind
 import xyz.nekobyte.nekobox.ui.compose.ProfileEditorActivity
+import xyz.nekobyte.nekobox.ui.compose.numberField
+import xyz.nekobyte.nekobox.ui.compose.serverFields
+import xyz.nekobyte.nekobox.ui.compose.textField
 
-class WireGuardSettingsActivity : ProfileEditorActivity<WireGuardBean>() {
+class WireGuardSettingsActivity : ProfileEditorActivity<WireGuardBean>(R.xml.wireguard_preferences) {
 
-    override fun createEntity() = WireGuardBean()
+    override fun createBean() = WireGuardBean()
 
-    override val schema = R.xml.wireguard_preferences
-    override val secrets = WireGuardForm.secrets
-    override val numbers = WireGuardForm.numbers
-    override val folded = WireGuardForm.folded
-    override val multiline = WireGuardForm.multiline
-
-    private val pbm = PreferenceBindingManager()
-    private val name = pbm.add(PreferenceBinding(Type.Text, "name"))
-    private val serverAddress = pbm.add(PreferenceBinding(Type.Text, "serverAddress"))
-    private val serverPort = pbm.add(PreferenceBinding(Type.TextToInt, "serverPort"))
-    private val localAddress = pbm.add(PreferenceBinding(Type.Text, "localAddress"))
-    private val privateKey = pbm.add(PreferenceBinding(Type.Text, "privateKey"))
-    private val peerPublicKey = pbm.add(PreferenceBinding(Type.Text, "peerPublicKey"))
-    private val peerPreSharedKey = pbm.add(PreferenceBinding(Type.Text, "peerPreSharedKey"))
-    private val mtu = pbm.add(PreferenceBinding(Type.TextToInt, "mtu"))
-    private val reserved = pbm.add(PreferenceBinding(Type.Text, "reserved"))
-    private val allowedIPs = pbm.add(PreferenceBinding(Type.Text, "allowedIPs"))
-    private val persistentKeepalive = pbm.add(PreferenceBinding(Type.TextToInt, "persistentKeepalive"))
-    private val extraPeers = pbm.add(PreferenceBinding(Type.Text, "extraPeers"))
-    private val serverPeerPosition = pbm.add(PreferenceBinding(Type.TextToInt, "serverPeerPosition"))
-    private val dnsMode = pbm.add(PreferenceBinding(Type.TextToInt, "dnsMode"))
-    private val importedDnsServers = pbm.add(PreferenceBinding(Type.Text, "importedDnsServers"))
-    private val importedDnsDomains = pbm.add(PreferenceBinding(Type.Text, "importedDnsDomains"))
-    private val customDnsServers = pbm.add(PreferenceBinding(Type.Text, "customDnsServers"))
-    private val customDnsDomains = pbm.add(PreferenceBinding(Type.Text, "customDnsDomains"))
     private val status = WireGuardStatusLoader(this)
 
-    override fun WireGuardBean.init() {
-        pbm.writeToCacheAll(this)
-    }
+    override fun fields(bean: WireGuardBean) = serverFields("name") + listOf(
+        textField("localAddress", WireGuardBean::localAddress),
+        textField("privateKey", WireGuardBean::privateKey, secret = true),
+        textField("peerPublicKey", WireGuardBean::peerPublicKey),
+        textField("peerPreSharedKey", WireGuardBean::peerPreSharedKey, secret = true),
+        numberField("mtu", WireGuardBean::mtu, FieldKind.DIGITS),
+        textField("reserved", WireGuardBean::reserved),
+        textField("allowedIPs", WireGuardBean::allowedIPs),
+        numberField("persistentKeepalive", WireGuardBean::persistentKeepalive, FieldKind.DIGITS),
+        // The other peers' text holds their pre-shared keys.
+        textField("extraPeers", WireGuardBean::extraPeers, secret = true, lines = 3),
+        numberField("serverPeerPosition", WireGuardBean::serverPeerPosition, FieldKind.DIGITS),
+        numberField("dnsMode", WireGuardBean::dnsMode),
+        textField("importedDnsServers", WireGuardBean::importedDnsServers),
+        textField("importedDnsDomains", WireGuardBean::importedDnsDomains),
+        textField("customDnsServers", WireGuardBean::customDnsServers),
+        textField("customDnsDomains", WireGuardBean::customDnsDomains),
+    )
 
-    override fun WireGuardBean.serialize() {
-        pbm.fromCacheAll(this)
-    }
-
-    override fun draftProblem() = wireGuardDraftProblem(edited())
-
-    override fun mergedProblem(bean: WireGuardBean) = wireGuardDraftProblem(bean)
+    override val customRows = setOf(WireGuardStatusLoader.STATUS)
 
     @Composable
-    override fun drawField(item: SettingItem) = status.drawRow(item)
+    override fun CustomRow(item: SettingItem, values: Map<String, String>) = status.StatusRow(item, editingId)
+
+    override fun problem(key: String, values: Map<String, String>) = wireGuardProblem(key, values)
+
+    // Imports and the config builder would refuse it: the form's profile, and the one a save merges.
+    override fun beanProblem(bean: WireGuardBean) = wireGuardDraftProblem(bean)
 }

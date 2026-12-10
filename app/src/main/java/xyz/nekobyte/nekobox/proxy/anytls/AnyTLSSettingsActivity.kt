@@ -1,39 +1,23 @@
 package xyz.nekobyte.nekobox.proxy.anytls
 
 import xyz.nekobyte.nekobox.R
-import xyz.nekobyte.nekobox.ktx.applyDefaultValues
-import xyz.nekobyte.nekobox.proxy.PreferenceBinding
-import xyz.nekobyte.nekobox.proxy.PreferenceBindingManager
-import xyz.nekobyte.nekobox.proxy.Type
 import xyz.nekobyte.nekobox.ui.compose.ProfileEditorActivity
+import xyz.nekobyte.nekobox.ui.compose.serverFields
+import xyz.nekobyte.nekobox.ui.compose.switchField
+import xyz.nekobyte.nekobox.ui.compose.textField
 
-class AnyTLSSettingsActivity : ProfileEditorActivity<AnyTLSBean>() {
-    override fun createEntity() = AnyTLSBean().applyDefaultValues()
+class AnyTLSSettingsActivity : ProfileEditorActivity<AnyTLSBean>(R.xml.anytls_preferences) {
 
-    override val schema = R.xml.anytls_preferences
-    override val secrets = setOf("password")
-    override val folded = setOf("alpn", "certificates", "utlsFingerprint", "realityPubKey", "realityShortId")
-    override val numbers = mapOf("serverPort" to PORT)
-    override val multiline = setOf("certificates")
+    override fun createBean() = AnyTLSBean()
 
-    private val pbm = PreferenceBindingManager()
-    private val name = pbm.add(PreferenceBinding(Type.Text, "name"))
-    private val serverAddress = pbm.add(PreferenceBinding(Type.Text, "serverAddress"))
-    private val serverPort = pbm.add(PreferenceBinding(Type.TextToInt, "serverPort"))
-    private val password = pbm.add(PreferenceBinding(Type.Text, "password"))
-    private val sni = pbm.add(PreferenceBinding(Type.Text, "sni"))
-    private val alpn = pbm.add(PreferenceBinding(Type.Text, "alpn"))
-    private val certificates = pbm.add(PreferenceBinding(Type.Text, "certificates"))
-    private val allowInsecure = pbm.add(PreferenceBinding(Type.Bool, "allowInsecure"))
-    private val utlsFingerprint = pbm.add(PreferenceBinding(Type.Text, "utlsFingerprint"))
-    private val realityPubKey = pbm.add(PreferenceBinding(Type.Text, "realityPubKey"))
-    private val realityShortId = pbm.add(PreferenceBinding(Type.Text, "realityShortId"))
-
-    override fun AnyTLSBean.init() {
-        pbm.writeToCacheAll(this)
-    }
-
-    override fun AnyTLSBean.serialize() {
-        pbm.fromCacheAll(this)
-    }
+    override fun fields(bean: AnyTLSBean) = serverFields("name") + listOf(
+        textField("password", AnyTLSBean::password, secret = true),
+        textField("sni", AnyTLSBean::sni),
+        textField("alpn", AnyTLSBean::alpn),
+        textField("certificates", AnyTLSBean::certificates, lines = 3),
+        switchField("allowInsecure", AnyTLSBean::allowInsecure),
+        textField("utlsFingerprint", AnyTLSBean::utlsFingerprint),
+        textField("realityPubKey", AnyTLSBean::realityPubKey),
+        textField("realityShortId", AnyTLSBean::realityShortId),
+    )
 }

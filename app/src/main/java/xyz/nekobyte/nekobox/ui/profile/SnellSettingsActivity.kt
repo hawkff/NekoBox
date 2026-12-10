@@ -1,99 +1,43 @@
 package xyz.nekobyte.nekobox.ui.profile
 
-import android.os.Bundle
-import androidx.preference.EditTextPreference
-import androidx.preference.Preference
-import androidx.preference.PreferenceFragmentCompat
-import xyz.nekobyte.nekobox.Key
 import xyz.nekobyte.nekobox.R
-import xyz.nekobyte.nekobox.database.preference.EditTextPreferenceModifiers
 import xyz.nekobyte.nekobox.fmt.snell.SnellBean
-import xyz.nekobyte.nekobox.ktx.applyDefaultValues
-import xyz.nekobyte.nekobox.proxy.PreferenceBinding
-import xyz.nekobyte.nekobox.proxy.PreferenceBindingManager
-import xyz.nekobyte.nekobox.proxy.Type
-import xyz.nekobyte.nekobox.ui.ChoicePreference
+import xyz.nekobyte.nekobox.ui.compose.ProfileEditorActivity
+import xyz.nekobyte.nekobox.ui.compose.numberField
+import xyz.nekobyte.nekobox.ui.compose.serverFields
+import xyz.nekobyte.nekobox.ui.compose.switchField
+import xyz.nekobyte.nekobox.ui.compose.textField
 
-class SnellSettingsActivity : ProfileSettingsActivity<SnellBean>() {
+class SnellSettingsActivity : ProfileEditorActivity<SnellBean>(R.xml.snell_preferences) {
 
-    override fun createEntity() = SnellBean().applyDefaultValues()
+    override fun createBean() = SnellBean()
 
-    private val pbm = PreferenceBindingManager()
-    private val name = pbm.add(PreferenceBinding(Type.Text, "name"))
-    private val serverAddress = pbm.add(PreferenceBinding(Type.Text, "serverAddress"))
-    private val serverPort = pbm.add(PreferenceBinding(Type.TextToInt, "serverPort"))
-    private val psk = pbm.add(PreferenceBinding(Type.Text, "psk"))
-    private val version = pbm.add(PreferenceBinding(Type.TextToInt, "version"))
-    private val network = pbm.add(PreferenceBinding(Type.Text, "network"))
-    private val obfsMode = pbm.add(PreferenceBinding(Type.Text, "obfsMode"))
-    private val obfsHost = pbm.add(PreferenceBinding(Type.Text, "obfsHost"))
-    private val reuse = pbm.add(PreferenceBinding(Type.Bool, "reuse"))
+    override fun fields(bean: SnellBean) = serverFields("name") + listOf(
+        textField("psk", SnellBean::psk, secret = true),
+        numberField("version", SnellBean::version),
+        textField("network", SnellBean::network),
+        textField("obfsMode", SnellBean::obfsMode),
+        textField("obfsHost", SnellBean::obfsHost),
+        switchField("reuse", SnellBean::reuse),
+    )
 
-    override fun SnellBean.init() {
-        pbm.writeToCacheAll(this)
+    // The version decides which network and obfuscation are allowed (adjust).
+    override val linkedFields = listOf(setOf("version", "network", "obfsMode"))
+
+    private fun Map<String, String>.version() = this["version"]?.toIntOrNull() ?: 4
+
+    // Connection reuse came with version 4.
+    override fun shows(key: String, values: Map<String, String>) = key != "reuse" || values.version() >= 4
+
+    // Versions 1 and 2 carry no UDP; version 4 has no TLS obfuscation.
+    override fun choices(key: String, values: Map<String, String>) = when {
+        key == "network" && values.version() <= 2 -> listOf("Auto" to "", "TCP" to "tcp")
+        key == "obfsMode" && values.version() >= 4 -> listOf("None" to "", "HTTP" to "http")
+        else -> null
     }
 
-    override fun SnellBean.serialize() {
-        pbm.fromCacheAll(this)
-    }
-
-    override fun PreferenceFragmentCompat.createPreferences(savedInstanceState: Bundle?, rootKey: String?) {
-        addPreferencesFromResource(R.xml.snell_preferences)
-
-        findPreference<EditTextPreference>(Key.SERVER_PORT)!!.apply {
-            setOnBindEditTextListener(EditTextPreferenceModifiers.Port)
-        }
-
-        findPreference<EditTextPreference>("psk")!!.apply {
-            summaryProvider = PasswordSummaryProvider
-        }
-
-        val versionPref = findPreference<ChoicePreference>("version")!!
-        val networkPref = findPreference<ChoicePreference>("network")!!
-        val reusePref = findPreference<Preference>("reuse")!!
-        val obfsModePref = findPreference<ChoicePreference>("obfsMode")!!
-
-        val initialVersion = versionPref.value?.toIntOrNull() ?: 4
-        updateNetworkOptions(initialVersion, networkPref)
-        updateReuseEnabled(initialVersion, reusePref)
-        updateObfsModeOptions(initialVersion, obfsModePref)
-
-        versionPref.setOnPreferenceChangeListener { _, newValue ->
-            val newVersion = (newValue as? String)?.toIntOrNull() ?: 4
-            updateNetworkOptions(newVersion, networkPref)
-            updateReuseEnabled(newVersion, reusePref)
-            updateObfsModeOptions(newVersion, obfsModePref)
-            true
-        }
-    }
-
-    private fun updateNetworkOptions(version: Int, networkPref: ChoicePreference) {
-        if (version <= 2) {
-            networkPref.entries = arrayOf("Auto", "TCP")
-            networkPref.entryValues = arrayOf("", "tcp")
-            if (networkPref.value == "udp") {
-                networkPref.value = ""
-            }
-        } else {
-            networkPref.setEntries(R.array.snell_network_entry)
-            networkPref.setEntryValues(R.array.snell_network_value)
-        }
-    }
-
-    private fun updateReuseEnabled(version: Int, reusePref: Preference) {
-        reusePref.isEnabled = version >= 4
-    }
-
-    private fun updateObfsModeOptions(version: Int, obfsModePref: ChoicePreference) {
-        if (version >= 4) {
-            obfsModePref.entries = arrayOf("None", "HTTP")
-            obfsModePref.entryValues = arrayOf("", "http")
-            if (obfsModePref.value == "tls") {
-                obfsModePref.value = ""
-            }
-        } else {
-            obfsModePref.setEntries(R.array.snell_obfs_modes_entry)
-            obfsModePref.setEntryValues(R.array.snell_obfs_modes_value)
-        }
+    override fun adjust(values: Map<String, String>) = values.toMutableMap().apply {
+        if (values.version() <= 2 && this["network"] == "udp") this["network"] = ""
+        if (values.version() >= 4 && this["obfsMode"] == "tls") this["obfsMode"] = ""
     }
 }

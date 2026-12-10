@@ -1,60 +1,24 @@
 package xyz.nekobyte.nekobox.ui.profile
 
-import android.os.Bundle
-import androidx.preference.EditTextPreference
-import androidx.preference.PreferenceFragmentCompat
 import xyz.nekobyte.nekobox.Key
 import xyz.nekobyte.nekobox.R
-import xyz.nekobyte.nekobox.database.DataStore
-import xyz.nekobyte.nekobox.database.preference.EditTextPreferenceModifiers
 import xyz.nekobyte.nekobox.fmt.socks.SOCKSBean
-import xyz.nekobyte.nekobox.ui.ChoicePreference
+import xyz.nekobyte.nekobox.ui.compose.ProfileEditorActivity
+import xyz.nekobyte.nekobox.ui.compose.numberField
+import xyz.nekobyte.nekobox.ui.compose.serverFields
+import xyz.nekobyte.nekobox.ui.compose.switchField
+import xyz.nekobyte.nekobox.ui.compose.textField
 
-class SocksSettingsActivity : ProfileSettingsActivity<SOCKSBean>() {
-    override fun createEntity() = SOCKSBean()
+class SocksSettingsActivity : ProfileEditorActivity<SOCKSBean>(R.xml.socks_preferences) {
+    override fun createBean() = SOCKSBean()
 
-    override fun SOCKSBean.init() {
-        DataStore.profileName = name!!
-        DataStore.serverAddress = serverAddress!!
-        DataStore.serverPort = serverPort!!
+    override fun fields(bean: SOCKSBean) = serverFields(Key.PROFILE_NAME) + listOf(
+        numberField(Key.SERVER_PROTOCOL, SOCKSBean::protocol),
+        textField(Key.SERVER_USERNAME, SOCKSBean::username),
+        textField(Key.SERVER_PASSWORD, SOCKSBean::password, secret = true),
+        switchField("sUoT", SOCKSBean::sUoT),
+    )
 
-        DataStore.serverProtocolInt = protocol!!
-        DataStore.serverUsername = username!!
-        DataStore.serverPassword = password!!
-
-        DataStore.profileCacheStore.putBoolean("sUoT", sUoT)
-    }
-
-    override fun SOCKSBean.serialize() {
-        name = DataStore.profileName
-        serverAddress = DataStore.serverAddress
-        serverPort = DataStore.serverPort
-
-        protocol = DataStore.serverProtocolInt
-        username = DataStore.serverUsername
-        password = DataStore.serverPassword
-
-        sUoT = DataStore.profileCacheStore.getBoolean("sUoT")
-    }
-
-    override fun PreferenceFragmentCompat.createPreferences(savedInstanceState: Bundle?, rootKey: String?) {
-        addPreferencesFromResource(R.xml.socks_preferences)
-        findPreference<EditTextPreference>(Key.SERVER_PORT)!!.apply {
-            setOnBindEditTextListener(EditTextPreferenceModifiers.Port)
-        }
-        val password = findPreference<EditTextPreference>(Key.SERVER_PASSWORD)!!.apply {
-            summaryProvider = PasswordSummaryProvider
-        }
-        val protocol = findPreference<ChoicePreference>(Key.SERVER_PROTOCOL)!!
-
-        fun updateProtocol(version: Int) {
-            password.isVisible = version == SOCKSBean.PROTOCOL_SOCKS5
-        }
-
-        updateProtocol(DataStore.protocolVersion)
-        protocol.setOnPreferenceChangeListener { _, newValue ->
-            updateProtocol((newValue as String).toInt())
-            true
-        }
-    }
+    // Only SOCKS5 has a password.
+    override fun shows(key: String, values: Map<String, String>) = key != Key.SERVER_PASSWORD || values[Key.SERVER_PROTOCOL] == SOCKSBean.PROTOCOL_SOCKS5.toString()
 }

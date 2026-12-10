@@ -19,7 +19,6 @@ import xyz.nekobyte.nekobox.R
 import xyz.nekobyte.nekobox.aidl.INekoBoxService
 import xyz.nekobyte.nekobox.bg.BaseService
 import xyz.nekobyte.nekobox.bg.NekoBoxConnection
-import xyz.nekobyte.nekobox.database.DataStore
 import xyz.nekobyte.nekobox.database.ProfileDatabase
 import xyz.nekobyte.nekobox.fmt.wireguard.parseWireGuardServiceStatus
 import xyz.nekobyte.nekobox.ktx.byteCount
@@ -33,7 +32,8 @@ internal class WireGuardStatusLoader(private val activity: AppCompatActivity) :
 
     private val connection = NekoBoxConnection(NekoBoxConnection.CONNECTION_ID_WIREGUARD_STATUS)
 
-    private companion object {
+    companion object {
+        /** The schema key of the status row. */
         const val STATUS = "wireguardStatus"
     }
 
@@ -49,13 +49,10 @@ internal class WireGuardStatusLoader(private val activity: AppCompatActivity) :
 
     override fun onServiceConnected(service: INekoBoxService) {}
 
-    /** The form's status row, [item], shown for a stored profile only; false for any other item. */
+    /** The form's status row, [item], for the stored profile [profileId] only (0 for a new one). */
     @Composable
-    fun drawRow(item: SettingItem): Boolean {
-        if (item.key != STATUS) return false
-        val profileId = DataStore.editingId
+    fun StatusRow(item: SettingItem, profileId: Long) {
         if (profileId != 0L) EditorRow(item.title, item.summary.orEmpty(), { show(profileId) }, Modifier.padding(top = 8.dp).testTag(STATUS))
-        return true
     }
 
     private fun show(profileId: Long) {

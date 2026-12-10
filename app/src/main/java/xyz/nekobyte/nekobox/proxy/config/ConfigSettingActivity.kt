@@ -17,47 +17,48 @@ import xyz.nekobyte.nekobox.database.DataStore
 import xyz.nekobyte.nekobox.ui.SettingItem
 import xyz.nekobyte.nekobox.ui.compose.EditorRow
 import xyz.nekobyte.nekobox.ui.compose.ProfileEditorActivity
+import xyz.nekobyte.nekobox.ui.compose.ProfileField
+import xyz.nekobyte.nekobox.ui.compose.textField
 import xyz.nekobyte.nekobox.ui.profile.ConfigEditActivity
 
-class ConfigSettingActivity : ProfileEditorActivity<ConfigBean>() {
+class ConfigSettingActivity : ProfileEditorActivity<ConfigBean>(R.xml.config_preferences) {
 
-    private val isOutboundOnlyKey = "isOutboundOnly"
-
-    override fun createEntity() = ConfigBean()
-
-    override val schema = R.xml.config_preferences
+    override fun createBean() = ConfigBean()
 
     // A configuration holds its outbounds' passwords.
-    override val secrets = setOf(Key.SERVER_CONFIG)
+    override fun fields(bean: ConfigBean) = listOf(
+        textField(Key.PROFILE_NAME, ConfigBean::name),
+        ProfileField<ConfigBean>(OUTBOUND_ONLY, { (it.type == 1).toString() }, { config, text -> config.type = if (text.toBoolean()) 1 else 0 }),
+        textField(Key.SERVER_CONFIG, ConfigBean::config, secret = true),
+    )
 
-    override fun ConfigBean.init() {
-        // CustomBean to input
-        DataStore.profileCacheStore.putBoolean(isOutboundOnlyKey, type == 1)
-        DataStore.profileName = name!!
-        DataStore.serverConfig = config!!
+    override fun sentence(values: Map<String, String>): String? = null
+
+    override val customRows = setOf(Key.SERVER_CONFIG)
+
+    // The code editor edits the configuration through the profile store; what it saved comes back into the draft.
+    private val editConfig = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
+        if (result.resultCode == RESULT_OK) DataStore.profileCacheStore.getString(Key.SERVER_CONFIG)?.let { edit(Key.SERVER_CONFIG, it) }
     }
 
-    override fun ConfigBean.serialize() {
-        // CustomBean from input
-        type = if (DataStore.profileCacheStore.getBoolean(isOutboundOnlyKey, false)) 1 else 0
-        name = DataStore.profileName
-        config = DataStore.serverConfig
+    private fun openConfig() {
+        DataStore.profileCacheStore.putString(Key.SERVER_CONFIG, value(Key.SERVER_CONFIG).orEmpty())
+        editConfig.launch(Intent(this, ConfigEditActivity::class.java).putExtra("key", Key.SERVER_CONFIG))
     }
-
-    // The code editor writes into the draft, which the form reads again.
-    private val editConfig = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) {}
 
     @Composable
-    override fun drawField(item: SettingItem): Boolean {
-        if (item.key != Key.SERVER_CONFIG) return false
-        val config = text(Key.SERVER_CONFIG)
+    override fun CustomRow(item: SettingItem, values: Map<String, String>) {
+        val config = values[Key.SERVER_CONFIG].orEmpty()
         EditorRow(
             item.title,
             if (config.isBlank()) stringResource(androidx.preference.R.string.not_set) else config.split('\n').size.let { pluralStringResource(R.plurals.config_lines, it, it) },
-            { editConfig.launch(Intent(this, ConfigEditActivity::class.java).putExtra("key", Key.SERVER_CONFIG)) },
+            ::openConfig,
             Modifier.padding(top = 8.dp).testTag(Key.SERVER_CONFIG),
         )
-        errorOf(Key.SERVER_CONFIG)?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }
-        return true
+        errorOf(Key.SERVER_CONFIG, values)?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }
+    }
+
+    private companion object {
+        const val OUTBOUND_ONLY = "isOutboundOnly"
     }
 }

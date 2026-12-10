@@ -3,86 +3,71 @@ package xyz.nekobyte.nekobox.ui.profile
 import androidx.compose.runtime.Composable
 import xyz.nekobyte.nekobox.R
 import xyz.nekobyte.nekobox.fmt.amneziawg.AmneziaWGBean
-import xyz.nekobyte.nekobox.proxy.PreferenceBinding
-import xyz.nekobyte.nekobox.proxy.PreferenceBindingManager
-import xyz.nekobyte.nekobox.proxy.Type
 import xyz.nekobyte.nekobox.ui.SettingItem
+import xyz.nekobyte.nekobox.ui.compose.FieldKind
 import xyz.nekobyte.nekobox.ui.compose.ProfileEditorActivity
+import xyz.nekobyte.nekobox.ui.compose.numberField
+import xyz.nekobyte.nekobox.ui.compose.serverFields
+import xyz.nekobyte.nekobox.ui.compose.switchField
+import xyz.nekobyte.nekobox.ui.compose.textField
 
-class AmneziaWGSettingsActivity : ProfileEditorActivity<AmneziaWGBean>() {
+class AmneziaWGSettingsActivity : ProfileEditorActivity<AmneziaWGBean>(R.xml.amneziawg_preferences) {
 
-    override fun createEntity() = AmneziaWGBean()
+    override fun createBean() = AmneziaWGBean()
 
-    override val schema = R.xml.amneziawg_preferences
-    override val secrets = WireGuardForm.secrets + "headerProtectionKey"
-    override val numbers = WireGuardForm.numbers + listOf("jc", "jmin", "jmax", "s1", "s2", "s3", "s4").associateWith { WHOLE_NUMBER }
-
-    // The AmneziaWG 2 settings stay folded too, until one is in use.
-    override val folded = WireGuardForm.folded + listOf(
-        "headerProtectionKey", "contentPaddingAddition", "rekeyAfterTime", "rekeyTimeout", "rejectAfterTime", "keepaliveTimeout",
-        "maxHandshakeAttempts", "randomTrailers", "disableCookies",
-    )
-    override val multiline = WireGuardForm.multiline
-
-    private val pbm = PreferenceBindingManager()
-    private val name = pbm.add(PreferenceBinding(Type.Text, "name"))
-    private val serverAddress = pbm.add(PreferenceBinding(Type.Text, "serverAddress"))
-    private val serverPort = pbm.add(PreferenceBinding(Type.TextToInt, "serverPort"))
-    private val localAddress = pbm.add(PreferenceBinding(Type.Text, "localAddress"))
-    private val privateKey = pbm.add(PreferenceBinding(Type.Text, "privateKey"))
-    private val peerPublicKey = pbm.add(PreferenceBinding(Type.Text, "peerPublicKey"))
-    private val peerPreSharedKey = pbm.add(PreferenceBinding(Type.Text, "peerPreSharedKey"))
-    private val mtu = pbm.add(PreferenceBinding(Type.TextToInt, "mtu"))
-    private val reserved = pbm.add(PreferenceBinding(Type.Text, "reserved"))
-    private val allowedIPs = pbm.add(PreferenceBinding(Type.Text, "allowedIPs"))
-    private val persistentKeepalive = pbm.add(PreferenceBinding(Type.TextToInt, "persistentKeepalive"))
-    private val extraPeers = pbm.add(PreferenceBinding(Type.Text, "extraPeers"))
-    private val serverPeerPosition = pbm.add(PreferenceBinding(Type.TextToInt, "serverPeerPosition"))
-    private val dnsMode = pbm.add(PreferenceBinding(Type.TextToInt, "dnsMode"))
-    private val importedDnsServers = pbm.add(PreferenceBinding(Type.Text, "importedDnsServers"))
-    private val importedDnsDomains = pbm.add(PreferenceBinding(Type.Text, "importedDnsDomains"))
-    private val customDnsServers = pbm.add(PreferenceBinding(Type.Text, "customDnsServers"))
-    private val customDnsDomains = pbm.add(PreferenceBinding(Type.Text, "customDnsDomains"))
     private val status = WireGuardStatusLoader(this)
 
-    private val jc = pbm.add(PreferenceBinding(Type.TextToInt, "jc"))
-    private val jmin = pbm.add(PreferenceBinding(Type.TextToInt, "jmin"))
-    private val jmax = pbm.add(PreferenceBinding(Type.TextToInt, "jmax"))
-    private val s1 = pbm.add(PreferenceBinding(Type.TextToInt, "s1"))
-    private val s2 = pbm.add(PreferenceBinding(Type.TextToInt, "s2"))
-    private val s3 = pbm.add(PreferenceBinding(Type.TextToInt, "s3"))
-    private val s4 = pbm.add(PreferenceBinding(Type.TextToInt, "s4"))
-    private val h1 = pbm.add(PreferenceBinding(Type.Text, "h1"))
-    private val h2 = pbm.add(PreferenceBinding(Type.Text, "h2"))
-    private val h3 = pbm.add(PreferenceBinding(Type.Text, "h3"))
-    private val h4 = pbm.add(PreferenceBinding(Type.Text, "h4"))
-    private val i1 = pbm.add(PreferenceBinding(Type.Text, "i1"))
-    private val i2 = pbm.add(PreferenceBinding(Type.Text, "i2"))
-    private val i3 = pbm.add(PreferenceBinding(Type.Text, "i3"))
-    private val i4 = pbm.add(PreferenceBinding(Type.Text, "i4"))
-    private val i5 = pbm.add(PreferenceBinding(Type.Text, "i5"))
-    private val headerProtectionKey = pbm.add(PreferenceBinding(Type.Text, "headerProtectionKey"))
-    private val contentPaddingAddition = pbm.add(PreferenceBinding(Type.Text, "contentPaddingAddition"))
-    private val rekeyAfterTime = pbm.add(PreferenceBinding(Type.Text, "rekeyAfterTime"))
-    private val rekeyTimeout = pbm.add(PreferenceBinding(Type.Text, "rekeyTimeout"))
-    private val rejectAfterTime = pbm.add(PreferenceBinding(Type.Text, "rejectAfterTime"))
-    private val keepaliveTimeout = pbm.add(PreferenceBinding(Type.Text, "keepaliveTimeout"))
-    private val maxHandshakeAttempts = pbm.add(PreferenceBinding(Type.Text, "maxHandshakeAttempts"))
-    private val randomTrailers = pbm.add(PreferenceBinding(Type.Bool, "randomTrailers"))
-    private val disableCookies = pbm.add(PreferenceBinding(Type.Bool, "disableCookies"))
+    override fun fields(bean: AmneziaWGBean) = serverFields("name") + listOf(
+        textField("localAddress", AmneziaWGBean::localAddress),
+        textField("privateKey", AmneziaWGBean::privateKey, secret = true),
+        textField("peerPublicKey", AmneziaWGBean::peerPublicKey),
+        textField("peerPreSharedKey", AmneziaWGBean::peerPreSharedKey, secret = true),
+        numberField("mtu", AmneziaWGBean::mtu, FieldKind.DIGITS),
+        textField("reserved", AmneziaWGBean::reserved),
+        textField("allowedIPs", AmneziaWGBean::allowedIPs),
+        numberField("persistentKeepalive", AmneziaWGBean::persistentKeepalive, FieldKind.DIGITS),
+        // The other peers' text holds their pre-shared keys.
+        textField("extraPeers", AmneziaWGBean::extraPeers, secret = true, lines = 3),
+        numberField("serverPeerPosition", AmneziaWGBean::serverPeerPosition, FieldKind.DIGITS),
+        numberField("dnsMode", AmneziaWGBean::dnsMode),
+        textField("importedDnsServers", AmneziaWGBean::importedDnsServers),
+        textField("importedDnsDomains", AmneziaWGBean::importedDnsDomains),
+        textField("customDnsServers", AmneziaWGBean::customDnsServers),
+        textField("customDnsDomains", AmneziaWGBean::customDnsDomains),
+        numberField("jc", AmneziaWGBean::jc, FieldKind.DIGITS),
+        numberField("jmin", AmneziaWGBean::jmin, FieldKind.DIGITS),
+        numberField("jmax", AmneziaWGBean::jmax, FieldKind.DIGITS),
+        numberField("s1", AmneziaWGBean::s1, FieldKind.DIGITS),
+        numberField("s2", AmneziaWGBean::s2, FieldKind.DIGITS),
+        numberField("s3", AmneziaWGBean::s3, FieldKind.DIGITS),
+        numberField("s4", AmneziaWGBean::s4, FieldKind.DIGITS),
+        textField("h1", AmneziaWGBean::h1),
+        textField("h2", AmneziaWGBean::h2),
+        textField("h3", AmneziaWGBean::h3),
+        textField("h4", AmneziaWGBean::h4),
+        textField("i1", AmneziaWGBean::i1),
+        textField("i2", AmneziaWGBean::i2),
+        textField("i3", AmneziaWGBean::i3),
+        textField("i4", AmneziaWGBean::i4),
+        textField("i5", AmneziaWGBean::i5),
+        textField("headerProtectionKey", AmneziaWGBean::headerProtectionKey, secret = true),
+        textField("contentPaddingAddition", AmneziaWGBean::contentPaddingAddition),
+        textField("rekeyAfterTime", AmneziaWGBean::rekeyAfterTime),
+        textField("rekeyTimeout", AmneziaWGBean::rekeyTimeout),
+        textField("rejectAfterTime", AmneziaWGBean::rejectAfterTime),
+        textField("keepaliveTimeout", AmneziaWGBean::keepaliveTimeout),
+        textField("maxHandshakeAttempts", AmneziaWGBean::maxHandshakeAttempts),
+        switchField("randomTrailers", AmneziaWGBean::randomTrailers),
+        switchField("disableCookies", AmneziaWGBean::disableCookies),
+    )
 
-    override fun AmneziaWGBean.init() {
-        pbm.writeToCacheAll(this)
-    }
-
-    override fun AmneziaWGBean.serialize() {
-        pbm.fromCacheAll(this)
-    }
-
-    override fun draftProblem() = wireGuardDraftProblem(edited())
-
-    override fun mergedProblem(bean: AmneziaWGBean) = wireGuardDraftProblem(bean)
+    override val customRows = setOf(WireGuardStatusLoader.STATUS)
 
     @Composable
-    override fun drawField(item: SettingItem) = status.drawRow(item)
+    override fun CustomRow(item: SettingItem, values: Map<String, String>) = status.StatusRow(item, editingId)
+
+    override fun problem(key: String, values: Map<String, String>) = wireGuardProblem(key, values)
+
+    // Imports and the config builder would refuse it: the form's profile, and the one a save merges.
+    override fun beanProblem(bean: AmneziaWGBean) = wireGuardDraftProblem(bean)
 }

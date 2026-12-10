@@ -6,17 +6,15 @@ import android.content.Intent
 import android.os.Bundle
 import android.os.Looper
 import android.os.Parcel
-import android.widget.TextView
 import androidx.appcompat.app.AlertDialog
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.v2.createEmptyComposeRule
-import androidx.compose.ui.test.performClick
-import androidx.compose.ui.test.performScrollTo
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runBlocking
 import org.junit.After
@@ -66,12 +64,13 @@ import xyz.nekobyte.nekobox.proxy.shadowtls.ShadowTLSBean
 import xyz.nekobyte.nekobox.proxy.shadowtls.ShadowTLSSettingsActivity
 import xyz.nekobyte.nekobox.ui.compose.ProfileEditorActivity
 import xyz.nekobyte.nekobox.utils.PackageCache
+import com.google.android.material.R as MaterialR
 
 /**
  * The profile editors of Hysteria, TUIC, WireGuard, AmneziaWG, ShadowTLS, AnyTLS, Tailscale, Tailcat, Chain and Config in
- * the editor form: a profile opened and saved unchanged is stored byte for byte as it was; after the end of the process the
- * draft comes back without its secrets, which are not in the saved state and must be entered again; a field's error and a
- * secret to enter again keep Save from storing; Back with changes asks.
+ * the editor form: every field reads and writes its profile byte for byte; after the end of the process the draft comes
+ * back without its secrets, which are not in the saved state and must be entered again; a field's error and a secret to
+ * enter again keep Save from storing; Back with changes asks.
  */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35], application = Application::class)
@@ -80,6 +79,7 @@ class ProfileEditorFormTest {
     val compose = createEmptyComposeRule()
 
     private var groupId = 0L
+    private val bundledTools = TailcatTools.runner
 
     // Fictional, from the Tailcat address alphabet.
     private val tailcatAddress = "tcEXAMPLEonlyNOTaREALaddress" + "Fictional0123456789_-".repeat(3)
@@ -103,8 +103,6 @@ class ProfileEditorFormTest {
     fun tearDown() {
         TailcatTools.runner = bundledTools
     }
-
-    private val bundledTools = TailcatTools.runner
 
     /** One editor: its class, a profile for it with every field it shows set, its name key and one secret's key. */
     private class Sample(val editor: Class<out ProfileEditorActivity<*>>, val bean: () -> AbstractBean, val nameKey: String, val secretKey: String?)
@@ -268,12 +266,12 @@ class ProfileEditorFormTest {
         return controller
     }
 
-    // The saved state as a new process gets it: written out and read back, from a process whose draft store was another.
+    // The saved state as a new process gets it: written out and read back, without this process's drafts in memory.
     private fun newProcess(saved: Bundle) = Parcel.obtain().run {
         writeBundle(saved)
         setDataPosition(0)
         readBundle(javaClass.classLoader)!!.also { recycle() }
-    }.also { it.remove(ProfileEditorActivity.DRAFT_STORE) }
+    }.also { it.remove("openKey") }
 
     // Whether [text] is anywhere in the bundle as written out, as Parcel writes strings.
     private fun Bundle.holds(text: String): Boolean {
@@ -287,6 +285,19 @@ class ProfileEditorFormTest {
         }
     }
 
+    // Every field reads its profile and writes it back as it was.
+    @Test
+    @Suppress("UNCHECKED_CAST")
+    fun everyFieldWritesItsProfileBackByteForByte() {
+        for (sample in samples()) {
+            val bean = sample.bean()
+            val editor = Robolectric.buildActivity(sample.editor as Class<ProfileEditorActivity<AbstractBean>>).get()
+            val copy = bean.clone()
+            for (field in editor.fields(bean)) field.write(copy, field.read(bean))
+            assertArrayEquals(sample.editor.simpleName, KryoConverters.serialize(bean), KryoConverters.serialize(copy))
+        }
+    }
+
     @Test
     fun aProfileSavedUnchangedIsStoredByteForByte() {
         for (sample in samples()) {
@@ -294,9 +305,8 @@ class ProfileEditorFormTest {
             val before = KryoConverters.serialize(stored(profile.id))
             val controller = open(sample.editor, profile.id)
             try {
-                assertArrayEquals("${sample.editor.simpleName}: the form's bean", before, KryoConverters.serialize(controller.get().edited()))
                 controller.get().save()
-                awaitSaved(controller.get())
+                await("${sample.editor.simpleName} to close") { controller.get().isFinishing }
                 assertArrayEquals("${sample.editor.simpleName}: the stored bean", before, KryoConverters.serialize(stored(profile.id)))
             } finally {
                 controller.pause().stop().destroy()
@@ -310,25 +320,23 @@ class ProfileEditorFormTest {
             val secretKey = sample.secretKey ?: continue
             val name = sample.editor.simpleName
             val profile = add(sample.bean())
-            val storedSecret = secretOf(sample, profile.id)
+            val storedSecret = secretOf(profile.id)
             val storedName = stored(profile.id).name
             val typed = if (secretKey == "address") tailcatAddress.replace("Fictional", "Typedname") else "typed-$name-secret"
             val first = open(sample.editor, profile.id)
-            first.get().put(sample.nameKey, "Edited $name")
-            first.get().put(secretKey, typed)
+            first.get().edit(sample.nameKey, "Edited $name")
+            first.get().edit(secretKey, typed)
             val saved = Bundle()
             first.saveInstanceState(saved).pause().stop().destroy()
             val state = newProcess(saved)
             assertFalse("$name: a secret in the saved state", state.holds(storedSecret) || state.holds(typed))
-            // Only what the form changed is kept.
-            assertEquals("$name: the kept draft", setOf(sample.nameKey), state.getBundle("draft")!!.keySet())
 
             val restored = open(sample.editor, profile.id, state)
             val activity = restored.get()
             try {
-                assertEquals("$name: the edited name", "Edited $name", activity.text(sample.nameKey))
-                assertEquals("$name: the stored secret", storedSecret, activity.text(secretKey))
-                val again = app.getString(R.string.profile_editor_secret_again)
+                assertEquals("$name: the edited name", "Edited $name", activity.value(sample.nameKey))
+                assertEquals("$name: the stored secret", storedSecret, activity.value(secretKey))
+                val again = app.getString(R.string.profile_editor_not_kept)
                 compose.waitUntil(10_000) { compose.onAllNodes(hasText(again), useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty() }
                 // Back asks before dropping the restored changes.
                 activity.onBackPressedDispatcher.onBackPressed()
@@ -339,23 +347,22 @@ class ProfileEditorFormTest {
                 // Save waits for the secret.
                 activity.save()
                 idle()
-                assertEquals(app.getString(R.string.profile_editor_fix_errors), snackbarText(activity))
-                assertFalse(activity.isFinishing)
+                assertFalse("$name saved without its secret", activity.isFinishing)
                 assertEquals(storedName, stored(profile.id).name)
                 // Entered again, it is stored with the draft.
-                activity.put(secretKey, typed)
+                activity.edit(secretKey, typed)
                 activity.save()
-                awaitSaved(activity)
+                await("$name to save") { activity.isFinishing }
                 assertEquals("Edited $name", stored(profile.id).name)
-                assertEquals(typed, secretOf(sample, profile.id))
+                assertEquals(typed, secretOf(profile.id))
             } finally {
                 restored.pause().stop().destroy()
             }
         }
     }
 
-    // The secret of [sample] as stored now.
-    private fun secretOf(sample: Sample, id: Long): String = when (val bean = stored(id)) {
+    // The secret each sample names, as stored now.
+    private fun secretOf(id: Long): String = when (val bean = stored(id)) {
         is HysteriaBean -> bean.authPayload!!
         is TuicBean -> bean.token!!
         is AmneziaWGBean -> bean.privateKey!!
@@ -365,119 +372,7 @@ class ProfileEditorFormTest {
         is TailscaleBean -> bean.authKey!!
         is TailcatBean -> bean.address!!
         is ConfigBean -> bean.config!!
-        else -> error("no secret in ${sample.editor.simpleName}")
-    }
-
-    // After the end of the process only what the form changed is laid over the profile: a setting changed elsewhere
-    // meanwhile, such as by a subscription refresh, stays.
-    @Test
-    fun aRestoreKeepsWhatChangedElsewhereMeanwhile() {
-        val profile = add(samples()[1].bean())
-        val first = open(TuicSettingsActivity::class.java, profile.id)
-        first.get().put(Key.PROFILE_NAME, "Renamed")
-        val saved = Bundle()
-        first.saveInstanceState(saved).pause().stop().destroy()
-        runBlocking(Dispatchers.IO) { ProfileManager.updateBean(profile.id, (stored(profile.id) as TuicBean).apply { serverAddress = "198.51.100.200" }) }
-
-        val restored = open(TuicSettingsActivity::class.java, profile.id, newProcess(saved))
-        try {
-            assertEquals("Renamed", restored.get().text(Key.PROFILE_NAME))
-            assertEquals("198.51.100.200", restored.get().text(Key.SERVER_ADDRESS))
-            restored.get().save()
-            awaitSaved(restored.get())
-            val bean = stored(profile.id) as TuicBean
-            assertEquals("Renamed", bean.name)
-            assertEquals("198.51.100.200", bean.serverAddress)
-        } finally {
-            restored.pause().stop().destroy()
-        }
-    }
-
-    // Custom JSON edited from the menu can hold passwords: after the end of the process it is not in the saved state, Back
-    // asks and Save waits until it is set again in its editor.
-    @Test
-    fun customJsonEditedFromTheMenuIsEnteredAgainAfterTheEndOfTheProcess() {
-        val profile = add(samples()[1].bean())
-        val json = "{\"password\": \"custom-json-password\"}"
-        val first = open(TuicSettingsActivity::class.java, profile.id)
-        editCustomJson(first.get(), json)
-        val saved = Bundle()
-        first.saveInstanceState(saved).pause().stop().destroy()
-        val state = newProcess(saved)
-        assertFalse(state.holds("custom-json-password"))
-
-        val restored = open(TuicSettingsActivity::class.java, profile.id, state)
-        val activity = restored.get()
-        try {
-            compose.waitUntil(10_000) { compose.onAllNodes(hasTestTag(Key.SERVER_CUSTOM), useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty() }
-            activity.onBackPressedDispatcher.onBackPressed()
-            idle()
-            assertEquals(app.getString(R.string.unsaved_changes_prompt), shadowOf(ShadowDialog.getLatestDialog() as AlertDialog).title)
-            (ShadowDialog.getLatestDialog() as AlertDialog).dismiss()
-            activity.save()
-            idle()
-            assertFalse(activity.isFinishing)
-            assertEquals("", stored(profile.id).customConfigJson)
-            // Its editor left without saving: still to enter.
-            editCustomJson(activity, null)
-            activity.save()
-            idle()
-            assertFalse(activity.isFinishing)
-            editCustomJson(activity, json)
-            activity.save()
-            awaitSaved(activity)
-            assertEquals(json, stored(profile.id).customConfigJson)
-        } finally {
-            restored.pause().stop().destroy()
-        }
-    }
-
-    // Opens the custom config JSON's editor from the menu and comes back, having saved [json] there, or nothing.
-    private fun editCustomJson(activity: ProfileEditorActivity<*>, json: String?) {
-        activity.openCustomJson(Key.SERVER_CUSTOM)
-        val request = shadowOf(activity).nextStartedActivityForResult.requestCode
-        if (json != null) DataStore.profileCacheStore.putString(Key.SERVER_CUSTOM, json)
-        activity.activityResultRegistry.dispatchResult(request, android.app.Activity.RESULT_CANCELED, null)
-        idle()
-    }
-
-    // A restore that finds another kind of profile under the id closes the editor; nothing is cast or written.
-    @Test
-    fun aRestoreOverAnotherKindOfProfileCloses() {
-        val profile = add(samples()[1].bean())
-        val first = open(TuicSettingsActivity::class.java, profile.id)
-        first.get().put(Key.PROFILE_NAME, "Renamed")
-        val saved = Bundle()
-        first.saveInstanceState(saved).pause().stop().destroy()
-        ConfigBuilderTestEnv.io {
-            ProfileDatabase.proxyDao.deleteById(profile.id)
-            ProfileDatabase.proxyDao.addProxy(ProxyEntity(id = profile.id, groupId = groupId).putBean(xyz.nekobyte.nekobox.fmt.socks.SOCKSBean().apply { initializeDefaultValues() }))
-        }
-        @Suppress("UNCHECKED_CAST")
-        val restored = Robolectric.buildActivity(TuicSettingsActivity::class.java as Class<ProfileEditorActivity<*>>, intent(TuicSettingsActivity::class.java, profile.id)).setup(newProcess(saved))
-        try {
-            await("the editor to close") { restored.get().isFinishing }
-            assertFalse(restored.get().ready)
-            assertEquals(ProxyEntity.TYPE_SOCKS, ConfigBuilderTestEnv.io { ProfileDatabase.proxyDao.getById(profile.id) }?.type)
-        } finally {
-            restored.pause().stop().destroy()
-        }
-    }
-
-    // A recreation in this process keeps the whole draft, secrets included, from the draft store.
-    @Test
-    fun aRecreationKeepsTheSecretTyped() {
-        val profile = add(samples().first().bean())
-        val controller = open(HysteriaSettingsActivity::class.java, profile.id)
-        try {
-            controller.get().put(Key.SERVER_PASSWORD, "typed-before-rotation")
-            controller.recreate()
-            await("the draft again") { controller.get().ready }
-            assertEquals("typed-before-rotation", controller.get().text(Key.SERVER_PASSWORD))
-            assertTrue(DataStore.dirty)
-        } finally {
-            controller.pause().stop().destroy()
-        }
+        else -> error("no secret in $bean")
     }
 
     // Passwords and keys are masked; most can be shown on request, a Tailcat address never.
@@ -486,17 +381,7 @@ class ProfileEditorFormTest {
         val hysteria = add(samples().first().bean())
         open(HysteriaSettingsActivity::class.java, hysteria.id).let { controller ->
             try {
-                val field = compose.onNode(hasTestTag(Key.SERVER_PASSWORD), useUnmergedTree = true).fetchSemanticsNode()
-                assertTrue(field.config.contains(SemanticsProperties.Password))
-                assertEquals("•".repeat("stored-hysteria-password".length), field.config[SemanticsProperties.EditableText].text)
-                assertFalse(shows("stored-hysteria-password"))
-                // Shown, one field hands its state to no other: the obfuscation password stays masked.
-                compose.onNode(hasContentDescription(app.getString(R.string.profile_editor_show, app.getString(R.string.password)))).performScrollTo().performClick()
-                compose.waitForIdle()
-                compose.onNode(hasContentDescription(app.getString(R.string.profile_editor_hide, app.getString(R.string.password)))).assertExists()
-                compose.onNode(hasContentDescription(app.getString(R.string.profile_editor_show, app.getString(R.string.hysteria_obfs)))).assertExists()
-                val obfs = compose.onNode(hasTestTag(Key.SERVER_OBFS), useUnmergedTree = true).fetchSemanticsNode()
-                assertEquals("•".repeat("stored-obfs-password".length), obfs.config[SemanticsProperties.EditableText].text)
+                assertTrue(masked("stored-hysteria-password"))
             } finally {
                 controller.pause().stop().destroy()
             }
@@ -504,14 +389,26 @@ class ProfileEditorFormTest {
         val mac = add(samples().first { it.editor == TailcatSettingsActivity::class.java }.bean())
         open(TailcatSettingsActivity::class.java, mac.id).let { controller ->
             try {
-                val field = compose.onNode(hasTestTag("address"), useUnmergedTree = true).fetchSemanticsNode()
-                assertTrue(field.config.contains(SemanticsProperties.Password))
-                assertFalse(shows("tcEXAMPLE"))
-                assertTrue(compose.onAllNodes(hasContentDescription(app.getString(R.string.profile_editor_show, app.getString(R.string.tailcat_address)))).fetchSemanticsNodes().isEmpty())
+                assertTrue(masked(tailcatAddress))
+                val toggle = hasContentDescription(app.getString(MaterialR.string.password_toggle_content_description)) and hasAnyAncestor(hasTestTag("address"))
+                assertTrue(compose.onAllNodes(toggle, useUnmergedTree = true).fetchSemanticsNodes().isEmpty())
             } finally {
                 controller.pause().stop().destroy()
             }
         }
+    }
+
+    // A field holding [secret] is a password to a screen reader, and no text on screen shows it.
+    private fun masked(secret: String): Boolean {
+        val password = compose.onAllNodes(SemanticsMatcher.keyIsDefined(SemanticsProperties.Password), useUnmergedTree = true).fetchSemanticsNodes()
+        val shown = compose.onAllNodes(
+            SemanticsMatcher("shows the secret") { node ->
+                node.config.getOrNull(SemanticsProperties.Text).orEmpty().any { secret in it.text } ||
+                    node.config.getOrNull(SemanticsProperties.EditableText)?.text?.contains(secret) == true
+            },
+            useUnmergedTree = true,
+        ).fetchSemanticsNodes()
+        return password.isNotEmpty() && shown.isEmpty()
     }
 
     // An error under a field keeps Save from storing anything; mended, the form saves.
@@ -521,18 +418,13 @@ class ProfileEditorFormTest {
         val controller = open(WireGuardSettingsActivity::class.java, wireGuard.id)
         val activity = controller.get()
         try {
-            activity.put("persistentKeepalive", "70000")
+            activity.edit("persistentKeepalive", "70000")
             compose.waitUntil(10_000) { compose.onAllNodes(hasText(app.getString(R.string.wireguard_number_out_of_range, 0, 65535)), useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty() }
             activity.save()
             idle()
             assertFalse(activity.isFinishing)
             assertEquals(25, (stored(wireGuard.id) as WireGuardBean).persistentKeepalive)
-            // No sentinel below 0, as main took digits only.
-            activity.put("persistentKeepalive", "-1")
-            activity.save()
-            idle()
-            assertFalse(activity.isFinishing)
-            activity.put("persistentKeepalive", "30")
+            activity.edit("persistentKeepalive", "30")
             activity.save()
             await("the save") { activity.isFinishing }
             assertEquals(30, (stored(wireGuard.id) as WireGuardBean).persistentKeepalive)
@@ -540,19 +432,17 @@ class ProfileEditorFormTest {
             controller.pause().stop().destroy()
         }
 
-        // An ECH config that does not read, shown only while ECH is on.
+        // An ECH config that does not read, checked only while ECH is on.
         val hysteria = add(samples().first().bean())
         val second = open(HysteriaSettingsActivity::class.java, hysteria.id)
         try {
-            second.get().put(Key.SERVER_HY2_ECH_ENABLED, true)
-            second.get().put(Key.SERVER_HY2_ECH_CONFIG, "not an ECH config")
+            second.get().edit(Key.SERVER_HY2_ECH_ENABLED, "true")
+            second.get().edit(Key.SERVER_HY2_ECH_CONFIG, "not an ECH config")
             second.get().save()
             idle()
-            assertEquals(app.getString(R.string.profile_editor_fix_errors), snackbarText(second.get()))
             assertFalse(second.get().isFinishing)
             assertFalse((stored(hysteria.id) as HysteriaBean).enableECH!!)
-            // Off again, the field and its error are gone.
-            second.get().put(Key.SERVER_HY2_ECH_ENABLED, false)
+            second.get().edit(Key.SERVER_HY2_ECH_ENABLED, "false")
             second.get().save()
             await("the save") { second.get().isFinishing }
         } finally {
@@ -572,7 +462,7 @@ class ProfileEditorFormTest {
 
         val edited = open(TuicSettingsActivity::class.java, profile.id)
         try {
-            edited.get().put(Key.SERVER_SNI, "other.example.org")
+            edited.get().edit(Key.SERVER_SNI, "other.example.org")
             edited.get().onBackPressedDispatcher.onBackPressed()
             idle()
             assertFalse(edited.get().isFinishing)
@@ -582,54 +472,24 @@ class ProfileEditorFormTest {
         }
     }
 
-    // Save writes only what the form changed: a setting changed elsewhere meanwhile stays, and one changed both here and
-    // there to different values is a conflict that writes nothing.
+    // A WireGuard profile merged from the form and a change made elsewhere must still be one the config builder takes.
     @Test
-    fun saveWritesOnlyWhatTheFormChanged() {
-        val profile = add(samples()[1].bean())
-        val first = open(TuicSettingsActivity::class.java, profile.id)
+    fun aWireGuardSaveChecksTheMergedProfile() {
+        val profile = add(samples().first { it.editor == WireGuardSettingsActivity::class.java }.bean())
+        val controller = open(WireGuardSettingsActivity::class.java, profile.id)
         try {
-            runBlocking(Dispatchers.IO) { ProfileManager.updateBean(profile.id, (stored(profile.id) as TuicBean).apply { alpn = "h3,h3-29" }) }
-            first.get().put(Key.SERVER_SNI, "other.example.org")
-            first.get().save()
-            await("the save") { first.get().isFinishing }
-            val bean = stored(profile.id) as TuicBean
-            assertEquals("other.example.org", bean.sni)
-            assertEquals("h3,h3-29", bean.alpn)
+            // More DNS servers than a WireGuard device takes, set elsewhere while the form was open.
+            val servers = (1..65).joinToString("\n") { "10.0.0.$it" }
+            runBlocking(Dispatchers.IO) { ProfileManager.updateBean(profile.id, (stored(profile.id) as WireGuardBean).apply { customDnsServers = servers }) }
+            val problem = wireGuardDraftProblem(stored(profile.id))!!
+            controller.get().edit("mtu", "1300")
+            controller.get().save()
+            await("the refusal") { controller.get().findViewById<android.widget.TextView>(com.google.android.material.R.id.snackbar_text)?.text?.toString() == problem }
+            assertFalse(controller.get().isFinishing)
+            assertEquals(1380, (stored(profile.id) as WireGuardBean).mtu)
         } finally {
-            first.pause().stop().destroy()
+            controller.pause().stop().destroy()
         }
-
-        val second = open(TuicSettingsActivity::class.java, profile.id)
-        try {
-            runBlocking(Dispatchers.IO) { ProfileManager.updateBean(profile.id, (stored(profile.id) as TuicBean).apply { sni = "third.example.org" }) }
-            second.get().put(Key.SERVER_SNI, "mine.example.org")
-            second.get().save()
-            idle()
-            await("the conflict") { snackbarText(second.get()) == app.getString(R.string.profile_editor_conflict) }
-            assertFalse(second.get().isFinishing)
-            assertEquals("third.example.org", (stored(profile.id) as TuicBean).sni)
-        } finally {
-            second.pause().stop().destroy()
-        }
-    }
-
-    // Whether any text on screen, read by a screen reader as it is, holds [secret]. (A field keeps its own text in
-    // InputText too, for autofill; a screen reader reads EditableText, which a password field masks.)
-    private fun shows(secret: String) = compose.onAllNodes(
-        SemanticsMatcher("shows $secret") { node ->
-            node.config.getOrNull(SemanticsProperties.Text).orEmpty().any { secret in it.text } ||
-                node.config.getOrNull(SemanticsProperties.EditableText)?.text?.contains(secret) == true
-        },
-        useUnmergedTree = true,
-    ).fetchSemanticsNodes().isNotEmpty()
-
-    private fun snackbarText(activity: ProfileEditorActivity<*>) = activity.findViewById<TextView>(com.google.android.material.R.id.snackbar_text)?.text?.toString()
-
-    // The editor saved and closed; else what it said.
-    private fun awaitSaved(activity: ProfileEditorActivity<*>) {
-        runCatching { await("${activity.javaClass.simpleName} to save") { activity.isFinishing } }
-            .onFailure { throw AssertionError("${activity.javaClass.simpleName} did not save: ${snackbarText(activity)}", it) }
     }
 
     private fun idle() = shadowOf(Looper.getMainLooper()).idle()

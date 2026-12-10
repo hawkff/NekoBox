@@ -49,7 +49,9 @@
             app:title="@string/tailcat_exit_rule" />
     </PreferenceCategory>
 
-    <PreferenceCategory app:title="@string/more_options">
+    <PreferenceCategory
+        app:key="tailcatMore"
+        app:title="@string/more_options">
         <EditTextPreference
             app:icon="@drawable/ic_cloud"
             app:key="derpMapUrl"

@@ -1,12 +1,13 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <!-- The profile editors' form. %1$s is the field's name. -->
-    <string name="profile_editor_show">Show %1$s</string>
-    <string name="profile_editor_hide">Hide %1$s</string>
-    <string name="profile_editor_number">Enter a whole number</string>
-    <string name="profile_editor_secret_again">Not kept when the app was closed: enter it again</string>
-    <string name="profile_editor_fix_errors">Fix the marked fields first</string>
-    <string name="profile_editor_conflict">This profile was changed elsewhere meanwhile, so nothing was saved</string>
+    <!-- Profile editor form -->
+    <string name="profile_editor_sentence">%1$s server at %2$s</string>
+    <string name="profile_editor_port_invalid">Enter a port from 1 to 65535</string>
+    <string name="profile_editor_number_invalid">Enter a whole number</string>
+    <string name="profile_editor_not_kept">Not kept while the app was closed. Enter it again</string>
+    <string name="profile_editor_conflict">This profile was changed elsewhere meanwhile. Close it and open it again to edit it</string>
+    <string name="profile_editor_custom_not_kept">%s was not kept while the app was closed. Set it again from the menu</string>
+    <string name="profile_editor_replaced">This profile was replaced by another meanwhile</string>
     <string name="chain_hop_replace">Replace</string>
     <string name="chain_hop_remove">Remove from the chain</string>
     <string name="chain_hops">Hops</string>

@@ -233,6 +233,8 @@ class ConfigEditActivity : ThemedActivity() {
             } else {
                 DataStore.profileCacheStore.putString(key, it)
             }
+            // Saved, not just left: the caller takes the text.
+            setResult(RESULT_OK)
             finish()
         }
     }

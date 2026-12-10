@@ -89,7 +89,7 @@ class TailcatSettingsActivityTest {
     @Test
     fun saveRefusesABadAddressAndStoresNothing() {
         open()
-        DataStore.profileCacheStore.putString("address", "tc-not-an-address")
+        controller.get().edit("address", "tc-not-an-address")
         save()
         awaitSnackbar(app.getString(R.string.tailcat_address_invalid))
         assertTrue(tailcatProfiles().isEmpty())
@@ -100,9 +100,9 @@ class TailcatSettingsActivityTest {
     fun saveRefusesAnAppListedInAnotherTailcatProfile() {
         stored("Mac", "test.ssh")
         open()
-        DataStore.profileCacheStore.putString("address", address)
+        controller.get().edit("address", address)
         // Not the same package, but the same UID: allowing one allows both.
-        DataStore.routePackages = "test.term\ntest.shared"
+        controller.get().edit("apps", "test.term\ntest.shared")
         save()
         awaitSnackbar(app.getString(R.string.tailcat_app_conflict, "test.shared", "Mac"))
         assertEquals(1, tailcatProfiles().size)
@@ -113,8 +113,8 @@ class TailcatSettingsActivityTest {
     fun saveRefusesAPaddedPackageThatAnotherProfileLists() {
         stored("Mac", "test.ssh")
         open()
-        DataStore.profileCacheStore.putString("address", address)
-        DataStore.routePackages = "test.term\n test.ssh "
+        controller.get().edit("address", address)
+        controller.get().edit("apps", "test.term\n test.ssh ")
         save()
         awaitSnackbar(app.getString(R.string.tailcat_app_conflict, "test.ssh", "Mac"))
         assertEquals(1, tailcatProfiles().size)
@@ -124,11 +124,11 @@ class TailcatSettingsActivityTest {
     @Test
     fun theAddressFieldIsMaskedWithoutReveal() {
         open()
-        DataStore.profileCacheStore.putString("address", address)
+        controller.get().edit("address", address)
         idle()
         val field = compose.onNode(hasTestTag("address"), useUnmergedTree = true).fetchSemanticsNode()
         assertTrue(field.config.contains(SemanticsProperties.Password))
-        assertTrue(compose.onAllNodes(hasTestTag("address") and hasAnyDescendant(hasContentDescription(app.getString(R.string.profile_editor_show, app.getString(R.string.tailcat_address))))).fetchSemanticsNodes().isEmpty())
+        assertTrue(compose.onAllNodes(hasTestTag("address") and hasAnyDescendant(hasContentDescription(app.getString(com.google.android.material.R.string.password_toggle_content_description)))).fetchSemanticsNodes().isEmpty())
         assertEquals(null, field.config.getOrNull(SemanticsActions.CopyText))
     }
 
@@ -137,11 +137,11 @@ class TailcatSettingsActivityTest {
     fun changesSurviveRecreationAndTheExitRuleSavesThemFirst() {
         val mac = stored("Mac", "test.ssh", exitNode = true)
         open(mac.id)
-        DataStore.routePackages = "test.term"
-        await("the change to count") { DataStore.dirty }
+        controller.get().edit("apps", "test.term")
+        idle()
         controller.recreate()
         await("the form again") { controller.get().ready }
-        assertTrue(DataStore.dirty)
+        assertEquals("test.term", controller.get().value("apps"))
         click("tailcatExitRule")
         await("the profile to be stored") { (tailcatProfiles().single().requireBean() as TailcatBean).apps == listOf("test.term") }
         var started: Intent? = null
@@ -184,7 +184,7 @@ class TailcatSettingsActivityTest {
         open(mac.id)
         val revoked = (tailcatProfiles().single().requireBean() as TailcatBean).clone().apply { apps = listOf("test.ssh") }
         runBlocking(Dispatchers.IO) { ProfileManager.updateBean(mac.id, revoked) }
-        DataStore.profileCacheStore.putString("name", "Mac 2")
+        controller.get().edit("name", "Mac 2")
         save()
         await("the editor to open again") { controller.get().isFinishing }
         val bean = tailcatProfiles().single().requireBean() as TailcatBean
@@ -195,10 +195,10 @@ class TailcatSettingsActivityTest {
     @Test
     fun aGoodProfileIsStoredWithItsAppsAndKey() {
         open()
-        DataStore.profileCacheStore.putString("address", address)
-        DataStore.routePackages = "test.term"
+        controller.get().edit("address", address)
+        controller.get().edit("apps", "test.term")
         click("tailcatKey")
-        await("the key to be made") { DataStore.profileCacheStore.getString("clientPrivateKey").orEmpty().isNotEmpty() }
+        await("the key to be made") { controller.get().value("clientPrivateKey").orEmpty().isNotEmpty() }
         save()
         await("the profile to be stored") { tailcatProfiles().isNotEmpty() }
         val bean = tailcatProfiles().single().requireBean() as TailcatBean
@@ -216,7 +216,7 @@ class TailcatSettingsActivityTest {
         assertFalse(exists("tailcatKeyRemove"))
 
         click("tailcatKey")
-        await("the key to be made") { DataStore.profileCacheStore.getString("clientPublicKey").orEmpty().isNotEmpty() }
+        await("the key to be made") { controller.get().value("clientPublicKey").orEmpty().isNotEmpty() }
         assertTrue(shows("tailcatKey", app.getString(R.string.tailcat_key)))
         assertTrue(shows("tailcatKey", "nodekey:" + "2".repeat(64)))
         assertTrue(exists("tailcatKeyRemove"))
@@ -228,8 +228,8 @@ class TailcatSettingsActivityTest {
         val dialog = ShadowDialog.getLatestDialog() as AlertDialog
         dialog.getButton(DialogInterface.BUTTON_POSITIVE).performClick()
         idle()
-        assertEquals("", DataStore.profileCacheStore.getString("clientPrivateKey"))
-        assertEquals("", DataStore.profileCacheStore.getString("clientPublicKey"))
+        assertEquals("", controller.get().value("clientPrivateKey"))
+        assertEquals("", controller.get().value("clientPublicKey"))
         assertTrue(shows("tailcatKey", app.getString(R.string.tailcat_key_create)))
         assertFalse(exists("tailcatKeyRemove"))
     }
@@ -239,7 +239,7 @@ class TailcatSettingsActivityTest {
         open()
         assertFalse(exists("exitDns"))
         click("exitNode")
-        assertTrue(DataStore.profileCacheStore.getBoolean("exitNode", false))
+        assertTrue(controller.get().value("exitNode").toBoolean())
         assertTrue(exists("exitDns"))
         click("exitNode")
         assertFalse(exists("exitDns"))
@@ -248,7 +248,7 @@ class TailcatSettingsActivityTest {
     @Test
     fun everyControlHasANameAndTheAddressIsNeverShown() {
         open()
-        DataStore.profileCacheStore.putString("address", address)
+        controller.get().edit("address", address)
         idle()
         val controls = compose.onAllNodes(hasClickActionOrToggle(), useUnmergedTree = false).fetchSemanticsNodes()
         assertTrue(controls.size > 5)

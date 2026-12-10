@@ -44,9 +44,10 @@ class TailscaleStatusBoundaryTest {
         val editor = source("profile/TailscaleSettingsActivity")
         assertTrue(editor.contains("ProfileManager.saveTailscaleNode("))
         assertFalse(editor.contains("ProfileManager.updateProfile("))
-        assertTrue(editor.contains("refreshingExit"))
-        assertTrue(editor.contains("exitEdited = true"))
-        assertTrue(editor.contains("super.saveAndExit()"))
+        // The stored exit node is taken while the form leaves it alone; only an edited one is saved as edited.
+        assertTrue(editor.contains("refresh(EXIT_NODE, refreshed.exit)"))
+        assertTrue(editor.contains("val exitEdited = values[EXIT_NODE] != original[EXIT_NODE]"))
+        assertTrue(editor.contains("override suspend fun updateStored("))
         assertTrue(editor.contains("NekoBox.stopService()"))
     }
 }

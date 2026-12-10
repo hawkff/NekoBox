@@ -25,11 +25,14 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
@@ -39,9 +42,13 @@ import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.lifecycleScope
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withContext
 import xyz.nekobyte.nekobox.Key
 import xyz.nekobyte.nekobox.R
 import xyz.nekobyte.nekobox.database.DataStore
@@ -53,12 +60,12 @@ import xyz.nekobyte.nekobox.fmt.internal.chainContains
 import xyz.nekobyte.nekobox.fmt.internal.chainHops
 import xyz.nekobyte.nekobox.fmt.socks.SOCKSBean
 import xyz.nekobyte.nekobox.ktx.byteCount
-import xyz.nekobyte.nekobox.ktx.onMainDispatcher
-import xyz.nekobyte.nekobox.ktx.runOnDefaultDispatcher
 import xyz.nekobyte.nekobox.ui.ProfileSelectActivity
 import xyz.nekobyte.nekobox.ui.compose.EditorNote
 import xyz.nekobyte.nekobox.ui.compose.EditorSection
 import xyz.nekobyte.nekobox.ui.compose.ProfileEditorActivity
+import xyz.nekobyte.nekobox.ui.compose.ProfileField
+import xyz.nekobyte.nekobox.ui.compose.textField
 
 // An earlier TCP-only proxy can carry encapsulated UDP, so only the exit's capability is
 // definitive here. Other hints leave the requirements between hops conditional.
@@ -78,130 +85,70 @@ internal fun chainUdpHint(hops: List<ProxyEntity>): Int {
     }
 }
 
-class ChainSettingsActivity : ProfileEditorActivity<ChainBean>() {
+/**
+ * A chain: its name, and its hops, the profiles a connection goes through in order. The hops are a field of the draft
+ * no schema row shows ([HOPS], the profile ids); the form lists them after the name with the order, DNS and UDP hint.
+ */
+class ChainSettingsActivity : ProfileEditorActivity<ChainBean>(R.xml.name_preferences) {
 
-    override fun createEntity() = ChainBean()
+    override fun createBean() = ChainBean()
 
-    override val schema = R.xml.name_preferences
     override val editorTitle = R.string.chain_settings
-    override val draftKeys = setOf(Key.SERVER_PROTOCOL)
 
-    // The hops on screen, made from the draft (DataStore.serverProtocol), the one source of the hops while the editor is
-    // open; every edit writes the draft at once, on the main thread.
-    val proxyList = mutableStateListOf<ProxyEntity>()
+    override fun fields(bean: ChainBean) = listOf(
+        textField(Key.PROFILE_NAME, ChainBean::name),
+        ProfileField<ChainBean>(HOPS, { it.proxies.orEmpty().joinToString(",") }, { chain, text -> chain.proxies = ids(text) }),
+    )
 
-    // The open whose draft this editor edits, kept across a recreation.
-    @Volatile
-    private var draft = ""
+    override fun sentence(values: Map<String, String>): String? = null
+
+    // The hops' profiles read so far, by id, to show them.
+    private val profiles = mutableStateMapOf<Long, ProxyEntity>()
 
     // The hop a pick replaces (its place, from 1), or 0 to add one; kept across a recreation while the picker is open.
     private var replacing = 0
 
-    private var hint by mutableStateOf("")
-    private var hintGeneration = 0
-
-    // Whether the shared draft is still this editor's: no other open has claimed it since (an open claims it before it
-    // writes anything into it).
-    private fun ownsDraft() = draft == draftOpen && DataStore.editingId == draftId
-
-    override suspend fun saveAndExit() {
-        // The draft as this editor owns it, taken on the main thread, where every open claims it and every edit happens;
-        // nothing is stored once another open owns it.
-        val owned = onMainDispatcher {
-            if (ownsDraft()) Triple(DataStore.editingId, DataStore.editingGroup, ChainBean().apply { serialize() }) else null
-        } ?: return onMainDispatcher { finish() }
-        val (id, group, edited) = owned
-        store(id, group) {
-            name = edited.name
-            proxies = edited.proxies
-            initializeDefaultValues()
-        }
-    }
-
     override fun onCreate(savedInstanceState: Bundle?) {
-        draft = savedInstanceState?.getString(DRAFT_OPEN).orEmpty()
         replacing = savedInstanceState?.getInt(REPLACING) ?: 0
-        // A fresh open, or one whose process ended (its draft with it), loads the hops again: it claims the draft first.
-        if (savedInstanceState?.getString(DRAFT_STORE) != DataStore.profileCacheStoreId) claimDraft()
         super.onCreate(savedInstanceState)
     }
 
     override fun onSaveInstanceState(outState: Bundle) {
         super.onSaveInstanceState(outState)
-        outState.putString(DRAFT_OPEN, draft)
         outState.putInt(REPLACING, replacing)
     }
 
-    private fun storeHops() {
-        DataStore.serverProtocol = proxyList.joinToString(",") { it.id.toString() }
-    }
-
-    // An open claims the draft on the main thread before anything is written into it: from then on an older editor's
-    // picked hop or Save leaves it alone.
-    private fun claimDraft() = synchronized(draftProfiles) {
-        draftProfiles.clear()
-        draftHopsUnread = false
-        draftId = intent.getLongExtra(ProfileSettingsActivity.EXTRA_PROFILE_ID, 0L)
-        draftOpen = "$draftId:${++opens}"
-        draft = draftOpen
-    }
-
-    // An open, off the main thread: the stored hops into the draft, and their profiles into memory to show them, while
-    // this open still owns it.
-    override fun ChainBean.init() {
-        val profiles = ProfileManager.getProfiles(proxies!!)
-        synchronized(draftProfiles) {
-            if (draft != draftOpen) return
-            DataStore.profileName = name!!
-            DataStore.serverProtocol = proxies!!.joinToString(",")
-            draftHopsUnread = profiles == null
-            profiles?.forEach { draftProfiles[it.id] = it }
+    // The hops' profiles are read once the draft shows. A hop whose profile was deleted is not shown, and leaves the
+    // draft: Save stores the hops on screen.
+    override fun loaded(bean: ChainBean) {
+        lifecycleScope.launch {
+            val hops = ids(value(HOPS).orEmpty())
+            val read = withContext(Dispatchers.IO) { ProfileManager.getProfiles(hops) } ?: return@launch
+            read.forEach { profiles[it.id] = it }
+            val shown = hops.filter { it in profiles }
+            if (shown != hops) edit(HOPS, shown.joinToString(","))
         }
     }
 
-    // After the end of the process: the hops picked before it are read too.
-    override suspend fun restored() {
-        val ids = DataStore.serverProtocol.split(",").mapNotNull { it.trim().toLongOrNull() }
-        val missing = synchronized(draftProfiles) { ids.filter { it !in draftProfiles } }
-        if (missing.isEmpty()) return
-        val profiles = ProfileManager.getProfiles(missing)
-        synchronized(draftProfiles) {
-            if (draft != draftOpen) return
-            if (profiles == null) draftHopsUnread = true else profiles.forEach { draftProfiles[it.id] = it }
-        }
-    }
+    /** The hops as the draft holds them. */
+    fun hops() = ids(value(HOPS).orEmpty())
 
-    // The draft's hops on screen, from memory, at once. A draft another editor has replaced is gone: the editor closes.
-    override fun onReady() {
-        val (hops, unread) = synchronized(draftProfiles) {
-            if (!ownsDraft()) return finish()
-            DataStore.serverProtocol.split(",").mapNotNull { it.trim().toLongOrNull()?.let { id -> draftProfiles[id] } } to draftHopsUnread
-        }
-        proxyList.clear()
-        proxyList.addAll(hops)
-        // A hop whose profile was deleted is not shown, and leaves the draft too, all of them included: Save stores the
-        // hops on screen. Hops whose profiles could not be read stay in the draft.
-        if (!unread) storeHops()
-        updateHint()
-    }
+    /** Moves the hop at [from] to [to], places in the list from 0. */
+    fun moveHop(from: Int, to: Int) = setHops(hops().toMutableList().apply { add(to, removeAt(from)) })
 
-    override fun ChainBean.serialize() {
-        name = DataStore.profileName
-        proxies = DataStore.serverProtocol.split(",").mapNotNull { it.trim().toLongOrNull() }
-        initializeDefaultValues()
+    fun removeHop(index: Int) = setHops(hops().toMutableList().apply { removeAt(index) })
+
+    private fun setHops(hops: List<Long>) = edit(HOPS, hops.joinToString(","))
+
+    // Picks a profile to add as a hop ([place] 0), or to take the hop's place at [place], from 1.
+    private fun pick(place: Int, selected: ProxyEntity? = null) {
+        if (!ready) return
+        replacing = place
+        selectProfileForAdd.launch(Intent(this, ProfileSelectActivity::class.java).apply { selected?.let { putExtra(ProfileSelectActivity.EXTRA_SELECTED, it) } })
     }
 
     // Hop order plus the two things chaining does not change by itself: which side resolves destination names and whether
-    // UDP survives the exit hop. Only the latest edit may write the hint; an older lookup that finishes late is dropped.
-    private fun updateHint() {
-        val hops = proxyList.toList()
-        val generation = ++hintGeneration
-        runOnDefaultDispatcher {
-            val text = hintText(hops)
-            onMainDispatcher { if (generation == hintGeneration) hint = text }
-        }
-    }
-
+    // UDP survives the exit hop.
     private fun hintText(hops: List<ProxyEntity>): String {
         if (hops.isEmpty()) return getString(R.string.chain_hint_empty)
         // The group's front proxy is dialed first and its landing proxy last, as in the config builder; a nested chain is
@@ -224,37 +171,14 @@ class ChainSettingsActivity : ProfileEditorActivity<ChainBean>() {
         ).joinToString("\n")
     }
 
-    /** Moves the hop at [from] to [to], places in the list from 0; nothing once another open owns the draft. */
-    fun moveHop(from: Int, to: Int) {
-        if (saving || !ownsDraft()) return
-        proxyList.add(to, proxyList.removeAt(from))
-        hopsChanged()
-    }
-
-    fun removeHop(index: Int) {
-        if (saving || !ownsDraft()) return
-        proxyList.removeAt(index)
-        hopsChanged()
-    }
-
-    private fun hopsChanged() {
-        storeHops()
-        DataStore.dirty = true
-        updateHint()
-    }
-
-    // Picks a profile to add as a hop ([place] 0), or to take the hop's place at [place], from 1.
-    private fun pick(place: Int, selected: ProxyEntity? = null) = whenReady {
-        if (saving) return@whenReady
-        replacing = place
-        selectProfileForAdd.launch(Intent(this, ProfileSelectActivity::class.java).apply { selected?.let { putExtra(ProfileSelectActivity.EXTRA_SELECTED, it) } })
-    }
-
     @Composable
-    override fun Footer() {
+    override fun Footer(values: Map<String, String>) {
+        val hops = ids(values[HOPS].orEmpty()).mapNotNull { profiles[it] }
+        var hint by remember { mutableStateOf("") }
+        LaunchedEffect(hops) { hint = withContext(Dispatchers.IO) { hintText(hops) } }
         EditorNote(hint, Modifier.padding(top = 16.dp).testTag(CHAIN_HINT))
         EditorSection(stringResource(R.string.chain_hops))
-        proxyList.forEachIndexed { index, hop -> Hop(index, hop) }
+        hops.forEachIndexed { index, hop -> key(index, hop.id) { Hop(index, hop, hops.lastIndex) } }
         TextButton({ pick(0) }, Modifier.padding(top = 4.dp).testTag(CHAIN_ADD)) {
             Icon(painterResource(R.drawable.ic_add), null, Modifier.size(18.dp))
             Spacer(Modifier.width(8.dp))
@@ -264,8 +188,7 @@ class ChainSettingsActivity : ProfileEditorActivity<ChainBean>() {
 
     // A hop: a tap picks another profile in its place; its menu moves or removes it, as do a screen reader's actions.
     @Composable
-    private fun Hop(index: Int, hop: ProxyEntity) {
-        val last = proxyList.lastIndex
+    private fun Hop(index: Int, hop: ProxyEntity, last: Int) {
         val up = stringResource(R.string.move_up)
         val down = stringResource(R.string.move_down)
         val remove = stringResource(R.string.chain_hop_remove)
@@ -314,51 +237,48 @@ class ChainSettingsActivity : ProfileEditorActivity<ChainBean>() {
         }
     }
 
-    // A picked hop goes into the draft at once, on the main thread, and only while the draft is still this editor's:
-    // another open may have claimed it since the picker did.
+    // A picked hop goes into the draft, at once or, when the screen was rebuilt meanwhile, once its draft shows.
     val selectProfileForAdd =
         registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { (resultCode, data) ->
-            if (resultCode != Activity.RESULT_OK || !ready || !ownsDraft()) return@registerForActivityResult
+            if (resultCode != Activity.RESULT_OK) return@registerForActivityResult
             val id = data?.getLongExtra(ProfileSelectActivity.EXTRA_PROFILE_ID, 0L) ?: return@registerForActivityResult
-            val chainId = DataStore.editingId
-            // shortcut: reads on the main thread, bounded by the chain's nesting depth; move off-thread with a pending-pick state if deep chains cause ANRs.
-            // A hop may not be this chain or contain it at any depth: that is the loop the config builder rejects.
-            val (profile, allowed) = runBlocking(Dispatchers.IO) { ProfileManager.getProfile(id)?.let { it to !chainContains(it, chainId) } }
-                ?: return@registerForActivityResult
-            if (!allowed) {
-                MaterialAlertDialogBuilder(this).setTitle(R.string.circular_reference)
-                    .setMessage(R.string.circular_reference_sum)
-                    .setPositiveButton(android.R.string.ok, null).show()
-                return@registerForActivityResult
-            }
-            synchronized(draftProfiles) { draftProfiles[profile.id] = profile }
-            if (replacing != 0 && replacing <= proxyList.size) {
-                proxyList[replacing - 1] = profile
+            if (ready) {
+                picked(id)
             } else {
-                proxyList.add(profile)
+                lifecycleScope.launch {
+                    snapshotFlow { ready }.first { it }
+                    picked(id)
+                }
             }
-            hopsChanged()
         }
 
+    private fun picked(id: Long) {
+        // shortcut: reads on the main thread, bounded by the chain's nesting depth; move off-thread with a pending-pick state if deep chains cause ANRs.
+        // A hop may not be this chain or contain it at any depth: that is the loop the config builder rejects.
+        val (profile, allowed) = runBlocking(Dispatchers.IO) { ProfileManager.getProfile(id)?.let { it to !chainContains(it, editingId) } } ?: return
+        if (!allowed) {
+            MaterialAlertDialogBuilder(this).setTitle(R.string.circular_reference)
+                .setMessage(R.string.circular_reference_sum)
+                .setPositiveButton(android.R.string.ok, null).show()
+            return
+        }
+        profiles[profile.id] = profile
+        val hops = hops().toMutableList()
+        if (replacing in 1..hops.size) hops[replacing - 1] = profile.id else hops += profile.id
+        setHops(hops)
+    }
+
     companion object {
-        private const val DRAFT_OPEN = "chainDraftOpen"
         private const val REPLACING = "chainReplacing"
+
+        /** The draft's key of the hops, the profile ids in order. */
+        const val HOPS = "chainHops"
 
         /** Test tags: the hint, each hop, and Add. */
         const val CHAIN_HINT = "chain_hint"
         const val CHAIN_HOP = "chain_hop"
         const val CHAIN_ADD = "chain_add"
 
-        // The open draft's hop profiles, to show them (the hop ids are in DataStore.serverProtocol), and which open the
-        // draft comes from: its profile id and the number of the open. Process memory, as the draft store is.
-        private val draftProfiles = HashMap<Long, ProxyEntity>()
-
-        // The open draft's hop profiles could not be read: none is shown, and the draft keeps its hops.
-        private var draftHopsUnread = false
-
-        @Volatile
-        private var draftOpen = ""
-        private var draftId = 0L
-        private var opens = 0L
+        private fun ids(text: String) = text.split(",").mapNotNull { it.trim().toLongOrNull() }
     }
 }

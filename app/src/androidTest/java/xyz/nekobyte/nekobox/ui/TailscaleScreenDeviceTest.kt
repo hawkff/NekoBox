@@ -326,7 +326,7 @@ class TailscaleScreenDeviceTest {
             assertEquals("restored identity", ProfileDatabase.proxyDao.getById(office)?.uuid)
             val before = ProfileDatabase.proxyDao.getById(office)!!.tailscaleBean
             // Save: refused, the editor stays open, the restored node is unchanged.
-            runBlocking { activity.saveAndExit() }
+            instrumentation.runOnMainSync { activity.save() }
             SystemClock.sleep(1_500)
             assertFalse(activity.isFinishing)
             assertEquals(before, ProfileDatabase.proxyDao.getById(office)!!.tailscaleBean)
@@ -355,9 +355,11 @@ class TailscaleScreenDeviceTest {
                     await("the stored node again") { deleteOffered(editor) }
                 }
                 val hostname = "edited-${if (recreate) "recreated" else "same"}"
-                DataStore.profileCacheStore.putString("hostname", hostname)
                 val activity = activityOf(editor)
-                runBlocking { activity.saveAndExit() }
+                instrumentation.runOnMainSync {
+                    activity.edit("hostname", hostname)
+                    activity.save()
+                }
                 await("the saved draft") { ProfileDatabase.proxyDao.getById(office)!!.tailscaleBean!!.hostname == hostname }
                 await("the editor closed") { activity.isFinishing || activity.isDestroyed }
             }
@@ -380,7 +382,7 @@ class TailscaleScreenDeviceTest {
             ActivityScenario.launch<TailscaleSettingsActivity>(Intent(context, TailscaleSettingsActivity::class.java).putExtra(ProfileSettingsActivity.EXTRA_PROFILE_ID, office)).use { editor ->
                 await("the stored node") { deleteOffered(editor) }
                 val before = ProfileDatabase.proxyDao.getById(office)!!.uuid
-                DataStore.profileCacheStore.putString("hostname", "edited-during-reset")
+                editor.onActivity { it.edit("hostname", "edited-during-reset") }
                 resetIdentity(editor)
                 assertTrue(entered.await(20, TimeUnit.SECONDS))
                 editor.recreate()
@@ -394,7 +396,7 @@ class TailscaleScreenDeviceTest {
                     seen == marker
                 }
                 val activity = activityOf(editor)
-                runBlocking { activity.saveAndExit() }
+                instrumentation.runOnMainSync { activity.save() }
                 await("the saved draft") { ProfileDatabase.proxyDao.getById(office)!!.tailscaleBean!!.hostname == "edited-during-reset" }
                 await("the editor closed") { activity.isFinishing || activity.isDestroyed }
             }
