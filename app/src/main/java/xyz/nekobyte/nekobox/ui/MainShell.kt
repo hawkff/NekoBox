@@ -107,17 +107,16 @@ internal fun MainShell(shell: MainActivity, content: @Composable () -> Unit) {
 private fun DrawerItems(shell: MainActivity) {
     val selected = shell.backStack.getOrElse(1) { Destination.Home }
     val context = LocalContext.current
-    val colors = remember(context) {
-        val accent = Color(context.getColorAttr(R.attr.navSelectedColor))
-        val text = Color(context.getColorAttr(android.R.attr.textColorPrimary))
-        NavigationDrawerItemDefaults.colors(
-            selectedContainerColor = accent.copy(alpha = 0.16f),
-            selectedIconColor = accent,
-            selectedTextColor = accent,
-            unselectedIconColor = text,
-            unselectedTextColor = text,
-        )
-    }
+    // As the View drawer: the checked item in the palette's accent over a 16 % fill of it, the others in the text color.
+    val accent = remember(context) { Color(context.getColorAttr(R.attr.navSelectedColor)) }
+    val text = remember(context) { Color(context.getColorAttr(android.R.attr.textColorPrimary)) }
+    val colors = NavigationDrawerItemDefaults.colors(
+        selectedContainerColor = accent.copy(alpha = 0.16f),
+        selectedIconColor = accent,
+        selectedTextColor = accent,
+        unselectedIconColor = text,
+        unselectedTextColor = text,
+    )
     val shape = RoundedCornerShape(dimensionResource(R.dimen.nav_item_corner_radius))
 
     @Composable
@@ -176,7 +175,7 @@ internal fun Destinations(shell: MainActivity) {
     val entries = rememberDecoratedNavEntries(shell.backStack, entryProvider = { destination ->
         NavEntry(destination, contentKey = destination) { DestinationFragment(shell, it) }
     })
-    val scenes = rememberSceneState(entries, SinglePaneSceneStrategy(), onBack = shell::pop)
+    val scenes = rememberSceneState(entries, listOf(SinglePaneSceneStrategy()), onBack = shell::pop)
     val navigation = rememberNavigationEventState(scenes)
     NavigationBackHandler(navigation, isBackEnabled = shell.backStep == BackStep.POP, onBackCompleted = shell::pop)
     val rtl = LocalLayoutDirection.current == LayoutDirection.Rtl
