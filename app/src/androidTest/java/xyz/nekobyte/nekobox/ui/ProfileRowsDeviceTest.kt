@@ -289,6 +289,8 @@ class ProfileRowsDeviceTest {
             // The actions on the stored profile show once it has been read, Move with the groups it can go to.
             fun awaitItsMenu() {
                 compose.waitUntil(20_000) { compose.onAllNodes(menu).fetchSemanticsNodes().isNotEmpty() }
+                // Its own fields: the stored profile's address.
+                compose.onNode(hasText(context.getString(R.string.server_address)) and hasSetTextAction() and hasText("192.0.2.1")).assertExists()
                 compose.onNode(menu).performClick()
                 compose.onNode(hasText(context.getString(R.string.custom_config_json)), useUnmergedTree = true).assertExists()
                 compose.onNode(hasText(context.getString(R.string.move)), useUnmergedTree = true).assertExists()

@@ -344,6 +344,42 @@ class EditorProcessRestoreTest {
         }
     }
 
+    // Only a secret was changed before the process ended: the form looks unchanged, but leaving still asks.
+    @Test
+    fun aLostSecretChangeStillAsksBeforeLeaving() {
+        val id = ConfigBuilderTestEnv.io {
+            val group = ProfileDatabase.groupDao.createGroup(ProxyGroup(name = "Work", userOrder = 1L))
+            ProfileDatabase.proxyDao.addProxy(
+                ProxyEntity(groupId = group).putBean(
+                    SOCKSBean().apply {
+                        initializeDefaultValues()
+                        name = "Socks"
+                        password = "stored-socks-secret"
+                    },
+                ),
+            )
+        }
+        val intent = Intent(RuntimeEnvironment.getApplication(), SocksSettingsActivity::class.java).putExtra(ProfileSettingsActivity.EXTRA_PROFILE_ID, id)
+        val password = hasText(app.getString(R.string.password_opt)) and hasSetTextAction()
+        val first = Robolectric.buildActivity(SocksSettingsActivity::class.java, intent).setup()
+        compose.waitUntil(10_000) { compose.onAllNodes(password).fetchSemanticsNodes().isNotEmpty() }
+        compose.onNode(password).performTextReplacement("typed-socks-secret")
+        compose.waitForIdle()
+        val saved = Bundle()
+        first.saveInstanceState(saved).pause().stop().destroy()
+
+        val restored = Robolectric.buildActivity(SocksSettingsActivity::class.java, intent).setup(newProcess(saved))
+        try {
+            compose.waitUntil(10_000) { compose.onAllNodes(hasText(app.getString(R.string.profile_editor_not_kept)), useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty() }
+            restored.get().onBackPressedDispatcher.onBackPressed()
+            shadowOf(Looper.getMainLooper()).idle()
+            assertFalse(restored.get().isFinishing)
+            assertEquals(app.getString(R.string.unsaved_changes_prompt), shadowOf(ShadowDialog.getLatestDialog() as AlertDialog).title)
+        } finally {
+            restored.pause().stop().destroy()
+        }
+    }
+
     // The rule editor's draft is all in its saved state: the change shows again, unsaved, and leaving still asks.
     @Test
     fun ruleEditorKeepsItsDraft() {

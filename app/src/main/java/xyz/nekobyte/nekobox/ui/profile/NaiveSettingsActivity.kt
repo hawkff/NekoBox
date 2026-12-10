@@ -18,8 +18,8 @@ class NaiveSettingsActivity : ProfileEditorActivity<NaiveBean>(R.xml.naive_prefe
         textField(Key.SERVER_USERNAME, NaiveBean::username),
         textField(Key.SERVER_PASSWORD, NaiveBean::password, secret = true),
         textField(Key.SERVER_PROTOCOL, NaiveBean::proto),
-        // One header per line, with Unix line ends.
-        ProfileField<NaiveBean>(Key.SERVER_HEADERS, { it.extraHeaders.orEmpty() }, { bean, text -> bean.extraHeaders = text.replace("\r\n", "\n") }, lines = 2),
+        // One header per line, with Unix line ends; one can carry a credential.
+        ProfileField<NaiveBean>(Key.SERVER_HEADERS, { it.extraHeaders.orEmpty() }, { bean, text -> bean.extraHeaders = text.replace("\r\n", "\n") }, secret = true, lines = 2),
         textField(Key.SERVER_SNI, NaiveBean::sni),
         textField(Key.SERVER_CERTIFICATES, NaiveBean::certificates, lines = 2),
         numberField(Key.SERVER_INSECURE_CONCURRENCY, NaiveBean::insecureConcurrency),

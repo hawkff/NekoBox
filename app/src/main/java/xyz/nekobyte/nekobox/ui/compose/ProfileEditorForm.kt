@@ -27,7 +27,11 @@ import androidx.core.content.pm.ShortcutManagerCompat
 import androidx.core.graphics.drawable.IconCompat
 import androidx.lifecycle.lifecycleScope
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
+import kotlinx.coroutines.DelicateCoroutinesApi
+import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.GlobalScope
+import kotlinx.coroutines.async
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import xyz.nekobyte.nekobox.GroupType
@@ -44,7 +48,6 @@ import xyz.nekobyte.nekobox.database.ProxyGroup
 import xyz.nekobyte.nekobox.fmt.AbstractBean
 import xyz.nekobyte.nekobox.ktx.Logs
 import xyz.nekobyte.nekobox.ktx.applyDefaultValues
-import xyz.nekobyte.nekobox.ktx.onMainDispatcher
 import xyz.nekobyte.nekobox.ktx.readableMessage
 import xyz.nekobyte.nekobox.ktx.runOnDefaultDispatcher
 import xyz.nekobyte.nekobox.ktx.runOnMainDispatcher
@@ -91,6 +94,9 @@ class ProfileField<in B : AbstractBean>(
         FieldKind.NUMBER -> text.isBlank() || text.trim().toIntOrNull() != null
         FieldKind.PORT -> text.trim().toIntOrNull() in 1..65535
     }
+
+    /** Whether [a] and [b] store the same: a number typed with a leading zero is the number. */
+    fun same(a: String?, b: String?) = a == b || kind != FieldKind.TEXT && a != null && b != null && a.trim().toIntOrNull()?.let { it == b.trim().toIntOrNull() } == true
 }
 
 fun <B : AbstractBean> textField(key: String, property: KMutableProperty1<B, String?>, secret: Boolean = false, lines: Int = 1) = ProfileField<B>(key, { property.get(it).orEmpty() }, { bean, text -> property.set(bean, text) }, secret = secret, lines = lines)
@@ -184,7 +190,8 @@ abstract class ProfileEditorActivity<B : AbstractBean>(@XmlRes private val schem
         action()
     }
 
-    private fun needSave() = draft.let { it != null && it != original }
+    // A secret whose change was not kept counts as a change: leaving asks.
+    private fun needSave() = draft.let { it != null && (it != original || notKept.isNotEmpty()) }
 
     // The editor's own Back goes through the system's; the wide swipe does not compete with its fields.
     override fun canSwipeBack() = false
@@ -224,6 +231,8 @@ abstract class ProfileEditorActivity<B : AbstractBean>(@XmlRes private val schem
             openKey = savedInstanceState.getString(OPEN_KEY).orEmpty()
             more = savedInstanceState.getBoolean(MORE)
             targetGroup = savedInstanceState.getLong(GROUP)
+            // Saving when the screen was rebuilt: this one closes when the save ends, or says why it did not.
+            synchronized(saves) { saves[openKey] }?.let(::follow)
             val held = synchronized(heldDrafts) { heldDrafts[openKey] }
             val edited = savedInstanceState.getStringArrayList(EDITED_SECRETS).orEmpty().toSet()
             load { read ->
@@ -319,7 +328,10 @@ abstract class ProfileEditorActivity<B : AbstractBean>(@XmlRes private val schem
     }
 
     override fun onDestroy() {
-        if (isFinishing) synchronized(heldDrafts) { heldDrafts.remove(openKey) }
+        if (isFinishing) {
+            synchronized(heldDrafts) { heldDrafts.remove(openKey) }
+            synchronized(saves) { saves.remove(openKey) }
+        }
         super.onDestroy()
     }
 
@@ -512,19 +524,20 @@ abstract class ProfileEditorActivity<B : AbstractBean>(@XmlRes private val schem
         return wrong.isEmpty()
     }
 
-    // Set from the first Save until the screen closes or says what to fix, so that a second tap can't store it twice.
+    // Set from the first Save until the screen closes or says what to fix, so that a second tap can't store it twice;
+    // also on a screen rebuilt meanwhile.
     private var saving = false
 
+    @OptIn(DelicateCoroutinesApi::class)
     private fun save() {
         val values = draft ?: return
         val bean = loaded ?: return
         if (saving || !check(values)) return
-        saving = true
         val original = original
         val fields = boundFields
         // Not tied to the screen: a save that started finishes, as the screen closes.
-        runOnDefaultDispatcher {
-            val refusal = try {
+        val write = GlobalScope.async(Dispatchers.Default) {
+            try {
                 if (editingId == 0L) {
                     val group = targetGroup.takeIf { it > 0L }
                         ?: GroupManager.createGroup(ProxyGroup(name = intent.getStringExtra(ProfileSettingsActivity.EXTRA_NEW_PROXY_LIST), type = GroupType.PROXIES)).id
@@ -542,11 +555,20 @@ abstract class ProfileEditorActivity<B : AbstractBean>(@XmlRes private val schem
                 Logs.w(e)
                 e.readableMessage
             }
-            onMainDispatcher {
-                if (refusal == null) return@onMainDispatcher finish()
-                saving = false
-                if (!isDestroyed) snackbar(refusal).show()
-            }
+        }
+        synchronized(saves) { saves[openKey] = write }
+        follow(write)
+    }
+
+    // Closes when [write] has stored the profile, or shows its refusal.
+    private fun follow(write: Deferred<String?>) {
+        saving = true
+        lifecycleScope.launch {
+            val refusal = write.await()
+            synchronized(saves) { saves.remove(openKey) }
+            if (refusal == null) return@launch finish()
+            saving = false
+            snackbar(refusal).show()
         }
     }
 
@@ -557,13 +579,13 @@ abstract class ProfileEditorActivity<B : AbstractBean>(@XmlRes private val schem
     @Suppress("UNCHECKED_CAST")
     private suspend fun update(kind: Class<*>, values: Map<String, String>, original: Map<String, String>, fields: List<ProfileField<B>>): String? {
         var conflict = false
-        val changed = fields.filter { values[it.key] != original[it.key] && it.valid(values[it.key].orEmpty()) }
+        val changed = fields.filter { !it.same(values[it.key], original[it.key]) && it.valid(values[it.key].orEmpty()) }
         if (changed.isEmpty()) return null
         val written = ProfileDatabase.instance.runInTransaction(
             Callable {
                 val row = ProfileDatabase.proxyDao.getById(editingId) ?: return@Callable null
                 val now = row.requireBean()
-                if (now.javaClass != kind || changed.any { it.read(now as B).let { there -> there != original[it.key] && there != values[it.key] } }) {
+                if (now.javaClass != kind || changed.any { it.read(now as B).let { there -> !it.same(there, original[it.key]) && !it.same(there, values[it.key]) } }) {
                     conflict = true
                     return@Callable null
                 }
@@ -604,6 +626,9 @@ abstract class ProfileEditorActivity<B : AbstractBean>(@XmlRes private val schem
 
         // Each open's full draft, secrets included, kept in this process only: the saved state leaves the secrets out.
         private val heldDrafts = HashMap<String, Held>()
+
+        // Each open's save under way, until a screen of that open has seen it end.
+        private val saves = HashMap<String, Deferred<String?>>()
 
         // The custom configurations, edited in the code editor from the bar's menu; they can hold credentials.
         private val customFields = listOf(

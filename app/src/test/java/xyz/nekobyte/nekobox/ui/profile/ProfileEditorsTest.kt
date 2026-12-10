@@ -51,6 +51,8 @@ import xyz.nekobyte.nekobox.fmt.v2ray.VMessBean
 import xyz.nekobyte.nekobox.ktx.app
 import xyz.nekobyte.nekobox.ui.compose.EDITOR_SENTENCE
 import xyz.nekobyte.nekobox.ui.compose.ProfileEditorActivity
+import java.util.concurrent.CountDownLatch
+import kotlin.concurrent.thread
 
 /** The inline profile editors of SOCKS to Mieru and of the V2Ray-like protocols, against the profiles they store. */
 @RunWith(RobolectricTestRunner::class)
@@ -344,6 +346,47 @@ class ProfileEditorsTest {
         await("the conflict") { second.findViewById<TextView>(com.google.android.material.R.id.snackbar_text)?.text?.toString() == conflict }
         assertFalse(second.isFinishing)
         assertEquals("Lab", bean(id).name)
+    }
+
+    // A port typed with a leading zero is the port another screen stored meanwhile: no conflict.
+    @Test
+    fun aNumberTypedWithALeadingZeroIsThatNumber() {
+        val id = store(cases.first().bean())
+        val editor = open(SocksSettingsActivity::class.java, id)
+        compose.onNode(hasText(app.getString(R.string.server_port)) and hasSetTextAction()).performTextReplacement("01090")
+        change(id) { serverPort = 1090 }
+        save()
+        await("the save") { editor.isFinishing }
+        assertEquals(1090, bean(id).serverPort)
+    }
+
+    // A save under way when the editor is rebuilt ends there: the rebuilt editor closes once it is stored, and a second
+    // tap meanwhile stores nothing more.
+    @Test
+    fun aSaveUnderWayEndsInTheRebuiltEditor() {
+        val intent = Intent(RuntimeEnvironment.getApplication(), SocksSettingsActivity::class.java).putExtra(ProfileSettingsActivity.EXTRA_GROUP_ID, group)
+        val editor = Robolectric.buildActivity(SocksSettingsActivity::class.java, intent).setup().also { controller = it }
+        compose.waitUntil(10_000) { compose.onAllNodes(hasTestTag(EDITOR_SENTENCE)).fetchSemanticsNodes().isNotEmpty() }
+        compose.onNode(nameField).performTextReplacement("Held")
+        // The database is held, so the save waits in its write.
+        val holding = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        val holder = thread {
+            ProfileDatabase.instance.runInTransaction {
+                holding.countDown()
+                release.await()
+            }
+        }
+        holding.await()
+        save()
+        editor.recreate()
+        compose.waitUntil(10_000) { compose.onAllNodes(nameField and hasText("Held")).fetchSemanticsNodes().isNotEmpty() }
+        save()
+        release.countDown()
+        holder.join()
+        await("the rebuilt editor to close") { editor.get().isFinishing }
+        idle()
+        assertEquals(listOf("Held"), ConfigBuilderTestEnv.io { ProfileDatabase.proxyDao.getByGroup(group) }.map { it.requireBean().name })
     }
 
     // A new profile goes to the group it was opened for, with what was typed.
