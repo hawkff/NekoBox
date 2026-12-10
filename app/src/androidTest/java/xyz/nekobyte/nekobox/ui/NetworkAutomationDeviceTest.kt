@@ -6,16 +6,21 @@ import android.app.Instrumentation
 import android.content.Intent
 import android.os.Build
 import android.os.SystemClock
+import androidx.compose.ui.test.ComposeTimeoutException
 import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isDialog
+import androidx.compose.ui.test.isRoot
 import androidx.compose.ui.test.junit4.v2.createEmptyComposeRule
+import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.printToString
 import androidx.compose.ui.test.swipeLeft
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -95,7 +100,14 @@ class NetworkAutomationDeviceTest {
 
     private fun row(title: String) = hasTestTag(NetworkAutomationActivity.NETWORK_RULE) and hasText(title, substring = true)
 
-    private fun awaitRow(title: String, present: Boolean = true) = compose.waitUntil(10_000) { compose.onAllNodes(row(title)).fetchSemanticsNodes().isNotEmpty() == present }
+    private fun awaitRow(title: String, present: Boolean = true) {
+        try {
+            // The explanation above the rules can push them below the fold: the list scrolls to the rule, if it is there.
+            compose.waitUntil(10_000) { runCatching { compose.onNodeWithTag(NetworkAutomationActivity.NETWORK_RULES).performScrollToNode(row(title)) }.isSuccess == present }
+        } catch (e: ComposeTimeoutException) {
+            throw AssertionError("$title present=$present; stored ${NetworkAutomation.rules()} in:\n" + compose.onAllNodes(isRoot()).printToString(maxDepth = Int.MAX_VALUE), e)
+        }
+    }
 
     private fun add() = compose.onNode(hasContentDescription(text(R.string.network_rule_add)) and hasAnyAncestor(hasTestTag(APP_BAR) or hasTestTag(GLASS_BAR))).performClick()
 
