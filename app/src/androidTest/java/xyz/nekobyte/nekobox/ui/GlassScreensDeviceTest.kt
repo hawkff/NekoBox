@@ -4,7 +4,9 @@ import android.Manifest
 import android.graphics.Color
 import android.os.Build
 import android.view.View
+import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.v2.createEmptyComposeRule
 import androidx.compose.ui.test.onNodeWithTag
@@ -91,7 +93,8 @@ class GlassScreensDeviceTest {
 
     /**
      * A Settings page scrolls beneath the floating glass bar at every blur step, the bar staying. On Android 13+ the
-     * connect button's live glass (View glass) copies and frosts the page again as it moves, with the blur off too.
+     * bar's band shows the page as it moved (its frosted copy is made again), and the connect button's live glass (View
+     * glass) copies and frosts the page again as it moves, with the blur off too.
      */
     @Test
     fun scrollingBeneathTheBarsKeepsTheGlassDrawingAtEveryBlur() {
@@ -115,9 +118,11 @@ class GlassScreensDeviceTest {
                     assertTrue("blur $blur: the first row at $before starts under the bar ending at ${bar.bottom}", before >= bar.bottom - fade)
                     var made = 0L
                     scenario.onActivity { made = it.binding.fragmentHolder.backdrop.frost?.made ?: 0L }
+                    val band = compose.onNodeWithTag(GLASS_BAR).captureToImage().asAndroidBitmap()
                     compose.onNodeWithTag(SETTINGS_LIST).performTouchInput { swipeUp() }
                     compose.waitForIdle()
                     instrumentation.waitForIdleSync()
+                    if (live) assertFalse("blur $blur: the band still shows the page as it was", band.sameAs(compose.onNodeWithTag(GLASS_BAR).captureToImage().asAndroidBitmap()))
                     val after = compose.onAllNodes(killSwitch).fetchSemanticsNodes().firstOrNull()?.boundsInWindow?.top
                     assertTrue("blur $blur: the page did not scroll ($before, $after)", after == null || after < before)
                     compose.onNodeWithTag(GLASS_BAR).assertIsDisplayed()
