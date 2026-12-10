@@ -288,7 +288,6 @@
     <string name="stun_test">NAT 動作の検出</string>
     <string name="stun_test_summary">STUN を使用して、RFC 3478 で定義されたクライアントの NAT マッピング動作と NAT フィルタリング動作を判定します。</string>
     <string name="nat_stun_server_hint">STUN サーバー</string>
-    <string name="tools_network">ネットワーク</string>
     <string name="backup">バックアップ</string>
     <string name="backup_groups_and_configurations">グループと設定</string>
     <string name="backup_rules">ルーティングルール</string>

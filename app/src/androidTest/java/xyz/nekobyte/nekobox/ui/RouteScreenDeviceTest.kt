@@ -351,7 +351,7 @@ class RouteScreenDeviceTest {
 
         // Settings no longer lists Routing; its search finds the options and opens them here.
         assertFalse(SettingsPages.hub(context).any { it.key == ROUTING_OPTIONS })
-        scenario.onActivity { it.displayFragmentWithId(R.id.nav_settings) }
+        scenario.onActivity { it.show(Destination.Settings) }
         settle()
         compose.onNodeWithContentDescription(context.getString(R.string.settings_search_hint)).performClick()
         compose.onNodeWithTag(SETTINGS_SEARCH).performTextInput(bypassLan)
@@ -542,7 +542,7 @@ class RouteScreenDeviceTest {
     private fun routing(block: (ActivityScenario<MainActivity>) -> Unit) = ActivityScenario.launch(MainActivity::class.java).use { scenario ->
         // The screen is built ahead, hidden: it shows once the transaction has run.
         scenario.onActivity {
-            it.displayFragmentWithId(R.id.nav_route)
+            it.show(Destination.Routing)
             it.supportFragmentManager.executePendingTransactions()
         }
         // Loaded: the tests' rules are there (Everything else shows before the rules are read).

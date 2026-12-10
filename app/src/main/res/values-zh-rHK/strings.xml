@@ -27,7 +27,6 @@
     <string name="share_qr_nfc">二維碼</string>
     <string name="plugin">插件</string>
     <string name="menu_tools">工具</string>
-    <string name="tools_network">網絡</string>
     <string name="backup">備份</string>
     <string name="auto_connect_summary">在開機或本程式更新後將自動重新啓用代理</string>
     <string name="delete">移除</string>

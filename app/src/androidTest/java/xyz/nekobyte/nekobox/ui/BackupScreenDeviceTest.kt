@@ -69,18 +69,19 @@ class BackupScreenDeviceTest {
             runBlocking { ApiUi.navigate("backup") }
             awaitBackup(scenario)
             // The drawer's items are built once it opens or start-up settles.
-            scenario.onActivity { it.binding.drawerLayout.open() }
-            await("the drawer's items") {
-                var built = false
-                scenario.onActivity { built = it.navigation.menu.size() > 0 }
-                built
-            }
+            scenario.onActivity { it.openDrawer() }
+            compose.waitUntil(5_000) { compose.drawerItems().isNotEmpty() }
+            // Under Tools: Diagnostics, Share connection, Backup, checked while its screen shows.
+            val items = compose.drawerItems()
+            val diagnostics = context.getString(R.string.diagnostics)
+            assertEquals(
+                listOf(diagnostics, context.getString(R.string.share_connection), context.getString(R.string.backup)),
+                items.map { it.label }.dropWhile { it != diagnostics }.take(3),
+            )
+            assertEquals(listOf(context.getString(R.string.backup)), items.filter { it.selected }.map { it.label })
             scenario.onActivity {
-                it.binding.drawerLayout.close()
-                val items = (0 until it.navigation.menu.size()).map { i -> it.navigation.menu.getItem(i).itemId }
-                assertEquals(listOf(R.id.nav_tools, R.id.nav_backup), items.dropWhile { id -> id != R.id.nav_tools }.take(2))
-                assertTrue(it.navigation.menu.findItem(R.id.nav_backup).isChecked)
-                it.displayFragmentWithId(R.id.nav_configuration)
+                it.closeDrawer()
+                it.show(Destination.Home)
             }
             settle()
             scenario.onActivity { instrumentation.callActivityOnNewIntent(it, Intent(it, MainActivity::class.java).setAction(AutoBackupWorker.ACTION_OPEN_BACKUP)) }
@@ -101,7 +102,7 @@ class BackupScreenDeviceTest {
         try {
             ActivityScenario.launch(MainActivity::class.java).use { scenario ->
                 settle()
-                scenario.onActivity { it.displayFragmentWithId(R.id.nav_backup) }
+                scenario.onActivity { it.show(Destination.Backup) }
                 awaitBackup(scenario)
                 val profiles = section(R.string.backup_groups_and_configurations).fetchSemanticsNode().config[SemanticsActions.OnClick].action!!
                 val settings = section(R.string.backup_settings).fetchSemanticsNode().config[SemanticsActions.OnClick].action!!
@@ -124,9 +125,9 @@ class BackupScreenDeviceTest {
                 }
                 assertEquals(listOf("rules", "version"), document!!.keys().asSequence().sorted().toList())
 
-                scenario.onActivity { it.displayFragmentWithId(R.id.nav_configuration) }
+                scenario.onActivity { it.show(Destination.Home) }
                 settle()
-                scenario.onActivity { it.displayFragmentWithId(R.id.nav_backup) }
+                scenario.onActivity { it.show(Destination.Backup) }
                 awaitBackup(scenario)
                 section(R.string.backup_groups_and_configurations).assertIsOff()
                 section(R.string.backup_rules).assertIsOn()
@@ -155,7 +156,7 @@ class BackupScreenDeviceTest {
         try {
             ActivityScenario.launch(MainActivity::class.java).use { scenario ->
                 settle()
-                scenario.onActivity { it.displayFragmentWithId(R.id.nav_backup) }
+                scenario.onActivity { it.show(Destination.Backup) }
                 awaitBackup(scenario)
                 openExport()
                 var before: BackupFragment? = null
@@ -199,7 +200,7 @@ class BackupScreenDeviceTest {
         try {
             ActivityScenario.launch(MainActivity::class.java).use { scenario ->
                 settle()
-                scenario.onActivity { it.displayFragmentWithId(R.id.nav_backup) }
+                scenario.onActivity { it.show(Destination.Backup) }
                 awaitBackup(scenario)
                 shoot("screen.png")
                 openExport()
@@ -308,7 +309,7 @@ class BackupScreenDeviceTest {
                     look(theme, night, materialYou, glass)
                     ActivityScenario.launch(MainActivity::class.java).use { scenario ->
                         settle()
-                        scenario.onActivity { it.displayFragmentWithId(R.id.nav_backup) }
+                        scenario.onActivity { it.show(Destination.Backup) }
                         awaitBackup(scenario)
                         val shot = "screen-$name-glass-${if (glass) "on" else "off"}"
                         shoot("$shot.png")

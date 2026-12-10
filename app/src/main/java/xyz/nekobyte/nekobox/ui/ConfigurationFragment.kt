@@ -923,7 +923,7 @@ open class ConfigurationFragment @JvmOverloads constructor(
         val group = ProfileDatabase.groupDao.getById(targetId)?.displayName().orEmpty()
         onMainDispatcher {
             DataStore.editingGroup = targetId
-            if (proxies.any { it is TailcatBean }) (activity as? MainActivity)?.displayFragmentWithId(R.id.nav_tailcat)
+            if (proxies.any { it is TailcatBean }) (activity as? MainActivity)?.show(Destination.Tailcat)
             snackbar(resources.getQuantityString(R.plurals.added_to, proxies.size, proxies.size, group)).show()
         }
     }

@@ -51,7 +51,7 @@ class SettingsSearchDeviceTest {
     }
 
     private fun settings(block: (ActivityScenario<MainActivity>) -> Unit) = ActivityScenario.launch(MainActivity::class.java).use { scenario ->
-        scenario.onActivity { it.displayFragmentWithId(R.id.nav_settings) }
+        scenario.onActivity { it.show(Destination.Settings) }
         compose.waitForIdle()
         block(scenario)
     }

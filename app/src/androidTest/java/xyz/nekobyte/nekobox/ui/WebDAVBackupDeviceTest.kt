@@ -67,7 +67,7 @@ class WebDAVBackupDeviceTest {
             runBlocking { DataStore.configurationStore.awaitWrites() }
 
             ActivityScenario.launch(MainActivity::class.java).use { scenario ->
-                scenario.onActivity { it.displayFragmentWithId(R.id.nav_backup) }
+                scenario.onActivity { it.show(Destination.Backup) }
                 awaitNode(hasText(context.getString(R.string.backup_webdav)))
 
                 // Upload, encrypted.

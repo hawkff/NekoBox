@@ -89,7 +89,7 @@ class EncryptedBackupDeviceTest {
             val uri = FileProvider.getUriForFile(context, context.packageName + ".cache", file)
 
             ActivityScenario.launch(MainActivity::class.java).use { scenario ->
-                scenario.onActivity { it.displayFragmentWithId(R.id.nav_backup) }
+                scenario.onActivity { it.show(Destination.Backup) }
                 instrumentation.waitForIdleSync()
                 lateinit var screen: BackupFragment
                 scenario.onActivity { activity -> screen = activity.supportFragmentManager.fragments.filterIsInstance<BackupFragment>().single() }
@@ -176,19 +176,23 @@ class EncryptedBackupDeviceTest {
                 Thread.sleep(100)
             }
             ActivityScenario.launch(MainActivity::class.java).use { scenario ->
-                scenario.onActivity { it.displayFragmentWithId(R.id.nav_backup) }
+                scenario.onActivity { it.show(Destination.Backup) }
                 val toggle = hasText(context.getString(R.string.auto_backup_switch)) and isToggleable()
                 awaitNode(toggle)
                 compose.onNode(toggle).assertIsOn()
                 val turnOff = compose.onNode(toggle).fetchSemanticsNode().config[SemanticsActions.OnClick].action!!
-                // The tap and the switch to Home in one step on the main thread: the screen is gone before any of it ends.
+                // The tap and the switch to Home in one step on the main thread: the screen goes at the next frame, before
+                // turning off has ended.
                 scenario.onActivity {
                     turnOff()
-                    it.displayFragmentWithId(R.id.nav_configuration)
-                    it.supportFragmentManager.executePendingTransactions()
+                    it.show(Destination.Home)
+                }
+                compose.waitForIdle()
+                scenario.onActivity {
                     assertFalse(it.currentScreen() is BackupFragment)
+                    assertTrue(it.supportFragmentManager.findFragmentByTag(Destination.Backup.toString()) == null)
                     // Straight back: a new Backup screen, which may read the state before turning off has ended.
-                    it.displayFragmentWithId(R.id.nav_backup)
+                    it.show(Destination.Backup)
                 }
                 val deadline = SystemClock.elapsedRealtime() + 20_000
                 while (auto.status() != null || notified() || work.getWorkInfosForUniqueWork(DAILY_WORK).get().any { !it.state.isFinished }) {

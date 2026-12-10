@@ -5,7 +5,6 @@ import android.view.KeyEvent
 import android.view.View
 import android.view.ViewGroup
 import androidx.appcompat.widget.Toolbar
-import androidx.core.view.GravityCompat
 import androidx.core.view.updatePadding
 import androidx.fragment.app.DialogFragment
 import androidx.fragment.app.Fragment
@@ -60,14 +59,21 @@ open class ToolbarFragment : Fragment {
         showDrawerButton()
     }
 
-    /** The navigation button opens the drawer. */
+    /** The navigation button opens the drawer, or goes back up on a destination pushed on another. */
     protected fun showDrawerButton() {
-        toolbar.setNavigationIcon(R.drawable.ic_menu)
-        toolbar.setNavigationContentDescription(R.string.open_menu)
-        toolbar.setNavigationOnClickListener {
-            (activity as MainActivity).binding.drawerLayout.openDrawer(GravityCompat.START)
+        if (pushed) {
+            toolbar.setNavigationIcon(R.drawable.ic_arrow_back)
+            toolbar.setNavigationContentDescription(androidx.appcompat.R.string.abc_action_bar_up_description)
+            toolbar.setNavigationOnClickListener { (activity as MainActivity).pop() }
+        } else {
+            toolbar.setNavigationIcon(R.drawable.ic_menu)
+            toolbar.setNavigationContentDescription(R.string.open_menu)
+            toolbar.setNavigationOnClickListener { (activity as MainActivity).openDrawer() }
         }
     }
+
+    /** Whether the shell pushed this screen on another (Destination.parent): its button goes back up. */
+    val pushed get() = arguments?.getBoolean(PUSHED) == true
 
     // A screen kept while hidden shows again here, after the connect button may have been turned on elsewhere.
     override fun onResume() {
@@ -125,5 +131,13 @@ open class ToolbarFragment : Fragment {
     open fun current() = true
 
     open fun onKeyDown(ketCode: Int, event: KeyEvent) = false
+
+    /** Whether Back now undoes state of this screen's own ([onBackPressed]) before it leaves; read as Compose state. */
+    open val hasBackStep get() = false
     open fun onBackPressed(): Boolean = false
+
+    companion object {
+        /** The argument that marks a screen [pushed]. */
+        const val PUSHED = "pushed"
+    }
 }

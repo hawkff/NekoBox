@@ -173,7 +173,7 @@ class RouteApplyDeviceTest {
             await("the screen sees the VPN", 20_000) { DataStore.serviceState.connected }
             // The screen is built ahead, hidden: it shows once the transaction has run.
             scenario.onActivity {
-                it.displayFragmentWithId(R.id.nav_route)
+                it.show(Destination.Routing)
                 it.supportFragmentManager.executePendingTransactions()
             }
             compose.waitUntil(10_000) { compose.onAllNodes(hasTestTag(ROUTE_TRAFFIC)).fetchSemanticsNodes().isNotEmpty() }

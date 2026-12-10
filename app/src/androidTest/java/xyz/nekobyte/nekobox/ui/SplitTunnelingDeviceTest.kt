@@ -364,7 +364,7 @@ class SplitTunnelingDeviceTest {
                 awaitNode(homeApply)
                 shoot("home-bar.png")
 
-                home.onActivity { it.displayFragmentWithId(R.id.nav_route) }
+                home.onActivity { it.show(Destination.Routing) }
                 settle()
                 val screen = resumed() as MainActivity
                 swipeAway(names[0])
@@ -379,7 +379,7 @@ class SplitTunnelingDeviceTest {
                 assertTrue("both rules kept: $kept", names.all { it in kept })
 
                 DataStore.webdavServer = ""
-                home.onActivity { it.displayFragmentWithId(R.id.nav_backup) }
+                home.onActivity { it.show(Destination.Backup) }
                 val upload = hasText(context.getString(R.string.backup_to_webdav)) and hasClickAction()
                 awaitNode(upload)
                 compose.onNode(upload).performScrollTo().performClick()
@@ -413,7 +413,7 @@ class SplitTunnelingDeviceTest {
                 await("the service's state") { DataStore.serviceState != BaseService.State.Idle }
                 NekoBox.startService()
                 await("the VPN for every app", 60_000) { DataStore.serviceState == BaseService.State.Connected && covers(other.uid) == true }
-                home.onActivity { it.displayFragmentWithId(R.id.nav_route) }
+                home.onActivity { it.show(Destination.Routing) }
                 settle()
                 val screen = resumed() as MainActivity
                 assertTrue("Apply offered before any change", compose.onAllNodes(homeApply).fetchSemanticsNodes().isEmpty())
@@ -479,7 +479,7 @@ class SplitTunnelingDeviceTest {
 
                 home.recreate()
                 awaitNode(homeApply)
-                home.onActivity { it.displayFragmentWithId(R.id.nav_route) }
+                home.onActivity { it.show(Destination.Routing) }
                 // Routing's last row is Everything else, after the rules.
                 awaitNode(hasTestTag(ROUTE_RULE))
                 compose.onNodeWithTag(ROUTE_LIST).performScrollToNode(hasTestTag(ROUTE_FALLBACK))
@@ -553,7 +553,7 @@ class SplitTunnelingDeviceTest {
                 await("the VPN for every app", 60_000) { DataStore.serviceState == BaseService.State.Connected && covers(other.uid) == true }
                 DataStore.proxyApps = true
                 awaitNode(homeApply)
-                home.onActivity { it.displayFragmentWithId(R.id.nav_logcat) }
+                home.onActivity { it.show(Destination.Logs) }
                 awaitNode(hasTestTag(LOG_TEXT))
                 repeat(4) { compose.onNode(hasTestTag(LOG_PAGE)).performTouchInput { swipeUp() } }
                 settle()

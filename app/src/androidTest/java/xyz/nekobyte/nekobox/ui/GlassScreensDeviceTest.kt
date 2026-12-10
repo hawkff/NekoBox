@@ -103,7 +103,7 @@ class GlassScreensDeviceTest {
             for (blur in steps(R.array.glass_blur_values)) {
                 DataStore.glassBlur = blur
                 ActivityScenario.launch(MainActivity::class.java).use { scenario ->
-                    scenario.onActivity { it.displayFragmentWithId(R.id.nav_settings) }
+                    scenario.onActivity { it.show(Destination.Settings) }
                     compose.onNodeWithText(instrumentation.targetContext.getString(R.string.settings_protection)).performClick()
                     compose.waitForIdle()
                     // The page fills the screen from the top; its first row starts below the bar.
@@ -140,14 +140,14 @@ class GlassScreensDeviceTest {
      * device tests and the test above.
      */
     private fun everyDrawerScreen(style: String): Int {
-        val screens = listOf(R.id.nav_configuration, R.id.nav_tools, R.id.nav_local_api)
+        val screens = listOf(Destination.Home, Destination.LocalApi)
         var tintAlpha = -1
         ActivityScenario.launch(MainActivity::class.java).use { scenario ->
             for (screen in screens) {
-                scenario.onActivity { it.displayFragmentWithId(screen) }
+                scenario.onActivity { it.show(screen) }
                 settle()
                 scenario.onActivity { activity ->
-                    val name = "$style, ${activity.resources.getResourceEntryName(screen)}"
+                    val name = "$style, $screen"
                     val fragment = activity.currentScreen()!!
                     val root = fragment.requireView()
                     val bars = root.findViewById<View>(R.id.glass_bars)

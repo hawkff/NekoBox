@@ -45,19 +45,15 @@ class BottomBarRoomDeviceTest {
     @Test
     fun everyDrawerScreenScrollsItsLastRowAboveTheConnectButton() {
         // The screens in Compose keep the room through NekoScaffold, which AboutScreenDeviceTest checks.
-        val screens = listOf(
-            R.id.nav_configuration,
-            R.id.nav_tools,
-            R.id.nav_local_api,
-        )
+        val screens = listOf(Destination.Home, Destination.LocalApi)
         ActivityScenario.launch(MainActivity::class.java).use { scenario ->
             for (screen in screens) {
-                scenario.onActivity { it.displayFragmentWithId(screen) }
+                scenario.onActivity { it.show(screen) }
                 instrumentation.waitForIdleSync()
                 Thread.sleep(1500)
                 var scrollers = emptyList<View>()
                 scenario.onActivity { activity ->
-                    val name = activity.resources.getResourceEntryName(screen)
+                    val name = screen.toString()
                     val room = activity.resources.getDimensionPixelSize(R.dimen.bottom_bar_room)
                     val fragment = activity.currentScreen()!!
                     val pages = fragment.childFragmentManager.fragments.mapNotNull { it.view }
@@ -71,7 +67,7 @@ class BottomBarRoomDeviceTest {
                 instrumentation.waitForIdleSync()
                 Thread.sleep(500)
                 scenario.onActivity { activity ->
-                    val name = activity.resources.getResourceEntryName(screen)
+                    val name = screen.toString()
                     val button = activity.findViewById<View>(R.id.fab)
                     assertTrue("$name: the connect button shows", button.isShown)
                     val buttonTop = top(button)
@@ -88,7 +84,7 @@ class BottomBarRoomDeviceTest {
     fun theConnectButtonStaysOffSettingsAfterTheScreenIsRecreated() {
         DataStore.showBottomBar = false
         ActivityScenario.launch(MainActivity::class.java).use { scenario ->
-            scenario.onActivity { it.displayFragmentWithId(R.id.nav_settings) }
+            scenario.onActivity { it.show(Destination.Settings) }
             instrumentation.waitForIdleSync()
             // A theme or glass change recreates the activity the same way.
             scenario.recreate()
@@ -110,8 +106,8 @@ class BottomBarRoomDeviceTest {
             // Connected as far as the screens can tell; the stopped service sends no new state during the test.
             DataStore.serviceState = BaseService.State.Connected
             try {
-                for (screen in listOf(R.id.nav_settings, R.id.nav_configuration)) {
-                    scenario.onActivity { it.displayFragmentWithId(screen) }
+                for (screen in listOf(Destination.Settings, Destination.Home)) {
+                    scenario.onActivity { it.show(screen) }
                     instrumentation.waitForIdleSync()
                     Thread.sleep(1000)
                 }

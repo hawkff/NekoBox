@@ -115,12 +115,12 @@ class GroupPagingDeviceTest {
             // From the second group a rightward swipe pages back.
             drag(pager, from = 0.6f, to = 0.95f, rest = false)
             assertEquals(0, pager.currentItem)
-            assertFalse(activity.binding.drawerLayout.isOpen)
+            assertFalse(activity.drawerOpen)
 
             // On the first nothing lies to the left: the same swipe, from the middle of the list, opens the drawer.
             drag(pager, from = 0.6f, to = 0.95f, rest = false)
-            assertTrue(activity.binding.drawerLayout.isOpen)
-            instrumentation.runOnMainSync { activity.binding.drawerLayout.close() }
+            assertTrue(activity.drawerOpen)
+            instrumentation.runOnMainSync { activity.closeDrawer() }
         }
     }
 
@@ -131,23 +131,23 @@ class GroupPagingDeviceTest {
             lateinit var activity: MainActivity
             scenario.onActivity {
                 activity = it
-                it.binding.drawerLayout.open()
+                it.openDrawer()
             }
             settle()
             instrumentation.sendKeyDownUpSync(KeyEvent.KEYCODE_BACK)
             settle()
-            assertFalse(activity.binding.drawerLayout.isOpen)
+            assertFalse(activity.drawerOpen)
             assertEquals(Lifecycle.State.RESUMED, scenario.state)
 
             // On another screen too: the drawer closes and the screen stays.
-            scenario.onActivity { it.displayFragmentWithId(R.id.nav_route) }
+            scenario.onActivity { it.show(Destination.Routing) }
             settle()
-            scenario.onActivity { it.binding.drawerLayout.open() }
+            scenario.onActivity { it.openDrawer() }
             settle()
             instrumentation.sendKeyDownUpSync(KeyEvent.KEYCODE_BACK)
             settle()
             scenario.onActivity {
-                assertFalse(it.binding.drawerLayout.isOpen)
+                assertFalse(it.drawerOpen)
                 assertTrue(it.currentScreen() is RouteFragment)
             }
         }

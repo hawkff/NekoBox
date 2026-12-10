@@ -45,6 +45,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -79,9 +80,9 @@ fun NekoScaffold(
     title: String,
     onOpenDrawer: () -> Unit,
     bottomRoom: Dp,
-    // A back arrow in place of the drawer button, for a page inside the screen; [upIcon] draws it otherwise, as an
-    // editor's close.
-    onUp: (() -> Unit)? = null,
+    // A back arrow in place of the drawer button, for a page inside the screen or a screen pushed on another
+    // ([LocalScreenUp]); [upIcon] draws it otherwise, as an editor's close.
+    onUp: (() -> Unit)? = LocalScreenUp.current,
     upIcon: Int = R.drawable.ic_arrow_back,
     upDescription: String = stringResource(androidx.appcompat.R.string.abc_action_bar_up_description),
     // In place of the title, such as a search field.
@@ -195,6 +196,9 @@ private fun Context.actionBarSize(): Int {
 
 private val OVERSHOOT = OvershootInterpolator(2.5f)
 private val DECELERATE = DecelerateInterpolator(1.5f)
+
+/** Goes back up from a screen the main window pushed on another, in place of its drawer button; null on the others. */
+val LocalScreenUp = staticCompositionLocalOf<(() -> Unit)?> { null }
 
 /** Test tags of the bar: solid without liquid glass, floating glass with it. */
 const val APP_BAR = "app_bar"

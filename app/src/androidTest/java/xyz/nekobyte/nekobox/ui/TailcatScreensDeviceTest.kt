@@ -247,7 +247,7 @@ class TailcatScreensDeviceTest {
         try {
             ActivityScenario.launch(MainActivity::class.java).use { scenario ->
                 settle()
-                scenario.onActivity { it.displayFragmentWithId(R.id.nav_proxies) }
+                scenario.onActivity { it.show(Destination.Proxies) }
                 settle()
                 lateinit var proxies: ConfigurationFragment
                 scenario.onActivity {
@@ -293,7 +293,7 @@ class TailcatScreensDeviceTest {
             settle()
             // The screen is built ahead, hidden: it shows once the transaction has run.
             scenario.onActivity {
-                it.displayFragmentWithId(R.id.nav_group)
+                it.show(Destination.Groups)
                 it.supportFragmentManager.executePendingTransactions()
             }
             // A row reads out its name first.
@@ -380,7 +380,7 @@ class TailcatScreensDeviceTest {
         TailcatTools.runner = TailcatTools.Runner { command, input -> if (command == "parse") PARSED else bundledTools.run(command, input) }
         ActivityScenario.launch(MainActivity::class.java).use { scenario ->
             settle()
-            scenario.onActivity { it.displayFragmentWithId(R.id.nav_tailcat) }
+            scenario.onActivity { it.show(Destination.Tailcat) }
             settle()
             awaitCard("Mac")
             // A name that repeats an address shows as the profile's number.
@@ -551,7 +551,7 @@ class TailcatScreensDeviceTest {
                     ActivityScenario.launch(MainActivity::class.java).use { scenario ->
                         settle()
                         scenario.onActivity {
-                            it.displayFragmentWithId(R.id.nav_tailcat)
+                            it.show(Destination.Tailcat)
                             it.serviceStates.value = BaseService.State.Connected
                         }
                         TailcatRowStates.update(JSONObject().put(mac.id.toString(), context.getString(R.string.tailcat_key_busy)).toString())
@@ -565,13 +565,16 @@ class TailcatScreensDeviceTest {
                             // screen shows.
                             instrumentation.sendKeyDownUpSync(KeyEvent.KEYCODE_BACK)
                             compose.waitForIdle()
-                            scenario.onActivity { it.binding.drawerLayout.open() }
+                            scenario.onActivity { it.openDrawer() }
+                            compose.waitUntil(5_000) { compose.drawerItems().isNotEmpty() }
                             shoot("drawer.png")
-                            scenario.onActivity {
-                                val items = (0 until it.navigation.menu.size()).map { i -> it.navigation.menu.getItem(i) }
-                                assertEquals(listOf(R.id.nav_tailscale, R.id.nav_tailcat, R.id.nav_nebula), items.map { item -> item.itemId }.dropWhile { id -> id != R.id.nav_tailscale }.take(3))
-                                assertTrue(it.navigation.menu.findItem(R.id.nav_tailcat).isChecked)
-                            }
+                            val items = compose.drawerItems()
+                            val tailscale = context.getString(R.string.tailscale)
+                            assertEquals(
+                                listOf(tailscale, context.getString(R.string.action_tailcat), context.getString(R.string.nebula)),
+                                items.map { item -> item.label }.dropWhile { label -> label != tailscale }.take(3),
+                            )
+                            assertEquals(listOf(context.getString(R.string.action_tailcat)), items.filter { item -> item.selected }.map { item -> item.label })
                         }
                     }
                 }
@@ -591,7 +594,7 @@ class TailcatScreensDeviceTest {
         val address = "tcEXAMPLEonlyNOTaREALaddress" + "Fictional0123456789_-".repeat(3)
         val file = File(context.cacheDir, "tailcat-address.txt").apply { writeText(address) }
         fun imported() = ProfileDatabase.proxyDao.getByGroup(group).count { it.type == ProxyEntity.TYPE_TAILCAT } - 1
-        fun MainActivity.home() = supportFragmentManager.findFragmentByTag(ConfigurationFragment::class.java.name) as ConfigurationFragment
+        fun MainActivity.home() = supportFragmentManager.findFragmentByTag(Destination.Home.toString()) as ConfigurationFragment
         fun landed(count: Int) {
             await("the import") { imported() == count }
             await("the Tailcat screen") { (resumed() as? MainActivity)?.let { onMain { it.currentScreen() } } is TailcatFragment }
@@ -605,7 +608,7 @@ class TailcatScreensDeviceTest {
             landed(1)
 
             // Home's Add: from a file.
-            scenario.onActivity { it.displayFragmentWithId(R.id.nav_configuration) }
+            scenario.onActivity { it.show(Destination.Home) }
             settle()
             withPickedFile(Uri.fromFile(file)) { scenario.onActivity { it.home().run { onMenuItemClick(toolbar.menu.findItem(R.id.action_import_file)) } } }
             confirm(context.getString(R.string.import_preview_title), "home-file-preview.png")

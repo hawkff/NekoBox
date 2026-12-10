@@ -103,7 +103,7 @@ class BackupRestoreDeviceTest {
             val identities = context.getString(R.string.restore_tailscale_identities)
 
             ActivityScenario.launch(MainActivity::class.java).use { scenario ->
-                scenario.onActivity { it.displayFragmentWithId(R.id.nav_backup) }
+                scenario.onActivity { it.show(Destination.Backup) }
                 instrumentation.waitForIdleSync()
                 lateinit var screen: BackupFragment
                 scenario.onActivity { activity -> screen = activity.supportFragmentManager.fragments.filterIsInstance<BackupFragment>().single() }

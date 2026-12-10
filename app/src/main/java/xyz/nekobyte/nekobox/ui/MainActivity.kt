@@ -12,35 +12,44 @@ import android.os.RemoteException
 import android.provider.Settings
 import android.view.KeyEvent
 import android.view.LayoutInflater
-import android.view.MenuItem
 import android.view.View
 import android.view.ViewGroup
-import androidx.activity.addCallback
-import androidx.annotation.IdRes
 import androidx.appcompat.app.AlertDialog
 import androidx.compose.foundation.layout.consumeWindowInsets
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.material3.DrawerState
+import androidx.compose.material3.DrawerValue
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableStateMapOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
+import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.app.ActivityCompat
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
 import androidx.core.net.toUri
+import androidx.core.os.BundleCompat
+import androidx.core.os.bundleOf
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.doOnPreDraw
-import androidx.core.view.isNotEmpty
 import androidx.core.view.updatePadding
-import androidx.drawerlayout.widget.DrawerLayout
 import androidx.fragment.app.DialogFragment
 import androidx.fragment.app.Fragment
+import androidx.fragment.app.FragmentContainerView
 import androidx.fragment.app.FragmentManager
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
 import androidx.preference.PreferenceDataStore
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
-import com.google.android.material.navigation.NavigationView
 import com.google.android.material.snackbar.Snackbar
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
 import xyz.nekobyte.nekobox.BuildConfig
@@ -105,11 +114,21 @@ class MainActivity :
     ThemedActivity(),
     NekoBoxConnection.Callback,
     OnPreferenceDataStoreChangeListener,
-    FabContainer,
-    NavigationView.OnNavigationItemSelectedListener {
+    FabContainer {
 
     lateinit var binding: LayoutMainBinding
-    lateinit var navigation: NavigationView
+
+    /** The main window's back stack, Home first: a drawer item replaces all but Home, a screen inside another pushes. */
+    val backStack = mutableStateListOf<Destination>(Destination.Home)
+
+    /** The drawer; [openDrawer] and [closeDrawer] move it, in its composition. */
+    lateinit var drawerState: DrawerState
+        private set
+    internal val drawerMoves = Channel<DrawerValue>(Channel.CONFLATED)
+
+    /** Whether the drawer's items are built: after start-up settles (see buildAhead), or as soon as it opens. */
+    internal var drawerBuilt by mutableStateOf(false)
+        private set
 
     /** Home's first rows, inflated while the activity starts. */
     val rowWarmup = RowWarmup(this)
@@ -128,42 +147,24 @@ class MainActivity :
         runOnDefaultDispatcher { resources.getQuantityString(R.plurals.group_profiles, 2, 2) }
         MessageStore.setCurrentActivity(this)
         backgroundUseAsked = savedInstanceState?.getBoolean(BACKGROUND_USE_ASKED) == true
+        if (savedInstanceState != null) restoreScreens(savedInstanceState)
+        drawerState = DrawerState(if (savedInstanceState?.getBoolean(DRAWER_OPEN) == true) DrawerValue.Open else DrawerValue.Closed)
+        // A recreated activity builds the drawer's items now, so it opens with them.
+        drawerBuilt = savedInstanceState != null
 
         binding = LayoutMainBinding.inflate(layoutInflater)
         // Home's rows are made off the main thread from the first frame on, before the profiles come; started sooner,
         // they would hold up that frame, which inflates on the main thread from the same resources.
         binding.root.doOnPreDraw { binding.root.post { rowWarmup.start(lifecycleScope) } }
-        // One drawer for every theme. Black used a second one whose solid item fill hid the checked item's name.
-        navigation = binding.navView
-        navigation.setNavigationItemSelectedListener(this)
-        // The drawer's items are built after start-up (see buildAhead), or as the drawer starts to open if sooner.
-        // A recreated activity builds them now, so the drawer restores its checked item, and opens with items.
-        if (savedInstanceState != null) buildDrawerMenu()
-        binding.drawerLayout.addDrawerListener(
-            object : DrawerLayout.SimpleDrawerListener() {
-                override fun onDrawerStateChanged(newState: Int) {
-                    if (newState != DrawerLayout.STATE_IDLE) buildDrawerMenu()
-                }
-            },
-        )
         if (Glass.enabled) decorateGlass()
 
         binding.root.postDelayed(::buildAhead, 2000)
-        if (savedInstanceState == null) {
-            displayFragmentWithId(R.id.nav_configuration)
-        } else {
-            // A recreated activity, after a theme or glass change, restores its screen without displayFragment.
-            currentScreen()?.let(::fitBottomBar)
-        }
-        onBackPressedDispatcher.addCallback {
-            val current = currentScreen()
-            // An open drawer goes first: Back closes it, and leaves the screen as it was.
-            when {
-                binding.drawerLayout.isOpen -> binding.drawerLayout.close()
-                current?.onBackPressed() == true -> Unit
-                current is ConfigurationFragment && !current.proxies -> moveTaskToBack(true)
-                else -> displayFragmentWithId(R.id.nav_configuration)
-            }
+        // The connect button and the stats bar follow the screen on show.
+        lifecycleScope.launch { snapshotFlow { backStack.last() }.collect { fitBottomBar(it) } }
+        binding.destinations.apply {
+            // Before Android 11 a view that consumes the window insets ends their dispatch: the views after it would get none.
+            consumeWindowInsets = false
+            setContent { NekoTheme { Destinations(this@MainActivity) } }
         }
 
         binding.fab.setOnClickListener {
@@ -178,7 +179,7 @@ class MainActivity :
         }
         binding.stats.setOnClickListener { if (DataStore.serviceState.connected) binding.stats.testConnection() }
 
-        setContentView(binding.root)
+        setComposeContent { NekoTheme { MainShell(this) { AndroidView({ binding.root }, Modifier.fillMaxSize()) } } }
         // A recreated activity asks again until the user answers; the dialog itself is not restored.
         askHelpToImprove()
         changeState(BaseService.State.Idle)
@@ -187,10 +188,10 @@ class MainActivity :
         GroupManager.userInterface = GroupInterfaceAdapter(this)
         showApplyBar()
 
-        // Not when Recents reopens a task the notification started: that offer was answered.
+        // Only a launch acts on its intent: not a recreated activity, nor Recents reopening a task a link or the
+        // notification started. That import or offer was answered.
         val fromHistory = (intent?.flags ?: 0) and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0
-        val fromNotification = savedInstanceState == null && !fromHistory
-        if (intent?.action == Intent.ACTION_VIEW || (intent?.action in setOf(AppUpdates.ACTION_OFFER, AutoBackupWorker.ACTION_OPEN_BACKUP, TailcatFragment.ACTION_OPEN) && fromNotification)) {
+        if (savedInstanceState == null && !fromHistory && intent?.action in setOf(Intent.ACTION_VIEW, AppUpdates.ACTION_OFFER, AutoBackupWorker.ACTION_OPEN_BACKUP, TailcatFragment.ACTION_OPEN)) {
             onNewIntent(intent)
         }
 
@@ -235,8 +236,8 @@ class MainActivity :
         if (hasFocus) LocalApiAccess.clearCopiedToken(this)
     }
 
-    // Liquid glass: the connect button and the stats bar float as glass over the profiles; the
-    // drawer is a sheet of glass over the screen. Glass sets itself off by its edge, not a shadow.
+    // Liquid glass: the connect button and the stats bar float as glass over the profiles. Glass sets itself off by
+    // its edge, not a shadow.
     private fun decorateGlass() {
         val content = binding.fragmentHolder.backdrop
         val tint = Glass.tint(this)
@@ -268,35 +269,6 @@ class MainActivity :
                 band.set(GlassBand.BOTTOM, capsule.rect.top, inset)
             },
         )
-        val reach = 64 * resources.displayMetrics.density
-        navigation.background = GlassDrawable(navigation, binding.coordinator.backdrop, Glass.surfaceTint(this), sweeps = true) { bounds ->
-            // Open at the screen's edges: only the inner edge shows a rim, the left one when the drawer opens from the right.
-            val rtl = navigation.layoutDirection == View.LAYOUT_DIRECTION_RTL
-            pane().rect.set(
-                if (rtl) bounds.left.toFloat() else bounds.left - reach,
-                bounds.top - reach,
-                if (rtl) bounds.right + reach else bounds.right.toFloat(),
-                bounds.bottom + reach,
-            )
-        }
-        // The drawer slides without redrawing; its glass follows the screen behind it.
-        binding.drawerLayout.addDrawerListener(
-            object : DrawerLayout.SimpleDrawerListener() {
-                override fun onDrawerSlide(drawerView: View, slideOffset: Float) = drawerView.invalidate()
-
-                // While the drawer is out the screen behind it stays still, so its content is drawn once, into a
-                // layer the glass reuses.
-                override fun onDrawerStateChanged(newState: Int) {
-                    val out = newState != DrawerLayout.STATE_IDLE || binding.drawerLayout.isOpen
-                    if (out) {
-                        if (stillBackdrop == null) stillBackdrop = shownBackdrop()?.also { it.still = true }
-                    } else {
-                        stillBackdrop?.still = false
-                        stillBackdrop = null
-                    }
-                }
-            },
-        )
     }
 
     // Reports stay off until the user answers once; builds without reporting keys never ask.
@@ -320,11 +292,11 @@ class MainActivity :
             return
         }
         if (intent.action == AutoBackupWorker.ACTION_OPEN_BACKUP) {
-            displayFragmentWithId(R.id.nav_backup)
+            show(Destination.Backup)
             return
         }
         if (intent.action == TailcatFragment.ACTION_OPEN) {
-            displayFragmentWithId(R.id.nav_tailcat)
+            show(Destination.Tailcat)
             return
         }
         val uri = intent.data ?: return
@@ -402,7 +374,7 @@ class MainActivity :
             ?: ("Subscription #" + System.currentTimeMillis())
 
         onMainDispatcher {
-            displayFragmentWithId(R.id.nav_group)
+            show(Destination.Groups)
 
             MaterialAlertDialogBuilder(this@MainActivity).setTitle(R.string.subscription_import)
                 .setMessage(getString(R.string.subscription_import_message, name))
@@ -422,7 +394,7 @@ class MainActivity :
         if (!GroupUpdater.executeUpdate(subscription, true)) return
         if (ProfileDatabase.proxyDao.getByGroup(subscription.id).any { it.type == ProxyEntity.TYPE_TAILCAT }) {
             // Only while Groups, which the import opened, still shows: a screen the user went to meanwhile stays.
-            onMainDispatcher { if (!isFinishing && !isDestroyed && currentScreen() is GroupFragment) displayFragmentWithId(R.id.nav_tailcat) }
+            onMainDispatcher { if (!isFinishing && !isDestroyed && currentScreen() is GroupFragment) show(Destination.Tailcat) }
         }
     }
 
@@ -459,7 +431,7 @@ class MainActivity :
             // Home opens on the group that took the profile, which the message names; a Tailcat profile has its own screen.
             DataStore.selectedGroup = targetId
             DataStore.editingGroup = targetId
-            displayFragmentWithId(if (profile is TailcatBean) R.id.nav_tailcat else R.id.nav_configuration)
+            show(if (profile is TailcatBean) Destination.Tailcat else Destination.Home)
 
             snackbar(resources.getQuantityString(R.plurals.added_to, 1, 1, group)).show()
         }
@@ -584,63 +556,132 @@ class MainActivity :
             .show()
     }
 
-    override fun onNavigationItemSelected(item: MenuItem): Boolean {
-        if (item.isChecked) {
-            binding.drawerLayout.closeDrawers()
-        } else {
-            return displayFragmentWithId(item.itemId)
+    /**
+     * Shows [destination] with what it is pushed on under it, Home at the bottom (stackOf). The screen already on show
+     * stays, with whatever it is doing (an export, a restore, a dialog): a notification, a link or the local API asking
+     * for it again does not build it anew.
+     */
+    fun show(destination: Destination) {
+        closeDrawer()
+        if (backStack.last() == destination) return
+        Snapshot.withMutableSnapshot {
+            backStack.clear()
+            backStack.addAll(stackOf(destination))
         }
-        return true
+        savedScreens.keys.retainAll(backStack.toSet())
     }
 
-    @SuppressLint("CommitTransaction")
-    fun displayFragment(fragment: ToolbarFragment) {
-        val manager = supportFragmentManager
-        // A request made before the last one ran would not see the screen it added.
-        manager.executePendingTransactions()
-        // The screen already on show stays, with whatever it is doing (an export, a restore, a dialog): a notification,
-        // a link or the local API asking for it again does not build it anew.
-        if (currentScreen()?.takeIf { it.javaClass == fragment.javaClass && it.current() } != null) {
-            binding.drawerLayout.closeDrawers()
-            return
+    /** Goes back to the destination under the one on show. */
+    fun pop() {
+        if (backStack.size > 1) backStack.removeAt(backStack.lastIndex)
+    }
+
+    fun openDrawer() {
+        drawerBuilt = true
+        drawerMoves.trySend(DrawerValue.Open)
+    }
+
+    fun closeDrawer() {
+        drawerMoves.trySend(DrawerValue.Closed)
+    }
+
+    /** Whether the drawer is open or opening. */
+    val drawerOpen get() = drawerState.targetValue == DrawerValue.Open
+
+    /** What Back does now; read as Compose state, so the gesture previews only that. */
+    internal val backStep get() = backStepOf(drawerOpen, currentScreen()?.hasBackStep == true, backStack.size)
+
+    /** The fragment of each destination on show, while it shows; Compose state. */
+    private val shown = mutableStateMapOf<Destination, ToolbarFragment>()
+
+    /** The screen on show: the fragment of the back stack's last destination. */
+    fun currentScreen() = shown[backStack.last()]
+
+    // The view that holds each destination's fragment in this activity, kept while the destination is off screen.
+    private val containers = HashMap<Destination, FragmentContainerView>()
+
+    /** The saved state of each destination in the back stack whose screen is off it and does not keep alive. */
+    private val savedScreens = HashMap<Destination, Fragment.SavedState>()
+
+    internal fun containerOf(destination: Destination) = containers.getOrPut(destination) {
+        FragmentContainerView(this).apply {
+            id = destination.containerId
+            // The fragment saves its own views; the window's state must not restore them a second time.
+            isSaveFromParentEnabled = false
         }
-        fitBottomBar(fragment)
-        val transaction = manager.beginTransaction()
-        // The drawer's destinations are peers: one fades through to the next, as Material moves between them.
-        // The first screen just appears.
-        if (currentScreen() != null) {
-            transaction.setCustomAnimations(R.animator.fade_through_in, R.animator.fade_through_out)
-        }
-        // Screens that keep stay under the others, hidden and paused, so going back shows them as they were
-        // instead of building them again; one built before a setting it reads changed is built anew.
-        val tag = fragment.javaClass.name
-        val kept = (manager.findFragmentByTag(tag) as? ToolbarFragment)?.takeIf { it.keepsAlive && it.current() }
-        for (other in manager.fragments) {
-            if (other.id != R.id.fragment_holder || other === kept) continue
-            if (other is ToolbarFragment && other.keepsAlive && other.current()) {
-                if (!other.isHidden) transaction.hide(other).setMaxLifecycle(other, Lifecycle.State.STARTED)
-            } else {
-                transaction.remove(other)
-            }
-        }
-        if (kept != null) {
-            transaction.show(kept).setMaxLifecycle(kept, Lifecycle.State.RESUMED)
-        } else {
-            transaction.add(R.id.fragment_holder, fragment, tag)
-        }
-        transaction.commitAllowingStateLoss()
-        binding.drawerLayout.closeDrawers()
     }
 
     /**
-     * Once start-up settles, builds the drawer's items and then the screens visited most, hidden and paused, one at
-     * a time while the window is still, so the drawer and each first visit show as they would the second time.
-     * A screen opened before its turn is built as usual.
+     * Shows [destination]'s fragment in its container: the one that stayed (kept alive, or restored with the activity),
+     * else a new one with its saved state.
+     */
+    internal fun attach(destination: Destination): ToolbarFragment {
+        val manager = supportFragmentManager
+        // A restored screen that rebuilds its view (Home) does so first, so the view it ends with finds its container.
+        manager.executePendingTransactions()
+        val fragment = addedFragment(destination)?.also {
+            manager.beginTransaction().setMaxLifecycle(it, Lifecycle.State.RESUMED).commitNowAllowingStateLoss()
+        } ?: addFragment(destination, Lifecycle.State.RESUMED)
+        // A restored fragment made its view before its container came.
+        manager.onContainerAvailable(containerOf(destination))
+        shown[destination] = fragment
+        return fragment
+    }
+
+    /**
+     * [destination] went off screen: a fragment that keeps alive stays, paused, with its view and its work, as a hidden
+     * screen did; any other leaves, its saved state kept while the destination is in the back stack.
+     */
+    internal fun detach(destination: Destination, fragment: ToolbarFragment) {
+        if (shown[destination] === fragment) shown -= destination
+        val manager = supportFragmentManager
+        // The activity is going and has saved its screens: they come back with it.
+        if (manager.isStateSaved || !fragment.isAdded) return
+        if (fragment.keepsAlive) {
+            manager.beginTransaction().setMaxLifecycle(fragment, Lifecycle.State.STARTED).commitNowAllowingStateLoss()
+            return
+        }
+        val state = manager.saveFragmentInstanceState(fragment)
+        manager.beginTransaction().remove(fragment).commitNowAllowingStateLoss()
+        if (destination in backStack && state != null) savedScreens[destination] = state
+    }
+
+    /** [destination]'s fragment if it is added and was built with the settings it reads; one that was not leaves. */
+    private fun addedFragment(destination: Destination): ToolbarFragment? {
+        val fragment = supportFragmentManager.findFragmentByTag(destination.toString()) as? ToolbarFragment ?: return null
+        if (fragment.current()) return fragment
+        supportFragmentManager.beginTransaction().remove(fragment).commitNowAllowingStateLoss()
+        return null
+    }
+
+    private fun addFragment(destination: Destination, maxLifecycle: Lifecycle.State): ToolbarFragment {
+        val fragment = destination.newFragment().apply {
+            setInitialSavedState(savedScreens.remove(destination))
+            if (destination.parent != null) arguments = bundleOf(ToolbarFragment.PUSHED to true)
+        }
+        supportFragmentManager.beginTransaction().setReorderingAllowed(true).add(containerOf(destination), fragment, destination.toString())
+            .setMaxLifecycle(fragment, maxLifecycle).commitNowAllowingStateLoss()
+        return fragment
+    }
+
+    private fun restoreScreens(state: Bundle) {
+        BundleCompat.getParcelableArrayList(state, BACK_STACK, Destination::class.java)?.takeIf { it.isNotEmpty() }?.let {
+            backStack.clear()
+            backStack.addAll(it)
+        }
+        val saved = BundleCompat.getParcelableArrayList(state, SAVED_SCREENS, Fragment.SavedState::class.java).orEmpty()
+        BundleCompat.getParcelableArrayList(state, SAVED_DESTINATIONS, Destination::class.java).orEmpty().zip(saved).toMap(savedScreens)
+    }
+
+    /**
+     * Once start-up settles, builds the drawer's items and then the screens visited most that keep alive, paused off
+     * screen, one at a time while the window is still, so the drawer and each first visit show as they would the second
+     * time. A screen opened before its turn is built as usual.
      */
     private fun buildAhead() {
         val steps = ahead ?: ArrayDeque<() -> Unit>().also { steps ->
-            steps += ::buildDrawerMenu
-            for (screen in listOf(::GroupFragment, ::RouteFragment, ::ToolsFragment)) steps += { buildHidden(screen()) }
+            steps += { drawerBuilt = true }
+            for (destination in listOf(Destination.Groups, Destination.Routing)) steps += { keptFragment(destination) }
             ahead = steps
         }
         if (buildingAhead) return
@@ -660,19 +701,12 @@ class MainActivity :
     private var ahead: ArrayDeque<() -> Unit>? = null
     private var buildingAhead = false
 
-    private fun buildHidden(screen: ToolbarFragment) {
-        val tag = screen.javaClass.name
-        if (supportFragmentManager.findFragmentByTag(tag) != null) return
-        supportFragmentManager.beginTransaction().add(R.id.fragment_holder, screen, tag).hide(screen)
-            .setMaxLifecycle(screen, Lifecycle.State.STARTED).commitNow()
-    }
-
-    /** The screen on show; screens that keep stay added under it, hidden. */
-    fun currentScreen() = supportFragmentManager.fragments.lastOrNull { it.id == R.id.fragment_holder && !it.isHidden } as? ToolbarFragment
+    /** The fragment of [destination], a screen that keeps alive: the one added, else one built now, paused off screen. */
+    private fun keptFragment(destination: Destination) = addedFragment(destination) ?: addFragment(destination, Lifecycle.State.STARTED)
 
     /** The connect button and the stats bar show on Home, and on every screen while the user wants them there. */
-    private fun fitBottomBar(screen: ToolbarFragment) {
-        if (screen is ConfigurationFragment) {
+    private fun fitBottomBar(destination: Destination) {
+        if (destination == Destination.Home || destination == Destination.Proxies) {
             binding.stats.allowShow = true
             // Another screen may have slid the bar away; while connected it belongs on Home.
             if (DataStore.serviceState.connected) binding.stats.performShow()
@@ -683,15 +717,6 @@ class MainActivity :
             binding.stats.post { binding.stats.performHide() }
             binding.fab.hide()
         }
-    }
-
-    /** The drawer item of the screen on show, checked once the drawer's items are built. */
-    private var checkedScreen = R.id.nav_configuration
-
-    private fun buildDrawerMenu() {
-        if (navigation.menu.isNotEmpty()) return
-        navigation.inflateMenu(R.menu.main_drawer_menu)
-        navigation.menu.findItem(checkedScreen)?.isChecked = true
     }
 
     private var backdropScreen: View? = null
@@ -707,60 +732,17 @@ class MainActivity :
         return screenBackdrop
     }
 
-    /** The backdrop drawn into a layer while the drawer is out. */
-    private var stillBackdrop: GlassBackdrop? = null
-
-    // Home follows the connection while hidden too, so it shows the right state when it comes back.
+    // Home follows the connection while off screen too, so it shows the right state when it comes back.
     private fun refreshConfigurationProfileState() {
-        for (screen in listOf(ConfigurationFragment::class.java, ProxiesFragment::class.java)) {
-            (supportFragmentManager.findFragmentByTag(screen.name) as? ConfigurationFragment)?.refreshProfileState()
+        for (destination in listOf(Destination.Home, Destination.Proxies)) {
+            (supportFragmentManager.findFragmentByTag(destination.toString()) as? ConfigurationFragment)?.refreshProfileState()
         }
-    }
-
-    fun displayFragmentWithId(@IdRes id: Int): Boolean {
-        when (id) {
-            R.id.nav_configuration -> {
-                displayFragment(ConfigurationFragment())
-            }
-
-            R.id.nav_group -> displayFragment(GroupFragment())
-
-            R.id.nav_proxies -> displayFragment(ProxiesFragment())
-
-            R.id.nav_route -> displayFragment(RouteFragment())
-
-            R.id.nav_tailscale -> displayFragment(TailscaleFragment())
-
-            R.id.nav_tailcat -> displayFragment(TailcatFragment())
-
-            R.id.nav_nebula -> displayFragment(NebulaFragment())
-
-            R.id.nav_settings -> displayFragment(SettingsFragment())
-
-            R.id.nav_connections -> displayFragment(ConnectionsFragment())
-
-            R.id.nav_local_api -> displayFragment(LocalApiFragment())
-
-            R.id.nav_tools -> displayFragment(ToolsFragment())
-
-            R.id.nav_backup -> displayFragment(BackupFragment())
-
-            R.id.nav_logcat -> displayFragment(LogcatFragment())
-
-            R.id.nav_about -> displayFragment(AboutFragment())
-
-            else -> return false
-        }
-        checkedScreen = id
-        navigation.menu.findItem(id)?.isChecked = true
-        return true
     }
 
     /** Routing, at [setting] (on its options page unless it is Split tunneling), or its options page for none. */
     fun showRoutingSetting(setting: String?) {
-        displayFragmentWithId(R.id.nav_route)
-        supportFragmentManager.executePendingTransactions()
-        (currentScreen() as? RouteFragment)?.showSetting(setting)
+        (keptFragment(Destination.Routing) as RouteFragment).showSetting(setting)
+        show(Destination.Routing)
     }
 
     /** DataStore.serviceState as it changes, for Compose screens. */
@@ -951,6 +933,10 @@ class MainActivity :
     override fun onSaveInstanceState(outState: Bundle) {
         super.onSaveInstanceState(outState)
         outState.putBoolean(BACKGROUND_USE_ASKED, backgroundUseAsked)
+        outState.putParcelableArrayList(BACK_STACK, ArrayList(backStack))
+        outState.putBoolean(DRAWER_OPEN, drawerOpen)
+        outState.putParcelableArrayList(SAVED_DESTINATIONS, ArrayList(savedScreens.keys))
+        outState.putParcelableArrayList(SAVED_SCREENS, ArrayList(savedScreens.values))
     }
 
     val connection = NekoBoxConnection(NekoBoxConnection.CONNECTION_ID_MAIN_ACTIVITY_FOREGROUND, true)
@@ -1044,7 +1030,7 @@ class MainActivity :
 
     // Compose screens take the system's Back gesture only.
     override fun canSwipeBack() = currentScreen() !is ComposeToolbarFragment &&
-        home().let { wideSwipeAllowed(binding.drawerLayout.isOpen, it?.searchOpen, it?.atFirstGroup == true) }
+        home().let { wideSwipeAllowed(drawerOpen, it?.searchOpen, it?.atFirstGroup == true) }
 
     // On the first group nothing lies to the left, so a swipe from anywhere on the list opens the drawer.
     override fun wideSwipeZone() = if (home()?.let { it.atFirstGroup && !it.searchOpen } == true) 1f else super.wideSwipeZone()
@@ -1052,7 +1038,7 @@ class MainActivity :
     override fun onWideSwipe() {
         val home = home() ?: return super.onWideSwipe()
         // Home is the root: the swipe closes an open search, else opens the drawer.
-        if (!home.closeSearch()) binding.drawerLayout.open()
+        if (!home.closeSearch()) openDrawer()
     }
 
     override fun onDestroy() {
@@ -1066,22 +1052,22 @@ class MainActivity :
 
     override fun onKeyDown(keyCode: Int, event: KeyEvent): Boolean {
         when (keyCode) {
+            // The drawer takes the focus as it opens.
             KeyEvent.KEYCODE_DPAD_LEFT -> {
                 if (super.onKeyDown(keyCode, event)) return true
-                binding.drawerLayout.open()
-                navigation.requestFocus()
+                openDrawer()
             }
 
             KeyEvent.KEYCODE_DPAD_RIGHT -> {
-                if (binding.drawerLayout.isOpen) {
-                    binding.drawerLayout.close()
+                if (drawerOpen) {
+                    closeDrawer()
                     return true
                 }
             }
         }
 
         if (super.onKeyDown(keyCode, event)) return true
-        if (binding.drawerLayout.isOpen) return false
+        if (drawerOpen) return false
 
         val fragment = currentScreen()
         return fragment != null && fragment.onKeyDown(keyCode, event)
@@ -1089,6 +1075,10 @@ class MainActivity :
 }
 
 private const val BACKGROUND_USE_ASKED = "backgroundUseAsked"
+private const val BACK_STACK = "backStack"
+private const val DRAWER_OPEN = "drawerOpen"
+private const val SAVED_DESTINATIONS = "savedDestinations"
+private const val SAVED_SCREENS = "savedScreens"
 
 /**
  * Whether the wide swipe may start: never over an open drawer. On Home ([searchOpen] not null) a

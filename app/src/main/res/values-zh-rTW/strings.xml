@@ -280,7 +280,6 @@
     <string name="stun_test_summary">使用 STUN 確定用戶端的 NAT 映射行為和 RFC 5780 中定義的 NAT 篩選行為。</string>
     <string name="backup">備份</string>
     <string name="backup_rules">路由規則</string>
-    <string name="tools_network">網路</string>
     <string name="backup_settings">設定</string>
     <string name="backup_import">匯入</string>
     <string name="backup_import_summary">匯入將覆蓋現有資料。</string>

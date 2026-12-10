@@ -9,9 +9,11 @@ import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.platform.ComposeView
 import androidx.compose.ui.platform.LocalDensity
@@ -19,17 +21,17 @@ import androidx.compose.ui.platform.ViewCompositionStrategy
 import androidx.compose.ui.res.dimensionResource
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import androidx.core.view.GravityCompat
 import kotlinx.coroutines.flow.MutableStateFlow
 import xyz.nekobyte.nekobox.R
 import xyz.nekobyte.nekobox.database.DataStore
+import xyz.nekobyte.nekobox.ui.compose.LocalScreenUp
 import xyz.nekobyte.nekobox.ui.compose.NekoTheme
 
 /**
- * A drawer screen drawn in Compose, shown by [MainActivity.displayFragment] like the View screens. Its bar's button
- * opens the View drawer; Back goes through [MainActivity] as for every drawer screen: an open drawer closes, then the
- * screen's own state ([ScreenBackHandler]) takes it, then Home; and its content keeps clear of the connect button and
- * the stats bar while they show over it.
+ * A screen of the main window drawn in Compose, a destination of [MainActivity]'s back stack like the View screens. Its
+ * bar's button opens the drawer, or goes back up when it was pushed on another screen; Back goes through [MainActivity]
+ * as for every screen: an open drawer closes, then the screen's own state ([ScreenBackHandler]) takes it, then the back
+ * stack; and its content keeps clear of the connect button and the stats bar while they show over it.
  */
 abstract class ComposeToolbarFragment : ToolbarFragment() {
 
@@ -57,7 +59,8 @@ abstract class ComposeToolbarFragment : ToolbarFragment() {
                 val nav = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
                 val applyBarRoom = with(LocalDensity.current) { applyBar.collectAsState().value.toDp() } - nav
                 val bottomRoom = maxOf(if (bottomBar) dimensionResource(R.dimen.bottom_bar_room) else 0.dp, applyBarRoom)
-                Screen(bottomRoom)
+                val up = if (pushed) ({ (requireActivity() as MainActivity).pop() }) else null
+                CompositionLocalProvider(LocalScreenUp provides up) { Screen(bottomRoom) }
             }
         }
     }
@@ -67,8 +70,10 @@ abstract class ComposeToolbarFragment : ToolbarFragment() {
     // Read when the screen is built: a screen kept alive meanwhile is built anew once it changed.
     override fun current() = builtWithBottomBar.let { it == null || it == DataStore.showBottomBar }
 
-    // Steps of screen-local state that Back undoes, newest last.
-    private val backSteps = ArrayList<() -> Unit>()
+    // Steps of screen-local state that Back undoes, newest last; state, so the shell knows ahead what Back will do.
+    private val backSteps = mutableStateListOf<() -> Unit>()
+
+    override val hasBackStep get() = backSteps.isNotEmpty()
 
     override fun onBackPressed(): Boolean {
         val step = backSteps.lastOrNull() ?: return false
@@ -77,8 +82,8 @@ abstract class ComposeToolbarFragment : ToolbarFragment() {
     }
 
     /**
-     * While [enabled], Back runs [onBack], such as closing a search or a selection, instead of going Home. Not Compose's
-     * BackHandler: that one would run before [MainActivity] closes an open drawer.
+     * While [enabled], Back runs [onBack], such as closing a search or a selection, instead of leaving the screen. Not
+     * Compose's BackHandler: [MainActivity] decides in one place what Back does, and so what its gesture previews.
      */
     @Composable
     protected fun ScreenBackHandler(enabled: Boolean, onBack: () -> Unit) {
@@ -93,5 +98,5 @@ abstract class ComposeToolbarFragment : ToolbarFragment() {
     // The View toolbar, glass bars and list padding of ToolbarFragment do not apply: NekoScaffold draws its own.
     override fun onViewCreated(view: View, savedInstanceState: Bundle?) = Unit
 
-    protected fun openDrawer() = (requireActivity() as MainActivity).binding.drawerLayout.openDrawer(GravityCompat.START)
+    protected fun openDrawer() = (requireActivity() as MainActivity).openDrawer()
 }

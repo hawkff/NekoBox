@@ -894,11 +894,6 @@
         <item name="shapeAppearanceOverlay">@style/ShapeAppearanceOverlay.NekoBox.Button</item>
     </style>
 
-    <style name="ShapeAppearance.NekoBox.NavItem" parent="ShapeAppearance.Material3.SmallComponent">
-        <item name="cornerFamily">rounded</item>
-        <item name="cornerSize">@dimen/nav_item_corner_radius</item>
-    </style>
-
     <!-- Liquid glass (Settings > Appearance), applied after the palette. Controls float as glass
          over the canvas (widget/glass) instead of sitting on a colored bar, so the bar's text,
          icons and tabs take the canvas colors. Content, such as profile cards, stays solid. -->

@@ -221,7 +221,7 @@ class TailscaleScreenDeviceTest {
             menu("Office", R.string.delete)
             confirmRemoval()
             await("the second check") { asked.get() >= 2 }
-            scenario.onActivity { it.displayFragmentWithId(R.id.nav_configuration) }
+            scenario.onActivity { it.show(Destination.Home) }
             await("the screen gone") {
                 var gone = false
                 scenario.onActivity { gone = it.supportFragmentManager.fragments.none { f -> f is TailscaleFragment } }

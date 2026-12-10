@@ -16,8 +16,10 @@ import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertHasClickAction
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasContentDescription
+import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.v2.createEmptyComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
@@ -78,7 +80,7 @@ class AboutScreenDeviceTest {
     }
 
     private fun about(block: (ActivityScenario<MainActivity>) -> Unit) = ActivityScenario.launch(MainActivity::class.java).use { scenario ->
-        scenario.onActivity { it.displayFragmentWithId(R.id.nav_about) }
+        scenario.onActivity { it.show(Destination.About) }
         compose.waitForIdle()
         block(scenario)
     }
@@ -112,13 +114,13 @@ class AboutScreenDeviceTest {
         compose.onNodeWithContentDescription(context.getString(R.string.open_menu)).assertHasClickAction().performClick()
         compose.waitForIdle()
         instrumentation.waitForIdleSync()
-        scenario.onActivity { assertTrue("the drawer opens", it.binding.drawerLayout.isOpen) }
+        scenario.onActivity { assertTrue("the drawer opens", it.drawerOpen) }
         // Back closes the drawer first, and leaves About on show.
         scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }
         instrumentation.waitForIdleSync()
         Thread.sleep(500)
         scenario.onActivity {
-            assertFalse(it.binding.drawerLayout.isOpen)
+            assertFalse(it.drawerOpen)
             assertTrue(it.currentScreen() is AboutFragment)
         }
         scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }
@@ -182,14 +184,17 @@ class AboutScreenDeviceTest {
         scenario.recreate()
         compose.waitForIdle()
         instrumentation.waitForIdleSync()
+        var statusBar = 0
         scenario.onActivity {
             assertTrue(it.currentScreen() is AboutFragment)
-            val statusBar = ViewCompat.getRootWindowInsets(it.window.decorView)!!.getInsets(WindowInsetsCompat.Type.systemBars()).top
-            assertTrue(statusBar > 0)
-            // Without a header the drawer's list keeps the status bar clear by its top padding.
-            val list = it.navigation.getChildAt(0)
-            assertEquals("the drawer's list top padding", statusBar, list.paddingTop)
+            statusBar = ViewCompat.getRootWindowInsets(it.window.decorView)!!.getInsets(WindowInsetsCompat.Type.systemBars()).top
+            it.openDrawer()
         }
+        assertTrue(statusBar > 0)
+        compose.waitForIdle()
+        // The drawer's first item starts below the status bar.
+        val first = compose.onAllNodes(hasAnyAncestor(hasTestTag(DRAWER)) and hasClickAction())[0].fetchSemanticsNode().boundsInWindow.top
+        assertTrue("the drawer's first item at $first is under the status bar of $statusBar", first >= statusBar)
     }
 
     /** Connected, the stats bar shows under the connect button; scrolled to its end without hiding it, the page ends above both. */
@@ -204,8 +209,8 @@ class AboutScreenDeviceTest {
                 instrumentation.waitForIdleSync()
                 Thread.sleep(1500)
                 DataStore.serviceState = BaseService.State.Connected
-                for (screen in listOf(R.id.nav_settings, R.id.nav_configuration, R.id.nav_about)) {
-                    scenario.onActivity { it.displayFragmentWithId(screen) }
+                for (screen in listOf(Destination.Settings, Destination.Home, Destination.About)) {
+                    scenario.onActivity { it.show(screen) }
                     compose.waitForIdle()
                     instrumentation.waitForIdleSync()
                     Thread.sleep(1000)

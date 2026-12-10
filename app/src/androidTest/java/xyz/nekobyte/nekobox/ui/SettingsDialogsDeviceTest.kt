@@ -60,7 +60,7 @@ class SettingsDialogsDeviceTest {
         val before = LauncherIcon.current(context)
         try {
             ActivityScenario.launch(MainActivity::class.java).use { scenario ->
-                scenario.onActivity { it.displayFragmentWithId(R.id.nav_settings) }
+                scenario.onActivity { it.show(Destination.Settings) }
                 compose.waitForIdle()
                 val appearance = hasText(context.getString(R.string.settings_appearance)) and hasClickAction()
                 compose.onNode(hasTestTag(SETTINGS_LIST)).performScrollToNode(appearance)
@@ -107,7 +107,7 @@ class SettingsDialogsDeviceTest {
         shell("settings put secure show_ime_with_hard_keyboard 1")
         try {
             ActivityScenario.launch(MainActivity::class.java).use { scenario ->
-                scenario.onActivity { it.displayFragmentWithId(R.id.nav_settings) }
+                scenario.onActivity { it.show(Destination.Settings) }
                 compose.waitForIdle()
                 val list = compose.onNode(hasTestTag(SETTINGS_LIST))
                 list.performScrollToNode(hasText(context.getString(R.string.settings_advanced)) and hasClickAction())

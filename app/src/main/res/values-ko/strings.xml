@@ -282,7 +282,6 @@
     <string name="stun_test">NAT 동작 검색</string>
     <string name="stun_test_summary">STUN을 사용하여 RFC 3478에 정의된 클라이언트의 NAT 매핑 동작과 NAT 필터링 동작을 확인합니다.</string>
     <string name="nat_stun_server_hint">STUN 서버</string>
-    <string name="tools_network">네트워크</string>
     <string name="backup">백업</string>
     <string name="backup_groups_and_configurations">그룹 및 구성</string>
     <string name="backup_rules">라우팅 규칙</string>
