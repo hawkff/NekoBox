@@ -6,4 +6,7 @@
     <string name="profile_editor_secret_again">Не сохраняется после закрытия приложения: введите снова</string>
     <string name="profile_editor_fix_errors">Сначала исправьте отмеченные поля</string>
     <string name="profile_editor_conflict">Профиль тем временем изменён в другом месте, поэтому ничего не сохранено</string>
+    <string name="chain_hop_replace">Заменить</string>
+    <string name="chain_hop_remove">Убрать из цепочки</string>
+    <string name="chain_hops">Звенья</string>
 </resources>

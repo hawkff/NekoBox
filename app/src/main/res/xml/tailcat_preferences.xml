@@ -15,7 +15,6 @@
 
     <PreferenceCategory app:title="@string/action_tailcat">
         <EditTextPreference
-            app:dialogLayout="@layout/layout_tailcat_address_dialog"
             app:icon="@drawable/ic_router"
             app:key="address"
             app:title="@string/tailcat_address" />
@@ -42,6 +41,7 @@
         <EditTextPreference
             app:icon="@drawable/ic_dns"
             app:key="exitDns"
+            app:summary="@string/tailcat_exit_dns_sum"
             app:title="@string/tailcat_exit_dns" />
         <Preference
             app:icon="@drawable/ic_alt_route"
@@ -53,6 +53,7 @@
         <EditTextPreference
             app:icon="@drawable/ic_cloud"
             app:key="derpMapUrl"
+            app:summary="@string/tailcat_relay_list_sum"
             app:title="@string/tailcat_relay_list" />
     </PreferenceCategory>
 

@@ -17,6 +17,7 @@ import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.v2.createEmptyComposeRule
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runBlocking
+import org.junit.After
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -46,19 +47,27 @@ import xyz.nekobyte.nekobox.fmt.ConfigBuilderTestEnv
 import xyz.nekobyte.nekobox.fmt.KryoConverters
 import xyz.nekobyte.nekobox.fmt.amneziawg.AmneziaWGBean
 import xyz.nekobyte.nekobox.fmt.hysteria.HysteriaBean
+import xyz.nekobyte.nekobox.fmt.internal.ChainBean
+import xyz.nekobyte.nekobox.fmt.socks.SOCKSBean
+import xyz.nekobyte.nekobox.fmt.tailcat.FakeTailcatTools
+import xyz.nekobyte.nekobox.fmt.tailcat.TailcatBean
+import xyz.nekobyte.nekobox.fmt.tailcat.TailcatTools
 import xyz.nekobyte.nekobox.fmt.tailscale.TailscaleBean
 import xyz.nekobyte.nekobox.fmt.tuic.TuicBean
 import xyz.nekobyte.nekobox.fmt.wireguard.WireGuardBean
 import xyz.nekobyte.nekobox.ktx.app
 import xyz.nekobyte.nekobox.proxy.anytls.AnyTLSBean
 import xyz.nekobyte.nekobox.proxy.anytls.AnyTLSSettingsActivity
+import xyz.nekobyte.nekobox.proxy.config.ConfigBean
+import xyz.nekobyte.nekobox.proxy.config.ConfigSettingActivity
 import xyz.nekobyte.nekobox.proxy.shadowtls.ShadowTLSBean
 import xyz.nekobyte.nekobox.proxy.shadowtls.ShadowTLSSettingsActivity
 import xyz.nekobyte.nekobox.ui.compose.ProfileEditorActivity
 import xyz.nekobyte.nekobox.utils.PackageCache
 
 /**
- * The profile editors of Hysteria, TUIC, WireGuard, AmneziaWG, ShadowTLS and AnyTLS in the editor form: a profile opened and saved unchanged is stored byte for byte as it was; after the end of the process the
+ * The profile editors of Hysteria, TUIC, WireGuard, AmneziaWG, ShadowTLS, AnyTLS, Tailscale, Tailcat, Chain and Config in
+ * the editor form: a profile opened and saved unchanged is stored byte for byte as it was; after the end of the process the
  * draft comes back without its secrets, which are not in the saved state and must be entered again; a field's error and a
  * secret to enter again keep Save from storing; Back with changes asks.
  */
@@ -70,22 +79,42 @@ class ProfileEditorFormTest {
 
     private var groupId = 0L
 
+    // Fictional, from the Tailcat address alphabet.
+    private val tailcatAddress = "tcEXAMPLEonlyNOTaREALaddress" + "Fictional0123456789_-".repeat(3)
+
     @Before
     fun setUp() {
         val application = RuntimeEnvironment.getApplication()
         // One process here; Robolectric cannot connect Room's remote invalidation service.
         shadowOf(application).declareComponentUnbindable(ComponentName(application, "androidx.room.MultiInstanceInvalidationService"))
-        // No service runs here: the WireGuard editors ask it and hear nothing.
+        // No service runs here: the WireGuard and Tailscale editors ask it and hear nothing.
         for (service in listOf(VpnService::class.java, ProxyService::class.java)) shadowOf(application).declareComponentUnbindable(ComponentName(application, service))
         ConfigBuilderTestEnv.reset()
+        TailcatTools.runner = FakeTailcatTools()
         PackageCache.packageMap = mapOf("test.term" to 10003)
         PackageCache.installedApps = emptyMap()
         groupId = ConfigBuilderTestEnv.io { ProfileDatabase.groupDao.createGroup(ProxyGroup()) }
         DataStore.selectedGroup = groupId
     }
 
+    @After
+    fun tearDown() {
+        TailcatTools.runner = bundledTools
+    }
+
+    private val bundledTools = TailcatTools.runner
+
     /** One editor: its class, a profile for it with every field it shows set, its name key and one secret's key. */
     private class Sample(val editor: Class<out ProfileEditorActivity<*>>, val bean: () -> AbstractBean, val nameKey: String, val secretKey: String?)
+
+    private fun socks(name: String) = add(
+        SOCKSBean().apply {
+            this.name = name
+            serverAddress = "192.0.2.1"
+            serverPort = 1080
+            initializeDefaultValues()
+        },
+    ).id
 
     private fun samples() = listOf(
         Sample(HysteriaSettingsActivity::class.java, {
@@ -181,6 +210,41 @@ class ProfileEditorFormTest {
                 initializeDefaultValues()
             }
         }, "name", "password"),
+        Sample(TailscaleSettingsActivity::class.java, {
+            TailscaleBean().apply {
+                name = "Office"
+                authKey = "tskey-auth-stored-fictional"
+                controlUrl = "https://control.example.org"
+                hostname = "phone"
+                exitNode = "100.64.0.1"
+                acceptRoutes = true
+                initializeDefaultValues()
+            }
+        }, "name", "authKey"),
+        Sample(TailcatSettingsActivity::class.java, {
+            TailcatBean().apply {
+                name = "Mac"
+                address = tailcatAddress
+                apps = listOf("test.term")
+                exitNode = true
+                initializeDefaultValues()
+            }
+        }, "name", "address"),
+        Sample(ChainSettingsActivity::class.java, {
+            ChainBean().apply {
+                name = "Chain"
+                proxies = listOf(socks("a"), socks("b"))
+                initializeDefaultValues()
+            }
+        }, Key.PROFILE_NAME, null),
+        Sample(ConfigSettingActivity::class.java, {
+            ConfigBean().apply {
+                name = "Config"
+                type = 1
+                config = "{\n  \"type\": \"socks\",\n  \"password\": \"stored-config-password\"\n}"
+                initializeDefaultValues()
+            }
+        }, Key.PROFILE_NAME, Key.SERVER_CONFIG),
     )
 
     private fun add(bean: AbstractBean): ProxyEntity = if (bean is TailscaleBean) {
@@ -246,7 +310,7 @@ class ProfileEditorFormTest {
             val profile = add(sample.bean())
             val storedSecret = secretOf(sample, profile.id)
             val storedName = stored(profile.id).name
-            val typed = "typed-$name-secret"
+            val typed = if (secretKey == "address") tailcatAddress.replace("Fictional", "Typedname") else "typed-$name-secret"
             val first = open(sample.editor, profile.id)
             first.get().put(sample.nameKey, "Edited $name")
             first.get().put(secretKey, typed)
@@ -294,6 +358,9 @@ class ProfileEditorFormTest {
         is WireGuardBean -> bean.privateKey!!
         is ShadowTLSBean -> bean.password!!
         is AnyTLSBean -> bean.password!!
+        is TailscaleBean -> bean.authKey!!
+        is TailcatBean -> bean.address!!
+        is ConfigBean -> bean.config!!
         else -> error("no secret in ${sample.editor.simpleName}")
     }
 
@@ -313,7 +380,7 @@ class ProfileEditorFormTest {
         }
     }
 
-    // Passwords and keys are masked and can be shown on request.
+    // Passwords and keys are masked; most can be shown on request, a Tailcat address never.
     @Test
     fun secretsAreMasked() {
         val hysteria = add(samples().first().bean())
@@ -324,6 +391,17 @@ class ProfileEditorFormTest {
                 assertEquals("•".repeat("stored-hysteria-password".length), field.config[SemanticsProperties.EditableText].text)
                 assertFalse(shows("stored-hysteria-password"))
                 compose.onNode(hasContentDescription(app.getString(R.string.profile_editor_show, app.getString(R.string.password)))).assertExists()
+            } finally {
+                controller.pause().stop().destroy()
+            }
+        }
+        val mac = add(samples().first { it.editor == TailcatSettingsActivity::class.java }.bean())
+        open(TailcatSettingsActivity::class.java, mac.id).let { controller ->
+            try {
+                val field = compose.onNode(hasTestTag("address"), useUnmergedTree = true).fetchSemanticsNode()
+                assertTrue(field.config.contains(SemanticsProperties.Password))
+                assertFalse(shows("tcEXAMPLE"))
+                assertTrue(compose.onAllNodes(hasContentDescription(app.getString(R.string.profile_editor_show, app.getString(R.string.tailcat_address)))).fetchSemanticsNodes().isEmpty())
             } finally {
                 controller.pause().stop().destroy()
             }

@@ -7,4 +7,7 @@
     <string name="profile_editor_secret_again">Not kept when the app was closed: enter it again</string>
     <string name="profile_editor_fix_errors">Fix the marked fields first</string>
     <string name="profile_editor_conflict">This profile was changed elsewhere meanwhile, so nothing was saved</string>
+    <string name="chain_hop_replace">Replace</string>
+    <string name="chain_hop_remove">Remove from the chain</string>
+    <string name="chain_hops">Hops</string>
 </resources>

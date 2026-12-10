@@ -364,7 +364,8 @@ class TailcatScreensDeviceTest {
                 look(theme, night = 2)
                 ActivityScenario.launch<TailcatSettingsActivity>(intent).use { scenario ->
                     settle()
-                    assertEquals(context.getString(R.string.tailcat_key_sum, "nodekey:" + "2".repeat(64)), scenario.preferenceSummary("tailcatKey"))
+                    val summary = context.getString(R.string.tailcat_key_sum, "nodekey:" + "2".repeat(64))
+                    await("the key's row") { compose.onAllNodes(hasTestTag("tailcatKey") and hasText(summary)).fetchSemanticsNodes().isNotEmpty() }
                     shoot(name)
                 }
             }
@@ -735,12 +736,6 @@ class TailcatScreensDeviceTest {
         var text: String? = null
         onActivity { text = it.findViewById<TextView>(id)?.takeIf { view -> view.visibility == View.VISIBLE }?.text?.toString() }
         return text
-    }
-
-    private fun ActivityScenario<TailcatSettingsActivity>.preferenceSummary(key: String): String? {
-        var summary: String? = null
-        onActivity { summary = it.child.findPreference<androidx.preference.Preference>(key)?.summary?.toString() }
-        return summary
     }
 
     private fun <A : android.app.Activity> scenarioView(scenario: ActivityScenario<A>, id: Int): Button? {

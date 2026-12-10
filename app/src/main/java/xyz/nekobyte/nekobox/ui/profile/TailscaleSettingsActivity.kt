@@ -3,17 +3,18 @@ package xyz.nekobyte.nekobox.ui.profile
 import android.content.Intent
 import android.os.Bundle
 import android.os.SystemClock
-import android.view.View
 import android.widget.Toast
 import androidx.activity.viewModels
+import androidx.compose.foundation.layout.padding
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.unit.dp
 import androidx.core.net.toUri
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
-import androidx.preference.EditTextPreference
-import androidx.preference.Preference
 import androidx.preference.PreferenceDataStore
-import androidx.preference.PreferenceFragmentCompat
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -52,18 +53,32 @@ import xyz.nekobyte.nekobox.ktx.runOnMainDispatcher
 import xyz.nekobyte.nekobox.proxy.PreferenceBinding
 import xyz.nekobyte.nekobox.proxy.PreferenceBindingManager
 import xyz.nekobyte.nekobox.proxy.Type
+import xyz.nekobyte.nekobox.ui.SettingItem
 import xyz.nekobyte.nekobox.ui.TailscaleLoginLink
 import xyz.nekobyte.nekobox.ui.TailscaleStatusActivity
+import xyz.nekobyte.nekobox.ui.compose.EditorRow
+import xyz.nekobyte.nekobox.ui.compose.ProfileEditorActivity
+import xyz.nekobyte.nekobox.ui.profile.ProfileSettingsActivity.ProfileIdArg
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
 
 private val LOGIN_URL = Regex("https?://\\S+")
 
 class TailscaleSettingsActivity :
-    ProfileSettingsActivity<TailscaleBean>(),
+    ProfileEditorActivity<TailscaleBean>(),
     NekoBoxConnection.Callback {
 
     override fun createEntity() = TailscaleBean()
+
+    override val schema = R.xml.tailscale_preferences
+    override val secrets = setOf("authKey")
+    override val folded = setOf("amneziaWG", "onlyTcp443")
+
+    override fun problem(key: String, value: String) = if (key == "amneziaWG") {
+        runCatching { TailscaleAmneziaWG.parse(value) }.exceptionOrNull()?.let { getString(R.string.tailscale_amnezia_wg_invalid, it.readableMessage) }
+    } else {
+        null
+    }
 
     private val pbm = PreferenceBindingManager()
     private val name = pbm.add(PreferenceBinding(Type.Text, "name"))
@@ -89,15 +104,12 @@ class TailscaleSettingsActivity :
     private val editor by viewModels<TailscaleEditorViewModel>()
     override val tailscaleTarget get() = editor.target
 
-    override fun deleteTailscaleNode() = editor.deleteNode()
+    override fun deleteConfirmed(target: ProfileIdArg) = editor.deleteNode()
 
-    override val actionsBusy get() = editor.busy.value
     private var refreshingExit = false
-    private var restoredEditorDirty = false
     private val saveMutex = Mutex()
 
     override fun onCreate(savedInstanceState: Bundle?) {
-        restoredEditorDirty = savedInstanceState?.getBoolean("tailscaleEditorDirty") == true
         savedInstanceState?.getString("tailscaleIdentity")?.let { identity ->
             baseline = TailscaleEditorBaseline(
                 identity,
@@ -129,10 +141,7 @@ class TailscaleSettingsActivity :
         // While a reset or a deletion is under way, neither is offered.
         lifecycleScope.launch {
             repeatOnLifecycle(Lifecycle.State.STARTED) {
-                editor.busy.collect { busy ->
-                    (supportFragmentManager.findFragmentById(R.id.settings) as? PreferenceFragmentCompat)?.findPreference<Preference>("resetIdentity")?.isEnabled = !busy
-                    invalidateOptionsMenu()
-                }
+                editor.busy.collect { busy = it }
             }
         }
         // A reset's outcome, shown by whichever editor is on screen when it comes, also one recreated meanwhile.
@@ -163,7 +172,6 @@ class TailscaleSettingsActivity :
     }
 
     override fun onSaveInstanceState(outState: Bundle) {
-        outState.putBoolean("tailscaleEditorDirty", DataStore.dirty)
         baseline?.let {
             outState.putString("tailscaleIdentity", it.identity)
             outState.putString("tailscaleExit", it.exit)
@@ -174,7 +182,7 @@ class TailscaleSettingsActivity :
 
     override fun onResume() {
         super.onResume()
-        val id = intent.getLongExtra(EXTRA_PROFILE_ID, 0L)
+        val id = intent.getLongExtra(ProfileSettingsActivity.EXTRA_PROFILE_ID, 0L)
         if (id == 0L || baseline == null) return
         lifecycleScope.launch {
             val current = withContext(Dispatchers.IO) {
@@ -184,27 +192,25 @@ class TailscaleSettingsActivity :
             val refreshed = old.refreshed(current.uuid, current.tailscaleBean?.exitNode.orEmpty())
             if (old == refreshed) return@launch
             baseline = refreshed
+            // The stored exit node, not an edit: the draft stays as clean as it was.
+            val dirty = DataStore.dirty
             refreshingExit = true
             try {
-                DataStore.profileCacheStore.putString(exitNode.cacheName, refreshed.exit)
-                (supportFragmentManager.findFragmentById(R.id.settings) as? PreferenceFragmentCompat)
-                    ?.findPreference<EditTextPreference>(exitNode.cacheName)?.text = refreshed.exit
+                put(exitNode.cacheName, refreshed.exit)
             } finally {
                 refreshingExit = false
+                DataStore.dirty = dirty
             }
         }
     }
 
     override fun onPreferenceDataStoreChanged(store: PreferenceDataStore, key: String) {
-        if (key == exitNode.cacheName) {
-            if (refreshingExit) return
-            baseline = baseline?.copy(exitEdited = true)
-        }
+        if (key == exitNode.cacheName && !refreshingExit) baseline = baseline?.copy(exitEdited = true)
         super.onPreferenceDataStoreChanged(store, key)
     }
 
     override suspend fun saveAndExit() = saveMutex.withLock {
-        val id = intent.getLongExtra(EXTRA_PROFILE_ID, 0L)
+        val id = intent.getLongExtra(ProfileSettingsActivity.EXTRA_PROFILE_ID, 0L)
         if (id == 0L) {
             super.saveAndExit()
             return@withLock
@@ -229,8 +235,7 @@ class TailscaleSettingsActivity :
             throw e
         } catch (e: Exception) {
             onMainDispatcher {
-                Toast.makeText(
-                    this@TailscaleSettingsActivity,
+                snackbar(
                     if (e is LeaseBusyException) {
                         R.string.tailscale_node_in_use
                     } else if (e.message?.contains("tailscale:conflict") == true) {
@@ -238,7 +243,6 @@ class TailscaleSettingsActivity :
                     } else {
                         R.string.tailscale_editor_save_failed
                     },
-                    Toast.LENGTH_LONG,
                 ).show()
             }
         }
@@ -254,10 +258,11 @@ class TailscaleSettingsActivity :
     override fun onServiceConnected(service: INekoBoxService) {}
 
     override fun TailscaleBean.init() {
-        baseline = TailscaleEditorBaseline(proxyEntity?.uuid.orEmpty(), this.exitNode.orEmpty())
+        // After the end of the process, the node as first loaded, kept in the saved state, not the row as it is now.
+        if (baseline == null) baseline = TailscaleEditorBaseline(proxyEntity?.uuid.orEmpty(), this.exitNode.orEmpty())
         val loaded = proxyEntity?.let { TailscaleTarget(it.id, it.groupId, it.uuid) }
         // The saved state is the main thread's.
-        runOnMainDispatcher { editor.target = loaded }
+        runOnMainDispatcher { if (editor.target == null) editor.target = loaded }
         pbm.writeToCacheAll(this)
     }
 
@@ -265,52 +270,41 @@ class TailscaleSettingsActivity :
         pbm.fromCacheAll(this)
     }
 
-    override fun PreferenceFragmentCompat.viewCreated(view: View, savedInstanceState: Bundle?) {
-        // The base fragment resets dirty during view creation, after this callback.
-        if (restoredEditorDirty) view.post { DataStore.dirty = true }
+    @Composable
+    override fun drawField(item: SettingItem): Boolean {
+        val key = item.key
+        val stored = DataStore.editingId != 0L
+        val modifier = Modifier.padding(top = 8.dp).testTag(key.orEmpty())
+        when (key) {
+            "tailscaleStatus" -> EditorRow(item.title, item.summary.orEmpty(), ::openStatus, modifier)
+
+            // The node identity lives under the profile id, so a profile that has not been saved yet has nothing to reset;
+            // while a reset or a deletion is under way, it is not offered.
+            "resetIdentity" -> if (stored) EditorRow(item.title, item.summary.orEmpty(), ::askToResetIdentity.takeUnless { busy }, modifier)
+
+            "exitNodePicker" -> EditorRow(item.title, item.summary.orEmpty(), ::pickExitNode, modifier)
+
+            else -> return false
+        }
+        return true
     }
 
-    override fun PreferenceFragmentCompat.createPreferences(savedInstanceState: Bundle?, rootKey: String?) {
-        addPreferencesFromResource(R.xml.tailscale_preferences)
-        pbm.setPreferenceFragment(this)
-        findPreference<Preference>("tailscaleStatus")!!.setOnPreferenceClickListener {
-            val id = intent.getLongExtra(EXTRA_PROFILE_ID, 0L)
-            if (id == 0L) {
-                Toast.makeText(this@TailscaleSettingsActivity, R.string.tailscale_save_first, Toast.LENGTH_SHORT).show()
-            } else {
-                startActivity(
-                    Intent(this@TailscaleSettingsActivity, TailscaleStatusActivity::class.java)
-                        .putExtra(TailscaleStatusActivity.EXTRA_PROFILE_ID, id),
-                )
-            }
-            true
+    private fun openStatus() {
+        val id = intent.getLongExtra(ProfileSettingsActivity.EXTRA_PROFILE_ID, 0L)
+        if (id == 0L) {
+            snackbar(R.string.tailscale_save_first).show()
+        } else {
+            startActivity(Intent(this, TailscaleStatusActivity::class.java).putExtra(TailscaleStatusActivity.EXTRA_PROFILE_ID, id))
         }
+    }
 
-        (authKey.preference as EditTextPreference).summaryProvider = PasswordSummaryProvider
-        amneziaWG.preference.setOnPreferenceChangeListener { _, value ->
-            runCatching { TailscaleAmneziaWG.parse(value as String) }.onFailure {
-                Toast.makeText(this@TailscaleSettingsActivity, getString(R.string.tailscale_amnezia_wg_invalid, it.readableMessage), Toast.LENGTH_LONG).show()
-            }.isSuccess
-        }
-        findPreference<Preference>("exitNodePicker")!!.setOnPreferenceClickListener {
-            pickExitNode()
-            true
-        }
-        findPreference<Preference>("resetIdentity")!!.apply {
-            // The node identity lives under the profile id, so a profile that has not
-            // been saved yet has nothing to reset.
-            isVisible = DataStore.editingId != 0L
-            isEnabled = !editor.busy.value
-            setOnPreferenceClickListener {
-                MaterialAlertDialogBuilder(requireContext())
-                    .setTitle(R.string.tailscale_reset_identity)
-                    .setMessage(R.string.tailscale_reset_identity_sum)
-                    .setPositiveButton(R.string.yes) { _, _ -> resetIdentity() }
-                    .setNegativeButton(R.string.no, null)
-                    .show()
-                true
-            }
-        }
+    private fun askToResetIdentity() {
+        MaterialAlertDialogBuilder(this)
+            .setTitle(R.string.tailscale_reset_identity)
+            .setMessage(R.string.tailscale_reset_identity_sum)
+            .setPositiveButton(R.string.yes) { _, _ -> resetIdentity() }
+            .setNegativeButton(R.string.no, null)
+            .show()
     }
 
     private fun pickExitNode() {
@@ -432,7 +426,7 @@ class TailscaleSettingsActivity :
             .setTitle(R.string.tailscale_exit_node_pick)
             .setItems(labels.toTypedArray()) { _, index ->
                 try {
-                    (exitNode.preference as EditTextPreference).text = peers[index].exitNodeAddress()
+                    put(exitNode.cacheName, peers[index].exitNodeAddress())
                 } catch (e: IllegalStateException) {
                     Toast.makeText(this, e.readableMessage, Toast.LENGTH_LONG).show()
                 }

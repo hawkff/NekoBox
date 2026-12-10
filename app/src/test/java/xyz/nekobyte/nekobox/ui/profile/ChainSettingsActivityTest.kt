@@ -18,9 +18,6 @@ import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.android.controller.ActivityController
 import org.robolectric.annotation.Config
-import org.robolectric.fakes.RoboMenu
-import org.robolectric.fakes.RoboMenuItem
-import xyz.nekobyte.nekobox.R
 import xyz.nekobyte.nekobox.database.DataStore
 import xyz.nekobyte.nekobox.database.ProfileDatabase
 import xyz.nekobyte.nekobox.database.ProxyEntity
@@ -100,7 +97,8 @@ class ChainSettingsActivityTest {
         activity.activityResultRegistry.dispatchResult(request, Activity.RESULT_OK, Intent().putExtra(ProfileSelectActivity.EXTRA_PROFILE_ID, profile))
     }
 
-    private fun applyEnabled(activity: ChainSettingsActivity) = RoboMenu(activity).also { activity.onCreateOptionsMenu(it) }.findItem(R.id.action_apply).isEnabled
+    // Save works once the draft is on screen.
+    private fun applyEnabled(activity: ChainSettingsActivity) = activity.ready
 
     @Test
     fun aFreshOpenIsReadyOnceItsHopsAreShown() {
@@ -119,13 +117,12 @@ class ChainSettingsActivityTest {
         val hops = listOf(socks("a"), socks("b"), socks("c"))
         val chain = chain("Chain", hops)
         controller = open(chain, 3)
-        // Positions count the Add row first.
-        controller.get().configurationAdapter.move(1, 2)
+        controller.get().moveHop(0, 1)
         controller.recreate()
         // Shown from the draft at once, with nothing read again.
         assertEquals(listOf(hops[1], hops[0], hops[2]), controller.get().proxyList.map { it.id })
         assertTrue(DataStore.dirty)
-        controller.get().onOptionsItemSelected(RoboMenuItem(R.id.action_apply))
+        controller.get().save()
         await("the chain to be stored") { stored(chain).proxies == listOf(hops[1], hops[0], hops[2]) }
     }
 
@@ -137,7 +134,7 @@ class ChainSettingsActivityTest {
         val chain = chain("Chain", hops)
         ConfigBuilderTestEnv.io { ProfileDatabase.proxyDao.deleteById(deleted) }
         controller = open(chain, 2)
-        controller.get().onOptionsItemSelected(RoboMenuItem(R.id.action_apply))
+        controller.get().save()
         await("the chain to be stored") { stored(chain).proxies == listOf(hops[0], hops[2]) }
     }
 
@@ -151,7 +148,7 @@ class ChainSettingsActivityTest {
         await("the form") { applyEnabled(controller.get()) }
         assertTrue(controller.get().proxyList.isEmpty())
         assertEquals("", DataStore.serverProtocol)
-        controller.get().onOptionsItemSelected(RoboMenuItem(R.id.action_apply))
+        controller.get().save()
         await("the chain to be stored") { stored(chain).proxies.isNullOrEmpty() }
     }
 
@@ -166,7 +163,7 @@ class ChainSettingsActivityTest {
         controller.recreate()
         answer(controller.get(), request, added)
         assertEquals(hops + added, controller.get().proxyList.map { it.id })
-        controller.get().onOptionsItemSelected(RoboMenuItem(R.id.action_apply))
+        controller.get().save()
         await("the chain to be stored") { stored(chain).proxies == hops + added }
     }
 
@@ -184,7 +181,7 @@ class ChainSettingsActivityTest {
         a.pause().stop().destroy()
         controller = open(second, 1)
         assertEquals(hops[2].toString(), DataStore.serverProtocol)
-        controller.get().onOptionsItemSelected(RoboMenuItem(R.id.action_apply))
+        controller.get().save()
         await("B's editor to close") { controller.get().isFinishing }
         assertEquals("A", stored(first).name)
         assertEquals(hops, stored(first).proxies)
@@ -206,7 +203,7 @@ class ChainSettingsActivityTest {
         assertEquals(hops, a.get().proxyList.map { it.id })
         assertEquals(hops[2].toString(), DataStore.serverProtocol)
         // Its Apply stores nothing either.
-        a.get().onOptionsItemSelected(RoboMenuItem(R.id.action_apply))
+        a.get().save()
         await("A's editor to close") { a.get().isFinishing }
         assertEquals(hops, stored(first).proxies)
         assertEquals(listOf(hops[2]), stored(second).proxies)
@@ -241,7 +238,7 @@ class ChainSettingsActivityTest {
         val chain = chain("Chain", hops)
         val a = open(chain, 2)
         answer(a.get(), pick(a.get()), added)
-        a.get().onOptionsItemSelected(RoboMenuItem(R.id.action_apply))
+        a.get().save()
         await("the chain to be stored") { stored(chain).proxies == hops + added }
         a.pause().stop().destroy()
 
@@ -249,7 +246,7 @@ class ChainSettingsActivityTest {
         controller = Robolectric.buildActivity(ChainSettingsActivity::class.java, Intent(RuntimeEnvironment.getApplication(), ChainSettingsActivity::class.java)).setup()
         await("the new chain's form") { applyEnabled(controller.get()) }
         answer(controller.get(), pick(controller.get()), added)
-        controller.get().onOptionsItemSelected(RoboMenuItem(R.id.action_apply))
+        controller.get().save()
         await("the new chain to be stored") {
             ConfigBuilderTestEnv.io { ProfileDatabase.proxyDao.getIdsByType(ProxyEntity.TYPE_CHAIN) }.filter { it !in before }.singleOrNull()?.let { stored(it).proxies } == listOf(added)
         }
