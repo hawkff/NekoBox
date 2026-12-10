@@ -15,7 +15,8 @@ class ShadowsocksRSettingsActivity : ProfileEditorActivity<ShadowsocksRBean>(R.x
         textField(Key.SERVER_METHOD, ShadowsocksRBean::method),
         textField(Key.SERVER_PASSWORD, ShadowsocksRBean::password, secret = true),
         textField(Key.SERVER_PROTOCOL, ShadowsocksRBean::protocol),
-        textField(Key.SERVER_PROTOCOL_PARAM, ShadowsocksRBean::protocolParam),
+        // It can be a user's "uid:password".
+        textField(Key.SERVER_PROTOCOL_PARAM, ShadowsocksRBean::protocolParam, secret = true),
         textField(Key.SERVER_OBFS, ShadowsocksRBean::obfs),
         textField(Key.SERVER_OBFS_PARAM, ShadowsocksRBean::obfsParam),
     )

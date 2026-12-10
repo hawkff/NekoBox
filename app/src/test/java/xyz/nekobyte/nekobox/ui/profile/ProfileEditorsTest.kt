@@ -5,13 +5,19 @@ import android.content.ComponentName
 import android.content.Intent
 import android.os.Looper
 import android.widget.TextView
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assertAll
+import androidx.compose.ui.test.assertCountEquals
+import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.isOff
 import androidx.compose.ui.test.junit4.v2.createEmptyComposeRule
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
@@ -20,6 +26,7 @@ import org.junit.After
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
@@ -387,6 +394,136 @@ class ProfileEditorsTest {
         await("the rebuilt editor to close") { editor.get().isFinishing }
         idle()
         assertEquals(listOf("Held"), ConfigBuilderTestEnv.io { ProfileDatabase.proxyDao.getByGroup(group) }.map { it.requireBean().name })
+    }
+
+    // A shown password stays with its row: switched to key sign-in, the private key and its passphrase are masked.
+    @Test
+    fun aShownSecretStaysWithItsRow() {
+        val id = store(
+            SSHBean().apply {
+                initializeDefaultValues()
+                name = "SSH"
+                authType = SSHBean.AUTH_TYPE_PASSWORD
+                password = "ssh-secret"
+            },
+        )
+        open(SSHSettingsActivity::class.java, id)
+        val toggle = hasContentDescription(app.getString(com.google.android.material.R.string.password_toggle_content_description))
+        compose.onNode(toggle).performClick().assertIsOn()
+        pick(R.string.hysteria_auth_type, app.getString(R.string.ssh_public_key))
+        compose.onNode(hasText(app.getString(R.string.ssh_private_key)) and hasSetTextAction()).assertExists()
+        compose.onAllNodes(toggle).assertCountEquals(2).assertAll(isOff())
+        compose.onAllNodes(SemanticsMatcher.keyIsDefined(SemanticsProperties.Password)).assertCountEquals(2)
+    }
+
+    // While a save runs, the form takes no edits and offers no other action on the profile.
+    @Test
+    fun aSaveUnderWayTakesNoEdits() {
+        val id = store(cases.first().bean())
+        val editor = open(SocksSettingsActivity::class.java, id)
+        compose.onNode(nameField).performTextReplacement("Saved name")
+        val holding = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        val holder = thread {
+            ProfileDatabase.instance.runInTransaction {
+                holding.countDown()
+                release.await()
+            }
+        }
+        holding.await()
+        save()
+        compose.onNode(hasText(app.getString(R.string.profile_name)) and hasText("Saved name")).assertIsNotEnabled()
+        compose.onNode(hasContentDescription(app.getString(R.string.more_options))).assertDoesNotExist()
+        compose.onNode(hasContentDescription(app.getString(R.string.delete))).assertDoesNotExist()
+        release.countDown()
+        holder.join()
+        await("the save") { editor.isFinishing }
+        assertEquals("Saved name", bean(id).name)
+    }
+
+    // VMess's Alter ID takes digits alone: a pasted -1, which would make the profile VLESS, keeps only its digits.
+    @Test
+    fun theAlterIdTakesNoSign() {
+        val id = store(
+            VMessBean().apply {
+                initializeDefaultValues()
+                name = "VMess"
+                alterId = 4
+            },
+        )
+        val editor = open(VMessSettingsActivity::class.java, id)
+        val alterId = hasText(app.getString(R.string.alter_id)) and hasSetTextAction()
+        compose.onNode(alterId).performTextReplacement("-1")
+        compose.onNode(alterId and hasText("1")).assertExists()
+        compose.onNode(alterId).performTextReplacement("1234567")
+        compose.onNode(alterId and hasText("12345")).assertExists()
+        save()
+        await("the save") { editor.isFinishing }
+        val saved = bean(id) as VMessBean
+        assertEquals(12345, saved.alterId)
+        assertFalse(saved.isVLESS)
+    }
+
+    // Settings stored together are merged together: the plugin's options changed here while its name changed elsewhere,
+    // or Snell taken to version 2 here while it was switched to UDP elsewhere, write nothing and say so.
+    @Test
+    fun linkedSettingsChangedOnBothSidesAreAConflict() {
+        val shadowsocks = store(
+            ShadowsocksBean().apply {
+                initializeDefaultValues()
+                name = "Shadowsocks"
+                plugin = "obfs-local;obfs=http"
+            },
+        )
+        val first = open(ShadowsocksSettingsActivity::class.java, shadowsocks)
+        compose.onNode(hasText(app.getString(R.string.plugin_configure)) and hasSetTextAction()).performScrollTo().performTextReplacement("obfs=tls")
+        change(shadowsocks) { (this as ShadowsocksBean).plugin = "v2ray-plugin;obfs=http" }
+        save()
+        awaitConflict(first)
+        assertEquals("v2ray-plugin;obfs=http", (bean(shadowsocks) as ShadowsocksBean).plugin)
+
+        val snell = store(
+            SnellBean().apply {
+                initializeDefaultValues()
+                name = "Snell"
+                version = 3
+                network = ""
+            },
+        )
+        val second = open(SnellSettingsActivity::class.java, snell)
+        pick(R.string.snell_version, "2")
+        change(snell) { (this as SnellBean).network = "udp" }
+        save()
+        awaitConflict(second)
+        val stored = bean(snell) as SnellBean
+        assertEquals(3 to "udp", stored.version to stored.network)
+    }
+
+    // A new profile shows the schema's mKCP multiplier, 20, and is not changed by it: leaving asks nothing.
+    @Test
+    fun aNewProfileShowsTheSchemaDefaultsUnchanged() {
+        val intent = Intent(RuntimeEnvironment.getApplication(), VMessSettingsActivity::class.java).putExtra(ProfileSettingsActivity.EXTRA_GROUP_ID, group)
+        val editor = Robolectric.buildActivity(VMessSettingsActivity::class.java, intent).setup().also { controller = it }.get()
+        compose.waitUntil(10_000) { compose.onAllNodes(hasTestTag(EDITOR_SENTENCE)).fetchSemanticsNodes().isNotEmpty() }
+        pick(R.string.network, "mKCP")
+        compose.onNode(hasText(app.getString(R.string.kcp_cwnd_multiplier)) and hasText("20")).assertExists()
+        pick(R.string.network, "TCP")
+        editor.onBackPressedDispatcher.onBackPressed()
+        idle()
+        assertTrue(editor.isFinishing)
+    }
+
+    // Opens the choice row [title] and picks [option] in its dialog.
+    private fun pick(title: Int, option: String) {
+        compose.onNode(hasText(app.getString(title)) and hasClickAction()).performScrollTo().performClick()
+        compose.onNode(hasText(option) and SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.RadioButton)).performClick()
+        compose.waitForIdle()
+    }
+
+    private fun awaitConflict(editor: ProfileEditorActivity<*>) {
+        val conflict = app.getString(R.string.profile_editor_conflict)
+        await("the conflict") { editor.findViewById<TextView>(com.google.android.material.R.id.snackbar_text)?.text?.toString() == conflict }
+        assertFalse(editor.isFinishing)
     }
 
     // A new profile goes to the group it was opened for, with what was typed.

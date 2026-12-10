@@ -2,10 +2,12 @@ package xyz.nekobyte.nekobox.ui.profile
 
 import xyz.nekobyte.nekobox.Key
 import xyz.nekobyte.nekobox.R
+import xyz.nekobyte.nekobox.fmt.AbstractBean
 import xyz.nekobyte.nekobox.fmt.http.HttpBean
 import xyz.nekobyte.nekobox.fmt.trojan.TrojanBean
 import xyz.nekobyte.nekobox.fmt.v2ray.StandardV2RayBean
 import xyz.nekobyte.nekobox.fmt.v2ray.VMessBean
+import xyz.nekobyte.nekobox.ui.compose.FieldKind
 import xyz.nekobyte.nekobox.ui.compose.ProfileEditorActivity
 import xyz.nekobyte.nekobox.ui.compose.ProfileField
 import xyz.nekobyte.nekobox.ui.compose.numberField
@@ -37,7 +39,7 @@ abstract class StandardV2RaySettingsActivity : ProfileEditorActivity<StandardV2R
             // Trojan's password is under the user ID's row.
             is TrojanBean -> listOf(textField("uuid", TrojanBean::password, secret = true).ofAny())
 
-            is VMessBean -> listOf(textField("uuid", StandardV2RayBean::uuid, secret = true), numberField("alterId", VMessBean::alterId).ofAny())
+            is VMessBean -> listOf(textField("uuid", StandardV2RayBean::uuid, secret = true), numberField("alterId", VMessBean::alterId, FieldKind.DIGITS).ofAny())
 
             else -> listOf(textField("uuid", StandardV2RayBean::uuid, secret = true))
         }
@@ -58,7 +60,8 @@ abstract class StandardV2RaySettingsActivity : ProfileEditorActivity<StandardV2R
             numberField("wsMaxEarlyData", StandardV2RayBean::wsMaxEarlyData),
             textField("earlyDataHeaderName", StandardV2RayBean::earlyDataHeaderName),
             textField("xhttpMode", StandardV2RayBean::xhttpMode),
-            textField("xhttpExtra", StandardV2RayBean::xhttpExtra, lines = 2),
+            // Its headers can carry a credential.
+            textField("xhttpExtra", StandardV2RayBean::xhttpExtra, secret = true, lines = 2),
             textField("sni", StandardV2RayBean::sni),
             textField("alpn", StandardV2RayBean::alpn),
             textField("certificates", StandardV2RayBean::certificates, lines = 2),
@@ -83,6 +86,9 @@ abstract class StandardV2RaySettingsActivity : ProfileEditorActivity<StandardV2R
             textField("echConfig", StandardV2RayBean::echConfig, lines = 2),
         )
     }
+
+    // VLESS is a VMess profile whose Alter ID is -1: one is not edited as the other.
+    override fun kindOf(bean: AbstractBean) = if (bean is VMessBean && bean.isVLESS) "VLESS" else super.kindOf(bean)
 
     override val foldedCategories = setOf(Key.SERVER_WS_CATEGORY, "serverMuxCategory", Key.SERVER_ECH_CATEORY)
 

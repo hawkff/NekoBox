@@ -21,6 +21,9 @@ class SnellSettingsActivity : ProfileEditorActivity<SnellBean>(R.xml.snell_prefe
         switchField("reuse", SnellBean::reuse),
     )
 
+    // The version decides which network and obfuscation are allowed (adjust).
+    override val linkedFields = listOf(setOf("version", "network", "obfsMode"))
+
     private fun Map<String, String>.version() = this["version"]?.toIntOrNull() ?: 4
 
     // Connection reuse came with version 4.
