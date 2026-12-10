@@ -1,0 +1,338 @@
+package xyz.nekobyte.nekobox.ui.profile
+
+import android.app.Application
+import android.content.ComponentName
+import android.content.Intent
+import android.os.Looper
+import android.widget.TextView
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.hasClickAction
+import androidx.compose.ui.test.hasContentDescription
+import androidx.compose.ui.test.hasSetTextAction
+import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.junit4.v2.createEmptyComposeRule
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performTextReplacement
+import org.junit.After
+import org.junit.Assert.assertArrayEquals
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Before
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.Robolectric
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
+import org.robolectric.Shadows.shadowOf
+import org.robolectric.android.controller.ActivityController
+import org.robolectric.annotation.Config
+import xyz.nekobyte.nekobox.R
+import xyz.nekobyte.nekobox.database.ProfileDatabase
+import xyz.nekobyte.nekobox.database.ProxyEntity
+import xyz.nekobyte.nekobox.database.ProxyGroup
+import xyz.nekobyte.nekobox.fmt.AbstractBean
+import xyz.nekobyte.nekobox.fmt.ConfigBuilderTestEnv
+import xyz.nekobyte.nekobox.fmt.KryoConverters
+import xyz.nekobyte.nekobox.fmt.juicity.JuicityBean
+import xyz.nekobyte.nekobox.fmt.mieru.MieruBean
+import xyz.nekobyte.nekobox.fmt.naive.NaiveBean
+import xyz.nekobyte.nekobox.fmt.shadowsocks.ShadowsocksBean
+import xyz.nekobyte.nekobox.fmt.shadowsocksr.ShadowsocksRBean
+import xyz.nekobyte.nekobox.fmt.snell.SnellBean
+import xyz.nekobyte.nekobox.fmt.socks.SOCKSBean
+import xyz.nekobyte.nekobox.fmt.ssh.SSHBean
+import xyz.nekobyte.nekobox.ktx.app
+import xyz.nekobyte.nekobox.ui.compose.EDITOR_SENTENCE
+import xyz.nekobyte.nekobox.ui.compose.ProfileEditorActivity
+
+/** The inline profile editors of SOCKS to Mieru, against the profiles they store. */
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [35], application = Application::class)
+class ProfileEditorsTest {
+    @get:Rule
+    val compose = createEmptyComposeRule()
+
+    private var controller: ActivityController<out ProfileEditorActivity<*>>? = null
+    private var group = 0L
+
+    @Before
+    fun setUp() {
+        val application = RuntimeEnvironment.getApplication()
+        // One process here; Robolectric cannot connect Room's remote invalidation service.
+        shadowOf(application).declareComponentUnbindable(ComponentName(application, "androidx.room.MultiInstanceInvalidationService"))
+        ConfigBuilderTestEnv.reset()
+        group = ConfigBuilderTestEnv.io { ProfileDatabase.groupDao.createGroup(ProxyGroup(name = "Editors", userOrder = 1L)) }
+    }
+
+    @After
+    fun tearDown() = close()
+
+    /** A profile of each kind, every setting the editor shows away from its default. */
+    private class Case<B : AbstractBean>(val name: String, val editor: Class<out ProfileEditorActivity<B>>, val bean: () -> B) {
+        // The profile's bytes, then with every field read and written back into a copy, as a save that changed all of
+        // them would, then written into a new profile, as if typed into a new editor.
+        @Suppress("UNCHECKED_CAST")
+        fun written(): Triple<ByteArray, ByteArray, ByteArray> {
+            val bean = bean()
+            val activity = editor.getDeclaredConstructor().newInstance()
+            val copy = bean.clone() as B
+            val typed = activity.createBean().apply { initializeDefaultValues() }
+            for (field in activity.fields(bean)) {
+                field.write(copy, field.read(bean))
+                field.write(typed, field.read(bean))
+            }
+            return Triple(KryoConverters.serialize(bean), KryoConverters.serialize(copy), KryoConverters.serialize(typed))
+        }
+    }
+
+    private val cases = listOf(
+        Case("SOCKS", SocksSettingsActivity::class.java) {
+            SOCKSBean().apply {
+                server("SOCKS home", 1081)
+                protocol = SOCKSBean.PROTOCOL_SOCKS5
+                username = "alice"
+                password = "socks-secret"
+                sUoT = true
+                initializeDefaultValues()
+            }
+        },
+        Case("Shadowsocks", ShadowsocksSettingsActivity::class.java) {
+            ShadowsocksBean().apply {
+                server("Shadowsocks", 8388)
+                method = "2022-blake3-aes-128-gcm"
+                password = "ss-secret"
+                plugin = "obfs-local;obfs=http;obfs-host=example.org"
+                sUoT = true
+                enableMux = true
+                muxType = 1
+                muxMode = 1
+                muxMaxConnections = 3
+                muxMinStreams = 5
+                muxPadding = true
+                muxBrutal = true
+                muxBrutalUpMbps = 40
+                muxBrutalDownMbps = 200
+                initializeDefaultValues()
+            }
+        },
+        Case("ShadowsocksR", ShadowsocksRSettingsActivity::class.java) {
+            ShadowsocksRBean().apply {
+                server("ShadowsocksR", 8389)
+                method = "aes-256-cfb"
+                password = "ssr-secret"
+                protocol = "auth_aes128_md5"
+                protocolParam = "64:param"
+                obfs = "tls1.2_ticket_auth"
+                obfsParam = "example.org"
+                initializeDefaultValues()
+            }
+        },
+        Case("Snell", SnellSettingsActivity::class.java) {
+            SnellBean().apply {
+                server("Snell", 6160)
+                psk = "snell-secret"
+                version = 3
+                network = "udp"
+                obfsMode = "tls"
+                obfsHost = "example.org"
+                reuse = true
+                initializeDefaultValues()
+            }
+        },
+        Case("SSH", SSHSettingsActivity::class.java) {
+            SSHBean().apply {
+                server("SSH", 2222)
+                username = "root"
+                authType = SSHBean.AUTH_TYPE_PRIVATE_KEY
+                password = "ssh-secret"
+                privateKey = "-----BEGIN OPENSSH PRIVATE KEY-----\nb3Bl\n-----END OPENSSH PRIVATE KEY-----"
+                privateKeyPassphrase = "passphrase"
+                publicKey = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5"
+                initializeDefaultValues()
+            }
+        },
+        Case("Naive", NaiveSettingsActivity::class.java) {
+            NaiveBean().apply {
+                server("Naive", 443)
+                username = "carol"
+                password = "naive-secret"
+                proto = "quic"
+                extraHeaders = "X-One: 1\nX-Two: 2"
+                sni = "naive.example.org"
+                certificates = "-----BEGIN CERTIFICATE-----\nMIIC\n-----END CERTIFICATE-----"
+                insecureConcurrency = 2
+                sUoT = true
+                initializeDefaultValues()
+            }
+        },
+        Case("Juicity", JuicitySettingsActivity::class.java) {
+            JuicityBean().apply {
+                server("Juicity", 4433)
+                uuid = "1c8c8ac0-6a1d-4b7f-9c4b-1f1e2d3c4b5a"
+                password = "juicity-secret"
+                sni = "juicity.example.org"
+                pinnedCertchainSha256 = "pinned"
+                allowInsecure = true
+                initializeDefaultValues()
+            }
+        },
+        Case("Mieru", MieruSettingsActivity::class.java) {
+            MieruBean().apply {
+                server("Mieru", 2999)
+                protocol = "UDP"
+                username = "dave"
+                password = "mieru-secret"
+                mtu = 1350
+                initializeDefaultValues()
+            }
+        },
+    )
+
+    private fun AbstractBean.server(name: String, port: Int) {
+        this.name = name
+        serverAddress = "192.0.2.${port % 200}"
+        serverPort = port
+    }
+
+    // The fields map every setting a profile stores, both ways.
+    @Test
+    fun everyFieldWrittenBackAsReadKeepsTheProfilesBytes() {
+        for (case in cases) {
+            val (stored, writtenBack, typed) = case.written()
+            assertArrayEquals("${case.name} written back", stored, writtenBack)
+            assertArrayEquals("${case.name} typed anew", stored, typed)
+        }
+    }
+
+    // Saved unchanged, a profile keeps its bytes; with a new name, all but the name.
+    @Test
+    fun aProfileSavedUnchangedOrRenamedKeepsItsOtherBytes() {
+        for (case in cases) {
+            val stored = case.bean()
+            val id = store(stored)
+            val before = bytes(id)
+            open(case.editor, id)
+            save()
+            await("${case.name} saved unchanged") { controller!!.get().isFinishing }
+            assertArrayEquals(case.name, before, bytes(id))
+
+            open(case.editor, id)
+            compose.onNode(nameField).performTextReplacement("Renamed")
+            save()
+            await("${case.name} renamed") { controller!!.get().isFinishing }
+            val renamed = bean(id)
+            assertEquals(case.name, "Renamed", renamed.name)
+            renamed.name = stored.name
+            assertArrayEquals(case.name, before, KryoConverters.serialize(renamed))
+        }
+    }
+
+    // A port the core cannot dial says so under the field and keeps the profile from being saved.
+    @Test
+    fun anInvalidPortBlocksSave() {
+        val id = store(cases.first().bean())
+        val editor = open(SocksSettingsActivity::class.java, id)
+        compose.onNode(hasText(app.getString(R.string.server_port)) and hasSetTextAction()).performTextReplacement("70000")
+        compose.onNode(hasText(app.getString(R.string.profile_editor_port_invalid)), useUnmergedTree = true).assertExists()
+        save()
+        idle()
+        assertFalse(editor.isFinishing)
+        assertEquals(1081, bean(id).serverPort)
+    }
+
+    // Save writes only what changed here over the profile as stored now; a field changed both here and elsewhere stops it.
+    @Test
+    fun saveMergesWithChangesElsewhereAndRefusesAConflict() {
+        val id = store(cases.first().bean())
+        val first = open(SocksSettingsActivity::class.java, id)
+        compose.onNode(nameField).performTextReplacement("Home")
+        change(id) { serverPort = 1090 }
+        save()
+        await("the save") { first.isFinishing }
+        assertEquals("Home", bean(id).name)
+        assertEquals(1090, bean(id).serverPort)
+
+        val second = open(SocksSettingsActivity::class.java, id)
+        compose.onNode(nameField).performTextReplacement("Office")
+        change(id) { name = "Lab" }
+        save()
+        val conflict = app.getString(R.string.profile_editor_conflict)
+        await("the conflict") { second.findViewById<TextView>(com.google.android.material.R.id.snackbar_text)?.text?.toString() == conflict }
+        assertFalse(second.isFinishing)
+        assertEquals("Lab", bean(id).name)
+    }
+
+    // A new profile goes to the group it was opened for, with what was typed.
+    @Test
+    fun aNewProfileIsStoredInItsGroup() {
+        val intent = Intent(RuntimeEnvironment.getApplication(), ShadowsocksSettingsActivity::class.java).putExtra(ProfileSettingsActivity.EXTRA_GROUP_ID, group)
+        val editor = Robolectric.buildActivity(ShadowsocksSettingsActivity::class.java, intent).setup().also { controller = it }.get()
+        compose.waitUntil(10_000) { compose.onAllNodes(hasTestTag(EDITOR_SENTENCE)).fetchSemanticsNodes().isNotEmpty() }
+        compose.onNode(nameField).performTextReplacement("New Shadowsocks")
+        compose.onNode(hasText(app.getString(R.string.server_address)) and hasSetTextAction()).performTextReplacement("198.51.100.6")
+        compose.onNode(hasText(app.getString(R.string.password)) and hasSetTextAction()).performScrollTo().performTextReplacement("new-secret")
+        save()
+        await("the new profile") { editor.isFinishing }
+        val created = ConfigBuilderTestEnv.io { ProfileDatabase.proxyDao.getByGroup(group) }.single().requireBean() as ShadowsocksBean
+        assertEquals("New Shadowsocks", created.name)
+        assertEquals("198.51.100.6", created.serverAddress)
+        assertEquals("new-secret", created.password)
+    }
+
+    // A secret is masked: a screen reader hears a password field, and its text is not shown.
+    @Test
+    fun secretsAreMasked() {
+        val id = store(cases.first().bean())
+        open(SocksSettingsActivity::class.java, id)
+        val password = hasText(app.getString(R.string.password_opt)) and hasSetTextAction()
+        compose.onNode(password and SemanticsMatcher.keyIsDefined(SemanticsProperties.Password)).assertExists()
+    }
+
+    private val nameField get() = hasText(app.getString(R.string.profile_name)) and hasSetTextAction()
+
+    private fun store(bean: AbstractBean) = ConfigBuilderTestEnv.io { ProfileDatabase.proxyDao.addProxy(ProxyEntity(groupId = group).putBean(bean)) }
+
+    private fun bean(id: Long) = ConfigBuilderTestEnv.io { ProfileDatabase.proxyDao.getById(id) }!!.requireBean()
+
+    private fun bytes(id: Long) = KryoConverters.serialize(bean(id))
+
+    private fun change(id: Long, block: AbstractBean.() -> Unit) = ConfigBuilderTestEnv.io {
+        ProfileDatabase.proxyDao.getById(id)!!.let { ProfileDatabase.proxyDao.updateProxy(it.putBean(it.requireBean().apply(block))) }
+    }
+
+    private fun open(editor: Class<out ProfileEditorActivity<*>>, id: Long): ProfileEditorActivity<*> {
+        close()
+        val intent = Intent(RuntimeEnvironment.getApplication(), editor).putExtra(ProfileSettingsActivity.EXTRA_PROFILE_ID, id)
+        val opened = Robolectric.buildActivity(editor, intent).setup().also { controller = it }.get()
+        compose.waitUntil(10_000) { compose.onAllNodes(hasTestTag(EDITOR_SENTENCE)).fetchSemanticsNodes().isNotEmpty() }
+        return opened
+    }
+
+    private fun close() {
+        controller?.takeIf { !it.get().isDestroyed }?.pause()?.stop()?.destroy()
+        controller = null
+    }
+
+    private fun save() = compose.onNode(hasContentDescription(app.getString(R.string.apply)) and hasClickAction()).performClick()
+
+    private fun idle() {
+        repeat(20) {
+            shadowOf(Looper.getMainLooper()).idle()
+            Thread.sleep(10)
+        }
+    }
+
+    private fun await(what: String, condition: () -> Boolean) {
+        val deadline = System.currentTimeMillis() + 10_000
+        while (true) {
+            shadowOf(Looper.getMainLooper()).idle()
+            if (condition()) return
+            check(System.currentTimeMillis() < deadline) { "timed out waiting for $what" }
+            Thread.sleep(10)
+        }
+    }
+}

@@ -11,6 +11,7 @@ import android.os.Parcel
 import androidx.appcompat.app.AlertDialog
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.hasClickAction
+import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
@@ -46,7 +47,9 @@ import xyz.nekobyte.nekobox.ktx.app
 import xyz.nekobyte.nekobox.ktx.applyDefaultValues
 import xyz.nekobyte.nekobox.ui.compose.EDITOR_MORE
 import xyz.nekobyte.nekobox.ui.compose.EDITOR_SENTENCE
+import xyz.nekobyte.nekobox.ui.profile.ProfileSettingsActivity
 import xyz.nekobyte.nekobox.ui.profile.SocksSettingsActivity
+import xyz.nekobyte.nekobox.ui.profile.TuicSettingsActivity
 import xyz.nekobyte.nekobox.utils.PackageCache
 
 /** An editor rebuilt in a new process, whose in-memory draft is gone: a saved state without this process's store id. */
@@ -255,13 +258,89 @@ class EditorProcessRestoreTest {
         }
     }
 
+    // An editor on the preference pages: its draft ends with the process.
     @Test
     fun profileEditorCloses() {
-        val controller = Robolectric.buildActivity(SocksSettingsActivity::class.java).create(Bundle())
+        val controller = Robolectric.buildActivity(TuicSettingsActivity::class.java).create(Bundle())
         try {
             assertTrue(controller.get().isFinishing)
         } finally {
             controller.destroy()
+        }
+    }
+
+    // A profile editor's draft is in its saved state but for its secrets: recreated in this process the password typed
+    // is back from memory; in a new process the name typed survives, the password field asks for it again and keeps the
+    // profile from being saved until it is, and leaving still asks.
+    @Test
+    fun profileEditorKeepsItsDraftButNotItsSecrets() {
+        val stored = "stored-socks-secret"
+        val typed = "typed-socks-secret"
+        val id = ConfigBuilderTestEnv.io {
+            val group = ProfileDatabase.groupDao.createGroup(ProxyGroup(name = "Work", userOrder = 1L))
+            ProfileDatabase.proxyDao.addProxy(
+                ProxyEntity(groupId = group).putBean(
+                    SOCKSBean().apply {
+                        initializeDefaultValues()
+                        name = "Socks"
+                        serverAddress = "192.0.2.1"
+                        serverPort = 1080
+                        password = stored
+                    },
+                ),
+            )
+        }
+        val intent = Intent(RuntimeEnvironment.getApplication(), SocksSettingsActivity::class.java).putExtra(ProfileSettingsActivity.EXTRA_PROFILE_ID, id)
+        val name = hasText(app.getString(R.string.profile_name)) and hasSetTextAction()
+        val password = hasText(app.getString(R.string.password_opt)) and hasSetTextAction()
+        val save = hasContentDescription(app.getString(R.string.apply)) and hasClickAction()
+        val first = Robolectric.buildActivity(SocksSettingsActivity::class.java, intent).setup()
+        compose.waitUntil(10_000) { compose.onAllNodes(name and hasText("Socks")).fetchSemanticsNodes().isNotEmpty() }
+        compose.onNode(name).performTextReplacement("Home")
+        compose.onNode(password).performTextReplacement(typed)
+        compose.waitForIdle()
+
+        // Recreated in this process: the draft, the password typed included, is back.
+        first.recreate()
+        compose.waitUntil(10_000) { compose.onAllNodes(name and hasText("Home")).fetchSemanticsNodes().isNotEmpty() }
+        compose.onNode(hasContentDescription(app.getString(com.google.android.material.R.string.password_toggle_content_description))).performClick()
+        compose.onNode(password and hasText(typed)).assertExists()
+        val saved = Bundle()
+        first.saveInstanceState(saved).pause().stop().destroy()
+        val state = newProcess(saved)
+        assertFalse("no password in the saved state", state.holds(stored) || state.holds(typed))
+
+        val restored = Robolectric.buildActivity(SocksSettingsActivity::class.java, intent).setup(state)
+        try {
+            val notKept = app.getString(R.string.profile_editor_not_kept)
+            compose.waitUntil(10_000) { compose.onAllNodes(name and hasText("Home")).fetchSemanticsNodes().isNotEmpty() }
+            compose.onNode(hasText(notKept), useUnmergedTree = true).assertExists()
+            // Save waits for the password.
+            compose.onNode(save).performClick()
+            shadowOf(Looper.getMainLooper()).idle()
+            assertFalse(restored.get().isFinishing)
+            // Leaving asks.
+            restored.get().onBackPressedDispatcher.onBackPressed()
+            shadowOf(Looper.getMainLooper()).idle()
+            assertFalse(restored.get().isFinishing)
+            assertEquals(app.getString(R.string.unsaved_changes_prompt), shadowOf(ShadowDialog.getLatestDialog() as AlertDialog).title)
+            (ShadowDialog.getLatestDialog() as AlertDialog).getButton(DialogInterface.BUTTON_NEUTRAL).performClick()
+            assertEquals("Socks", ConfigBuilderTestEnv.io { ProfileDatabase.proxyDao.getById(id) }?.requireBean()?.name)
+            // Entered again, it saves.
+            compose.onNode(password).performTextReplacement(typed)
+            compose.onNode(hasText(notKept), useUnmergedTree = true).assertDoesNotExist()
+            compose.onNode(save).performClick()
+            val deadline = System.currentTimeMillis() + 10_000
+            while (!restored.get().isFinishing) {
+                check(System.currentTimeMillis() < deadline) { "the profile was never saved" }
+                shadowOf(Looper.getMainLooper()).idle()
+                Thread.sleep(10)
+            }
+            val bean = ConfigBuilderTestEnv.io { ProfileDatabase.proxyDao.getById(id) }!!.requireBean() as SOCKSBean
+            assertEquals("Home", bean.name)
+            assertEquals(typed, bean.password)
+        } finally {
+            restored.pause().stop().destroy()
         }
     }
 
