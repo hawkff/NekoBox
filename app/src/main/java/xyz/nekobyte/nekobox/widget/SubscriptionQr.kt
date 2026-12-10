@@ -51,7 +51,6 @@ import xyz.nekobyte.nekobox.ktx.Logs
 import xyz.nekobyte.nekobox.ktx.animationsOn
 import xyz.nekobyte.nekobox.ktx.onDefaultDispatcher
 import xyz.nekobyte.nekobox.ktx.readableMessage
-import xyz.nekobyte.nekobox.ui.ThemedActivity
 import java.nio.charset.StandardCharsets
 import kotlin.math.min
 
@@ -287,7 +286,8 @@ class SubscriptionQrDialog() : DialogFragment() {
                 onDefaultDispatcher { NeonQr.render(link) }
             } catch (e: WriterException) {
                 Logs.w(e)
-                (activity as? ThemedActivity)?.snackbar(e.readableMessage)?.show()
+                // A toast, not a snackbar: the screen behind may be holding an Undo.
+                Toast.makeText(requireContext(), e.readableMessage, Toast.LENGTH_LONG).show()
                 dismissAllowingStateLoss()
                 return@launch
             }

@@ -50,6 +50,7 @@ import xyz.nekobyte.nekobox.ktx.applyDefaultValues
 import xyz.nekobyte.nekobox.ui.compose.EDITOR_MORE
 import xyz.nekobyte.nekobox.ui.compose.EDITOR_SENTENCE
 import xyz.nekobyte.nekobox.utils.toBytesString
+import xyz.nekobyte.nekobox.widget.SubscriptionQrDialog
 import java.util.UUID
 
 /**
@@ -233,6 +234,47 @@ class GroupsScreenDeviceTest {
         assertNotNull(ProfileDatabase.groupDao.getById(groups[1]))
         scenario.onActivity { message = it.findViewById<TextView>(com.google.android.material.R.id.snackbar_text)?.text.toString() }
         assertEquals(context.getString(R.string.action_export_msg), message)
+    }
+
+    // A QR code that cannot be made (a link longer than a code holds) says so without a snackbar: the Undo of a removal
+    // waiting meanwhile stays and brings the group back.
+    @Test
+    fun aQrCodeThatCannotBeMadeLeavesTheUndoInPlace() {
+        val name = "Groups test long link $run"
+        groups += ProfileDatabase.groupDao.createGroup(
+            ProxyGroup(name = name, type = GroupType.SUBSCRIPTION, userOrder = 1_000_002L).apply {
+                subscription = SubscriptionBean().applyDefaultValues().apply { link = "https://sub.example.org/" + "a".repeat(4_000) }
+            },
+        )
+        groupsScreen { scenario ->
+            compose.onNodeWithTag(GROUP_LIST).performScrollToNode(rowMatcher(name))
+            val remove = row(names[1]).fetchSemanticsNode().config[SemanticsActions.CustomActions].single { it.label == context.getString(R.string.delete) }
+            row(name).performClick()
+            settle()
+            // From here on the Undo's time runs: no settling until it is tapped.
+            compose.runOnUiThread { assertTrue(remove.action()) }
+            compose.waitForIdle()
+            compose.onNode(hasText(context.getString(R.string.share)) and hasClickAction() and hasAnyAncestor(rowMatcher(name))).performClick()
+            compose.waitForIdle()
+            compose.onNode(hasText(context.getString(R.string.group_share_qr)) and hasClickAction()).performClick()
+            instrumentation.waitForIdleSync()
+            // The card reads the link and fails to encode it off the main thread, then closes.
+            await("the card to close") {
+                var open = true
+                scenario.onActivity { open = it.supportFragmentManager.fragments.any { f -> f is SubscriptionQrDialog } }
+                !open
+            }
+            var message = ""
+            scenario.onActivity {
+                message = it.findViewById<TextView>(com.google.android.material.R.id.snackbar_text).text.toString()
+                it.findViewById<View>(com.google.android.material.R.id.snackbar_action).performClick()
+            }
+            assertEquals(context.resources.getQuantityString(R.plurals.removed, 1, 1), message)
+            settle()
+            assertNotNull(ProfileDatabase.groupDao.getById(groups[1]))
+            compose.onNodeWithTag(GROUP_LIST).performScrollToNode(rowMatcher(names[1]))
+            row(names[1]).assertExists()
+        }
     }
 
     @Test

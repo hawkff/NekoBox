@@ -206,6 +206,35 @@ class EditorProcessRestoreTest {
         }
     }
 
+    // A new subscription opened with a link and left with the unsaved-changes dialog open: in a new process its link is
+    // gone, so the draft looks unchanged; Yes still saves, and Save's check asks for the link instead of closing.
+    @Test
+    fun yesInARestoredDialogAsksForTheLinkOfANewSubscription() {
+        val intent = Intent(RuntimeEnvironment.getApplication(), GroupSettingsActivity::class.java)
+            .putExtra(GroupSettingsActivity.EXTRA_GROUP_SUBSCRIPTION_LINK, "https://imported.example.org/imported-token")
+        val link = hasTestTag(GROUP_EDITOR_LINK)
+        val first = Robolectric.buildActivity(GroupSettingsActivity::class.java, intent).setup()
+        compose.waitUntil(10_000) { compose.onAllNodes(link).fetchSemanticsNodes().isNotEmpty() }
+        first.get().onBackPressedDispatcher.onBackPressed()
+        shadowOf(Looper.getMainLooper()).idle()
+        assertEquals(app.getString(R.string.unsaved_changes_prompt), shadowOf(ShadowDialog.getLatestDialog() as AlertDialog).title)
+        val saved = Bundle()
+        first.saveInstanceState(saved).pause().stop().destroy()
+
+        val restored = Robolectric.buildActivity(GroupSettingsActivity::class.java, intent).setup(newProcess(saved))
+        try {
+            // Tapped before the draft is back: it waits for it.
+            (ShadowDialog.getLatestDialog() as AlertDialog).getButton(DialogInterface.BUTTON_POSITIVE).performClick()
+            val missing = app.getString(R.string.group_editor_link_missing)
+            compose.waitUntil(10_000) { compose.onAllNodes(hasText(missing), useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty() }
+            shadowOf(Looper.getMainLooper()).idle()
+            assertFalse(restored.get().isFinishing)
+            assertTrue(ConfigBuilderTestEnv.io { ProfileDatabase.groupDao.allGroups() }.none { it.type == GroupType.SUBSCRIPTION })
+        } finally {
+            restored.pause().stop().destroy()
+        }
+    }
+
     // The saved state as a new process gets it: written out and read back. The group editor's links stay in the memory
     // of the process that ended.
     private fun newProcess(saved: Bundle) = Parcel.obtain().run {

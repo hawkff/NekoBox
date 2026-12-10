@@ -143,12 +143,14 @@ data class GroupDraft(
             if (now != was && now != mine) conflict = true
             return mine
         }
+        val selection = take { isSelector to (isSelector && autoSelect) }
         val merged = GroupDraft(
             name = take { name },
             type = take { type },
             order = take { order },
-            isSelector = take { isSelector },
-            autoSelect = take { autoSelect },
+            // One setting: automatic selection counts only while the selector is on.
+            isSelector = selection.first,
+            autoSelect = selection.second,
             frontProxy = take { frontProxy },
             landingProxy = take { landingProxy },
             link = take { link },
@@ -353,8 +355,9 @@ class GroupSettingsActivity : ThemedActivity() {
                 val kept = group?.let { GroupDraft.of(it) }
                 val link = kept?.link.orEmpty()
                 val backups = kept?.backupLinks.orEmpty()
-                start(group, savedOriginal.copy(link = link, backupLinks = backups), savedDraft.copy(link = link, backupLinks = backups), group.offers())
+                // Before start(): a Yes waiting for the draft runs in it and must see the missing link.
                 if (savedDraft.subscription && link.isBlank()) linkError = getString(R.string.group_editor_link_missing)
+                start(group, savedOriginal.copy(link = link, backupLinks = backups), savedDraft.copy(link = link, backupLinks = backups), group.offers())
             }
             return
         }
@@ -747,7 +750,8 @@ class GroupSettingsActivity : ThemedActivity() {
             setTitle(R.string.unsaved_changes_prompt)
             setPositiveButton(R.string.yes) { _, _ ->
                 val activity = requireActivity() as GroupSettingsActivity
-                activity.settled { if (activity.needSave()) activity.save() else activity.finish() }
+                // A restored new subscription whose link must be entered again saves too, so Save's check asks for it.
+                activity.settled { if (activity.needSave() || activity.linkError != null) activity.save() else activity.finish() }
             }
             setNegativeButton(R.string.no) { _, _ ->
                 requireActivity().finish()

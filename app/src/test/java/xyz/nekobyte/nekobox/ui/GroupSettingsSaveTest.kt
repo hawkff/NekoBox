@@ -107,6 +107,23 @@ class GroupSettingsSaveTest {
         assertEquals("Lab", group(id).name)
     }
 
+    // The selector and its automatic selection are one setting: automatic selection turned on here while the selector was
+    // turned off elsewhere is a conflict, not a save that quietly drops it.
+    @Test
+    fun theSelectorAndAutomaticSelectionMergeAsOneSetting() {
+        val id = ConfigBuilderTestEnv.io { ProfileDatabase.groupDao.createGroup(ProxyGroup(name = "Work", userOrder = 1L, isSelector = true)) }
+        // The selector is in use, so More options is open.
+        val editor = open(id, "Work")
+        compose.onNode(hasText(app.getString(R.string.auto_select)) and hasClickAction()).performScrollTo().performClick()
+        change(id) { isSelector = false }
+        save()
+        val conflict = app.getString(R.string.group_editor_conflict)
+        await("the conflict") { editor.findViewById<TextView>(com.google.android.material.R.id.snackbar_text)?.text?.toString() == conflict }
+        assertFalse(editor.isFinishing)
+        assertFalse(group(id).isSelector)
+        assertFalse(group(id).autoSelect)
+    }
+
     // A selector turned on for the running profile's group restarts nothing: the change waits for Apply.
     @Test
     fun aSelectorChangeWaitsForApply() {
