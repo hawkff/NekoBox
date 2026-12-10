@@ -9,7 +9,6 @@ import android.os.Build
 import android.os.ParcelFileDescriptor
 import android.os.SystemClock
 import android.view.View
-import android.view.ViewGroup
 import android.widget.TextView
 import androidx.appcompat.app.AppCompatDelegate
 import androidx.compose.ui.semantics.Role
@@ -36,15 +35,11 @@ import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipeUp
-import androidx.core.view.children
-import androidx.recyclerview.widget.RecyclerView
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import androidx.test.runner.lifecycle.ActivityLifecycleMonitorRegistry
 import androidx.test.runner.lifecycle.Stage
-import androidx.viewpager2.widget.ViewPager2
-import com.google.android.material.tabs.TabLayout
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runBlocking
 import org.json.JSONObject
@@ -467,14 +462,9 @@ class SplitTunnelingDeviceTest {
                 DataStore.proxyApps = true
                 awaitNode(homeApply)
 
-                val last = groups.last().displayName()
                 // Straight to the page, without the pager's slide, so one page shows when the list is read.
-                home.onActivity { main ->
-                    val tabs = main.findViewById<TabLayout>(R.id.group_tab)
-                    val index = (0 until tabs.tabCount).first { tabs.getTabAt(it)?.text.toString() == last }
-                    main.findViewById<ViewPager2>(R.id.group_pager).setCurrentItem(index, false)
-                }
-                lastRowEndsAboveTheBar(R.id.configuration_list, 25, dock = true)
+                home.onActivity { assertTrue((it.currentScreen() as ConfigurationFragment).showGroup(groups.last().id)) }
+                lastRowEndsAboveTheBar("List 5 profile 24")
                 shoot("home-list-end.png")
 
                 home.recreate()
@@ -494,48 +484,21 @@ class SplitTunnelingDeviceTest {
     }
 
     /**
-     * Scrolls the list [id] on screen, once it holds [items] rows, to its end: its last row ends above Home's Apply bar
-     * ([dock]: with the connect button and the stats bar shown under the bar).
+     * Scrolls Home's list on screen to its last row, [last]: it ends above Home's Apply bar, with the connect button and
+     * the stats bar shown under the bar.
      */
-    private fun lastRowEndsAboveTheBar(id: Int, items: Int, dock: Boolean) {
-        await("the list") { onMain { listOnScreen(id)?.adapter?.itemCount?.let { it >= items } == true } }
+    private fun lastRowEndsAboveTheBar(last: String) {
+        val card = hasTestTag(PROFILE_ROW) and hasText(last)
         // Scrolled to its end again until the last row is there: a list may still be filling.
         await("the last row laid out") {
-            onMain {
-                listOnScreen(id)!!.run {
-                    val last = adapter!!.itemCount - 1
-                    scrollToPosition(last)
-                    findViewHolderForAdapterPosition(last) != null
-                }
-            }
+            runCatching { compose.onShownNode(hasTestTag(PROFILE_LIST)).performScrollToNode(card) }.isSuccess
         }
         settle()
         val bar = compose.onNode(hasTestTag(HOME_APPLY_BAR)).fetchSemanticsNode().positionInWindow.y
-        // Measured once the row is there: a list being updated (as profiles' states come in) has none for a moment.
-        var end: Int? = null
-        await("the last row measured") {
-            onMain {
-                val list = listOnScreen(id)!!
-                val last = list.adapter!!.itemCount - 1
-                val row = list.findViewHolderForAdapterPosition(last)?.itemView
-                if (row == null) list.scrollToPosition(last)
-                end = row?.let { IntArray(2).also { at -> it.getLocationInWindow(at) }[1] + it.height }
-                if (dock) assertTrue("the connect button shows", (list.context as MainActivity).binding.fab.isShown)
-            }
-            end != null
-        }
-        assertTrue("the last row ends at $end, the bar starts at $bar", end!! <= bar + 1)
-    }
-
-    // The list [id] that shows on screen, of the screen in front (a pager's pages beside it have the same id).
-    private fun listOnScreen(id: Int): RecyclerView? {
-        val root = ActivityLifecycleMonitorRegistry.getInstance().getActivitiesInStage(Stage.RESUMED).firstOrNull()?.window?.decorView ?: return null
-        fun lists(view: View): Sequence<RecyclerView> = sequence {
-            if (view is RecyclerView && view.id == id) yield(view)
-            if (view is ViewGroup) for (child in view.children) yieldAll(lists(child))
-        }
-        // In full: not a page that slides in or out.
-        return lists(root).firstOrNull { list -> list.isShown && Rect().let { list.getGlobalVisibleRect(it) && it.width() == list.width } }
+        val end = compose.onNode(card).fetchSemanticsNode().boundsInWindow.bottom
+        val main = resumed() as MainActivity
+        assertTrue("the connect button shows", onMain { main.binding.fab.isShown })
+        assertTrue("the last row ends at $end, the bar starts at $bar", end <= bar + 1)
     }
 
     // With the connect button off the drawer's screens and Apply shown, Logs ends just above the bar: no room is kept for

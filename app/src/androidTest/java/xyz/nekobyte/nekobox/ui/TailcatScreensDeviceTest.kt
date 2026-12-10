@@ -17,7 +17,6 @@ import android.view.KeyEvent
 import android.view.View
 import android.view.WindowManager
 import android.view.accessibility.AccessibilityNodeInfo
-import android.widget.Button
 import android.widget.TextView
 import androidx.appcompat.app.AppCompatDelegate
 import androidx.appcompat.widget.PopupMenu
@@ -35,6 +34,7 @@ import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isDialog
 import androidx.compose.ui.test.isRoot
 import androidx.compose.ui.test.junit4.v2.createEmptyComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
@@ -44,7 +44,6 @@ import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.printToString
 import androidx.core.content.FileProvider
 import androidx.fragment.app.FragmentManager
-import androidx.recyclerview.widget.RecyclerView
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
@@ -58,13 +57,12 @@ import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
-import org.junit.Assert.assertNotNull
-import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
+import xyz.nekobyte.nekobox.GroupLayout
 import xyz.nekobyte.nekobox.GroupType
 import xyz.nekobyte.nekobox.Key
 import xyz.nekobyte.nekobox.NekoBox
@@ -163,74 +161,77 @@ class TailcatScreensDeviceTest {
 
     private fun label(packageName: String) = context.packageManager.getApplicationLabel(context.packageManager.getApplicationInfo(packageName, 0)).toString()
 
+    // Home leaves Tailcat profiles to the Tailcat screen; a picker that lists one shares it as that screen does: Share asks
+    // first and copies the address as sensitive, its code shows in a secure window, and no configuration is exported.
     @Test
-    fun aTapOnATailcatRowOffersItsEditorAndSelectsNothing() {
-        ActivityScenario.launch(MainActivity::class.java).use { scenario ->
-            settle()
-            lateinit var list: RecyclerView
-            scenario.onActivity { list = (it.currentScreen() as ConfigurationFragment).adapter.groupFragments.getValue(group).configurationListView }
-            await("the Tailcat row") { onMain { row(list, "Mac") != null } }
-            assertEquals("${TailcatBean.SERVER_NAME} · ${label(shell)}", onMain { row(list, "Mac")!!.findViewById<TextView>(R.id.profile_address).text.toString() })
-
-            instrumentation.runOnMainSync { row(list, "Mac")!!.performClick() }
-            await("the snackbar") { snackbar(scenario) == context.getString(R.string.tailcat_not_selectable) }
-            assertEquals(context.getString(R.string.edit), scenario.text(com.google.android.material.R.id.snackbar_action))
-            assertEquals(selected, DataStore.selectedProxy)
-            // Edit opens the profile's editor.
-            instrumentation.runOnMainSync { scenarioView(scenario, com.google.android.material.R.id.snackbar_action)!!.performClick() }
-            await("the editor") { resumed() is TailcatSettingsActivity }
-            resumed()?.let { editor -> instrumentation.runOnMainSync { editor.finish() } }
-            await("the list again") { resumed() is MainActivity }
-
-            // Sharing the address asks first and copies it as sensitive; no configuration is exported.
-            NekoBox.trySetPrimaryClip("before")
-            instrumentation.runOnMainSync {
-                val holder = list.getChildViewHolder(row(list, "Mac")!!) as ConfigurationGroupFragment.ConfigurationHolder
-                assertNotNull(holder.rowMenu(holder.view, mac.id)!!.menu.findItem(R.id.action_share))
-                val share = holder.shareMenu(holder.view, mac.id)!!.menu
-                assertNull(share.findItem(R.id.action_group_configuration))
-                share.performIdentifierAction(R.id.action_standard_clipboard, 0)
+    fun homeLeavesTailcatProfilesOut_andAPickerSharesThemSafely() {
+        val savedLayout = DataStore.configurationStore.getString(Key.GROUP_LAYOUT_MODE)
+        // Compact rows keep Share under ⋮, in a picker as well.
+        DataStore.groupLayoutMode = GroupLayout.COMPACT
+        try {
+            ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+                settle()
+                lateinit var home: ConfigurationFragment
+                scenario.onActivity { home = it.currentScreen() as ConfigurationFragment }
+                await("Home's list") { onMain { home.pageOf(group)?.loaded == true } }
+                val names = onMain { home.pageOf(group)!!.rows.filterIsInstance<ProfileRow>().map { it.name } }
+                assertEquals(listOf("Tailcat test main"), names)
             }
-            confirm(context.getString(R.string.tailcat_share_confirm), "row-share-confirm.png")
-            await("the copied address") { clip() == (mac.tailcatBean!!.address to true) }
-
-            // Its code is shown in a secure window, kept out of Recents and screenshots; other codes are not.
-            fun showCode(name: String, id: Long) = instrumentation.runOnMainSync {
-                val holder = list.getChildViewHolder(row(list, name)!!) as ConfigurationGroupFragment.ConfigurationHolder
-                holder.shareMenu(holder.view, id)!!.menu.performIdentifierAction(R.id.action_standard_qr, 0)
-            }
-
-            // Whether the code showing now has a secure window; null while none shows.
-            fun codeSecure(): Boolean? {
-                var secure: Boolean? = null
-                scenario.onActivity { activity ->
-                    codeIn(activity.supportFragmentManager)?.dialog?.takeIf { it.isShowing }?.let { secure = it.window!!.attributes.flags and WindowManager.LayoutParams.FLAG_SECURE != 0 }
+            ActivityScenario.launch(ProfileSelectActivity::class.java).use { scenario ->
+                settle()
+                val card = hasTestTag(PROFILE_ROW) and hasText("Mac")
+                compose.waitUntil(20_000) { compose.onAllNodes(card).fetchSemanticsNodes().isNotEmpty() }
+                compose.onNode(card and hasText("${TailcatBean.SERVER_NAME} · ${label(shell)}", substring = true)).assertExists()
+                fun share(row: String, part: Int) {
+                    compose.onNode(hasTestTag(PROFILE_MORE) and hasAnyAncestor(hasTestTag(PROFILE_ROW) and hasText(row))).performClick()
+                    compose.onNodeWithText(context.getString(R.string.share)).performClick()
+                    // No configuration is exported: it would carry the device's key.
+                    if (row == "Mac") assertTrue(compose.onAllNodesWithText(context.getString(R.string.menu_configuration)).fetchSemanticsNodes().isEmpty())
+                    compose.onNodeWithText(context.getString(part)).performClick()
+                    compose.onNodeWithText(context.getString(R.string.standard)).performClick()
                 }
-                return secure
-            }
-            fun closeCode() {
-                scenario.onActivity { codeIn(it.supportFragmentManager)?.dismiss() }
-                await("the code closed") { codeSecure() == null }
-            }
-            showCode("Mac", mac.id)
-            confirm(context.getString(R.string.tailcat_share_confirm), "row-code-confirm.png")
-            await("the Tailcat code") { codeSecure() != null }
-            assertEquals(true, codeSecure())
-            closeCode()
-            showCode("Tailcat test main", selected)
-            await("the other code") { codeSecure() != null }
-            assertEquals(false, codeSecure())
-            closeCode()
 
-            // While the service runs, why the profile serves no app takes the latency's place.
-            TailcatRowStates.update(JSONObject().put(mac.id.toString(), context.getString(R.string.tailcat_stopped)).toString())
-            await("the inert reason") { onMain { row(list, "Mac")?.findViewById<TextView>(R.id.profile_status)?.text?.toString() } == context.getString(R.string.tailcat_stopped) }
-            shoot("row-inert-reason.png")
+                NekoBox.trySetPrimaryClip("before")
+                share("Mac", R.string.action_export_clipboard)
+                confirm(context.getString(R.string.tailcat_share_confirm), "row-share-confirm.png", context.getString(R.string.share))
+                await("the copied address") { clip() == (mac.tailcatBean!!.address to true) }
+
+                // Whether the code showing now has a secure window; null while none shows.
+                fun codeSecure(): Boolean? {
+                    var secure: Boolean? = null
+                    scenario.onActivity { activity ->
+                        codeIn(activity.supportFragmentManager)?.dialog?.takeIf { it.isShowing }?.let { secure = it.window!!.attributes.flags and WindowManager.LayoutParams.FLAG_SECURE != 0 }
+                    }
+                    return secure
+                }
+                fun closeCode() {
+                    scenario.onActivity { codeIn(it.supportFragmentManager)?.dismiss() }
+                    await("the code closed") { codeSecure() == null }
+                }
+                share("Mac", R.string.share_qr_nfc)
+                confirm(context.getString(R.string.tailcat_share_confirm), "row-code-confirm.png", context.getString(R.string.share))
+                await("the Tailcat code") { codeSecure() != null }
+                assertEquals(true, codeSecure())
+                closeCode()
+                share("Tailcat test main", R.string.share_qr_nfc)
+                await("the other code") { codeSecure() != null }
+                assertEquals(false, codeSecure())
+                closeCode()
+
+                // While the service runs, why the profile serves no app takes the latency's place.
+                TailcatRowStates.update(JSONObject().put(mac.id.toString(), context.getString(R.string.tailcat_stopped)).toString())
+                runBlocking { ProfileManager.postUpdate(mac.id, noTraffic = true) }
+                compose.waitUntil(20_000) { compose.onAllNodes(card and hasText(context.getString(R.string.tailcat_stopped))).fetchSemanticsNodes().isNotEmpty() }
+                shoot("row-inert-reason.png")
+            }
+        } finally {
+            TailcatRowStates.update(null)
+            savedLayout.let { if (it == null) DataStore.configurationStore.remove(Key.GROUP_LAYOUT_MODE) else DataStore.configurationStore.putString(Key.GROUP_LAYOUT_MODE, it) }
         }
     }
 
-    // R1 from every place a row selects: Proxies -> Favorites offers no Connect, the selection itself is
-    // refused, and the Switch dialog leaves the row out also after a live update.
+    // R1 from every place a row selects: Home and the Proxies screen list no Tailcat profile, not even a pinned one, and
+    // the Switch dialog leaves the row out also after a live update.
     @Test
     fun noRowSelectsATailcatProfile() {
         val savedFavorites = DataStore.configurationStore.getString(Key.FAVORITE_PROFILES)
@@ -250,32 +251,25 @@ class TailcatScreensDeviceTest {
                 scenario.onActivity { it.displayFragmentWithId(R.id.nav_proxies) }
                 settle()
                 lateinit var proxies: ConfigurationFragment
-                scenario.onActivity {
-                    proxies = it.currentScreen() as ConfigurationFragment
-                    proxies.groupPager.setCurrentItem(proxies.adapter.groupList.indexOfFirst { group -> group.id == FAVORITES_GROUP_ID }, false)
-                }
+                scenario.onActivity { proxies = it.currentScreen() as ConfigurationFragment }
+                // Its only pin is a Tailcat profile: no Favorites tab on either screen.
+                assertFalse(onMain { context.getString(R.string.favorites) in proxies.tabNames })
+                scenario.onActivity { it.displayFragmentWithId(R.id.nav_configuration) }
                 settle()
-                await("the favorite row") { onMain { proxies.adapter.groupFragments[FAVORITES_GROUP_ID]?.configurationListView?.let { row(it, "Mac") } != null } }
-                instrumentation.runOnMainSync {
-                    val rows = proxies.adapter.groupFragments.getValue(FAVORITES_GROUP_ID).configurationListView
-                    val holder = rows.getChildViewHolder(row(rows, "Mac")!!) as ConfigurationGroupFragment.ConfigurationHolder
-                    val menu = holder.rowMenu(holder.view, mac.id)!!.menu
-                    assertNull(menu.findItem(R.string.proxies_connect))
-                    holder.selectProfile(mac.id, connect = true)
-                }
-                await("the refusal") { snackbar(scenario) == context.getString(R.string.tailcat_not_selectable) }
+                scenario.onActivity { assertFalse(context.getString(R.string.favorites) in (it.currentScreen() as ConfigurationFragment).tabNames) }
                 assertEquals(selected, DataStore.selectedProxy)
             }
 
             ActivityScenario.launch(SwitchActivity::class.java).use { scenario ->
                 settle()
-                lateinit var rows: RecyclerView
-                scenario.onActivity { rows = (it.supportFragmentManager.fragments.first { f -> f is ConfigurationFragment } as ConfigurationFragment).adapter.groupFragments.getValue(group).configurationListView }
-                await("the list") { onMain { row(rows, "Tailcat test main") != null } }
-                assertNull(onMain { row(rows, "Mac") })
+                lateinit var picker: ConfigurationFragment
+                scenario.onActivity { picker = it.supportFragmentManager.fragments.first { f -> f is ConfigurationFragment } as ConfigurationFragment }
+                fun names() = onMain { picker.pageOf(group)?.rows.orEmpty().filterIsInstance<ProfileRow>().map { it.name } }
+                await("the list") { "Tailcat test main" in names() }
+                assertFalse("Mac" in names())
                 runBlocking { ProfileManager.postUpdate(mac.id) }
                 settle()
-                assertNull(onMain { row(rows, "Mac") })
+                assertFalse("Mac" in names())
             }
         } finally {
             DataStore.configurationStore.putString(Key.FAVORITE_PROFILES, savedFavorites.orEmpty())
@@ -591,7 +585,13 @@ class TailcatScreensDeviceTest {
         val address = "tcEXAMPLEonlyNOTaREALaddress" + "Fictional0123456789_-".repeat(3)
         val file = File(context.cacheDir, "tailcat-address.txt").apply { writeText(address) }
         fun imported() = ProfileDatabase.proxyDao.getByGroup(group).count { it.type == ProxyEntity.TYPE_TAILCAT } - 1
-        fun MainActivity.home() = supportFragmentManager.findFragmentByTag(ConfigurationFragment::class.java.name) as ConfigurationFragment
+
+        // Home's Add sheet, and in it [entry].
+        fun homeAdd(entry: Int) {
+            compose.onShownNode(hasContentDescription(context.getString(R.string.add))).performClick()
+            compose.onNode(hasTestTag(HOME_ADD_SHEET)).assertExists()
+            compose.onNodeWithText(context.getString(entry)).performClick()
+        }
         fun landed(count: Int) {
             await("the import") { imported() == count }
             await("the Tailcat screen") { (resumed() as? MainActivity)?.let { onMain { it.currentScreen() } } is TailcatFragment }
@@ -600,14 +600,14 @@ class TailcatScreensDeviceTest {
             settle()
             // Home's Add: from the clipboard, through the import preview.
             NekoBox.trySetPrimaryClip(address)
-            scenario.onActivity { it.home().run { onMenuItemClick(toolbar.menu.findItem(R.id.action_import_clipboard)) } }
+            homeAdd(R.string.action_import)
             confirm(context.getString(R.string.import_preview_title), "home-clipboard-preview.png")
             landed(1)
 
             // Home's Add: from a file.
             scenario.onActivity { it.displayFragmentWithId(R.id.nav_configuration) }
             settle()
-            withPickedFile(Uri.fromFile(file)) { scenario.onActivity { it.home().run { onMenuItemClick(toolbar.menu.findItem(R.id.action_import_file)) } } }
+            withPickedFile(Uri.fromFile(file)) { homeAdd(R.string.action_import_file) }
             confirm(context.getString(R.string.import_preview_title), "home-file-preview.png")
             landed(2)
 
@@ -717,10 +717,15 @@ class TailcatScreensDeviceTest {
 
     private fun codeIn(manager: FragmentManager): QRCodeDialog? = manager.fragments.firstNotNullOfOrNull { it as? QRCodeDialog ?: codeIn(it.childFragmentManager) }
 
-    // Waits for the dialog that says [message], shoots it to [shot] and taps its positive button.
-    private fun confirm(message: String, shot: String) {
+    // Waits for the dialog that says [message], shoots it to [shot] and taps its positive button: a View dialog's, or a
+    // Compose dialog's [button].
+    private fun confirm(message: String, shot: String, button: String? = null) {
         await("the dialog") { instrumentation.uiAutomation.rootInActiveWindow?.findAccessibilityNodeInfosByText(message)?.isNotEmpty() == true }
         shoot(shot)
+        if (button != null) {
+            compose.onNode(hasText(button) and hasClickAction()).performClick()
+            return
+        }
         instrumentation.uiAutomation.rootInActiveWindow.findAccessibilityNodeInfosByViewId("android:id/button1").single().performAction(AccessibilityNodeInfo.ACTION_CLICK)
     }
 
@@ -728,8 +733,6 @@ class TailcatScreensDeviceTest {
     private fun clip() = onMain {
         context.getSystemService(ClipboardManager::class.java).primaryClip?.let { it.getItemAt(0).text?.toString() to (it.description.extras?.getBoolean("android.content.extra.IS_SENSITIVE") == true) }
     }
-
-    private fun row(list: RecyclerView, name: String) = (0 until list.childCount).map(list::getChildAt).firstOrNull { it.findViewById<TextView>(R.id.profile_name)?.text?.toString() == name }
 
     private fun <A : android.app.Activity> ActivityScenario<A>.text(id: Int): String? {
         var text: String? = null
@@ -741,12 +744,6 @@ class TailcatScreensDeviceTest {
         var summary: String? = null
         onActivity { summary = it.child.findPreference<androidx.preference.Preference>(key)?.summary?.toString() }
         return summary
-    }
-
-    private fun <A : android.app.Activity> scenarioView(scenario: ActivityScenario<A>, id: Int): Button? {
-        var view: Button? = null
-        scenario.onActivity { view = it.findViewById(id) }
-        return view
     }
 
     private fun <A : android.app.Activity> snackbar(scenario: ActivityScenario<A>) = scenario.text(com.google.android.material.R.id.snackbar_text)

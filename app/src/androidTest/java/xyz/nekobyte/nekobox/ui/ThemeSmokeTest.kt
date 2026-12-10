@@ -26,7 +26,6 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import xyz.nekobyte.nekobox.R
 import xyz.nekobyte.nekobox.database.DataStore
-import xyz.nekobyte.nekobox.databinding.LayoutProfileBinding
 import xyz.nekobyte.nekobox.ktx.getColorAttr
 import xyz.nekobyte.nekobox.ktx.resolveStyle
 import xyz.nekobyte.nekobox.utils.Theme
@@ -78,8 +77,6 @@ class ThemeSmokeTest {
             R.layout.layout_appbar,
             R.layout.item_keyboard_key,
             R.layout.layout_profile,
-            R.layout.layout_profile_compact,
-            R.layout.layout_profile_section,
         )
         for (id in allThemes) {
             for (dialog in booleanArrayOf(false, true)) {
@@ -92,13 +89,6 @@ class ThemeSmokeTest {
                 }
             }
         }
-    }
-
-    /** The compact profile row holds every view of the card, so the card's binding reads it. */
-    @Test
-    fun compactProfileRowBindsLikeTheCard() {
-        val inflater = LayoutInflater.from(themed(Theme.RED, night = false))
-        instrumentation.runOnMainSync { LayoutProfileBinding.bind(inflater.inflate(R.layout.layout_profile_compact, null)) }
     }
 
     /**

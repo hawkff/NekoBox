@@ -9,8 +9,15 @@ import android.os.SystemClock
 import android.view.View
 import android.widget.TextView
 import androidx.appcompat.widget.Toolbar
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.junit4.v2.createEmptyComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
 import androidx.lifecycle.Lifecycle
-import androidx.recyclerview.widget.RecyclerView
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
@@ -21,6 +28,7 @@ import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
+import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import xyz.nekobyte.nekobox.GroupLayout
@@ -37,6 +45,7 @@ import xyz.nekobyte.nekobox.fmt.socks.SOCKSBean
 import xyz.nekobyte.nekobox.ktx.applyDefaultValues
 import xyz.nekobyte.nekobox.ui.profile.ProfileSettingsActivity
 import xyz.nekobyte.nekobox.ui.profile.SocksSettingsActivity
+import java.util.UUID
 
 /**
  * What a profile's row and its editor do with what is stored: a move stores the new order alone, the Share menu copies
@@ -45,9 +54,16 @@ import xyz.nekobyte.nekobox.ui.profile.SocksSettingsActivity
  */
 @RunWith(AndroidJUnit4::class)
 class ProfileRowsDeviceTest {
+    @get:Rule
+    val compose = createEmptyComposeRule()
+
     private val instrumentation = InstrumentationRegistry.getInstrumentation()
     private val context = instrumentation.targetContext
-    private val names = listOf("Row test alpha", "Row test bravo", "Row test charlie")
+
+    // Each run's profiles have names of their own.
+    private val run = UUID.randomUUID().toString().substring(0, 8)
+    private val names = listOf("Row test alpha $run", "Row test bravo $run", "Row test charlie $run")
+    private val retired = "Row test retired $run"
     private var group = 0L
     private var otherGroup = 0L
     private var savedGroup = 0L
@@ -104,17 +120,30 @@ class ProfileRowsDeviceTest {
         }
     }
 
-    private fun row(list: RecyclerView, name: String) = (0 until list.childCount).map(list::getChildAt).first { it.findViewById<TextView>(R.id.profile_name)?.text?.toString() == name }
+    // A profile's card, by the name it shows.
+    private fun card(name: String) = hasTestTag(PROFILE_ROW) and hasText(name)
 
-    // The row of [name] on [screen]'s page of the test group.
-    private fun holder(screen: ConfigurationFragment, name: String): ConfigurationGroupFragment.ConfigurationHolder {
-        val list = screen.adapter.groupFragments.getValue(group).configurationListView
-        return list.getChildViewHolder(row(list, name)) as ConfigurationGroupFragment.ConfigurationHolder
+    private fun awaitCard(name: String) = compose.waitUntil(20_000) { compose.onAllNodes(card(name)).fetchSemanticsNodes().isNotEmpty() }
+
+    // Opens the card's ⋮, then its Share menu.
+    private fun openShare(name: String) {
+        awaitCard(name)
+        compose.onNode(hasTestTag(PROFILE_MORE) and hasAnyAncestor(card(name))).performClick()
+        compose.onNodeWithText(context.getString(R.string.share)).performClick()
+        compose.waitForIdle()
     }
 
-    // Picks [item] from the row's Share menu, as a tap on it does.
-    private fun share(holder: ConfigurationGroupFragment.ConfigurationHolder, item: Int) {
-        assertTrue(holder.shareMenu(holder.view, holder.entity.id)!!.menu.performIdentifierAction(item, 0))
+    // Back closes an open menu.
+    private fun dismissMenu() {
+        instrumentation.uiAutomation.performGlobalAction(AccessibilityService.GLOBAL_ACTION_BACK)
+        compose.waitUntil(5_000) { compose.onAllNodesWithText(context.getString(R.string.action_export_clipboard)).fetchSemanticsNodes().isEmpty() }
+    }
+
+    private fun shown(text: String) = compose.onAllNodesWithText(text).fetchSemanticsNodes().isNotEmpty()
+
+    private fun tap(text: String) {
+        compose.onNodeWithText(text).performClick()
+        compose.waitForIdle()
     }
 
     // Waits for the screen to say that something was copied.
@@ -127,17 +156,15 @@ class ProfileRowsDeviceTest {
     // The list on show was read before the service stored a session's traffic; the move must not write that row back.
     @Test
     fun aMovedProfile_storesItsNewOrderAlone() {
-        ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+        ActivityScenario.launch(MainActivity::class.java).use {
             settle()
-            lateinit var list: RecyclerView
-            scenario.onActivity { list = (it.currentScreen() as ConfigurationFragment).adapter.groupFragments.getValue(group).configurationListView }
             // Rows move only once the service has said whether it runs.
             await("the service's state") { DataStore.serviceState != BaseService.State.Idle }
+            awaitCard(names[0])
             val moved = profile(names[0])
             ProfileDatabase.proxyDao.addLifetimeTraffic(moved.id, 100, 200)
-            instrumentation.runOnMainSync {
-                assertTrue(list.compatAccessibilityDelegate!!.itemDelegate.performAccessibilityAction(row(list, names[0]), R.id.row_move_down, null))
-            }
+            val action = compose.onNode(card(names[0])).fetchSemanticsNode().config[SemanticsActions.CustomActions].single { it.label == context.getString(R.string.move_down) }
+            compose.runOnUiThread { assertTrue(action.action()) }
             settle()
             assertEquals(listOf(names[1], names[0], names[2]), ProfileDatabase.proxyDao.getByGroup(group).map { it.displayName() })
             val stored = ProfileDatabase.proxyDao.getById(moved.id)!!
@@ -154,7 +181,9 @@ class ProfileRowsDeviceTest {
             ProfileDatabase.proxyDao.updateProxy(profile(names[0]).apply { socksBean!!.serverAddress = "198.51.100.9" })
             // An earlier run's copy is not this one's.
             NekoBox.trySetPrimaryClip("nothing copied yet")
-            scenario.onActivity { share(holder(it.currentScreen() as ConfigurationFragment, names[0]), R.id.action_config_export_clipboard) }
+            openShare(names[0])
+            tap(context.getString(R.string.menu_configuration))
+            tap(context.getString(R.string.action_export_clipboard))
             await("the copied config") { "198.51.100.9" in NekoBox.getClipboardText() }
             awaitCopied(scenario)
             assertTrue("198.51.100.9" in NekoBox.getClipboardText())
@@ -181,6 +210,10 @@ class ProfileRowsDeviceTest {
                 home.saveConfigAs(second, "second.json")
             }
             assertEquals(first, exporting())
+            // Home rebuilt under the file picker, as after process death, keeps the profile whose file it waits for.
+            scenario.recreate()
+            scenario.onActivity { home = it.supportFragmentManager.findFragmentByTag(ConfigurationFragment::class.java.name) as ConfigurationFragment }
+            assertEquals(first, exporting())
             // Back leaves the file picker once it covers the screen; a first one may only fold its keyboard away.
             await("the file picker's answer") {
                 val waiting = exporting() != 0L
@@ -198,18 +231,19 @@ class ProfileRowsDeviceTest {
         val link = profile(names[0]).toStdLink()
         ActivityScenario.launch(ProfileSelectActivity::class.java).use { scenario ->
             settle()
-            scenario.onActivity { activity ->
-                val holder = holder(activity.supportFragmentManager.findFragmentById(R.id.fragment_holder) as ConfigurationFragment, names[0])
-                val menu = holder.rowMenu(holder.view, holder.entity.id)!!.menu
-                // The screen that asked for a profile is often an editor, and editors share one store for their fields.
-                assertNull(menu.findItem(R.id.action_edit))
-                assertNotNull(menu.findItem(R.id.action_share))
-                // A rebuilt picker puts a new list in place of the one that asked, so it starts no export that waits for a file.
-                val shared = holder.shareMenu(holder.view, holder.entity.id)!!.menu
-                assertNull(shared.findItem(R.id.action_config_export_file))
-                assertNotNull(shared.findItem(R.id.action_config_export_clipboard))
-                share(holder, R.id.action_standard_clipboard)
-            }
+            awaitCard(names[0])
+            // The screen that asked for a profile is often an editor, and editors share one store for their fields.
+            compose.onNode(hasTestTag(PROFILE_MORE) and hasAnyAncestor(card(names[0]))).performClick()
+            assertFalse(shown(context.getString(R.string.edit)))
+            tap(context.getString(R.string.share))
+            // A rebuilt picker puts a new list in place of the one that asked, so it starts no export that waits for a file.
+            tap(context.getString(R.string.menu_configuration))
+            assertFalse(shown(context.getString(R.string.action_export_file)))
+            assertTrue(shown(context.getString(R.string.action_export_clipboard)))
+            dismissMenu()
+            openShare(names[0])
+            tap(context.getString(R.string.action_export_clipboard))
+            tap(context.getString(R.string.standard))
             assertEquals(link, NekoBox.getClipboardText())
             awaitCopied(scenario)
         }
@@ -243,29 +277,22 @@ class ProfileRowsDeviceTest {
             ProxyEntity(groupId = group, userOrder = 4L).putBean(
                 HysteriaBean().apply {
                     protocolVersion = 1
-                    name = "Row test retired"
+                    name = retired
                     serverAddress = "192.0.2.4"
                     serverPorts = "443"
                     initializeDefaultValues()
                 },
             ),
         )
-        ActivityScenario.launch(MainActivity::class.java).use { scenario ->
-            await("the retired profile's row") {
-                var shown = false
-                scenario.onActivity { shown = runCatching { holder(it.currentScreen() as ConfigurationFragment, "Row test retired") }.isSuccess }
-                shown
-            }
-            scenario.onActivity {
-                val screen = it.currentScreen() as ConfigurationFragment
-                val retired = holder(screen, "Row test retired")
-                val menu = retired.shareMenu(retired.view, retired.entity.id)!!.menu
-                assertNull(menu.findItem(R.id.action_group_configuration))
-                assertNotNull(menu.findItem(R.id.action_group_clipboard))
-                // A profile that can run keeps both exports on Home.
-                val running = holder(screen, names[0])
-                assertNotNull(running.shareMenu(running.view, running.entity.id)!!.menu.findItem(R.id.action_config_export_file))
-            }
+        ActivityScenario.launch(MainActivity::class.java).use {
+            openShare(retired)
+            assertFalse(shown(context.getString(R.string.menu_configuration)))
+            assertTrue(shown(context.getString(R.string.action_export_clipboard)))
+            dismissMenu()
+            // A profile that can run keeps both exports on Home.
+            openShare(names[0])
+            tap(context.getString(R.string.menu_configuration))
+            assertTrue(shown(context.getString(R.string.action_export_file)))
         }
     }
 

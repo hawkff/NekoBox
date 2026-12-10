@@ -1,6 +1,11 @@
 package xyz.nekobyte.nekobox.ui.compose
 
+import android.animation.ValueAnimator
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -129,29 +134,45 @@ fun rememberListReorder(list: LazyListState, rowType: Any, onMove: (Long, Long) 
 
 /**
  * A card of a list, drawn as Home's profile cards are: an outline over the surface; [lit], a thicker outline in the
- * primary color over a faint tint of it, faded in after [delay] ms. [onClick], read out as [onClickLabel], taps it.
+ * primary color over a faint tint of it, faded in after [delay] ms. While [breathing], as while work is under way for
+ * it, the lit outline fades slowly to faint and back; with animations off it holds at the faint end. [onClick], read
+ * out as [onClickLabel], taps it.
  */
 @Composable
 fun HighlightCard(
     modifier: Modifier = Modifier,
     lit: Boolean = false,
     delay: Int = 0,
+    breathing: Boolean = false,
     onClick: (() -> Unit)? = null,
     onClickLabel: String? = null,
     content: @Composable () -> Unit,
 ) {
     val light by animateFloatAsState(if (lit) 1f else 0f, tween(LIGHT, delay), label = "lit")
+    val strength = if (breathing) breath() else 1f
     val colors = MaterialTheme.colorScheme
     val fill = lerp(colors.surface, lerp(colors.surface, colors.primary, TINT), light)
     Box(
         modifier.fillMaxWidth()
             .background(fill, CARD_SHAPE)
-            .border((1 + light).dp, lerp(colors.outlineVariant, colors.primary, light), CARD_SHAPE)
+            .border((1 + light).dp, lerp(colors.outlineVariant, colors.primary, light * strength), CARD_SHAPE)
             .then(if (onClick != null) Modifier.clip(CARD_SHAPE).clickable(onClickLabel = onClickLabel, onClick = onClick) else Modifier),
     ) { content() }
+}
+
+// How strong a breathing outline is now: full to faint and back, one way in BREATH ms.
+@Composable
+private fun breath(): Float {
+    if (!ValueAnimator.areAnimatorsEnabled()) return FAINT
+    val breath = rememberInfiniteTransition(label = "breath")
+    return breath.animateFloat(1f, FAINT, infiniteRepeatable(tween(BREATH), RepeatMode.Reverse), label = "strength").value
 }
 
 private val CARD_SHAPE = RoundedCornerShape(10.dp)
 private const val LIGHT = 220
 private const val TINT = 26 / 255f
+private const val BREATH = 900
+
+/** How strong a breathing outline is at its faint end, where it holds with animations off. */
+const val FAINT = 0.3f
 private const val MAX_EDGE_SCROLL = 40f

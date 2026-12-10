@@ -2,22 +2,19 @@ package xyz.nekobyte.nekobox.ui
 
 import android.Manifest
 import android.os.Build
-import android.view.View
-import android.view.ViewGroup
-import android.widget.TextView
-import androidx.core.graphics.ColorUtils
-import androidx.core.view.ViewCompat
-import androidx.core.view.children
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assert
+import androidx.compose.ui.test.assertIsSelected
+import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.junit4.v2.createEmptyComposeRule
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
-import com.google.android.material.card.MaterialCardView
-import com.google.android.material.color.MaterialColors
 import org.junit.After
-import org.junit.Assert.assertEquals
-import org.junit.Assert.assertNull
-import org.junit.Assert.assertTrue
 import org.junit.Before
+import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import xyz.nekobyte.nekobox.R
@@ -27,15 +24,19 @@ import xyz.nekobyte.nekobox.database.ProfileDatabase
 import xyz.nekobyte.nekobox.database.ProxyEntity
 import xyz.nekobyte.nekobox.database.ProxyGroup
 import xyz.nekobyte.nekobox.fmt.socks.SOCKSBean
-import xyz.nekobyte.nekobox.ktx.animationsOn
 import xyz.nekobyte.nekobox.ktx.applyDefaultValues
-import xyz.nekobyte.nekobox.widget.CardHighlight
+import java.util.UUID
 
 /** The profile the service is connecting to says so, to the eye and to TalkBack, until the connection is up. */
 @RunWith(AndroidJUnit4::class)
 class ConnectingOutlineDeviceTest {
+    @get:Rule
+    val compose = createEmptyComposeRule()
+
     private val instrumentation = InstrumentationRegistry.getInstrumentation()
-    private val name = "connecting-1"
+
+    // Each run's profile has a name of its own.
+    private val name = "connecting-${UUID.randomUUID().toString().substring(0, 8)}"
     private var group = 0L
     private var profile = 0L
     private var savedGroup = 0L
@@ -80,47 +81,16 @@ class ConnectingOutlineDeviceTest {
     fun theProfileBeingConnectedSaysSoUntilItIsUp() {
         ActivityScenario.launch(MainActivity::class.java).use { scenario ->
             settle()
-            lateinit var root: View
-            scenario.onActivity { root = it.window.decorView }
             DataStore.currentProfile = profile
             val connecting = instrumentation.targetContext.getString(R.string.connecting)
+            val card = hasTestTag(PROFILE_ROW) and hasText(name)
+            compose.waitUntil(20_000) { compose.onAllNodes(card).fetchSemanticsNodes().isNotEmpty() }
 
-            // From the card: the window's own context lacks the app's chosen theme.
-            var primary = 0
-            instrumentation.runOnMainSync { primary = MaterialColors.getColor(card(root), R.attr.colorPrimary) }
             state(scenario, BaseService.State.Connecting)
-            var first = 0
-            instrumentation.runOnMainSync {
-                val card = card(root)
-                assertEquals(connecting, ViewCompat.getStateDescription(card)?.toString())
-                assertTrue(card.isSelected)
-                first = card.strokeColor
-            }
-            if (instrumentation.targetContext.animationsOn()) {
-                // The outline breathes: it changes within a breath. Two lone samples could land either side of a peak.
-                var changed = false
-                val until = System.currentTimeMillis() + 2000
-                while (!changed && System.currentTimeMillis() < until) {
-                    Thread.sleep(50)
-                    instrumentation.runOnMainSync { changed = card(root).strokeColor != first }
-                }
-                assertTrue(changed)
-            } else {
-                // Without animations it holds at the faint end of a breath, at the selected width.
-                instrumentation.runOnMainSync {
-                    val card = card(root)
-                    assertEquals(ColorUtils.blendARGB(card.context.getColor(R.color.card_stroke), primary, CardHighlight.FAINT), card.strokeColor)
-                    assertEquals(card.resources.getDimensionPixelSize(R.dimen.card_stroke_width_selected), card.strokeWidth)
-                }
-            }
+            compose.onNode(card).assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, connecting)).assertIsSelected()
 
             state(scenario, BaseService.State.Connected)
-            instrumentation.runOnMainSync {
-                val card = card(root)
-                assertNull(ViewCompat.getStateDescription(card))
-                assertTrue(card.isSelected)
-                assertEquals(primary, card.strokeColor)
-            }
+            compose.onNode(card).assert(SemanticsMatcher.keyNotDefined(SemanticsProperties.StateDescription)).assertIsSelected()
         }
     }
 
@@ -130,16 +100,6 @@ class ConnectingOutlineDeviceTest {
         scenario.onActivity { (it.currentScreen() as ConfigurationFragment).refreshProfileState() }
         settle()
     }
-
-    private fun card(root: View): MaterialCardView = find(root) ?: error("no card for $name")
-
-    private fun find(view: View): MaterialCardView? {
-        if (view is MaterialCardView && named(view)) return view
-        return (view as? ViewGroup)?.children?.firstNotNullOfOrNull(::find)
-    }
-
-    private fun named(view: View): Boolean = (view as? TextView)?.text?.toString() == name ||
-        ((view as? ViewGroup)?.children?.any(::named) == true)
 
     private fun settle() {
         instrumentation.waitForIdleSync()

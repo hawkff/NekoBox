@@ -111,9 +111,6 @@ class MainActivity :
     lateinit var binding: LayoutMainBinding
     lateinit var navigation: NavigationView
 
-    /** Home's first rows, inflated while the activity starts. */
-    val rowWarmup = RowWarmup(this)
-
     // FabContainer: lets ktx layout managers drive the FAB without importing ui (cycle break).
     override val fabView get() = binding.fab
     override fun showFab() = binding.fab.show()
@@ -130,9 +127,6 @@ class MainActivity :
         backgroundUseAsked = savedInstanceState?.getBoolean(BACKGROUND_USE_ASKED) == true
 
         binding = LayoutMainBinding.inflate(layoutInflater)
-        // Home's rows are made off the main thread from the first frame on, before the profiles come; started sooner,
-        // they would hold up that frame, which inflates on the main thread from the same resources.
-        binding.root.doOnPreDraw { binding.root.post { rowWarmup.start(lifecycleScope) } }
         // One drawer for every theme. Black used a second one whose solid item fill hid the checked item's name.
         navigation = binding.navView
         navigation.setNavigationItemSelectedListener(this)
