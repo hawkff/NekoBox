@@ -224,13 +224,15 @@ class ChainSettingsActivity : ProfileEditorActivity<ChainBean>() {
         ).joinToString("\n")
     }
 
-    /** Moves the hop at [from] to [to], places in the list from 0. */
+    /** Moves the hop at [from] to [to], places in the list from 0; nothing once another open owns the draft. */
     fun moveHop(from: Int, to: Int) {
+        if (!ownsDraft()) return
         proxyList.add(to, proxyList.removeAt(from))
         hopsChanged()
     }
 
     fun removeHop(index: Int) {
+        if (!ownsDraft()) return
         proxyList.removeAt(index)
         hopsChanged()
     }

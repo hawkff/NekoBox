@@ -202,10 +202,16 @@ class TailcatSettingsActivity : ProfileEditorActivity<TailcatBean>() {
     // changes and closes first.
     private fun openExitRule() = whenReady {
         val id = DataStore.editingId
-        if (DataStore.dirty && formErrors()) return@whenReady
+        // One save at a time: a Save under way would make this one find the profile changed.
+        if (saving || (DataStore.dirty && formErrors())) return@whenReady
+        saving = true
         lifecycleScope.launch {
-            val stored = if (DataStore.dirty) withContext(Dispatchers.Default) { storeTailcat() } else true.also { finish() }
-            if (stored) startActivity(Intent(this@TailcatSettingsActivity, RouteSettingsActivity::class.java).putExtra(RouteSettingsActivity.EXTRA_TAILCAT_EXIT, id))
+            try {
+                val stored = if (DataStore.dirty) withContext(Dispatchers.Default) { storeTailcat() } else true.also { finish() }
+                if (stored) startActivity(Intent(this@TailcatSettingsActivity, RouteSettingsActivity::class.java).putExtra(RouteSettingsActivity.EXTRA_TAILCAT_EXIT, id))
+            } finally {
+                saving = false
+            }
         }
     }
 

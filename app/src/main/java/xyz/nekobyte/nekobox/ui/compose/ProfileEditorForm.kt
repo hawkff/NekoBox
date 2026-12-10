@@ -171,7 +171,9 @@ abstract class ProfileEditorActivity<T : AbstractBean> :
     // The saved state of a draft being restored, passed on as it came while it is not back yet.
     private var restoring: Bundle? = null
     private val waiting = ArrayList<() -> Unit>()
-    private var saving = false
+
+    /** A save is under way; another waits for it to end. */
+    protected var saving = false
     private val loaded by viewModels<LoadedProfile>()
     private val items by lazy { readSettingsSchema(this, schema) }
 
@@ -200,6 +202,7 @@ abstract class ProfileEditorActivity<T : AbstractBean> :
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        customJsonKey = savedInstanceState?.getString(CUSTOM_JSON)
         onBackPressedDispatcher.addCallback(this) { whenReady { if (DataStore.dirty) askToSave() else finish() } }
         setContent { NekoTheme { Screen() } }
         val kept = savedInstanceState?.takeIf { it.getString(DRAFT_STORE) == DataStore.profileCacheStoreId }
@@ -250,8 +253,8 @@ abstract class ProfileEditorActivity<T : AbstractBean> :
                 (entity.requireBean() as T).also { it.init() }
             } ?: return@launch
             loaded.original = bean.clone()
-            loaded.secrets = withContext(Dispatchers.Default) {
-                val read = secrets.associateWith { DataStore.profileCacheStore.getString(it).orEmpty() }
+            val read = withContext(Dispatchers.Default) {
+                val read = secrets.associateWith { DataStore.profileCacheStore.getString(it).orEmpty() } to keptKeys().associateWith(::stored)
                 if (restore != null) {
                     val draft = restore.getBundle(DRAFT)!!
                     for (key in draft.keySet()) {
@@ -265,6 +268,8 @@ abstract class ProfileEditorActivity<T : AbstractBean> :
                 }
                 read
             }
+            loaded.secrets = read.first
+            loaded.values = read.second
             DataStore.dirty = restore?.getBoolean(DIRTY) ?: false
             restore?.let { dropped.addAll(it.getStringArrayList(PENDING).orEmpty() + it.getStringArrayList(EDITED_SECRETS).orEmpty()) }
             more = restore?.getBoolean(MORE) ?: sections().any { (_, _, extra) -> extra.any(::used) }
@@ -298,19 +303,30 @@ abstract class ProfileEditorActivity<T : AbstractBean> :
         if (!ready) return
         outState.putString(DRAFT_STORE, DataStore.profileCacheStoreId)
         val store = DataStore.profileCacheStore
+        // Only what the form changed: the rest is read again from the profile, which may have changed meanwhile.
         outState.putBundle(
             DRAFT,
             Bundle().apply {
-                for (key in items.mapNotNull { it.key.takeIf { _ -> it.kind in VALUES } } + draftKeys - secrets) {
-                    store.getString(key)?.let { putString(key, it) } ?: store.getBoolean(key)?.let { putBoolean(key, it) }
+                for (key in keptKeys()) {
+                    when (val value = stored(key)) {
+                        loaded.values[key] -> {}
+                        is String -> putString(key, value)
+                        is Boolean -> putBoolean(key, value)
+                    }
                 }
             },
         )
+        customJsonKey?.let { outState.putString(CUSTOM_JSON, it) }
         outState.putBoolean(DIRTY, DataStore.dirty)
         outState.putBoolean(MORE, more)
         outState.putStringArrayList(PENDING, ArrayList(dropped))
         outState.putStringArrayList(EDITED_SECRETS, ArrayList(secrets.filter { store.getString(it).orEmpty() != loaded.secrets[it] }))
     }
+
+    // The draft's keys kept in the saved state: the schema's values and [draftKeys], not the secrets.
+    private fun keptKeys() = items.mapNotNull { it.key.takeIf { _ -> it.kind in VALUES } } + draftKeys - secrets
+
+    private fun stored(key: String): Any? = DataStore.profileCacheStore.let { it.getString(key) ?: it.getBoolean(key) }
 
     override fun onDestroy() {
         DataStore.profileCacheStore.unregisterChangeListener(this)
@@ -382,14 +398,15 @@ abstract class ProfileEditorActivity<T : AbstractBean> :
         } else {
             val stored = proxyEntity ?: return onMainDispatcher { finish() }
             val original = loaded.original ?: return
-            if (stored.id == DataStore.selectedProxy) NekoBox.stopService()
-            // Where it left from was measured with the old settings.
-            DataStore.forgetProxyExits(listOf(stored.id))
+
             // The bean as read, with the custom JSON edited meanwhile, takes the form.
             @Suppress("UNCHECKED_CAST")
             val edited = (stored.requireBean().clone() as T).apply(fill)
             val saved = ProfileManager.updateChangedFields(stored.id, original, edited)
                 ?: return onMainDispatcher { snackbar(R.string.profile_editor_conflict).show() }
+            if (stored.id == DataStore.selectedProxy) NekoBox.stopService()
+            // Where it left from was measured with the old settings.
+            DataStore.forgetProxyExits(listOf(stored.id))
             ProfileManager.postUpdate(saved)
         }
         onMainDispatcher { finish() }
@@ -617,6 +634,7 @@ abstract class ProfileEditorActivity<T : AbstractBean> :
         private const val MORE = "more"
         private const val PENDING = "secretsToEnter"
         private const val EDITED_SECRETS = "secretsEdited"
+        private const val CUSTOM_JSON = "customJsonKey"
         private const val CHIPS = 4
         private val VALUES = setOf(SettingKind.TEXT, SettingKind.SWITCH, SettingKind.CHOICE, SettingKind.CONFIG)
     }
@@ -662,6 +680,9 @@ class LoadedProfile : ViewModel() {
 
     /** The secrets as read, to tell which the form changed. */
     var secrets: Map<String, String> = emptyMap()
+
+    /** The other values of the draft as read, to tell which the form changed. */
+    var values: Map<String, Any?> = emptyMap()
 }
 
 class ProfileEditorUnsavedDialog : AlertDialogFragment<Empty, Empty>() {

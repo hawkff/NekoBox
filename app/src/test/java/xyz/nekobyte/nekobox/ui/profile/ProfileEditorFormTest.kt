@@ -364,6 +364,31 @@ class ProfileEditorFormTest {
         else -> error("no secret in ${sample.editor.simpleName}")
     }
 
+    // After the end of the process only what the form changed is laid over the profile: a setting changed elsewhere
+    // meanwhile, such as by a subscription refresh, stays.
+    @Test
+    fun aRestoreKeepsWhatChangedElsewhereMeanwhile() {
+        val profile = add(samples()[1].bean())
+        val first = open(TuicSettingsActivity::class.java, profile.id)
+        first.get().put(Key.PROFILE_NAME, "Renamed")
+        val saved = Bundle()
+        first.saveInstanceState(saved).pause().stop().destroy()
+        runBlocking(Dispatchers.IO) { ProfileManager.updateBean(profile.id, (stored(profile.id) as TuicBean).apply { serverAddress = "198.51.100.200" }) }
+
+        val restored = open(TuicSettingsActivity::class.java, profile.id, newProcess(saved))
+        try {
+            assertEquals("Renamed", restored.get().text(Key.PROFILE_NAME))
+            assertEquals("198.51.100.200", restored.get().text(Key.SERVER_ADDRESS))
+            restored.get().save()
+            awaitSaved(restored.get())
+            val bean = stored(profile.id) as TuicBean
+            assertEquals("Renamed", bean.name)
+            assertEquals("198.51.100.200", bean.serverAddress)
+        } finally {
+            restored.pause().stop().destroy()
+        }
+    }
+
     // A recreation in this process keeps the whole draft, secrets included, from the draft store.
     @Test
     fun aRecreationKeepsTheSecretTyped() {

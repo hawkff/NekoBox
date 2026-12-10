@@ -168,7 +168,7 @@ fun EditorRow(title: String, summary: String, onClick: (() -> Unit)?, modifier: 
             .padding(vertical = 8.dp),
     ) {
         Text(title, style = MaterialTheme.typography.titleMedium)
-        Text(summary, color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium)
+        if (summary.isNotEmpty()) Text(summary, color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium)
     }
 }
 

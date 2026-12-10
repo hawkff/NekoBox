@@ -6,6 +6,7 @@ import android.os.Build
 import android.os.Bundle
 import androidx.activity.addCallback
 import androidx.activity.compose.setContent
+import androidx.activity.viewModels
 import androidx.appcompat.app.AlertDialog
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -41,6 +42,7 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.lifecycle.ViewModel
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import io.github.rosemoe.sora.event.ContentChangeEvent
 import io.github.rosemoe.sora.langs.textmate.TextMateLanguage
@@ -67,7 +69,18 @@ import xyz.nekobyte.nekobox.utils.Theme
  */
 class ConfigEditActivity : ThemedActivity() {
 
-    var dirty = false
+    /** The text being edited and whether it changed, kept across a recreation in this process; never saved state. */
+    class Draft : ViewModel() {
+        var text: String? = null
+        var dirty = false
+    }
+
+    private val draft by viewModels<Draft>()
+    var dirty
+        get() = draft.dirty
+        set(value) {
+            draft.dirty = value
+        }
     var key = Key.SERVER_CONFIG
     var useConfigStore = false
 
@@ -113,6 +126,7 @@ class ConfigEditActivity : ThemedActivity() {
     override fun onSaveInstanceState(outState: Bundle) {
         super.onSaveInstanceState(outState)
         outState.putString(DRAFT_STORE, DataStore.profileCacheStoreId)
+        editor?.let { draft.text = it.text.toString() }
     }
 
     @Composable
@@ -148,7 +162,7 @@ class ConfigEditActivity : ThemedActivity() {
         TextMateSetup.applyTheme(this, Theme.usingNightMode())
         setEditorLanguage(TextMateLanguage.create(TextMateSetup.SCOPE_JSON, true))
         setText(
-            if (useConfigStore) {
+            draft.text ?: if (useConfigStore) {
                 DataStore.configurationStore.getString(key)
             } else {
                 DataStore.profileCacheStore.getString(key)
@@ -196,9 +210,11 @@ class ConfigEditActivity : ThemedActivity() {
         editor?.release()
     }
 
+    // Null when there is nothing to save yet (the code view is not made) or the text is not JSON, which a dialog says.
     fun formatText(): String? {
+        val editor = editor ?: return null
         try {
-            val txt = editor?.text?.toString().orEmpty()
+            val txt = editor.text.toString()
             if (txt.isBlank()) {
                 return ""
             }
