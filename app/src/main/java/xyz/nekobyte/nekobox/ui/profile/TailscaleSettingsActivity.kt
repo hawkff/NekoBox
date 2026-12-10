@@ -280,9 +280,9 @@ class TailscaleSettingsActivity :
 
             // The node identity lives under the profile id, so a profile that has not been saved yet has nothing to reset;
             // while a reset or a deletion is under way, it is not offered.
-            "resetIdentity" -> if (stored) EditorRow(item.title, item.summary.orEmpty(), ::askToResetIdentity.takeUnless { busy }, modifier)
+            "resetIdentity" -> if (stored) EditorRow(item.title, item.summary.orEmpty(), ::askToResetIdentity.takeUnless { busy || saving }, modifier)
 
-            "exitNodePicker" -> EditorRow(item.title, item.summary.orEmpty(), ::pickExitNode, modifier)
+            "exitNodePicker" -> EditorRow(item.title, item.summary.orEmpty(), ::pickExitNode.takeUnless { saving }, modifier)
 
             else -> return false
         }

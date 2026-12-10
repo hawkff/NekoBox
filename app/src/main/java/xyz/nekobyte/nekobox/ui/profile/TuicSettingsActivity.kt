@@ -12,7 +12,9 @@ class TuicSettingsActivity : ProfileEditorActivity<TuicBean>() {
     override fun createEntity() = TuicBean().applyDefaultValues()
 
     override val schema = R.xml.tuic_preferences
-    override val secrets = setOf(Key.SERVER_PASSWORD)
+
+    // The UUID is the user's half of the credentials.
+    override val secrets = setOf(Key.SERVER_USERNAME, Key.SERVER_PASSWORD)
     override val folded = setOf(Key.SERVER_CERTIFICATES, Key.SERVER_DISABLE_SNI, Key.SERVER_REDUCE_RTT)
     override val numbers = mapOf(Key.SERVER_PORT to PORT)
     override val multiline = setOf(Key.SERVER_CERTIFICATES)

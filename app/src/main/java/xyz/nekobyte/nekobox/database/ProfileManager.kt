@@ -251,9 +251,9 @@ object ProfileManager {
     /**
      * Writes over the profile [id] the settings [edited] changed from [original], read and written in one transaction:
      * what the editor left alone stays as stored now. Null, and nothing written, when the profile is gone or of another
-     * kind, or a setting changed both here and in the store to different values.
+     * kind, a setting changed both here and in the store to different values, or the merged bean is not [valid].
      */
-    suspend fun updateChangedFields(id: Long, original: AbstractBean, edited: AbstractBean): ProxyEntity? = ingested(edited, id) {
+    suspend fun updateChangedFields(id: Long, original: AbstractBean, edited: AbstractBean, valid: (AbstractBean) -> Boolean = { true }): ProxyEntity? = ingested(edited, id) {
         ProfileDatabase.instance.runInTransaction(
             Callable {
                 val current = ProfileDatabase.proxyDao.getById(id)?.requireBean()?.takeIf { it.javaClass == edited.javaClass } ?: return@Callable null
@@ -267,6 +267,7 @@ object ProfileManager {
                     if (!Objects.deepEquals(theirs, was) && !Objects.deepEquals(theirs, mine)) return@Callable null
                     field.set(merged, mine)
                 }
+                if (!valid(merged)) return@Callable null
                 ProfileDatabase.proxyDao.updateBean(id, merged)
             },
         )

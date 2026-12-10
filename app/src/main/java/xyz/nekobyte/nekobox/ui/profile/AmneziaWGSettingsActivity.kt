@@ -81,6 +81,8 @@ class AmneziaWGSettingsActivity : ProfileEditorActivity<AmneziaWGBean>() {
 
     override fun draftProblem() = wireGuardDraftProblem(edited())
 
+    override fun mergedProblem(bean: AmneziaWGBean) = wireGuardDraftProblem(bean)
+
     @Composable
     override fun drawField(item: SettingItem) = status.drawRow(item)
 }

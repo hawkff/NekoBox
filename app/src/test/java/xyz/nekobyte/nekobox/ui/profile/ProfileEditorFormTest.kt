@@ -15,6 +15,8 @@ import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.v2.createEmptyComposeRule
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runBlocking
 import org.junit.After
@@ -318,6 +320,8 @@ class ProfileEditorFormTest {
             first.saveInstanceState(saved).pause().stop().destroy()
             val state = newProcess(saved)
             assertFalse("$name: a secret in the saved state", state.holds(storedSecret) || state.holds(typed))
+            // Only what the form changed is kept.
+            assertEquals("$name: the kept draft", setOf(sample.nameKey), state.getBundle("draft")!!.keySet())
 
             val restored = open(sample.editor, profile.id, state)
             val activity = restored.get()
@@ -389,6 +393,77 @@ class ProfileEditorFormTest {
         }
     }
 
+    // Custom JSON edited from the menu can hold passwords: after the end of the process it is not in the saved state, Back
+    // asks and Save waits until it is set again in its editor.
+    @Test
+    fun customJsonEditedFromTheMenuIsEnteredAgainAfterTheEndOfTheProcess() {
+        val profile = add(samples()[1].bean())
+        val json = "{\"password\": \"custom-json-password\"}"
+        val first = open(TuicSettingsActivity::class.java, profile.id)
+        editCustomJson(first.get(), json)
+        val saved = Bundle()
+        first.saveInstanceState(saved).pause().stop().destroy()
+        val state = newProcess(saved)
+        assertFalse(state.holds("custom-json-password"))
+
+        val restored = open(TuicSettingsActivity::class.java, profile.id, state)
+        val activity = restored.get()
+        try {
+            compose.waitUntil(10_000) { compose.onAllNodes(hasTestTag(Key.SERVER_CUSTOM), useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty() }
+            activity.onBackPressedDispatcher.onBackPressed()
+            idle()
+            assertEquals(app.getString(R.string.unsaved_changes_prompt), shadowOf(ShadowDialog.getLatestDialog() as AlertDialog).title)
+            (ShadowDialog.getLatestDialog() as AlertDialog).dismiss()
+            activity.save()
+            idle()
+            assertFalse(activity.isFinishing)
+            assertEquals("", stored(profile.id).customConfigJson)
+            // Its editor left without saving: still to enter.
+            editCustomJson(activity, null)
+            activity.save()
+            idle()
+            assertFalse(activity.isFinishing)
+            editCustomJson(activity, json)
+            activity.save()
+            awaitSaved(activity)
+            assertEquals(json, stored(profile.id).customConfigJson)
+        } finally {
+            restored.pause().stop().destroy()
+        }
+    }
+
+    // Opens the custom config JSON's editor from the menu and comes back, having saved [json] there, or nothing.
+    private fun editCustomJson(activity: ProfileEditorActivity<*>, json: String?) {
+        activity.openCustomJson(Key.SERVER_CUSTOM)
+        val request = shadowOf(activity).nextStartedActivityForResult.requestCode
+        if (json != null) DataStore.profileCacheStore.putString(Key.SERVER_CUSTOM, json)
+        activity.activityResultRegistry.dispatchResult(request, android.app.Activity.RESULT_CANCELED, null)
+        idle()
+    }
+
+    // A restore that finds another kind of profile under the id closes the editor; nothing is cast or written.
+    @Test
+    fun aRestoreOverAnotherKindOfProfileCloses() {
+        val profile = add(samples()[1].bean())
+        val first = open(TuicSettingsActivity::class.java, profile.id)
+        first.get().put(Key.PROFILE_NAME, "Renamed")
+        val saved = Bundle()
+        first.saveInstanceState(saved).pause().stop().destroy()
+        ConfigBuilderTestEnv.io {
+            ProfileDatabase.proxyDao.deleteById(profile.id)
+            ProfileDatabase.proxyDao.addProxy(ProxyEntity(id = profile.id, groupId = groupId).putBean(xyz.nekobyte.nekobox.fmt.socks.SOCKSBean().apply { initializeDefaultValues() }))
+        }
+        @Suppress("UNCHECKED_CAST")
+        val restored = Robolectric.buildActivity(TuicSettingsActivity::class.java as Class<ProfileEditorActivity<*>>, intent(TuicSettingsActivity::class.java, profile.id)).setup(newProcess(saved))
+        try {
+            await("the editor to close") { restored.get().isFinishing }
+            assertFalse(restored.get().ready)
+            assertEquals(ProxyEntity.TYPE_SOCKS, ConfigBuilderTestEnv.io { ProfileDatabase.proxyDao.getById(profile.id) }?.type)
+        } finally {
+            restored.pause().stop().destroy()
+        }
+    }
+
     // A recreation in this process keeps the whole draft, secrets included, from the draft store.
     @Test
     fun aRecreationKeepsTheSecretTyped() {
@@ -415,7 +490,13 @@ class ProfileEditorFormTest {
                 assertTrue(field.config.contains(SemanticsProperties.Password))
                 assertEquals("•".repeat("stored-hysteria-password".length), field.config[SemanticsProperties.EditableText].text)
                 assertFalse(shows("stored-hysteria-password"))
-                compose.onNode(hasContentDescription(app.getString(R.string.profile_editor_show, app.getString(R.string.password)))).assertExists()
+                // Shown, one field hands its state to no other: the obfuscation password stays masked.
+                compose.onNode(hasContentDescription(app.getString(R.string.profile_editor_show, app.getString(R.string.password)))).performScrollTo().performClick()
+                compose.waitForIdle()
+                compose.onNode(hasContentDescription(app.getString(R.string.profile_editor_hide, app.getString(R.string.password)))).assertExists()
+                compose.onNode(hasContentDescription(app.getString(R.string.profile_editor_show, app.getString(R.string.hysteria_obfs)))).assertExists()
+                val obfs = compose.onNode(hasTestTag(Key.SERVER_OBFS), useUnmergedTree = true).fetchSemanticsNode()
+                assertEquals("•".repeat("stored-obfs-password".length), obfs.config[SemanticsProperties.EditableText].text)
             } finally {
                 controller.pause().stop().destroy()
             }
@@ -446,6 +527,11 @@ class ProfileEditorFormTest {
             idle()
             assertFalse(activity.isFinishing)
             assertEquals(25, (stored(wireGuard.id) as WireGuardBean).persistentKeepalive)
+            // No sentinel below 0, as main took digits only.
+            activity.put("persistentKeepalive", "-1")
+            activity.save()
+            idle()
+            assertFalse(activity.isFinishing)
             activity.put("persistentKeepalive", "30")
             activity.save()
             await("the save") { activity.isFinishing }

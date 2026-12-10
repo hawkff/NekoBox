@@ -226,13 +226,13 @@ class ChainSettingsActivity : ProfileEditorActivity<ChainBean>() {
 
     /** Moves the hop at [from] to [to], places in the list from 0; nothing once another open owns the draft. */
     fun moveHop(from: Int, to: Int) {
-        if (!ownsDraft()) return
+        if (saving || !ownsDraft()) return
         proxyList.add(to, proxyList.removeAt(from))
         hopsChanged()
     }
 
     fun removeHop(index: Int) {
-        if (!ownsDraft()) return
+        if (saving || !ownsDraft()) return
         proxyList.removeAt(index)
         hopsChanged()
     }
@@ -245,6 +245,7 @@ class ChainSettingsActivity : ProfileEditorActivity<ChainBean>() {
 
     // Picks a profile to add as a hop ([place] 0), or to take the hop's place at [place], from 1.
     private fun pick(place: Int, selected: ProxyEntity? = null) = whenReady {
+        if (saving) return@whenReady
         replacing = place
         selectProfileForAdd.launch(Intent(this, ProfileSelectActivity::class.java).apply { selected?.let { putExtra(ProfileSelectActivity.EXTRA_SELECTED, it) } })
     }

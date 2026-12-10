@@ -169,17 +169,18 @@ class TailcatSettingsActivity : ProfileEditorActivity<TailcatBean>() {
                     errorOf(key),
                     multiline = false,
                     revealable = false,
+                    enabled = !saving,
                 )
             }
 
-            "apps" -> EditorRow(item.title, appsShown, ::openApps, modifier)
+            "apps" -> EditorRow(item.title, appsShown, ::openApps.takeUnless { saving }, modifier)
 
             "tailcatKey" -> {
                 val shown = text(publicKey.cacheName)
                 EditorRow(
                     stringResource(if (shown.isEmpty()) R.string.tailcat_key_create else R.string.tailcat_key),
                     if (shown.isEmpty()) stringResource(R.string.tailcat_key_create_sum) else stringResource(R.string.tailcat_key_sum, shown),
-                    { if (shown.isEmpty()) createKey() else copyKey() }.takeUnless { creatingKey },
+                    { if (shown.isEmpty()) createKey() else copyKey() }.takeUnless { creatingKey || saving },
                     modifier,
                 )
                 (errorOf(privateKey.cacheName) ?: errorOf(publicKey.cacheName))?.let {
@@ -187,9 +188,9 @@ class TailcatSettingsActivity : ProfileEditorActivity<TailcatBean>() {
                 }
             }
 
-            "tailcatKeyRemove" -> EditorRow(item.title, "", ::askToRemoveKey, modifier)
+            "tailcatKeyRemove" -> EditorRow(item.title, "", ::askToRemoveKey.takeUnless { saving }, modifier)
 
-            EXIT_RULE -> EditorRow(item.title, "", ::openExitRule, modifier)
+            EXIT_RULE -> EditorRow(item.title, "", ::openExitRule.takeUnless { saving }, modifier)
 
             else -> return false
         }
