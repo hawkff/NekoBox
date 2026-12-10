@@ -246,7 +246,16 @@ class GroupFragment : ComposeToolbarFragment() {
             }
 
             is GroupsDialog.Clear -> ConfirmDialog(stringResource(R.string.confirm), stringResource(R.string.clear_profiles_message), stringResource(R.string.yes), close) {
-                runOnDefaultDispatcher { GroupManager.clearGroup(shown.id) }
+                // A running Tailscale node in it refuses the whole clearing: the profiles stay, and a message says why.
+                runOnDefaultDispatcher {
+                    try {
+                        GroupManager.clearGroup(shown.id)
+                    } catch (e: Exception) {
+                        Logs.w(e)
+                        val message = if (e is LeaseBusyException) app.getString(R.string.tailscale_node_in_use) else e.readableMessage
+                        onMainDispatcher { if (isAdded) dialog = GroupsDialog.Refused(message) }
+                    }
+                }
             }
 
             is GroupsDialog.TailcatShare -> ConfirmDialog(null, pluralStringResource(R.plurals.tailcat_bulk_share, shown.count, shown.count), stringResource(R.string.share), close, shown.share)

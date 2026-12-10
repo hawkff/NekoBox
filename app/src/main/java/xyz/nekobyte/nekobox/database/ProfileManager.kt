@@ -320,9 +320,10 @@ object ProfileManager {
         if (profiles.isEmpty()) return
         val ids = profiles.map { it.id }
         var deleted = 0
+        // A running Tailscale node among them refuses the whole batch (LeaseBusyException), as a group deletion does.
         revokingTailcatChanges {
-            ProfileDatabase.instance.runInTransaction {
-                ids.chunked(500).forEach { deleted += ProfileDatabase.proxyDao.deleteByIds(it) }
+            GroupManager.underNodeLeases({ ProfileDatabase.proxyDao.getEntities(ids).filter { it.type == ProxyEntity.TYPE_TAILSCALE }.mapTo(HashSet()) { it.id } }) {
+                deleted = ids.chunked(500).sumOf { ProfileDatabase.proxyDao.deleteByIds(it) }
             }
         }
         if (deleted > 0 && DataStore.selectedProxy in ids) {
