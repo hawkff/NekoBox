@@ -53,7 +53,6 @@ import kotlinx.coroutines.withContext
 import kotlinx.parcelize.Parcelize
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import xyz.nekobyte.nekobox.GroupType
-import xyz.nekobyte.nekobox.NekoBox
 import xyz.nekobyte.nekobox.R
 import xyz.nekobyte.nekobox.SubscriptionFilterMode
 import xyz.nekobyte.nekobox.bg.proto.LeaseBusyException
@@ -74,6 +73,7 @@ import xyz.nekobyte.nekobox.ktx.applyDefaultValues
 import xyz.nekobyte.nekobox.ktx.onMainDispatcher
 import xyz.nekobyte.nekobox.ktx.readableMessage
 import xyz.nekobyte.nekobox.ktx.runOnDefaultDispatcher
+import xyz.nekobyte.nekobox.ktx.showAllowingStateLoss
 import xyz.nekobyte.nekobox.ui.compose.BarButton
 import xyz.nekobyte.nekobox.ui.compose.EditorChips
 import xyz.nekobyte.nekobox.ui.compose.EditorField
@@ -126,6 +126,46 @@ data class GroupDraft(
             format != (defaults.outputFormat ?: 0) || forceResolve != defaults.forceResolve || deduplication != defaults.deduplication ||
             filterMode != SubscriptionFilterMode.DISABLED || customDns.isNotBlank() || connectedOnly != defaults.updateWhenConnectedOnly ||
             userAgent.isNotBlank() || sendDeviceId != defaults.sendDeviceId
+    }
+
+    /**
+     * This draft's changes from [original] over [stored], the group's settings as they are now, which another screen or an
+     * update may have changed since the editor opened; null when a setting changed here was changed there too, to
+     * another value.
+     */
+    fun onto(stored: GroupDraft, original: GroupDraft): GroupDraft? {
+        var conflict = false
+        fun <T> take(value: GroupDraft.() -> T): T {
+            val mine = value()
+            val was = original.value()
+            val now = stored.value()
+            if (mine == was) return now
+            if (now != was && now != mine) conflict = true
+            return mine
+        }
+        val merged = GroupDraft(
+            name = take { name },
+            type = take { type },
+            order = take { order },
+            isSelector = take { isSelector },
+            autoSelect = take { autoSelect },
+            frontProxy = take { frontProxy },
+            landingProxy = take { landingProxy },
+            link = take { link },
+            format = take { format },
+            backupLinks = take { backupLinks },
+            forceResolve = take { forceResolve },
+            deduplication = take { deduplication },
+            connectedOnly = take { connectedOnly },
+            userAgent = take { userAgent },
+            sendDeviceId = take { sendDeviceId },
+            autoUpdate = take { autoUpdate },
+            interval = take { interval },
+            filterMode = take { filterMode },
+            filterRegex = take { filterRegex },
+            customDns = take { customDns },
+        )
+        return merged.takeUnless { conflict }
     }
 
     /** Writes the draft into [group]; an empty name becomes [defaultName]. */
@@ -228,8 +268,24 @@ class GroupSettingsActivity : ThemedActivity() {
     private var backupsError by mutableStateOf<String?>(null)
     private var dnsError by mutableStateOf<String?>(null)
 
-    // A profile picked before the form shows the group waits for it.
+    // A profile picked as a hop (its id, and true for the first hop) until it is checked; kept in saved state meanwhile.
     private var pendingPick: Pair<Long, Boolean>? = null
+
+    // Back, Save or the unsaved-changes dialog's Yes asked for before the draft shows or while a picked hop is checked:
+    // it runs once both are done.
+    private var whenSettled: (() -> Unit)? = null
+
+    private fun settled(action: () -> Unit) {
+        whenSettled = action
+        settle()
+    }
+
+    private fun settle() {
+        if (draft == null || pendingPick != null) return
+        val action = whenSettled ?: return
+        whenSettled = null
+        action()
+    }
 
     // This open of the editor, under which its full draft is kept in memory across a recreation.
     private var openKey = ""
@@ -249,10 +305,12 @@ class GroupSettingsActivity : ThemedActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         onBackPressedDispatcher.addCallback(this) {
-            if (needSave()) {
-                UnsavedChangesDialogFragment().apply { key() }.show(supportFragmentManager, null)
-            } else {
-                finish()
+            settled {
+                if (needSave()) {
+                    UnsavedChangesDialogFragment().apply { key() }.showAllowingStateLoss(supportFragmentManager)
+                } else {
+                    finish()
+                }
             }
         }
         setComposeContent {
@@ -268,13 +326,14 @@ class GroupSettingsActivity : ThemedActivity() {
                         if (shown != null) {
                             // A group not saved yet has nothing to delete; closing discards it.
                             if (editingId != 0L) BarButton(R.drawable.ic_delete, stringResource(R.string.delete), ::confirmDelete, glass = glass)
-                            BarButton(R.drawable.ic_check, stringResource(R.string.apply), ::save, glass = glass)
+                            BarButton(R.drawable.ic_check, stringResource(R.string.apply), { settled(::save) }, glass = glass)
                         }
                     },
                 ) { shown?.let { Form(it) } }
             }
         }
 
+        savedInstanceState?.takeIf { it.containsKey(PICK) }?.let { pendingPick = it.getLong(PICK) to it.getBoolean(PICK_FRONT) }
         val savedDraft = savedInstanceState?.let { BundleCompat.getParcelable(it, DRAFT, GroupDraft::class.java) }
         val savedOriginal = savedInstanceState?.let { BundleCompat.getParcelable(it, ORIGINAL, GroupDraft::class.java) }
         if (savedDraft != null && savedOriginal != null) {
@@ -288,13 +347,13 @@ class GroupSettingsActivity : ThemedActivity() {
                     start(group, held.original, held.draft, held.offers)
                     return@launch
                 }
-                // A new process: the links were not kept. They are the stored group's, or the one this editor was
-                // opened with; a new subscription waits for its link to be entered again.
+                // A new process: the links were not kept. They are the stored group's; a new subscription waits for its
+                // link to be entered again, even one opened with a link, which may have been replaced since.
                 if (editingId != 0L && group == null) return@launch finish()
                 val kept = group?.let { GroupDraft.of(it) }
-                val link = kept?.link ?: intent.getStringExtra(EXTRA_GROUP_SUBSCRIPTION_LINK).orEmpty()
+                val link = kept?.link.orEmpty()
                 val backups = kept?.backupLinks.orEmpty()
-                start(group, savedOriginal.copy(link = kept?.link.orEmpty(), backupLinks = backups), savedDraft.copy(link = link, backupLinks = backups), group.offers())
+                start(group, savedOriginal.copy(link = link, backupLinks = backups), savedDraft.copy(link = link, backupLinks = backups), group.offers())
                 if (savedDraft.subscription && link.isBlank()) linkError = getString(R.string.group_editor_link_missing)
             }
             return
@@ -321,14 +380,16 @@ class GroupSettingsActivity : ThemedActivity() {
         stored = group
         this.offers = offers
         draft = edited
-        pendingPick?.let { (id, front) ->
-            pendingPick = null
-            pick(id, front)
-        }
+        pick()
+        settle()
     }
 
     override fun onSaveInstanceState(outState: Bundle) {
         super.onSaveInstanceState(outState)
+        pendingPick?.let { (id, front) ->
+            outState.putLong(PICK, id)
+            outState.putBoolean(PICK_FRONT, front)
+        }
         val draft = draft
         if (draft == null) {
             // Rebuilt again before its draft showed: the state it was rebuilt from goes on.
@@ -651,18 +712,29 @@ class GroupSettingsActivity : ThemedActivity() {
                     GroupUpdater.startUpdate(newGroup, true)
                 }
             } else if (draft != original) {
-                ProfileDatabase.groupDao.getById(editingId)?.let { entity ->
-                    val keepUserInfo = entity.type == GroupType.SUBSCRIPTION && draft.subscription && entity.subscription?.link == draft.link
+                val entity = ProfileDatabase.groupDao.getById(editingId)
+                // Only what was changed here is written, over the group as stored now; a setting also changed elsewhere
+                // meanwhile, to another value, stops the save, which says so.
+                val changes = entity?.let { draft.onto(GroupDraft.of(it), original) }
+                if (entity != null && changes == null) {
+                    onMainDispatcher {
+                        saving = false
+                        if (!isDestroyed) snackbar(R.string.group_editor_conflict).show()
+                    }
+                    return@runOnDefaultDispatcher
+                }
+                if (entity != null && changes != null) {
+                    val keepUserInfo = entity.type == GroupType.SUBSCRIPTION && changes.subscription && entity.subscription?.link == changes.link
                     if (!keepUserInfo) entity.subscription?.subscriptionUserinfo = ""
                     val previousMode = Triple(entity.isSelector, entity.autoSelect, entity.frontProxy to entity.landingProxy)
-                    GroupManager.updateGroup(draft.applyTo(entity, defaultName))
+                    GroupManager.updateGroup(changes.applyTo(entity, defaultName))
                     val currentMode = Triple(entity.isSelector, entity.autoSelect, entity.frontProxy to entity.landingProxy)
-                    // The running config bakes in the group's selection mode and chain, so apply changes to it right
-                    // away instead of leaving the old mode active until the next restart.
+                    // The running config bakes in the group's selection mode and chain: a running VPN takes the change
+                    // on Apply, in the Apply bar (ServiceReload).
                     if (previousMode != currentMode && DataStore.serviceState.started &&
                         ProfileDatabase.proxyDao.getById(DataStore.currentProfile)?.groupId == entity.id
                     ) {
-                        NekoBox.reloadService()
+                        ServiceReload.changed()
                     }
                 }
             }
@@ -675,7 +747,7 @@ class GroupSettingsActivity : ThemedActivity() {
             setTitle(R.string.unsaved_changes_prompt)
             setPositiveButton(R.string.yes) { _, _ ->
                 val activity = requireActivity() as GroupSettingsActivity
-                if (activity.needSave()) activity.save() else activity.finish()
+                activity.settled { if (activity.needSave()) activity.save() else activity.finish() }
             }
             setNegativeButton(R.string.no) { _, _ ->
                 requireActivity().finish()
@@ -733,16 +805,20 @@ class GroupSettingsActivity : ThemedActivity() {
         if (result.resultCode != Activity.RESULT_OK) return
         val id = result.data?.getLongExtra(ProfileSelectActivity.EXTRA_PROFILE_ID, 0) ?: return
         if (id <= 0) return
-        if (draft != null) pick(id, front) else pendingPick = id to front
+        pendingPick = id to front
+        if (draft != null) pick()
     }
 
     // A profile that cannot be dialed as a hop (a Tailcat profile, a full custom configuration) is refused here and
     // never stored: the running group would stop at its next build.
-    private fun pick(id: Long, front: Boolean) {
+    private fun pick() {
+        val picked = pendingPick ?: return
+        val (id, front) = picked
         lifecycleScope.launch {
             val refusal = withContext(Dispatchers.IO) { ProfileManager.getProfile(id)?.chainHopRefusal() }
-            if (refusal != null) return@launch snackbar(refusal).show()
-            edit { if (front) copy(frontProxy = id) else copy(landingProxy = id) }
+            if (pendingPick == picked) pendingPick = null
+            if (refusal != null) snackbar(refusal).show() else edit { if (front) copy(frontProxy = id) else copy(landingProxy = id) }
+            settle()
         }
     }
 
@@ -774,6 +850,8 @@ class GroupSettingsActivity : ThemedActivity() {
         private const val ORIGINAL = "original"
         private const val MORE = "more"
         private const val OPEN_KEY = "openKey"
+        private const val PICK = "pick"
+        private const val PICK_FRONT = "pickFront"
 
         // Each open's full draft, links included, kept in this process only: the saved state leaves the links out.
         private val heldDrafts = HashMap<String, Held>()

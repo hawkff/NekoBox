@@ -18,16 +18,23 @@ import com.google.zxing.BinaryBitmap
 import com.google.zxing.RGBLuminanceSource
 import com.google.zxing.common.HybridBinarizer
 import com.google.zxing.qrcode.QRCodeReader
+import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
+import xyz.nekobyte.nekobox.GroupType
 import xyz.nekobyte.nekobox.NekoBox
 import xyz.nekobyte.nekobox.R
+import xyz.nekobyte.nekobox.database.ProfileDatabase
+import xyz.nekobyte.nekobox.database.ProxyGroup
+import xyz.nekobyte.nekobox.database.SubscriptionBean
+import xyz.nekobyte.nekobox.ktx.applyDefaultValues
 import xyz.nekobyte.nekobox.widget.NeonQrView
 import xyz.nekobyte.nekobox.widget.SubscriptionQrDialog
+import java.util.UUID
 import java.util.concurrent.atomic.AtomicBoolean
 
 /** A subscription's card draws its link as a code that reads back, says who can use it, and copies the link on a tap. */
@@ -37,11 +44,25 @@ class SubscriptionQrDeviceTest {
     private val context = instrumentation.targetContext
     private val link = "https://sub.example.com/api/v1/client/subscribe?token=0123456789abcdef0123456789abcdef"
 
+    // The card reads the link from the stored group: this run's own, removed afterwards.
+    private var group = 0L
+
     @Before
     fun setUp() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             instrumentation.uiAutomation.grantRuntimePermission(context.packageName, Manifest.permission.POST_NOTIFICATIONS)
         }
+        // Straight into the database: through the group manager a new subscription would start updating.
+        group = ProfileDatabase.groupDao.createGroup(
+            ProxyGroup(name = "QR test ${UUID.randomUUID().toString().substring(0, 8)}", type = GroupType.SUBSCRIPTION, userOrder = 1_000_000L).apply {
+                subscription = SubscriptionBean().applyDefaultValues().apply { link = this@SubscriptionQrDeviceTest.link }
+            },
+        )
+    }
+
+    @After
+    fun tearDown() {
+        ProfileDatabase.groupDao.deleteById(group)
     }
 
     private fun settle() {
@@ -54,7 +75,7 @@ class SubscriptionQrDeviceTest {
     fun theCardDrawsTheLinkAsACodeThatReadsBack() {
         ActivityScenario.launch(MainActivity::class.java).use { scenario ->
             settle()
-            scenario.onActivity { SubscriptionQrDialog(link, "Night city").show(it.supportFragmentManager, "qr") }
+            scenario.onActivity { SubscriptionQrDialog(group, "Night city").show(it.supportFragmentManager, "qr") }
             settle()
             var read = ""
             var warning = ""
@@ -82,7 +103,7 @@ class SubscriptionQrDeviceTest {
         ActivityScenario.launch(MainActivity::class.java).use { scenario ->
             settle()
             NekoBox.trySetPrimaryClip("before")
-            scenario.onActivity { SubscriptionQrDialog(link, "Night city").show(it.supportFragmentManager, "qr") }
+            scenario.onActivity { SubscriptionQrDialog(group, "Night city").show(it.supportFragmentManager, "qr") }
             settle()
             var code: NeonQrView? = null
             var role = ""

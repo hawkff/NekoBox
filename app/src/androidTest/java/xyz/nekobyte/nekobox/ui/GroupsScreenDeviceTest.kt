@@ -7,6 +7,7 @@ import android.os.SystemClock
 import android.view.KeyEvent
 import android.view.View
 import android.view.ViewConfiguration
+import android.widget.TextView
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
@@ -203,6 +204,35 @@ class GroupsScreenDeviceTest {
         compose.onNode(hasText(context.getString(R.string.delete)) and hasClickAction()).performClick()
         fun left() = ProfileDatabase.groupDao.allGroups().map { it.id }.filter { it in groups }
         await("the deletion", 15_000) { left().isEmpty() }
+    }
+
+    // A link copied while a removal waits for its Undo leaves the Undo in place: it brings the group back, and the copy's
+    // message shows after it.
+    @Test
+    fun aCopyLeavesTheUndoOfARemovalInPlace() = groupsScreen { scenario ->
+        row(names[0]).performClick()
+        settle()
+        // From here on the Undo's time runs: no settling until it is tapped.
+        val remove = row(names[1]).fetchSemanticsNode().config[SemanticsActions.CustomActions].single { it.label == context.getString(R.string.delete) }
+        compose.runOnUiThread { assertTrue(remove.action()) }
+        compose.waitForIdle()
+        compose.onNode(hasText(context.getString(R.string.share)) and hasClickAction() and hasAnyAncestor(rowMatcher(names[0]))).performClick()
+        compose.waitForIdle()
+        compose.onNode(hasText(context.getString(R.string.group_share_link)) and hasClickAction()).performClick()
+        compose.waitForIdle()
+        instrumentation.waitForIdleSync()
+        var message = ""
+        scenario.onActivity {
+            message = it.findViewById<TextView>(com.google.android.material.R.id.snackbar_text).text.toString()
+            it.findViewById<View>(com.google.android.material.R.id.snackbar_action).performClick()
+        }
+        assertEquals(context.resources.getQuantityString(R.plurals.removed, 1, 1), message)
+        settle()
+        compose.onNodeWithTag(GROUP_LIST).performScrollToNode(rowMatcher(names[1]))
+        row(names[1]).assertExists()
+        assertNotNull(ProfileDatabase.groupDao.getById(groups[1]))
+        scenario.onActivity { message = it.findViewById<TextView>(com.google.android.material.R.id.snackbar_text)?.text.toString() }
+        assertEquals(context.getString(R.string.action_export_msg), message)
     }
 
     @Test

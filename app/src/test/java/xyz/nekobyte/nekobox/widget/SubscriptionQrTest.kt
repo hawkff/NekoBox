@@ -50,4 +50,14 @@ class SubscriptionQrTest {
         assertNull(group(GroupType.PROXIES, "https://api.example.com/relays/").subscriptionLink())
         assertNull(ProxyGroup(type = GroupType.BASIC).subscriptionLink())
     }
+
+    // The card's arguments, which saved state keeps, name the group by id: the link, which can carry the provider's
+    // access token, is read from the stored group when the card shows.
+    @Test
+    fun theCardsArgumentsHoldTheGroupIdAndNotTheLink() {
+        val arguments = SubscriptionQrDialog(7L, "Night city").requireArguments()
+        assertEquals(setOf("group", "name"), arguments.keySet())
+        assertEquals(7L, arguments.getLong("group"))
+        assertEquals("Night city", arguments.getString("name"))
+    }
 }

@@ -456,8 +456,8 @@ open class ConfigurationFragment @JvmOverloads constructor(
     private fun shareSubscription(groupId: Long) {
         viewLifecycleOwner.lifecycleScope.launch {
             val stored = onDefaultDispatcher { ProfileDatabase.groupDao.getById(groupId) } ?: return@launch
-            val link = stored.subscriptionLink() ?: return@launch
-            withResumed { SubscriptionQrDialog(link, stored.displayName()).show(parentFragmentManager, null) }
+            if (stored.subscriptionLink() == null) return@launch
+            withResumed { SubscriptionQrDialog(stored.id, stored.displayName()).show(parentFragmentManager, null) }
         }
     }
 

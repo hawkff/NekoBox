@@ -63,6 +63,40 @@ class GroupsUiTest {
         assertEquals(listOf(5L, 6L, 7L), equal.orders())
     }
 
+    // [A1, B2]; A dragged below B; a group event brings A as stored; A dragged back and dropped. The order numbers moved
+    // here win over the event, so what is written leaves the stored order as the screen shows it.
+    @Test
+    fun movedOrdersWinOverAGroupEventUntilStored() {
+        val down = shown(1, 2).moved(1, 2)!!
+        val event = down.updated(row(1))!!
+        assertEquals(listOf(2L, 1L), event.ids())
+        assertEquals(listOf(1L, 2L), event.orders())
+        val back = event.moved(1, 2)!!
+        assertEquals(listOf(1L, 2L), back.ids())
+        val stored = mapOf(1L to 1L, 2L to 2L) + back.unstored
+        assertEquals(back.ids(), stored.entries.sortedBy { it.value }.map { it.key })
+        assertEquals(2, stored.values.toSet().size)
+        // A group added again while its move waits shows the moved order number too.
+        assertEquals(2L, down.removed(setOf(1L)).added(row(1)).rows.single { it.group.id == 1L }.group.userOrder)
+    }
+
+    // A read begun after the last move, before the drop, returns before the order is stored: the screen keeps the moved
+    // order. Once stored, a read begun before is read again, and one begun after shows.
+    @Test
+    fun aReadDoesNotRollBackADropBeforeItsWriteIsStored() {
+        val moved = shown(1, 2).moved(1, 2)!!
+        val at = moved.generation
+        assertEquals(listOf(2L, 1L), moved.read(shown(1, 2), at)!!.ids())
+        val stored = moved.stored(moved.unstored)
+        assertTrue(stored.unstored.isEmpty())
+        assertNull(stored.read(shown(1, 2), at))
+        val after = GroupsUi(listOf(row(2, order = 1), row(1, order = 2)), loaded = true)
+        assertEquals(listOf(2L, 1L), stored.read(after, stored.generation)!!.ids())
+        // A write stored after a newer move keeps the newer order number waiting.
+        val again = moved.moved(1, 2)!!
+        assertEquals(mapOf(1L to 1L, 2L to 2L), again.stored(moved.unstored).unstored)
+    }
+
     // The default group, one being updated, an unknown target or the same place: no move.
     @Test
     fun aGroupThatMayNotMoveStays() {

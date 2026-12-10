@@ -132,13 +132,11 @@ class GroupFragment : ComposeToolbarFragment() {
     // Groups taken off the list while their deletion waits for Undo, by id: a read meanwhile leaves them out.
     private val pending = HashSet<Long>()
 
-    // Groups dragged to new places and their order numbers, written once the drag ends; a read meanwhile, which would
-    // bring the stored order back, waits for the drop.
-    private val moved = LinkedHashMap<Long, Long>()
-    private var readAfterDrop = false
-
-    // The screen's writes of the order, one after another in the order they were made; a read waits for them.
+    // The screen's writes of the order, one after another in the order they were made.
     private var writes: Job? = null
+
+    // Feedback while an Undo waits would take its place, and the removal would commit: it shows once the Undo has ended.
+    private var held: CharSequence? = null
 
     // The group whose profiles go to the file being picked; kept for a screen rebuilt under the file picker.
     private var exportingGroup = 0L
@@ -284,16 +282,26 @@ class GroupFragment : ComposeToolbarFragment() {
         }
     }
 
+    private fun say(text: CharSequence) {
+        if (undoManager?.waiting == true) held = text else snackbar(text).show()
+    }
+
+    private fun sayHeld() {
+        val text = held ?: return
+        held = null
+        if (isAdded) snackbar(text).show()
+    }
+
     private fun menu(group: ProxyGroup, action: GroupAction) {
         fun export(link: String) {
             val success = NekoBox.trySetPrimaryClip(link)
-            snackbar(if (success) R.string.action_export_msg else R.string.action_export_err).show()
+            say(getString(if (success) R.string.action_export_msg else R.string.action_export_err))
         }
         when (action) {
             GroupAction.ShareLink -> export(group.toUniversalLink())
 
-            // The QR code holds the provider's link, which any client imports.
-            GroupAction.ShowQr -> group.subscriptionLink()?.let { SubscriptionQrDialog(it, group.displayName()).showAllowingStateLoss(parentFragmentManager) }
+            // The QR code holds the provider's link, which any client imports; the card reads it from the stored group.
+            GroupAction.ShowQr -> SubscriptionQrDialog(group.id, group.displayName()).showAllowingStateLoss(parentFragmentManager)
 
             GroupAction.CopyProfiles -> runOnDefaultDispatcher {
                 val profiles = ProfileDatabase.proxyDao.getByGroup(group.id)
@@ -303,7 +311,7 @@ class GroupFragment : ComposeToolbarFragment() {
                     if (isAdded) {
                         confirmTailcatShare(tailcat) {
                             NekoBox.trySetPrimaryClip(links, sensitive = tailcat > 0)
-                            snackbar(getString(R.string.copy_toast_msg)).show()
+                            say(getString(R.string.copy_toast_msg))
                         }
                     }
                 }
@@ -359,12 +367,12 @@ class GroupFragment : ComposeToolbarFragment() {
                                 it.write(links)
                             }
                             onMainDispatcher {
-                                if (isAdded) snackbar(getString(R.string.action_export_msg)).show()
+                                if (isAdded) say(getString(R.string.action_export_msg))
                             }
                         } catch (e: Exception) {
                             Logs.w(e)
                             onMainDispatcher {
-                                if (isAdded) snackbar(e.readableMessage).show()
+                                if (isAdded) say(e.readableMessage)
                             }
                         }
                     }
@@ -387,29 +395,35 @@ class GroupFragment : ComposeToolbarFragment() {
         }
     }
 
-    // [id] takes the place of [to] (GroupsUi.moved); the groups whose order numbers changed are written on the drop.
+    // [id] takes the place of [to] (GroupsUi.moved); the order numbers it changed are written on the drop.
     private fun move(id: Long, to: Long) {
-        val before = ui.rows.associate { it.group.id to it.group.userOrder }
         ui = ui.moved(id, to) ?: return
-        for (row in ui.rows) if (row.group.userOrder != before[row.group.id]) moved[row.group.id] = row.group.userOrder
     }
 
-    // Only the order is stored: a group on show can be older than the stored one, which an update writes meanwhile.
+    // Only the order is stored: a group on show can be older than the stored one, which an update writes meanwhile. Once
+    // written, the list is read again.
     private fun commitMove() {
-        if (moved.isEmpty()) return
-        val orders = moved.toMap()
-        moved.clear()
-        write { ProfileDatabase.instance.runInTransaction { orders.forEach { (id, order) -> ProfileDatabase.groupDao.updateOrder(id, order) } } }
-        if (readAfterDrop) {
-            readAfterDrop = false
-            reload()
+        val orders = ui.unstored
+        if (orders.isEmpty()) return
+        write {
+            try {
+                ProfileDatabase.instance.runInTransaction { orders.forEach { (id, order) -> ProfileDatabase.groupDao.updateOrder(id, order) } }
+            } finally {
+                onMainDispatcher {
+                    ui = ui.stored(orders)
+                    reload()
+                }
+            }
         }
     }
+
+    // The updater claims a group before its row shows the update.
+    private fun GroupRow.removableNow() = removable && group.id !in GroupUpdater.updating
 
     // By id: a row swiped away can have moved meanwhile.
     private fun remove(id: Long) {
         val index = ui.rows.indexOfFirst { it.group.id == id }
-        if (index < 0 || !ui.rows[index].removable) return
+        if (index < 0 || !ui.rows[index].removableNow()) return
         val group = ui.rows[index].group
         pending += id
         ui = ui.removed(setOf(id))
@@ -419,7 +433,7 @@ class GroupFragment : ComposeToolbarFragment() {
     /** Takes the selected groups that may still be removed off the list at once; one snackbar brings them all back. */
     private fun removeSelected(ids: Set<Long>) {
         // An update may have started since the dialog opened.
-        val removed = ui.rows.withIndex().filter { (_, row) -> row.group.id in ids && row.removable }
+        val removed = ui.rows.withIndex().filter { (_, row) -> row.group.id in ids && row.removableNow() }
         if (removed.isEmpty()) return
         pending += removed.map { it.value.group.id }
         ui = ui.removed(removed.mapTo(HashSet()) { it.value.group.id }).cleared()
@@ -431,11 +445,13 @@ class GroupFragment : ComposeToolbarFragment() {
         override fun undo(actions: List<Pair<Int, ProxyGroup>>) {
             pending -= actions.map { it.second.id }.toSet()
             reload()
+            sayHeld()
         }
 
         // Not tied to the screen: leaving it does not stop a removal whose Undo ran out. A refusal (a Tailscale node in
         // one of the groups runs) deletes none of them; they come back, and a message says why.
         override fun commit(actions: List<Pair<Int, ProxyGroup>>) {
+            sayHeld()
             val groups = actions.map { it.second }
             runOnDefaultDispatcher {
                 val refusal = try {
@@ -455,20 +471,14 @@ class GroupFragment : ComposeToolbarFragment() {
     }
 
     /**
-     * Reads the groups again; a newer read replaces one still running, and one begun before the rows changed, on screen
-     * or by a group event, is read again.
+     * Reads the groups again; a newer read replaces one still running, and one begun before the rows changed, on screen,
+     * by a group event or by a stored move, is read again (GroupsUi.read).
      */
     private fun reload() {
         val at = ui.generation
         loading?.cancel()
         loading = lifecycleScope.launch {
-            // The screen's own writes land first.
-            writes?.join()
             val read = withContext(Dispatchers.IO) { readGroups() }
-            if (moved.isNotEmpty()) {
-                readAfterDrop = true
-                return@launch
-            }
             ui = ui.read(read.copy(rows = read.rows.filter { it.group.id !in pending }), at) ?: return@launch reload()
         }
     }
@@ -555,7 +565,9 @@ class GroupRow(val group: ProxyGroup, val count: Long, val updating: Boolean, va
 /**
  * What the Groups screen shows: the [rows] once [loaded], the groups [selected] for removal and the [open] one. Rows
  * change by group id, as the place a row was shown at may hold another by the time a change comes; [generation] counts
- * the changes, so a read begun before one does not replace it. Only groups that may be removed stay selected.
+ * the changes, so a read begun before one does not replace it. Only groups that may be removed stay selected. The order
+ * numbers moves gave and that are not stored yet, [unstored] by group id, win over any read and group event until
+ * their write is [stored].
  */
 @Immutable
 data class GroupsUi(
@@ -564,6 +576,7 @@ data class GroupsUi(
     val selected: Set<Long> = emptySet(),
     val open: Long = 0L,
     val generation: Int = 0,
+    val unstored: Map<Long, Long> = emptyMap(),
 ) {
     val selecting get() = selected.isNotEmpty()
 
@@ -592,13 +605,19 @@ data class GroupsUi(
     fun removed(ids: Set<Long>) = changed(rows.filter { it.group.id !in ids })
 
     /** A group added, at the end; a read that already brought it keeps its row, which may be newer. */
-    fun added(row: GroupRow) = changed(if (rows.none { it.group.id == row.group.id }) rows + row else rows)
+    fun added(row: GroupRow) = changed(if (rows.none { it.group.id == row.group.id }) rows + local(row) else rows)
 
     /** A group changed, in place of its row; null when it does not show, so the list is read again. */
     fun updated(row: GroupRow): GroupsUi? {
         if (rows.none { it.group.id == row.group.id }) return null
-        return changed(rows.map { if (it.group.id == row.group.id) row else it })
+        return changed(rows.map { if (it.group.id == row.group.id) local(row) else it })
     }
+
+    // [row] as stored, with the order number a move gave it here if that is not stored yet.
+    private fun local(row: GroupRow) = unstored[row.group.id]?.let { row.with(row.group.copy(userOrder = it)) } ?: row
+
+    /** The order numbers [orders] are stored: a read begun before is read again. */
+    fun stored(orders: Map<Long, Long>) = copy(unstored = unstored.filterNot { (id, order) -> orders[id] == order }, generation = generation + 1)
 
     /** How far the update of [id] is; not a change of the stored groups. */
     fun progressed(id: Long, progress: Float?) = copy(rows = rows.map { if (it.group.id == id) GroupRow(it.group, it.count, it.updating, progress) else it })
@@ -614,11 +633,19 @@ data class GroupsUi(
         if (from == target) return null
         val orders = rows.map { it.group.userOrder }.runningReduce { previous, order -> maxOf(order, previous + 1) }
         val moved = rows.toMutableList().apply { add(target, removeAt(from)) }
-        return changed(moved.mapIndexed { i, row -> if (row.group.userOrder == orders[i]) row else row.with(row.group.copy(userOrder = orders[i])) })
+        val changes = moved.withIndex().filter { (i, row) -> row.group.userOrder != orders[i] }.associate { (i, row) -> row.group.id to orders[i] }
+        return changed(moved.mapIndexed { i, row -> if (row.group.id in changes) row.with(row.group.copy(userOrder = orders[i])) else row }).copy(unstored = unstored + changes)
     }
 
-    /** [read], begun at generation [at], to show in place of this; null when the rows changed since, so it is read again. */
-    fun read(read: GroupsUi, at: Int): GroupsUi? = if (generation != at) null else read.copy(generation = generation, open = open, selected = kept(read.rows))
+    /**
+     * [read], begun at generation [at], to show in place of this; null when the rows changed since, so it is read again.
+     * While moved order numbers are not stored, this stays: their write reads again once stored.
+     */
+    fun read(read: GroupsUi, at: Int): GroupsUi? = when {
+        generation != at -> null
+        unstored.isNotEmpty() -> this
+        else -> read.copy(generation = generation, open = open, selected = kept(read.rows))
+    }
 }
 
 /** What the list of groups asks its host to do, by group id: the place a row was shown at may hold another by then. */

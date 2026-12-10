@@ -25,14 +25,17 @@ class UndoSnackbarManager<in T>(
     private val removedCallback = object : Snackbar.Callback() {
         override fun onDismissed(transientBottomBar: Snackbar?, event: Int) {
             if (last === transientBottomBar && event != DISMISS_EVENT_ACTION) {
+                last = null
                 callback.commit(recycleBin)
                 recycleBin.clear()
-                last = null
             }
         }
     }
 
     private var last: Snackbar? = null
+
+    /** Whether removals wait for their Undo: another snackbar now would take its place and commit them. */
+    val waiting get() = last != null
 
     fun remove(items: Collection<Pair<Int, T>>) {
         recycleBin.addAll(items)
@@ -41,6 +44,7 @@ class UndoSnackbarManager<in T>(
             .apply {
                 addCallback(removedCallback)
                 setAction(R.string.undo) {
+                    last = null
                     callback.undo(recycleBin.reversed())
                     recycleBin.clear()
                 }
