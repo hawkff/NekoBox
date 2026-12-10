@@ -80,9 +80,11 @@ class SettingsFragment : ComposeToolbarFragment() {
     override fun Screen(bottomRoom: Dp) {
         val context = LocalContext.current
         val pages = remember(context) { SettingsPages.registered(context) }
-        val hub = remember(context) {
+        val localApiTitle = stringResource(R.string.menu_api)
+        val localApiSummary = stringResource(R.string.settings_local_api_summary)
+        val hub = remember(context, localApiTitle, localApiSummary) {
             // Local API is a screen of its own: its controls act at once, they are not stored settings with a page.
-            val localApi = SettingItem(SettingKind.PAGE, LOCAL_API, context.getString(R.string.menu_api), context.getString(R.string.settings_local_api_summary), R.drawable.ic_api, null)
+            val localApi = SettingItem(SettingKind.PAGE, LOCAL_API, localApiTitle, localApiSummary, R.drawable.ic_api, null)
             val rows = SettingsPages.hub(context)
             val advanced = rows.indexOfFirst { it.key == ADVANCED }.takeIf { it >= 0 } ?: rows.size
             rows.take(advanced) + localApi + rows.drop(advanced)

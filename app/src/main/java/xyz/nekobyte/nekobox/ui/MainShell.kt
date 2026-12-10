@@ -130,8 +130,9 @@ private fun DrawerItems(shell: MainActivity) {
         colors = colors,
     )
 
+    // The screen on show has its icon filled, where the icon has a filled form.
     @Composable
-    fun DestinationItem(destination: Destination, @StringRes label: Int, @DrawableRes icon: Int) = Item(label, icon, destination == selected) { shell.show(destination) }
+    fun DestinationItem(destination: Destination, @StringRes label: Int, @DrawableRes icon: Int, @DrawableRes filled: Int = icon) = Item(label, if (destination == selected) filled else icon, destination == selected) { shell.show(destination) }
 
     @Composable
     fun Heading(@StringRes label: Int) = Text(
@@ -142,16 +143,16 @@ private fun DrawerItems(shell: MainActivity) {
 
     Column(Modifier.verticalScroll(rememberScrollState())) {
         Spacer(Modifier.height(12.dp))
-        DestinationItem(Destination.Home, R.string.menu_home, R.drawable.nav_home)
+        DestinationItem(Destination.Home, R.string.menu_home, R.drawable.ic_home, R.drawable.ic_home_filled)
         DestinationItem(Destination.Proxies, R.string.menu_proxies, R.drawable.ic_vpn_lock)
         DestinationItem(Destination.Groups, R.string.menu_group, R.drawable.ic_lists)
         DestinationItem(Destination.Routing, R.string.menu_route, R.drawable.ic_alt_route)
         Heading(R.string.drawer_networks)
-        DestinationItem(Destination.Tailscale, R.string.tailscale, R.drawable.nav_tailscale)
-        DestinationItem(Destination.Tailcat, R.string.action_tailcat, R.drawable.nav_tailcat)
-        DestinationItem(Destination.Nebula, R.string.nebula, R.drawable.nav_nebula)
+        DestinationItem(Destination.Tailscale, R.string.tailscale, R.drawable.ic_router, R.drawable.ic_router_filled)
+        DestinationItem(Destination.Tailcat, R.string.action_tailcat, R.drawable.ic_computer, R.drawable.ic_computer_filled)
+        DestinationItem(Destination.Nebula, R.string.nebula, R.drawable.ic_hub, R.drawable.ic_hub_filled)
         Heading(R.string.menu_tools)
-        DestinationItem(Destination.Diagnostics, R.string.diagnostics, R.drawable.nav_tools)
+        DestinationItem(Destination.Diagnostics, R.string.diagnostics, R.drawable.ic_build, R.drawable.ic_build_filled)
         // Its own screen, not a destination of the main window.
         Item(R.string.share_connection, R.drawable.ic_share, false) {
             shell.closeDrawer()
@@ -159,8 +160,8 @@ private fun DrawerItems(shell: MainActivity) {
         }
         DestinationItem(Destination.Backup, R.string.backup, R.drawable.ic_settings_backup_restore)
         HorizontalDivider(Modifier.padding(horizontal = 28.dp, vertical = 8.dp))
-        DestinationItem(Destination.Settings, R.string.settings, R.drawable.nav_settings)
-        DestinationItem(Destination.About, R.string.menu_about, R.drawable.nav_about)
+        DestinationItem(Destination.Settings, R.string.settings, R.drawable.ic_settings, R.drawable.ic_settings_filled)
+        DestinationItem(Destination.About, R.string.menu_about, R.drawable.ic_info, R.drawable.ic_info_filled)
         Spacer(Modifier.height(12.dp))
     }
 }

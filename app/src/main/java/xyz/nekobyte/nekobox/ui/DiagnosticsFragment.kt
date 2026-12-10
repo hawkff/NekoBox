@@ -36,7 +36,7 @@ fun DiagnosticsHub(padding: PaddingValues, onOpen: (Class<out Activity>) -> Unit
         SettingRow(stringResource(R.string.connection_check), stringResource(R.string.connection_check_summary), painterResource(R.drawable.ic_security), { onOpen(ConnectionCheckActivity::class.java) })
         SettingRow(stringResource(R.string.stun_test), stringResource(R.string.stun_test_summary), painterResource(R.drawable.ic_nat), { onOpen(StunActivity::class.java) })
         SettingRow(stringResource(R.string.menu_connections), stringResource(R.string.diagnostics_connections_summary), painterResource(R.drawable.ic_swap_horiz), { onShow(Destination.Connections) })
-        SettingRow(stringResource(R.string.menu_log), stringResource(R.string.diagnostics_logs_summary), painterResource(R.drawable.nav_logs), { onShow(Destination.Logs) })
+        SettingRow(stringResource(R.string.menu_log), stringResource(R.string.diagnostics_logs_summary), painterResource(R.drawable.ic_bug_report), { onShow(Destination.Logs) })
     }
 }
 

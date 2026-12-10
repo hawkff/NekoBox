@@ -36,6 +36,7 @@ import xyz.nekobyte.nekobox.database.ProfileDatabase
 import xyz.nekobyte.nekobox.database.ProxyEntity
 import xyz.nekobyte.nekobox.database.ProxyGroup
 import xyz.nekobyte.nekobox.fmt.socks.SOCKSBean
+import xyz.nekobyte.nekobox.ktx.applyDefaultValues
 import xyz.nekobyte.nekobox.ui.Destination.Diagnostics
 import xyz.nekobyte.nekobox.ui.Destination.Groups
 import xyz.nekobyte.nekobox.ui.Destination.Home
