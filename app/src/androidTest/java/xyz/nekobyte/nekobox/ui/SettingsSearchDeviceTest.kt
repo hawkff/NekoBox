@@ -124,6 +124,7 @@ class SettingsSearchDeviceTest {
         search.assertDoesNotExist()
         scenario.onActivity { assertTrue(it.currentScreen() is SettingsFragment) }
         scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }
+        compose.waitForIdle()
         instrumentation.waitForIdleSync()
         Thread.sleep(500)
         scenario.onActivity { assertTrue("Back goes Home", it.currentScreen() is ConfigurationFragment) }

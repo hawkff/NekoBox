@@ -248,6 +248,8 @@ class RouteApplyDeviceTest {
     private fun await(what: String, timeoutMs: Long, state: () -> String = { "" }, condition: () -> Boolean) {
         val deadline = SystemClock.elapsedRealtime() + timeoutMs
         while (!condition()) {
+            // The rule's clock drives Compose: what the shell shows comes as it catches up.
+            compose.waitForIdle()
             check(SystemClock.elapsedRealtime() < deadline) { "timed out waiting for $what ${state()}" }
             SystemClock.sleep(200)
         }

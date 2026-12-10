@@ -98,6 +98,8 @@ class DiagnosticsHubDeviceTest {
     }
 
     private fun settle() {
+        // The rule's clock drives Compose: the shell shows a screen once it has caught up.
+        compose.waitForIdle()
         instrumentation.waitForIdleSync()
         SystemClock.sleep(1_200)
         instrumentation.waitForIdleSync()

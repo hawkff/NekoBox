@@ -117,6 +117,7 @@ class AboutScreenDeviceTest {
         scenario.onActivity { assertTrue("the drawer opens", it.drawerOpen) }
         // Back closes the drawer first, and leaves About on show.
         scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }
+        compose.waitForIdle()
         instrumentation.waitForIdleSync()
         Thread.sleep(500)
         scenario.onActivity {
@@ -124,6 +125,7 @@ class AboutScreenDeviceTest {
             assertTrue(it.currentScreen() is AboutFragment)
         }
         scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }
+        compose.waitForIdle()
         instrumentation.waitForIdleSync()
         Thread.sleep(500)
         scenario.onActivity { assertTrue("Back goes Home", it.currentScreen() is ConfigurationFragment) }

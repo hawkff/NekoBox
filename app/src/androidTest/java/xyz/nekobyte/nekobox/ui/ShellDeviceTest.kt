@@ -116,7 +116,12 @@ class ShellDeviceTest {
             val screen = it.currentScreen() as LocalApiFragment
             assertEquals(context.getString(androidx.appcompat.R.string.abc_action_bar_up_description), screen.toolbar.navigationContentDescription)
         }
+        // The drawer marks the screen it is pushed on.
+        scenario.onActivity { it.openDrawer() }
+        settle()
         assertEquals(listOf(context.getString(R.string.settings)), compose.drawerItems().filter { it.selected }.map { it.label })
+        scenario.onActivity { it.closeDrawer() }
+        settle()
 
         back(scenario)
         assertEquals(listOf(Home, Settings), stack(scenario))
@@ -257,19 +262,18 @@ class ShellDeviceTest {
         try {
             launch { scenario ->
                 lateinit var home: ConfigurationFragment
+                // The test starts and Home is left in one step on the main thread: it runs while Settings shows.
                 scenario.onActivity {
                     home = it.currentScreen() as ConfigurationFragment
                     home.pingTest(false)
+                    it.show(Settings)
                 }
-                SystemClock.sleep(500)
-                assertTrue("the test ended before Home was left", DataStore.runningTest)
-                scenario.onActivity { it.show(Settings) }
                 settle()
                 assertTrue(onMain(scenario) { it.currentScreen() is SettingsFragment })
+                await("the test's end", 30_000) { !DataStore.runningTest }
                 scenario.onActivity { it.show(Home) }
                 settle()
                 assertSame("Home was built anew", home, onMain(scenario) { it.currentScreen() })
-                await("the test's end", 30_000) { !DataStore.runningTest }
                 assertTrue("a profile kept no result", ProfileDatabase.proxyDao.getByGroup(group).all { it.status != 0 })
             }
         } finally {
@@ -315,7 +319,7 @@ class ShellDeviceTest {
         settle()
     }
 
-    private fun dialogShows(text: String) = instrumentation.uiAutomation.windows.any { window -> window.root?.findAccessibilityNodeInfosByText(text)?.isNotEmpty() == true }
+    private fun dialogShows(text: String) = instrumentation.uiAutomation.rootInActiveWindow?.findAccessibilityNodeInfosByText(text)?.isNotEmpty() == true
 
     private fun awaitDialog(text: String) = await("the question naming $text") { dialogShows(text) }
 

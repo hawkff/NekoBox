@@ -80,6 +80,8 @@ class AccessibleControlsDeviceTest {
     private fun holdsCompose(view: View): Boolean = view.isShown && (view is AbstractComposeView || (view is ViewGroup && view.children.any(::holdsCompose)))
 
     private fun settle() {
+        // The rule's clock drives Compose: the shell shows a screen once it has caught up.
+        compose.waitForIdle()
         instrumentation.waitForIdleSync()
         Thread.sleep(1200)
     }

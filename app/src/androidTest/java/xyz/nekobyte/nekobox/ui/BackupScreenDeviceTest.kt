@@ -368,6 +368,8 @@ class BackupScreenDeviceTest {
     }
 
     private fun settle() {
+        // The rule's clock drives Compose: the shell shows a screen once it has caught up.
+        compose.waitForIdle()
         instrumentation.waitForIdleSync()
         SystemClock.sleep(1_000)
         instrumentation.waitForIdleSync()
@@ -376,6 +378,8 @@ class BackupScreenDeviceTest {
     private fun await(what: String, condition: () -> Boolean) {
         val deadline = SystemClock.elapsedRealtime() + 20_000
         while (!condition()) {
+            // The rule's clock drives Compose: what the shell shows comes as it catches up.
+            compose.waitForIdle()
             check(SystemClock.elapsedRealtime() < deadline) { "Timed out waiting for $what" }
             SystemClock.sleep(200)
         }

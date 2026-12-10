@@ -92,6 +92,7 @@ class LogReadsDeviceTest {
 
     private fun open(scenario: ActivityScenario<MainActivity>) {
         runBlocking { ApiUi.navigate("logs") }
+        compose.waitForIdle()
         instrumentation.waitForIdleSync()
         scenario.onActivity { assertTrue(it.currentScreen() is LogcatFragment) }
     }

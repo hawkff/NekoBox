@@ -104,6 +104,7 @@ class BackupRestoreDeviceTest {
 
             ActivityScenario.launch(MainActivity::class.java).use { scenario ->
                 scenario.onActivity { it.show(Destination.Backup) }
+                compose.waitForIdle()
                 instrumentation.waitForIdleSync()
                 lateinit var screen: BackupFragment
                 scenario.onActivity { activity -> screen = activity.supportFragmentManager.fragments.filterIsInstance<BackupFragment>().single() }
@@ -190,6 +191,8 @@ class BackupRestoreDeviceTest {
     private fun await(condition: () -> Boolean) {
         val deadline = SystemClock.uptimeMillis() + 30_000
         while (!condition()) {
+            // The rule's clock drives Compose: what the shell shows comes as it catches up.
+            compose.waitForIdle()
             assertTrue("Timed out", SystemClock.uptimeMillis() < deadline)
             Thread.sleep(100)
         }

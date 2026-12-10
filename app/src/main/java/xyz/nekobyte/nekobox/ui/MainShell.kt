@@ -46,6 +46,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.dimensionResource
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.LayoutDirection
@@ -91,7 +92,9 @@ internal fun MainShell(shell: MainActivity, content: @Composable () -> Unit) {
     ModalNavigationDrawer(
         drawerContent = {
             ModalDrawerSheet(drawer, Modifier.testTag(DRAWER)) {
-                if (shell.drawerBuilt || drawer.targetValue == DrawerValue.Open) DrawerItems(shell)
+                // Closed, the items stay built but out of reach of TalkBack, as the View drawer's were.
+                val hidden = drawer.isClosed && drawer.targetValue == DrawerValue.Closed
+                if (shell.drawerBuilt || drawer.targetValue == DrawerValue.Open) DrawerItems(shell, if (hidden) Modifier.clearAndSetSemantics {} else Modifier)
             }
         },
         drawerState = drawer,
@@ -104,7 +107,7 @@ internal fun MainShell(shell: MainActivity, content: @Composable () -> Unit) {
 
 /** The drawer's items in their sections, the screen on show (or the one it is pushed on) selected. */
 @Composable
-private fun DrawerItems(shell: MainActivity) {
+private fun DrawerItems(shell: MainActivity, modifier: Modifier = Modifier) {
     val selected = shell.backStack.getOrElse(1) { Destination.Home }
     val context = LocalContext.current
     // As the View drawer: the checked item in the palette's accent over a 16 % fill of it, the others in the text color.
@@ -141,7 +144,7 @@ private fun DrawerItems(shell: MainActivity) {
         style = MaterialTheme.typography.titleSmall,
     )
 
-    Column(Modifier.verticalScroll(rememberScrollState())) {
+    Column(modifier.verticalScroll(rememberScrollState())) {
         Spacer(Modifier.height(12.dp))
         DestinationItem(Destination.Home, R.string.menu_home, R.drawable.ic_home, R.drawable.ic_home_filled)
         DestinationItem(Destination.Proxies, R.string.menu_proxies, R.drawable.ic_vpn_lock)

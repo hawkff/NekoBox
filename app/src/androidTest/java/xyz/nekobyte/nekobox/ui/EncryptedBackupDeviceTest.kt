@@ -90,6 +90,7 @@ class EncryptedBackupDeviceTest {
 
             ActivityScenario.launch(MainActivity::class.java).use { scenario ->
                 scenario.onActivity { it.show(Destination.Backup) }
+                compose.waitForIdle()
                 instrumentation.waitForIdleSync()
                 lateinit var screen: BackupFragment
                 scenario.onActivity { activity -> screen = activity.supportFragmentManager.fragments.filterIsInstance<BackupFragment>().single() }

@@ -179,6 +179,8 @@ class GlassScreensDeviceTest {
     private fun steps(values: Int) = resources.getStringArray(values).toList()
 
     private fun settle() {
+        // The rule's clock drives Compose: the shell shows a screen once it has caught up.
+        compose.waitForIdle()
         instrumentation.waitForIdleSync()
         Thread.sleep(1500)
     }
