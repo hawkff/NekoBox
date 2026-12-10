@@ -73,7 +73,8 @@ class ShareConnectionDeviceTest {
 
     private fun shows(text: String) = compose.onAllNodes(hasText(text, substring = true), useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty()
 
-    private fun button(text: Int) = compose.onNode(hasText(context.getString(text)) and hasAnyAncestor(hasTestTag(ShareConnectionActivity.SHARE_CONNECTION)))
+    // The first, where the emulator lists more than one address.
+    private fun button(text: Int) = compose.onAllNodes(hasText(context.getString(text)) and hasAnyAncestor(hasTestTag(ShareConnectionActivity.SHARE_CONNECTION)))[0]
 
     private fun showPassword() = compose.onNode(hasContentDescription(context.getString(MaterialR.string.password_toggle_content_description)))
 
