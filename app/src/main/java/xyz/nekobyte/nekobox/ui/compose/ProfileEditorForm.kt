@@ -96,7 +96,12 @@ class ProfileField<in B : AbstractBean>(
     }
 
     /** Whether [a] and [b] store the same: a number typed with a leading zero is the number. */
-    fun same(a: String?, b: String?) = a == b || kind != FieldKind.TEXT && a != null && b != null && a.trim().toIntOrNull()?.let { it == b.trim().toIntOrNull() } == true
+    fun same(a: String?, b: String?): Boolean {
+        if (a == b) return true
+        if (kind == FieldKind.TEXT || a == null || b == null) return false
+        val number = a.trim().toIntOrNull()
+        return number != null && number == b.trim().toIntOrNull()
+    }
 }
 
 fun <B : AbstractBean> textField(key: String, property: KMutableProperty1<B, String?>, secret: Boolean = false, lines: Int = 1) = ProfileField<B>(key, { property.get(it).orEmpty() }, { bean, text -> property.set(bean, text) }, secret = secret, lines = lines)
