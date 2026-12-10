@@ -885,12 +885,18 @@ open class ConfigurationFragment @JvmOverloads constructor(
     }
 
     // A subscription's group cannot take them, so the message names the group that did; Home opens its tab. A Tailcat
-    // profile among them opens the Tailcat screen, where it is looked after.
+    // profile among them opens the Tailcat screen, where it is looked after. The answer comes while this fragment starts,
+    // inside the fragment manager's own work: the screen changes and the message wait until the window is back.
     private val reviewImport = registerForActivityResult(ImportPreviewActivity.Review()) { result ->
         if (result == null) return@registerForActivityResult
         DataStore.editingGroup = result.groupId
-        if (result.tailcat) (activity as? MainActivity)?.displayFragmentWithId(R.id.nav_tailcat)
-        snackbar(resources.getQuantityString(R.plurals.added_to, result.count, result.count, result.groupName)).show()
+        val main = activity as? MainActivity ?: return@registerForActivityResult
+        main.lifecycleScope.launch(Dispatchers.Main) {
+            main.withResumed {
+                if (result.tailcat) main.displayFragmentWithId(R.id.nav_tailcat)
+                main.snackbar(resources.getQuantityString(R.plurals.added_to, result.count, result.count, result.groupName)).show()
+            }
+        }
     }
 
     // The profile the exit is added to, captured when the picker opens: a selector update

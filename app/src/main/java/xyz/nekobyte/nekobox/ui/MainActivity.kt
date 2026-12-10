@@ -36,10 +36,12 @@ import androidx.fragment.app.Fragment
 import androidx.fragment.app.FragmentManager
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
+import androidx.lifecycle.withResumed
 import androidx.preference.PreferenceDataStore
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.google.android.material.navigation.NavigationView
 import com.google.android.material.snackbar.Snackbar
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
@@ -438,12 +440,17 @@ class MainActivity :
     }
 
     // Home opens on the group that took the profile, which the message names; a Tailcat profile has its own screen.
+    // The answer comes while this activity starts: the screen changes once it is back.
     private val reviewImport = registerForActivityResult(ImportPreviewActivity.Review()) { result ->
         if (result == null) return@registerForActivityResult
         DataStore.selectedGroup = result.groupId
         DataStore.editingGroup = result.groupId
-        displayFragmentWithId(if (result.tailcat) R.id.nav_tailcat else R.id.nav_configuration)
-        snackbar(resources.getQuantityString(R.plurals.added_to, result.count, result.count, result.groupName)).show()
+        lifecycleScope.launch(Dispatchers.Main) {
+            withResumed {
+                displayFragmentWithId(if (result.tailcat) R.id.nav_tailcat else R.id.nav_configuration)
+                snackbar(resources.getQuantityString(R.plurals.added_to, result.count, result.count, result.groupName)).show()
+            }
+        }
     }
 
     override fun missingPlugin(profileName: String, pluginName: String) {
