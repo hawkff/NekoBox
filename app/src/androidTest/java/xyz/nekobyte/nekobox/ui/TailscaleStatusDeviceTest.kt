@@ -80,7 +80,7 @@ class TailscaleStatusDeviceTest {
 
     private fun row(title: String) = hasText(title) and hasClickAction() and hasAnyAncestor(hasTestTag(TailscaleStatusActivity.TAILSCALE_STATUS))
 
-    private fun scrollTo(title: String) = compose.onNodeWithTag(TailscaleStatusActivity.TAILSCALE_STATUS).performScrollToNode(hasText(title, substring = true))
+    private fun scrollTo(title: String) = compose.onNodeWithTag(TailscaleStatusActivity.TAILSCALE_STATUS).performScrollToNode(hasText(title))
 
     @Test
     fun theNodeShowsItsStatePingsAPeerAndChangesItsExit() {
