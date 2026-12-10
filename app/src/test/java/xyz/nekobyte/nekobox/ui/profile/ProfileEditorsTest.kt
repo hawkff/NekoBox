@@ -37,6 +37,7 @@ import xyz.nekobyte.nekobox.database.ProxyGroup
 import xyz.nekobyte.nekobox.fmt.AbstractBean
 import xyz.nekobyte.nekobox.fmt.ConfigBuilderTestEnv
 import xyz.nekobyte.nekobox.fmt.KryoConverters
+import xyz.nekobyte.nekobox.fmt.http.HttpBean
 import xyz.nekobyte.nekobox.fmt.juicity.JuicityBean
 import xyz.nekobyte.nekobox.fmt.mieru.MieruBean
 import xyz.nekobyte.nekobox.fmt.naive.NaiveBean
@@ -45,11 +46,13 @@ import xyz.nekobyte.nekobox.fmt.shadowsocksr.ShadowsocksRBean
 import xyz.nekobyte.nekobox.fmt.snell.SnellBean
 import xyz.nekobyte.nekobox.fmt.socks.SOCKSBean
 import xyz.nekobyte.nekobox.fmt.ssh.SSHBean
+import xyz.nekobyte.nekobox.fmt.trojan.TrojanBean
+import xyz.nekobyte.nekobox.fmt.v2ray.VMessBean
 import xyz.nekobyte.nekobox.ktx.app
 import xyz.nekobyte.nekobox.ui.compose.EDITOR_SENTENCE
 import xyz.nekobyte.nekobox.ui.compose.ProfileEditorActivity
 
-/** The inline profile editors of SOCKS to Mieru, against the profiles they store. */
+/** The inline profile editors of SOCKS to Mieru and of the V2Ray-like protocols, against the profiles they store. */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35], application = Application::class)
 class ProfileEditorsTest {
@@ -97,6 +100,22 @@ class ProfileEditorsTest {
                 username = "alice"
                 password = "socks-secret"
                 sUoT = true
+                initializeDefaultValues()
+            }
+        },
+        Case("HTTP", HttpSettingsActivity::class.java) {
+            HttpBean().apply {
+                server("HTTP office", 8443)
+                username = "bob"
+                password = "http-secret"
+                security = "tls"
+                sni = "proxy.example.org"
+                alpn = "h2"
+                certificates = "-----BEGIN CERTIFICATE-----\nMIIB\n-----END CERTIFICATE-----"
+                allowInsecure = true
+                utlsFingerprint = "firefox"
+                enableMux = true
+                muxType = 2
                 initializeDefaultValues()
             }
         },
@@ -190,6 +209,67 @@ class ProfileEditorsTest {
                 initializeDefaultValues()
             }
         },
+        Case("VMess", VMessSettingsActivity::class.java) {
+            VMessBean().apply {
+                server("VMess", 10086)
+                uuid = "b831381d-6324-4d53-ad4f-8cda48b30811"
+                alterId = 4
+                encryption = "aes-128-gcm"
+                type = "ws"
+                host = "ws.example.org"
+                path = "/ray"
+                wsMaxEarlyData = 2048
+                earlyDataHeaderName = "Sec-WebSocket-Protocol"
+                security = "tls"
+                sni = "vmess.example.org"
+                alpn = "h2,http/1.1"
+                pinnedPeerCertSha256 = "aa11"
+                verifyPeerCertByName = "vmess.example.org"
+                tlsFragment = true
+                packetEncoding = 1
+                enableECH = true
+                echConfig = "AEX+DQBB"
+                enableMux = true
+                muxConcurrency = 16
+                initializeDefaultValues()
+            }
+        },
+        Case("VLESS", VMessSettingsActivity::class.java) {
+            VMessBean().apply {
+                server("VLESS", 443)
+                alterId = -1
+                uuid = "2d7f4f4a-0d9e-4d0d-bb2f-1a2b3c4d5e6f"
+                encryption = "xtls-rprx-vision"
+                vlessEncryption = "mlkem768x25519plus.native.0rtt.key"
+                type = "xhttp"
+                host = "xhttp.example.org"
+                path = "/up"
+                xhttpMode = "packet-up"
+                xhttpExtra = "{\"xPaddingBytes\":\"100-1000\"}"
+                security = "tls"
+                sni = "www.example.com"
+                utlsFingerprint = "chrome"
+                realityPubKey = "jNXHt1yRo0vDuchQlIP6Z0ZvjT3KtzVI-T4E7RoLJS0"
+                realityShortId = "6ba85179e30d4fc2"
+                initializeDefaultValues()
+            }
+        },
+        Case("Trojan", TrojanSettingsActivity::class.java) {
+            TrojanBean().apply {
+                server("Trojan", 8443)
+                password = "trojan-secret"
+                type = "kcp"
+                mKcpSeed = "kcp-seed"
+                headerType = "wechat-video"
+                kcpMtu = 1350
+                kcpTti = 20
+                kcpCwndMultiplier = 2
+                kcpLegacy = true
+                security = "tls"
+                sni = "trojan.example.org"
+                initializeDefaultValues()
+            }
+        },
     )
 
     private fun AbstractBean.server(name: String, port: Int) {
@@ -280,6 +360,23 @@ class ProfileEditorsTest {
         val created = ConfigBuilderTestEnv.io { ProfileDatabase.proxyDao.getByGroup(group) }.single().requireBean() as ShadowsocksBean
         assertEquals("New Shadowsocks", created.name)
         assertEquals("198.51.100.6", created.serverAddress)
+        assertEquals("new-secret", created.password)
+    }
+
+    // Trojan's password is under the user ID's row, named Password.
+    @Test
+    fun aNewTrojanProfileTakesItsPasswordFromThePasswordRow() {
+        val intent = Intent(RuntimeEnvironment.getApplication(), TrojanSettingsActivity::class.java).putExtra(ProfileSettingsActivity.EXTRA_GROUP_ID, group)
+        val editor = Robolectric.buildActivity(TrojanSettingsActivity::class.java, intent).setup().also { controller = it }.get()
+        compose.waitUntil(10_000) { compose.onAllNodes(hasTestTag(EDITOR_SENTENCE)).fetchSemanticsNodes().isNotEmpty() }
+        compose.onNode(nameField).performTextReplacement("New Trojan")
+        compose.onNode(hasText(app.getString(R.string.server_address)) and hasSetTextAction()).performTextReplacement("198.51.100.7")
+        compose.onNode(hasText(app.getString(R.string.password)) and hasSetTextAction()).performScrollTo().performTextReplacement("new-secret")
+        save()
+        await("the new profile") { editor.isFinishing }
+        val created = ConfigBuilderTestEnv.io { ProfileDatabase.proxyDao.getByGroup(group) }.single().requireBean() as TrojanBean
+        assertEquals("New Trojan", created.name)
+        assertEquals("198.51.100.7", created.serverAddress)
         assertEquals("new-secret", created.password)
     }
 
