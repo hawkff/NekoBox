@@ -175,11 +175,17 @@ class ImportPreviewActivity : ThemedActivity() {
         init {
             viewModelScope.launch {
                 withContext(Dispatchers.IO) {
-                    val read = PendingImports.read(pending) ?: return@withContext null
-                    val group = ProfileDatabase.groupDao.getById(target)
-                    val existing = group?.let { ProfileDatabase.proxyDao.getByGroup(it.id).map(ProxyEntity::requireBean) }.orEmpty()
-                    val duplicates = ImportPreview.duplicates(existing, read)
-                    Triple(read, group?.displayName().orEmpty(), read.mapIndexed { index, bean -> Entry(bean.displayName(), ProxyEntity().putBean(bean).displayType(), duplicates[index]) })
+                    try {
+                        val read = PendingImports.read(pending) ?: return@withContext null
+                        val group = ProfileDatabase.groupDao.getById(target)
+                        val existing = group?.let { ProfileDatabase.proxyDao.getByGroup(it.id).map(ProxyEntity::requireBean) }.orEmpty()
+                        val duplicates = ImportPreview.duplicates(existing, read)
+                        Triple(read, group?.displayName().orEmpty(), read.mapIndexed { index, bean -> Entry(bean.displayName(), ProxyEntity().putBean(bean).displayType(), duplicates[index]) })
+                    } catch (e: Exception) {
+                        // A cut or unreadable file shows nothing, as a gone one.
+                        Logs.w(e)
+                        null
+                    }
                 }?.let { (read, name, shown) ->
                     beans = read
                     groupName = name
