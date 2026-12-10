@@ -1,16 +1,38 @@
 package xyz.nekobyte.nekobox.ui
 
 import android.os.Bundle
-import android.view.HapticFeedbackConstants
-import android.view.View
-import android.widget.LinearLayout
+import androidx.activity.compose.setContent
 import androidx.annotation.StringRes
-import androidx.appcompat.widget.Toolbar
-import androidx.core.content.ContextCompat
-import androidx.core.view.ViewCompat
-import androidx.core.view.WindowInsetsCompat
-import androidx.core.view.isVisible
-import androidx.core.view.updatePadding
+import androidx.compose.animation.animateContentSize
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.selection.SelectionContainer
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.unit.dp
 import androidx.lifecycle.lifecycleScope
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
@@ -24,17 +46,12 @@ import xyz.nekobyte.nekobox.R
 import xyz.nekobyte.nekobox.bg.NekoBoxConnection
 import xyz.nekobyte.nekobox.bg.through
 import xyz.nekobyte.nekobox.database.DataStore
-import xyz.nekobyte.nekobox.databinding.ItemCheckMoreBinding
-import xyz.nekobyte.nekobox.databinding.ItemCheckResultBinding
-import xyz.nekobyte.nekobox.databinding.ItemCheckSectionBinding
-import xyz.nekobyte.nekobox.databinding.ItemConnectionCheckAddressBinding
-import xyz.nekobyte.nekobox.databinding.LayoutConnectionCheckBinding
-import xyz.nekobyte.nekobox.ktx.beginFold
-import xyz.nekobyte.nekobox.ktx.getColorAttr
 import xyz.nekobyte.nekobox.ktx.readableMessage
 import xyz.nekobyte.nekobox.net.AddressReputation
 import xyz.nekobyte.nekobox.net.ConnectionProbes
 import xyz.nekobyte.nekobox.net.DnsLeakTest
+import xyz.nekobyte.nekobox.ui.compose.NekoScaffold
+import xyz.nekobyte.nekobox.ui.compose.NekoTheme
 import xyz.nekobyte.nekobox.widget.CheckCat
 import java.net.InetSocketAddress
 import java.net.Proxy
@@ -45,7 +62,6 @@ import java.util.concurrent.TimeUnit
  * exit, public VPN, datacenter and Tor lists, DNSSEC validation on the way and the app's own TLS.
  */
 class ConnectionCheckActivity : ThemedActivity() {
-    private lateinit var binding: LayoutConnectionCheckBinding
     private var check: Job? = null
     private var lookup: Job? = null
 
@@ -53,13 +69,33 @@ class ConnectionCheckActivity : ThemedActivity() {
     private var lookupAddress: String? = null
 
     // The path the label and any results on screen belong to.
-    private var shown: Path? = null
+    private var shown by mutableStateOf<Path?>(null)
 
     // Whether anything on screen calls for attention, which the cat shows when the check ends.
     private var alarming = false
 
-    // Where the next result row comes in its batch, so a batch arrives in order.
-    private var order = 0
+    /** A finding, or the heading of the findings after it. */
+    private sealed interface Item {
+        class Section(@StringRes val title: Int) : Item
+        class Result(@StringRes val title: Int, val status: String, val tone: CheckTone, val detail: String? = null) : Item
+    }
+
+    /** What bash.ws saw. */
+    private class Dns(val verdict: String, val tone: CheckTone, val addresses: List<DnsLeakTest.Address>, val servers: List<DnsLeakTest.Address>)
+
+    // What the page shows; null where nothing shows.
+    private var running by mutableStateOf(false)
+    private var buttonLabel by mutableIntStateOf(R.string.connection_check_start)
+    private var pose by mutableStateOf(CheckCat.Pose.WAITING)
+    private var dns by mutableStateOf<Dns?>(null)
+    private var failure by mutableStateOf<String?>(null)
+    private var rows by mutableStateOf<List<Item>?>(null)
+    private var canLookUp by mutableStateOf(false)
+    private var lookingUp by mutableStateOf(false)
+    private var lookupRow by mutableStateOf<Item.Result?>(null)
+
+    // Counts the checks, so the results of each come in anew.
+    private var batch by mutableIntStateOf(0)
 
     private enum class Path(val label: Int, val icon: Int) {
         VPN(R.string.connection_check_path_vpn, R.drawable.ic_vpn_key),
@@ -69,22 +105,93 @@ class ConnectionCheckActivity : ThemedActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        binding = LayoutConnectionCheckBinding.inflate(layoutInflater)
-        setContentView(binding.root)
-        setSupportActionBar(findViewById<Toolbar>(R.id.toolbar))
-        supportActionBar?.apply {
-            setTitle(R.string.connection_check)
-            setDisplayHomeAsUpEnabled(true)
-            setHomeAsUpIndicator(R.drawable.ic_arrow_back)
+        setContent {
+            NekoTheme {
+                NekoScaffold(stringResource(R.string.connection_check), {}, 0.dp, onUp = ::finish, liveGlass = false) { padding ->
+                    // The page grows smoothly around what comes in.
+                    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(padding).padding(16.dp).animateContentSize().testTag(CONNECTION_CHECK)) {
+                        Page()
+                    }
+                }
+            }
         }
-        // The page runs edge to edge; its end stays clear of the navigation bar.
-        val bottom = binding.connectionCheckScroll.paddingBottom
-        ViewCompat.setOnApplyWindowInsetsListener(binding.connectionCheckScroll) { view, insets ->
-            view.updatePadding(bottom = bottom + insets.getInsets(WindowInsetsCompat.Type.systemBars()).bottom)
-            insets
+    }
+
+    @Composable
+    private fun Page() {
+        val secondary = MaterialTheme.colorScheme.onSurfaceVariant
+        // Waits by its ramen, runs while the check runs. The button says the same in words.
+        CheckCatView(pose)
+        shown?.let { PathLabel(it.label, it.icon) }
+        Text(stringResource(R.string.connection_check_note), Modifier.padding(top = 8.dp), secondary, style = MaterialTheme.typography.bodyMedium)
+        CheckButton(running, stringResource(buttonLabel), R.drawable.ic_security, ::start, Modifier.padding(top = 20.dp))
+        key(batch) {
+            // What bash.ws saw, shown as soon as it answers.
+            dns?.let { dns ->
+                Reveal(0) { CheckVerdict(dns.verdict, dns.tone, Modifier.padding(top = 24.dp)) }
+                CheckSection(stringResource(R.string.connection_check_address))
+                AddressList(dns.addresses)
+                CheckSection(stringResource(R.string.connection_check_dns))
+                AddressList(dns.servers)
+            }
+            // A failed check, in place of the results.
+            failure?.let { Reveal(0) { Failure(it) } }
+            // The other findings, in groups under their headings.
+            rows?.forEachIndexed { order, item ->
+                Reveal(order) {
+                    when (item) {
+                        is Item.Section -> CheckSection(stringResource(item.title))
+                        is Item.Result -> CheckResult(stringResource(item.title), item.status, item.tone, item.detail)
+                    }
+                }
+            }
         }
-        binding.connectionCheckStart.setOnClickListener { start() }
-        binding.connectionCheckProxycheck.setOnClickListener { lookUp() }
+        // A lookup on request comes in alone, under the lists it adds to.
+        lookupRow?.let { row -> key(row) { Reveal(0) { CheckResult(stringResource(row.title), row.status, row.tone, row.detail) } } }
+        if (rows != null && canLookUp) {
+            Column(Modifier.padding(top = 8.dp)) {
+                OutlinedButton(::lookUp, enabled = !lookingUp) { Text(stringResource(R.string.connection_check_proxycheck)) }
+                Text(stringResource(R.string.connection_check_proxycheck_note), Modifier.padding(top = 4.dp), secondary, style = MaterialTheme.typography.bodySmall)
+            }
+        }
+    }
+
+    @Composable
+    private fun PathLabel(@StringRes label: Int, icon: Int) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Icon(painterResource(icon), null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
+            Spacer(Modifier.width(12.dp))
+            Text(stringResource(label), style = MaterialTheme.typography.titleMedium)
+        }
+    }
+
+    @Composable
+    private fun Failure(text: String) {
+        val error = MaterialTheme.colorScheme.error
+        Row(Modifier.fillMaxWidth().padding(top = 24.dp), verticalAlignment = Alignment.CenterVertically) {
+            Icon(painterResource(R.drawable.ic_warning), null, tint = error)
+            Spacer(Modifier.width(12.dp))
+            Text(text, color = error, style = MaterialTheme.typography.bodyLarge)
+        }
+    }
+
+    // Public resolvers answer from a dozen addresses or more; a few show until asked for the rest.
+    @Composable
+    private fun AddressList(addresses: List<DnsLeakTest.Address>) {
+        var open by remember { mutableStateOf(false) }
+        if (addresses.isEmpty()) Address(stringResource(R.string.connection_check_none), "")
+        // Folding away a single address would save nothing.
+        val shown = if (!open && addresses.size > FOLDED + 1) addresses.take(FOLDED) else addresses
+        for (address in shown) Address(address.ip, listOf(address.place, address.asn).filter { it.isNotEmpty() }.joinToString(" · "))
+        if (shown.size < addresses.size) TextButton({ open = true }) { Text(stringResource(R.string.connection_check_show_more, addresses.size - shown.size)) }
+    }
+
+    @Composable
+    private fun Address(ip: String, detail: String) {
+        Column(Modifier.padding(vertical = 6.dp)) {
+            SelectionContainer { Text(ip, style = MaterialTheme.typography.bodyLarge.copy(fontFamily = FontFamily.Monospace)) }
+            if (detail.isNotEmpty()) Text(detail, color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium)
+        }
     }
 
     override fun onResume() {
@@ -99,15 +206,8 @@ class ConnectionCheckActivity : ThemedActivity() {
         val path = path()
         val held = path == shown
         if (!held) hideResults()
-        showPath(path)
-        return held
-    }
-
-    private fun showPath(path: Path) {
         shown = path
-        binding.connectionCheckPath.setText(path.label)
-        val icon = ContextCompat.getDrawable(this, path.icon)?.mutate()?.apply { setTint(getColorAttr(android.R.attr.textColorSecondary)) }
-        binding.connectionCheckPath.setCompoundDrawablesRelativeWithIntrinsicBounds(icon, null, null, null)
+        return held
     }
 
     private fun path() = when {
@@ -134,23 +234,25 @@ class ConnectionCheckActivity : ThemedActivity() {
     }
 
     private fun hideResults() {
-        binding.connectionCheckFailure.isVisible = false
-        binding.connectionCheckResults.isVisible = false
-        binding.connectionCheckRows.isVisible = false
-        binding.connectionCheckLookup.isVisible = false
-        binding.connectionCheckCat.pose = CheckCat.Pose.WAITING
+        dns = null
+        failure = null
+        rows = null
+        lookupRow = null
+        canLookUp = false
+        pose = CheckCat.Pose.WAITING
         // A running check keeps its spinner; the button resets when it ends.
-        if (check?.isActive != true) binding.connectionCheckStartFrame.show(running = false, getString(R.string.connection_check_start))
+        if (check?.isActive != true) buttonLabel = R.string.connection_check_start
         alarming = false
     }
 
     private fun start() {
         val path = path()
-        showPath(path)
+        shown = path
         hideResults()
-        binding.connectionCheckStartFrame.show(running = true, getString(R.string.check_running))
-        binding.connectionCheckStart.performHapticFeedback(HapticFeedbackConstants.CONTEXT_CLICK)
-        binding.connectionCheckCat.pose = CheckCat.Pose.RUNNING
+        batch++
+        running = true
+        buttonLabel = R.string.check_running
+        pose = CheckCat.Pose.RUNNING
         check?.cancel()
         lookup?.cancel()
         check = lifecycleScope.launch {
@@ -200,25 +302,20 @@ class ConnectionCheckActivity : ThemedActivity() {
                 // A check started since owns the button. One cut short by a change of path leaves nothing to judge.
                 if (check === mine) {
                     val held = path() == path
-                    binding.connectionCheckStartFrame.show(running = false, getString(if (held) R.string.check_again else R.string.connection_check_start))
-                    if (held) binding.connectionCheckCat.pose = if (alarming) CheckCat.Pose.ALERT else CheckCat.Pose.CONTENT
+                    running = false
+                    buttonLabel = if (held) R.string.check_again else R.string.connection_check_start
+                    if (held) pose = if (alarming) CheckCat.Pose.ALERT else CheckCat.Pose.CONTENT
                 }
             }
         }
     }
 
-    private fun failed(e: Throwable) = with(binding.connectionCheckFailure) {
-        text = if (e is DnsLeakTest.ServiceException) {
+    private fun failed(e: Throwable) {
+        failure = if (e is DnsLeakTest.ServiceException) {
             getString(R.string.connection_check_service_error, e.message)
         } else {
             getString(R.string.connection_check_failed, e.readableMessage)
         }
-        val color = getColorAttr(androidx.appcompat.R.attr.colorError)
-        setTextColor(color)
-        val icon = ContextCompat.getDrawable(context, R.drawable.ic_warning)?.mutate()?.apply { setTint(color) }
-        setCompoundDrawablesRelativeWithIntrinsicBounds(icon, null, null, null)
-        isVisible = true
-        reveal(0)
         alarming = true
     }
 
@@ -232,8 +329,12 @@ class ConnectionCheckActivity : ThemedActivity() {
         dnssec: ConnectionProbes.Dnssec,
         trace: ConnectionProbes.Trace?,
     ) {
-        binding.connectionCheckRows.removeAllViews()
-        order = 0
+        val items = mutableListOf<Item>()
+        fun section(@StringRes title: Int) = items.add(Item.Section(title))
+        fun row(@StringRes title: Int, status: String, tone: CheckTone, detail: String? = null) {
+            items.add(Item.Result(title, status, tone, detail))
+            if (tone == CheckTone.WARNING) alarming = true
+        }
         section(R.string.connection_check_section_exits)
         val v4 = (ipv4 as? ConnectionProbes.Exit.Seen)?.address
         val v6 = (ipv6 as? ConnectionProbes.Exit.Seen)?.address
@@ -300,8 +401,8 @@ class ConnectionCheckActivity : ThemedActivity() {
                 getString(R.string.connection_check_lists_tor_ipv4).takeIf { lists.values.any { AddressReputation.Kind.TOR in it.uncovered } },
             )
         }
-        binding.connectionCheckRows.isVisible = true
-        binding.connectionCheckLookup.isVisible = lookupAddress != null
+        rows = items
+        canLookUp = lookupAddress != null
     }
 
     private fun AddressReputation.Kind.label() = when (this) {
@@ -317,7 +418,7 @@ class ConnectionCheckActivity : ThemedActivity() {
         if (!followPath()) return
         val path = path()
         val address = lookupAddress ?: return
-        binding.connectionCheckProxycheck.isEnabled = false
+        lookingUp = true
         lookup?.cancel()
         lookup = lifecycleScope.launch {
             try {
@@ -329,94 +430,41 @@ class ConnectionCheckActivity : ThemedActivity() {
                     R.string.connection_check_flag_hosting.takeIf { result.hosting },
                 ).map { getString(it) }
                 val detail = listOfNotNull(result.operator?.let { getString(R.string.connection_check_proxycheck_operator, it) }, result.network).joinToString("\n")
-                if (flags.isEmpty()) {
-                    row(R.string.connection_check_proxycheck_title, getString(R.string.connection_check_proxycheck_none), CheckTone.OK, detail, LOOKUP)
+                lookupRow = if (flags.isEmpty()) {
+                    Item.Result(R.string.connection_check_proxycheck_title, getString(R.string.connection_check_proxycheck_none), CheckTone.OK, detail)
                 } else {
-                    row(R.string.connection_check_proxycheck_title, getString(R.string.connection_check_proxycheck_found, flags.joinToString(", ")), CheckTone.INFO, detail, LOOKUP)
+                    Item.Result(R.string.connection_check_proxycheck_title, getString(R.string.connection_check_proxycheck_found, flags.joinToString(", ")), CheckTone.INFO, detail)
                 }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                row(R.string.connection_check_proxycheck_title, getString(R.string.connection_check_proxycheck_failed, e.readableMessage), CheckTone.WARNING, null, LOOKUP)
+                lookupRow = Item.Result(R.string.connection_check_proxycheck_title, getString(R.string.connection_check_proxycheck_failed, e.readableMessage), CheckTone.WARNING)
             } finally {
-                binding.connectionCheckProxycheck.isEnabled = true
+                lookingUp = false
             }
         }
-    }
-
-    private fun section(@StringRes title: Int) {
-        ItemCheckSectionBinding.inflate(layoutInflater, binding.connectionCheckRows, true).root.apply {
-            setText(title)
-            reveal(order++)
-        }
-    }
-
-    private fun row(@StringRes title: Int, status: CharSequence, tone: CheckTone, detail: CharSequence? = null, tag: String? = null) {
-        val rows = binding.connectionCheckRows
-        tag?.let { rows.findViewWithTag<View>(it)?.let(rows::removeView) }
-        ItemCheckResultBinding.inflate(layoutInflater, rows, true).apply {
-            root.tag = tag
-            showResult(title, status, tone, detail)
-            // A lookup on request comes in alone.
-            root.reveal(if (tag == null) order++ else 0)
-        }
-        if (tone == CheckTone.WARNING && tag == null) alarming = true
     }
 
     private fun show(result: DnsLeakTest.Result) {
-        when (result.verdict) {
-            DnsLeakTest.Verdict.CLEAN -> verdict(getString(R.string.dns_leak_none), CheckTone.OK)
+        val (verdict, tone) = when (result.verdict) {
+            DnsLeakTest.Verdict.CLEAN -> getString(R.string.dns_leak_none) to CheckTone.OK
 
             DnsLeakTest.Verdict.LEAK -> {
-                verdict(getString(R.string.dns_leak_found), CheckTone.WARNING)
                 alarming = true
+                getString(R.string.dns_leak_found) to CheckTone.WARNING
             }
 
             // Text bash.ws did not phrase as a known verdict is shown as it came.
-            DnsLeakTest.Verdict.UNKNOWN -> verdict(result.conclusion ?: getString(R.string.connection_check_no_verdict), CheckTone.INFO)
+            DnsLeakTest.Verdict.UNKNOWN -> (result.conclusion ?: getString(R.string.connection_check_no_verdict)) to CheckTone.INFO
         }
-        fill(binding.connectionCheckAddresses, result.addresses)
-        fill(binding.connectionCheckServers, result.servers)
-        binding.connectionCheckResults.isVisible = true
+        dns = Dns(verdict, tone, result.addresses, result.servers)
     }
 
-    private fun verdict(text: CharSequence, tone: CheckTone) = binding.connectionCheckVerdict.showVerdict(text, tone)
-
-    private companion object {
-        const val LOOKUP = "proxycheck"
+    companion object {
+        /** Test tag of the page. */
+        const val CONNECTION_CHECK = "connection_check"
 
         // Public resolvers answer from a dozen addresses or more; this many show until asked for the rest.
-        const val FOLDED = 3
-    }
-
-    private fun fill(list: LinearLayout, addresses: List<DnsLeakTest.Address>) {
-        list.removeAllViews()
-        if (addresses.isEmpty()) {
-            ItemConnectionCheckAddressBinding.inflate(layoutInflater, list, true).apply {
-                addressIp.setText(R.string.connection_check_none)
-                addressDetail.isVisible = false
-            }
-        }
-        // Folding away a single address would save nothing.
-        val shown = if (addresses.size > FOLDED + 1) addresses.take(FOLDED) else addresses
-        shown.forEach { add(list, it) }
-        if (shown.size == addresses.size) return
-        ItemCheckMoreBinding.inflate(layoutInflater, list, true).root.apply {
-            text = getString(R.string.connection_check_show_more, addresses.size - shown.size)
-            setOnClickListener {
-                // The page grows smoothly around the rest of the list.
-                binding.connectionCheckScroll.beginFold()
-                list.removeView(this)
-                addresses.drop(shown.size).forEach { add(list, it) }
-            }
-        }
-    }
-
-    private fun add(list: LinearLayout, address: DnsLeakTest.Address) {
-        ItemConnectionCheckAddressBinding.inflate(layoutInflater, list, true).apply {
-            addressIp.text = address.ip
-            addressDetail.text = listOf(address.place, address.asn).filter { it.isNotEmpty() }.joinToString(" · ")
-            addressDetail.isVisible = addressDetail.text.isNotEmpty()
-        }
+        private const val FOLDED = 3
     }
 }

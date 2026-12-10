@@ -1,84 +1,112 @@
 package xyz.nekobyte.nekobox.ui
 
-import android.view.View
-import androidx.core.view.children
+import androidx.activity.compose.setContent
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.requiredWidth
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assert
+import androidx.compose.ui.test.hasContentDescription
+import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.junit4.v2.createEmptyComposeRule
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onRoot
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.unit.dp
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
-import com.google.android.material.button.MaterialButton
-import com.google.android.material.progressindicator.CircularProgressIndicator
+import libcore.StunResult
+import org.junit.After
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
+import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import xyz.nekobyte.nekobox.R
-import xyz.nekobyte.nekobox.widget.CheckButton
-import kotlin.math.abs
+import xyz.nekobyte.nekobox.net.NatBehavior
+import xyz.nekobyte.nekobox.ui.compose.NekoTheme
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import kotlin.math.min
-import kotlin.math.roundToInt
 
 /** The check button is a centered capsule, three quarters wide up to 400 dp, that becomes a round spinner while a check runs. */
 @RunWith(AndroidJUnit4::class)
 class CheckButtonDeviceTest {
+    @get:Rule
+    val compose = createEmptyComposeRule()
+
     private val instrumentation = InstrumentationRegistry.getInstrumentation()
+    private val context = instrumentation.targetContext
+    private val stun = NatTest.stun
+
+    @After
+    fun tearDown() {
+        NatTest.stun = stun
+    }
+
+    private fun button() = compose.onNodeWithTag(CHECK_BUTTON)
 
     @Test
-    fun theCapsuleDrawsInWhileTheCheckRunsAndGrowsBack() {
+    fun theCapsuleIsThreeQuartersOfTheWidthUpTo400Dp() {
         ActivityScenario.launch(StunActivity::class.java).use { scenario ->
-            settle()
-            lateinit var frame: CheckButton
-            lateinit var button: MaterialButton
-            scenario.onActivity {
-                frame = it.findViewById(R.id.nat_start_frame)
-                button = it.findViewById(R.id.nat_start)
-            }
-            fun ring() = frame.children.filterIsInstance<CircularProgressIndicator>().single()
-            fun centered() = abs((button.left + button.right) / 2 - frame.width / 2) <= 1
-
-            instrumentation.runOnMainSync {
-                val density = frame.resources.displayMetrics.density
-                // Three quarters of the width, up to 400 dp: on either side of that limit.
-                for (dp in listOf(320, 800)) {
-                    val wide = (dp * density).roundToInt()
-                    frame.measure(View.MeasureSpec.makeMeasureSpec(wide, View.MeasureSpec.EXACTLY), View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED))
-                    val expected = min((wide - frame.paddingLeft - frame.paddingRight) * 3 / 4, (400 * density).roundToInt())
-                    assertTrue("$dp dp", abs(button.measuredWidth - expected) <= 1)
+            val density = context.resources.displayMetrics.density
+            // On either side of the limit.
+            for (dp in listOf(320, 800)) {
+                scenario.onActivity {
+                    it.setContent {
+                        NekoTheme { Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) { Box(Modifier.requiredWidth(dp.dp)) { CheckButton(false, "Check", R.drawable.ic_nat, {}) } } }
+                    }
                 }
-                frame.requestLayout()
-            }
-            settle()
-            instrumentation.runOnMainSync {
-                val expected = min((frame.width - frame.paddingLeft - frame.paddingRight) * 3 / 4, (400 * frame.resources.displayMetrics.density).roundToInt())
-                assertTrue(abs(button.width - expected) <= 1)
-                assertTrue(centered())
-                assertEquals(View.GONE, ring().visibility)
-                frame.show(running = true, "Checking…")
-            }
-            settle()
-            instrumentation.runOnMainSync {
-                assertEquals(button.height, button.width)
-                // Drawn edge to edge, so the square is a circle.
-                assertEquals(0, button.insetTop + button.insetBottom)
-                assertTrue(centered())
-                assertEquals("", button.text.toString())
-                assertEquals("Checking…", button.contentDescription)
-                assertFalse(button.isClickable)
-                assertEquals(View.VISIBLE, ring().visibility)
-                frame.show(running = false, "Check again")
-            }
-            settle()
-            instrumentation.runOnMainSync {
-                assertTrue(button.width > button.height)
-                assertEquals("Check again", button.text.toString())
-                assertTrue(button.isClickable)
-                assertEquals(View.GONE, ring().visibility)
+                compose.waitForIdle()
+                // Its size and place as laid out: at 800 dp the row is wider than the window, which clips its bounds.
+                val node = button().fetchSemanticsNode()
+                val expected = min(dp * 3 / 4f, 400f) * density
+                assertEquals("$dp dp", expected, node.size.width.toFloat(), 1.5f)
+                assertEquals("$dp dp", 56 * density, node.size.height.toFloat(), 1.5f)
+                // Centered in its row, which is centered in the window.
+                assertEquals("$dp dp", compose.onRoot().fetchSemanticsNode().size.width / 2f, node.positionInRoot.x + node.size.width / 2f, 1.5f)
             }
         }
     }
 
-    private fun settle() {
-        instrumentation.waitForIdleSync()
-        Thread.sleep(1200)
+    @Test
+    fun theCapsuleDrawsInWhileTheCheckRunsAndGrowsBack() {
+        val release = CountDownLatch(1)
+        NatTest.stun = {
+            release.await(60, TimeUnit.SECONDS)
+            StunResult().apply {
+                mapping = NatBehavior.ENDPOINT_INDEPENDENT
+                filtering = NatBehavior.ENDPOINT_INDEPENDENT
+                publicAddress = "192.0.2.7:40000"
+            }
+        }
+        ActivityScenario.launch(StunActivity::class.java).use {
+            val label = context.getString(R.string.connection_check_start)
+            button().assert(hasText(label)).assert(SemanticsMatcher.keyIsDefined(SemanticsActions.OnClick))
+            val idle = button().fetchSemanticsNode().boundsInRoot
+            assertTrue(idle.width > idle.height)
+
+            button().performClick()
+            compose.waitForIdle()
+            val running = context.getString(R.string.check_running)
+            // A circle that says what runs, cannot be tapped twice and spins.
+            button().assert(hasContentDescription(running)).assert(SemanticsMatcher.keyNotDefined(SemanticsActions.OnClick))
+            val round = button().fetchSemanticsNode().boundsInRoot
+            assertEquals(round.height, round.width, 1.5f)
+            assertTrue(compose.onAllNodes(SemanticsMatcher.keyIsDefined(SemanticsProperties.ProgressBarRangeInfo), useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty())
+
+            release.countDown()
+            compose.waitUntil(10_000) { compose.onAllNodes(hasTestTag(CHECK_BUTTON) and hasText(context.getString(R.string.check_again))).fetchSemanticsNodes().isNotEmpty() }
+            button().assert(SemanticsMatcher.keyIsDefined(SemanticsActions.OnClick))
+            val back = button().fetchSemanticsNode().boundsInRoot
+            assertEquals(idle.width, back.width, 1.5f)
+            assertTrue(compose.onAllNodes(SemanticsMatcher.keyIsDefined(SemanticsProperties.ProgressBarRangeInfo), useUnmergedTree = true).fetchSemanticsNodes().isEmpty())
+        }
     }
 }
