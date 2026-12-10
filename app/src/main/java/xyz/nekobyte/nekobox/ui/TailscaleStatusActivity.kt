@@ -1,51 +1,59 @@
 package xyz.nekobyte.nekobox.ui
 
-import android.content.Context
 import android.content.Intent
 import android.os.Bundle
-import android.view.View
-import android.widget.TextView
+import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.unit.dp
 import androidx.core.net.toUri
-import androidx.core.view.ViewCompat
-import androidx.core.view.WindowInsetsCompat
-import androidx.core.view.updatePadding
-import androidx.lifecycle.Lifecycle
-import androidx.lifecycle.ViewModelProvider
-import androidx.lifecycle.lifecycleScope
-import androidx.lifecycle.repeatOnLifecycle
-import androidx.preference.Preference
-import androidx.preference.PreferenceCategory
-import androidx.preference.PreferenceFragmentCompat
-import androidx.preference.PreferenceViewHolder
-import com.google.android.material.dialog.MaterialAlertDialogBuilder
-import kotlinx.coroutines.launch
 import xyz.nekobyte.nekobox.R
+import xyz.nekobyte.nekobox.ui.compose.ChoiceDialog
+import xyz.nekobyte.nekobox.ui.compose.ChoiceRow
+import xyz.nekobyte.nekobox.ui.compose.ConfirmDialog
+import xyz.nekobyte.nekobox.ui.compose.NekoScaffold
+import xyz.nekobyte.nekobox.ui.compose.NekoTheme
+import xyz.nekobyte.nekobox.ui.compose.SectionHeader
+import xyz.nekobyte.nekobox.ui.compose.SettingRow
 
-class TailscaleStatusActivity : ThemedActivity(R.layout.layout_tailscale_status) {
+/**
+ * What a Tailscale node reports: its state, login, this device, the exit node in use and saved, and its peers, which
+ * can be pinged; the exit node can be changed here. The view of the node is live only while the screen shows: it is
+ * let go when the screen hides, kept across a recreation, and asked for again when the screen comes back.
+ */
+class TailscaleStatusActivity : ThemedActivity() {
     companion object {
         const val EXTRA_PROFILE_ID = "profileId"
+
+        /** Test tag of the status list. */
+        const val TAILSCALE_STATUS = "tailscale_status"
     }
     private val model by viewModels<TailscaleStatusViewModel>()
     private val browser = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        setSupportActionBar(findViewById(R.id.toolbar))
-        ViewCompat.setOnApplyWindowInsetsListener(findViewById(R.id.appbar)) { appbar, insets ->
-            val bars = insets.getInsets(WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout())
-            appbar.updatePadding(top = bars.top, left = bars.left, right = bars.right)
-            insets
-        }
-        supportActionBar?.apply {
-            setTitle(R.string.tailscale_status_title)
-            setDisplayHomeAsUpEnabled(true)
-        }
         model.initialize(intent.getLongExtra(EXTRA_PROFILE_ID, 0L))
-        if (savedInstanceState == null) {
-            supportFragmentManager.beginTransaction()
-                .replace(R.id.settings, StatusFragment()).commit()
+        setContent {
+            NekoTheme {
+                NekoScaffold(stringResource(R.string.tailscale_status_title), {}, 0.dp, onUp = ::finish, liveGlass = false) { padding ->
+                    Status(model.state.collectAsState().value, padding)
+                }
+            }
         }
     }
 
@@ -57,11 +65,6 @@ class TailscaleStatusActivity : ThemedActivity(R.layout.layout_tailscale_status)
     override fun onStop() {
         if (isFinishing) model.session?.close() else model.background(isChangingConfigurations)
         super.onStop()
-    }
-
-    override fun onSupportNavigateUp(): Boolean {
-        finish()
-        return true
     }
 
     internal fun openLogin() {
@@ -78,186 +81,102 @@ class TailscaleStatusActivity : ThemedActivity(R.layout.layout_tailscale_status)
         }
     }
 
-    class StatusFragment : PreferenceFragmentCompat() {
-        private val model get() = ViewModelProvider(requireActivity())[TailscaleStatusViewModel::class.java]
-        private val rows = linkedMapOf<String, Preference>()
-        private val peers = linkedMapOf<String, Preference>()
-        private lateinit var peerCategory: PreferenceCategory
-        private lateinit var format: TailscaleStatusFormatting
-
-        override fun onCreatePreferences(savedInstanceState: Bundle?, rootKey: String?) {
-            format = TailscaleStatusFormatting(requireContext())
-            preferenceScreen = preferenceManager.createPreferenceScreen(requireContext())
-            fun row(key: String, title: Int, action: (() -> Unit)? = null) {
-                val preference = newPreference(key).apply {
-                    setTitle(title)
-                    isSelectable = action != null
-                    if (action != null) {
-                        setOnPreferenceClickListener {
-                            action()
-                            true
-                        }
-                    }
-                }
-                rows[key] = preference
-                preferenceScreen.addPreference(preference)
-            }
-            row("state", R.string.tailscale_status_title)
-            row("check", R.string.tailscale_status_check) { model.session?.check() }
-            rows.getValue("check").setSummary(R.string.tailscale_status_check_summary)
-            row("temporary", R.string.tailscale_status_cancel) { model.session?.cancelSession() }
-            rows.getValue("temporary").setSummary(R.string.tailscale_status_temporary)
-            row("error", R.string.tailscale_status_error)
-            row("login", R.string.tailscale_login_open) { (requireActivity() as TailscaleStatusActivity).openLogin() }
-            row("loginWarning", R.string.tailscale_status_login_warning)
-            row("self", R.string.tailscale_status_self)
-            row("currentExit", R.string.tailscale_status_current_exit)
-            row("savedExit", R.string.tailscale_status_saved_exit)
-            row("exit", R.string.tailscale_status_exit_action) { chooseExit() }
-            row("exitResult", R.string.tailscale_exit_node)
-            row("ping", R.string.tailscale_status_ping)
-            row("cancelRequest", R.string.tailscale_status_cancel_request) { model.session?.cancelRequest() }
-            rows.getValue("cancelRequest").setSummary(R.string.tailscale_status_cancel_request_summary)
-            peerCategory = PreferenceCategory(requireContext()).apply {
-                key = "peers"
-                setTitle(R.string.tailscale_status_peers)
-                isIconSpaceReserved = false
-            }
-            preferenceScreen.addPreference(peerCategory)
-            val inventory = newPreference("inventory").apply {
-                isSelectable = false
-                order = 0
-            }
-            rows["inventory"] = inventory
-            peerCategory.addPreference(inventory)
-        }
-
-        private class StatusPreference(context: Context) : Preference(context) {
-            override fun onBindViewHolder(holder: PreferenceViewHolder) {
-                super.onBindViewHolder(holder)
-                holder.itemView.minimumHeight = maxOf(
-                    holder.itemView.minimumHeight,
-                    (48 * context.resources.displayMetrics.density).toInt(),
-                )
-                (holder.findViewById(android.R.id.summary) as? TextView)?.maxLines = Int.MAX_VALUE
-            }
-        }
-
-        private fun newPreference(key: String) = StatusPreference(requireContext()).apply {
-            this.key = key
-            isPersistent = false
-            isIconSpaceReserved = false
-            isSingleLineTitle = false
-        }
-
-        override fun onViewCreated(view: View, savedInstanceState: Bundle?) {
-            super.onViewCreated(view, savedInstanceState)
-            ViewCompat.setOnApplyWindowInsetsListener(listView) { list, insets ->
-                val bars = insets.getInsets(WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout())
-                list.updatePadding(left = bars.left, right = bars.right, bottom = bars.bottom)
-                insets
-            }
-            listView.clipToPadding = false
-            viewLifecycleOwner.lifecycleScope.launch {
-                viewLifecycleOwner.repeatOnLifecycle(Lifecycle.State.STARTED) {
-                    model.state.collect(::render)
-                }
-            }
-        }
-
-        private fun render(state: TailscaleStatusUiState) {
-            val status = state.status
-            val node = status?.node
-            val stateText = format.state(state)
-            rows.getValue("state").apply {
-                title = model.profileName.ifEmpty { getString(R.string.tailscale_status_title) }
-                summary = stateText
-            }
-            rows.getValue("check").isEnabled = state.canCheck
-            rows.getValue("temporary").isVisible = state.temporary
+    @Composable
+    private fun Status(state: TailscaleStatusUiState, padding: PaddingValues) {
+        val context = LocalContext.current
+        val format = remember(context) { TailscaleStatusFormatting(context) }
+        val status = state.status
+        val node = status?.node
+        val stateText = format.state(state)
+        val link = node?.authUrl?.let(TailscaleLoginLink::parse)
+        val login = node?.needsLogin == true || !node?.authUrl.isNullOrEmpty()
+        // A peer whose ping is asked for, and the exit chooser with its choice to confirm.
+        var pinging by remember { mutableStateOf<TailscaleStatusPeer?>(null) }
+        // The status as the chooser opened: the saved exit it offers to change.
+        var choosing by remember { mutableStateOf<TailscaleStatusEnvelope?>(null) }
+        var exit by remember { mutableStateOf<ExitChoice?>(null) }
+        val inventory = node?.peers.orEmpty()
+        val error = stringResource(R.string.tailscale_status_error)
+        LazyColumn(Modifier.fillMaxSize().testTag(TAILSCALE_STATUS), contentPadding = padding) {
+            item("state") { SettingRow(model.profileName.ifEmpty { stringResource(R.string.tailscale_status_title) }, stateText, null, null) }
+            item("check") { SettingRow(stringResource(R.string.tailscale_status_check), stringResource(R.string.tailscale_status_check_summary), null, { model.session?.check() }, enabled = state.canCheck) }
+            if (state.temporary) item("temporary") { SettingRow(stringResource(R.string.tailscale_status_cancel), stringResource(R.string.tailscale_status_temporary), null, { model.session?.cancelSession() }) }
             // The failure gets its own row only when the status line above says something else.
-            rows.getValue("error").isVisible = state.failed && stateText.toString() != getString(R.string.tailscale_status_error)
-            val link = node?.authUrl?.let(TailscaleLoginLink::parse)
-            rows.getValue("login").apply {
-                isVisible = node?.needsLogin == true || !node?.authUrl.isNullOrEmpty()
-                isEnabled = link != null
-                summary = if (link == null) {
-                    getString(R.string.tailscale_status_login_invalid)
-                } else {
-                    getString(R.string.tailscale_status_login_origin, link.origin)
+            if (state.failed && stateText != error) item("error") { SettingRow(error, null, null, null) }
+            if (login) {
+                item("login") {
+                    val summary = if (link == null) stringResource(R.string.tailscale_status_login_invalid) else stringResource(R.string.tailscale_status_login_origin, link.origin)
+                    SettingRow(stringResource(R.string.tailscale_login_open), summary, null, ::openLogin, enabled = link != null)
                 }
+                item("loginWarning") { SettingRow(stringResource(R.string.tailscale_status_login_warning), null, null, null) }
             }
-            rows.getValue("loginWarning").isVisible = rows.getValue("login").isVisible
-            rows.getValue("self").summary = node?.self?.let {
-                it.name + "\n" + format.peer(it)
-            } ?: getString(R.string.tailscale_status_unknown)
-            rows.getValue("currentExit").summary = format.currentExit(node)
-            rows.getValue("savedExit").summary = status?.let {
-                it.savedExit.ifEmpty { getString(R.string.tailscale_status_none) } +
-                    if (node?.savedExitDiffers(it.savedExit) == true) "\n" + getString(R.string.tailscale_status_exit_mismatch) else ""
-            } ?: getString(R.string.tailscale_status_unknown)
-            rows.getValue("exit").apply {
-                isEnabled = state.canOperate
-                summary = if (state.pending == "exit") getString(R.string.tailscale_status_exit_pending) else null
+            item("self") { SettingRow(stringResource(R.string.tailscale_status_self), node?.self?.let { it.name + "\n" + format.peer(it) } ?: stringResource(R.string.tailscale_status_unknown), null, null) }
+            item("currentExit") { SettingRow(stringResource(R.string.tailscale_status_current_exit), format.currentExit(node), null, null) }
+            item("savedExit") {
+                val saved = status?.let {
+                    it.savedExit.ifEmpty { stringResource(R.string.tailscale_status_none) } +
+                        if (node?.savedExitDiffers(it.savedExit) == true) "\n" + stringResource(R.string.tailscale_status_exit_mismatch) else ""
+                } ?: stringResource(R.string.tailscale_status_unknown)
+                SettingRow(stringResource(R.string.tailscale_status_saved_exit), saved, null, null)
             }
-            rows.getValue("exitResult").apply {
-                isVisible = state.exitOutcome != null
-                summary = state.exitOutcome?.let(format::exitOutcome)
+            item("exit") {
+                val pending = stringResource(R.string.tailscale_status_exit_pending).takeIf { state.pending == "exit" }
+                SettingRow(stringResource(R.string.tailscale_status_exit_action), pending, null, { choosing = model.state.value.takeIf { it.canOperate }?.status }, enabled = state.canOperate)
             }
-            rows.getValue("ping").summary = buildList {
-                add(getString(if (state.pending == "ping") R.string.tailscale_status_ping_pending else R.string.tailscale_status_ping_summary))
-                addAll(state.samples.map(format::sample))
-            }.joinToString("\n")
-            rows.getValue("cancelRequest").isVisible = state.pending != null
-            val inventory = node?.peers.orEmpty()
-            rows.getValue("inventory").title = when {
-                node?.peersTruncated == true -> getString(R.string.tailscale_status_inventory, inventory.size, node.totalPeers)
-                inventory.isEmpty() -> getString(R.string.tailscale_status_no_peers)
-                else -> getString(R.string.tailscale_status_inventory_complete, inventory.size)
+            state.exitOutcome?.let { outcome -> item("exitResult") { SettingRow(stringResource(R.string.tailscale_exit_node), format.exitOutcome(outcome), null, null) } }
+            item("ping") {
+                val summary = buildList {
+                    add(stringResource(if (state.pending == "ping") R.string.tailscale_status_ping_pending else R.string.tailscale_status_ping_summary))
+                    addAll(state.samples.map(format::sample))
+                }.joinToString("\n")
+                SettingRow(stringResource(R.string.tailscale_status_ping), summary, null, null)
             }
-            val removed = peers.keys - inventory.map { it.id }.toSet()
-            removed.forEach { id -> peerCategory.removePreference(peers.remove(id)!!) }
-            inventory.forEachIndexed { index, peer ->
-                val row = peers.getOrPut(peer.id) {
-                    newPreference("peer:${peer.id}").also { peerCategory.addPreference(it) }
+            if (state.pending != null) {
+                item("cancelRequest") { SettingRow(stringResource(R.string.tailscale_status_cancel_request), stringResource(R.string.tailscale_status_cancel_request_summary), null, { model.session?.cancelRequest() }) }
+            }
+            item("peers") { SectionHeader(stringResource(R.string.tailscale_status_peers)) }
+            item("inventory") {
+                val title = when {
+                    node?.peersTruncated == true -> stringResource(R.string.tailscale_status_inventory, inventory.size, node.totalPeers)
+                    inventory.isEmpty() -> stringResource(R.string.tailscale_status_no_peers)
+                    else -> stringResource(R.string.tailscale_status_inventory_complete, inventory.size)
                 }
-                row.order = index + 1
-                row.title = peer.name.ifEmpty { peer.dnsName.ifEmpty { peer.id } }
-                row.summary = format.peer(peer)
-                row.isEnabled = state.canOperate
-                row.setOnPreferenceClickListener {
-                    MaterialAlertDialogBuilder(requireContext())
-                        .setTitle(row.title)
-                        .setMessage(getString(R.string.tailscale_status_ping_summary) + "\n\n" + format.peer(peer))
-                        .setPositiveButton(R.string.tailscale_status_ping) { _, _ -> model.session?.ping(peer.id) }
-                        .setNegativeButton(android.R.string.cancel, null).show()
-                    true
-                }
+                SettingRow(title, null, null, null)
+            }
+            items(inventory, { "peer:" + it.id }) { peer ->
+                SettingRow(peer.label(), format.peer(peer), null, { pinging = peer }, enabled = state.canOperate)
             }
         }
-
-        private fun chooseExit() {
-            val state = model.state.value
-            if (!state.canOperate) return
-            val status = state.status ?: return
-            val exits = status.node?.peers.orEmpty().filter { it.exitNodeOption }
-            val labels = listOf(getString(R.string.tailscale_status_none)) + exits.map {
-                it.name.ifEmpty { it.id } + " · " + it.ips.joinToString(", ") +
-                    if (!it.online) " · " + getString(R.string.tailscale_status_offline) else ""
+        pinging?.let { peer ->
+            ConfirmDialog(peer.label(), stringResource(R.string.tailscale_status_ping_summary) + "\n\n" + format.peer(peer), stringResource(R.string.tailscale_status_ping), { pinging = null }) {
+                model.session?.ping(peer.id)
             }
-            MaterialAlertDialogBuilder(requireContext())
-                .setTitle(R.string.tailscale_status_exit_action)
-                .setItems(labels.toTypedArray()) { _, index ->
-                    val peerId = if (index == 0) "" else exits[index - 1].id
-                    val message = getString(R.string.tailscale_status_exit_confirm, labels[index]) +
-                        if (index == 0) "\n\n" + getString(R.string.tailscale_status_none_warning) else ""
-                    MaterialAlertDialogBuilder(requireContext())
-                        .setTitle(R.string.tailscale_status_exit_action)
-                        .setMessage(message)
-                        .setPositiveButton(android.R.string.ok) { _, _ -> model.session?.selectExit(peerId, status.savedExit) }
-                        .setNegativeButton(android.R.string.cancel, null).show()
-                }
-                .setNegativeButton(android.R.string.cancel, null).show()
+        }
+        choosing?.let { offered -> ExitChooser(offered, { choosing = null }) { exit = it } }
+        exit?.let { choice ->
+            val message = stringResource(R.string.tailscale_status_exit_confirm, choice.label) + if (choice.peerId.isEmpty()) "\n\n" + stringResource(R.string.tailscale_status_none_warning) else ""
+            // The saved exit as the choice was offered: a change since is reported as a conflict.
+            ConfirmDialog(stringResource(R.string.tailscale_status_exit_action), message, stringResource(android.R.string.ok), { exit = null }) {
+                model.session?.selectExit(choice.peerId, choice.savedExit)
+            }
+        }
+    }
+
+    private fun TailscaleStatusPeer.label() = name.ifEmpty { dnsName.ifEmpty { id } }
+
+    /** An exit node picked: the peer's id (empty for none), its label, and the saved exit it replaces. */
+    private class ExitChoice(val peerId: String, val label: String, val savedExit: String)
+
+    // None, or one of the peers that offer to be an exit node.
+    @Composable
+    private fun ExitChooser(status: TailscaleStatusEnvelope, onDismiss: () -> Unit, onPick: (ExitChoice) -> Unit) {
+        val exits = status.node?.peers.orEmpty().filter { it.exitNodeOption }
+        val offline = stringResource(R.string.tailscale_status_offline)
+        val labels = listOf(stringResource(R.string.tailscale_status_none)) + exits.map {
+            it.name.ifEmpty { it.id } + " · " + it.ips.joinToString(", ") + if (!it.online) " · $offline" else ""
+        }
+        ChoiceDialog(stringResource(R.string.tailscale_status_exit_action), labels.map { ChoiceRow(it) }, -1, onDismiss) { index ->
+            onPick(ExitChoice(if (index == 0) "" else exits[index - 1].id, labels[index], status.savedExit))
         }
     }
 }
