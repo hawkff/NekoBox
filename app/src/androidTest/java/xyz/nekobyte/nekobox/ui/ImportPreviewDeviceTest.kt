@@ -115,7 +115,8 @@ class ImportPreviewDeviceTest {
             // A ticked duplicate imports as a new profile; an unticked one stays out. A recreation keeps the ticks.
             row("b-again-$mark").performClick()
             row("c-$mark").performClick()
-            instrumentation.runOnMainSync { preview().recreate() }
+            val shown = resumed() as ImportPreviewActivity
+            instrumentation.runOnMainSync { shown.recreate() }
             awaitPreview()
             row("stored-again-$mark").assertIsOn()
             row("b-again-$mark").assertIsOff()
@@ -198,8 +199,6 @@ class ImportPreviewDeviceTest {
     }
 
     private data class Look(val name: String, val theme: Int, val night: Int, val materialYou: Boolean)
-
-    private fun preview() = resumed() as ImportPreviewActivity
 
     private fun awaitPreview() {
         await("the preview") { resumed() is ImportPreviewActivity }
