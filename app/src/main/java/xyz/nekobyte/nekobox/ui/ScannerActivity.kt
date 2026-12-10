@@ -26,11 +26,14 @@ import androidx.core.content.ContextCompat
 import androidx.core.content.getSystemService
 import androidx.core.net.toUri
 import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.lifecycleScope
+import androidx.lifecycle.withResumed
 import com.google.mlkit.vision.barcode.BarcodeScanner
 import com.google.mlkit.vision.barcode.BarcodeScannerOptions
 import com.google.mlkit.vision.barcode.BarcodeScanning
 import com.google.mlkit.vision.barcode.common.Barcode
 import com.google.mlkit.vision.common.InputImage
+import kotlinx.coroutines.launch
 import xyz.nekobyte.nekobox.R
 import xyz.nekobyte.nekobox.databinding.LayoutScannerBinding
 import xyz.nekobyte.nekobox.fmt.AbstractBean
@@ -343,7 +346,8 @@ class ScannerActivity : ThemedActivity() {
         }
         importedN.addAndGet(result.count)
         if (result.tailcat) importedTailcat.set(true)
-        finishImport()
+        // The answer comes while the scanner starts again: it ends once back in front, as after a scan.
+        lifecycleScope.launch { withResumed { finishImport() } }
     }
 
     override fun onDestroy() {
