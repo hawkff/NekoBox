@@ -49,8 +49,9 @@ import java.net.ServerSocket
 /**
  * The main window's shell: Back takes one step at a time (the drawer, the screen's own state, the back stack, then the
  * task leaves), its gesture previews only that step and a cancel leaves the screen as it was, a screen off the top of
- * the stack keeps its state through recreation, an import link acts once, and work Home started goes on while another
- * screen shows. Process death is checked outside the instrumentation, which runs in the app's own process.
+ * the stack keeps its state through recreation, an import link asks until it is answered and then not again, and work
+ * Home started goes on while another screen shows. Process death is checked outside the instrumentation, which runs in
+ * the app's own process.
  */
 @RunWith(AndroidJUnit4::class)
 class ShellDeviceTest {
@@ -214,6 +215,10 @@ class ShellDeviceTest {
             val askedSubscription = context.getString(R.string.subscription_import_message, subscription)
             awaitDialog(askedSubscription)
             assertEquals(listOf(Home, Groups), stack(scenario))
+            // Recreated before an answer, the question comes back; answered, it does not.
+            scenario.recreate()
+            settle()
+            awaitDialog(askedSubscription)
             dialogButton("android:id/button2")
             // Recreated, the link is not taken again.
             scenario.recreate()

@@ -188,12 +188,7 @@ class MainActivity :
         GroupManager.userInterface = GroupInterfaceAdapter(this)
         showApplyBar()
 
-        // Only a launch acts on its intent: not a recreated activity, nor Recents reopening a task a link or the
-        // notification started. That import or offer was answered.
-        val fromHistory = (intent?.flags ?: 0) and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0
-        if (savedInstanceState == null && !fromHistory && intent?.action in setOf(Intent.ACTION_VIEW, AppUpdates.ACTION_OFFER, AutoBackupWorker.ACTION_OPEN_BACKUP, TailcatFragment.ACTION_OPEN)) {
-            onNewIntent(intent)
-        }
+        actOnLaunch(savedInstanceState)
 
         // sdk 33 notification
         if (Build.VERSION.SDK_INT >= 33) {
@@ -299,8 +294,28 @@ class MainActivity :
             show(Destination.Tailcat)
             return
         }
-        val uri = intent.data ?: return
+        offerLink(intent.data ?: return)
+    }
 
+    /**
+     * A launch acts on its intent; Recents reopening a task that a link or the notification started does not, that was
+     * answered. A recreated activity asks again about a link whose question went unanswered: kept in memory, or after
+     * process death the launch link, which the system keeps (a link can hold credentials: it is not saved here).
+     */
+    private fun actOnLaunch(savedInstanceState: Bundle?) {
+        if (savedInstanceState == null) {
+            // A question of an activity that went for good is not this one's.
+            unansweredLink = null
+            val fromHistory = (intent?.flags ?: 0) and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0
+            if (!fromHistory && intent?.action in setOf(Intent.ACTION_VIEW, AppUpdates.ACTION_OFFER, AutoBackupWorker.ACTION_OPEN_BACKUP, TailcatFragment.ACTION_OPEN)) onNewIntent(intent)
+            return
+        }
+        (unansweredLink ?: intent?.data?.takeIf { savedInstanceState.getBoolean(LAUNCH_LINK_UNANSWERED) })?.let(::offerLink)
+    }
+
+    /** Asks about importing [uri]; until the question is answered (any way it closes), a recreated activity asks again. */
+    private fun offerLink(uri: Uri) {
+        unansweredLink = uri
         runOnDefaultDispatcher {
             when {
                 (uri.scheme == "sn" && uri.host == "subscription") || uri.scheme == "clash" -> importSubscription(uri)
@@ -314,7 +329,7 @@ class MainActivity :
         val candidate = RoutingProfiles.parse(uri.toString())
         onMainDispatcher {
             if (candidate == null) {
-                alert(getString(R.string.routing_profile_import_invalid)).show()
+                alert(getString(R.string.routing_profile_import_invalid)).apply { setOnDismissListener { unansweredLink = null } }.show()
                 return@onMainDispatcher
             }
             MaterialAlertDialogBuilder(this@MainActivity).setTitle(R.string.routing_profiles)
@@ -326,6 +341,7 @@ class MainActivity :
                     }
                 }
                 .setNegativeButton(android.R.string.cancel, null)
+                .setOnDismissListener { unansweredLink = null }
                 .show()
         }
     }
@@ -360,7 +376,7 @@ class MainActivity :
                 }
             } catch (e: Exception) {
                 onMainDispatcher {
-                    alert(e.readableMessage).show()
+                    alert(e.readableMessage).apply { setOnDismissListener { unansweredLink = null } }.show()
                 }
                 return
             }
@@ -384,6 +400,7 @@ class MainActivity :
                     }
                 }
                 .setNegativeButton(android.R.string.cancel, null)
+                .setOnDismissListener { unansweredLink = null }
                 .show()
         }
     }
@@ -403,7 +420,7 @@ class MainActivity :
             parseProxies(uri.toString()).getOrNull(0) ?: error(getString(R.string.no_proxies_found))
         } catch (e: Exception) {
             onMainDispatcher {
-                alert(e.readableMessage).show()
+                alert(e.readableMessage).apply { setOnDismissListener { unansweredLink = null } }.show()
             }
             return
         }
@@ -417,6 +434,7 @@ class MainActivity :
                     }
                 }
                 .setNegativeButton(android.R.string.cancel, null)
+                .setOnDismissListener { unansweredLink = null }
                 .show()
         }
     }
@@ -935,6 +953,7 @@ class MainActivity :
         outState.putBoolean(BACKGROUND_USE_ASKED, backgroundUseAsked)
         outState.putParcelableArrayList(BACK_STACK, ArrayList(backStack))
         outState.putBoolean(DRAWER_OPEN, drawerOpen)
+        outState.putBoolean(LAUNCH_LINK_UNANSWERED, unansweredLink != null && unansweredLink == intent?.data)
         outState.putParcelableArrayList(SAVED_DESTINATIONS, ArrayList(savedScreens.keys))
         outState.putParcelableArrayList(SAVED_SCREENS, ArrayList(savedScreens.values))
     }
@@ -1077,6 +1096,13 @@ class MainActivity :
 private const val BACKGROUND_USE_ASKED = "backgroundUseAsked"
 private const val BACK_STACK = "backStack"
 private const val DRAWER_OPEN = "drawerOpen"
+private const val LAUNCH_LINK_UNANSWERED = "launchLinkUnanswered"
+
+/**
+ * The import link whose question is not answered yet, in memory only (a link can hold credentials): the activity
+ * recreated asks again.
+ */
+private var unansweredLink: Uri? = null
 private const val SAVED_DESTINATIONS = "savedDestinations"
 private const val SAVED_SCREENS = "savedScreens"
 
