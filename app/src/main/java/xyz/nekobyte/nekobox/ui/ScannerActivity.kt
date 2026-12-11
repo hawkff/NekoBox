@@ -341,7 +341,7 @@ class ScannerActivity : ThemedActivity() {
             onMainDispatcher { Toast.makeText(app, e.readableMessage, Toast.LENGTH_LONG).show() }
             return
         }
-        onMainDispatcher { ImportPreviewActivity.launch(reviewImport, intent, !isDestroyed) }
+        onMainDispatcher { ImportPreviewActivity.launch(reviewImport, intent, !isFinishing && !isDestroyed) }
     }
 
     // A picked subscription link, opened once the picked codes' profiles have been reviewed. Not kept past process death:
