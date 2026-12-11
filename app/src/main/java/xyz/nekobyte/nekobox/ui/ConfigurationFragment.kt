@@ -433,6 +433,9 @@ open class ConfigurationFragment @JvmOverloads constructor(
     /** The tabs' names, in order. */
     internal val tabNames get() = tabs.map { it.displayName() }
 
+    /** The tabs' group ids, in order; Favorites' is [FAVORITES_GROUP_ID]. */
+    internal val tabIds get() = tabs.map { it.id }
+
     /** Shows the tab of [groupId]; false when this screen has none. */
     internal fun showGroup(groupId: Long): Boolean {
         val index = tabs.indexOfFirst { it.id == groupId }
@@ -1013,7 +1016,8 @@ open class ConfigurationFragment @JvmOverloads constructor(
             val wasFavorites = favoritesShown
             val requested = requestedTab?.takeIf { id -> shown.any { it.id == id } }
             requestedTab = null
-            var wanted = requested ?: opened
+            // The open group as it is now, on the main thread: a tab settled while this read ran stays on screen.
+            var wanted = requested ?: selectedItem?.groupId ?: openGroupId.takeIf { it > 0L } ?: opened
             var index = shown.indexOfFirst { it.id == wanted }
             if (index < 0) {
                 index = shown.indexOfFirst { it.id != FAVORITES_GROUP_ID }
@@ -1515,7 +1519,9 @@ open class ConfigurationFragment @JvmOverloads constructor(
     }
 
     private val profileAccess = Mutex()
-    private val reloadAccess = Mutex()
+
+    // Every selection made while connected reaches the service, the last one last, from any tab.
+    private val reload = LatestReload({ DataStore.selectedProxy }) { NekoBox.reloadService(it) }
 
     // Selects the profile, and connects with [connect]; one that can't be the selected profile (Tailcat) is never written.
     private fun selectProfile(profileId: Long, connect: Boolean = false) {
@@ -1536,20 +1542,16 @@ open class ConfigurationFragment @JvmOverloads constructor(
             // Before the lists show the new selection, so their Recent has it first.
             DataStore.rememberPick(profile.groupId, profileId)
             refreshProfileState()
-            if (update) onMainDispatcher { if (isAdded) selectedAnnouncement = getString(R.string.profile_selected, profile.displayName()) }
+            // With its address: two profiles of one name are told apart, and the second selection is heard too.
+            val announced = listOf(profile.displayName(), profile.displayAddress()).filter { it.isNotBlank() }.distinct().joinToString(", ")
+            if (update) onMainDispatcher { if (isAdded) selectedAnnouncement = getString(R.string.profile_selected, announced) }
 
             if (connect && !DataStore.serviceState.started) {
                 if (update) ProfileManager.postUpdate(lastSelected, noTraffic = true)
                 onMainDispatcher { (activity as? MainActivity)?.startConnecting() }
             } else if (update) {
                 ProfileManager.postUpdate(lastSelected, noTraffic = true)
-                if (DataStore.serviceState.canStop && reloadAccess.tryLock()) {
-                    try {
-                        NekoBox.reloadService(profileId)
-                    } finally {
-                        reloadAccess.unlock()
-                    }
-                }
+                if (DataStore.serviceState.canStop) reload.send()
             } else if (!connect && NekoBox.isTv) {
                 if (DataStore.serviceState.started) {
                     NekoBox.stopService()
@@ -2502,3 +2504,13 @@ const val HOME_TYPE_PICKER = "home_type_picker"
 const val HOME_EMPTY = "home_empty"
 const val HOME_UPDATE_BANNER = "home_update_banner"
 const val HOME_TEST = "home_test"
+
+/**
+ * Sends the service the selection as it stands when the send's turn comes ([selected]), one send at a time: a send that
+ * waits for another is not dropped, and the last one sent is the newest selection, whichever tab made it.
+ */
+internal class LatestReload(private val selected: () -> Long, private val send: (Long) -> Unit) {
+    private val turn = Mutex()
+
+    suspend fun send() = turn.withLock { send(selected()) }
+}

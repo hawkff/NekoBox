@@ -296,6 +296,11 @@ internal class ProfilePage(
             submitAfterDrag = true
             return
         }
+        // A removal waiting for its Undo stays out, whichever read or change brought its row here last.
+        if (masterIds.any(::gone)) {
+            masterIds.removeAll(::gone)
+            masterProfiles.keys.removeAll(::gone)
+        }
         val answers = ServerCountries.answers.get()
         if (answers != countriesSeen) {
             countriesSeen = answers
@@ -431,6 +436,8 @@ internal class ProfilePage(
                 masterProfiles.getValue(id).let {
                     add(id)
                     add(it.displayName())
+                    // Its relay's address too: a proxy moved to another city moves in the tree.
+                    add(it.requireBean().serverAddress.orEmpty())
                     add(it.status)
                     add(it.ping)
                 }
@@ -827,6 +834,8 @@ internal class ProfilePage(
             masterIds.remove(profileId)
             masterProfiles.remove(profileId)
             submit()
+            // The group's others were renumbered: read their stored orders, which the next drag checks against.
+            if (!isFavorites) scope.launch { reloadProfiles() }
         }
     }
 

@@ -243,7 +243,8 @@ class TailcatScreensDeviceTest {
                 },
             ),
         )
-        DataStore.updateFavoriteProfiles { it + mac.id }
+        // Mac alone: a favorite the device has already would keep the tab.
+        DataStore.favoriteProfiles = listOf(mac.id)
         try {
             ActivityScenario.launch(MainActivity::class.java).use { scenario ->
                 settle()

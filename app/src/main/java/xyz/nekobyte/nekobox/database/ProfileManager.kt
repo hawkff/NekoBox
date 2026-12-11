@@ -366,10 +366,11 @@ object ProfileManager {
         if (DataStore.selectedProxy == profileId) {
             DataStore.selectedProxy = 0L
         }
-        iterator { onRemoved(groupId, profileId) }
+        // Renumbered before the lists hear of it: a list that reads again then has the orders a drag writes over.
         if (ProfileDatabase.proxyDao.countByGroup(groupId) > 1) {
             ProfileDatabase.proxyDao.compactOrder(groupId)
         }
+        iterator { onRemoved(groupId, profileId) }
         pruneTailscaleState()
     }
 
@@ -388,8 +389,8 @@ object ProfileManager {
         if (!deleted) return false
         try {
             if (DataStore.selectedProxy == target.id) DataStore.selectedProxy = 0L
-            iterator { onRemoved(target.groupId, target.id) }
             if (ProfileDatabase.proxyDao.countByGroup(target.groupId) > 1) ProfileDatabase.proxyDao.compactOrder(target.groupId)
+            iterator { onRemoved(target.groupId, target.id) }
             // After the lease is let go: pruning takes it again to drop the node's state.
             pruneTailscaleState()
         } catch (e: CancellationException) {

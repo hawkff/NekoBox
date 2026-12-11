@@ -80,8 +80,11 @@ class GridReorder internal constructor(
         if (!onMove(current.key as Long, target.key as Long)) return false
         // The grid keeps its first item in place: moving that one would carry the view with it.
         if (current.index == firstIndex || target.index == firstIndex) scope.launch { grid.scrollToItem(firstIndex, firstOffset) }
-        // The cell now stands where the target stood: the finger keeps it where it is.
-        offset += Offset((current.offset.x - target.offset.x).toFloat(), (current.offset.y - target.offset.y).toFloat())
+        // The finger keeps the cell where it is. In one column a cell moved down ends where the target ended (cells can
+        // differ in height); otherwise it stands where the target stood.
+        val down = target.offset.x == current.offset.x && target.index > current.index
+        val landing = if (down) target.offset.y + target.size.height - current.size.height else target.offset.y
+        offset += Offset((current.offset.x - target.offset.x).toFloat(), (current.offset.y - landing).toFloat())
         movedIn = layout
         return true
     }

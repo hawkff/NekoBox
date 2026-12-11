@@ -201,7 +201,8 @@ class ProfileRowsDeviceTest {
                 awaitCard("Row test B $run")
                 val up = compose.onNode(card("Row test B $run")).fetchSemanticsNode().config[SemanticsActions.CustomActions].single { it.label == context.getString(R.string.move_up) }
                 compose.runOnUiThread { assertTrue(up.action()) }
-                settle()
+                // The drop writes in the background: until the stored order has B before A.
+                await("the stored move") { ProfileDatabase.proxyDao.getByGroup(mixed).associate { it.id to it.userOrder }.let { it.getValue(b) < it.getValue(a) } }
                 val orders = ProfileDatabase.proxyDao.getByGroup(mixed).associate { it.id to it.userOrder }
                 assertEquals(2L, orders[tailcat])
                 assertEquals(3, orders.values.toSet().size)
@@ -238,8 +239,11 @@ class ProfileRowsDeviceTest {
             val before = addLate(1)
             val reading = Thread { runBlocking { GroupManager.postReload(group) } }.apply { start() }
             instrumentation.runOnMainSync { page.beginDrag() }
+            // The reload has read and its answer has come (the listener waits for it) while the row is held: the held
+            // list keeps its rows, whether the read began before the hold or after it.
             reading.join()
             settle()
+            assertFalse("the held list keeps its rows: ${shown()}", before in shown())
             instrumentation.runOnMainSync { page.commitMove() }
             settle()
             assertTrue("the drop reads again: ${shown()}", before in shown())
@@ -421,6 +425,35 @@ class ProfileRowsDeviceTest {
         var page: ProfilePage? = null
         instrumentation.runOnMainSync { page = home.pageOf(groupId) }
         return page
+    }
+
+    // A removal that went through renumbers the others in the store; the page reads them again, so the next move is not
+    // taken for a change made during the drag and is stored.
+    @Test
+    fun theFirstMoveAfterARemovalIsStored() {
+        val confirm = DataStore.confirmProfileDelete
+        DataStore.confirmProfileDelete = false
+        val removed = profile(names[0]).id
+        val b = profile(names[1]).id
+        val c = profile(names[2]).id
+        try {
+            ActivityScenario.launch(MainActivity::class.java).use {
+                settle()
+                awaitCard(names[0])
+                compose.onShownNode(hasTestTag(PROFILE_MORE) and hasAnyAncestor(card(names[0]))).performClick()
+                compose.onNodeWithText(context.getString(R.string.delete)).performClick()
+                // Its Undo runs out, and the deletion goes through.
+                await("the deletion") { ProfileDatabase.proxyDao.getById(removed) == null }
+                await("the renumbered orders") { ProfileDatabase.proxyDao.getById(b)!!.userOrder == 1L }
+                settle()
+                val down = compose.onNode(card(names[1])).fetchSemanticsNode().config[SemanticsActions.CustomActions].single { it.label == context.getString(R.string.move_down) }
+                compose.runOnUiThread { assertTrue(down.action()) }
+                await("the stored move") { ProfileDatabase.proxyDao.getById(c)!!.userOrder < ProfileDatabase.proxyDao.getById(b)!!.userOrder }
+                assertEquals(listOf(names[2], names[1]), ProfileDatabase.proxyDao.getByGroup(group).map { it.displayName() })
+            }
+        } finally {
+            DataStore.confirmProfileDelete = confirm
+        }
     }
 
     // A removal waiting for its Undo stays undone while its page is let go (a tab far away): nothing is deleted yet.

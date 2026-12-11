@@ -209,18 +209,20 @@ private fun FastScroll(grid: LazyGridState, top: Dp, bottom: Dp) {
                 .alpha(shown)
                 .clearAndSetSemantics {}
                 .pointerInput(total) {
+                    // The thumb's top, along the range it travels: the same range draws it and drags the list.
+                    val travel = (track - thumb).coerceAtLeast(1f)
                     var at = 0f
                     detectVerticalDragGestures(
-                        onDragStart = { offset ->
+                        onDragStart = {
                             dragging = true
-                            at = fraction() * (track - thumb) + offset.y
+                            at = fraction() * travel
                         },
                         onDragEnd = { dragging = false },
                         onDragCancel = { dragging = false },
                     ) { change, amount ->
                         change.consume()
-                        at = (at + amount).coerceIn(0f, track)
-                        val index = ((at / track) * (total - 1)).toInt()
+                        at = (at + amount).coerceIn(0f, travel)
+                        val index = ((at / travel) * (total - visible)).toInt()
                         scope.launch { grid.scrollToItem(index) }
                     }
                 },
@@ -325,7 +327,8 @@ private fun ProfileCard(
     val secondary = colors.onSurfaceVariant
     val connecting = stringResource(R.string.connecting)
     val favoriteMark = stringResource(R.string.favorite_mark)
-    val buttons = layout == GroupLayout.CARDS && !proxies && !row.line
+    // A picker's cards keep ⋮ for Share: it has no Edit or Remove.
+    val buttons = layout == GroupLayout.CARDS && !proxies && !select && !row.line
     val compact = layout == GroupLayout.COMPACT || row.line
     val statusColor = when (row.tone) {
         StatusTone.NOTE -> secondary

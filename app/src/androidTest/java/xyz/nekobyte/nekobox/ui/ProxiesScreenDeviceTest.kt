@@ -385,10 +385,14 @@ class ProxiesScreenDeviceTest {
             fun texts() = rows(screen).map { if (it is HeaderRow) it.title else (it as ProfileRow).name } +
                 rows(screen).filterIsInstance<ProfileRow>().flatMap { listOfNotNull(it.type, it.details.ifEmpty { null }) }
             fun tap(title: String) {
+                // A header reads its title without the flag; the grid composes only what is near the screen: scrolled to it
+                // first.
+                val node = header(rows(screen).filterIsInstance<HeaderRow>().first { it.title == title }.spoken)
+                compose.onShownNode(hasTestTag(PROFILE_LIST)).performScrollToNode(node)
+                compose.waitForIdle()
                 val before = rows(screen).size
                 val started = SystemClock.uptimeMillis()
-                // A header reads its title without the flag.
-                compose.onNode(header(rows(screen).filterIsInstance<HeaderRow>().first { it.title == title }.spoken)).performClick()
+                compose.onNode(node).performClick()
                 // The whole fold: its click and the rows it shows, composed.
                 compose.waitUntil(5_000) { rows(screen).size != before }
                 compose.waitForIdle()
@@ -411,7 +415,9 @@ class ProxiesScreenDeviceTest {
             // The server rows leave the country, city and protocol to the headers: no SOCKS5, no exit line.
             assertFalse(texts().any { it == "SOCKS5" || it.startsWith("exit ") })
             // A pick leads the list under Recent, named whole: no country or city stands above it there.
-            compose.onNode(hasTestTag(PROFILE_ROW) and hasContentDescription("001", substring = true)).performClick()
+            val relay = hasTestTag(PROFILE_ROW) and hasContentDescription("001", substring = true)
+            compose.onShownNode(hasTestTag(PROFILE_LIST)).performScrollToNode(relay)
+            compose.onNode(relay).performClick()
             settle()
             assertEquals(context.getString(R.string.recent), titles(screen).first())
             assertEquals("\uD83C\uDDF8\uD83C\uDDEA Bravo0 001", names(screen).first())

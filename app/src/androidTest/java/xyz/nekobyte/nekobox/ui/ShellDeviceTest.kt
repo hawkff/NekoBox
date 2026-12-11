@@ -371,15 +371,19 @@ class ShellDeviceTest {
         DataStore.selectedGroup = group
         val savedFavorites = DataStore.favoriteProfiles
         try {
+            // No other pin: the Favorites tab comes and goes with this one.
+            DataStore.favoriteProfiles = emptyList()
             launch { scenario ->
                 val home = onMain(scenario) { it.currentScreen() as ConfigurationFragment }
                 scenario.onActivity { it.show(Destination.Proxies) }
                 settle()
-                // Two favorite changes, a while apart, each reloading Home's tabs while Home is out of the window.
+                // Two favorite changes, a while apart, each reloading Home's tabs while Home is out of the window: each
+                // reaches Home's tabs.
                 for (added in listOf(true, false)) {
                     DataStore.updateFavoriteProfiles { if (added) it + profile else it - profile }
                     runBlocking { GroupManager.postReload(FAVORITES_GROUP_ID) }
                     settle()
+                    assertEquals("Home's tabs after the pin ${if (added) "came" else "went"}", added, context.getString(R.string.favorites) in onMain(scenario) { home.tabNames })
                 }
                 scenario.onActivity { it.show(Home) }
                 settle()

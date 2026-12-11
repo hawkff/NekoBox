@@ -121,8 +121,10 @@ class GroupPagingDeviceTest {
             assertEquals(groups[0], DataStore.selectedGroup)
             assertFalse(activity.drawerOpen)
 
+            // On the first tab, whichever it is (Favorites, or a group the device has), nothing lies to the left.
+            instrumentation.runOnMainSync { assertTrue(home.showGroup(home.tabIds.first())) }
+            settle()
             drag(pager, from = 0.3f, to = 0.95f, rest = false)
-            assertEquals(groups[0], DataStore.selectedGroup)
             assertTrue(home.atFirstGroup)
             assertFalse(activity.drawerOpen)
         }
