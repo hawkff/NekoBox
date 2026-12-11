@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Profile editor form -->
+    <string name="profile_editor_sentence">Сервер %1$s: %2$s</string>
+    <string name="profile_editor_port_invalid">Введите порт от 1 до 65535</string>
+    <string name="profile_editor_number_invalid">Введите целое число</string>
+    <string name="profile_editor_not_kept">Не сохранилось, пока приложение было закрыто. Введите снова</string>
+    <string name="profile_editor_conflict">Профиль тем временем изменили в другом месте. Закройте его и откройте снова, чтобы изменить</string>
+    <string name="profile_editor_custom_not_kept">%s: не сохранилось, пока приложение было закрыто. Задайте снова через меню</string>
+    <string name="profile_editor_replaced">Профиль тем временем заменили другим</string>
+</resources>

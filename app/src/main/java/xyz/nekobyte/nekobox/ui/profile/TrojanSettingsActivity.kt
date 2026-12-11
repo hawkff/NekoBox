@@ -4,5 +4,5 @@ import xyz.nekobyte.nekobox.fmt.trojan.TrojanBean
 
 class TrojanSettingsActivity : StandardV2RaySettingsActivity() {
 
-    override fun createEntity() = TrojanBean()
+    override fun createBean() = TrojanBean()
 }

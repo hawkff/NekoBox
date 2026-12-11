@@ -6,9 +6,14 @@ import android.app.Activity
 import android.content.Intent
 import android.os.Build
 import android.os.SystemClock
-import android.view.View
 import android.widget.TextView
-import androidx.appcompat.widget.Toolbar
+import androidx.compose.ui.test.hasClickAction
+import androidx.compose.ui.test.hasContentDescription
+import androidx.compose.ui.test.hasSetTextAction
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.junit4.v2.createEmptyComposeRule
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTextReplacement
 import androidx.lifecycle.Lifecycle
 import androidx.recyclerview.widget.RecyclerView
 import androidx.test.core.app.ActivityScenario
@@ -16,11 +21,11 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import org.junit.After
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
+import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import xyz.nekobyte.nekobox.GroupLayout
@@ -45,6 +50,9 @@ import xyz.nekobyte.nekobox.ui.profile.SocksSettingsActivity
  */
 @RunWith(AndroidJUnit4::class)
 class ProfileRowsDeviceTest {
+    @get:Rule
+    val compose = createEmptyComposeRule()
+
     private val instrumentation = InstrumentationRegistry.getInstrumentation()
     private val context = instrumentation.targetContext
     private val names = listOf("Row test alpha", "Row test bravo", "Row test charlie")
@@ -220,16 +228,13 @@ class ProfileRowsDeviceTest {
     fun anEditorsSave_keepsTheTrafficStoredWhileItWasOpen() {
         val opened = profile(names[0])
         val edit = Intent(context, SocksSettingsActivity::class.java).putExtra(ProfileSettingsActivity.EXTRA_PROFILE_ID, opened.id)
-        ActivityScenario.launch<SocksSettingsActivity>(edit).use { scenario ->
+        ActivityScenario.launch<SocksSettingsActivity>(edit).use {
             // The editor shows its fields once it has read its copy of the row.
-            await("the editor's fields") {
-                var shown = false
-                scenario.onActivity { shown = it.supportFragmentManager.findFragmentById(R.id.settings)?.view != null }
-                shown
-            }
+            val address = hasText(context.getString(R.string.server_address)) and hasSetTextAction()
+            compose.waitUntil(20_000) { compose.onAllNodes(address).fetchSemanticsNodes().isNotEmpty() }
             ProfileDatabase.proxyDao.addLifetimeTraffic(opened.id, 100, 200)
-            DataStore.serverAddress = "198.51.100.9"
-            scenario.onActivity { it.findViewById<View>(R.id.action_apply).performClick() }
+            compose.onNode(address).performTextReplacement("198.51.100.9")
+            compose.onNode(hasContentDescription(context.getString(R.string.apply)) and hasClickAction()).performClick()
             await("the save") { ProfileDatabase.proxyDao.getById(opened.id)!!.requireBean().serverAddress == "198.51.100.9" }
             val saved = ProfileDatabase.proxyDao.getById(opened.id)!!
             assertEquals(100L to 200L, saved.lifetimeRx to saved.lifetimeTx)
@@ -271,30 +276,32 @@ class ProfileRowsDeviceTest {
 
     @Test
     fun anEditor_readsItsProfileOffTheMainThread() {
-        fun SocksSettingsActivity.item(id: Int) = findViewById<Toolbar>(R.id.toolbar).menu.findItem(id)
-        // A new profile has none to read, and nothing yet for the items that act on a stored profile.
-        ActivityScenario.launch(SocksSettingsActivity::class.java).use { scenario ->
-            settle()
-            scenario.onActivity {
-                assertNull(it.proxyEntity)
-                assertNotNull(it.item(R.id.action_apply))
-                assertFalse(it.item(R.id.action_custom_config_json).isVisible || it.item(R.id.action_custom_outbound_json).isVisible)
-            }
+        val save = hasContentDescription(context.getString(R.string.apply)) and hasClickAction()
+        val menu = hasContentDescription(context.getString(R.string.more_options)) and hasClickAction()
+        // A new profile has none to read, and no menu for the actions on a stored profile.
+        ActivityScenario.launch(SocksSettingsActivity::class.java).use {
+            compose.waitUntil(20_000) { compose.onAllNodes(save).fetchSemanticsNodes().isNotEmpty() }
+            compose.onNode(menu).assertDoesNotExist()
         }
         val stored = profile(names[0])
         val edit = Intent(context, SocksSettingsActivity::class.java).putExtra(ProfileSettingsActivity.EXTRA_PROFILE_ID, stored.id)
         ActivityScenario.launch<SocksSettingsActivity>(edit).use { scenario ->
-            // The menu items that act on the stored profile show once it has been read, Move with the groups it can go to.
-            fun awaitItsMenu() = await("the editor's menu") {
-                var shown = false
-                scenario.onActivity { shown = it.item(R.id.action_custom_config_json)?.isVisible == true && it.item(R.id.action_move)?.isVisible == true }
-                shown
+            // The actions on the stored profile show once it has been read, Move with the groups it can go to.
+            fun awaitItsMenu() {
+                compose.waitUntil(20_000) { compose.onAllNodes(menu).fetchSemanticsNodes().isNotEmpty() }
+                // Its own fields: the stored profile's address.
+                compose.onNode(hasText(context.getString(R.string.server_address)) and hasSetTextAction() and hasText("192.0.2.1")).assertExists()
+                compose.onNode(menu).performClick()
+                compose.onNode(hasText(context.getString(R.string.custom_config_json)), useUnmergedTree = true).assertExists()
+                compose.onNode(hasText(context.getString(R.string.move)), useUnmergedTree = true).assertExists()
+                // Closed, so the menu does not stay over the next step.
+                instrumentation.uiAutomation.performGlobalAction(AccessibilityService.GLOBAL_ACTION_BACK)
+                compose.waitUntil(5_000) { compose.onAllNodes(hasText(context.getString(R.string.move)), useUnmergedTree = true).fetchSemanticsNodes().isEmpty() }
             }
             awaitItsMenu()
-            // A recreated editor reads both again, before a menu asks for the profile on the main thread.
+            // A recreated editor reads it again.
             scenario.recreate()
             awaitItsMenu()
-            scenario.onActivity { assertEquals(stored.id, it.proxyEntity?.id) }
         }
     }
 }

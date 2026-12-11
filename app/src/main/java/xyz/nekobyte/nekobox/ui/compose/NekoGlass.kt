@@ -3,34 +3,50 @@ package xyz.nekobyte.nekobox.ui.compose
 import android.os.Build
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Stable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.BlendMode
+import androidx.compose.ui.graphics.BlurEffect
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.GraphicsLayerScope
 import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.TileMode
 import androidx.compose.ui.graphics.drawOutline
+import androidx.compose.ui.graphics.drawscope.ContentDrawScope
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.layer.GraphicsLayer
+import androidx.compose.ui.graphics.layer.drawLayer
 import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.graphics.rememberGraphicsLayer
+import androidx.compose.ui.layout.LayoutCoordinates
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.dimensionResource
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
-import com.kyant.backdrop.backdrops.LayerBackdrop
-import com.kyant.backdrop.backdrops.layerBackdrop
-import com.kyant.backdrop.backdrops.rememberLayerBackdrop
-import com.kyant.backdrop.drawBackdrop
-import com.kyant.backdrop.effects.blur
+import com.kyant.backdrop.Backdrop
+import com.kyant.backdrop.drawPlainBackdrop
 import com.kyant.backdrop.effects.lens
 import xyz.nekobyte.nekobox.R
 import xyz.nekobyte.nekobox.widget.glass.Glass
+import kotlin.math.ceil
+import kotlin.math.min
 
 /**
  * Liquid glass for a Compose screen, as the View screens draw it (widget/glass): panes float over the content and
@@ -40,16 +56,55 @@ import xyz.nekobyte.nekobox.widget.glass.Glass
  */
 @Stable
 class GlassHost internal constructor(
-    /** The screen's content as recorded for the panes; null while glass is flat. */
-    internal val layer: LayerBackdrop?,
+    /** The screen's content as frosted for the band and the panes; null while glass is flat. */
+    internal val frost: GlassFrost?,
     internal val canvas: Color,
     internal val tint: Color,
     internal val blur: Dp,
     internal val bezel: Dp,
     internal val refraction: Dp,
 ) {
-    val live get() = layer != null
+    val live get() = frost != null
     internal val dark = canvas.luminance() < 0.5f
+}
+
+/**
+ * The content behind the glass, recorded once a frame and shown from that recording, and the strip of it under the top
+ * band frosted once for the band and every pane: drawn at a quarter of its size and blurred there (a sixteenth of the
+ * pixels), then drawn back at full size, as the View glass's SharedFrost does. Blurring the band and each pane at full
+ * size cost the render thread more than the screen itself. Without blur the strip stays at full size, so the panes
+ * refract the content sharp. [margin] is how far past the band the blur and the bend reach.
+ */
+@Stable
+internal class GlassFrost(private val content: GraphicsLayer, private val strip: GraphicsLayer, private val canvas: Color, private val blur: Float, private val margin: Float) : Backdrop {
+    internal val resolution = if (blur > 0f) FROST else 1f
+
+    /** Where the content lies, for the panes and the band to find their part of the strip. */
+    var coordinates: LayoutCoordinates? by mutableStateOf(null)
+
+    override val isCoordinatesDependent = true
+
+    /** Draws the content through its recording and frosts the strip down to [reach], the bottom of the band. */
+    fun ContentDrawScope.drawAndFrost(reach: Float) {
+        content.record { this@drawAndFrost.drawContent() }
+        drawLayer(content)
+        val width = ceil(size.width * resolution).toInt()
+        val height = ceil(min(reach + margin, size.height) * resolution).toInt()
+        if (width <= 0 || height <= 0) return
+        if (blur > 0f && strip.renderEffect == null) strip.renderEffect = BlurEffect(blur * resolution, blur * resolution, TileMode.Clamp)
+        strip.record(IntSize(width, height)) {
+            // The canvas under the content, so the glass hides what it covers instead of showing it sharp.
+            drawRect(canvas)
+            scale(resolution, resolution, Offset.Zero) { drawLayer(content) }
+        }
+    }
+
+    override fun DrawScope.drawBackdrop(density: Density, coordinates: LayoutCoordinates?, layerBlock: (GraphicsLayerScope.() -> Unit)?) {
+        val glass = coordinates ?: return
+        val origin = this@GlassFrost.coordinates?.takeIf { it.isAttached } ?: return
+        val offset = origin.localPositionOf(glass)
+        translate(-offset.x, -offset.y) { scale(1 / resolution, 1 / resolution, Offset.Zero) { drawLayer(strip) } }
+    }
 }
 
 /**
@@ -63,38 +118,44 @@ fun rememberGlassHost(live: Boolean = true): GlassHost? {
     val canvas = remember(context) { Color(Glass.canvasColor(context)) }
     val bezel = dimensionResource(R.dimen.glass_bezel)
     val refraction = dimensionResource(R.dimen.glass_refraction)
-    val layer = if (live && Build.VERSION.SDK_INT >= 33) {
-        // The canvas first: the recording is the whole window behind the panes, not only what the content paints.
-        rememberLayerBackdrop {
-            drawRect(canvas)
-            drawContent()
+    val frost = if (live && Build.VERSION.SDK_INT >= 33) {
+        val content = rememberGraphicsLayer()
+        val strip = rememberGraphicsLayer()
+        val density = LocalDensity.current
+        remember(content, strip, canvas, density) {
+            val blur = with(density) { Glass.blurDp.dp.toPx() }
+            GlassFrost(content, strip, canvas, blur, margin = blur + with(density) { refraction.toPx() })
         }
     } else {
         null
     }
-    return remember(context, layer) { GlassHost(layer, canvas, Color(Glass.tint(context)), Glass.blurDp.dp, bezel, refraction) }
+    return remember(context, frost) { GlassHost(frost, canvas, Color(Glass.tint(context)), Glass.blurDp.dp, bezel, refraction) }
 }
 
-/** The content the panes show, beneath them. One per screen; the panes must not sit inside it. */
-fun Modifier.glassContent(host: GlassHost?): Modifier = host?.layer?.let { layerBackdrop(it) } ?: this
+/**
+ * The content the panes show, beneath them, frosted down to [reach] from its top, where the band and the panes end. One
+ * per screen; the panes must not sit inside it.
+ */
+fun Modifier.glassContent(host: GlassHost?, reach: Dp): Modifier {
+    val frost = host?.frost ?: return this
+    return onGloballyPositioned { frost.coordinates = it }.drawWithContent { with(frost) { drawAndFrost(reach.toPx()) } }
+}
 
 /**
  * The scroll edge band below the top bar: the content passing under it frosts (live) and fades into the canvas, so
  * the bar's text reads over anything. Solid down to [solid], then fading out over the rest of the height.
  */
 fun Modifier.glassBand(host: GlassHost, solid: Dp): Modifier {
-    val layer = host.layer ?: return drawBehind {
+    val frost = host.frost ?: return drawBehind {
         val end = solid.toPx() / size.height
         drawRect(Brush.verticalGradient(0f to host.canvas.copy(alpha = SHARP_BAND_EDGE), end to host.canvas.copy(alpha = SHARP_BAND_SOLID), 1f to Color.Transparent))
     }
     // The canvas over the frosted content: denser at the screen edge, denser still without blur.
     val (edge, inner) = if (host.blur > 0.dp) LIVE_BAND_EDGE to LIVE_BAND_SOLID else SHARP_BAND_EDGE to SHARP_BAND_SOLID
-    return drawBackdrop(
-        backdrop = layer,
+    return drawPlainBackdrop(
+        backdrop = frost,
         shape = { RectangleShape },
-        effects = { blur(host.blur.toPx()) },
-        highlight = null,
-        shadow = null,
+        effects = {},
         onDrawSurface = {
             val end = solid.toPx() / size.height
             drawRect(Brush.verticalGradient(0f to host.canvas.copy(alpha = edge), end to host.canvas.copy(alpha = inner), 1f to host.canvas.copy(alpha = inner)))
@@ -121,7 +182,7 @@ fun Modifier.glassPane(host: GlassHost, shape: Shape, press: () -> Float): Modif
         if (pressed > 0f) drawOutline(outline, Color.White.copy(alpha = pressed * if (host.dark) PRESS_DARK else PRESS_LIGHT))
     }
     val rim: DrawScope.() -> Unit = { drawPaneEdge(shape, if (host.dark) RIM_DARK else RIM_LIGHT, outside = false) }
-    val layer = host.layer ?: return edged
+    val frost = host.frost ?: return edged
         .graphicsLayer {
             scaleX = swell()
             scaleY = swell()
@@ -130,19 +191,19 @@ fun Modifier.glassPane(host: GlassHost, shape: Shape, press: () -> Float): Modif
             surface()
             rim()
         }
-    return edged.drawBackdrop(
-        backdrop = layer,
+    // The frost comes blurred: the pane only bends it.
+    return edged.drawPlainBackdrop(
+        backdrop = frost,
         shape = { shape },
-        effects = {
-            blur(host.blur.toPx())
-            lens(host.bezel.toPx(), host.refraction.toPx())
-        },
-        highlight = null,
-        shadow = null,
-        // Scaled through the library, so the content behind the pane is not magnified with it.
+        effects = { lens(host.bezel.toPx(), host.refraction.toPx()) },
         layerBlock = {
             scaleX = swell()
             scaleY = swell()
+        },
+        // Undoes the swell, so the content behind the pane is not magnified with it.
+        onDrawBackdrop = { draw ->
+            val grown = swell()
+            scale(1 / grown, 1 / grown, Offset.Zero) { draw() }
         },
         onDrawSurface = surface,
         onDrawFront = rim,
@@ -159,6 +220,9 @@ private fun DrawScope.drawPaneEdge(shape: Shape, color: Color, outside: Boolean)
 }
 
 private const val SWELL = 0.1f
+
+// The frost's scale: a 12 dp blur stays about 8 px wide there on a 440 dpi screen (the View glass's FROST).
+private const val FROST = 0.25f
 private val RIM_DARK = Color(0x33FFFFFF)
 private val RIM_LIGHT = Color(0xCCFFFFFF)
 private val EDGE = Color(0x24000000)

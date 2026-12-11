@@ -115,7 +115,7 @@ fun NekoScaffold(
     val fade = dimensionResource(R.dimen.glass_edge_fade)
     val solid = statusBar + barHeight + if (pinned != null) pinnedHeight else 0.dp
     Box(Modifier.fillMaxSize()) {
-        Box(scrolling.fillMaxSize().glassContent(glass)) { content(PaddingValues(top = solid, bottom = bottom)) }
+        Box(scrolling.fillMaxSize().glassContent(glass, reach = solid + fade)) { content(PaddingValues(top = solid, bottom = bottom)) }
         Box(Modifier.fillMaxWidth().height(solid + fade).glassBand(glass, solid = solid).testTag(GLASS_BAR)) {
             // Unbounded, so the pinned part is measured whole and the band grows to it.
             Column(Modifier.wrapContentHeight(Alignment.Top, unbounded = true).padding(top = statusBar)) {
