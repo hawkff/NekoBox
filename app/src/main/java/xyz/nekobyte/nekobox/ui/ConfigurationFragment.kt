@@ -328,12 +328,9 @@ open class ConfigurationFragment @JvmOverloads constructor(
         override fun undo(actions: List<Pair<Int, Removal>>) {
             val back = actions.map { it.second }
             pendingRemovals -= back.map { it.profile.id }.toSet()
-            val origins = back.groupBy { it.page }
-            for ((id, page) in pages) {
-                // The page it left takes it back as it was; every other composed page (Favorites, its group) left it out of
-                // its last read and reads again.
-                origins[id]?.let { removed -> page.restore(removed.map { it.profile }) } ?: page.reread()
-            }
+            // Every page on show reads again: each left out every removal still waiting when it read, whichever page it
+            // came from (a batch can span the group's page and Favorites).
+            pages.values.forEach { it.reread() }
             // A search under way left it out too.
             searchQuery?.takeIf { it.isNotBlank() }?.let(::searchAllGroups)
             sayHeld()

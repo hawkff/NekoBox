@@ -365,6 +365,64 @@ class ProfileRowsDeviceTest {
         }
     }
 
+    // One Undo for removals from two pages, A on its group's page and B on Favorites, with both pinned: every page on show
+    // brings back both.
+    @Test
+    fun oneUndoBringsBackRemovalsFromTwoPages() {
+        val confirm = DataStore.confirmProfileDelete
+        DataStore.confirmProfileDelete = false
+        val savedFavorites = DataStore.configurationStore.getString(Key.FAVORITE_PROFILES)
+        val a = profile(names[0]).id
+        val b = profile(names[1]).id
+        DataStore.updateFavoriteProfiles { it + a + b }
+        fun remove(name: String) {
+            // The card of the page on screen: the page beside it shows the profile too.
+            compose.onShownNode(hasTestTag(PROFILE_MORE) and hasAnyAncestor(card(name))).performClick()
+            compose.onNodeWithText(context.getString(R.string.delete)).performClick()
+            compose.waitForIdle()
+        }
+        try {
+            ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+                lateinit var home: ConfigurationFragment
+                scenario.onActivity { home = it.currentScreen() as ConfigurationFragment }
+                instrumentation.runOnMainSync { home.showGroup(group) }
+                awaitCard(names[0])
+                // Quickly, within one Undo: A on the group's page, then B on Favorites.
+                remove(names[0])
+                instrumentation.runOnMainSync { assertTrue(home.showGroup(FAVORITES_GROUP_ID)) }
+                compose.waitUntil(3_000) {
+                    var built = false
+                    instrumentation.runOnMainSync { built = home.pageOf(FAVORITES_GROUP_ID)?.loaded == true }
+                    built
+                }
+                lateinit var favorites: ProfilePage
+                instrumentation.runOnMainSync { favorites = home.pageOf(FAVORITES_GROUP_ID)!! }
+                compose.waitUntil(3_000) { names[1] in rows(favorites) && names[0] !in rows(favorites) }
+                remove(names[1])
+                compose.waitUntil(3_000) { names[1] !in rows(favorites) }
+                compose.waitUntil(3_000) {
+                    var shown = false
+                    scenario.onActivity { shown = it.findViewById<View>(com.google.android.material.R.id.snackbar_action)?.isShown == true }
+                    shown
+                }
+                scenario.onActivity { it.findViewById<View>(com.google.android.material.R.id.snackbar_action).performClick() }
+                compose.waitUntil(5_000) { rows(favorites).containsAll(listOf(names[0], names[1])) }
+                val page = onMainPage(home, group)
+                if (page != null) compose.waitUntil(5_000) { rows(page).containsAll(listOf(names[0], names[1])) }
+                assertTrue(DataStore.favoriteProfiles.containsAll(listOf(a, b)))
+            }
+        } finally {
+            DataStore.confirmProfileDelete = confirm
+            DataStore.configurationStore.putString(Key.FAVORITE_PROFILES, savedFavorites.orEmpty())
+        }
+    }
+
+    private fun onMainPage(home: ConfigurationFragment, groupId: Long): ProfilePage? {
+        var page: ProfilePage? = null
+        instrumentation.runOnMainSync { page = home.pageOf(groupId) }
+        return page
+    }
+
     // A removal waiting for its Undo stays undone while its page is let go (a tab far away): nothing is deleted yet.
     @Test
     fun aRemovalWaitsForItsUndoWhenItsPageGoes() {

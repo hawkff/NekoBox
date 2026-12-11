@@ -713,20 +713,7 @@ internal class ProfilePage(
         return index to profile
     }
 
-    /** Undo brought [profiles] back: they show again, as they were. */
-    fun restore(profiles: List<ProxyEntity>) {
-        if (disposed) return
-        reloadGeneration.incrementAndGet()
-        for (item in profiles) {
-            if (!isFavorites && item.groupId != group.id) continue
-            masterProfiles[item.id] = item
-            made.keys.removeAll { profileOf(it) == item.id }
-        }
-        sortMaster()
-        submit()
-    }
-
-    /** A removal ended without Undo, or failed: the list is read again. */
+    /** A removal was taken back, ended without Undo, or failed: the list is read again. */
     fun reread() {
         if (!disposed) scope.launch { reloadProfiles() }
     }
