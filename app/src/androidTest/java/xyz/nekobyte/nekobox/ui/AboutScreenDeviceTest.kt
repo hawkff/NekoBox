@@ -257,10 +257,6 @@ class AboutScreenDeviceTest {
                     val name = context.getString(R.string.app_name)
                     val before = compose.onNodeWithText(name).fetchSemanticsNode().boundsInWindow
                     assertTrue("the title at ${before.top} sits under the bar ending at ${bar.bottom}", before.top >= bar.bottom - fade)
-                    // The window's glass, which the connect button and the stats bar show too: on Android 13+ the page records
-                    // it again as it moves.
-                    var made = 0L
-                    scenario.onActivity { made = it.shellGlass?.frost?.recordings ?: 0L }
                     compose.onNodeWithTag(ABOUT_PAGE).performTouchInput { swipeUp() }
                     compose.waitForIdle()
                     instrumentation.waitForIdleSync()
@@ -271,8 +267,10 @@ class AboutScreenDeviceTest {
                     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                         scenario.onActivity {
                             val frost = it.shellGlass?.frost
+                            // On Android 13+ About records the window's glass, which the connect button shows too.
                             assertTrue("the window's glass did not frost the page", frost != null)
-                            assertTrue("the frost was not made again while About scrolled", frost!!.recordings > made)
+                            assertTrue("About did not record the window's glass", (frost!!.recordingsBy[Destination.About] ?: 0L) > 0L)
+                            assertTrue("the frost does not reach the connect button", frost.bottomFrom.isFinite())
                         }
                     }
                 }

@@ -26,6 +26,8 @@ import androidx.recyclerview.widget.RecyclerView
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import androidx.test.runner.lifecycle.ActivityLifecycleMonitorRegistry
+import androidx.test.runner.lifecycle.Stage
 import androidx.viewpager2.widget.ViewPager2
 import kotlinx.coroutines.runBlocking
 import org.json.JSONObject
@@ -381,18 +383,43 @@ class ShellDeviceTest {
     }
 
     @Test
-    fun backOnALauncherStartedHomeIsThePlatformsWithItsPreview() {
+    fun backOnHomeStartedFromTheAppIconIsThePlatformsWithItsPreview() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return
+        // The app's icon: its enabled launcher entry.
+        val icon = context.packageManager.getLaunchIntentForPackage(context.packageName)!!.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        context.startActivity(icon)
+        var shell: MainActivity? = null
+        await("the window") {
+            shell = onMainThread { ActivityLifecycleMonitorRegistry.getInstance().getActivitiesInStage(Stage.RESUMED).filterIsInstance<MainActivity>().firstOrNull() }
+            shell != null
+        }
+        val activity = shell!!
+        settle()
+        assertTrue(onMainThread { activity.isTaskRoot })
+        // No callback of the app's takes it: the system previews the way to the launcher and puts the task back.
+        assertFalse("the app takes Home's Back", onMainThread { activity.onBackPressedDispatcher.hasEnabledCallbacks() })
+        instrumentation.sendKeyDownUpSync(KeyEvent.KEYCODE_BACK)
+        await("the task in the back") { onMainThread { activity.lifecycle.currentState == Lifecycle.State.CREATED } }
+        assertFalse("the window ended", onMainThread { activity.isFinishing || activity.isDestroyed })
+        onMainThread { activity.finish() }
+    }
+
+    @Test
+    fun backOnHomeStartedOtherwiseLeavesByTheShellNotEndingTheWindow() {
+        // Started as a launcher would start it, but not from a launcher entry: the platform would end the window.
         val launcher = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER).setClass(context, MainActivity::class.java)
         launch(launcher) { scenario ->
-            assertEquals(listOf(Home), stack(scenario))
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                assertTrue(onMain(scenario) { it.isTaskRoot })
-                // No callback of the app's takes it: the system previews the way to the launcher and puts the task back.
-                assertFalse("the app takes Home's Back", onMain(scenario) { it.onBackPressedDispatcher.hasEnabledCallbacks() })
-            }
+            assertFalse(onMain(scenario) { it.leavesByPlatform })
             back(scenario)
             await("the task leaves") { scenario.state == Lifecycle.State.CREATED }
         }
+    }
+
+    private fun <T> onMainThread(read: () -> T): T {
+        var value: T? = null
+        instrumentation.runOnMainSync { value = read() }
+        @Suppress("UNCHECKED_CAST")
+        return value as T
     }
 
     @Test
@@ -406,6 +433,7 @@ class ShellDeviceTest {
         launch { scenario ->
             instrumentation.setInTouchMode(false)
             settle()
+            await("Home's rows") { onMain(scenario) { rows((it.currentScreen() as ConfigurationFragment).requireView()).isNotEmpty() } }
             scenario.onActivity {
                 val home = it.currentScreen() as ConfigurationFragment
                 val row = rows(home.requireView()).first()
@@ -427,7 +455,7 @@ class ShellDeviceTest {
     /** The visible rows of the lists in [root]. */
     private fun rows(root: View): List<View> = when {
         !root.isShown -> emptyList()
-        root is RecyclerView -> root.children.filter { it.isShown && it.isFocusable }.toList()
+        root is RecyclerView -> root.children.filter { it.isShown }.toList()
         root is ViewGroup -> root.children.flatMap { rows(it) }.toList()
         else -> emptyList()
     }

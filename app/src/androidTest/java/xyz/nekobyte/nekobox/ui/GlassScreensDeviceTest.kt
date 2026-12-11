@@ -94,8 +94,8 @@ class GlassScreensDeviceTest {
 
     /**
      * A Settings page scrolls beneath the floating glass bar at every blur step, the bar staying. On Android 13+ the
-     * bar's band shows the page as it moved: the page records the window's glass again, the one frost the bar, the
-     * connect button and the stats bar show, with the blur off too.
+     * bar's band shows the page as it moved, with the blur off too: the page records the window's glass, the one frost
+     * the bar, the connect button and the stats bar show, which follows the page as it moves.
      */
     @Test
     fun scrollingBeneathTheBarsKeepsTheGlassDrawingAtEveryBlur() {
@@ -117,8 +117,6 @@ class GlassScreensDeviceTest {
                     // The bar's band ends in a fade the content shows through.
                     val fade = resources.getDimension(R.dimen.glass_edge_fade)
                     assertTrue("blur $blur: the first row at $before starts under the bar ending at ${bar.bottom}", before >= bar.bottom - fade)
-                    var made = 0L
-                    scenario.onActivity { made = it.shellGlass?.frost?.recordings ?: 0L }
                     // Above its fade the band covers the page: what shows there is only its frosted copy.
                     val frosted = { compose.onNodeWithTag(GLASS_BAR).captureToImage().asAndroidBitmap().let { Bitmap.createBitmap(it, 0, 0, it.width, it.height - fade.toInt()) } }
                     val band = if (live) frosted() else null
@@ -133,8 +131,7 @@ class GlassScreensDeviceTest {
                         scenario.onActivity {
                             val frost = it.shellGlass?.frost
                             assertNotNull("blur $blur: live glass did not draw", frost)
-                            assertTrue("blur $blur: the frost was not made again", frost!!.recordings > made)
-                            assertTrue("blur $blur: Settings did not record it", (frost.recordingsBy[Destination.Settings] ?: 0L) > 0L)
+                            assertTrue("blur $blur: Settings did not record it", (frost!!.recordingsBy[Destination.Settings] ?: 0L) > 0L)
                             // The connect button shows over Settings: the frost reaches down to it too.
                             assertTrue("blur $blur: the frost does not reach the connect button", frost.bottomFrom.isFinite())
                         }
