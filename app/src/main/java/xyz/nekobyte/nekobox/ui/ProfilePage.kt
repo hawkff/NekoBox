@@ -167,8 +167,11 @@ internal class ProfilePage(
 
     val undoManager = undo?.invoke(this)
 
-    /** The layout the rows were made for. */
-    var layout = layoutOf()
+    /**
+     * The layout the rows were made for. State of its own: rows that read the same in two layouts do not change, and the
+     * grid still takes the new number of columns.
+     */
+    var layout by mutableStateOf(layoutOf())
         private set
 
     private val masterIds = ArrayList<Long>()
