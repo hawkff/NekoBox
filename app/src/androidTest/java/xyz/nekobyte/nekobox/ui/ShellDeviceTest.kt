@@ -7,7 +7,9 @@ import android.net.Uri
 import android.os.Build
 import android.os.SystemClock
 import android.view.KeyEvent
+import android.view.View
 import android.view.accessibility.AccessibilityNodeInfo
+import android.widget.TextView
 import androidx.activity.BackEventCompat
 import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasClickAction
@@ -19,6 +21,8 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollToNode
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.children
 import androidx.lifecycle.Lifecycle
 import androidx.test.core.app.ActivityScenario
@@ -27,7 +31,9 @@ import androidx.test.platform.app.InstrumentationRegistry
 import androidx.test.runner.lifecycle.ActivityLifecycleMonitorRegistry
 import androidx.test.runner.lifecycle.Stage
 import androidx.viewpager2.widget.ViewPager2
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withContext
 import org.json.JSONObject
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -41,6 +47,7 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import xyz.nekobyte.nekobox.Key
+import xyz.nekobyte.nekobox.NekoBox
 import xyz.nekobyte.nekobox.R
 import xyz.nekobyte.nekobox.api.ApiSettings
 import xyz.nekobyte.nekobox.api.ApiUi
@@ -58,6 +65,7 @@ import xyz.nekobyte.nekobox.ui.Destination.Home
 import xyz.nekobyte.nekobox.ui.Destination.LocalApi
 import xyz.nekobyte.nekobox.ui.Destination.Logs
 import xyz.nekobyte.nekobox.ui.Destination.Settings
+import xyz.nekobyte.nekobox.utils.Theme
 import java.net.InetAddress
 import java.net.ServerSocket
 
@@ -377,6 +385,129 @@ class ShellDeviceTest {
             }
         } finally {
             LogcatFragment.read = savedRead
+        }
+    }
+
+    @Test
+    fun aKeptScreenOffTheTopStaysPausedThroughARecreationInTheMiddleOfASwitch() = launch { scenario ->
+        scenario.onActivity { it.show(Groups) }
+        settle()
+        // About replaces Groups, which keeps alive, and the window goes before the switch has paused Groups.
+        scenario.onActivity {
+            it.show(Destination.About)
+            it.recreate()
+        }
+        settle()
+        assertTrue(onMain(scenario) { it.currentScreen() is AboutFragment })
+        // At most started while off screen (a restored screen waits, created, until its container comes back).
+        val groups = onMain(scenario) { it.supportFragmentManager.findFragmentByTag(Groups.toString())?.lifecycle?.currentState }
+        assertFalse("Groups off screen is $groups", groups!!.isAtLeast(Lifecycle.State.RESUMED))
+        assertFalse("Home off screen is ${homeState(scenario)}", homeState(scenario)!!.isAtLeast(Lifecycle.State.RESUMED))
+        // Shown again, it resumes.
+        scenario.onActivity { it.show(Groups) }
+        settle()
+        assertEquals(Lifecycle.State.RESUMED, onMain(scenario) { it.currentScreen()?.lifecycle?.currentState })
+        assertTrue(onMain(scenario) { it.currentScreen() is GroupFragment })
+    }
+
+    @Test
+    fun aHiddenConnectButtonIsOutOfTheKeysReach() {
+        val saved = DataStore.showBottomBar
+        DataStore.showBottomBar = false
+        try {
+            launch { scenario ->
+                scenario.onActivity { it.show(Settings) }
+                settle()
+                assertFalse(onMain(scenario) { it.bottomRoom.orbShown })
+                // It keeps its place, with no action and no focus.
+                compose.onNodeWithTag(ORB, useUnmergedTree = true).assertExists()
+                assertTrue("the hidden button takes a click", compose.onAllNodes(hasTestTag(ORB) and hasClickAction(), useUnmergedTree = true).fetchSemanticsNodes().isEmpty())
+                // Not connected, the stats bar offers no connection check either.
+                assertTrue("the stats bar takes a click", compose.onAllNodes(hasTestTag(STATS) and hasClickAction(), useUnmergedTree = true).fetchSemanticsNodes().isEmpty())
+                instrumentation.setInTouchMode(false)
+                repeat(40) {
+                    instrumentation.sendKeyDownUpSync(KeyEvent.KEYCODE_TAB)
+                    compose.waitForIdle()
+                    assertTrue("Tab reached the hidden connect button", compose.onAllNodes(hasTestTag(ORB) and isFocused(), useUnmergedTree = true).fetchSemanticsNodes().isEmpty())
+                }
+            }
+        } finally {
+            DataStore.showBottomBar = saved
+        }
+    }
+
+    /**
+     * A palette change with Home showing, as Settings and the local API make it (the window recreated): Home's toolbar
+     * comes back whole, below the status bar, with its title and buttons, and its tabs below it.
+     */
+    @Test
+    fun homesToolbarComesBackWholeAfterAPaletteChange() {
+        val saved = listOf(DataStore.appTheme, DataStore.nightTheme)
+        val savedGlass = DataStore.liquidGlass
+        try {
+            for ((theme, night, glass) in listOf(Triple(Theme.PINK, 2, true), Triple(Theme.DARK_HIGH_CONTRAST, 1, false))) {
+                launch { scenario ->
+                    DataStore.appTheme = theme
+                    DataStore.nightTheme = night
+                    DataStore.liquidGlass = glass
+                    runBlocking { ApiUi.recreate() }
+                    settle()
+                    SystemClock.sleep(2000)
+                    scenario.onActivity { activity ->
+                        val name = "theme $theme, glass $glass"
+                        val home = activity.currentScreen() as ConfigurationFragment
+                        val toolbar = home.toolbar
+                        val top = IntArray(2).also { toolbar.getLocationInWindow(it) }[1]
+                        val statusBar = ViewCompat.getRootWindowInsets(toolbar)!!.getInsets(WindowInsetsCompat.Type.statusBars()).top
+                        assertTrue("$name: the toolbar shows", toolbar.isShown && toolbar.height > 0)
+                        // Its app bar holds it whole, below the status bar's room.
+                        val appBar = toolbar.parent as View
+                        assertTrue("$name: the app bar ends at ${appBar.height}, the toolbar in it at ${toolbar.bottom}", appBar.height >= toolbar.bottom)
+                        assertTrue("$name: the toolbar at $top is under the status bar ending at $statusBar", top >= statusBar)
+                        val title = toolbar.children.filterIsInstance<TextView>().firstOrNull { it.text.toString() == home.toolbar.title.toString() }
+                        assertTrue("$name: the title shows", title != null && title.isShown && title.width > 0 && title.text.isNotEmpty())
+                        val drawerButton = toolbar.children.first { it.contentDescription == context.getString(R.string.open_menu) }
+                        assertTrue("$name: the drawer button shows", drawerButton.isShown && drawerButton.width > 0)
+                        val tabs = home.requireView().findViewById<View>(R.id.group_tab_bar)
+                        if (tabs.isShown) {
+                            val tabsTop = IntArray(2).also { tabs.getLocationInWindow(it) }[1]
+                            assertTrue("$name: the tabs at $tabsTop are under the toolbar ending at ${top + toolbar.height}", tabsTop >= top + toolbar.height)
+                        }
+                    }
+                }
+            }
+        } finally {
+            DataStore.appTheme = saved[0]
+            DataStore.nightTheme = saved[1]
+            DataStore.liquidGlass = savedGlass
+            runBlocking {
+                withContext(Dispatchers.Main) {
+                    Theme.currentNightMode = DataStore.nightTheme
+                    Theme.apply(NekoBox.application)
+                    Theme.applyNightTheme()
+                }
+            }
+        }
+    }
+
+    @Test
+    fun aGroupAddedWhileHomeIsOffScreenGetsOneTab() {
+        val name = "Shell test added $run"
+        launch { scenario ->
+            val home = onMain(scenario) { it.currentScreen() as ConfigurationFragment }
+            scenario.onActivity { it.show(Groups) }
+            settle()
+            // As a subscription imported from Groups: the group is added, then its update reloads the screens.
+            val group = runBlocking { GroupManager.createGroup(ProxyGroup(name = name)) }.id.also(groups::add)
+            runBlocking { GroupManager.postReload(group) }
+            settle()
+            scenario.onActivity { it.show(Home) }
+            settle()
+            assertSame(home, onMain(scenario) { it.currentScreen() })
+            val ids = onMain(scenario) { home.adapter.groupList.map { it.id } }
+            assertEquals("Home's tabs of $name", 1, ids.count { it == group })
+            assertEquals("Home's groups", ids.distinct(), ids)
+            assertEquals("Home's tabs", ids.size, onMain(scenario) { home.tabLayout.tabCount })
         }
     }
 

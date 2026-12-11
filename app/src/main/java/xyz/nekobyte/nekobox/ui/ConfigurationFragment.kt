@@ -2002,8 +2002,10 @@ open class ConfigurationFragment @JvmOverloads constructor(
 
         override suspend fun groupAdd(group: ProxyGroup) {
             if (disposed || !shows(group)) return
-            tabLayout.post {
-                if (disposed) return@post
+            // On the main queue, as reload's results are: a screen kept off screen has its tabs out of the window,
+            // where their own queue waits. A reload may have brought the group already.
+            mainHandler.post {
+                if (disposed || groupList.any { it.id == group.id }) return@post
                 groupList.add(group)
                 notifyItemInserted(groupList.size - 1)
                 updateGroupPicker()
@@ -2014,7 +2016,7 @@ open class ConfigurationFragment @JvmOverloads constructor(
 
         override suspend fun groupRemoved(groupId: Long) {
             if (disposed) return
-            tabLayout.post {
+            mainHandler.post {
                 if (disposed) return@post
                 val index = groupList.indexOfFirst { it.id == groupId }
                 if (index == -1) return@post
@@ -2028,7 +2030,7 @@ open class ConfigurationFragment @JvmOverloads constructor(
 
         override suspend fun groupUpdated(group: ProxyGroup) {
             if (disposed) return
-            tabLayout.post {
+            mainHandler.post {
                 if (disposed) return@post
                 val index = groupList.indexOfFirst { it.id == group.id }
                 if (index == -1) return@post

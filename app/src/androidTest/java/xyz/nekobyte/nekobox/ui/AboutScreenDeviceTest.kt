@@ -234,7 +234,7 @@ class AboutScreenDeviceTest {
                 val cat = compose.onNodeWithTag(ABOUT_CAT).fetchSemanticsNode().boundsInWindow
                 scenario.onActivity { assertTrue("the stats bar shows", !it.bottomRoom.statsHidden && it.bottomRoom.statsSlide == 0f) }
                 for (tag in listOf(STATS, ORB)) {
-                    val top = compose.onNodeWithTag(tag).fetchSemanticsNode().boundsInWindow.top
+                    val top = compose.onNodeWithTag(tag, useUnmergedTree = true).fetchSemanticsNode().boundsInWindow.top
                     assertTrue("the cat ends at ${cat.bottom}, under $tag at $top", cat.bottom <= top)
                 }
             }
@@ -252,35 +252,37 @@ class AboutScreenDeviceTest {
         try {
             for (glass in listOf(false, true)) {
                 DataStore.liquidGlass = glass
-                about { scenario ->
-                    val page = compose.onNodeWithTag(ABOUT_PAGE).fetchSemanticsNode().boundsInWindow
-                    compose.onNodeWithText(context.getString(R.string.menu_about)).assertIsDisplayed()
-                    if (!glass) {
-                        val bar = compose.onNodeWithTag(APP_BAR).fetchSemanticsNode().boundsInWindow
-                        assertEquals("the page starts below the bar", bar.bottom, page.top)
-                        return@about
-                    }
-                    // The page fills the screen from the top, and its first line starts below the bar.
-                    assertEquals(0f, page.top)
-                    val bar = compose.onNodeWithTag(GLASS_BAR).fetchSemanticsNode().boundsInWindow
-                    val fade = context.resources.getDimension(R.dimen.glass_edge_fade)
-                    val name = context.getString(R.string.app_name)
-                    val before = compose.onNodeWithText(name).fetchSemanticsNode().boundsInWindow
-                    assertTrue("the title at ${before.top} sits under the bar ending at ${bar.bottom}", before.top >= bar.bottom - fade)
-                    compose.onNodeWithTag(ABOUT_PAGE).performTouchInput { swipeUp() }
-                    compose.waitForIdle()
-                    instrumentation.waitForIdleSync()
-                    // The page moved up beneath the floating bar, which stays.
-                    val after = compose.onNodeWithText(name).fetchSemanticsNode().boundsInWindow
-                    assertTrue("the title moved from ${before.top} to ${after.top}, under the bar ending at ${bar.bottom}", after.top < before.top && after.top < bar.bottom)
-                    compose.onNodeWithTag(GLASS_BAR).assertIsDisplayed()
-                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                        scenario.onActivity {
-                            val frost = it.shellGlass?.frost
-                            // On Android 13+ About records the window's glass, which the connect button shows too.
-                            assertTrue("the window's glass did not frost the page", frost != null)
-                            assertTrue("About did not record the window's glass", (frost!!.recordingsBy[Destination.About] ?: 0L) > 0L)
-                            assertTrue("the frost does not reach the connect button", frost.bottomFrom.isFinite())
+                GlassRecordings().use { recordings ->
+                    about { scenario ->
+                        val page = compose.onNodeWithTag(ABOUT_PAGE).fetchSemanticsNode().boundsInWindow
+                        compose.onNodeWithText(context.getString(R.string.menu_about)).assertIsDisplayed()
+                        if (!glass) {
+                            val bar = compose.onNodeWithTag(APP_BAR).fetchSemanticsNode().boundsInWindow
+                            assertEquals("the page starts below the bar", bar.bottom, page.top)
+                            return@about
+                        }
+                        // The page fills the screen from the top, and its first line starts below the bar.
+                        assertEquals(0f, page.top)
+                        val bar = compose.onNodeWithTag(GLASS_BAR).fetchSemanticsNode().boundsInWindow
+                        val fade = context.resources.getDimension(R.dimen.glass_edge_fade)
+                        val name = context.getString(R.string.app_name)
+                        val before = compose.onNodeWithText(name).fetchSemanticsNode().boundsInWindow
+                        assertTrue("the title at ${before.top} sits under the bar ending at ${bar.bottom}", before.top >= bar.bottom - fade)
+                        compose.onNodeWithTag(ABOUT_PAGE).performTouchInput { swipeUp() }
+                        compose.waitForIdle()
+                        instrumentation.waitForIdleSync()
+                        // The page moved up beneath the floating bar, which stays.
+                        val after = compose.onNodeWithText(name).fetchSemanticsNode().boundsInWindow
+                        assertTrue("the title moved from ${before.top} to ${after.top}, under the bar ending at ${bar.bottom}", after.top < before.top && after.top < bar.bottom)
+                        compose.onNodeWithTag(GLASS_BAR).assertIsDisplayed()
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                            scenario.onActivity {
+                                val frost = it.shellGlass?.frost
+                                // On Android 13+ About records the window's glass, which the connect button shows too.
+                                assertTrue("the window's glass did not frost the page", frost != null)
+                                assertTrue("About did not record the window's glass", recordings[Destination.About] > 0L)
+                                assertTrue("the frost does not reach the connect button", frost!!.bottomFrom.isFinite())
+                            }
                         }
                     }
                 }

@@ -16,13 +16,20 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.PlainTooltip
 import androidx.compose.material3.Text
+import androidx.compose.material3.TooltipAnchorPosition
+import androidx.compose.material3.TooltipBox
+import androidx.compose.material3.TooltipDefaults
+import androidx.compose.material3.rememberTooltipState
 import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -52,6 +59,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
@@ -305,16 +313,21 @@ internal fun BottomRoom(room: BottomRoomState, glass: GlassHost?, onConnect: () 
 
 @Composable
 private fun StatsBar(room: BottomRoomState, glass: GlassHost?, export: GlassExport?, nav: Dp, cradle: Float, modifier: Modifier) {
-    val context = LocalContext.current
     val connected = room.state == BaseService.State.Connected
     val inset = CAPSULE_INSET
-    Box(
-        modifier
-            .fillMaxWidth()
-            // The whole bar takes the touch, as the View bar did; connected, a tap checks the connection.
-            .clickable(remember { MutableInteractionSource() }, indication = null) { if (connected) room.testConnection() }
-            .testTag(STATS),
-    ) {
+    val check = stringResource(R.string.connection_check)
+    val interaction = remember { MutableInteractionSource() }
+    // The whole bar takes the touch, as the View bar did: connected, a tap checks the connection; otherwise it does nothing.
+    val tap = if (connected) Modifier.clickable(interaction, indication = null, onClickLabel = check) { room.testConnection() } else Modifier
+    Tooltip(room.status.text, modifier) {
+        StatsBarContent(room, glass, export, nav, cradle, inset, Modifier.fillMaxWidth().then(tap).testTag(STATS))
+    }
+}
+
+@Composable
+private fun StatsBarContent(room: BottomRoomState, glass: GlassHost?, export: GlassExport?, nav: Dp, cradle: Float, inset: Dp, modifier: Modifier) {
+    val context = LocalContext.current
+    Box(modifier) {
         if (glass != null) {
             var height by remember { mutableIntStateOf(0) }
             val solid = with(LocalDensity.current) { height.toDp() } - inset
@@ -367,6 +380,8 @@ private fun Orb(room: BottomRoomState, glass: GlassHost?, over: GlassExport?, sc
     val state = room.state
     val enabled = state.canStop || state == BaseService.State.Stopped
     val description = stringResource(if (state.canStop) R.string.stop else R.string.connect)
+    // Hidden, it keeps its place but takes no action and no focus: nothing reaches a button that is not there.
+    val shown = room.orbShown
     val plate = if (glass != null) {
         Modifier.glassPane(glass, CircleShape, over = over) { press }
     } else {
@@ -374,29 +389,50 @@ private fun Orb(room: BottomRoomState, glass: GlassHost?, over: GlassExport?, sc
         val fill = remember(context) { Color(context.getColorAttr(com.google.android.material.R.attr.colorSurfaceContainerHigh)) }
         Modifier.shadow(6.dp + 6.dp * press.coerceIn(0f, 1f), CircleShape).background(fill, CircleShape)
     }
-    Box(
+    val action = if (shown) {
         Modifier
-            // Shown and hidden by growing from and shrinking to its middle.
-            .graphicsLayer {
-                scaleX = scale
-                scaleY = scale
-                alpha = scale
-            }
-            .then(plate)
-            .clip(CircleShape)
             .clickable(interaction, ripple(), enabled = enabled, role = Role.Button, onClick = onConnect)
             .pointerHoverIcon(if (enabled) PointerIcon.Hand else PointerIcon.Default)
             .semantics { contentDescription = description }
-            .testTag(ORB),
-    ) {
-        AndroidView(
-            { OrbView(it).also { orb -> orb.show(room.state, false) }.also { room.orb = it } },
-            Modifier.matchParentSize(),
-            update = { it.showing = room.orbShown },
-            onRelease = { if (room.orb === it) room.orb = null },
-        )
+    } else {
+        Modifier.clearAndSetSemantics {}
+    }
+    Tooltip(description, enabled = shown) {
+        Box(
+            // The size the room gives the button, through the tooltip's own box.
+            Modifier.fillMaxSize()
+                // Shown and hidden by growing from and shrinking to its middle.
+                .graphicsLayer {
+                    scaleX = scale
+                    scaleY = scale
+                    alpha = scale
+                }
+                .then(plate)
+                .clip(CircleShape)
+                .testTag(ORB)
+                .then(action),
+        ) {
+            AndroidView(
+                { OrbView(it).also { orb -> orb.show(room.state, false) }.also { room.orb = it } },
+                Modifier.matchParentSize(),
+                update = { it.showing = room.orbShown },
+                onRelease = { if (room.orb === it) room.orb = null },
+            )
+        }
     }
 }
+
+/** [content] with [text] as its tooltip, shown on a long press or a mouse hover, as the View widgets' tooltips were. */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun Tooltip(text: String, modifier: Modifier = Modifier, enabled: Boolean = true, content: @Composable () -> Unit) = TooltipBox(
+    TooltipDefaults.rememberTooltipPositionProvider(TooltipAnchorPosition.Above),
+    { PlainTooltip { Text(text) } },
+    rememberTooltipState(),
+    modifier,
+    enableUserInput = enabled && text.isNotEmpty(),
+    content = content,
+)
 
 /**
  * The stats bar's fill with the button's cradle cut into its top edge, as Material's BottomAppBar draws it for a round

@@ -60,7 +60,13 @@ abstract class ThemedActivity : AppCompatActivity {
                 WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout(),
             )
             // Every app bar: Home stays, hidden, under the other screens, so a window can hold more than one.
-            content.forEachWithId(R.id.appbar) { it.updatePadding(top = bars.top) }
+            content.forEachWithId(R.id.appbar) { bar ->
+                if (bar.paddingTop == bars.top) return@forEachWithId
+                bar.updatePadding(top = bars.top)
+                // A screen of the main window sits in Compose, which can hand it the insets in the middle of a layout:
+                // the bar then keeps the height it had without the padding and cuts its toolbar off. It lays out again.
+                bar.post(bar::requestLayout)
+            }
             insets
         }
     }

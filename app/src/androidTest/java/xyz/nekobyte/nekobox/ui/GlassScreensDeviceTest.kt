@@ -6,6 +6,7 @@ import android.graphics.Color
 import android.os.Build
 import android.view.View
 import androidx.compose.ui.graphics.asAndroidBitmap
+import androidx.compose.ui.graphics.layer.GraphicsLayer
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.hasText
@@ -18,6 +19,8 @@ import androidx.compose.ui.test.swipeUp
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -106,34 +109,36 @@ class GlassScreensDeviceTest {
         try {
             for (blur in steps(R.array.glass_blur_values)) {
                 DataStore.glassBlur = blur
-                ActivityScenario.launch(MainActivity::class.java).use { scenario ->
-                    scenario.onActivity { it.show(Destination.Settings) }
-                    compose.onNodeWithText(instrumentation.targetContext.getString(R.string.settings_protection)).performClick()
-                    compose.waitForIdle()
-                    // The page fills the screen from the top; its first row starts below the bar.
-                    assertEquals("blur $blur", 0f, compose.onNodeWithTag(SETTINGS_LIST).fetchSemanticsNode().boundsInWindow.top)
-                    val bar = compose.onNodeWithTag(GLASS_BAR).fetchSemanticsNode().boundsInWindow
-                    val before = compose.onNode(killSwitch).fetchSemanticsNode().boundsInWindow.top
-                    // The bar's band ends in a fade the content shows through.
-                    val fade = resources.getDimension(R.dimen.glass_edge_fade)
-                    assertTrue("blur $blur: the first row at $before starts under the bar ending at ${bar.bottom}", before >= bar.bottom - fade)
-                    // Above its fade the band covers the page: what shows there is only its frosted copy.
-                    val frosted = { compose.onNodeWithTag(GLASS_BAR).captureToImage().asAndroidBitmap().let { Bitmap.createBitmap(it, 0, 0, it.width, it.height - fade.toInt()) } }
-                    val band = if (live) frosted() else null
-                    compose.onNodeWithTag(SETTINGS_LIST).performTouchInput { swipeUp() }
-                    compose.waitForIdle()
-                    instrumentation.waitForIdleSync()
-                    if (band != null) assertFalse("blur $blur: the band still shows the page as it was", band.sameAs(frosted()))
-                    val after = compose.onAllNodes(killSwitch).fetchSemanticsNodes().firstOrNull()?.boundsInWindow?.top
-                    assertTrue("blur $blur: the page did not scroll ($before, $after)", after == null || after < before)
-                    compose.onNodeWithTag(GLASS_BAR).assertIsDisplayed()
-                    if (live) {
-                        scenario.onActivity {
-                            val frost = it.shellGlass?.frost
-                            assertNotNull("blur $blur: live glass did not draw", frost)
-                            assertTrue("blur $blur: Settings did not record it", (frost!!.recordingsBy[Destination.Settings] ?: 0L) > 0L)
-                            // The connect button shows over Settings: the frost reaches down to it too.
-                            assertTrue("blur $blur: the frost does not reach the connect button", frost.bottomFrom.isFinite())
+                GlassRecordings().use { recordings ->
+                    ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+                        scenario.onActivity { it.show(Destination.Settings) }
+                        compose.onNodeWithText(instrumentation.targetContext.getString(R.string.settings_protection)).performClick()
+                        compose.waitForIdle()
+                        // The page fills the screen from the top; its first row starts below the bar.
+                        assertEquals("blur $blur", 0f, compose.onNodeWithTag(SETTINGS_LIST).fetchSemanticsNode().boundsInWindow.top)
+                        val bar = compose.onNodeWithTag(GLASS_BAR).fetchSemanticsNode().boundsInWindow
+                        val before = compose.onNode(killSwitch).fetchSemanticsNode().boundsInWindow.top
+                        // The bar's band ends in a fade the content shows through.
+                        val fade = resources.getDimension(R.dimen.glass_edge_fade)
+                        assertTrue("blur $blur: the first row at $before starts under the bar ending at ${bar.bottom}", before >= bar.bottom - fade)
+                        // Above its fade the band covers the page: what shows there is only its frosted copy.
+                        val frosted = { compose.onNodeWithTag(GLASS_BAR).captureToImage().asAndroidBitmap().let { Bitmap.createBitmap(it, 0, 0, it.width, it.height - fade.toInt()) } }
+                        val band = if (live) frosted() else null
+                        compose.onNodeWithTag(SETTINGS_LIST).performTouchInput { swipeUp() }
+                        compose.waitForIdle()
+                        instrumentation.waitForIdleSync()
+                        if (band != null) assertFalse("blur $blur: the band still shows the page as it was", band.sameAs(frosted()))
+                        val after = compose.onAllNodes(killSwitch).fetchSemanticsNodes().firstOrNull()?.boundsInWindow?.top
+                        assertTrue("blur $blur: the page did not scroll ($before, $after)", after == null || after < before)
+                        compose.onNodeWithTag(GLASS_BAR).assertIsDisplayed()
+                        if (live) {
+                            scenario.onActivity {
+                                val frost = it.shellGlass?.frost
+                                assertNotNull("blur $blur: live glass did not draw", frost)
+                                assertTrue("blur $blur: Settings did not record it", recordings[Destination.Settings] > 0L)
+                                // The connect button shows over Settings: the frost reaches down to it too.
+                                assertTrue("blur $blur: the frost does not reach the connect button", frost!!.bottomFrom.isFinite())
+                            }
                         }
                     }
                 }
@@ -148,26 +153,54 @@ class GlassScreensDeviceTest {
     fun aScreenOnItsWayOutNeverRecordsTheGlass() {
         if (!live) return
         DataStore.glassBlur = "${Glass.DEFAULT_BLUR_DP}"
-        ActivityScenario.launch(MainActivity::class.java).use { scenario ->
-            for ((from, to) in listOf(Destination.Settings to Destination.About, Destination.Diagnostics to Destination.Logs, Destination.Logs to Destination.Diagnostics)) {
-                scenario.onActivity { it.show(from) }
-                settle()
-                var before = 0L
-                var drawn = 0L
-                scenario.onActivity {
-                    val frost = it.shellGlass!!.frost!!
-                    before = frost.recordingsBy[from] ?: 0L
-                    drawn = frost.recordings
-                    if (to == from.parent) it.pop() else it.show(to)
-                }
-                settle()
-                scenario.onActivity {
-                    val frost = it.shellGlass!!.frost!!
-                    assertTrue("$from -> $to: nothing drew", frost.recordings > drawn)
-                    assertEquals("$from recorded on its way out to $to", before, frost.recordingsBy[from] ?: 0L)
-                    assertTrue("$to did not record", (frost.recordingsBy[to] ?: 0L) > 0L)
+        GlassRecordings().use { recordings ->
+            ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+                for ((from, to) in listOf(Destination.Settings to Destination.About, Destination.Diagnostics to Destination.Logs, Destination.Logs to Destination.Diagnostics)) {
+                    scenario.onActivity { it.show(from) }
+                    settle()
+                    var before = 0L
+                    var drawn = 0L
+                    scenario.onActivity {
+                        before = recordings[from]
+                        drawn = recordings.total
+                        if (to == from.parent) it.pop() else it.show(to)
+                    }
+                    settle()
+                    assertTrue("$from -> $to: nothing drew", recordings.total > drawn)
+                    assertEquals("$from recorded on its way out to $to", before, recordings[from])
+                    assertTrue("$to did not record", recordings[to] > 0L)
                 }
             }
+        }
+    }
+
+    /**
+     * The drawer over a View screen frosts its content without its bars, as over a Compose screen: with the blur off
+     * the frost is sharp, and where Home's toolbar is, it holds only the canvas over the list's empty top.
+     */
+    @Test
+    fun theDrawerOverAViewScreenFrostsItsContentWithoutItsBars() {
+        if (!live) return
+        DataStore.glassBlur = "0"
+        ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+            settle()
+            scenario.onActivity { it.openDrawer() }
+            settle()
+            var toolbar = 0..0
+            lateinit var layer: GraphicsLayer
+            scenario.onActivity {
+                val frost = it.shellGlass!!.frost!!
+                layer = frost.frost
+                val home = it.currentScreen() as ConfigurationFragment
+                val at = IntArray(2).also { place -> home.toolbar.getLocationInWindow(place) }[1] - frost.origin!!.y.toInt()
+                toolbar = at until at + home.toolbar.height
+            }
+            // Read back as a hardware bitmap: copied to read its pixels.
+            val copy = runBlocking(Dispatchers.Main) { layer.toImageBitmap() }.asAndroidBitmap().copy(Bitmap.Config.ARGB_8888, false)
+            val canvas = copy.getPixel(copy.width / 2, toolbar.first)
+            var differing = 0
+            for (y in toolbar) for (x in 0 until copy.width) if (copy.getPixel(x, y) != canvas) differing++
+            assertTrue("$differing of ${toolbar.count() * copy.width} pixels where Home's toolbar is differ from the canvas", differing < toolbar.count() * copy.width / 100)
         }
     }
 

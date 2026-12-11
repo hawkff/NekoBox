@@ -96,7 +96,7 @@ val LocalGlassHost = staticCompositionLocalOf<GlassHost?> { null }
  * how far past a part the blur and the bend reach.
  */
 @Stable
-internal class GlassFrost(private val content: GraphicsLayer, private val frost: GraphicsLayer, private val canvas: Color, private val blur: Float, private val margin: Float) : Backdrop {
+internal class GlassFrost(private val content: GraphicsLayer, internal val frost: GraphicsLayer, private val canvas: Color, private val blur: Float, private val margin: Float) : Backdrop {
     internal val resolution = if (blur > 0f) FROST else 1f
 
     /** The content that records the frost now (a [GlassHost.source]); null lets every content record. */
@@ -111,37 +111,55 @@ internal class GlassFrost(private val content: GraphicsLayer, private val frost:
     /** Where the content lies in the window, for the glass to find its part of the frost. */
     var origin: Offset? by mutableStateOf(null)
 
-    /** How many recordings there were, in all and by each source, for the tests. */
-    internal var recordings = 0L
-        private set
-    internal val recordingsBy = HashMap<Any?, Long>()
-
     override val isCoordinatesDependent = true
 
-    /** Draws the content through its recording and frosts what the glass reaches; [reach] is the bottom of the top band. */
-    fun ContentDrawScope.drawAndFrost(source: Any?, reach: Float) {
-        content.record { this@drawAndFrost.drawContent() }
-        drawLayer(content)
-        recordings++
-        recordingsBy[source] = (recordingsBy[source] ?: 0L) + 1
-        val parts = frostParts(size.height, reach + margin, bottomFrom - (origin?.y ?: 0f) - margin, whole())
-        val width = ceil(size.width * resolution).toInt()
-        val height = ceil((parts.maxOfOrNull { it.second } ?: 0f) * resolution).toInt()
-        if (width <= 0 || height <= 0) return
-        if (blur > 0f && frost.renderEffect == null) frost.renderEffect = BlurEffect(blur * resolution, blur * resolution, TileMode.Clamp)
-        frost.record(IntSize(width, height)) {
-            scale(resolution, resolution, Offset.Zero) {
-                // In the content's own size here: the copy is drawn at [resolution] of it.
-                val contentWidth = size.width / resolution
-                for ((from, to) in parts) {
-                    clipRect(0f, from, contentWidth, to) {
-                        // The canvas under the content, so the glass hides what it covers instead of showing it sharp.
-                        drawRect(canvas, Offset(0f, from), Size(contentWidth, to - from))
-                        drawLayer(content)
-                    }
-                }
-            }
+    // What one recording draws, kept here so a frame allocates nothing: the content's draw, and what the frost copies.
+    private var drawing: ContentDrawScope? = null
+    private var copied: (DrawScope.() -> Unit)? = null
+    private var top = 0f
+    private var bottom = 0f
+    private val recordContent: DrawScope.() -> Unit = { drawing?.drawContent() }
+    private val recordFrost: DrawScope.() -> Unit = {
+        scale(resolution, resolution, Offset.Zero) {
+            // In the content's own size here: the copy is drawn at [resolution] of it.
+            val width = size.width / resolution
+            val height = size.height / resolution
+            copyPart(0f, top, width)
+            if (bottom < height) copyPart(bottom, height, width)
         }
+    }
+
+    private fun DrawScope.copyPart(from: Float, to: Float, width: Float) {
+        if (to <= from) return
+        clipRect(0f, from, width, to) {
+            // The canvas under the content, so the glass hides what it covers instead of showing it sharp.
+            drawRect(canvas, Offset(0f, from), Size(width, to - from))
+            val copy = copied
+            if (copy != null) copy() else drawLayer(content)
+        }
+    }
+
+    /**
+     * Draws the content through its recording and frosts what the glass reaches; [reach] is the bottom of the top band.
+     * [copy] draws what the frost copies, in the content's coordinates, when it is not all of the content.
+     */
+    fun ContentDrawScope.drawAndFrost(source: Any?, reach: Float, copy: (DrawScope.() -> Unit)?) {
+        drawing = this
+        content.record(block = recordContent)
+        drawing = null
+        drawLayer(content)
+        onRecord?.invoke(source)
+        val height = size.height
+        val whole = whole()
+        top = if (whole) height else frostTop(height, reach + margin)
+        bottom = if (whole) height else frostBottom(height, top, bottomFrom - (origin?.y ?: 0f) - margin)
+        val width = ceil(size.width * resolution).toInt()
+        val copyHeight = ceil((if (bottom < height) height else top) * resolution).toInt()
+        if (width <= 0 || copyHeight <= 0) return
+        if (blur > 0f && frost.renderEffect == null) frost.renderEffect = BlurEffect(blur * resolution, blur * resolution, TileMode.Clamp)
+        copied = copy
+        frost.record(IntSize(width, copyHeight), recordFrost)
+        copied = null
     }
 
     override fun DrawScope.drawBackdrop(density: Density, coordinates: LayoutCoordinates?, layerBlock: (GraphicsLayerScope.() -> Unit)?) {
@@ -151,17 +169,19 @@ internal class GlassFrost(private val content: GraphicsLayer, private val frost:
         val offset = glass.positionInWindow() - content
         translate(-offset.x, -offset.y) { scale(1 / resolution, 1 / resolution, Offset.Zero) { drawLayer(frost) } }
     }
+
+    internal companion object {
+        /** Told of every recording, with its source; set by tests only. */
+        @Volatile
+        var onRecord: ((Any?) -> Unit)? = null
+    }
 }
 
-/**
- * The stretches of content, from its top, that the frost covers: the whole [height] while [whole], else from the top to
- * [top], and from [bottom] (infinite for none) to the end; within the content, empty ones left out.
- */
-internal fun frostParts(height: Float, top: Float, bottom: Float, whole: Boolean): List<Pair<Float, Float>> = when {
-    whole -> listOf(0f to height)
-    bottom.isFinite() -> listOf(0f to top, bottom to height)
-    else -> listOf(0f to top)
-}.map { (from, to) -> from.coerceIn(0f, height) to to.coerceIn(0f, height) }.filter { (from, to) -> to > from }
+/** Where the frost's top part ends in content [height]: at [top], the band's reach, within the content. */
+internal fun frostTop(height: Float, top: Float) = top.coerceIn(0f, height)
+
+/** Where the frost's bottom part starts: at [bottom] (infinite for none), not above the top part's end [top]. */
+internal fun frostBottom(height: Float, top: Float, bottom: Float) = if (bottom.isFinite()) bottom.coerceIn(top, height) else height
 
 /**
  * What a pane drew, for the glass over it ([GlassHost] panes given it as their backdrop): the stats bar for the connect
@@ -215,12 +235,13 @@ fun rememberGlassHost(live: Boolean = true): GlassHost? {
 /**
  * The content the panes show, beneath them, frosted down to [reach] from its top, where the band and the panes end. One
  * records at a time, the host's source while it is the frost's recorder (the screen on show); the others, such as a
- * screen on its way out, draw as they are. The panes must not sit inside it.
+ * screen on its way out, draw as they are. The panes must not sit inside it. [copy] draws what the frost copies, in the
+ * content's coordinates, where that is less than the content (a View screen's content without its bars).
  */
-fun Modifier.glassContent(host: GlassHost?, reach: Dp): Modifier {
+fun Modifier.glassContent(host: GlassHost?, reach: Dp, copy: (DrawScope.() -> Unit)? = null): Modifier {
     val frost = host?.frost ?: return this
     return onGloballyPositioned { if (frost.recorder() == host.source) frost.origin = it.positionInWindow() }.drawWithContent {
-        if (frost.recorder() == host.source) with(frost) { drawAndFrost(host.source, reach.toPx()) } else drawContent()
+        if (frost.recorder() == host.source) with(frost) { drawAndFrost(host.source, reach.toPx(), copy) } else drawContent()
     }
 }
 

@@ -734,9 +734,14 @@ class MainActivity :
         // Every ToolbarFragment of the activity's own manager is a destination's.
         val manager = supportFragmentManager
         for (fragment in manager.fragments) {
-            if (fragment !is ToolbarFragment || fragment.keepsAlive) continue
+            if (fragment !is ToolbarFragment) continue
             val destination = backStack.find { it.toString() == fragment.tag }
             if (destination == backStack.last()) continue
+            // One that keeps alive stays, paused as the others off screen are; the shell resumes it when it shows.
+            if (fragment.keepsAlive) {
+                manager.beginTransaction().setMaxLifecycle(fragment, Lifecycle.State.STARTED).commitNowAllowingStateLoss()
+                continue
+            }
             if (destination != null && destination !in savedScreens) manager.saveFragmentInstanceState(fragment)?.let { savedScreens[destination] = it }
             manager.beginTransaction().remove(fragment).commitNowAllowingStateLoss()
         }

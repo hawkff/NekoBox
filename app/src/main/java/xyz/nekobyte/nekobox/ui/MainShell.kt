@@ -1,6 +1,8 @@
 package xyz.nekobyte.nekobox.ui
 
 import android.content.Intent
+import android.os.Build
+import android.view.View
 import android.widget.FrameLayout
 import androidx.activity.compose.BackHandler
 import androidx.annotation.DrawableRes
@@ -45,6 +47,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.RectangleShape
+import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.drawscope.translate
+import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
@@ -77,6 +82,7 @@ import xyz.nekobyte.nekobox.ui.compose.glassContent
 import xyz.nekobyte.nekobox.ui.compose.glassSheet
 import xyz.nekobyte.nekobox.ui.compose.rememberGlassHost
 import xyz.nekobyte.nekobox.widget.glass.Glass
+import xyz.nekobyte.nekobox.widget.glass.GlassBackdropFrameLayout
 
 /** What Back does, the first that applies: close the drawer, undo the screen's own state, pop the back stack, leave. */
 enum class BackStep { DRAWER, SCREEN, POP, LEAVE }
@@ -272,7 +278,10 @@ private fun DestinationFragment(shell: MainActivity, destination: Destination) {
     // screen here, whole (its bars are View glass of its own).
     val shellGlass = LocalGlassHost.current
     val glass = remember(shellGlass, destination) { shellGlass?.recordedBy(destination) }
-    val recordsHere = shell.screenOf(destination).let { it != null && it !is ComposeToolbarFragment }
+    val screen = shell.screenOf(destination)
+    val recordsHere = screen != null && screen !is ComposeToolbarFragment
+    // The frost copies a View screen's content without its bars, as a Compose screen's (NekoScaffold) is.
+    val copy = remember(screen?.view, container) { screen?.view?.findViewById<GlassBackdropFrameLayout>(R.id.glass_content)?.let { contentOnly(it, container) } }
     CompositionLocalProvider(LocalGlassHost provides glass) {
         AndroidView(
             { context ->
@@ -281,7 +290,7 @@ private fun DestinationFragment(shell: MainActivity, destination: Destination) {
                     addView(container)
                 }
             },
-            Modifier.fillMaxSize().then(if (recordsHere) Modifier.glassContent(glass, 0.dp) else Modifier),
+            Modifier.fillMaxSize().then(if (recordsHere) Modifier.glassContent(glass, 0.dp, copy) else Modifier),
             onRelease = { it.removeAllViews() },
         )
     }
@@ -289,6 +298,24 @@ private fun DestinationFragment(shell: MainActivity, destination: Destination) {
     DisposableEffect(shell, destination, shell.hostingOf(destination)) {
         val fragment = shell.attach(destination)
         onDispose { shell.detach(destination, fragment) }
+    }
+}
+
+/**
+ * Draws [content]'s last recording (its GlassBackdrop) where it lies in [container], the destination's view: what a View
+ * screen shows beneath its bars. Nothing before it has drawn once.
+ */
+private fun contentOnly(content: GlassBackdropFrameLayout, container: View): DrawScope.() -> Unit {
+    val at = IntArray(2)
+    val origin = IntArray(2)
+    return {
+        if (Build.VERSION.SDK_INT >= 33) {
+            content.backdrop.node?.let { node ->
+                content.getLocationInWindow(at)
+                container.getLocationInWindow(origin)
+                translate((at[0] - origin[0]).toFloat(), (at[1] - origin[1]).toFloat()) { drawContext.canvas.nativeCanvas.drawRenderNode(node) }
+            }
+        }
     }
 }
 
