@@ -16,6 +16,7 @@ import android.view.MenuItem
 import android.view.View
 import android.view.ViewGroup
 import androidx.activity.addCallback
+import androidx.activity.viewModels
 import androidx.annotation.IdRes
 import androidx.appcompat.app.AlertDialog
 import androidx.compose.foundation.layout.consumeWindowInsets
@@ -35,6 +36,7 @@ import androidx.fragment.app.DialogFragment
 import androidx.fragment.app.Fragment
 import androidx.fragment.app.FragmentManager
 import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.ViewModel
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.withResumed
 import androidx.preference.PreferenceDataStore
@@ -328,8 +330,38 @@ class MainActivity :
             displayFragmentWithId(R.id.nav_tailcat)
             return
         }
-        val uri = intent.data ?: return
+        offerLink(intent)
+    }
 
+    /**
+     * The link offered now: the one that started Home or the one delivered since. It is offered until answered (the
+     * profile preview opened, or the subscription or routing question replied to), and again by a recreation before then.
+     * A delivered link waits in [OfferedLink], out of the saved state (it can carry credentials), so process death loses
+     * it; the starting one is the activity's intent and comes back with it too.
+     */
+    class OfferedLink : ViewModel() {
+        var link: Intent? = null
+    }
+
+    private val offeredLink by viewModels<OfferedLink>()
+    private var linkAnswered = false
+    private var offeringStartLink = true
+
+    private fun offerStartLink(savedInstanceState: Bundle?) {
+        linkAnswered = savedInstanceState?.getBoolean(LINK_ANSWERED) == true
+        offeringStartLink = savedInstanceState?.getBoolean(OFFERING_START_LINK) != false
+        if (linkAnswered) return
+        val link = offeredLink.link ?: intent?.takeIf { offeringStartLink && it.action == Intent.ACTION_VIEW } ?: return
+        onNewIntent(link)
+    }
+
+    private fun offerLink(link: Intent) {
+        val uri = link.data ?: return
+        if (link !== offeredLink.link) {
+            offeredLink.link = link
+            offeringStartLink = link === intent
+            linkAnswered = false
+        }
         runOnDefaultDispatcher {
             when {
                 (uri.scheme == "sn" && uri.host == "subscription") || uri.scheme == "clash" -> importSubscription(uri)
@@ -337,15 +369,6 @@ class MainActivity :
                 else -> importProfile(uri)
             }
         }
-    }
-
-    // The link that started Home is offered until it is answered: the profile preview opened, or the subscription or
-    // routing question replied to. A recreation before then, after process death too, offers it again; after, never.
-    private var startLinkAnswered = false
-
-    private fun offerStartLink(savedInstanceState: Bundle?) {
-        startLinkAnswered = savedInstanceState?.getBoolean(START_LINK_ANSWERED) == true
-        if (intent?.action == Intent.ACTION_VIEW && !startLinkAnswered) onNewIntent(intent)
     }
 
     private suspend fun importRoutingProfile(uri: Uri) {
@@ -364,7 +387,7 @@ class MainActivity :
                     }
                 }
                 .setNegativeButton(android.R.string.cancel, null)
-                .setOnDismissListener { startLinkAnswered = true }
+                .setOnDismissListener { linkAnswered = true }
                 .show()
         }
     }
@@ -423,7 +446,7 @@ class MainActivity :
                     }
                 }
                 .setNegativeButton(android.R.string.cancel, null)
-                .setOnDismissListener { startLinkAnswered = true }
+                .setOnDismissListener { linkAnswered = true }
                 .show()
         }
     }
@@ -451,7 +474,7 @@ class MainActivity :
         onMainDispatcher {
             val open = !isFinishing && !isDestroyed
             ImportPreviewActivity.launch(reviewImport, intent, open)
-            if (open) startLinkAnswered = true
+            if (open) linkAnswered = true
         }
     }
 
@@ -955,7 +978,8 @@ class MainActivity :
     override fun onSaveInstanceState(outState: Bundle) {
         super.onSaveInstanceState(outState)
         outState.putBoolean(BACKGROUND_USE_ASKED, backgroundUseAsked)
-        outState.putBoolean(START_LINK_ANSWERED, startLinkAnswered)
+        outState.putBoolean(LINK_ANSWERED, linkAnswered)
+        outState.putBoolean(OFFERING_START_LINK, offeringStartLink)
     }
 
     val connection = NekoBoxConnection(NekoBoxConnection.CONNECTION_ID_MAIN_ACTIVITY_FOREGROUND, true)
@@ -1094,7 +1118,8 @@ class MainActivity :
 }
 
 private const val BACKGROUND_USE_ASKED = "backgroundUseAsked"
-private const val START_LINK_ANSWERED = "startLinkAnswered"
+private const val LINK_ANSWERED = "linkAnswered"
+private const val OFFERING_START_LINK = "offeringStartLink"
 
 /**
  * Whether the wide swipe may start: never over an open drawer. On Home ([searchOpen] not null) a

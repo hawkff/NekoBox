@@ -1,12 +1,19 @@
 package xyz.nekobyte.nekobox.ui
 
+import android.app.Activity
+import android.app.Instrumentation
+import android.content.ClipData
 import android.content.Intent
 import android.graphics.Bitmap
+import android.graphics.Color
 import android.net.Uri
 import android.os.SystemClock
+import android.util.Base64
 import android.view.KeyEvent
+import android.view.accessibility.AccessibilityNodeInfo
 import android.widget.TextView
 import androidx.appcompat.app.AppCompatDelegate
+import androidx.appcompat.widget.PopupMenu
 import androidx.compose.ui.test.ComposeTimeoutException
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsOff
@@ -24,9 +31,13 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import androidx.test.runner.lifecycle.ActivityLifecycleMonitorRegistry
 import androidx.test.runner.lifecycle.Stage
+import com.google.zxing.BarcodeFormat
+import com.google.zxing.qrcode.QRCodeWriter
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
@@ -37,6 +48,7 @@ import xyz.nekobyte.nekobox.database.DataStore
 import xyz.nekobyte.nekobox.database.ProfileDatabase
 import xyz.nekobyte.nekobox.database.ProxyEntity
 import xyz.nekobyte.nekobox.database.ProxyGroup
+import xyz.nekobyte.nekobox.database.RoutingProfiles
 import xyz.nekobyte.nekobox.group.ImportPreview
 import xyz.nekobyte.nekobox.group.RawUpdater
 import xyz.nekobyte.nekobox.ktx.applyDefaultValues
@@ -144,6 +156,106 @@ class ImportPreviewDeviceTest {
             assertEquals(listOf("stored-$mark"), names())
             await("the waiting profiles to go") { pending.list().orEmpty().toSet() == waiting }
         }
+    }
+
+    // A subscription or routing link delivered to the running Home is offered again by a recreation before it is answered,
+    // and not after.
+    @Test
+    fun warmLinkOffersSurviveRecreationUntilAnswered() {
+        val subscriptionName = "warm-subscription-$mark"
+        val subscription = Uri.parse("sn://subscription?url=${Uri.encode("https://sub.example.invalid/$mark")}&name=${Uri.encode(subscriptionName)}")
+        val json = """{"Name":"warm-routing-$mark","DirectSites":["geosite:cn"]}"""
+        val routing = RoutingProfiles.parse("happ://routing/onadd/" + Base64.encodeToString(json.toByteArray(), Base64.NO_WRAP))!!
+        ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+            settle()
+            for ((link, shown) in listOf(subscription to subscriptionName, Uri.parse(routing.toLink()) to routing.name)) {
+                context.startActivity(Intent(Intent.ACTION_VIEW, link, context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                await("the offer of $shown") { dialogShows(shown) }
+                scenario.recreate()
+                await("the offer again after recreation") { dialogShows(shown) }
+                answer(cancel = true)
+                await("the offer to close") { !dialogShows(shown) }
+                scenario.recreate()
+                settle()
+                assertFalse(dialogShows(shown))
+            }
+        }
+        assertTrue(ProfileDatabase.groupDao.allGroups().none { it.name == subscriptionName })
+    }
+
+    // Picked QR codes with a profile and two subscriptions: the scanner, recreated by a rotation under the open preview,
+    // still opens both subscription offers after the import.
+    @Test
+    fun pickedSubscriptionsSurviveARotationUnderThePreview() {
+        val first = "picked-subscription-a-$mark"
+        val second = "picked-subscription-b-$mark"
+        fun subscription(name: String) = "sn://subscription?url=${Uri.encode("https://sub.example.invalid/$name")}&name=${Uri.encode(name)}"
+        val codes = listOf("socks5://192.0.2.35:1080#picked-$mark", subscription(first), subscription(second)).mapIndexed { index, text -> qr(text, "import-code-$index.png") }
+        try {
+            // Started on its own, not through a scenario: it is recreated under the preview and ends itself.
+            context.startActivity(Intent(context, ScannerActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+            await("the scanner") { resumed() is ScannerActivity }
+            settle()
+            val scanner = resumed() as ScannerActivity
+            val picker = object : Instrumentation.ActivityMonitor() {
+                override fun onStartActivity(intent: Intent) = if (intent.action == Intent.ACTION_GET_CONTENT) {
+                    val clip = ClipData.newRawUri(null, codes[0]).apply { codes.drop(1).forEach { addItem(ClipData.Item(it)) } }
+                    Instrumentation.ActivityResult(Activity.RESULT_OK, Intent().apply { clipData = clip })
+                } else {
+                    null
+                }
+            }
+            instrumentation.addMonitor(picker)
+            try {
+                instrumentation.runOnMainSync {
+                    val item = PopupMenu(scanner, scanner.window.decorView).apply { menuInflater.inflate(R.menu.scanner_menu, menu) }.menu.findItem(R.id.action_import_file)
+                    scanner.onOptionsItemSelected(item)
+                }
+                awaitPreview()
+            } finally {
+                instrumentation.removeMonitor(picker)
+            }
+            row("picked-$mark").assertIsOn()
+            // A rotation recreates the scanner under the preview.
+            instrumentation.runOnMainSync { scanner.recreate() }
+            await("the recreated scanner") { scanners().any { it !== scanner } }
+            awaitPreview()
+            compose.onNodeWithTag(IMPORT_CONFIRM).performClick()
+            // Both offers, the later one on top.
+            await("the second offer") { dialogShows(second) }
+            answer(cancel = true)
+            await("the first offer") { dialogShows(first) }
+            answer(cancel = true)
+            await("the scanner to end") { scanners().isEmpty() }
+            // Home, which the offers opened, closes as a scenario's would.
+            await("Home") { resumed() is MainActivity }
+            resumed()?.let { home -> instrumentation.runOnMainSync { home.finish() } }
+            assertEquals(listOf("stored-$mark", "picked-$mark"), names())
+        } finally {
+            codes.forEach { File(it.path!!).delete() }
+        }
+    }
+
+    // Every scanner alive, whatever its stage.
+    private fun scanners() = onMain {
+        Stage.values().filter { it != Stage.DESTROYED }.flatMap { ActivityLifecycleMonitorRegistry.getInstance().getActivitiesInStage(it) }.filterIsInstance<ScannerActivity>().distinct()
+    }
+
+    private fun qr(text: String, name: String): Uri {
+        val file = File(context.cacheDir, name)
+        val matrix = QRCodeWriter().encode(text, BarcodeFormat.QR_CODE, 600, 600)
+        Bitmap.createBitmap(600, 600, Bitmap.Config.ARGB_8888).apply {
+            for (x in 0 until 600) for (y in 0 until 600) setPixel(x, y, if (matrix[x, y]) Color.BLACK else Color.WHITE)
+        }.compress(Bitmap.CompressFormat.PNG, 100, file.outputStream())
+        return Uri.fromFile(file)
+    }
+
+    private fun dialogShows(text: String) = instrumentation.uiAutomation.rootInActiveWindow?.findAccessibilityNodeInfosByText(text)?.isNotEmpty() == true
+
+    // Taps the shown dialog's Cancel, or its positive button.
+    private fun answer(cancel: Boolean) {
+        val id = if (cancel) "android:id/button2" else "android:id/button1"
+        instrumentation.uiAutomation.rootInActiveWindow.findAccessibilityNodeInfosByViewId(id).single().performAction(AccessibilityNodeInfo.ACTION_CLICK)
     }
 
     // The preview of a parse with dropped sections, in the screenshot palettes, glass off and on; closed, it leaves

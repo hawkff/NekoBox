@@ -26,6 +26,8 @@ import androidx.core.content.ContextCompat
 import androidx.core.content.getSystemService
 import androidx.core.net.toUri
 import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.withResumed
 import com.google.mlkit.vision.barcode.BarcodeScanner
@@ -40,11 +42,11 @@ import xyz.nekobyte.nekobox.databinding.LayoutScannerBinding
 import xyz.nekobyte.nekobox.fmt.AbstractBean
 import xyz.nekobyte.nekobox.group.RawUpdater
 import xyz.nekobyte.nekobox.ktx.*
+import java.util.concurrent.ConcurrentLinkedQueue
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
-import java.util.concurrent.atomic.AtomicReference
 import androidx.annotation.OptIn as AndroidXOptIn
 
 class ScannerActivity : ThemedActivity() {
@@ -89,6 +91,7 @@ class ScannerActivity : ThemedActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        deferredSubscriptions = ViewModelProvider(this)[DeferredSubscriptions::class.java].links
 
         if (Build.VERSION.SDK_INT >= 25) getSystemService<ShortcutManager>()!!.reportShortcutUsed("scan")
         binding = LayoutScannerBinding.inflate(layoutInflater)
@@ -263,7 +266,7 @@ class ScannerActivity : ThemedActivity() {
                 review(found)
             } else {
                 finished.set(false)
-                onMainDispatcher { if (openDeferredSubscription()) finish() }
+                onMainDispatcher { if (openDeferredSubscriptions()) finish() }
             }
         }
     }
@@ -319,8 +322,8 @@ class ScannerActivity : ThemedActivity() {
             emptyList()
         }
     } catch (e: SubscriptionFoundException) {
-        deferredSubscription.compareAndSet(null, e.link)
-        if (!deferSubscription) onMainDispatcher { openDeferredSubscription() }
+        deferredSubscriptions.add(e.link)
+        if (!deferSubscription) onMainDispatcher { openDeferredSubscriptions() }
         emptyList()
     } catch (e: Throwable) {
         Logs.w(e)
@@ -344,14 +347,24 @@ class ScannerActivity : ThemedActivity() {
         onMainDispatcher { ImportPreviewActivity.launch(reviewImport, intent, !isFinishing && !isDestroyed) }
     }
 
-    // A picked subscription link, opened once the picked codes' profiles have been reviewed. Not kept past process death:
-    // the link can carry the subscription's credentials.
-    private val deferredSubscription = AtomicReference<String?>(null)
+    /**
+     * Subscription links from picked codes, every one in order, opened once the picked codes' profiles have been reviewed.
+     * Kept across a rotation, not past process death: a link can carry the subscription's credentials.
+     */
+    class DeferredSubscriptions : ViewModel() {
+        val links = ConcurrentLinkedQueue<String>()
+    }
 
-    private fun openDeferredSubscription(): Boolean {
-        val link = deferredSubscription.getAndSet(null) ?: return false
-        startActivity(Intent(this, MainActivity::class.java).setAction(Intent.ACTION_VIEW).setData(link.toUri()))
-        return true
+    private lateinit var deferredSubscriptions: ConcurrentLinkedQueue<String>
+
+    private fun openDeferredSubscriptions(): Boolean {
+        var opened = false
+        while (true) {
+            val link = deferredSubscriptions.poll() ?: break
+            startActivity(Intent(this, MainActivity::class.java).setAction(Intent.ACTION_VIEW).setData(link.toUri()))
+            opened = true
+        }
+        return opened
     }
 
     // A closed preview stored nothing: the camera scans again. An import ends the scanner and selects the group that took
@@ -359,7 +372,7 @@ class ScannerActivity : ThemedActivity() {
     private val reviewImport = registerForActivityResult(ImportPreviewActivity.Review()) { result ->
         if (result == null) {
             finished.set(false)
-            if (openDeferredSubscription()) finish()
+            if (openDeferredSubscriptions()) finish()
             return@registerForActivityResult
         }
         DataStore.selectedGroup = result.groupId
@@ -367,7 +380,7 @@ class ScannerActivity : ThemedActivity() {
         importedN.addAndGet(result.count)
         if (result.tailcat) importedTailcat.set(true)
         // The answer comes while the scanner starts again: it ends once back in front, as after a scan.
-        lifecycleScope.launch { withResumed { if (openDeferredSubscription()) finish() else finishImport() } }
+        lifecycleScope.launch { withResumed { if (openDeferredSubscriptions()) finish() else finishImport() } }
     }
 
     override fun onDestroy() {
