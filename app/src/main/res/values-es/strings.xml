@@ -237,7 +237,6 @@
     <string name="subscription_import">Importar suscripción</string> 
     <string name="subscription_import_message">¿Confirma que desea importar la suscripción %s? Si proviene de una fuente que no es de confianza, hacer esto puede provocar que se filtre su IP y su comportamiento.</string> 
     <string name="profile_import">Importar perfil</string> 
-    <string name="profile_import_message">¿Confirma que desea importar el perfil %s?</string> 
     <string name="clear_profiles_message">¿Estás seguro de que quieres borrar este grupo?</string> 
     <string name="select_apps">Seleccionar aplicaciones</string> 
     <string name="hysteria_obfs">Contraseña de ofuscación</string> 
