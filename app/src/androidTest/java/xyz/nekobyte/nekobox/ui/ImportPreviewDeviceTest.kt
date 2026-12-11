@@ -183,8 +183,25 @@ class ImportPreviewDeviceTest {
         assertTrue(ProfileDatabase.groupDao.allGroups().none { it.name == subscriptionName })
     }
 
+    // A link whose error is dismissed is answered: a recreated Home does not show the error again.
+    @Test
+    fun aDismissedLinkErrorDoesNotComeBack() {
+        val error = context.getString(R.string.routing_profile_import_invalid)
+        ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+            settle()
+            context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("sn://routing/not-a-profile-$mark"), context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+            await("the error") { dialogShows(error) }
+            answer(cancel = false)
+            await("the error to close") { !dialogShows(error) }
+            scenario.recreate()
+            settle()
+            assertFalse(dialogShows(error))
+        }
+    }
+
     // Picked QR codes with a profile and two subscriptions: the scanner, recreated by a rotation under the open preview,
-    // still opens both subscription offers after the import.
+    // still opens both subscription offers after the import, and Home shows them one at a time, the unanswered one again
+    // after its own recreation.
     @Test
     fun pickedSubscriptionsSurviveARotationUnderThePreview() {
         val first = "picked-subscription-a-$mark"
@@ -221,15 +238,27 @@ class ImportPreviewDeviceTest {
             await("the recreated scanner") { scanners().any { it !== scanner } }
             awaitPreview()
             compose.onNodeWithTag(IMPORT_CONFIRM).performClick()
-            // Both offers, the later one on top.
-            await("the second offer") { dialogShows(second) }
-            answer(cancel = true)
+            // One offer at a time, in order: the first, cancelled; then the second, which a recreated Home shows again until
+            // it is answered.
             await("the first offer") { dialogShows(first) }
+            assertFalse(dialogShows(second))
             answer(cancel = true)
+            await("the second offer") { dialogShows(second) }
             await("the scanner to end") { scanners().isEmpty() }
+            val home = resumed() as MainActivity
+            instrumentation.runOnMainSync { home.recreate() }
+            await("the recreated Home") { resumed().let { it is MainActivity && it !== home } }
+            await("the second offer again") { dialogShows(second) }
+            assertFalse(dialogShows(first))
+            answer(cancel = true)
+            await("the offer to close") { !dialogShows(second) }
+            val answeredHome = resumed() as MainActivity
+            instrumentation.runOnMainSync { answeredHome.recreate() }
+            await("Home recreated again") { resumed().let { it is MainActivity && it !== answeredHome } }
+            settle()
+            assertFalse(dialogShows(first) || dialogShows(second))
             // Home, which the offers opened, closes as a scenario's would.
-            await("Home") { resumed() is MainActivity }
-            resumed()?.let { home -> instrumentation.runOnMainSync { home.finish() } }
+            resumed()?.let { last -> instrumentation.runOnMainSync { last.finish() } }
             assertEquals(listOf("stored-$mark", "picked-$mark"), names())
         } finally {
             codes.forEach { File(it.path!!).delete() }

@@ -334,48 +334,69 @@ class MainActivity :
     }
 
     /**
-     * The link offered now: the one that started Home or the one delivered since. It is offered until answered (the
-     * profile preview opened, or the subscription or routing question replied to), and again by a recreation before then.
-     * A delivered link waits in [OfferedLink], out of the saved state (it can carry credentials), so process death loses
-     * it; the starting one is the activity's intent and comes back with it too.
+     * Home's link offers, oldest first: the link that started Home (once per launch) and every link delivered since. One
+     * shows at a time; each leaves the queue on its own when it is answered (the profile preview opened, its question
+     * replied to or cancelled, its error dismissed), and the next shows. A recreation shows the head again. The links stay
+     * in memory, out of the saved state (they can carry credentials), so process death loses the delivered ones; the
+     * starting one comes back with the activity's intent until it has been answered.
      */
-    class OfferedLink : ViewModel() {
-        var link: Intent? = null
+    class LinkOffers : ViewModel() {
+        class Offer(val link: Intent, val start: Boolean)
+
+        val queue = ArrayDeque<Offer>()
+        var startQueued = false
     }
 
-    private val offeredLink by viewModels<OfferedLink>()
-    private var linkAnswered = false
-    private var offeringStartLink = true
+    private val linkOffers by viewModels<LinkOffers>()
+
+    // Whether this window shows the head offer: a recreated Home shows it again.
+    private var offerShown = false
+    private var startLinkAnswered = false
 
     private fun offerStartLink(savedInstanceState: Bundle?) {
-        linkAnswered = savedInstanceState?.getBoolean(LINK_ANSWERED) == true
-        offeringStartLink = savedInstanceState?.getBoolean(OFFERING_START_LINK) != false
-        if (linkAnswered) return
-        val link = offeredLink.link ?: intent?.takeIf { offeringStartLink && it.action == Intent.ACTION_VIEW } ?: return
-        onNewIntent(link)
+        startLinkAnswered = savedInstanceState?.getBoolean(START_LINK_ANSWERED) == true
+        if (!linkOffers.startQueued) {
+            linkOffers.startQueued = true
+            val link = intent
+            if (link?.action == Intent.ACTION_VIEW && link.data != null && !startLinkAnswered) linkOffers.queue.addLast(LinkOffers.Offer(link, true))
+        }
+        showLinkOffer()
     }
 
     private fun offerLink(link: Intent) {
-        val uri = link.data ?: return
-        if (link !== offeredLink.link) {
-            offeredLink.link = link
-            offeringStartLink = link === intent
-            linkAnswered = false
+        if (link.data == null) return
+        linkOffers.queue.addLast(LinkOffers.Offer(link, false))
+        showLinkOffer()
+    }
+
+    private fun showLinkOffer() {
+        if (offerShown || isFinishing || isDestroyed) return
+        val offer = linkOffers.queue.firstOrNull() ?: return
+        val uri = offer.link.data!!
+        offerShown = true
+        val answered = {
+            linkOffers.queue.remove(offer)
+            if (offer.start) startLinkAnswered = true
+            offerShown = false
+            showLinkOffer()
         }
         runOnDefaultDispatcher {
             when {
-                (uri.scheme == "sn" && uri.host == "subscription") || uri.scheme == "clash" -> importSubscription(uri)
-                uri.scheme == "sn" && uri.host == "routing" -> importRoutingProfile(uri)
-                else -> importProfile(uri)
+                (uri.scheme == "sn" && uri.host == "subscription") || uri.scheme == "clash" -> importSubscription(uri, answered)
+                uri.scheme == "sn" && uri.host == "routing" -> importRoutingProfile(uri, answered)
+                else -> importProfile(uri, answered)
             }
         }
     }
 
-    private suspend fun importRoutingProfile(uri: Uri) {
+    // [answered] runs once the offer is answered: replied to, cancelled, or its error dismissed.
+    private suspend fun importRoutingProfile(uri: Uri, answered: () -> Unit) {
         val candidate = RoutingProfiles.parse(uri.toString())
         onMainDispatcher {
+            // A Home recreated meanwhile shows the offer itself.
+            if (isFinishing || isDestroyed) return@onMainDispatcher
             if (candidate == null) {
-                alert(getString(R.string.routing_profile_import_invalid)).show()
+                alert(getString(R.string.routing_profile_import_invalid)).apply { setOnDismissListener { answered() } }.show()
                 return@onMainDispatcher
             }
             MaterialAlertDialogBuilder(this@MainActivity).setTitle(R.string.routing_profiles)
@@ -387,7 +408,7 @@ class MainActivity :
                     }
                 }
                 .setNegativeButton(android.R.string.cancel, null)
-                .setOnDismissListener { linkAnswered = true }
+                .setOnDismissListener { answered() }
                 .show()
         }
     }
@@ -399,7 +420,8 @@ class MainActivity :
         return connection.service!!.urlTest()
     }
 
-    suspend fun importSubscription(uri: Uri) {
+    /** Asks before importing the subscription of [uri]; [answered] runs once it is replied to, cancelled or refused. */
+    suspend fun importSubscription(uri: Uri, answered: () -> Unit = {}) {
         val group: ProxyGroup
 
         val url = uri.getQueryParameter("url")
@@ -412,7 +434,7 @@ class MainActivity :
             subscription.link = url
             group.name = uri.getQueryParameter("name")
         } else {
-            val data = uri.encodedQuery.takeIf { !it.isNullOrBlank() } ?: return
+            val data = uri.encodedQuery.takeIf { !it.isNullOrBlank() } ?: return onMainDispatcher { answered() }
             try {
                 group = KryoConverters.deserialize(
                     ProxyGroup().apply { export = true },
@@ -422,7 +444,7 @@ class MainActivity :
                 }
             } catch (e: Exception) {
                 onMainDispatcher {
-                    alert(e.readableMessage).show()
+                    if (!isFinishing && !isDestroyed) alert(e.readableMessage).apply { setOnDismissListener { answered() } }.show()
                 }
                 return
             }
@@ -430,12 +452,13 @@ class MainActivity :
 
         val name = group.name.takeIf { !it.isNullOrBlank() } ?: group.subscription?.link
             ?: group.subscription?.token
-        if (name.isNullOrBlank()) return
+        if (name.isNullOrBlank()) return onMainDispatcher { answered() }
 
         group.name = group.name.takeIf { !it.isNullOrBlank() }
             ?: ("Subscription #" + System.currentTimeMillis())
 
         onMainDispatcher {
+            if (isFinishing || isDestroyed) return@onMainDispatcher
             displayFragmentWithId(R.id.nav_group)
 
             MaterialAlertDialogBuilder(this@MainActivity).setTitle(R.string.subscription_import)
@@ -446,7 +469,7 @@ class MainActivity :
                     }
                 }
                 .setNegativeButton(android.R.string.cancel, null)
-                .setOnDismissListener { linkAnswered = true }
+                .setOnDismissListener { answered() }
                 .show()
         }
     }
@@ -461,20 +484,21 @@ class MainActivity :
         }
     }
 
-    suspend fun importProfile(uri: Uri) {
+    // [answered] runs once the preview opens or the link's error is dismissed; a recreated Home offers it again otherwise.
+    private suspend fun importProfile(uri: Uri, answered: () -> Unit) {
         val intent = try {
             val profile = parseProxies(uri.toString()).getOrNull(0) ?: error(getString(R.string.no_proxies_found))
             ImportPreviewActivity.intent(this, listOf(profile))
         } catch (e: Exception) {
             onMainDispatcher {
-                alert(e.readableMessage).show()
+                if (!isFinishing && !isDestroyed) alert(e.readableMessage).apply { setOnDismissListener { answered() } }.show()
             }
             return
         }
         onMainDispatcher {
             val open = !isFinishing && !isDestroyed
             ImportPreviewActivity.launch(reviewImport, intent, open)
-            if (open) linkAnswered = true
+            if (open) answered()
         }
     }
 
@@ -978,8 +1002,7 @@ class MainActivity :
     override fun onSaveInstanceState(outState: Bundle) {
         super.onSaveInstanceState(outState)
         outState.putBoolean(BACKGROUND_USE_ASKED, backgroundUseAsked)
-        outState.putBoolean(LINK_ANSWERED, linkAnswered)
-        outState.putBoolean(OFFERING_START_LINK, offeringStartLink)
+        outState.putBoolean(START_LINK_ANSWERED, startLinkAnswered)
     }
 
     val connection = NekoBoxConnection(NekoBoxConnection.CONNECTION_ID_MAIN_ACTIVITY_FOREGROUND, true)
@@ -1118,8 +1141,7 @@ class MainActivity :
 }
 
 private const val BACKGROUND_USE_ASKED = "backgroundUseAsked"
-private const val LINK_ANSWERED = "linkAnswered"
-private const val OFFERING_START_LINK = "offeringStartLink"
+private const val START_LINK_ANSWERED = "startLinkAnswered"
 
 /**
  * Whether the wide swipe may start: never over an open drawer. On Home ([searchOpen] not null) a
