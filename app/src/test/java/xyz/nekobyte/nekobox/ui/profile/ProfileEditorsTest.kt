@@ -449,8 +449,8 @@ class ProfileEditorsTest {
         assertFalse(saved.isVLESS)
     }
 
-    // Settings stored together are merged together: the plugin's options changed here while its name changed elsewhere,
-    // or Snell taken to version 2 here while it was switched to UDP elsewhere, write nothing and say so.
+    // Settings stored together are merged together: the plugin's options changed here while it was removed elsewhere, or
+    // Snell taken to version 2 here while it was switched to UDP elsewhere, write nothing and say so.
     @Test
     fun linkedSettingsChangedOnBothSidesAreAConflict() {
         val shadowsocks = store(
@@ -462,10 +462,10 @@ class ProfileEditorsTest {
         )
         val first = open(ShadowsocksSettingsActivity::class.java, shadowsocks)
         compose.onNode(hasText(app.getString(R.string.plugin_configure)) and hasSetTextAction()).performScrollTo().performTextReplacement("obfs=tls")
-        change(shadowsocks) { (this as ShadowsocksBean).plugin = "v2ray-plugin;obfs=http" }
+        change(shadowsocks) { (this as ShadowsocksBean).plugin = "" }
         save()
         awaitConflict(first)
-        assertEquals("v2ray-plugin;obfs=http", (bean(shadowsocks) as ShadowsocksBean).plugin)
+        assertEquals("", (bean(shadowsocks) as ShadowsocksBean).plugin)
 
         val snell = store(
             SnellBean().apply {
@@ -482,6 +482,63 @@ class ProfileEditorsTest {
         awaitConflict(second)
         val stored = bean(snell) as SnellBean
         assertEquals(3 to "udp", stored.version to stored.network)
+    }
+
+    // A change here that the stored profile would drop a setting with (SSH's password for key sign-in, Mieru's MTU for
+    // TCP, a WebSocket host for plain TCP) is a conflict when that setting was changed elsewhere meanwhile: the stored bytes
+    // stay as they are. Without a change elsewhere, the same switch saves.
+    @Test
+    fun aSettingChangedElsewhereThatThisSaveWouldDropIsAConflict() {
+        class Drop(val editor: Class<out ProfileEditorActivity<*>>, val stored: AbstractBean, val title: Int, val option: String, val elsewhere: AbstractBean.() -> Unit)
+        val drops = listOf(
+            Drop(
+                SSHSettingsActivity::class.java,
+                SSHBean().apply {
+                    initializeDefaultValues()
+                    authType = SSHBean.AUTH_TYPE_PASSWORD
+                    password = "old-password"
+                },
+                R.string.hysteria_auth_type,
+                app.getString(R.string.ssh_public_key),
+            ) { (this as SSHBean).password = "new-password" },
+            // MTU 1300 elsewhere: not 1400, Mieru's default, which a profile stored without its MTU reads back as anyway.
+            Drop(
+                MieruSettingsActivity::class.java,
+                MieruBean().apply {
+                    initializeDefaultValues()
+                    protocol = "UDP"
+                    mtu = 1350
+                },
+                R.string.protocol,
+                "TCP",
+            ) { (this as MieruBean).mtu = 1300 },
+            Drop(
+                VMessSettingsActivity::class.java,
+                VMessBean().apply {
+                    initializeDefaultValues()
+                    type = "ws"
+                    host = "one.example.org"
+                },
+                R.string.network,
+                "TCP",
+            ) { (this as VMessBean).host = "two.example.org" },
+        )
+        for (drop in drops) {
+            val id = store(drop.stored)
+            val editor = open(drop.editor, id)
+            pick(drop.title, drop.option)
+            change(id, drop.elsewhere)
+            val before = bytes(id)
+            save()
+            awaitConflict(editor)
+            assertArrayEquals(drop.editor.simpleName, before, bytes(id))
+        }
+        val ssh = store(drops.first().stored)
+        val editor = open(SSHSettingsActivity::class.java, ssh)
+        pick(R.string.hysteria_auth_type, app.getString(R.string.ssh_public_key))
+        save()
+        await("the save") { editor.isFinishing }
+        assertEquals(SSHBean.AUTH_TYPE_PRIVATE_KEY, (bean(ssh) as SSHBean).authType)
     }
 
     // A new profile shows the schema's mKCP multiplier, 20, and is not changed by it: leaving asks nothing.
@@ -507,7 +564,12 @@ class ProfileEditorsTest {
 
     private fun awaitConflict(editor: ProfileEditorActivity<*>) {
         val conflict = app.getString(R.string.profile_editor_conflict)
-        await("the conflict") { editor.findViewById<TextView>(com.google.android.material.R.id.snackbar_text)?.text?.toString() == conflict }
+        fun shown() = editor.findViewById<TextView>(com.google.android.material.R.id.snackbar_text)?.text?.toString()
+        try {
+            await("the conflict") { shown() == conflict }
+        } catch (e: IllegalStateException) {
+            throw AssertionError("${editor.javaClass.simpleName}: no conflict; finishing ${editor.isFinishing}, message ${shown()}", e)
+        }
         assertFalse(editor.isFinishing)
     }
 

@@ -11,6 +11,7 @@ import android.os.Parcel
 import android.widget.TextView
 import androidx.activity.ComponentActivity
 import androidx.appcompat.app.AlertDialog
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
@@ -61,6 +62,7 @@ import xyz.nekobyte.nekobox.ui.compose.EDITOR_MORE
 import xyz.nekobyte.nekobox.ui.compose.EDITOR_SENTENCE
 import xyz.nekobyte.nekobox.ui.profile.NaiveSettingsActivity
 import xyz.nekobyte.nekobox.ui.profile.ProfileSettingsActivity
+import xyz.nekobyte.nekobox.ui.profile.SSHSettingsActivity
 import xyz.nekobyte.nekobox.ui.profile.ShadowsocksRSettingsActivity
 import xyz.nekobyte.nekobox.ui.profile.SocksSettingsActivity
 import xyz.nekobyte.nekobox.ui.profile.VMessSettingsActivity
@@ -448,8 +450,9 @@ class EditorProcessRestoreTest {
         val intent = editorIntent(SocksSettingsActivity::class.java, id)
         val save = hasContentDescription(app.getString(R.string.apply)) and hasClickAction()
 
-        // Edits the custom outbound through the menu, as the code editor would bring [json] back.
-        fun editOutbound(activity: Activity, json: String) {
+        // Edits the custom outbound through the menu, as the code editor would bring [json] back, saved, or leave it with
+        // [result] RESULT_CANCELED.
+        fun editOutbound(activity: Activity, json: String, result: Int = Activity.RESULT_OK) {
             compose.onNode(hasContentDescription(app.getString(R.string.more_options)) and hasClickAction()).performClick()
             compose.onNode(hasText(app.getString(R.string.custom_outbound_json)) and hasClickAction()).performClick()
             var request: Int? = null
@@ -460,7 +463,7 @@ class EditorProcessRestoreTest {
                 request = shadowOf(activity).nextStartedActivityForResult?.requestCode
             }
             DataStore.serverCustomOutbound = json
-            (activity as ComponentActivity).activityResultRegistry.dispatchResult(request, Activity.RESULT_OK, Intent())
+            (activity as ComponentActivity).activityResultRegistry.dispatchResult(request, result, Intent())
             shadowOf(Looper.getMainLooper()).idle()
         }
 
@@ -486,6 +489,18 @@ class EditorProcessRestoreTest {
             assertFalse(restored.get().isFinishing)
             val message = app.getString(R.string.profile_editor_custom_not_kept, app.getString(R.string.custom_outbound_json))
             assertEquals(message, restored.get().findViewById<TextView>(com.google.android.material.R.id.snackbar_text)?.text?.toString())
+
+            // Opened and left without saving: still not set again. Leaving asks, Save refuses.
+            editOutbound(restored.get(), "{\"tag\":\"not-saved\"}", Activity.RESULT_CANCELED)
+            restored.get().onBackPressedDispatcher.onBackPressed()
+            shadowOf(Looper.getMainLooper()).idle()
+            assertFalse(restored.get().isFinishing)
+            val again = ShadowDialog.getLatestDialog() as AlertDialog
+            assertEquals(app.getString(R.string.unsaved_changes_prompt), shadowOf(again).title)
+            again.getButton(DialogInterface.BUTTON_NEUTRAL).performClick()
+            compose.onNode(save).performClick()
+            shadowOf(Looper.getMainLooper()).idle()
+            assertFalse(restored.get().isFinishing)
 
             editOutbound(restored.get(), "{\"tag\":\"set-again\"}")
             compose.onNode(save).performClick()
@@ -537,6 +552,60 @@ class EditorProcessRestoreTest {
             } finally {
                 restored.pause().stop().destroy()
             }
+        }
+    }
+
+    // A change that would drop a stored setting whose value at opening is not in saved state (SSH key sign-in drops the
+    // password, a secret) cannot tell whether that setting changed elsewhere meanwhile: in a new process it asks to be
+    // made again, leaving asks and Save refuses; made again, it saves.
+    @Test
+    fun aChangeThatWouldDropASettingWithoutItsBaselineIsMadeAgain() {
+        val id = storeProfile(
+            SSHBean().apply {
+                initializeDefaultValues()
+                name = "SSH"
+                authType = SSHBean.AUTH_TYPE_PASSWORD
+                password = "stored-ssh-password"
+            },
+        )
+        val intent = editorIntent(SSHSettingsActivity::class.java, id)
+        val save = hasContentDescription(app.getString(R.string.apply)) and hasClickAction()
+        fun pickKeySignIn() {
+            compose.onNode(hasText(app.getString(R.string.hysteria_auth_type)) and hasClickAction()).performScrollTo().performClick()
+            compose.onNode(hasText(app.getString(R.string.ssh_public_key)) and SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.RadioButton)).performClick()
+            compose.waitForIdle()
+        }
+        val first = Robolectric.buildActivity(SSHSettingsActivity::class.java, intent).setup()
+        compose.waitUntil(10_000) { compose.onAllNodes(hasTestTag(EDITOR_SENTENCE)).fetchSemanticsNodes().isNotEmpty() }
+        pickKeySignIn()
+        val saved = Bundle()
+        first.saveInstanceState(saved).pause().stop().destroy()
+
+        val restored = Robolectric.buildActivity(SSHSettingsActivity::class.java, intent).setup(newProcess(saved))
+        try {
+            compose.waitUntil(10_000) { compose.onAllNodes(hasText(app.getString(R.string.profile_editor_not_kept)), useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty() }
+            restored.get().onBackPressedDispatcher.onBackPressed()
+            shadowOf(Looper.getMainLooper()).idle()
+            assertFalse(restored.get().isFinishing)
+            val dialog = ShadowDialog.getLatestDialog() as AlertDialog
+            assertEquals(app.getString(R.string.unsaved_changes_prompt), shadowOf(dialog).title)
+            dialog.getButton(DialogInterface.BUTTON_NEUTRAL).performClick()
+            compose.onNode(save).performClick()
+            shadowOf(Looper.getMainLooper()).idle()
+            assertFalse(restored.get().isFinishing)
+            assertEquals(SSHBean.AUTH_TYPE_PASSWORD, (ConfigBuilderTestEnv.io { ProfileDatabase.proxyDao.getById(id) }!!.requireBean() as SSHBean).authType)
+
+            pickKeySignIn()
+            compose.onNode(save).performClick()
+            val deadline = System.currentTimeMillis() + 10_000
+            while (!restored.get().isFinishing) {
+                check(System.currentTimeMillis() < deadline) { "the profile was never saved" }
+                shadowOf(Looper.getMainLooper()).idle()
+                Thread.sleep(10)
+            }
+            assertEquals(SSHBean.AUTH_TYPE_PRIVATE_KEY, (ConfigBuilderTestEnv.io { ProfileDatabase.proxyDao.getById(id) }!!.requireBean() as SSHBean).authType)
+        } finally {
+            restored.pause().stop().destroy()
         }
     }
 
