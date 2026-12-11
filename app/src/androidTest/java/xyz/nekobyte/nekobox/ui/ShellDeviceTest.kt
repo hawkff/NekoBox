@@ -8,9 +8,11 @@ import android.os.Build
 import android.os.SystemClock
 import android.view.KeyEvent
 import android.view.View
+import android.view.ViewGroup
 import android.view.accessibility.AccessibilityNodeInfo
 import android.widget.TextView
 import androidx.activity.BackEventCompat
+import androidx.appcompat.widget.SearchView
 import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasTestTag
@@ -206,6 +208,44 @@ class ShellDeviceTest {
         settle()
         assertFalse(searchOpen())
         assertEquals(listOf(Home, Settings), stack(scenario))
+    }
+
+    @Test
+    fun theBackGesturesPreviewShowsTheScreenUnderneathWithoutResumingIt() = launch { scenario ->
+        scenario.onActivity { it.show(Destination.Routing) }
+        settle()
+        // Home shows under the gesture, started only: what it starts on resuming waits for the Back itself.
+        gesture(scenario)
+        assertTrue("the preview shows Home", onMain(scenario) { it.supportFragmentManager.findFragmentByTag(Home.toString())?.view?.isAttachedToWindow == true })
+        assertEquals(Lifecycle.State.STARTED, homeState(scenario))
+        scenario.onActivity { it.onBackPressedDispatcher.dispatchOnBackCancelled() }
+        settle()
+        assertEquals(Lifecycle.State.STARTED, homeState(scenario))
+        assertEquals(listOf(Home, Destination.Routing), stack(scenario))
+        // Let go: Home is on top, and resumes.
+        gesture(scenario)
+        scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }
+        settle()
+        assertEquals(listOf(Home), stack(scenario))
+        assertEquals(Lifecycle.State.RESUMED, homeState(scenario))
+    }
+
+    @Test
+    fun backClosesHomesSearchWithAQueryFirst() = launch { scenario ->
+        scenario.onActivity {
+            val search = (it.currentScreen() as ConfigurationFragment).toolbar.findViewById<SearchView>(R.id.action_search)
+            search.isIconified = false
+            search.setQuery("Shell test $run", false)
+            // The keyboard put away: the search stays, with its query.
+            search.clearFocus()
+        }
+        settle()
+        assertTrue(onMain(scenario) { (it.currentScreen() as ConfigurationFragment).searchOpen })
+        assertEquals(BackStep.SCREEN, onMain(scenario) { it.backStep })
+        back(scenario)
+        assertFalse("the search stays", onMain(scenario) { (it.currentScreen() as ConfigurationFragment).searchOpen })
+        assertEquals(listOf(Home), stack(scenario))
+        assertEquals("the task left", Lifecycle.State.RESUMED, scenario.state)
     }
 
     @Test
@@ -419,6 +459,10 @@ class ShellDeviceTest {
                 scenario.onActivity { it.show(Settings) }
                 settle()
                 assertFalse(onMain(scenario) { it.bottomRoom.orbShown })
+                // Home's list, going, settles its scroll and asks for the button late: not over Settings.
+                scenario.onActivity { it.showFab() }
+                settle()
+                assertFalse("a late scroll showed the button over Settings", onMain(scenario) { it.bottomRoom.orbShown })
                 // It keeps its place, with no action and no focus.
                 compose.onNodeWithTag(ORB, useUnmergedTree = true).assertExists()
                 assertTrue("the hidden button takes a click", compose.onAllNodes(hasTestTag(ORB) and hasClickAction(), useUnmergedTree = true).fetchSemanticsNodes().isEmpty())
@@ -605,7 +649,17 @@ class ShellDeviceTest {
         settle()
     }
 
-    private fun hubComposed() = compose.onAllNodes(hasTestTag(DIAGNOSTICS_HUB)).fetchSemanticsNodes().isNotEmpty()
+    // The hub's screen in the window, drawn. Not through the Compose rule: a preview is not resumed, and the rule reads
+    // resumed screens only.
+    private fun hubComposed() = InstrumentationRegistry.getInstrumentation().let { instrumentation ->
+        var shown = false
+        instrumentation.runOnMainSync {
+            val activity = ActivityLifecycleMonitorRegistry.getInstance().getActivitiesInStage(Stage.RESUMED).filterIsInstance<MainActivity>().firstOrNull()
+            val hub = activity?.supportFragmentManager?.findFragmentByTag(Diagnostics.toString())?.view as? ViewGroup
+            shown = hub != null && hub.isAttachedToWindow && hub.width > 0 && hub.childCount > 0
+        }
+        shown
+    }
 
     private fun homeState(scenario: ActivityScenario<MainActivity>) = onMain(scenario) { it.supportFragmentManager.findFragmentByTag(Home.toString())?.lifecycle?.currentState }
 

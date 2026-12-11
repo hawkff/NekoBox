@@ -35,6 +35,11 @@ class SettingsPagesTest {
 
     private fun find(query: String, locale: Locale) = matchSettings(readSettingsSearchEntries(RuntimeEnvironment.getApplication()), query, locale).map { it.key ?: it.pageKey }
 
+    // A screen of its own, not a page: found by its row, opened through it.
+    @Test
+    @Config(sdk = [35])
+    fun localApiIsFoundByItsRow() = assertEquals(LOCAL_API, find("local api", Locale.ENGLISH).first())
+
     @Test
     @Config(sdk = [35])
     fun splitTunnelingFindsItsRowFirstAndRoutingOptionsTheirPage() {

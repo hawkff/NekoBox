@@ -145,6 +145,10 @@ class BottomRoomState(private val activity: MainActivity) {
         private set
     var orbTop = Float.POSITIVE_INFINITY
         private set
+
+    /** How far the button is down from where it stands with the bar shown: the bar's slide, up to its resting place. */
+    var orbSlide = 0f
+        private set
     var orbVisible = true
         private set
 
@@ -240,11 +244,12 @@ class BottomRoomState(private val activity: MainActivity) {
         }
     }
 
-    internal fun placed(statsTop: Float, statsSlide: Float, orbTop: Float, orbVisible: Boolean) {
-        if (statsTop == this.statsTop && statsSlide == this.statsSlide && orbTop == this.orbTop && orbVisible == this.orbVisible) return
+    internal fun placed(statsTop: Float, statsSlide: Float, orbTop: Float, orbSlide: Float, orbVisible: Boolean) {
+        if (statsTop == this.statsTop && statsSlide == this.statsSlide && orbTop == this.orbTop && orbSlide == this.orbSlide && orbVisible == this.orbVisible) return
         this.statsTop = statsTop
         this.statsSlide = statsSlide
         this.orbTop = orbTop
+        this.orbSlide = orbSlide
         this.orbVisible = orbVisible
         onPlaced()
     }
@@ -294,7 +299,8 @@ internal fun BottomRoom(room: BottomRoomState, glass: GlassHost?, onConnect: () 
         val orbPlaced = orb.measure(Constraints.fixed(size, size))
         val height = barPlaced.height + rise.roundToInt()
         layout(constraints.maxWidth, height) {
-            val orbAt = min(slide, height - (nav + ORB_REST).toPx() - size)
+            val rest = height - (nav + ORB_REST).toPx() - size
+            val orbAt = min(slide, rest)
             barPlaced.place(0, (rise + slide).roundToInt())
             orbPlaced.place((constraints.maxWidth - size) / 2, orbAt.roundToInt())
             // Told where they are as placed, in the frame that shows them there.
@@ -306,9 +312,20 @@ internal fun BottomRoom(room: BottomRoomState, glass: GlassHost?, onConnect: () 
                 away -> Float.POSITIVE_INFINITY
                 else -> top + rise + slide
             }
-            room.placed(top + rise + slide, slide, top + orbAt, orbVisible)
+            room.placed(top + rise + slide, slide, top + orbAt, orbAt - min(0f, rest), orbVisible)
         }
     }
+}
+
+/**
+ * The highest top of the docks shown in full, from the window's [bottom]: the stats bar back by its slide and the button
+ * by its own, which stops at its resting place. A dock not on show has an infinite top.
+ */
+internal fun shownDockTop(bottom: Float, statsTop: Float, statsSlide: Float, orbTop: Float, orbSlide: Float): Float {
+    var top = bottom
+    if (statsTop.isFinite()) top = min(top, statsTop - statsSlide)
+    if (orbTop.isFinite()) top = min(top, orbTop - orbSlide)
+    return top
 }
 
 @Composable

@@ -299,6 +299,9 @@ private fun DestinationFragment(shell: MainActivity, destination: Destination) {
         val fragment = shell.attach(destination)
         onDispose { shell.detach(destination, fragment) }
     }
+    // Previewed under the top by the Back gesture it is only started; it resumes once it is on top.
+    val onTop = shell.backStack.last() == destination
+    LaunchedEffect(onTop) { if (onTop) shell.resumeOnTop(destination) }
 }
 
 /**

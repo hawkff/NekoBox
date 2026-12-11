@@ -143,7 +143,8 @@ class MainActivity :
     // place in the window is its anchor's.
     override val fabView get() = binding.orbAnchor
     override fun showFab() {
-        bottomRoom.orbShown = true
+        // Only where it belongs: a list that leaves the screen can still ask for it once its scroll settles.
+        if (bottomBarOn(backStack.last())) bottomRoom.orbShown = true
     }
     override fun hideFab() {
         bottomRoom.orbShown = false
@@ -677,13 +678,24 @@ class MainActivity :
         val manager = supportFragmentManager
         // A restored screen that rebuilds its view (Home) does so first, so the view it ends with finds its container.
         manager.executePendingTransactions()
+        // Under the top, as the Back gesture previews it, a screen is shown but not resumed: what it would start on
+        // resuming (a dialog, a request) waits until Back goes there (resumeOnTop).
+        val state = if (destination == backStack.last()) Lifecycle.State.RESUMED else Lifecycle.State.STARTED
         val fragment = addedFragment(destination)?.also {
-            manager.beginTransaction().setMaxLifecycle(it, Lifecycle.State.RESUMED).commitNowAllowingStateLoss()
-        } ?: addFragment(destination, Lifecycle.State.RESUMED)
+            manager.beginTransaction().setMaxLifecycle(it, state).commitNowAllowingStateLoss()
+        } ?: addFragment(destination, state)
         // A restored fragment made its view before its container came.
         manager.onContainerAvailable(containerOf(destination))
         shown[destination] = fragment
         return fragment
+    }
+
+    /** [destination] shows on top of the back stack now, as after a Back that went to it: it resumes. */
+    internal fun resumeOnTop(destination: Destination) {
+        val fragment = shown[destination] ?: return
+        val manager = supportFragmentManager
+        if (manager.isStateSaved || !fragment.isAdded || destination != backStack.last()) return
+        manager.beginTransaction().setMaxLifecycle(fragment, Lifecycle.State.RESUMED).commitNowAllowingStateLoss()
     }
 
     /**
@@ -777,6 +789,9 @@ class MainActivity :
 
     /** The fragment of [destination], a screen that keeps alive: the one added, else one built now, paused off screen. */
     private fun keptFragment(destination: Destination) = addedFragment(destination) ?: addFragment(destination, Lifecycle.State.STARTED)
+
+    /** Whether the connect button and the stats bar show over [destination]: Home's, and every screen's when the user wants them. */
+    private fun bottomBarOn(destination: Destination) = destination == Destination.Home || destination == Destination.Proxies || DataStore.showBottomBar
 
     /** The connect button and the stats bar show on Home, and on every screen while the user wants them there. */
     private fun fitBottomBar(destination: Destination) {
@@ -945,15 +960,9 @@ class MainActivity :
         // lists keep room for the latter, so it does not change while the stats bar slides away (the button cradled in
         // it moves along). A stats bar put away on purpose (Home only, not connected) takes no room.
         val returns = bottomRoom.statsAllowed && bottomRoom.hideOnScroll
-        val slide = if (returns) bottomRoom.statsSlide else 0f
-        var now = bottom.toFloat()
-        var shown = bottom.toFloat()
-        val docks = listOfNotNull(bottomRoom.statsTop, bottomRoom.orbTop.takeIf { bottomRoom.orbVisible })
-        for (top in docks) {
-            if (!top.isFinite()) continue
-            now = minOf(now, top)
-            shown = minOf(shown, top - slide)
-        }
+        val orbTop = if (bottomRoom.orbVisible) bottomRoom.orbTop else Float.POSITIVE_INFINITY
+        val now = shownDockTop(bottom.toFloat(), bottomRoom.statsTop, 0f, orbTop, 0f)
+        val shown = if (returns) shownDockTop(bottom.toFloat(), bottomRoom.statsTop, bottomRoom.statsSlide, orbTop, bottomRoom.orbSlide) else now
         val shift = now - bar.bottom
         if (bar.translationY != shift) bar.translationY = shift
         applyBarReach.value = if (bar.height > 0) (binding.coordinator.height - shown).roundToInt() + bar.height else 0

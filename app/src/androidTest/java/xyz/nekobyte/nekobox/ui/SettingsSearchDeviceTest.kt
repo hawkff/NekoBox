@@ -85,6 +85,19 @@ class SettingsSearchDeviceTest {
     }
 
     @Test
+    fun theSearchFindsLocalApiAndOpensItsScreen() = settings { scenario ->
+        openSearch()
+        val title = context.getString(R.string.menu_api)
+        search.performTextInput(title)
+        compose.onAllNodes(inList(title))[0].performClick()
+        compose.waitForIdle()
+        instrumentation.waitForIdleSync()
+        var stack = emptyList<Destination>()
+        scenario.onActivity { stack = it.backStack.toList() }
+        assertEquals(listOf(Destination.Home, Destination.Settings, Destination.LocalApi), stack)
+    }
+
+    @Test
     fun clearingTheSearchKeepsTheHubInPlaceAndAPageOpenedWhileItIsOpenTakesOneBack() = settings { scenario ->
         val hub = SettingsPages.hub(context)
         val last = hub.last().title

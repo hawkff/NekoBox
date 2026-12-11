@@ -29,6 +29,9 @@ import androidx.appcompat.widget.PopupMenu
 import androidx.appcompat.widget.SearchView
 import androidx.appcompat.widget.Toolbar
 import androidx.appcompat.widget.TooltipCompat
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.core.net.toUri
 import androidx.core.view.MenuCompat
 import androidx.core.view.doOnPreDraw
@@ -2118,7 +2121,15 @@ open class ConfigurationFragment @JvmOverloads constructor(
     // A sideways swipe moves between the groups, except in the profile picker and while searching.
     private fun updatePaging() {
         if (::groupPager.isInitialized) groupPager.isUserInputEnabled = !select && !searchOpen
+        searchBackStep = searchOpen
     }
+
+    // Compose state, so the main window knows ahead that Back closes the search, and its gesture previews only that.
+    private var searchBackStep by mutableStateOf(false)
+
+    override val hasBackStep get() = searchBackStep
+
+    override fun onBackPressed() = closeSearch()
 
     /** Closes the search if it is open; false when it was not. */
     fun closeSearch(): Boolean {

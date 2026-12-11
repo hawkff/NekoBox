@@ -211,12 +211,14 @@ class SettingsFragment : ComposeToolbarFragment() {
         const val HUB = "hub"
         const val RESULTS = "results"
         const val EDITING = "editing"
-        const val LOCAL_API = "local_api"
         const val ADVANCED = "screen_advanced"
         const val ENTER = 220
         const val EXIT = 150
     }
 }
+
+/** The Settings row of Local API, a screen of its own: its controls act at once, they are not settings of a page. */
+internal const val LOCAL_API = "local_api"
 
 /** Test tags: the list on show (hub, page or results) and the search field. */
 const val SETTINGS_LIST = "settings_list"
