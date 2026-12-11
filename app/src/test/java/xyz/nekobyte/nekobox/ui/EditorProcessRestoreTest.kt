@@ -42,6 +42,7 @@ import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.shadows.ShadowDialog
 import xyz.nekobyte.nekobox.GroupType
+import xyz.nekobyte.nekobox.Key
 import xyz.nekobyte.nekobox.R
 import xyz.nekobyte.nekobox.database.DataStore
 import xyz.nekobyte.nekobox.database.ProfileDatabase
@@ -254,6 +255,108 @@ class EditorProcessRestoreTest {
         } finally {
             restored.pause().stop().destroy()
         }
+    }
+
+    // The WebDAV settings keep their draft but for the password, and write nothing before Save: in a new process the
+    // login name typed survives, the password is the stored one again and asks to be entered, and Save waits for it.
+    @Test
+    fun webdavSettingsKeepTheirDraftButNotThePassword() {
+        DataStore.configurationStore.putStrings(mapOf(Key.WEBDAV_SERVER to "https://dav.example.org", Key.WEBDAV_USERNAME to "stored-user", Key.WEBDAV_PASSWORD to "stored-secret"))
+        val stored = { DataStore.configurationStore.getStrings(WebDAVEndpoint.KEYS) }
+        val user = hasText(app.getString(R.string.webdav_username)) and hasSetTextAction()
+        val password = hasText(app.getString(R.string.webdav_password)) and hasSetTextAction()
+        val save = hasContentDescription(app.getString(R.string.apply)) and hasClickAction()
+        val first = Robolectric.buildActivity(WebDAVSettingsActivity::class.java).setup()
+        compose.waitUntil(10_000) { compose.onAllNodes(user and hasText("stored-user")).fetchSemanticsNodes().isNotEmpty() }
+        compose.onNode(user).performTextReplacement("typed-user")
+        compose.onNode(password).performTextReplacement("typed-secret")
+        compose.waitForIdle()
+        assertEquals("stored-user", stored()[Key.WEBDAV_USERNAME])
+
+        val saved = Bundle()
+        first.saveInstanceState(saved).pause().stop().destroy()
+        val state = newProcess(saved)
+        assertFalse("no password in the saved state", state.holds("typed-secret") || state.holds("stored-secret"))
+
+        val restored = Robolectric.buildActivity(WebDAVSettingsActivity::class.java).setup(state)
+        compose.waitUntil(10_000) { compose.onAllNodes(user and hasText("typed-user")).fetchSemanticsNodes().isNotEmpty() }
+        compose.onNode(hasText(app.getString(R.string.profile_editor_not_kept))).assertExists()
+        compose.onNode(save).performClick()
+        compose.waitForIdle()
+        assertEquals("stored-user", stored()[Key.WEBDAV_USERNAME])
+        compose.onNode(password).performTextReplacement("entered-secret")
+        compose.onNode(save).performClick()
+        compose.waitUntil(10_000) { stored()[Key.WEBDAV_PASSWORD] == "entered-secret" }
+        assertEquals("typed-user", stored()[Key.WEBDAV_USERNAME])
+        // The screen closes once the save has reported back on the main thread.
+        val reported = System.currentTimeMillis() + 10_000
+        while (!restored.get().isFinishing) {
+            check(System.currentTimeMillis() < reported) { "the screen never closed" }
+            shadowOf(Looper.getMainLooper()).idle()
+            Thread.sleep(10)
+        }
+    }
+
+    // A WebDAV draft restored after the stored endpoint changed (A to B) never takes B's password: Test waits for the
+    // password to be entered, then checks A's server with it, and Save reports the change instead of writing.
+    @Test
+    fun webdavDraftRestoredAfterTheEndpointChangedNeverUsesTheNewPassword() {
+        val a = mapOf(Key.WEBDAV_SERVER to "https://a.example/dav", Key.WEBDAV_USERNAME to "a-user", Key.WEBDAV_PASSWORD to "a-secret", Key.WEBDAV_PATH to null)
+        val b = mapOf(Key.WEBDAV_SERVER to "https://b.example/dav", Key.WEBDAV_USERNAME to "b-user", Key.WEBDAV_PASSWORD to "b-secret", Key.WEBDAV_PATH to null)
+        DataStore.configurationStore.putStrings(a)
+        val stored = { DataStore.configurationStore.getStrings(WebDAVEndpoint.KEYS) }
+        val user = hasText(app.getString(R.string.webdav_username)) and hasSetTextAction()
+        val password = hasText(app.getString(R.string.webdav_password)) and hasSetTextAction()
+        val first = Robolectric.buildActivity(WebDAVSettingsActivity::class.java).setup()
+        compose.waitUntil(10_000) { compose.onAllNodes(user and hasText("a-user")).fetchSemanticsNodes().isNotEmpty() }
+        compose.onNode(user).performTextReplacement("edited-user")
+        compose.waitForIdle()
+        val saved = Bundle()
+        first.saveInstanceState(saved).pause().stop().destroy()
+        DataStore.configurationStore.putStrings(b)
+
+        val restored = Robolectric.buildActivity(WebDAVSettingsActivity::class.java).setup(newProcess(saved))
+        compose.waitUntil(10_000) { compose.onAllNodes(user and hasText("edited-user")).fetchSemanticsNodes().isNotEmpty() }
+        val activity = restored.get()
+        assertEquals("Test waits for the password", null, activity.endpointToTest())
+        compose.onNode(password).performTextReplacement("typed-secret")
+        compose.waitForIdle()
+        val tested = activity.endpointToTest()!!
+        assertEquals("https://a.example/dav", tested[Key.WEBDAV_SERVER])
+        assertEquals("typed-secret", tested[Key.WEBDAV_PASSWORD])
+        compose.onNode(hasContentDescription(app.getString(R.string.apply)) and hasClickAction()).performClick()
+        val settled = System.currentTimeMillis() + 1_000
+        while (System.currentTimeMillis() < settled) {
+            shadowOf(Looper.getMainLooper()).idle()
+            Thread.sleep(10)
+        }
+        assertEquals(b, stored())
+        assertFalse(activity.isFinishing)
+    }
+
+    // A server address with a login in it and an oversized value stay out of the WebDAV draft's saved state and ask to be
+    // entered again; Test waits for them.
+    @Test
+    fun webdavDraftKeepsLoginsAndOversizedValuesOutOfTheSavedState() {
+        DataStore.configurationStore.putStrings(mapOf(Key.WEBDAV_SERVER to "https://dav.example.org", Key.WEBDAV_USERNAME to "stored-user", Key.WEBDAV_PASSWORD to "stored-secret"))
+        val server = hasText(app.getString(R.string.webdav_server)) and hasSetTextAction()
+        val path = hasText(app.getString(R.string.webdav_path)) and hasSetTextAction()
+        val long = "p".repeat(40_000)
+        val first = Robolectric.buildActivity(WebDAVSettingsActivity::class.java).setup()
+        compose.waitUntil(10_000) { compose.onAllNodes(server and hasText("https://dav.example.org")).fetchSemanticsNodes().isNotEmpty() }
+        compose.onNode(server).performTextReplacement("https://me:login-secret@dav.example.org")
+        compose.onNode(path).performTextReplacement(long)
+        compose.waitForIdle()
+        val saved = Bundle()
+        first.saveInstanceState(saved).pause().stop().destroy()
+        val state = newProcess(saved)
+        assertFalse("no login in the saved state", state.holds("login-secret"))
+        assertFalse("no oversized value in the saved state", state.holds(long))
+
+        val restored = Robolectric.buildActivity(WebDAVSettingsActivity::class.java).setup(state)
+        compose.waitUntil(10_000) { compose.onAllNodes(hasText(app.getString(R.string.profile_editor_not_kept))).fetchSemanticsNodes().size == 2 }
+        compose.onNode(server and hasText("https://dav.example.org")).assertExists()
+        assertEquals(null, restored.get().endpointToTest())
     }
 
     // The saved state as a new process gets it: written out and read back. The group editor's links stay in the memory

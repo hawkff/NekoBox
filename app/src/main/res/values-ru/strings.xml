@@ -983,7 +983,6 @@
     <string name="auto_select">Автоматический выбор</string>
     <string name="auto_select_active">В этой группе включён автоматический выбор. Чтобы выбрать участника вручную, выключите его в настройках группы.</string>
     <string name="auto_select_sum">Направлять трафик через участника с наименьшей задержкой по проверке соединения и переключаться, если он перестаёт работать или восстанавливается более быстрый. Пока включено, ручной выбор в этой группе недоступен.</string>
-    <string name="webdav_test_wait">Подождите немного и повторите попытку</string>
     <string name="amneziawg_31">AmneziaWG 3.1</string>
     <string name="amneziawg_header_protection_key">Ключ защиты заголовков</string>
     <string name="amneziawg_content_padding">Дополнение содержимого</string>
