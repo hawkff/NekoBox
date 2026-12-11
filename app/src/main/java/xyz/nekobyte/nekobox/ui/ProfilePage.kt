@@ -67,6 +67,9 @@ interface PageHost {
     fun selectedProfile(): Long
     fun isRunningProfile(profileId: Long): Boolean
     fun isConnectingProfile(profileId: Long): Boolean
+
+    /** A removal's Undo ran out or was taken: feedback held back for it may show now. */
+    fun undoEnded() = Unit
 }
 
 /** A row of a page: a section's header or a profile. [key] is a header's negative id, a profile's id, or a Recent row's. */
@@ -110,6 +113,8 @@ data class ProfileRow(
     override val key: Long,
     val id: Long,
     val name: String,
+    // The profile's whole name, which a screen reader hears where a line shows a short label.
+    val spokenName: String,
     val favorite: Boolean,
     val type: String?,
     val details: String,
@@ -592,6 +597,7 @@ internal class ProfilePage(
             key = key,
             id = profile.id,
             name = label ?: profile.displayName(),
+            spokenName = profile.displayName(),
             favorite = favorite,
             type = if (line) null else ProfileWords.connection(profile),
             details = details,
@@ -634,41 +640,26 @@ internal class ProfilePage(
         val moved = rows[from] as? ProfileRow ?: return false
         val other = rows[target] as? ProfileRow ?: return false
         if (!sameSection(moved, other)) return false
-        val sectioned = rows.any { it is HeaderRow }
         val profiles = rows.map { (it as? ProfileRow)?.let { row -> masterProfiles[row.id] } }
         // A profile removed meanwhile is still on show until the drop: such a move is not made.
         val path = if (from < target) from..target else target..from
         if (path.any { profiles[it] == null }) return false
-        if (layout == GroupLayout.TWO_COLUMNS && !sectioned) {
-            // The whole list is numbered again in its new order.
-            val list = rows.toMutableList().apply { add(target, removeAt(from)) }
-            if (profiles.any { it == null }) return false
-            list.forEachIndexed { index, row ->
-                val profile = masterProfiles[(row as ProfileRow).id] ?: return@forEachIndexed
-                val order = index + 1L
-                if (profile.userOrder != order) {
-                    profile.userOrder = order
-                    updated[profile.id] = order
-                }
-            }
-            rows = list
-        } else {
-            // The moved rows trade their orders, which leaves rows folded away in place.
-            val step = if (from < target) 1 else -1
-            var previous = profiles[from]!!.userOrder
-            var i = from
-            while (i != target) {
-                val next = profiles[i + step]!!
-                val order = next.userOrder
-                next.userOrder = previous
-                updated[next.id] = previous
-                previous = order
-                i += step
-            }
-            profiles[from]!!.userOrder = previous
-            updated[profiles[from]!!.id] = previous
-            rows = rows.toMutableList().apply { add(target, removeAt(from)) }
+        // The moved rows trade their orders, in every layout: profiles the list does not show (folded away, or Tailcat's on
+        // Home) keep theirs, so no two profiles end up with one order.
+        val step = if (from < target) 1 else -1
+        var previous = profiles[from]!!.userOrder
+        var i = from
+        while (i != target) {
+            val next = profiles[i + step]!!
+            val order = next.userOrder
+            next.userOrder = previous
+            updated[next.id] = previous
+            previous = order
+            i += step
         }
+        profiles[from]!!.userOrder = previous
+        updated[profiles[from]!!.id] = previous
+        rows = rows.toMutableList().apply { add(target, removeAt(from)) }
         masterIds.sortBy { masterProfiles[it]?.userOrder ?: Long.MAX_VALUE }
         return true
     }
@@ -682,9 +673,16 @@ internal class ProfilePage(
         if (orders.isEmpty()) {
             if (submitAfterDrag) submit()
             submitAfterDrag = false
+            // A read that came during the drag was held back: read again, also after a drop that moved nothing.
+            if (readAfterDrag) {
+                readAfterDrag = false
+                scope.launch { reloadProfiles() }
+            }
             return
         }
         submitAfterDrag = false
+        // The write below reads the list again.
+        readAfterDrag = false
         // One write after another, in the order of the drops; a failed one does not stop the next.
         val previous = writes
         writes = runOnDefaultDispatcher {
@@ -699,6 +697,7 @@ internal class ProfilePage(
     }
 
     private var writes: Job? = null
+    private var readAfterDrag = false
 
     /** Takes [profileId] off the list while its removal waits for Undo; its place and profile, or null. */
     fun removeById(profileId: Long): Pair<Int, ProxyEntity>? {
@@ -715,6 +714,7 @@ internal class ProfilePage(
     }
 
     override fun undo(actions: List<Pair<Int, ProxyEntity>>) {
+        host.undoEnded()
         reloadGeneration.incrementAndGet()
         for ((_, item) in actions) {
             pendingRemovalIds.remove(item.id)
@@ -726,6 +726,7 @@ internal class ProfilePage(
     }
 
     override fun commit(actions: List<Pair<Int, ProxyEntity>>) {
+        host.undoEnded()
         val profiles = actions.map { it.second }
         val profileIds = profiles.map { it.id }
         if (isFavorites) {
@@ -757,8 +758,11 @@ internal class ProfilePage(
             masterProfiles.values.sortedBy { order[it.id] ?: Int.MAX_VALUE }
         } else {
             when (group.order) {
-                GroupOrder.BY_NAME -> masterProfiles.values.sortedBy { it.displayName() }
-                GroupOrder.BY_DELAY -> masterProfiles.values.sortedBy { if (it.status == 1) it.ping else 114514 }
+                // Ties keep the group's own order.
+                GroupOrder.BY_NAME -> masterProfiles.values.sortedWith(compareBy({ it.displayName() }, { it.userOrder }))
+
+                GroupOrder.BY_DELAY -> masterProfiles.values.sortedWith(compareBy({ if (it.status == 1) it.ping else 114514 }, { it.userOrder }))
+
                 else -> masterProfiles.values.sortedBy { it.userOrder }
             }
         }
@@ -902,8 +906,12 @@ internal class ProfilePage(
             read
         }
         onMainDispatcher {
-            // A drag under way moves the rows on show; its drop reads the list again.
-            if (disposed || dragging || generation != reloadGeneration.get()) return@onMainDispatcher
+            if (disposed || generation != reloadGeneration.get()) return@onMainDispatcher
+            // A drag under way moves the rows on show: the read waits, and its drop reads again.
+            if (dragging) {
+                readAfterDrag = true
+                return@onMainDispatcher
+            }
             batching?.cancel()
             masterProfiles.clear()
             for (profile in profiles) if (profile.id !in pendingRemovalIds && host.offers(profile)) masterProfiles[profile.id] = profile
@@ -911,9 +919,11 @@ internal class ProfilePage(
             sortMaster()
             val first = !loaded
             loaded = true
+            // A jump asked for before the first read (a search result) is shown by it, instead of the selection.
+            val jumped = pendingScrollId != 0L
             submit()
             // The open page shows its selected profile at first, unless its section is folded; others start at the top.
-            if (first) {
+            if (first && !jumped) {
                 val selected = host.selectedItemId ?: host.selectedProfile()
                 val index = indexOf(selected)
                 if (index >= 0) scrollRequest = ScrollRequest(withHeader(rows, index), animate = false)

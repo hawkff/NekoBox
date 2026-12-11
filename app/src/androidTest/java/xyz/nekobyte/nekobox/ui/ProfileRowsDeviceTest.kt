@@ -25,6 +25,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -41,11 +42,13 @@ import xyz.nekobyte.nekobox.NekoBox
 import xyz.nekobyte.nekobox.R
 import xyz.nekobyte.nekobox.bg.BaseService
 import xyz.nekobyte.nekobox.database.DataStore
+import xyz.nekobyte.nekobox.database.GroupManager
 import xyz.nekobyte.nekobox.database.ProfileDatabase
 import xyz.nekobyte.nekobox.database.ProxyEntity
 import xyz.nekobyte.nekobox.database.ProxyGroup
 import xyz.nekobyte.nekobox.fmt.hysteria.HysteriaBean
 import xyz.nekobyte.nekobox.fmt.socks.SOCKSBean
+import xyz.nekobyte.nekobox.fmt.tailcat.TailcatBean
 import xyz.nekobyte.nekobox.ktx.applyDefaultValues
 import xyz.nekobyte.nekobox.ui.profile.ProfileSettingsActivity
 import xyz.nekobyte.nekobox.ui.profile.SocksSettingsActivity
@@ -156,6 +159,88 @@ class ProfileRowsDeviceTest {
         var message: String? = null
         scenario.onActivity { message = it.findViewById<TextView>(com.google.android.material.R.id.snackbar_text)?.text?.toString() }
         message == context.getString(R.string.action_export_msg)
+    }
+
+    // Two columns trade orders as one column does: a profile Home does not show (Tailcat) keeps its order, so no two
+    // profiles end up with the same one.
+    @Test
+    fun aMoveInTwoColumnsLeavesAHiddenProfilesOrder() {
+        DataStore.groupLayoutMode = GroupLayout.TWO_COLUMNS
+        val mixed = ProfileDatabase.groupDao.createGroup(ProxyGroup(name = "Row test mixed $run", userOrder = 1_000_002L))
+        fun socks(name: String, order: Long) = ProfileDatabase.proxyDao.addProxy(
+            ProxyEntity(groupId = mixed, userOrder = order).putBean(
+                SOCKSBean().applyDefaultValues().apply {
+                    this.name = name
+                    serverAddress = "192.0.2.${order + 10}"
+                    serverPort = 1080
+                },
+            ),
+        )
+        val a = socks("Row test A $run", 1L)
+        val tailcat = ProfileDatabase.proxyDao.addProxy(
+            ProxyEntity(groupId = mixed, userOrder = 2L).putBean(
+                TailcatBean().apply {
+                    name = "Row test Tailcat $run"
+                    // Fictional: the alphabet and length of an address, nothing more.
+                    address = "tcEXAMPLEonlyNOTaREALaddress" + "A".repeat(64)
+                    initializeDefaultValues()
+                },
+            ),
+        )
+        val b = socks("Row test B $run", 3L)
+        DataStore.selectedGroup = mixed
+        try {
+            ActivityScenario.launch(MainActivity::class.java).use {
+                settle()
+                awaitCard("Row test B $run")
+                val up = compose.onNode(card("Row test B $run")).fetchSemanticsNode().config[SemanticsActions.CustomActions].single { it.label == context.getString(R.string.move_up) }
+                compose.runOnUiThread { assertTrue(up.action()) }
+                settle()
+                val orders = ProfileDatabase.proxyDao.getByGroup(mixed).associate { it.id to it.userOrder }
+                assertEquals(2L, orders[tailcat])
+                assertEquals(3, orders.values.toSet().size)
+                assertTrue("B before A: $orders", orders.getValue(b) < orders.getValue(a))
+            }
+        } finally {
+            ProfileDatabase.proxyDao.deleteAll(mixed)
+            ProfileDatabase.groupDao.deleteById(mixed)
+        }
+    }
+
+    // A read of the list that lands while a row is held (a subscription update ends) shows once the row is let go, also
+    // when it did not move.
+    @Test
+    fun aReadDuringAHoldShowsAfterTheDrop() {
+        ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+            settle()
+            awaitCard(names[0])
+            lateinit var page: ProfilePage
+            scenario.onActivity { page = (it.currentScreen() as ConfigurationFragment).pageOf(group)!! }
+            fun shown() = rows(page)
+            instrumentation.runOnMainSync { page.beginDrag() }
+            val late = "Row test late $run"
+            ProfileDatabase.proxyDao.addProxy(
+                ProxyEntity(groupId = group, userOrder = 9L).putBean(
+                    SOCKSBean().applyDefaultValues().apply {
+                        name = late
+                        serverAddress = "192.0.2.99"
+                        serverPort = 1080
+                    },
+                ),
+            )
+            runBlocking { GroupManager.postReload(group) }
+            settle()
+            assertFalse("the held list keeps its rows: ${shown()}", late in shown())
+            instrumentation.runOnMainSync { page.commitMove() }
+            settle()
+            assertTrue("the drop reads again: ${shown()}", late in shown())
+        }
+    }
+
+    private fun rows(page: ProfilePage): List<String> {
+        var names = emptyList<String>()
+        instrumentation.runOnMainSync { names = page.rows.filterIsInstance<ProfileRow>().map { it.name } }
+        return names
     }
 
     // The connect button and the stats bar always show over Home, whatever the bottom bar setting: the list's last row

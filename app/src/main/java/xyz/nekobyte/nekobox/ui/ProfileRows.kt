@@ -1,13 +1,17 @@
 package xyz.nekobyte.nekobox.ui
 
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -15,6 +19,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.grid.GridCells
@@ -22,6 +27,7 @@ import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyGridState
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.itemsIndexed
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -37,9 +43,11 @@ import androidx.compose.material3.TooltipDefaults
 import androidx.compose.material3.rememberTooltipState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -49,6 +57,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.pluralStringResource
@@ -62,7 +71,10 @@ import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.launch
 import xyz.nekobyte.nekobox.GroupLayout
 import xyz.nekobyte.nekobox.R
 import xyz.nekobyte.nekobox.ktx.getColorAttr
@@ -111,57 +123,113 @@ internal fun ProfileList(
         val request = page.scrollRequest ?: return@LaunchedEffect
         if (request.animate) grid.animateScrollToItem(request.index) else grid.scrollToItem(request.index)
     }
-    LazyVerticalGrid(
-        GridCells.Fixed(if (twoColumns) 2 else 1),
-        Modifier.fillMaxSize().testTag(PROFILE_LIST),
-        grid,
-        PaddingValues(start = 6.dp, top = padding.calculateTopPadding() + 2.dp, end = 6.dp, bottom = padding.calculateBottomPadding() + 6.dp),
-    ) {
-        itemsIndexed(
-            rows,
-            key = { _, row -> row.key },
-            span = { _, row -> GridItemSpan(if (row is HeaderRow || (row as ProfileRow).line) maxLineSpan else 1) },
-            contentType = { _, row -> if (row is HeaderRow) HEADER else CARD },
-        ) { index, row ->
-            when (row) {
-                is HeaderRow -> SectionHeader(row, proxies) { page.toggleSection(row) }
+    Box(Modifier.fillMaxSize()) {
+        LazyVerticalGrid(
+            GridCells.Fixed(if (twoColumns) 2 else 1),
+            Modifier.fillMaxSize().testTag(PROFILE_LIST),
+            grid,
+            PaddingValues(start = 6.dp, top = padding.calculateTopPadding() + 2.dp, end = 6.dp, bottom = padding.calculateBottomPadding() + 6.dp),
+        ) {
+            itemsIndexed(
+                rows,
+                key = { _, row -> row.key },
+                span = { _, row -> GridItemSpan(if (row is HeaderRow || (row as ProfileRow).line) maxLineSpan else 1) },
+                contentType = { _, row -> if (row is HeaderRow) HEADER else CARD },
+            ) { index, row ->
+                when (row) {
+                    is HeaderRow -> SectionHeader(row, proxies) { page.toggleSection(row) }
 
-                is ProfileRow -> {
-                    val moves = if (row.draggable) moveActions(rows, index, page) else emptyList()
-                    val place = if (reorder.dragged == row.key) {
-                        Modifier.lifted(reorder)
-                    } else {
-                        Modifier.animateItem()
-                    }
-                    val hold = if (row.draggable) {
-                        Modifier.pointerInput(row.key) {
-                            detectDragGesturesAfterLongPress(
-                                onDragStart = {
-                                    page.beginDrag()
-                                    reorder.start(row.key)
-                                },
-                                onDragEnd = {
-                                    reorder.stop()
-                                    page.commitMove()
-                                },
-                                onDragCancel = {
-                                    reorder.stop()
-                                    page.commitMove()
-                                },
-                            ) { change, amount ->
-                                change.consume()
-                                reorder.dragBy(Offset(if (twoColumns) amount.x else 0f, amount.y))
-                            }
+                    is ProfileRow -> {
+                        val moves = if (row.draggable) moveActions(rows, index, page) else emptyList()
+                        val place = if (reorder.dragged == row.key) {
+                            Modifier.lifted(reorder)
+                        } else {
+                            Modifier.animateItem()
                         }
-                    } else {
-                        Modifier
+                        val hold = if (row.draggable) {
+                            Modifier.pointerInput(row.key) {
+                                detectDragGesturesAfterLongPress(
+                                    onDragStart = {
+                                        page.beginDrag()
+                                        reorder.start(row.key)
+                                    },
+                                    onDragEnd = {
+                                        reorder.stop()
+                                        page.commitMove()
+                                    },
+                                    onDragCancel = {
+                                        reorder.stop()
+                                        page.commitMove()
+                                    },
+                                ) { change, amount ->
+                                    change.consume()
+                                    reorder.dragBy(Offset(if (twoColumns) amount.x else 0f, amount.y))
+                                }
+                            }
+                        } else {
+                            Modifier
+                        }
+                        ProfileCard(row, layout, proxies, select, place.then(hold), moves, menuOf) { event(it) }
                     }
-                    ProfileCard(row, layout, proxies, select, place.then(hold), moves, menuOf) { event(it) }
                 }
             }
         }
+        FastScroll(grid, padding.calculateTopPadding(), padding.calculateBottomPadding())
     }
 }
+
+/**
+ * A thumb at the end of a long list, as the View list had: it shows while the list scrolls, and dragged, it carries the
+ * list to the place along its length. Screen readers scroll the list itself.
+ */
+@Composable
+private fun FastScroll(grid: LazyGridState, top: Dp, bottom: Dp) {
+    val scope = rememberCoroutineScope()
+    var dragging by remember { mutableStateOf(false) }
+    // How many rows the list has, and how many show; read off composition as the list scrolls.
+    val sizes by remember(grid) { derivedStateOf { grid.layoutInfo.let { it.totalItemsCount to it.visibleItemsInfo.size } } }
+    val (total, visible) = sizes
+    // Short lists need none.
+    if (visible == 0 || total < visible * 3) return
+    val active = dragging || grid.isScrollInProgress
+    // In at once; out a second after the list stands still.
+    val shown by animateFloatAsState(if (active) 1f else 0f, if (active) tween(150) else tween(600, delayMillis = 1000), label = "thumb")
+
+    // Where along the list the first row in view is, 0 to 1.
+    fun fraction() = (grid.firstVisibleItemIndex.toFloat() / (total - visible).coerceAtLeast(1)).coerceIn(0f, 1f)
+    BoxWithConstraints(Modifier.fillMaxSize().padding(top = top + 8.dp, bottom = bottom + 8.dp)) {
+        val track = constraints.maxHeight.toFloat()
+        val thumb = with(LocalDensity.current) { THUMB_HEIGHT.toPx() }
+        Box(
+            Modifier.align(Alignment.TopEnd)
+                .offset { IntOffset(0, (fraction() * (track - thumb)).toInt()) }
+                .size(24.dp, THUMB_HEIGHT)
+                .alpha(shown)
+                .clearAndSetSemantics {}
+                .pointerInput(total) {
+                    var at = 0f
+                    detectVerticalDragGestures(
+                        onDragStart = { offset ->
+                            dragging = true
+                            at = fraction() * (track - thumb) + offset.y
+                        },
+                        onDragEnd = { dragging = false },
+                        onDragCancel = { dragging = false },
+                    ) { change, amount ->
+                        change.consume()
+                        at = (at + amount).coerceIn(0f, track)
+                        val index = ((at / track) * (total - 1)).toInt()
+                        scope.launch { grid.scrollToItem(index) }
+                    }
+                },
+            contentAlignment = Alignment.CenterEnd,
+        ) {
+            Box(Modifier.padding(end = 2.dp).size(6.dp, THUMB_HEIGHT).background(MaterialTheme.colorScheme.onSurfaceVariant, RoundedCornerShape(3.dp)))
+        }
+    }
+}
+
+private val THUMB_HEIGHT = 48.dp
 
 // Move up and Move down for screen readers, where a finger drags: the same move and drop.
 @Composable
@@ -274,7 +342,7 @@ private fun ProfileCard(
             if (row.connecting) stateDescription = connecting
             customActions = moves
             // A screen reader hears a line's whole name, the country and city it leaves to the headers included.
-            if (row.line) contentDescription = listOfNotNull(row.name, favoriteMark.takeIf { row.favorite }, row.status.ifEmpty { null }).joinToString(", ")
+            if (row.line) contentDescription = listOfNotNull(row.spokenName, favoriteMark.takeIf { row.favorite }, row.status.ifEmpty { null }).joinToString(", ")
         },
         lit = row.selected || row.connecting,
         breathing = row.connecting,

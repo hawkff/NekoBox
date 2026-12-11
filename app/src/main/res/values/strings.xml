@@ -56,6 +56,7 @@
     <string name="section_collapse">Collapse</string>
     <string name="layout_single_column">Cards</string>
     <string name="layout_double_column">Cards in two columns</string>
+    <string name="profile_selected">%s selected</string>
     <string name="show_selected_profile">Show the selected profile</string>
     <string name="search_profiles">Search profiles</string>
     <string name="group_menu">Group menu</string>

@@ -242,16 +242,21 @@ class GroupManagerDeleteTest {
             val (group, profile) = createGroupWithProfile(1L)
             val node = ProfileDatabase.proxyDao.addProxy(ProxyEntity(groupId = group.id, userOrder = 2L).putBean(TailscaleBean().applyDefaultValues()))
             val entities = ProfileDatabase.proxyDao.getByGroup(group.id)
+            DataStore.selectedProxy = profile.id
             acquireTailscaleState(listOf(node)).use {
                 assertTrue(runCatching { GroupManager.clearGroup(group.id) }.exceptionOrNull() is LeaseBusyException)
                 assertTrue(runCatching { ProfileManager.deleteProfiles(entities) }.exceptionOrNull() is LeaseBusyException)
             }
             assertEquals(setOf(profile.id, node), ProfileDatabase.proxyDao.getIdsByGroup(group.id).toSet())
+            // Nothing was removed, so the selected profile stays selected.
+            assertEquals(profile.id, DataStore.selectedProxy)
 
             ProfileManager.deleteProfiles(entities.filter { it.id == profile.id })
             assertEquals(listOf(node), ProfileDatabase.proxyDao.getIdsByGroup(group.id))
+            DataStore.selectedProxy = node
             GroupManager.clearGroup(group.id)
             assertEquals(emptyList<Long>(), ProfileDatabase.proxyDao.getIdsByGroup(group.id))
+            assertEquals(0L, DataStore.selectedProxy)
         }
     }
 

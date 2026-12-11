@@ -261,14 +261,17 @@ object ProfileManager {
     }
 
     /**
-     * Sets the traffic totals of [groupId]'s profiles to zero, with one statement for the rows, which also counts
+     * Sets the traffic totals of [groupId]'s profiles to zero in one transaction, which also counts
      * the clear in each of them. A running service is told too: it keeps totals of its own, sends them to the lists
      * and stores them when it stops. Should it not hear of the clear, as while it stops, the count in the rows keeps
-     * what it counted before the clear from being stored after it.
+     * what it counted before the clear from being stored after it. Only the profiles [cleared] takes (all by default):
+     * the others keep their totals.
      */
-    suspend fun clearTraffic(groupId: Long) {
-        val counted = ProfileDatabase.proxyDao.getByGroup(groupId).filter { it.rx != 0L || it.tx != 0L }
-        ProfileDatabase.proxyDao.clearTraffic(groupId)
+    suspend fun clearTraffic(groupId: Long, cleared: (ProxyEntity) -> Boolean = { true }) {
+        val profiles = ProfileDatabase.proxyDao.getByGroup(groupId).filter(cleared)
+        val counted = profiles.filter { it.rx != 0L || it.tx != 0L }
+        ProfileDatabase.proxyDao.clearTraffic(groupId, profiles.map { it.id })
+        // The service resends what each profile of the group counts now: the rows it did not clear keep their totals.
         NekoBox.clearTraffic(groupId)
         for (profile in counted) {
             profile.rx = 0
@@ -277,11 +280,14 @@ object ProfileManager {
         }
     }
 
-    /** Forgets the test results of [groupId]'s profiles, and where its checked proxies left from. */
-    suspend fun clearTestResults(groupId: Long) {
-        val profiles = ProfileDatabase.proxyDao.getByGroup(groupId)
+    /**
+     * Forgets the test results of [groupId]'s profiles that [cleared] takes (all by default), and where its checked proxies
+     * left from.
+     */
+    suspend fun clearTestResults(groupId: Long, cleared: (ProxyEntity) -> Boolean = { true }) {
+        val profiles = ProfileDatabase.proxyDao.getByGroup(groupId).filter(cleared)
         DataStore.forgetProxyExits(profiles.map { it.id })
-        if (ProfileDatabase.proxyDao.clearTestResults(groupId) == 0) return
+        if (ProfileDatabase.proxyDao.clearTestResults(groupId, profiles.map { it.id }) == 0) return
         for (profile in profiles) {
             if (profile.status == 0) continue
             profile.status = 0

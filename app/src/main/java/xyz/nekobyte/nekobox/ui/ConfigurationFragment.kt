@@ -11,6 +11,7 @@ import androidx.activity.result.component1
 import androidx.activity.result.component2
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
@@ -23,6 +24,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.grid.LazyGridState
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
@@ -67,12 +69,17 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
@@ -285,6 +292,22 @@ open class ConfigurationFragment @JvmOverloads constructor(
     private var rebuilds by mutableIntStateOf(0)
 
     private var dialog by mutableStateOf<HomeDialog?>(null)
+
+    // What a screen reader is told of the last selection made here.
+    private var selectedAnnouncement by mutableStateOf("")
+
+    // Feedback while a removal waits for its Undo would take its place and commit it: it shows once the Undo has ended.
+    private var held: CharSequence? = null
+
+    private fun say(text: CharSequence) {
+        if (pages.values.any { it.undoManager?.waiting == true }) held = text else snackbar(text).show()
+    }
+
+    override fun undoEnded() {
+        val text = held ?: return
+        held = null
+        if (isAdded) snackbar(text).show()
+    }
     private var adding by mutableStateOf(false)
     private var updateBanner by mutableStateOf<String?>(null)
 
@@ -474,21 +497,36 @@ open class ConfigurationFragment @JvmOverloads constructor(
             liveGlass = !select,
         ) { padding ->
             val results = searchResults
-            when {
-                searching && results != null -> SearchResults(results, padding)
-
+            if (proxies && tabsLoaded && tabs.isEmpty()) {
                 // The Proxies screen without a list says what goes there and starts one.
-                proxies && tabsLoaded && tabs.isEmpty() -> ProxiesEmpty(padding)
-
-                else -> HorizontalPager(
+                ProxiesEmpty(padding)
+            } else {
+                // Under search results the pages are out of reach, for touch and for screen readers.
+                val covered = searching && results != null
+                HorizontalPager(
                     pager,
-                    Modifier.fillMaxSize(),
+                    Modifier.fillMaxSize().then(if (covered) Modifier.clearAndSetSemantics {} else Modifier),
                     beyondViewportPageCount = 1,
                     // A sideways swipe moves between the groups, except in the profile picker and while searching.
                     userScrollEnabled = !select && !searching,
                     key = { tabs.getOrNull(it)?.id ?: it },
                 ) { index -> tabs.getOrNull(index)?.let { Page(it, padding) } }
             }
+            // Search results cover the pages, which stay: a removal waiting for its Undo goes on waiting.
+            if (searching && results != null) {
+                Box(
+                    Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).pointerInput(Unit) {
+                        awaitPointerEventScope { while (true) awaitPointerEvent() }
+                    },
+                ) { SearchResults(results, padding) }
+            }
+            // A screen reader hears a profile selected by a tap, without a message that would take an Undo's place.
+            Box(
+                Modifier.size(1.dp).semantics {
+                    liveRegion = LiveRegionMode.Polite
+                    contentDescription = selectedAnnouncement
+                },
+            )
             ShownDialog()
             if (adding) AddSheet()
             testShown?.let { TestProgressDialog(it) }
@@ -869,9 +907,15 @@ open class ConfigurationFragment @JvmOverloads constructor(
     // The tabs as stored: Favorites first while it holds a profile, the default group only while it holds profiles or is
     // alone, and the open group's tab on screen.
     private var tabReads = 0
+    private var requestedTab: Long? = null
 
-    private fun reloadTabs() {
-        // Only the newest read is shown: an older one may still hold a group removed since.
+    /**
+     * Reads the tabs again, with the tab of [open] on screen if it shows, else the open group's. Only the newest read is
+     * shown: every change to the groups starts one, so an older read may miss a group added or still hold one removed.
+     */
+    private fun reloadTabs(open: Long? = null) {
+        // Kept until a read shows: a newer read started meanwhile shows it instead.
+        if (open != null) requestedTab = open
         val read = ++tabReads
         lifecycleScope.launch {
             var groups = onDefaultDispatcher { ArrayList(ProfileDatabase.groupDao.allGroups().filter(::shows)) }
@@ -899,7 +943,9 @@ open class ConfigurationFragment @JvmOverloads constructor(
             if (read != tabReads) return@launch
             if (favorites.isNotEmpty() && (!proxies || shown.isNotEmpty())) shown.add(0, ProxyGroup(id = FAVORITES_GROUP_ID, name = app.getString(R.string.favorites)))
             val wasFavorites = favoritesShown
-            var wanted = opened
+            val requested = requestedTab?.takeIf { id -> shown.any { it.id == id } }
+            requestedTab = null
+            var wanted = requested ?: opened
             var index = shown.indexOfFirst { it.id == wanted }
             if (index < 0) {
                 index = shown.indexOfFirst { it.id != FAVORITES_GROUP_ID }
@@ -907,7 +953,7 @@ open class ConfigurationFragment @JvmOverloads constructor(
                 if (wanted > 0L && openGroupId != wanted && !select) openGroupId = wanted
             }
             // An open Favorites tab stays open when its list changes.
-            if (wasFavorites && favorites.isNotEmpty()) index = 0
+            if (requested == null && wasFavorites && favorites.isNotEmpty()) index = 0
             tabs = shown
             tabsLoaded = true
             if (index >= 0) {
@@ -919,14 +965,10 @@ open class ConfigurationFragment @JvmOverloads constructor(
 
     // Groups and profiles that come and go change the tabs.
     private val tabListener = object : ProfileManager.Listener, GroupManager.Listener {
+        // The tabs are read again, the new group's on screen: a read under way may be older than it.
         override suspend fun groupAdd(group: ProxyGroup) {
             if (!shows(group)) return
-            onMainDispatcher {
-                // A read of the tabs may have brought it already.
-                if (tabs.none { it.id == group.id }) tabs = tabs + group
-                tabsLoaded = true
-                showTab(tabs.indexOfFirst { it.id == group.id })
-            }
+            onMainDispatcher { reloadTabs(open = group.id) }
         }
 
         override suspend fun groupRemoved(groupId: Long) = onMainDispatcher {
@@ -1117,12 +1159,12 @@ open class ConfigurationFragment @JvmOverloads constructor(
 
     private fun clearTraffic() {
         val groupId = tabGroupId()
-        runOnDefaultDispatcher { ProfileManager.clearTraffic(groupId) }
+        runOnDefaultDispatcher { ProfileManager.clearTraffic(groupId, ::offers) }
     }
 
     private fun clearResults() {
         val groupId = tabGroupId()
-        runOnDefaultDispatcher { ProfileManager.clearTestResults(groupId) }
+        runOnDefaultDispatcher { ProfileManager.clearTestResults(groupId, ::offers) }
     }
 
     // The list's profiles as it shows them: Home leaves Tailcat profiles out.
@@ -1425,6 +1467,7 @@ open class ConfigurationFragment @JvmOverloads constructor(
             // Before the lists show the new selection, so their Recent has it first.
             DataStore.rememberPick(profile.groupId, profileId)
             refreshProfileState()
+            if (update) onMainDispatcher { selectedAnnouncement = getString(R.string.profile_selected, profile.displayName()) }
 
             if (connect && !DataStore.serviceState.started) {
                 if (update) ProfileManager.postUpdate(lastSelected, noTraffic = true)
@@ -1956,7 +1999,7 @@ open class ConfigurationFragment @JvmOverloads constructor(
                 Logs.w(e)
                 GroupManager.postReload(groupId)
                 val message = if (e is LeaseBusyException) app.getString(R.string.tailscale_node_in_use) else e.readableMessage
-                onMainDispatcher { if (isAdded) snackbar(message).show() }
+                onMainDispatcher { if (isAdded) say(message) }
             }
         }
     }

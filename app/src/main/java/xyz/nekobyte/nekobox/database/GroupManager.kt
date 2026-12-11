@@ -59,10 +59,10 @@ object GroupManager {
 
     suspend fun clearGroup(groupId: Long) {
         val selected = DataStore.selectedProxy
-        if (selected != 0L && ProfileDatabase.proxyDao.getById(selected)?.groupId == groupId) {
-            DataStore.selectedProxy = 0L
-        }
+        val clearSelected = selected != 0L && ProfileDatabase.proxyDao.getById(selected)?.groupId == groupId
+        // A refusal (a running Tailscale node) throws here and keeps the profiles and the selection.
         ProfileManager.revokingTailcatChanges { underNodeLeases(longArrayOf(groupId)) { ProfileDatabase.proxyDao.deleteAll(groupId) } }
+        clearDeletedSelection(selected, clearSelected)
         iterator { groupUpdated(groupId) }
     }
 
