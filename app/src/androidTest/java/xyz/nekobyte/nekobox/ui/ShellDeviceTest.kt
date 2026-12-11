@@ -5,33 +5,48 @@ import android.content.Intent
 import android.net.Uri
 import android.os.Build
 import android.os.SystemClock
+import android.view.KeyEvent
+import android.view.View
+import android.view.ViewGroup
 import android.view.accessibility.AccessibilityNodeInfo
 import androidx.activity.BackEventCompat
 import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.isFocused
 import androidx.compose.ui.test.junit4.v2.createEmptyComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollToNode
+import androidx.core.view.children
 import androidx.lifecycle.Lifecycle
+import androidx.recyclerview.widget.RecyclerView
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import androidx.viewpager2.widget.ViewPager2
+import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertNotSame
 import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
+import org.json.JSONObject
 import org.junit.runner.RunWith
+import xyz.nekobyte.nekobox.Key
 import xyz.nekobyte.nekobox.R
+import xyz.nekobyte.nekobox.api.ApiSettings
+import xyz.nekobyte.nekobox.api.ApiUi
+import xyz.nekobyte.nekobox.bg.BaseService
 import xyz.nekobyte.nekobox.database.DataStore
+import xyz.nekobyte.nekobox.database.GroupManager
 import xyz.nekobyte.nekobox.database.ProfileDatabase
 import xyz.nekobyte.nekobox.database.ProxyEntity
 import xyz.nekobyte.nekobox.database.ProxyGroup
@@ -287,6 +302,145 @@ class ShellDeviceTest {
             server.close()
             DataStore.connectionTestConcurrent = savedConcurrency
         }
+    }
+
+    @Test
+    fun aScreenAskedForAgainAfterItsSettingChangedIsBuiltAnew() = launch { scenario ->
+        val saved = DataStore.alwaysShowAddress
+        try {
+            val home = onMain(scenario) { it.currentScreen() as ConfigurationFragment }
+            assertEquals(saved, home.alwaysShowAddress)
+            runBlocking { ApiSettings(context) { BaseService.State.Idle }.patch(JSONObject().put(Key.ALWAYS_SHOW_ADDRESS, !saved), false) }
+            runBlocking { ApiUi.navigate("profiles") }
+            settle()
+            val shown = onMain(scenario) { it.currentScreen() as ConfigurationFragment }
+            assertNotSame("Home was kept with the old setting", home, shown)
+            assertEquals("Home shows the new setting", !saved, shown.alwaysShowAddress)
+            // Asked for again with nothing changed, the screen stays.
+            runBlocking { ApiUi.navigate("profiles") }
+            settle()
+            assertSame(shown, onMain(scenario) { it.currentScreen() })
+        } finally {
+            DataStore.alwaysShowAddress = saved
+        }
+    }
+
+    @Test
+    fun homeOffScreenTakesItsPageCallbackOnceAfterReloads() {
+        val group = ProfileDatabase.groupDao.createGroup(ProxyGroup(name = "Shell test favorites $run", userOrder = 1_000_000L)).also(groups::add)
+        val profile = ProfileDatabase.proxyDao.addProxy(
+            ProxyEntity(groupId = group, userOrder = 1L).putBean(SOCKSBean().applyDefaultValues().apply { name = "Shell test favorite $run" }),
+        )
+        DataStore.selectedGroup = group
+        val savedFavorites = DataStore.favoriteProfiles
+        try {
+            launch { scenario ->
+                val home = onMain(scenario) { it.currentScreen() as ConfigurationFragment }
+                scenario.onActivity { it.show(Destination.Proxies) }
+                settle()
+                // Two favorite changes, a while apart, each reloading Home's tabs while Home is out of the window.
+                for (added in listOf(true, false)) {
+                    DataStore.updateFavoriteProfiles { if (added) it + profile else it - profile }
+                    runBlocking { GroupManager.postReload(FAVORITES_GROUP_ID) }
+                    settle()
+                }
+                scenario.onActivity { it.show(Home) }
+                settle()
+                assertSame(home, onMain(scenario) { it.currentScreen() })
+                assertEquals("Home's page callback registrations", 1, onMain(scenario) { pageCallbacks(home.groupPager).count { it === home.updateSelectedCallback } })
+            }
+        } finally {
+            DataStore.favoriteProfiles = savedFavorites
+        }
+    }
+
+    @Test
+    fun aWindowRecreatedInTheMiddleOfASwitchBringsBackOnlyTheStacksScreens() {
+        val savedRead = LogcatFragment.read
+        var reads = 0
+        LogcatFragment.read = {
+            reads++
+            savedRead(it)
+        }
+        try {
+            launch { scenario ->
+                scenario.onActivity { it.show(Logs) }
+                settle()
+                await("the log's read") { reads > 0 }
+                val before = reads
+                // About replaces Logs, and the window goes before the switch has run its course.
+                scenario.onActivity {
+                    it.show(Destination.About)
+                    it.recreate()
+                }
+                settle()
+                assertEquals(listOf(Home, Destination.About), stack(scenario))
+                assertTrue(onMain(scenario) { it.currentScreen() is AboutFragment })
+                assertEquals("Logs came back off the stack", null, onMain(scenario) { it.supportFragmentManager.findFragmentByTag(Logs.toString()) })
+                assertEquals("Logs read the log again", before, reads)
+            }
+        } finally {
+            LogcatFragment.read = savedRead
+        }
+    }
+
+    @Test
+    fun backOnALauncherStartedHomeIsThePlatformsWithItsPreview() {
+        val launcher = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER).setClass(context, MainActivity::class.java)
+        launch(launcher) { scenario ->
+            assertEquals(listOf(Home), stack(scenario))
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                assertTrue(onMain(scenario) { it.isTaskRoot })
+                // No callback of the app's takes it: the system previews the way to the launcher and puts the task back.
+                assertFalse("the app takes Home's Back", onMain(scenario) { it.onBackPressedDispatcher.hasEnabledCallbacks() })
+            }
+            back(scenario)
+            await("the task leaves") { scenario.state == Lifecycle.State.CREATED }
+        }
+    }
+
+    @Test
+    fun dpadLeftFromAHomeRowMovesTheFocusIntoTheDrawer() {
+        val group = ProfileDatabase.groupDao.createGroup(ProxyGroup(name = "Shell test keys $run", userOrder = 1_000_000L)).also(groups::add)
+        ProfileDatabase.proxyDao.addProxy(
+            ProxyEntity(groupId = group, userOrder = 1L).putBean(SOCKSBean().applyDefaultValues().apply { name = "Shell test key row $run" }),
+        )
+        DataStore.selectedGroup = group
+        val selected = DataStore.selectedProxy
+        launch { scenario ->
+            instrumentation.setInTouchMode(false)
+            settle()
+            scenario.onActivity {
+                val home = it.currentScreen() as ConfigurationFragment
+                val row = rows(home.requireView()).first()
+                assertTrue("a Home row takes the focus", row.requestFocus())
+            }
+            instrumentation.sendKeyDownUpSync(KeyEvent.KEYCODE_DPAD_LEFT)
+            settle()
+            assertTrue("the drawer opens", onMain(scenario) { it.drawerOpen })
+            assertTrue("the focus is in the drawer", compose.onAllNodes(isFocused() and hasAnyAncestor(hasTestTag(DRAWER))).fetchSemanticsNodes().isNotEmpty())
+            instrumentation.sendKeyDownUpSync(KeyEvent.KEYCODE_DPAD_DOWN)
+            instrumentation.sendKeyDownUpSync(KeyEvent.KEYCODE_DPAD_CENTER)
+            settle()
+            assertNotEquals("a drawer item opens its screen", listOf(Home), stack(scenario))
+            assertFalse(onMain(scenario) { it.drawerOpen })
+            assertEquals("the row was not activated", selected, DataStore.selectedProxy)
+        }
+    }
+
+    /** The visible rows of the lists in [root]. */
+    private fun rows(root: View): List<View> = when {
+        !root.isShown -> emptyList()
+        root is RecyclerView -> root.children.filter { it.isShown && it.isFocusable }.toList()
+        root is ViewGroup -> root.children.flatMap { rows(it) }.toList()
+        else -> emptyList()
+    }
+
+    // ViewPager2 keeps the callbacks it was given in a list of its own: read it to count one callback's registrations.
+    private fun pageCallbacks(pager: ViewPager2): List<Any> {
+        val composite = ViewPager2::class.java.getDeclaredField("mExternalPageChangeCallbacks").apply { isAccessible = true }.get(pager)
+        @Suppress("UNCHECKED_CAST")
+        return composite.javaClass.getDeclaredField("mCallbacks").apply { isAccessible = true }.get(composite) as List<Any>
     }
 
     private fun launch(intent: Intent = Intent(context, MainActivity::class.java), block: (ActivityScenario<MainActivity>) -> Unit) = ActivityScenario.launch<MainActivity>(intent).use { scenario ->

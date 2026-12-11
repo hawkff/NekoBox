@@ -6,6 +6,8 @@ import android.content.DialogInterface
 import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.os.SystemClock
 import android.provider.OpenableColumns
 import android.text.SpannableStringBuilder
@@ -1932,6 +1934,7 @@ open class ConfigurationFragment @JvmOverloads constructor(
         var groupList: ArrayList<ProxyGroup> = ArrayList()
         var groupFragments: HashMap<Long, ConfigurationGroupFragment> = HashMap()
         private var disposed = false
+        private val mainHandler = Handler(Looper.getMainLooper())
 
         fun dispose() {
             disposed = true
@@ -1984,7 +1987,9 @@ open class ConfigurationFragment @JvmOverloads constructor(
                 // An open Favorites tab stays open when its list changes.
                 if (favoritesShown && liveFavorites.isNotEmpty()) selectedGroupIndex = 0
 
-                val runFunc = if (now) activity?.let { it::runOnUiThread } else groupPager::post
+                // On the main thread whether or not the screen is in the window: a screen kept alive off screen has
+                // its view detached, where a view's post would wait for it to come back and pile up reloads.
+                val runFunc = if (now) activity?.let { it::runOnUiThread } else mainHandler::post
                 if (runFunc != null) {
                     runFunc {
                         if (!disposed) {
@@ -1996,6 +2001,8 @@ open class ConfigurationFragment @JvmOverloads constructor(
                             showEmpty()
                             if (set) groupPager.setCurrentItem(selectedGroupIndex, false)
                             if (!select) {
+                                // Once, however many reloads ran meanwhile.
+                                groupPager.unregisterOnPageChangeCallback(updateSelectedCallback)
                                 groupPager.registerOnPageChangeCallback(updateSelectedCallback)
                             }
                         }

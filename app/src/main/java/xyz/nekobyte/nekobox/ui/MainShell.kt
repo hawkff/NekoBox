@@ -88,7 +88,8 @@ internal fun MainShell(shell: MainActivity, content: @Composable () -> Unit) {
     }
     val step = shell.backStep
     BackHandler(step == BackStep.SCREEN) { shell.currentScreen()?.onBackPressed() }
-    BackHandler(step == BackStep.LEAVE) { shell.moveTaskToBack(true) }
+    // Where the platform puts the task back itself, it does so with its own Back preview, the launcher's.
+    BackHandler(step == BackStep.LEAVE && !shell.leavesByPlatform) { shell.moveTaskToBack(true) }
     ModalNavigationDrawer(
         drawerContent = {
             ModalDrawerSheet(drawer, Modifier.testTag(DRAWER)) {
@@ -224,7 +225,8 @@ private fun DestinationFragment(shell: MainActivity, destination: Destination) {
         Modifier.fillMaxSize(),
         onRelease = { it.removeAllViews() },
     )
-    DisposableEffect(shell, destination) {
+    // A screen built anew while it shows (MainActivity.show) leaves and comes back as a new one.
+    DisposableEffect(shell, destination, shell.hostingOf(destination)) {
         val fragment = shell.attach(destination)
         onDispose { shell.detach(destination, fragment) }
     }

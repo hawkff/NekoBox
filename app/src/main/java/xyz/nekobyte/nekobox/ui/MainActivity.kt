@@ -581,7 +581,11 @@ class MainActivity :
      */
     fun show(destination: Destination) {
         closeDrawer()
-        if (backStack.last() == destination) return
+        if (backStack.last() == destination) {
+            // One built with settings changed since (the local API can change them under it) is built anew.
+            if (currentScreen()?.current() == false) hostings[destination] = hostingOf(destination) + 1
+            return
+        }
         Snapshot.withMutableSnapshot {
             backStack.clear()
             backStack.addAll(stackOf(destination))
@@ -606,8 +610,19 @@ class MainActivity :
     /** Whether the drawer is open or opening. */
     val drawerOpen get() = drawerState.targetValue == DrawerValue.Open
 
+    /**
+     * Whether Back on Home is the platform's: from Android 12 it puts a task the launcher started in the back, as the
+     * shell would, rather than ending it. Elsewhere the shell does it.
+     */
+    internal val leavesByPlatform get() = Build.VERSION.SDK_INT >= 31 && isTaskRoot && intent?.action == Intent.ACTION_MAIN && intent.hasCategory(Intent.CATEGORY_LAUNCHER)
+
     /** What Back does now; read as Compose state, so the gesture previews only that. */
     internal val backStep get() = backStepOf(drawerOpen, currentScreen()?.hasBackStep == true, backStack.size)
+
+    // How many times each destination's screen was built anew while it showed; Compose state, its fragment's key.
+    private val hostings = mutableStateMapOf<Destination, Int>()
+
+    internal fun hostingOf(destination: Destination) = hostings[destination] ?: 0
 
     /** The fragment of each destination on show, while it shows; Compose state. */
     private val shown = mutableStateMapOf<Destination, ToolbarFragment>()
@@ -689,6 +704,17 @@ class MainActivity :
         }
         val saved = BundleCompat.getParcelableArrayList(state, SAVED_SCREENS, Fragment.SavedState::class.java).orEmpty()
         BundleCompat.getParcelableArrayList(state, SAVED_DESTINATIONS, Destination::class.java).orEmpty().zip(saved).toMap(savedScreens)
+        // Saved in the middle of a switch, the screen going off had not left yet: the fragments come back as the stack
+        // and the keep-alive rule have them, the screen on show and those that keep alive; one under the top keeps its state.
+        // Every ToolbarFragment of the activity's own manager is a destination's.
+        val manager = supportFragmentManager
+        for (fragment in manager.fragments) {
+            if (fragment !is ToolbarFragment || fragment.keepsAlive) continue
+            val destination = backStack.find { it.toString() == fragment.tag }
+            if (destination == backStack.last()) continue
+            if (destination != null && destination !in savedScreens) manager.saveFragmentInstanceState(fragment)?.let { savedScreens[destination] = it }
+            manager.beginTransaction().remove(fragment).commitNowAllowingStateLoss()
+        }
     }
 
     /**
