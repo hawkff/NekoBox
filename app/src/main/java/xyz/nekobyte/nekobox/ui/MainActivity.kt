@@ -10,6 +10,7 @@ import android.os.Build
 import android.os.Bundle
 import android.os.RemoteException
 import android.provider.Settings
+import android.view.FocusFinder
 import android.view.KeyEvent
 import android.view.LayoutInflater
 import android.view.View
@@ -28,6 +29,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.AbstractComposeView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.app.ActivityCompat
@@ -1123,6 +1125,24 @@ class MainActivity :
         // No callback tells a connection given up: its rows' states end here.
         TailcatRowStates.update(null)
     }
+
+    override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        // On a View screen, D-pad left with nothing to the left of the focus opens the drawer, as it did in the View
+        // window: the Compose window around the screen would otherwise take the key to move its own focus.
+        if (event.keyCode == KeyEvent.KEYCODE_DPAD_LEFT && event.action == KeyEvent.ACTION_DOWN && !drawerOpen) {
+            val screen = currentScreen()?.view as? ViewGroup
+            val focused = currentFocus
+            if (screen != null && screen !is AbstractComposeView && focused != null && focused.isDescendantOf(screen) &&
+                FocusFinder.getInstance().findNextFocus(screen, focused, View.FOCUS_LEFT) == null
+            ) {
+                openDrawer()
+                return true
+            }
+        }
+        return super.dispatchKeyEvent(event)
+    }
+
+    private fun View.isDescendantOf(ancestor: View): Boolean = generateSequence(parent) { it.parent }.any { it === ancestor }
 
     override fun onKeyDown(keyCode: Int, event: KeyEvent): Boolean {
         when (keyCode) {
