@@ -325,8 +325,12 @@ class TailscaleScreenDeviceTest {
             }
             assertEquals("restored identity", ProfileDatabase.proxyDao.getById(office)?.uuid)
             val before = ProfileDatabase.proxyDao.getById(office)!!.tailscaleBean
-            // Save: refused, the editor stays open, the restored node is unchanged.
-            instrumentation.runOnMainSync { activity.save() }
+            // Save of an edited draft: refused, the editor stays open, the restored node is unchanged. (An unchanged draft
+            // writes nothing and closes.)
+            instrumentation.runOnMainSync {
+                activity.edit("hostname", "edited-over-a-restore")
+                activity.save()
+            }
             SystemClock.sleep(1_500)
             assertFalse(activity.isFinishing)
             assertEquals(before, ProfileDatabase.proxyDao.getById(office)!!.tailscaleBean)
