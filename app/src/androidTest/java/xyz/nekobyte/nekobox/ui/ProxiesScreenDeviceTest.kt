@@ -1,17 +1,22 @@
 package xyz.nekobyte.nekobox.ui
 
 import android.Manifest
+import android.accessibilityservice.AccessibilityService
 import android.os.Build
 import android.os.SystemClock
-import android.view.View
-import android.widget.TextView
 import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.filter
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.isSelected
 import androidx.compose.ui.test.junit4.v2.createEmptyComposeRule
+import androidx.compose.ui.test.onAllNodesWithTag
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollToNode
-import androidx.recyclerview.widget.RecyclerView
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
@@ -138,62 +143,82 @@ class ProxiesScreenDeviceTest {
             settle()
             scenario.onActivity { activity ->
                 proxies = activity.currentScreen() as ConfigurationFragment
-                proxies.groupPager.setCurrentItem(proxies.adapter.groupList.indexOfFirst { it.id == FAVORITES_GROUP_ID }, false)
+                assertTrue(proxies.showGroup(FAVORITES_GROUP_ID))
             }
             settle()
-            assertEquals("Favorites shows the tabs' layout until it has its own", GroupLayout.TWO_COLUMNS, rowType(proxies, FAVORITES_GROUP_ID))
+            assertEquals("Favorites shows the tabs' layout until it has its own", GroupLayout.TWO_COLUMNS, layoutOf(proxies, FAVORITES_GROUP_ID))
             scenario.onActivity { activity -> activity.show(Destination.Home) }
             settle()
-            scenario.onActivity { home.groupPager.setCurrentItem(home.adapter.groupList.indexOfFirst { it.id == FAVORITES_GROUP_ID }, false) }
+            scenario.onActivity { assertTrue(home.showGroup(FAVORITES_GROUP_ID)) }
             settle()
-            instrumentation.runOnMainSync {
-                val menu = home.toolbar.menu
-                val layout = menu.findItem(R.id.action_order_layout)
-                assertTrue(layout.isVisible)
-                assertEquals(context.getString(R.string.favorites_layout), layout.title.toString())
-                assertFalse("Favorites has no order to sort", menu.findItem(R.id.action_order_origin).isVisible)
-                assertFalse("nor sections", menu.findItem(R.id.action_sections).isVisible)
-                assertTrue(menu.findItem(R.id.action_layout_double).isChecked)
-                assertTrue(menu.performIdentifierAction(R.id.action_layout_compact, 0))
-            }
-            settle()
-            assertEquals(GroupLayout.COMPACT, rowType(home, FAVORITES_GROUP_ID))
+            openMenu(context.getString(R.string.favorites_layout))
+            assertFalse("Favorites has no order to sort", shown(context.getString(R.string.group_order_origin)))
+            assertFalse("nor sections", shown(context.getString(R.string.profile_sections)))
+            compose.onNode(hasText(context.getString(R.string.layout_double_column)) and isSelected()).assertExists()
+            pick(context.getString(R.string.layout_compact))
+            assertEquals(GroupLayout.COMPACT, layoutOf(home, FAVORITES_GROUP_ID))
             assertEquals(GroupLayout.TWO_COLUMNS, DataStore.groupLayoutMode)
             // The servers' tab keeps its layout and its own menu; changing it leaves Favorites alone.
-            scenario.onActivity { home.groupPager.setCurrentItem(home.adapter.groupList.indexOfFirst { it.id == groups[0] }, false) }
+            scenario.onActivity { assertTrue(home.showGroup(groups[0])) }
             settle()
-            assertEquals(GroupLayout.TWO_COLUMNS, rowType(home, groups[0]))
-            instrumentation.runOnMainSync {
-                val menu = home.toolbar.menu
-                assertEquals(context.getString(R.string.sort_and_layout), menu.findItem(R.id.action_order_layout).title.toString())
-                assertTrue(menu.findItem(R.id.action_order_origin).isVisible)
-                assertTrue(menu.findItem(R.id.action_layout_double).isChecked)
-                assertTrue(menu.performIdentifierAction(R.id.action_layout_single, 0))
-            }
-            settle()
-            assertEquals(GroupLayout.CARDS, rowType(home, groups[0]))
-            assertEquals(GroupLayout.COMPACT, rowType(home, FAVORITES_GROUP_ID))
+            assertEquals(GroupLayout.TWO_COLUMNS, layoutOf(home, groups[0]))
+            openMenu(context.getString(R.string.sort_and_layout))
+            assertTrue(shown(context.getString(R.string.group_order_origin)))
+            compose.onNode(hasText(context.getString(R.string.layout_double_column)) and isSelected()).assertExists()
+            pick(context.getString(R.string.layout_single_column))
+            assertEquals(GroupLayout.CARDS, layoutOf(home, groups[0]))
+            assertEquals(GroupLayout.COMPACT, layoutOf(home, FAVORITES_GROUP_ID))
             // Back on Favorites, its menu marks its own layout, not the last of the three.
-            scenario.onActivity { home.groupPager.setCurrentItem(home.adapter.groupList.indexOfFirst { it.id == FAVORITES_GROUP_ID }, false) }
+            scenario.onActivity { assertTrue(home.showGroup(FAVORITES_GROUP_ID)) }
             settle()
-            instrumentation.runOnMainSync {
-                val menu = home.toolbar.menu
-                assertTrue(menu.findItem(R.id.action_layout_compact).isChecked)
-                assertFalse(menu.findItem(R.id.action_layout_double).isChecked)
-            }
+            openMenu(context.getString(R.string.favorites_layout))
+            compose.onNode(hasText(context.getString(R.string.layout_compact)) and isSelected()).assertExists()
+            compose.onNode(hasText(context.getString(R.string.layout_double_column)) and isSelected()).assertDoesNotExist()
+            instrumentation.uiAutomation.performGlobalAction(AccessibilityService.GLOBAL_ACTION_BACK)
+            settle()
             // Back on the kept Proxies screen, Favorites shows its own layout.
             scenario.onActivity { activity -> activity.show(Destination.Proxies) }
             settle()
-            assertEquals(GroupLayout.COMPACT, rowType(proxies, FAVORITES_GROUP_ID))
+            assertEquals(GroupLayout.COMPACT, layoutOf(proxies, FAVORITES_GROUP_ID))
         }
     }
 
-    // The view type of the first row of [screen]'s page for [groupId]: its layout, as neither page here has headers.
-    private fun rowType(screen: ConfigurationFragment, groupId: Long): Int {
-        var type = -1
-        instrumentation.runOnMainSync { type = screen.adapter.groupFragments.getValue(groupId).configurationListView.adapter!!.getItemViewType(0) }
-        return type
+    // Opens the screen's ⋮ and in it [part].
+    private fun openMenu(part: String) {
+        compose.onShownNode(hasTestTag(HOME_MENU)).performClick()
+        compose.onNodeWithText(part).performClick()
+        compose.waitForIdle()
     }
+
+    private fun pick(entry: String) {
+        compose.onNodeWithText(entry).performClick()
+        settle()
+    }
+
+    private fun shown(text: String) = compose.onAllNodesWithText(text).fetchSemanticsNodes().isNotEmpty()
+
+    // The layout [screen]'s page for [groupId] shows.
+    private fun layoutOf(screen: ConfigurationFragment, groupId: Long): Int {
+        var layout = -1
+        instrumentation.runOnMainSync { layout = screen.pageOf(groupId)!!.layout }
+        return layout
+    }
+
+    // The section titles and the profile names on [screen]'s open page, in order.
+    private fun titles(screen: ConfigurationFragment) = rows(screen).filterIsInstance<HeaderRow>().map { it.title }
+
+    private fun names(screen: ConfigurationFragment) = rows(screen).filterIsInstance<ProfileRow>().map { it.name }
+
+    private fun rows(screen: ConfigurationFragment): List<PageRow> {
+        var rows = emptyList<PageRow>()
+        instrumentation.runOnMainSync { rows = screen.currentPage()!!.rows }
+        return rows
+    }
+
+    // A card or a header, by what it shows or says.
+    private fun card(name: String) = hasTestTag(PROFILE_ROW) and hasText(name)
+
+    private fun header(title: String) = hasTestTag(PROFILE_SECTION) and hasContentDescription("$title, ", substring = true)
 
     /**
      * A pick leads its list under Recent, and stays in its place below too; a star brings Favorites to the Proxies
@@ -213,24 +238,16 @@ class ProxiesScreenDeviceTest {
             lateinit var screen: ConfigurationFragment
             scenario.onActivity { activity ->
                 screen = activity.currentScreen() as ConfigurationFragment
-                screen.groupPager.setCurrentItem(screen.adapter.groupList.indexOfFirst { it.id == list }, false)
+                assertTrue(screen.showGroup(list))
             }
             settle()
-            fun list() = screen.getCurrentGroupFragment()!!.configurationListView
-            fun titles() = texts(list(), R.id.title)
-            fun names() = texts(list(), R.id.profile_name)
-            assertFalse("nothing picked yet: ${titles()}", context.getString(R.string.recent) in titles())
-            instrumentation.runOnMainSync {
-                (0 until list().childCount).map(list()::getChildAt).first { it.findViewById<TextView>(R.id.profile_name)?.text?.toString() == picked.displayName() }.performClick()
-            }
-            settle()
-            // Recent grows above the rows on screen, which stay put while picking.
-            instrumentation.runOnMainSync { list().scrollToPosition(0) }
+            assertFalse("nothing picked yet: ${titles(screen)}", context.getString(R.string.recent) in titles(screen))
+            compose.onNode(card(picked.displayName())).performClick()
             settle()
             // The rest of a list without sections goes under All, so it does not read as Recent's.
-            assertEquals(listOf(context.getString(R.string.recent), context.getString(R.string.recent_all)), titles())
-            assertEquals("the pick leads, and keeps its place: ${names()}", listOf(picked.displayName()), names().take(1))
-            assertEquals(2, names().count { it == picked.displayName() })
+            assertEquals(listOf(context.getString(R.string.recent), context.getString(R.string.recent_all)), titles(screen))
+            assertEquals("the pick leads, and keeps its place: ${names(screen)}", listOf(picked.displayName()), names(screen).take(1))
+            assertEquals(2, names(screen).count { it == picked.displayName() })
             assertEquals(listOf(picked.id), DataStore.recentPicks[list])
 
             DataStore.updateFavoriteProfiles { it + picked.id }
@@ -240,84 +257,71 @@ class ProxiesScreenDeviceTest {
             }
             settle()
             assertEquals("Favorites joins the Proxies screen", context.getString(R.string.favorites), tabs(screen).first())
-            val stars = ArrayList<Boolean>()
-            instrumentation.runOnMainSync {
-                (0 until list().childCount).map(list()::getChildAt).filter { it.findViewById<TextView>(R.id.profile_name)?.text?.toString() == picked.displayName() }
-                    .mapTo(stars) { it.findViewById<View>(R.id.favorite_mark).isShown }
-            }
+            val stars = rows(screen).filterIsInstance<ProfileRow>().filter { it.name == picked.displayName() }.map { it.favorite }
             assertEquals("a star wherever the favorite shows", listOf(true, true), stars)
+            assertEquals(2, compose.onAllNodesWithTag(PROFILE_FAVORITE, useUnmergedTree = true).fetchSemanticsNodes().size)
 
             // All folds like a section, and a jump to a profile under it opens it again.
             val other = ProfileDatabase.proxyDao.getByGroup(list).first { it.requireBean().serverAddress == "198.51.100.15" }
-            instrumentation.runOnMainSync {
-                (0 until list().childCount).map(list()::getChildAt).first { it.findViewById<TextView>(R.id.title)?.text?.toString() == context.getString(R.string.recent_all) }.performClick()
-            }
+            compose.onNode(header(context.getString(R.string.recent_all))).performClick()
             settle()
-            assertFalse("All folds: ${names()}", other.displayName() in names())
-            instrumentation.runOnMainSync { screen.getCurrentGroupFragment()!!.scrollToProfile(other.id) }
+            assertFalse("All folds: ${names(screen)}", other.displayName() in names(screen))
+            instrumentation.runOnMainSync { screen.currentPage()!!.scrollToProfile(other.id) }
             settle()
-            assertTrue("a jump opens All: ${names()}", other.displayName() in names())
+            assertTrue("a jump opens All: ${names(screen)}", other.displayName() in names(screen))
 
-            instrumentation.runOnMainSync {
-                DataStore.turnRecents(false)
-                screen.switchAllGroupFragmentsLayout()
-            }
+            compose.onShownNode(hasTestTag(HOME_MENU)).performClick()
+            compose.onNodeWithText(context.getString(R.string.recents_turn_off)).performClick()
             settle()
-            assertFalse(context.getString(R.string.recent) in titles())
+            assertFalse(context.getString(R.string.recent) in titles(screen))
             assertTrue(DataStore.recentPicks.isEmpty())
         }
     }
 
-    // The text of each [id] view on screen in [list], in order.
-    private fun texts(list: RecyclerView, id: Int): List<String> {
-        val found = ArrayList<String>()
-        instrumentation.runOnMainSync {
-            (0 until list.childCount).map(list::getChildAt).sortedBy { it.top }.forEach { row ->
-                row.findViewById<TextView>(id)?.takeIf { it.isShown }?.let { found += it.text.toString() }
-            }
-        }
-        return found
-    }
-
+    // The rule's clock drives Compose: what the test changed shows once it has caught up.
     private fun settle() {
         // The rule's clock drives Compose: the shell shows a screen once it has caught up.
         compose.waitForIdle()
         instrumentation.waitForIdleSync()
         SystemClock.sleep(1_500)
-        instrumentation.waitForIdleSync()
+        compose.waitForIdle()
     }
 
-    private fun tabs(screen: ConfigurationFragment) = screen.adapter.groupList.map { it.displayName() }
+    private fun tabs(screen: ConfigurationFragment): List<String> {
+        var names = emptyList<String>()
+        instrumentation.runOnMainSync { names = screen.tabNames }
+        return names
+    }
 
     @Test
     fun theProxiesScreenShowsOnlyProxyListsAndHomeNone() {
         ActivityScenario.launch(MainActivity::class.java).use { scenario ->
             settle()
-            scenario.onActivity { activity ->
-                val home = activity.currentScreen() as ConfigurationFragment
-                assertTrue("Home shows the servers", serversName in tabs(home))
-                assertFalse("Home leaves the proxy list out", listName in tabs(home))
-                activity.show(Destination.Proxies)
-            }
+            lateinit var home: ConfigurationFragment
+            scenario.onActivity { home = it.currentScreen() as ConfigurationFragment }
+            assertTrue("Home shows the servers", serversName in tabs(home))
+            assertFalse("Home leaves the proxy list out", listName in tabs(home))
+            scenario.onActivity { it.show(Destination.Proxies) }
             settle()
+            lateinit var proxies: ConfigurationFragment
+            scenario.onActivity { proxies = it.currentScreen() as ConfigurationFragment }
+            assertTrue(proxies.proxies)
+            assertEquals(listOf(listName), tabs(proxies).filter { it.startsWith("Proxies test") })
+            assertFalse(serversName in tabs(proxies))
+            scenario.onActivity { assertTrue(proxies.showGroup(groups[1])) }
+            settle()
+            // Home stays under it with a bar of its own: this screen's names it, and a screen with a list shows no empty state.
+            compose.onShownNode(hasText(context.getString(R.string.menu_proxies)))
+            assertEquals(0, compose.countShown(hasTestTag(HOME_EMPTY)))
             scenario.onActivity { activity ->
                 val proxies = activity.currentScreen() as ConfigurationFragment
-                assertTrue(proxies.proxies)
-                assertEquals(listOf(listName), tabs(proxies).filter { it.startsWith("Proxies test") })
-                assertFalse(serversName in tabs(proxies))
-                // Home stays under it with a toolbar of its own: this screen's is the one in its view.
-                assertEquals(context.getString(R.string.menu_proxies), proxies.requireView().findViewById<androidx.appcompat.widget.Toolbar>(R.id.toolbar).title.toString())
-                assertEquals(View.GONE, proxies.requireView().findViewById<View>(R.id.group_empty).visibility)
-                proxies.groupPager.setCurrentItem(proxies.adapter.groupList.indexOfFirst { it.displayName() == listName }, false)
+                val rows = proxies.currentPage()!!.rows.filterIsInstance<ProfileRow>()
+                assertTrue("a checked proxy names its exit: ${rows.map { it.details }}", rows.any { context.getString(R.string.proxies_exit, "203.0.113.77") in it.details })
             }
-            settle()
+            // Proxy rows keep Connect and Use as exit under ⋮, in any layout: no card buttons.
+            compose.onShownNode(hasTestTag(PROFILE_MORE))
+            assertEquals(0, compose.countShown(hasContentDescription(context.getString(R.string.edit))))
             scenario.onActivity { activity ->
-                val proxies = activity.currentScreen() as ConfigurationFragment
-                val list = proxies.getCurrentGroupFragment()!!.configurationListView
-                val texts = allTexts(list)
-                assertTrue("a checked proxy names its exit: $texts", texts.any { context.getString(R.string.proxies_exit, "203.0.113.77") in it })
-                // Proxy rows keep Connect and Use as exit under ⋮: the card buttons stay hidden.
-                assertTrue(list.findViewById<View>(R.id.double_column_menu).visibility == View.VISIBLE)
                 activity.show(Destination.Groups)
                 activity.supportFragmentManager.executePendingTransactions()
             }
@@ -375,34 +379,29 @@ class ProxiesScreenDeviceTest {
             lateinit var screen: ConfigurationFragment
             scenario.onActivity { activity ->
                 screen = activity.currentScreen() as ConfigurationFragment
-                screen.groupPager.setCurrentItem(screen.adapter.groupList.indexOfFirst { it.id == list }, false)
+                assertTrue(screen.showGroup(list))
             }
             settle()
-            fun list() = screen.getCurrentGroupFragment()!!.configurationListView
-            fun texts(): List<String> {
-                lateinit var texts: List<String>
-                instrumentation.runOnMainSync { texts = allTexts(list()) }
-                return texts
-            }
+            fun texts() = rows(screen).map { if (it is HeaderRow) it.title else (it as ProfileRow).name } +
+                rows(screen).filterIsInstance<ProfileRow>().flatMap { listOfNotNull(it.type, it.details.ifEmpty { null }) }
             fun tap(title: String) {
-                var before = 0
+                // A header reads its title without the flag; the grid composes only what is near the screen: scrolled to it
+                // first.
+                val node = header(rows(screen).filterIsInstance<HeaderRow>().first { it.title == title }.spoken)
+                compose.onShownNode(hasTestTag(PROFILE_LIST)).performScrollToNode(node)
+                compose.waitForIdle()
+                val before = rows(screen).size
                 val started = SystemClock.uptimeMillis()
-                instrumentation.runOnMainSync {
-                    before = list().adapter!!.itemCount
-                    (headerView(list(), title) ?: error("no header $title in ${allTexts(list())}")).performClick()
-                }
-                // The whole fold: its click, the diff behind it, and the layout that shows its rows.
-                var done = false
-                while (!done && SystemClock.uptimeMillis() - started < 5_000) {
-                    SystemClock.sleep(5)
-                    instrumentation.runOnMainSync { done = list().adapter!!.itemCount != before && !list().hasPendingAdapterUpdates() && !list().isLayoutRequested }
-                }
+                compose.onNode(node).performClick()
+                // The whole fold: its click and the rows it shows, composed.
+                compose.waitUntil(5_000) { rows(screen).size != before }
+                compose.waitForIdle()
                 val took = SystemClock.uptimeMillis() - started
-                assertTrue("folding $title took $took ms", done && took < 500)
+                assertTrue("folding $title took $took ms", took < 500)
                 settle()
             }
             // Countries start folded.
-            assertTrue(texts().containsAll(listOf("\uD83C\uDDF8\uD83C\uDDEA Sweden", "\uD83C\uDDE6\uD83C\uDDF1 Albania")))
+            assertTrue("${texts()}", texts().containsAll(listOf("\uD83C\uDDF8\uD83C\uDDEA Sweden", "\uD83C\uDDE6\uD83C\uDDF1 Albania")))
             assertFalse("001" in texts())
             tap("\uD83C\uDDE6\uD83C\uDDF1 Albania")
             assertTrue("a lone city opens with its country: ${texts()}", texts().containsAll(listOf("Tirana", "001", "002")))
@@ -416,29 +415,12 @@ class ProxiesScreenDeviceTest {
             // The server rows leave the country, city and protocol to the headers: no SOCKS5, no exit line.
             assertFalse(texts().any { it == "SOCKS5" || it.startsWith("exit ") })
             // A pick leads the list under Recent, named whole: no country or city stands above it there.
-            instrumentation.runOnMainSync {
-                (0 until list().childCount).map(list()::getChildAt).first { it.findViewById<TextView>(R.id.profile_name)?.text?.toString() == "001" }.performClick()
-            }
+            val relay = hasTestTag(PROFILE_ROW) and hasContentDescription("001", substring = true)
+            compose.onShownNode(hasTestTag(PROFILE_LIST)).performScrollToNode(relay)
+            compose.onNode(relay).performClick()
             settle()
-            instrumentation.runOnMainSync { list().scrollToPosition(0) }
-            settle()
-            assertEquals(context.getString(R.string.recent), texts(list(), R.id.title).first())
-            assertEquals("\uD83C\uDDF8\uD83C\uDDEA Bravo0 001", texts(list(), R.id.profile_name).first())
+            assertEquals(context.getString(R.string.recent), titles(screen).first())
+            assertEquals("\uD83C\uDDF8\uD83C\uDDEA Bravo0 001", names(screen).first())
         }
-    }
-
-    // The header row whose title reads [title].
-    private fun headerView(list: RecyclerView, title: String): View? = (0 until list.childCount).map(list::getChildAt).firstOrNull { row ->
-        row.findViewById<TextView>(R.id.title)?.text?.toString() == title
-    }
-
-    private fun allTexts(list: RecyclerView): List<String> {
-        val texts = ArrayList<String>()
-        fun walk(view: View) {
-            if (view is TextView && view.isShown) texts += view.text.toString()
-            if (view is android.view.ViewGroup) for (i in 0 until view.childCount) walk(view.getChildAt(i))
-        }
-        walk(list)
-        return texts
     }
 }

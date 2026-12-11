@@ -282,14 +282,17 @@ object ProfileManager {
     }
 
     /**
-     * Sets the traffic totals of [groupId]'s profiles to zero, with one statement for the rows, which also counts
+     * Sets the traffic totals of [groupId]'s profiles to zero in one transaction, which also counts
      * the clear in each of them. A running service is told too: it keeps totals of its own, sends them to the lists
      * and stores them when it stops. Should it not hear of the clear, as while it stops, the count in the rows keeps
-     * what it counted before the clear from being stored after it.
+     * what it counted before the clear from being stored after it. Only the profiles [cleared] takes (all by default):
+     * the others keep their totals.
      */
-    suspend fun clearTraffic(groupId: Long) {
-        val counted = ProfileDatabase.proxyDao.getByGroup(groupId).filter { it.rx != 0L || it.tx != 0L }
-        ProfileDatabase.proxyDao.clearTraffic(groupId)
+    suspend fun clearTraffic(groupId: Long, cleared: (ProxyEntity) -> Boolean = { true }) {
+        val profiles = ProfileDatabase.proxyDao.getByGroup(groupId).filter(cleared)
+        val counted = profiles.filter { it.rx != 0L || it.tx != 0L }
+        ProfileDatabase.proxyDao.clearTraffic(groupId, profiles.map { it.id })
+        // The service resends what each profile of the group counts now: the rows it did not clear keep their totals.
         NekoBox.clearTraffic(groupId)
         for (profile in counted) {
             profile.rx = 0
@@ -298,11 +301,14 @@ object ProfileManager {
         }
     }
 
-    /** Forgets the test results of [groupId]'s profiles, and where its checked proxies left from. */
-    suspend fun clearTestResults(groupId: Long) {
-        val profiles = ProfileDatabase.proxyDao.getByGroup(groupId)
+    /**
+     * Forgets the test results of [groupId]'s profiles that [cleared] takes (all by default), and where its checked proxies
+     * left from.
+     */
+    suspend fun clearTestResults(groupId: Long, cleared: (ProxyEntity) -> Boolean = { true }) {
+        val profiles = ProfileDatabase.proxyDao.getByGroup(groupId).filter(cleared)
         DataStore.forgetProxyExits(profiles.map { it.id })
-        if (ProfileDatabase.proxyDao.clearTestResults(groupId) == 0) return
+        if (ProfileDatabase.proxyDao.clearTestResults(groupId, profiles.map { it.id }) == 0) return
         for (profile in profiles) {
             if (profile.status == 0) continue
             profile.status = 0
@@ -341,9 +347,10 @@ object ProfileManager {
         if (profiles.isEmpty()) return
         val ids = profiles.map { it.id }
         var deleted = 0
+        // A running Tailscale node among them refuses the whole batch (LeaseBusyException), as a group deletion does.
         revokingTailcatChanges {
-            ProfileDatabase.instance.runInTransaction {
-                ids.chunked(500).forEach { deleted += ProfileDatabase.proxyDao.deleteByIds(it) }
+            GroupManager.underNodeLeases({ ProfileDatabase.proxyDao.getEntities(ids).filter { it.type == ProxyEntity.TYPE_TAILSCALE }.mapTo(HashSet()) { it.id } }) {
+                deleted = ids.chunked(500).sumOf { ProfileDatabase.proxyDao.deleteByIds(it) }
             }
         }
         if (deleted > 0 && DataStore.selectedProxy in ids) {
@@ -359,10 +366,11 @@ object ProfileManager {
         if (DataStore.selectedProxy == profileId) {
             DataStore.selectedProxy = 0L
         }
-        iterator { onRemoved(groupId, profileId) }
+        // Renumbered before the lists hear of it: a list that reads again then has the orders a drag writes over.
         if (ProfileDatabase.proxyDao.countByGroup(groupId) > 1) {
             ProfileDatabase.proxyDao.compactOrder(groupId)
         }
+        iterator { onRemoved(groupId, profileId) }
         pruneTailscaleState()
     }
 
@@ -381,8 +389,8 @@ object ProfileManager {
         if (!deleted) return false
         try {
             if (DataStore.selectedProxy == target.id) DataStore.selectedProxy = 0L
-            iterator { onRemoved(target.groupId, target.id) }
             if (ProfileDatabase.proxyDao.countByGroup(target.groupId) > 1) ProfileDatabase.proxyDao.compactOrder(target.groupId)
+            iterator { onRemoved(target.groupId, target.id) }
             // After the lease is let go: pruning takes it again to drop the node's state.
             pruneTailscaleState()
         } catch (e: CancellationException) {

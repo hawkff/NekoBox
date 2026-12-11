@@ -68,7 +68,6 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.lifecycleScope
-import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
@@ -209,21 +208,7 @@ class GroupFragment : ComposeToolbarFragment() {
         when (val shown = dialog) {
             null -> Unit
 
-            GroupsDialog.NewGroup -> {
-                val context = LocalContext.current
-                NekoDialog(close, stringResource(R.string.group_new_title), { DialogButton(stringResource(android.R.string.cancel), onClick = close) }) {
-                    for ((label, start) in remember(context) { newGroupChoices(context) }) {
-                        Text(
-                            label,
-                            Modifier.fillMaxWidth().heightIn(min = 48.dp).clickable {
-                                close()
-                                start()
-                            }.padding(horizontal = 24.dp, vertical = 12.dp),
-                            style = MaterialTheme.typography.bodyLarge,
-                        )
-                    }
-                }
-            }
+            GroupsDialog.NewGroup -> NewGroupDialog(close)
 
             GroupsDialog.UpdateAll -> ConfirmDialog(stringResource(R.string.confirm), stringResource(R.string.update_all_subscription), stringResource(R.string.yes), close) {
                 runOnDefaultDispatcher {
@@ -246,7 +231,16 @@ class GroupFragment : ComposeToolbarFragment() {
             }
 
             is GroupsDialog.Clear -> ConfirmDialog(stringResource(R.string.confirm), stringResource(R.string.clear_profiles_message), stringResource(R.string.yes), close) {
-                runOnDefaultDispatcher { GroupManager.clearGroup(shown.id) }
+                // A running Tailscale node in it refuses the whole clearing: the profiles stay, and a message says why.
+                runOnDefaultDispatcher {
+                    try {
+                        GroupManager.clearGroup(shown.id)
+                    } catch (e: Exception) {
+                        Logs.w(e)
+                        val message = if (e is LeaseBusyException) app.getString(R.string.tailscale_node_in_use) else e.readableMessage
+                        onMainDispatcher { if (isAdded) dialog = GroupsDialog.Refused(message) }
+                    }
+                }
             }
 
             is GroupsDialog.TailcatShare -> ConfirmDialog(null, pluralStringResource(R.plurals.tailcat_bulk_share, shown.count, shown.count), stringResource(R.string.share), close, shown.share)
@@ -537,7 +531,7 @@ private fun progressOf(groupId: Long) = GroupUpdater.progress[groupId]?.let { it
 private fun groupRow(group: ProxyGroup, count: Long) = GroupRow(group, count, group.id in GroupUpdater.updating, progressOf(group.id))
 
 /** The three ways to start a group: a subscription link, a scanned one, or a group of your own; each with its start. */
-internal fun newGroupChoices(context: Context): List<Pair<String, () -> Unit>> = listOf(
+private fun newGroupChoices(context: Context): List<Pair<String, () -> Unit>> = listOf(
     context.getString(R.string.group_new_subscription) to {
         context.startActivity(Intent(context, GroupSettingsActivity::class.java).putExtra(GroupSettingsActivity.EXTRA_SUBSCRIPTION, true))
     },
@@ -545,13 +539,22 @@ internal fun newGroupChoices(context: Context): List<Pair<String, () -> Unit>> =
     context.getString(R.string.group_new_empty) to { context.startActivity(Intent(context, GroupSettingsActivity::class.java)) },
 )
 
-/** One button, three ways to start a group, as Home's View menu offers them. */
-internal fun showNewGroupChoices(context: Context) {
-    val choices = newGroupChoices(context)
-    MaterialAlertDialogBuilder(context)
-        .setTitle(R.string.group_new_title)
-        .setItems(choices.map { it.first }.toTypedArray()) { _, which -> choices[which].second() }
-        .show()
+/** One button, three ways to start a group, on Groups and Home. */
+@Composable
+internal fun NewGroupDialog(close: () -> Unit) {
+    val context = LocalContext.current
+    NekoDialog(close, stringResource(R.string.group_new_title), { DialogButton(stringResource(android.R.string.cancel), onClick = close) }) {
+        for ((label, start) in remember(context) { newGroupChoices(context) }) {
+            Text(
+                label,
+                Modifier.fillMaxWidth().heightIn(min = 48.dp).clickable {
+                    close()
+                    start()
+                }.padding(horizontal = 24.dp, vertical = 12.dp),
+                style = MaterialTheme.typography.bodyLarge,
+            )
+        }
+    }
 }
 
 /**

@@ -1,60 +1,103 @@
 package xyz.nekobyte.nekobox.ui
 
-import android.annotation.SuppressLint
 import android.app.Activity
 import android.content.DialogInterface
 import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
-import android.os.Handler
-import android.os.Looper
 import android.os.SystemClock
 import android.provider.OpenableColumns
-import android.text.SpannableStringBuilder
-import android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE
-import android.text.style.ForegroundColorSpan
-import android.view.KeyEvent
-import android.view.LayoutInflater
-import android.view.Menu
-import android.view.MenuItem
-import android.view.View
-import android.view.ViewGroup
-import android.view.WindowManager
-import android.widget.FrameLayout
-import android.widget.TextView
 import androidx.activity.result.component1
 import androidx.activity.result.component2
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.appcompat.widget.PopupMenu
-import androidx.appcompat.widget.SearchView
-import androidx.appcompat.widget.Toolbar
-import androidx.appcompat.widget.TooltipCompat
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.focusGroup
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.grid.LazyGridState
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Checkbox
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.PrimaryScrollableTabRow
+import androidx.compose.material3.RadioButton
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.TextField
+import androidx.compose.material3.TextFieldDefaults
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusProperties
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
+import androidx.compose.ui.input.nestedscroll.NestedScrollSource
+import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.pluralStringResource
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
 import androidx.core.net.toUri
-import androidx.core.view.MenuCompat
-import androidx.core.view.doOnPreDraw
-import androidx.core.view.isGone
-import androidx.core.view.isInvisible
 import androidx.core.view.isVisible
-import androidx.core.view.size
-import androidx.core.view.updateLayoutParams
 import androidx.core.widget.doAfterTextChanged
-import androidx.fragment.app.Fragment
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.withResumed
 import androidx.preference.PreferenceDataStore
-import androidx.recyclerview.widget.DiffUtil
-import androidx.recyclerview.widget.LinearLayoutManager
-import androidx.recyclerview.widget.ListAdapter
-import androidx.recyclerview.widget.RecyclerView
-import androidx.viewpager2.adapter.FragmentStateAdapter
-import androidx.viewpager2.widget.ViewPager2
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.google.android.material.snackbar.Snackbar
-import com.google.android.material.tabs.TabLayout
-import com.google.android.material.tabs.TabLayoutMediator
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.DelicateCoroutinesApi
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -62,8 +105,12 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.joinAll
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import libcore.Libcore
+import xyz.nekobyte.nekobox.GroupLayout
+import xyz.nekobyte.nekobox.GroupOrder
 import xyz.nekobyte.nekobox.GroupType
 import xyz.nekobyte.nekobox.Key
 import xyz.nekobyte.nekobox.NekoBox
@@ -82,18 +129,15 @@ import xyz.nekobyte.nekobox.database.ProfileManager
 import xyz.nekobyte.nekobox.database.ProfileTestResult
 import xyz.nekobyte.nekobox.database.ProxyEntity
 import xyz.nekobyte.nekobox.database.ProxyGroup
-import xyz.nekobyte.nekobox.database.SubscriptionBean
 import xyz.nekobyte.nekobox.database.preference.OnPreferenceDataStoreChangeListener
-import xyz.nekobyte.nekobox.databinding.LayoutGroupListBinding
-import xyz.nekobyte.nekobox.databinding.LayoutGroupNameDialogBinding
 import xyz.nekobyte.nekobox.databinding.LayoutPasteProxiesBinding
-import xyz.nekobyte.nekobox.databinding.LayoutProgressListBinding
 import xyz.nekobyte.nekobox.fmt.AbstractBean
 import xyz.nekobyte.nekobox.fmt.ProxyLines
 import xyz.nekobyte.nekobox.fmt.internal.ChainBean
 import xyz.nekobyte.nekobox.fmt.internal.chainContains
 import xyz.nekobyte.nekobox.fmt.internal.chainHopRefusal
 import xyz.nekobyte.nekobox.fmt.internal.chainHops
+import xyz.nekobyte.nekobox.fmt.toUniversalLink
 import xyz.nekobyte.nekobox.group.GroupUpdater
 import xyz.nekobyte.nekobox.group.ImportPreview
 import xyz.nekobyte.nekobox.group.MullvadRelays
@@ -102,9 +146,7 @@ import xyz.nekobyte.nekobox.ktx.Logs
 import xyz.nekobyte.nekobox.ktx.MAX_IMPORT_BYTES
 import xyz.nekobyte.nekobox.ktx.SubscriptionFoundException
 import xyz.nekobyte.nekobox.ktx.app
-import xyz.nekobyte.nekobox.ktx.dp2px
 import xyz.nekobyte.nekobox.ktx.getColorAttr
-import xyz.nekobyte.nekobox.ktx.isIpAddress
 import xyz.nekobyte.nekobox.ktx.onDefaultDispatcher
 import xyz.nekobyte.nekobox.ktx.onMainDispatcher
 import xyz.nekobyte.nekobox.ktx.readBytesBounded
@@ -113,12 +155,22 @@ import xyz.nekobyte.nekobox.ktx.readableMessage
 import xyz.nekobyte.nekobox.ktx.runOnDefaultDispatcher
 import xyz.nekobyte.nekobox.ktx.runOnLifecycleDispatcher
 import xyz.nekobyte.nekobox.ktx.runOnMainDispatcher
-import xyz.nekobyte.nekobox.ktx.scrollTo
+import xyz.nekobyte.nekobox.ktx.showAllowingStateLoss
 import xyz.nekobyte.nekobox.net.ConnectionProbes
 import xyz.nekobyte.nekobox.plugin.PluginManager
 import xyz.nekobyte.nekobox.proxy.anytls.AnyTLSSettingsActivity
 import xyz.nekobyte.nekobox.proxy.config.ConfigSettingActivity
 import xyz.nekobyte.nekobox.proxy.shadowtls.ShadowTLSSettingsActivity
+import xyz.nekobyte.nekobox.ui.compose.BarButton
+import xyz.nekobyte.nekobox.ui.compose.ChoiceDialog
+import xyz.nekobyte.nekobox.ui.compose.ChoiceRow
+import xyz.nekobyte.nekobox.ui.compose.ConfirmDialog
+import xyz.nekobyte.nekobox.ui.compose.DialogButton
+import xyz.nekobyte.nekobox.ui.compose.GlassHost
+import xyz.nekobyte.nekobox.ui.compose.NekoDialog
+import xyz.nekobyte.nekobox.ui.compose.NekoScaffold
+import xyz.nekobyte.nekobox.ui.compose.TextDialog
+import xyz.nekobyte.nekobox.ui.compose.glassPane
 import xyz.nekobyte.nekobox.ui.profile.AmneziaWGSettingsActivity
 import xyz.nekobyte.nekobox.ui.profile.ChainSettingsActivity
 import xyz.nekobyte.nekobox.ui.profile.HttpSettingsActivity
@@ -132,15 +184,14 @@ import xyz.nekobyte.nekobox.ui.profile.ShadowsocksRSettingsActivity
 import xyz.nekobyte.nekobox.ui.profile.ShadowsocksSettingsActivity
 import xyz.nekobyte.nekobox.ui.profile.SnellSettingsActivity
 import xyz.nekobyte.nekobox.ui.profile.SocksSettingsActivity
-import xyz.nekobyte.nekobox.ui.profile.TailcatSettingsActivity
 import xyz.nekobyte.nekobox.ui.profile.TailscaleSettingsActivity
 import xyz.nekobyte.nekobox.ui.profile.TrojanSettingsActivity
 import xyz.nekobyte.nekobox.ui.profile.TuicSettingsActivity
 import xyz.nekobyte.nekobox.ui.profile.VMessSettingsActivity
 import xyz.nekobyte.nekobox.ui.profile.WireGuardSettingsActivity
+import xyz.nekobyte.nekobox.widget.QRCodeDialog
 import xyz.nekobyte.nekobox.widget.SubscriptionQrDialog
-import xyz.nekobyte.nekobox.widget.glass.Glass
-import xyz.nekobyte.nekobox.widget.glass.GlassLayout
+import xyz.nekobyte.nekobox.widget.UndoSnackbarManager
 import xyz.nekobyte.nekobox.widget.subscriptionLink
 import java.io.Closeable
 import java.net.InetSocketAddress
@@ -149,21 +200,19 @@ import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.ConcurrentLinkedQueue
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.zip.ZipInputStream
-import kotlin.collections.set
 
 /**
  * Home: the profiles of every group, a tab each. As a picker ([select]) it returns the profile tapped; as the
- * Proxies screen ([proxies], see ProxiesFragment) it shows only the lists of proxies, which Home leaves out.
+ * Proxies screen ([proxies], see ProxiesFragment) it shows only the lists of proxies, which Home leaves out. Home leaves
+ * Tailcat profiles to the Tailcat screen; a picker lists what its activity offers.
  */
 open class ConfigurationFragment @JvmOverloads constructor(
-    val select: Boolean = false,
+    override val select: Boolean = false,
     val selectedItem: ProxyEntity? = null,
     val titleRes: Int = 0,
-    val proxies: Boolean = false,
-) : ToolbarFragment(R.layout.layout_group_list),
-    PopupMenu.OnMenuItemClickListener,
-    Toolbar.OnMenuItemClickListener,
-    SearchView.OnQueryTextListener,
+    override val proxies: Boolean = false,
+) : ComposeToolbarFragment(),
+    PageHost,
     OnPreferenceDataStoreChangeListener {
 
     interface SelectCallback {
@@ -181,51 +230,32 @@ open class ConfigurationFragment @JvmOverloads constructor(
         // What a checked proxy's connection reports about itself, its address among it.
         const val EXIT_TRACE = "https://www.cloudflare.com/cdn-cgi/trace"
         const val MAX_SEARCH_RESULTS = 500
-
-        // Actions on the open group; Favorites is no group, so they hide there. Update and Share subscription
-        // are decided as the menu opens; Sort and layout becomes Favorites' own layout there (checkOrderMenu).
-        val GROUP_ACTIONS = listOf(
-            R.id.action_clear_traffic_statistics,
-            R.id.action_remove_duplicate,
-            R.id.action_connection_tcp_ping,
-            R.id.action_connection_icmp_ping,
-            R.id.action_connection_url_test,
-            R.id.action_connection_test_clear_results,
-            R.id.action_connection_test_delete_unavailable,
-            R.id.action_recents,
-        )
     }
 
-    lateinit var adapter: GroupPagerAdapter
-    lateinit var tabLayout: TabLayout
-    lateinit var groupPager: ViewPager2
-    private var tabLayoutMediator: TabLayoutMediator? = null
-    private lateinit var tabBar: View
-    private lateinit var updateBanner: View
-    private lateinit var updateBannerText: TextView
+    override val title get() = when {
+        select -> titleRes
+        proxies -> R.string.menu_proxies
+        else -> R.string.menu_home
+    }
 
-    // Lists every group; hidden while there is only one.
-    private lateinit var groupPicker: View
-    private lateinit var searchResults: RecyclerView
-    private lateinit var searchEmpty: View
-
-    private var searchEmptyMargin = 0
-    private var searchView: SearchView? = null
-    private var searchJob: Job? = null
-    private val searchResultAdapter = SearchResultAdapter()
-    private var favoritesShown = false
-
-    val alwaysShowAddress by lazy { DataStore.alwaysShowAddress }
+    override val alwaysShowAddress by lazy { DataStore.alwaysShowAddress }
 
     // Recent as this screen's lists show it: another screen can turn it off or on meanwhile.
-    private var recentsShown = true
+    private var recentsShown = DataStore.recentsOn
 
     override val keepsAlive get() = true
 
-    override fun current() = alwaysShowAddress == DataStore.alwaysShowAddress && recentsShown == DataStore.recentsOn
+    // They show over Home and the Proxies screen whatever the setting (MainActivity.fitBottomBar); a picker has none.
+    override val showsBottomBar get() = !select
+
+    override fun current() = super.current() && alwaysShowAddress == DataStore.alwaysShowAddress && recentsShown == DataStore.recentsOn
 
     /** Whether this screen has a tab for [group]: Home the servers, the Proxies screen the proxy lists, a picker both. */
     internal fun shows(group: ProxyGroup) = select || (group.type == GroupType.PROXIES) == proxies
+
+    override val selectedItemId get() = selectedItem?.id
+
+    override fun offers(profile: ProxyEntity) = if (select) (activity as? SelectCallback)?.offers(profile) != false else profile.type != ProxyEntity.TYPE_TAILCAT
 
     // The tab this screen opens on: Home's group, the Proxies screen's list.
     private var openGroupId: Long
@@ -234,8 +264,116 @@ open class ConfigurationFragment @JvmOverloads constructor(
             if (proxies) DataStore.selectedProxyList = value else DataStore.selectedGroup = value
         }
 
+    // The tabs: the groups this screen shows, Favorites first while it holds a profile.
+    private var tabs by mutableStateOf<List<ProxyGroup>>(emptyList())
+    private var tabsLoaded by mutableStateOf(false)
+
+    // The tab on screen once the pager settles, and a move of the pager asked for by the screen.
+    private var shownTab by mutableIntStateOf(0)
+    private var tabRequest by mutableStateOf<TabRequest?>(null)
+
+    private class TabRequest(val index: Int)
+
+    private fun openTab() = tabs.getOrNull(shownTab)
+
     /** The group of the tab on screen, read on the main thread; 0 on Favorites or without a tab. */
-    private fun tabGroupId() = adapter.groupList.getOrNull(groupPager.currentItem)?.id?.takeIf { it > 0L } ?: 0L
+    private fun tabGroupId() = openTab()?.id?.takeIf { it > 0L } ?: 0L
+
+    private val favoritesShown get() = openTab()?.id == FAVORITES_GROUP_ID
+
+    // The pages composed now, by group id, and their grids.
+    private val pages = HashMap<Long, ProfilePage>()
+    private val grids = HashMap<Long, LazyGridState>()
+
+    // A profile to show once its group's page is there.
+    private val pendingJumps = HashMap<Long, Long>()
+
+    // Counts layout and list changes the pages follow.
+    private var layouts by mutableIntStateOf(0)
+    private var rebuilds by mutableIntStateOf(0)
+
+    private var dialog by mutableStateOf<HomeDialog?>(null)
+
+    // What a screen reader is told of the last selection made here.
+    private var selectedAnnouncement by mutableStateOf("")
+
+    // Feedback while a removal waits for its Undo would take its place and commit it: it shows once the Undo has ended.
+    private var held: CharSequence? = null
+
+    private fun say(text: CharSequence) {
+        if (undoManager?.waiting == true) held = text else snackbar(text).show()
+    }
+
+    // Once no removal waits for its Undo any more.
+    private fun sayHeld() {
+        if (undoManager?.waiting == true) return
+        val text = held ?: return
+        held = null
+        if (isAdded) snackbar(text).show()
+    }
+
+    /** A profile taken off a page while its removal waits for Undo, with the page (group or Favorites) it left. */
+    private class Removal(val page: Long, val profile: ProxyEntity)
+
+    // Removals waiting for their Undo, by profile id. The screen holds them, not a page: a page let go meanwhile (a tab
+    // far away, a jump from search) neither commits nor forgets them, and a page built again leaves them out.
+    private val pendingRemovals = HashSet<Long>()
+    private var undoManager: UndoSnackbarManager<Removal>? = null
+
+    private fun undo() = undoManager ?: UndoSnackbarManager(requireActivity() as ThemedActivity, removals).also { undoManager = it }
+
+    override fun isPendingRemoval(profileId: Long) = profileId in pendingRemovals
+
+    private val removals = object : UndoSnackbarManager.Interface<Removal> {
+        override fun undo(actions: List<Pair<Int, Removal>>) {
+            val back = actions.map { it.second }
+            pendingRemovals -= back.map { it.profile.id }.toSet()
+            // Every page on show reads again: each left out every removal still waiting when it read, whichever page it
+            // came from (a batch can span the group's page and Favorites).
+            pages.values.forEach { it.reread() }
+            // A search under way left it out too.
+            searchQuery?.takeIf { it.isNotBlank() }?.let(::searchAllGroups)
+            sayHeld()
+        }
+
+        // Not tied to the screen: leaving it does not stop a removal whose Undo ran out.
+        override fun commit(actions: List<Pair<Int, Removal>>) {
+            sayHeld()
+            val removed = actions.map { it.second }
+            val ids = removed.map { it.profile.id }.toSet()
+            val (unpinned, deleted) = removed.partition { it.page == FAVORITES_GROUP_ID }
+            runOnDefaultDispatcher {
+                // Removing from Favorites unpins the profile; it stays in its group, which drops its star.
+                if (unpinned.isNotEmpty()) {
+                    val pins = unpinned.map { it.profile.id }.toSet()
+                    DataStore.updateFavoriteProfiles { it - pins }
+                }
+                val failed = try {
+                    for (removal in deleted) ProfileManager.deleteProfile(removal.profile.groupId, removal.profile.id)
+                    false
+                } catch (e: Exception) {
+                    Logs.w(e)
+                    true
+                }
+                onMainDispatcher {
+                    pendingRemovals -= ids
+                    // Unpinned ones show again when pinned again; a failed deletion brings its rows back.
+                    if (failed) pages.values.forEach { it.reread() }
+                }
+                if (unpinned.isNotEmpty()) {
+                    GroupManager.postReload(FAVORITES_GROUP_ID)
+                    for (removal in unpinned) ProfileManager.postUpdate(removal.profile.id, noTraffic = true)
+                }
+            }
+        }
+    }
+    private var adding by mutableStateOf(false)
+    private var updateBanner by mutableStateOf<String?>(null)
+
+    // Null while the search is closed.
+    private var searchQuery by mutableStateOf<String?>(null)
+    private var searchResults by mutableStateOf<List<SearchResult>?>(null)
+    private var searchJob: Job? = null
 
     private var selectedProfileSnapshot = 0L
     private var currentProfileSnapshot = 0L
@@ -268,312 +406,83 @@ open class ConfigurationFragment @JvmOverloads constructor(
         serviceStartedSnapshot = serviceStarted
         connectingSnapshot = connecting
 
-        if (!::adapter.isInitialized || changedIds.isEmpty()) return
-        adapter.groupFragments.values.forEach { fragment ->
-            fragment.adapter?.refreshProfileState(changedIds)
-        }
+        if (changedIds.isEmpty()) return
+        pages.values.forEach { it.refreshProfileState(changedIds) }
     }
 
     internal fun refreshProfileState() {
         runOnMainDispatcher { syncProfileState() }
     }
 
-    internal fun isSelectedProfile(profileId: Long) = selectedProfileSnapshot == profileId
+    override fun selectedProfile() = selectedProfileSnapshot
 
-    internal fun selectedProfile() = selectedProfileSnapshot
-
-    internal fun isRunningProfile(profileId: Long) = serviceStartedSnapshot && currentProfileSnapshot == profileId
+    override fun isRunningProfile(profileId: Long) = serviceStartedSnapshot && currentProfileSnapshot == profileId
 
     /**
      * Whether the service is connecting to [profileId] right now: it starts the selected profile, and names it
      * current once up. A picker's selection is its own choice, so a picker shows no connection.
      */
-    internal fun isConnectingProfile(profileId: Long) = !select && connectingSnapshot && selectedProfileSnapshot == profileId
+    override fun isConnectingProfile(profileId: Long) = !select && connectingSnapshot && selectedProfileSnapshot == profileId
 
-    fun getCurrentGroupFragment(): ConfigurationGroupFragment? = try {
-        childFragmentManager.findFragmentByTag("f" + openGroupId) as ConfigurationGroupFragment?
-    } catch (e: Exception) {
-        Logs.e(e)
-        null
+    /** The page of the tab on screen, once composed. */
+    internal fun currentPage(): ProfilePage? = openTab()?.let { pages[it.id] }
+
+    /** The page of [groupId], once composed. */
+    internal fun pageOf(groupId: Long): ProfilePage? = pages[groupId]
+
+    /** The tabs' names, in order. */
+    internal val tabNames get() = tabs.map { it.displayName() }
+
+    /** The tabs' group ids, in order; Favorites' is [FAVORITES_GROUP_ID]. */
+    internal val tabIds get() = tabs.map { it.id }
+
+    /** Shows the tab of [groupId]; false when this screen has none. */
+    internal fun showGroup(groupId: Long): Boolean {
+        val index = tabs.indexOfFirst { it.id == groupId }
+        if (index < 0) return false
+        showTab(index)
+        return true
     }
 
-    fun switchAllGroupFragmentsLayout() {
-        adapter.groupFragments.values.forEach { fragment ->
-            if (fragment.isAdded && fragment.view != null) {
-                fragment.switchLayoutMode()
-            }
-        }
+    // Each page follows the layout, Favorites' own among them, when it changed on this screen or another.
+    private fun followLayouts() {
+        layouts++
     }
 
-    /** Rebuilds only the pages whose layout changed, so the others keep their place: Favorites keeps a layout of its own. */
-    fun followLayouts() {
-        adapter.groupFragments.values.forEach { fragment ->
-            if (fragment.isAdded && fragment.view != null) fragment.followLayout()
-        }
+    // Recent or sections changed: every page puts its rows together again.
+    private fun rebuildPages() {
+        rebuilds++
     }
 
-    // A page selects its group once it settles: a swipe that springs back changes nothing. A layout
-    // also reports the settled page, which keeps the selection right after the groups change.
-    val updateSelectedCallback = object : ViewPager2.OnPageChangeCallback() {
-        override fun onPageSelected(position: Int) = selectGroupAt(position)
+    // Favorites keeps a layout of its own; every other tab shares one.
+    private fun layoutOf(groupId: Long) = if (groupId == FAVORITES_GROUP_ID) DataStore.favoritesLayoutMode else DataStore.groupLayoutMode
 
-        override fun onPageScrolled(position: Int, positionOffset: Float, positionOffsetPixels: Int) {
-            if (positionOffset == 0f) selectGroupAt(position)
-        }
-
-        private fun selectGroupAt(position: Int) {
-            if (adapter.groupList.size > position) {
-                val groupId = adapter.groupList[position].id
-                setFavoritesShown(groupId == FAVORITES_GROUP_ID)
-                if (groupId != FAVORITES_GROUP_ID) openGroupId = groupId
-            }
-        }
+    // A page selects its group once it settles: a swipe that springs back changes nothing.
+    private fun onTabSettled(index: Int) {
+        shownTab = index
+        val groupId = tabs.getOrNull(index)?.id ?: return
+        if (groupId != FAVORITES_GROUP_ID && !select) openGroupId = groupId
     }
 
-    // The groups scroll beneath the floating controls (ToolbarFragment floats them): the tabs ride
-    // with the toolbar as a glass capsule.
-    private fun styleGlassTabs() {
-        tabBar.background = null
-        updateBanner.background = null
-        tabLayout.background = null
-        Glass.styleTabs(tabLayout, tabBar)
-        searchResults.background = null
+    private fun showTab(index: Int) {
+        if (index in tabs.indices) tabRequest = TabRequest(index)
     }
 
-    override fun GlassLayout.glassPanes(bars: ViewGroup) {
-        paneOver(bars, tabBar, 0f, 0f)
-        paneOver(bars, updateBanner, 0f, 0f)
-    }
-
-    override fun onGlassInset(content: View, inset: Int) {
-        super.onGlassInset(content, inset)
-        searchEmpty.updateLayoutParams<FrameLayout.LayoutParams> { topMargin = searchEmptyMargin + inset }
-    }
-
-    private fun setFavoritesShown(shown: Boolean) {
-        if (favoritesShown == shown) return
-        favoritesShown = shown
-        for (id in GROUP_ACTIONS) toolbar.menu.findItem(id)?.isVisible = !shown
-    }
-
-    override fun onQueryTextChange(query: String): Boolean {
-        searchAllGroups(query)
-        return false
-    }
-
-    // Search covers every group; a result opens its group and scrolls to the profile.
-    private fun searchAllGroups(query: String) {
-        searchJob?.cancel()
-        if (view == null) return
-        val needle = query.trim().lowercase()
-        if (needle.isEmpty()) {
-            showSearchResults(null)
-            return
-        }
-        searchJob = viewLifecycleOwner.lifecycleScope.launch {
-            delay(150)
-            val results = withContext(Dispatchers.IO) {
-                val groups = ProfileDatabase.groupDao.allGroups().filter(::shows).associate { it.id to it.displayName() }
-                ProfileDatabase.proxyDao.getAll().asSequence()
-                    .filter { it.groupId in groups }
-                    .filter { profile -> listOf(profile.displayName(), profile.displayType(), profile.displayAddress()).any { it.lowercase().contains(needle) } }
-                    .take(MAX_SEARCH_RESULTS)
-                    .map { SearchResult(it.id, it.displayName(), "${groups[it.groupId].orEmpty()} · ${it.displayType()}") }
-                    .toList()
-            }
-            showSearchResults(results)
-        }
-    }
-
-    private fun showSearchResults(results: List<SearchResult>?) {
-        if (view == null) return
-        searchResults.isGone = results == null
-        searchEmpty.isGone = results?.isEmpty() != true
-        groupPager.isInvisible = results != null
-        searchResultAdapter.submitList(results.orEmpty())
-    }
-
-    // Opens the group that holds the profile and scrolls to it.
-    private fun jumpToProfile(profileId: Long) {
-        runOnDefaultDispatcher {
-            val groupId = ProfileDatabase.proxyDao.getById(profileId)?.groupId ?: return@runOnDefaultDispatcher
-            onMainDispatcher {
-                if (view == null || !::adapter.isInitialized) return@onMainDispatcher
-                val index = adapter.groupList.indexOfFirst { it.id == groupId }
-                if (index < 0) return@onMainDispatcher
-                groupPager.setCurrentItem(index, false)
-                // The page attaches on the next frame; its list scrolls once it has loaded.
-                groupPager.post { adapter.groupFragments[groupId]?.scrollToProfile(profileId) }
-            }
-        }
-    }
-
-    private fun showGroupMenu(anchor: View, position: Int) {
-        val group = adapter.groupList.getOrNull(position)?.takeIf { it.id != FAVORITES_GROUP_ID } ?: return
-        PopupMenu(requireContext(), anchor).apply {
-            if (group.type == GroupType.PROXIES) {
-                menu.add(0, R.string.proxies_connect_through, 0, R.string.proxies_connect_through)
-                if (group.frontProxy > 0L) menu.add(0, R.string.proxies_connect_directly, 1, R.string.proxies_connect_directly)
-            } else {
-                menu.add(0, R.string.group_edit, 0, R.string.group_edit)
-            }
-            if (group.type == GroupType.SUBSCRIPTION || MullvadRelays.isRelayList(group)) menu.add(0, R.string.group_update, 1, R.string.group_update)
-            if (group.subscriptionLink() != null) menu.add(0, R.string.subscription_share, 1, R.string.subscription_share)
-            // The default group keeps its name and stays, as on the Groups screen. An update under way
-            // writes the group back when it ends, over a new name, so neither is offered meanwhile.
-            if (!group.ungrouped && group.id !in GroupUpdater.updating) {
-                menu.add(0, R.string.group_rename, 2, if (group.type == GroupType.PROXIES) R.string.proxies_rename_list else R.string.group_rename)
-                // Removing comes last, apart from the rest.
-                menu.add(1, R.string.group_delete, 3, if (group.type == GroupType.PROXIES) R.string.proxies_delete_list else R.string.group_delete)
-            }
-            MenuCompat.setGroupDividerEnabled(menu, true)
-            setOnMenuItemClickListener { item ->
-                when (item.itemId) {
-                    R.string.group_edit -> startActivity(Intent(requireContext(), GroupSettingsActivity::class.java).putExtra(GroupSettingsActivity.EXTRA_GROUP_ID, group.id))
-
-                    R.string.proxies_connect_through -> {
-                        throughListId = group.id
-                        selectThrough.launch(Intent(requireActivity(), ProfileSelectActivity::class.java))
-                    }
-
-                    R.string.proxies_connect_directly -> setThrough(group.id, -1L)
-
-                    R.string.group_update -> if (MullvadRelays.isRelayList(group)) {
-                        syncMullvad(loadingMullvad()) { MullvadRelays.update(group.id) }
-                    } else {
-                        runOnDefaultDispatcher { ProfileDatabase.groupDao.getById(group.id)?.let { GroupUpdater.startUpdate(it, true) } }
-                    }
-
-                    R.string.subscription_share -> shareSubscription(group.id)
-
-                    R.string.group_rename -> renameGroup(group)
-
-                    R.string.group_delete -> confirmDeleteGroup(group)
-                }
-                true
-            }
-        }.show()
-    }
-
-    // The stored link: the tab's copy can lag an edit of the group. A screen left meanwhile shows the card when it
-    // comes back.
-    private fun shareSubscription(groupId: Long) {
-        viewLifecycleOwner.lifecycleScope.launch {
-            val stored = onDefaultDispatcher { ProfileDatabase.groupDao.getById(groupId) } ?: return@launch
-            if (stored.subscriptionLink() == null) return@launch
-            withResumed { SubscriptionQrDialog(stored.id, stored.displayName()).show(parentFragmentManager, null) }
-        }
-    }
-
-    // A provider's title replaces only a placeholder name, so a name set here stays.
-    private fun renameGroup(group: ProxyGroup) {
-        val binding = LayoutGroupNameDialogBinding.inflate(layoutInflater)
-        binding.name.setText(group.name)
-        val dialog = MaterialAlertDialogBuilder(requireContext())
-            .setTitle(if (group.type == GroupType.PROXIES) R.string.proxies_rename_list else R.string.group_rename)
-            .setView(binding.root)
-            .setPositiveButton(android.R.string.ok) { _, _ ->
-                val name = binding.name.text?.toString()?.trim().orEmpty()
-                if (name.isEmpty() || name == group.name) return@setPositiveButton
-                // An update that started while the dialog was open would write its own copy back.
-                if (group.id in GroupUpdater.updating) {
-                    snackbar(R.string.group_editor_wait_update).show()
-                    return@setPositiveButton
-                }
-                // The stored group, which an update may have changed since the tabs loaded.
-                runOnDefaultDispatcher {
-                    ProfileDatabase.groupDao.getById(group.id)?.let { GroupManager.updateGroup(it.apply { this.name = name }) }
-                }
-            }
-            .setNegativeButton(android.R.string.cancel, null)
-            .create()
-        // The keyboard opens on the whole name, so typing replaces it.
-        dialog.window?.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_VISIBLE)
-        dialog.show()
-        binding.name.requestFocus()
-        binding.name.selectAll()
-        // OK stays off while the name is blank, from the start.
-        val ok = dialog.getButton(DialogInterface.BUTTON_POSITIVE)
-        ok.isEnabled = !binding.name.text.isNullOrBlank()
-        binding.name.doAfterTextChanged { ok.isEnabled = !it.isNullOrBlank() }
-    }
-
-    // As on the Groups screen: names the group and how many profiles go with it, and asks first.
-    private fun confirmDeleteGroup(group: ProxyGroup) {
-        runOnDefaultDispatcher {
-            val count = ProfileDatabase.proxyDao.countByGroup(group.id).toInt()
-            onMainDispatcher {
-                if (!isAdded) return@onMainDispatcher
-                MaterialAlertDialogBuilder(requireContext())
-                    .setTitle(resources.getQuantityString(R.plurals.group_remove, 1, 1))
-                    .setMessage("${group.displayName()} · ${resources.getQuantityString(R.plurals.group_profiles, count, count)}")
-                    .setPositiveButton(R.string.delete) { _, _ ->
-                        // An update may have started since the menu opened; it would write the group back.
-                        if (group.id in GroupUpdater.updating) {
-                            snackbar(R.string.group_wait_update).show()
-                        } else {
-                            runOnDefaultDispatcher {
-                                try {
-                                    GroupManager.deleteGroup(listOf(group))
-                                } catch (e: Exception) {
-                                    // A Tailscale node in it runs, or its lease could not be taken: the group stays, whole.
-                                    Logs.w(e)
-                                    val message = if (e is LeaseBusyException) app.getString(R.string.tailscale_node_in_use) else e.readableMessage
-                                    onMainDispatcher { if (isAdded) snackbar(message).show() }
-                                }
-                            }
-                        }
-                    }
-                    .setNegativeButton(android.R.string.cancel, null)
-                    .show()
-            }
-        }
-    }
-
-    // Each group with the facts its Groups row gives: profiles, traffic and when it ends.
-    private fun showGroupPicker() {
-        val groups = adapter.groupList.toList()
-        val context = requireContext()
-        runOnDefaultDispatcher {
-            val now = System.currentTimeMillis()
-            val rows = groups.map { group ->
-                val count = if (group.id == FAVORITES_GROUP_ID) DataStore.favoriteProfiles.size else ProfileDatabase.proxyDao.countByGroup(group.id).toInt()
-                val quota = GroupWords.quota(group.subscription.takeIf { group.type == GroupType.SUBSCRIPTION })
-                val facts = listOfNotNull(
-                    context.resources.getQuantityString(R.plurals.group_profiles, count, count),
-                    GroupWords.traffic(context, quota),
-                    GroupWords.ends(context, quota, now),
-                ).joinToString(" · ")
-                group.displayName() to facts
-            }
-            onMainDispatcher {
-                if (!isAdded) return@onMainDispatcher
-                showChoiceDialog(context, getString(R.string.all_groups), rows, groupPager.currentItem) { groupPager.setCurrentItem(it, false) }
-            }
-        }
-    }
-
-    private fun updateGroupPicker() {
-        groupPicker.isVisible = adapter.groupList.size > 1
-    }
-
-    override fun onQueryTextSubmit(query: String): Boolean = false
-
-    @SuppressLint("DetachAndAttachSameFragment")
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        setHasOptionsMenu(true)
-
         if (savedInstanceState != null) {
             exitProxyBaseId = savedInstanceState.getLong(KEY_EXIT_PROXY_BASE, 0L)
             throughListId = savedInstanceState.getLong(KEY_THROUGH_LIST, 0L)
             exportingProfile = savedInstanceState.getLong(KEY_EXPORTING_PROFILE, 0L)
-            parentFragmentManager.beginTransaction()
-                .setReorderingAllowed(false)
-                .detach(this)
-                .attach(this)
-                .commit()
         }
+        syncProfileState()
+        ProfileManager.addListener(tabListener)
+        GroupManager.addListener(tabListener)
+        DataStore.profileCacheStore.registerChangeListener(this)
+        // A check that finishes while Home shows brings the banner up at once.
+        DataStore.configurationStore.registerChangeListener(this)
+        showUpdateBanner()
+        reloadTabs()
     }
 
     override fun onSaveInstanceState(outState: Bundle) {
@@ -583,219 +492,1126 @@ open class ConfigurationFragment @JvmOverloads constructor(
         outState.putLong(KEY_EXPORTING_PROFILE, exportingProfile)
     }
 
-    override fun onViewCreated(view: View, savedInstanceState: Bundle?) {
-        super.onViewCreated(view, savedInstanceState)
-        releaseViewListeners()
-        recentsShown = DataStore.recentsOn
-
-        if (!select) {
-            toolbar.inflateMenu(R.menu.add_profile_menu)
-            if (proxies) fitProxiesMenu(toolbar.menu)
-            MenuCompat.setGroupDividerEnabled(toolbar.menu, true)
-            toolbar.menu.findItem(R.id.action_add)?.subMenu?.let { MenuCompat.setGroupDividerEnabled(it, true) }
-            toolbar.menu.findItem(R.id.action_global_mode)?.isChecked = DataStore.globalMode
-            toolbar.setOnMenuItemClickListener(this)
-        } else {
-            toolbar.setTitle(titleRes)
-            toolbar.setNavigationIcon(R.drawable.ic_close)
-            toolbar.setNavigationContentDescription(R.string.close)
-            toolbar.setNavigationOnClickListener {
-                requireActivity().finish()
-            }
-        }
-
-        // findViewById (not ViewBinding): action_search is a menu action view inflated from the
-        // toolbar menu, not a view in this fragment's layout binding.
-        val searchView = toolbar.findViewById<SearchView>(R.id.action_search)
-        this.searchView = searchView
-        if (searchView != null) {
-            searchView.setOnQueryTextListener(this)
-            searchView.maxWidth = Int.MAX_VALUE
-
-            searchView.setOnQueryTextFocusChangeListener { _, hasFocus ->
-                // Results stay while the keyboard hides; an empty search closes.
-                if (!hasFocus && searchView.query.isNullOrEmpty()) {
-                    cancelSearch(searchView)
-                }
-            }
-            searchView.setOnSearchClickListener { updatePaging() }
-            // Its close button collapses it without passing through cancelSearch; look again once it has.
-            searchView.setOnCloseListener {
-                searchView.post(::updatePaging)
-                false
-            }
-        }
-
-        val groupListBinding = LayoutGroupListBinding.bind(view)
-        groupPager = groupListBinding.groupPager
-        tabLayout = groupListBinding.groupTab
-        tabBar = groupListBinding.groupTabBar
-        updateBanner = groupListBinding.updateBanner
-        updateBannerText = groupListBinding.updateBannerText
-        groupListBinding.updateBannerUpdate.setOnClickListener { button ->
-            button.isEnabled = false
-            requireActivity().checkForUpdate { button.isEnabled = true }
-        }
-        groupListBinding.updateBannerDismiss.setOnClickListener {
-            DataStore.updateDismissed = DataStore.updateAvailable
-            updateBanner.isVisible = false
-        }
-        showUpdateBanner()
-        // The tabs name the group on show, the only one too.
-        toolbar.elevation = dp2px(4).toFloat()
-        searchResults = groupListBinding.groupSearchResults
-        searchEmpty = groupListBinding.groupSearchEmpty
-        searchEmptyMargin = (searchEmpty.layoutParams as FrameLayout.LayoutParams).topMargin
-        if (Glass.enabled) styleGlassTabs()
-        searchResults.layoutManager = LinearLayoutManager(requireContext())
-        searchResults.adapter = searchResultAdapter
-        groupPicker = groupListBinding.groupPicker
-        groupPicker.setOnClickListener { showGroupPicker() }
-        emptyState = groupListBinding.groupEmpty
-        groupListBinding.groupEmptyAction.setOnClickListener { pasteProxies() }
-        if (proxies) toolbar.setTitle(R.string.menu_proxies)
-        TooltipCompat.setTooltipText(groupPicker, getString(R.string.all_groups))
-        syncProfileState()
-        adapter = GroupPagerAdapter()
-        ProfileManager.addListener(adapter)
-        GroupManager.addListener(adapter)
-
-        groupPager.adapter = adapter
-        // The open group's page is built first, and its neighbors once it has drawn, ready for a swipe.
-        groupPager.doOnPreDraw { groupPager.post { groupPager.offscreenPageLimit = 2 } }
-        updatePaging()
-
-        tabLayoutMediator = TabLayoutMediator(tabLayout, groupPager) { tab, position ->
-            if (adapter.groupList.size > position) {
-                tab.text = adapter.groupList[position].displayName()
-            }
-            tab.view.setOnLongClickListener {
-                if (!select) showGroupMenu(it, position)
-                true
-            }
-        }.also { it.attach() }
-
-        toolbar.setOnClickListener {
-            val fragment = getCurrentGroupFragment()
-            val selectedProfile = selectedItem?.id ?: DataStore.selectedProxy
-            // The active profile sits in another group, or Favorites is open: open its group.
-            if (selectedProfile > 0L && (favoritesShown || fragment?.adapter?.configurationIdList?.contains(selectedProfile) != true)) {
-                jumpToProfile(selectedProfile)
-                return@setOnClickListener
-            }
-
-            if (fragment != null) {
-                val fragmentAdapter = fragment.adapter ?: return@setOnClickListener
-                val selectedProxy = selectedItem?.id ?: DataStore.selectedProxy
-                val selectedProfileIndex =
-                    fragmentAdapter.configurationIdList.indexOf(selectedProxy)
-                if (selectedProfileIndex != -1) {
-                    val layoutManager = fragment.layoutManager
-                    if (layoutManager is LinearLayoutManager) {
-                        val first = layoutManager.findFirstVisibleItemPosition()
-                        val last = layoutManager.findLastVisibleItemPosition()
-
-                        if (selectedProfileIndex !in first..last) {
-                            fragment.configurationListView.scrollTo(selectedProfileIndex, true)
-                            return@setOnClickListener
-                        }
-                    } else {
-                        fragment.configurationListView.scrollTo(selectedProfileIndex, true)
-                        return@setOnClickListener
-                    }
-                }
-
-                fragment.configurationListView.scrollTo(0)
-            }
-        }
-
-        DataStore.profileCacheStore.registerChangeListener(this)
-        // A check that finishes while Home shows brings the banner up at once.
-        DataStore.configurationStore.registerChangeListener(this)
-    }
-
-    // Showing again: global mode, profiles and groups can change on other screens while this one stays hidden.
+    // Showing again: profiles, groups and layouts can change on other screens while this one stays hidden.
     override fun onResume() {
         super.onResume()
-        // The other screen may have changed a layout, Favorites' among them.
-        if (::adapter.isInitialized && view != null) followLayouts()
-        if (!select && view != null) toolbar.menu.findItem(R.id.action_global_mode)?.isChecked = DataStore.globalMode
+        followLayouts()
         // A check on another screen or in the background may have found a release meanwhile.
-        if (view != null) showUpdateBanner()
-        searchView?.query?.toString()?.takeIf { searchOpen && it.isNotBlank() }?.let(::searchAllGroups)
+        showUpdateBanner()
+        searchQuery?.takeIf { it.isNotBlank() }?.let(::searchAllGroups)
+    }
+
+    override fun onDestroy() {
+        DataStore.profileCacheStore.unregisterChangeListener(this)
+        DataStore.configurationStore.unregisterChangeListener(this)
+        GroupManager.removeListener(tabListener)
+        ProfileManager.removeListener(tabListener)
+        super.onDestroy()
+        // The removals still waiting go through, as the screen goes.
+        undoManager?.flush()
     }
 
     private fun showUpdateBanner() {
         val available = DataStore.updateAvailable
-        updateBanner.isVisible = !select && !proxies && updateBannerShown(available, DataStore.updateDismissed)
-        updateBannerText.text = getString(R.string.app_update_available, available)
-    }
-
-    override fun onPrepareOptionsMenu(menu: Menu) {
-        menu.findItem(R.id.action_global_mode)?.isChecked = DataStore.globalMode
-        super.onPrepareOptionsMenu(menu)
+        updateBanner = if (!select && !proxies && updateBannerShown(available, DataStore.updateDismissed)) getString(R.string.app_update_available, available) else null
     }
 
     override fun onPreferenceDataStoreChanged(store: PreferenceDataStore, key: String) {
         if (store == DataStore.configurationStore) {
-            if (key == Key.UPDATE_AVAILABLE || key == Key.UPDATE_DISMISSED) runOnMainDispatcher { if (view != null) showUpdateBanner() }
+            if (key == Key.UPDATE_AVAILABLE || key == Key.UPDATE_DISMISSED) runOnMainDispatcher { if (isAdded) showUpdateBanner() }
             return
         }
+        if (key != Key.PROFILE_GROUP) return
         runOnMainDispatcher {
-            if (view == null || !::adapter.isInitialized) return@runOnMainDispatcher
-            // editingGroup
-            if (key == Key.PROFILE_GROUP) {
-                val targetId = DataStore.editingGroup
-                // Home leaves the Proxies screen's lists to it, and the other way round.
-                val target = if (targetId > 0) onDefaultDispatcher { ProfileDatabase.groupDao.getById(targetId) } else null
-                if (target == null || !shows(target) || view == null) return@runOnMainDispatcher
-                if (targetId != openGroupId) openGroupId = targetId
-                // Compared with the tab on screen: Home lives on under other screens, and whoever asks for
-                // a group may have set selectedGroup already.
-                if (targetId > 0 && targetId != adapter.groupList.getOrNull(groupPager.currentItem)?.id) {
-                    val targetIndex = adapter.groupList.indexOfFirst { it.id == targetId }
-                    if (targetIndex >= 0) {
-                        groupPager.setCurrentItem(targetIndex, false)
-                    } else {
-                        adapter.reload()
+            val targetId = DataStore.editingGroup
+            // Home leaves the Proxies screen's lists to it, and the other way round.
+            val target = if (targetId > 0) onDefaultDispatcher { ProfileDatabase.groupDao.getById(targetId) } else null
+            if (target == null || !shows(target) || !isAdded) return@runOnMainDispatcher
+            if (targetId != openGroupId) openGroupId = targetId
+            // Compared with the tab on screen: Home lives on under other screens, and whoever asks for a group may have
+            // set selectedGroup already.
+            if (targetId != openTab()?.id && !showGroup(targetId)) reloadTabs()
+        }
+    }
+
+    @Composable
+    override fun Screen(bottomRoom: Dp) {
+        val searching = searchQuery != null
+        ScreenBackHandler(searching) { closeSearch() }
+        val pager = rememberPagerState(tabs.indexOfFirst { it.id == openGroupId }.coerceAtLeast(0)) { tabs.size }
+        LaunchedEffect(tabRequest) { tabRequest?.let { pager.scrollToPage(it.index) } }
+        LaunchedEffect(pager) { snapshotFlow { pager.settledPage }.collect { if (it in tabs.indices) onTabSettled(it) } }
+        NekoScaffold(
+            title = stringResource(title),
+            onOpenDrawer = ::openDrawer,
+            // A picker is a window of its own, without the connect button.
+            bottomRoom = if (select) 0.dp else bottomRoom,
+            onUp = if (select) ({ requireActivity().finish() }) else null,
+            upIcon = R.drawable.ic_close,
+            upDescription = stringResource(R.string.close),
+            titleContent = { if (searching) SearchField() else ScreenTitle() },
+            actions = { glass ->
+                if (!select) {
+                    if (!searching) BarButton(R.drawable.ic_search, stringResource(android.R.string.search_go), { searchQuery = "" }, glass = glass)
+                    BarButton(R.drawable.ic_add, stringResource(R.string.add), { adding = true }, glass = glass)
+                    HomeMenu(glass)
+                }
+            },
+            pinned = if (searching || tabs.isEmpty()) null else ({ glass -> Pinned(pager.currentPage, glass) }),
+            liveGlass = !select,
+        ) { padding ->
+            val results = searchResults
+            // Under search results the pages are out of reach: for touch, screen readers and keyboard focus.
+            val covered = searching && results != null
+            val cover = if (covered) {
+                Modifier.clearAndSetSemantics {}.focusProperties { onEnter = { cancelFocusChange() } }.focusGroup()
+            } else {
+                Modifier
+            }
+            if (proxies && tabsLoaded && tabs.isEmpty()) {
+                // The Proxies screen without a list says what goes there and starts one.
+                Box(cover) { ProxiesEmpty(padding) }
+            } else {
+                HorizontalPager(
+                    pager,
+                    Modifier.fillMaxSize().then(cover),
+                    beyondViewportPageCount = 1,
+                    // A sideways swipe moves between the groups, except in the profile picker and while searching.
+                    userScrollEnabled = !select && !searching,
+                    key = { tabs.getOrNull(it)?.id ?: it },
+                ) { index -> tabs.getOrNull(index)?.let { Page(it, padding) } }
+            }
+            // Search results cover the pages, which stay: a removal waiting for its Undo goes on waiting.
+            if (searching && results != null) {
+                Box(
+                    Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).pointerInput(Unit) {
+                        awaitPointerEventScope { while (true) awaitPointerEvent() }
+                    },
+                ) { SearchResults(results, padding) }
+            }
+            // A screen reader hears a profile selected by a tap, without a message that would take an Undo's place.
+            Box(
+                Modifier.size(1.dp).semantics {
+                    liveRegion = LiveRegionMode.Polite
+                    contentDescription = selectedAnnouncement
+                },
+            )
+            ShownDialog()
+            if (adding) AddSheet()
+            testShown?.let { TestProgressDialog(it) }
+        }
+    }
+
+    // The title; a tap on it shows the selected profile, or the top of the list.
+    @Composable
+    private fun ScreenTitle() {
+        Box(Modifier.heightIn(min = 48.dp).clickable(onClickLabel = stringResource(R.string.show_selected_profile), onClick = ::onTitleTap), contentAlignment = Alignment.CenterStart) {
+            Text(stringResource(title), style = MaterialTheme.typography.titleLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+    }
+
+    @Composable
+    private fun SearchField() {
+        val focus = remember { FocusRequester() }
+        TextField(
+            searchQuery.orEmpty(),
+            {
+                searchQuery = it
+                searchAllGroups(it)
+            },
+            Modifier.fillMaxWidth().focusRequester(focus).testTag(HOME_SEARCH),
+            placeholder = { Text(stringResource(R.string.search_profiles)) },
+            singleLine = true,
+            trailingIcon = {
+                IconButton(::closeSearch) { Icon(painterResource(R.drawable.ic_close), stringResource(R.string.close)) }
+            },
+            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+            keyboardActions = KeyboardActions(),
+            colors = TextFieldDefaults.colors(focusedContainerColor = Color.Transparent, unfocusedContainerColor = Color.Transparent),
+        )
+        LaunchedEffect(Unit) { focus.requestFocus() }
+    }
+
+    @Composable
+    private fun SearchResults(results: List<SearchResult>, padding: PaddingValues) {
+        if (results.isEmpty()) return PageEmpty(stringResource(R.string.search_no_results), padding)
+        LazyColumn(Modifier.fillMaxSize().testTag(HOME_SEARCH_RESULTS), contentPadding = padding) {
+            items(results, { it.id }) { result ->
+                Column(
+                    Modifier.fillMaxWidth().heightIn(min = 56.dp).clickable {
+                        closeSearch()
+                        jumpToProfile(result.id)
+                    }.padding(horizontal = 16.dp, vertical = 8.dp),
+                ) {
+                    Text(result.name, style = MaterialTheme.typography.bodyLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(result.detail, color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+            }
+        }
+    }
+
+    @Composable
+    private fun ProxiesEmpty(padding: PaddingValues) {
+        Column(Modifier.fillMaxSize().padding(padding).padding(32.dp).testTag(HOME_EMPTY), Arrangement.Center, Alignment.CenterHorizontally) {
+            Text(stringResource(R.string.proxies_empty), color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium)
+            TextButton(::pasteProxies, Modifier.padding(top = 8.dp)) { Text(stringResource(R.string.proxies_paste)) }
+        }
+    }
+
+    // Under the bar: the group tabs with the picker of every group, and on Home the update banner.
+    @OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
+    @Composable
+    private fun Pinned(current: Int, glass: GlassHost?) {
+        Column(Modifier.fillMaxWidth()) {
+            Row(
+                Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp)
+                    .then(if (glass != null) Modifier.glassPane(glass, CircleShape) { 0f } else Modifier),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                PrimaryScrollableTabRow(
+                    current.coerceIn(0, (tabs.size - 1).coerceAtLeast(0)),
+                    Modifier.weight(1f).testTag(HOME_TABS),
+                    containerColor = Color.Transparent,
+                    edgePadding = 8.dp,
+                    divider = {},
+                ) {
+                    tabs.forEachIndexed { index, group ->
+                        GroupTab(index, group, index == current)
+                    }
+                }
+                // Lists every group; hidden while there is only one.
+                if (tabs.size > 1) {
+                    IconButton(::showGroupPicker, Modifier.testTag(HOME_GROUP_PICKER)) {
+                        Icon(painterResource(R.drawable.ic_expand_more), stringResource(R.string.all_groups))
+                    }
+                }
+            }
+            updateBanner?.let { UpdateBanner(it) }
+        }
+    }
+
+    // A tab: a tap opens its group; holding it opens the group's menu.
+    @OptIn(ExperimentalFoundationApi::class)
+    @Composable
+    private fun GroupTab(index: Int, group: ProxyGroup, selected: Boolean) {
+        var menu by remember { mutableStateOf(false) }
+        val menuLabel = stringResource(R.string.group_menu)
+        Box {
+            Text(
+                group.displayName(),
+                Modifier.heightIn(min = 48.dp)
+                    .combinedClickable(
+                        onClickLabel = null,
+                        onLongClickLabel = menuLabel.takeIf { !select && group.id != FAVORITES_GROUP_ID },
+                        onLongClick = if (select || group.id == FAVORITES_GROUP_ID) null else ({ menu = true }),
+                    ) { showTab(index) }
+                    .semantics {
+                        role = Role.Tab
+                        this.selected = selected
+                    }
+                    .padding(horizontal = 16.dp, vertical = 14.dp)
+                    .testTag(HOME_TAB),
+                if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                style = MaterialTheme.typography.titleSmall,
+                maxLines = 1,
+            )
+            if (menu) GroupMenu(group) { menu = false }
+        }
+    }
+
+    @Composable
+    private fun UpdateBanner(text: String) {
+        var checking by remember { mutableStateOf(false) }
+        Row(
+            Modifier.fillMaxWidth().padding(horizontal = 12.dp).testTag(HOME_UPDATE_BANNER),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(text, Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
+            TextButton({
+                checking = true
+                requireActivity().checkForUpdate { checking = false }
+            }, enabled = !checking) { Text(stringResource(R.string.app_update_action)) }
+            IconButton({
+                DataStore.updateDismissed = DataStore.updateAvailable
+                updateBanner = null
+            }) { Icon(painterResource(R.drawable.ic_close), stringResource(R.string.close)) }
+        }
+    }
+
+    // The group's menu, on its tab; Favorites is no group and has none.
+    @Composable
+    private fun GroupMenu(group: ProxyGroup, close: () -> Unit) {
+        val entries = buildList<Pair<Int, () -> Unit>?> {
+            if (group.type == GroupType.PROXIES) {
+                add(
+                    R.string.proxies_connect_through to {
+                        throughListId = group.id
+                        selectThrough.launch(Intent(requireActivity(), ProfileSelectActivity::class.java))
+                    },
+                )
+                if (group.frontProxy > 0L) add(R.string.proxies_connect_directly to { setThrough(group.id, -1L) })
+            } else {
+                add(R.string.group_edit to { startActivity(Intent(requireContext(), GroupSettingsActivity::class.java).putExtra(GroupSettingsActivity.EXTRA_GROUP_ID, group.id)) })
+            }
+            if (group.type == GroupType.SUBSCRIPTION || MullvadRelays.isRelayList(group)) {
+                add(
+                    R.string.group_update to {
+                        if (MullvadRelays.isRelayList(group)) {
+                            syncMullvad(loadingMullvad()) { MullvadRelays.update(group.id) }
+                        } else {
+                            runOnDefaultDispatcher { ProfileDatabase.groupDao.getById(group.id)?.let { GroupUpdater.startUpdate(it, true) } }
+                        }
+                    },
+                )
+            }
+            if (group.subscriptionLink() != null) add(R.string.subscription_share to { shareSubscription(group.id) })
+            // The default group keeps its name and stays, as on the Groups screen. An update under way writes the group back
+            // when it ends, over a new name, so neither is offered meanwhile.
+            if (!group.ungrouped && group.id !in GroupUpdater.updating) {
+                add((if (group.type == GroupType.PROXIES) R.string.proxies_rename_list else R.string.group_rename) to { dialog = HomeDialog.Rename(group) })
+                // Removing comes last, apart from the rest.
+                add(null)
+                add((if (group.type == GroupType.PROXIES) R.string.proxies_delete_list else R.string.group_delete) to { confirmDeleteGroup(group) })
+            }
+        }
+        DropdownMenu(true, close) {
+            for (entry in entries) {
+                if (entry == null) {
+                    HorizontalDivider()
+                    continue
+                }
+                DropdownMenuItem({ Text(stringResource(entry.first)) }, {
+                    close()
+                    entry.second()
+                })
+            }
+        }
+    }
+
+    // One tab's list, built when the pager shows or nears it and let go when it leaves.
+    @Composable
+    private fun Page(group: ProxyGroup, padding: PaddingValues) {
+        val page = remember(group.id) {
+            ProfilePage(group, this, lifecycleScope, { layoutOf(group.id) })
+        }
+        val grid = rememberLazyGridState()
+        DisposableEffect(page) {
+            pages[group.id] = page
+            grids[group.id] = grid
+            pendingJumps.remove(group.id)?.let(page::scrollToProfile)
+            onDispose {
+                pages.remove(group.id)
+                grids.remove(group.id)
+                page.dispose()
+            }
+        }
+        val layout = layouts
+        LaunchedEffect(layout) { page.followLayout() }
+        val rebuild = rebuilds
+        LaunchedEffect(rebuild) { if (rebuild > 0) page.rebuild() }
+        if (page.loaded && page.rows.isEmpty()) {
+            val empty = if (select) stringResource(R.string.profile_list_empty) else stringResource(R.string.profile_list_empty) + "\n\n" + stringResource(R.string.profile_list_empty_hint)
+            return PageEmpty(empty, padding)
+        }
+        // The connect button comes back once the list stands still, however it was scrolled.
+        LaunchedEffect(grid) { snapshotFlow { grid.isScrollInProgress }.collect { if (!it) fabOnScroll.showIfSteady() } }
+        Box(Modifier.nestedScroll(fabOnScroll)) {
+            ProfileList(page, padding, grid, proxies, select, ::menuOf, ::onProfileEvent)
+        }
+    }
+
+    // The connect button hides while the list scrolls down, so it never covers the last card, and comes back on the way
+    // up or when the list settles; only in a steady state, so it does not fight its own animation while connecting.
+    private val fabOnScroll = FabOnScroll()
+
+    private inner class FabOnScroll : NestedScrollConnection {
+        // The shell's button, from the screen on show: a screen kept under another leaves it alone.
+        private fun shell() = (activity as? MainActivity)?.takeIf { !select && it.currentScreen() === this@ConfigurationFragment }
+            ?.takeIf { DataStore.serviceState.let { state -> state == BaseService.State.Stopped || state == BaseService.State.Connected } }
+
+        override fun onPostScroll(consumed: Offset, available: Offset, source: NestedScrollSource): Offset {
+            shell()?.let { shell ->
+                // While the Apply bar shows, the button stays: the bar stands on it, and the list's end keeps clear of both.
+                if (consumed.y < -4 && shell.applyBarReach.value == 0) {
+                    shell.hideFab()
+                } else if (consumed.y > 4) {
+                    shell.showFab()
+                }
+            }
+            return Offset.Zero
+        }
+
+        fun showIfSteady() {
+            shell()?.showFab()
+        }
+    }
+
+    // The active profile sits in another group, or Favorites is open: its group opens. Else the list shows it, or goes
+    // back to its top when it shows already.
+    private fun onTitleTap() {
+        val selected = selectedItem?.id ?: DataStore.selectedProxy
+        val page = currentPage()
+        val index = page?.indexOf(selected) ?: -1
+        if (selected > 0L && (favoritesShown || index < 0)) return jumpToProfile(selected)
+        val grid = openTab()?.let { grids[it.id] } ?: return
+        lifecycleScope.launch {
+            val visible = grid.layoutInfo.visibleItemsInfo.map { it.index }
+            if (index >= 0 && index !in visible) grid.animateScrollToItem(index) else grid.animateScrollToItem(0)
+        }
+    }
+
+    // Search covers every group; a result opens its group and scrolls to the profile.
+    private fun searchAllGroups(query: String) {
+        searchJob?.cancel()
+        val needle = query.trim().lowercase()
+        if (needle.isEmpty()) {
+            searchResults = null
+            return
+        }
+        searchJob = lifecycleScope.launch {
+            delay(150)
+            // Rows waiting for their Undo are off the lists: search leaves them out too.
+            val removing = pendingRemovals.toSet()
+            val results = withContext(Dispatchers.IO) {
+                val groups = ProfileDatabase.groupDao.allGroups().filter(::shows).associate { it.id to it.displayName() }
+                ProfileDatabase.proxyDao.getAll().asSequence()
+                    .filter { it.groupId in groups && offers(it) && it.id !in removing }
+                    .filter { profile -> listOf(profile.displayName(), profile.displayType(), profile.displayAddress()).any { it.lowercase().contains(needle) } }
+                    .take(MAX_SEARCH_RESULTS)
+                    .map { SearchResult(it.id, it.displayName(), "${groups[it.groupId].orEmpty()} · ${it.displayType()}") }
+                    .toList()
+            }
+            if (searchQuery != null) searchResults = results
+        }
+    }
+
+    /** Whether the search field is open. */
+    val searchOpen get() = searchQuery != null
+
+    /** Whether the first group is on screen, with no group to its left. */
+    val atFirstGroup get() = shownTab == 0
+
+    /** Closes the search if it is open; false when it was not. */
+    fun closeSearch(): Boolean {
+        if (searchQuery == null) return false
+        searchJob?.cancel()
+        searchQuery = null
+        searchResults = null
+        return true
+    }
+
+    // Opens the group that holds the profile and scrolls to it.
+    private fun jumpToProfile(profileId: Long) {
+        lifecycleScope.launch {
+            val groupId = onDefaultDispatcher { ProfileDatabase.proxyDao.getById(profileId)?.groupId } ?: return@launch
+            val index = tabs.indexOfFirst { it.id == groupId }
+            if (index < 0) return@launch
+            showTab(index)
+            pages[groupId]?.scrollToProfile(profileId) ?: pendingJumps.put(groupId, profileId)
+        }
+    }
+
+    // The stored link: the tab's copy can lag an edit of the group. A screen left meanwhile shows the card when it
+    // comes back.
+    private fun shareSubscription(groupId: Long) {
+        lifecycleScope.launch {
+            val stored = onDefaultDispatcher { ProfileDatabase.groupDao.getById(groupId) } ?: return@launch
+            if (stored.subscriptionLink() == null) return@launch
+            withResumed { SubscriptionQrDialog(stored.id, stored.displayName()).show(parentFragmentManager, null) }
+        }
+    }
+
+    // A provider's title replaces only a placeholder name, so a name set here stays.
+    private fun renameGroup(group: ProxyGroup, name: String) {
+        if (name.isEmpty() || name == group.name) return
+        // An update that started while the dialog was open would write its own copy back.
+        if (group.id in GroupUpdater.updating) return snackbar(R.string.group_editor_wait_update).show()
+        // The stored group, which an update may have changed since the tabs loaded.
+        runOnDefaultDispatcher { GroupManager.updateGroup(group.id) { it.apply { this.name = name } } }
+    }
+
+    // As on the Groups screen: names the group and how many profiles go with it, and asks first.
+    private fun confirmDeleteGroup(group: ProxyGroup) {
+        lifecycleScope.launch {
+            val count = onDefaultDispatcher { ProfileDatabase.proxyDao.countByGroup(group.id).toInt() }
+            dialog = HomeDialog.DeleteGroup(group, count)
+        }
+    }
+
+    private fun deleteGroup(group: ProxyGroup) {
+        // An update may have started since the menu opened; it would write the group back.
+        if (group.id in GroupUpdater.updating) return snackbar(R.string.group_wait_update).show()
+        runOnDefaultDispatcher {
+            try {
+                GroupManager.deleteGroup(listOf(group))
+            } catch (e: Exception) {
+                // A Tailscale node in it runs, or its lease could not be taken: the group stays, whole.
+                Logs.w(e)
+                val message = if (e is LeaseBusyException) app.getString(R.string.tailscale_node_in_use) else e.readableMessage
+                onMainDispatcher { if (isAdded) snackbar(message).show() }
+            }
+        }
+    }
+
+    // Each group with the facts its Groups row gives: profiles, traffic and when it ends.
+    private fun showGroupPicker() {
+        val groups = tabs
+        val context = requireContext()
+        lifecycleScope.launch {
+            val rows = onDefaultDispatcher {
+                val now = System.currentTimeMillis()
+                groups.map { group ->
+                    val count = if (group.id == FAVORITES_GROUP_ID) DataStore.favoriteProfiles.size else ProfileDatabase.proxyDao.countByGroup(group.id).toInt()
+                    val quota = GroupWords.quota(group.subscription.takeIf { group.type == GroupType.SUBSCRIPTION })
+                    val facts = listOfNotNull(
+                        context.resources.getQuantityString(R.plurals.group_profiles, count, count),
+                        GroupWords.traffic(context, quota),
+                        GroupWords.ends(context, quota, now),
+                    ).joinToString(" · ")
+                    ChoiceRow(group.displayName(), facts)
+                }
+            }
+            dialog = HomeDialog.Choice(getString(R.string.all_groups), rows, shownTab) { showTab(it) }
+        }
+    }
+
+    // The tabs as stored: Favorites first while it holds a profile, the default group only while it holds profiles or is
+    // alone, and the open group's tab on screen.
+    private var tabReads = 0
+    private var requestedTab: Long? = null
+
+    /**
+     * Reads the tabs again, with the tab of [open] on screen if it shows, else the open group's. Only the newest read is
+     * shown: every change to the groups starts one, so an older read may miss a group added or still hold one removed.
+     */
+    private fun reloadTabs(open: Long? = null) {
+        // Kept until a read shows: a newer read started meanwhile shows it instead.
+        if (open != null) requestedTab = open
+        val read = ++tabReads
+        lifecycleScope.launch {
+            var groups = onDefaultDispatcher { ArrayList(ProfileDatabase.groupDao.allGroups().filter(::shows)) }
+            if (groups.isEmpty() && !proxies) {
+                groups = onDefaultDispatcher {
+                    ProfileDatabase.groupDao.createGroup(ProxyGroup(ungrouped = true))
+                    ArrayList(ProfileDatabase.groupDao.allGroups().filter(::shows))
+                }
+            }
+            val (shown, favorites, opened) = onDefaultDispatcher {
+                groups.find { it.ungrouped }?.let {
+                    if (groups.size > 1 && ProfileDatabase.proxyDao.countByGroup(it.id) == 0L) groups.remove(it)
+                }
+                // Favorites leads the tabs while it holds a profile, on the Proxies screen once there is a list to sit
+                // beside; deleted profiles drop out of it.
+                val favorites = DataStore.favoriteProfiles
+                val live = ProfileDatabase.proxyDao.getEntities(favorites).filter(::offers).mapTo(HashSet()) { it.id }
+                // Only pins known to be gone are dropped; one added meanwhile stays.
+                val gone = favorites.toSet() - ProfileDatabase.proxyDao.getEntities(favorites).mapTo(HashSet()) { it.id }
+                if (gone.isNotEmpty()) DataStore.updateFavoriteProfiles { it - gone }
+                // The open group, which reads the groups when none is set yet.
+                val opened = selectedItem?.groupId ?: if (proxies) DataStore.selectedProxyList else DataStore.currentGroupId()
+                Triple(groups, live, opened)
+            }
+            if (read != tabReads) return@launch
+            if (favorites.isNotEmpty() && (!proxies || shown.isNotEmpty())) shown.add(0, ProxyGroup(id = FAVORITES_GROUP_ID, name = app.getString(R.string.favorites)))
+            val wasFavorites = favoritesShown
+            val requested = requestedTab?.takeIf { id -> shown.any { it.id == id } }
+            requestedTab = null
+            // The open group as it is now, on the main thread: a tab settled while this read ran stays on screen.
+            var wanted = requested ?: selectedItem?.groupId ?: openGroupId.takeIf { it > 0L } ?: opened
+            var index = shown.indexOfFirst { it.id == wanted }
+            if (index < 0) {
+                index = shown.indexOfFirst { it.id != FAVORITES_GROUP_ID }
+                wanted = shown.getOrNull(index)?.id ?: 0L
+                if (wanted > 0L && openGroupId != wanted && !select) openGroupId = wanted
+            }
+            // An open Favorites tab stays open when its list changes.
+            if (requested == null && wasFavorites && favorites.isNotEmpty()) index = 0
+            tabs = shown
+            tabsLoaded = true
+            if (index >= 0) {
+                shownTab = index
+                showTab(index)
+            }
+        }
+    }
+
+    // Groups and profiles that come and go change the tabs.
+    private val tabListener = object : ProfileManager.Listener, GroupManager.Listener {
+        // The tabs are read again, the new group's on screen: a read under way may be older than it.
+        override suspend fun groupAdd(group: ProxyGroup) {
+            if (!shows(group)) return
+            onMainDispatcher { reloadTabs(open = group.id) }
+        }
+
+        // Whether it shows yet or not: a read under way may hold it.
+        override suspend fun groupRemoved(groupId: Long) = onMainDispatcher { reloadTabs() }
+
+        // Keep the type current too: the menu reads it.
+        override suspend fun groupUpdated(group: ProxyGroup) = onMainDispatcher {
+            tabs = tabs.map { if (it.id == group.id) group else it }
+        }
+
+        override suspend fun groupUpdated(groupId: Long) = onMainDispatcher {
+            if (groupId == FAVORITES_GROUP_ID || tabs.none { it.id == groupId }) reloadTabs()
+        }
+
+        override suspend fun onAdd(profile: ProxyEntity) {
+            if (tabs.any { it.id == profile.groupId }) return
+            if (ProfileDatabase.groupDao.getById(profile.groupId)?.let(::shows) != true) return
+            onMainDispatcher {
+                if (!select) openGroupId = profile.groupId
+                reloadTabs()
+            }
+        }
+
+        override suspend fun onUpdated(data: TrafficData) = Unit
+
+        override suspend fun onUpdated(profile: ProxyEntity, noTraffic: Boolean) = Unit
+
+        override suspend fun onRemoved(groupId: Long, profileId: Long) {
+            val group = tabs.find { it.id == groupId } ?: return
+            if (group.ungrouped && ProfileDatabase.proxyDao.countByGroup(groupId) == 0L) onMainDispatcher { reloadTabs() }
+        }
+    }
+
+    // ⋮: what acts on the open list. Its parts open one at a time in its place: the tests, sorting and layout, clean-up.
+    @Composable
+    private fun HomeMenu(glass: GlassHost?) {
+        var open by remember { mutableStateOf(false) }
+        var part by remember { mutableStateOf<MenuPart?>(null) }
+        Box {
+            Box(Modifier.testTag(HOME_MENU)) {
+                BarButton(R.drawable.ic_more_vert, stringResource(R.string.more_options), {
+                    part = null
+                    open = true
+                }, glass = glass)
+            }
+            DropdownMenu(open, { open = false }) {
+                val close = { open = false }
+                fun item(text: Int, action: () -> Unit) = MenuEntry(text, action)
+                when (part) {
+                    null -> {
+                        val group = openTab()
+                        val favorites = favoritesShown
+                        if (!favorites) MenuItem(stringResource(if (proxies) R.string.proxies_check else R.string.connection_test)) { part = MenuPart.Test }
+                        MenuItem(stringResource(if (favorites) R.string.favorites_layout else R.string.sort_and_layout)) { part = MenuPart.Sort }
+                        if (!favorites) MenuItem(stringResource(R.string.clean_up)) { part = MenuPart.CleanUp }
+                        if (!proxies && group?.type == GroupType.SUBSCRIPTION) {
+                            MenuItem(stringResource(R.string.update_current_subscription)) {
+                                close()
+                                updateOpenSubscription()
+                            }
+                        }
+                        if (!proxies && group?.subscriptionLink() != null) {
+                            MenuItem(stringResource(R.string.subscription_share)) {
+                                close()
+                                shareSubscription(tabGroupId())
+                            }
+                        }
+                        if (!proxies) {
+                            MenuItem(stringResource(R.string.action_add_exit_proxy)) {
+                                close()
+                                addExitProxy()
+                            }
+                        }
+                        if (!favorites) {
+                            MenuItem(stringResource(if (DataStore.recentsOn) R.string.recents_turn_off else R.string.recents_turn_on)) {
+                                close()
+                                // Off forgets every pick at once; lists drop their Recent, or show it again.
+                                DataStore.turnRecents(!DataStore.recentsOn)
+                                recentsShown = DataStore.recentsOn
+                                rebuildPages()
+                            }
+                        }
+                    }
+
+                    MenuPart.Test -> {
+                        MenuItem(stringResource(if (proxies) R.string.proxies_check else R.string.connection_test_url_test)) {
+                            close()
+                            urlTest()
+                        }
+                        MenuItem(stringResource(R.string.connection_test_tcp_ping)) {
+                            close()
+                            pingTest(false)
+                        }
+                        MenuItem(stringResource(R.string.connection_test_icmp_ping)) {
+                            close()
+                            pingTest(true)
+                        }
+                    }
+
+                    MenuPart.Sort -> SortAndLayout(close)
+
+                    MenuPart.CleanUp -> {
+                        for (entry in listOf(
+                            item(R.string.connection_test_clear_results) { clearResults() },
+                            item(R.string.clear_traffic_statistics) { clearTraffic() },
+                            item(R.string.remove_duplicate) { removeDuplicates() },
+                            item(R.string.connection_test_delete_unavailable) { removeUnavailable() },
+                        )) {
+                            MenuItem(stringResource(entry.text)) {
+                                close()
+                                entry.action()
+                            }
+                        }
                     }
                 }
             }
         }
     }
 
-    private fun releaseViewListeners() {
-        DataStore.profileCacheStore.unregisterChangeListener(this)
-        DataStore.configurationStore.unregisterChangeListener(this)
-        tabLayoutMediator?.detach()
-        tabLayoutMediator = null
-        if (::adapter.isInitialized) {
-            adapter.dispose()
-            GroupManager.removeListener(adapter)
-            ProfileManager.removeListener(adapter)
+    private enum class MenuPart { Test, Sort, CleanUp }
+
+    private class MenuEntry(val text: Int, val action: () -> Unit)
+
+    @Composable
+    private fun MenuItem(text: String, onClick: () -> Unit) = DropdownMenuItem({ Text(text) }, onClick)
+
+    // The order and layout of the open list, and sections; Favorites has neither order nor sections, only its layout.
+    @Composable
+    private fun SortAndLayout(close: () -> Unit) {
+        val page = currentPage()
+        val favorites = favoritesShown
+        if (!favorites) {
+            val order = page?.group?.order ?: openTab()?.order ?: GroupOrder.ORIGIN
+            for ((value, text) in listOf(GroupOrder.ORIGIN to R.string.group_order_origin, GroupOrder.BY_NAME to R.string.group_order_by_name, GroupOrder.BY_DELAY to R.string.group_order_by_delay)) {
+                DropdownMenuItem({ Text(stringResource(text)) }, {
+                    close()
+                    setOrder(value)
+                }, Modifier.semantics { selected = order == value }, leadingIcon = { RadioButton(order == value, null) })
+            }
+            HorizontalDivider()
         }
-        if (::groupPager.isInitialized) {
-            groupPager.unregisterOnPageChangeCallback(updateSelectedCallback)
-            groupPager.adapter = null
+        val layout = layoutOf(openTab()?.id ?: 0L)
+        for ((value, text) in listOf(GroupLayout.COMPACT to R.string.layout_compact, GroupLayout.CARDS to R.string.layout_single_column, GroupLayout.TWO_COLUMNS to R.string.layout_double_column)) {
+            DropdownMenuItem({ Text(stringResource(text)) }, {
+                close()
+                // Favorites' own layout, even one it showed already, or every other tab's; then the pages whose layout
+                // changed are made again.
+                DataStore.changeLayout(favorites, value) { if (isAdded) followLayouts() }
+            }, Modifier.semantics { selected = layout == value }, leadingIcon = { RadioButton(layout == value, null) })
+        }
+        if (!favorites) {
+            HorizontalDivider()
+            val sections = DataStore.profileSections
+            DropdownMenuItem({ Text(stringResource(R.string.profile_sections)) }, {
+                close()
+                DataStore.profileSections = !sections
+                rebuildPages()
+            }, Modifier.semantics { selected = sections }, leadingIcon = { Checkbox(sections, null) })
         }
     }
 
-    override fun onDestroyView() {
-        releaseViewListeners()
-        super.onDestroyView()
+    private fun setOrder(order: Int) {
+        val groupId = tabGroupId()
+        if (groupId <= 0L) return
+        // Onto the stored row: the tab's copy lacks a list's first hop, exit and server list.
+        runOnDefaultDispatcher { GroupManager.updateGroup(groupId) { it.takeIf { it.order != order }?.apply { this.order = order } } }
     }
 
-    override fun onDestroy() {
-        releaseViewListeners()
-        super.onDestroy()
-    }
-
-    override fun onKeyDown(ketCode: Int, event: KeyEvent): Boolean {
-        val fragment = getCurrentGroupFragment()
-        fragment?.configurationListView?.apply {
-            if (!hasFocus()) requestFocus()
+    /** Updates the subscription of the open group as selected now; never follows a later tab switch. */
+    internal fun updateOpenSubscription() {
+        // An unset selection uses the default group.
+        val groupId = DataStore.configurationStore.getLong(Key.PROFILE_GROUP)?.takeIf { it > 0L }
+        runOnLifecycleDispatcher {
+            val group = if (groupId == null) {
+                ProfileDatabase.groupDao.allGroups().firstOrNull()
+            } else {
+                ProfileDatabase.groupDao.getById(groupId)
+            }
+            if (group?.type != GroupType.SUBSCRIPTION) {
+                onMainDispatcher { snackbar(R.string.group_not_subscription).show() }
+            } else {
+                GroupUpdater.startUpdate(group, true)
+            }
         }
-        return super.onKeyDown(ketCode, event)
+    }
+
+    private fun clearTraffic() {
+        val groupId = tabGroupId()
+        runOnDefaultDispatcher { ProfileManager.clearTraffic(groupId, ::offers) }
+    }
+
+    private fun clearResults() {
+        val groupId = tabGroupId()
+        runOnDefaultDispatcher { ProfileManager.clearTestResults(groupId, ::offers) }
+    }
+
+    // The list's profiles as it shows them: Home leaves Tailcat profiles out.
+    private fun listed(groupId: Long) = ProfileDatabase.proxyDao.getByGroup(groupId).filter(::offers)
+
+    private fun removeUnavailable() {
+        val groupId = tabGroupId()
+        lifecycleScope.launch {
+            // Status 0 is untested, 1 available; the rest failed their last test.
+            val failed = onDefaultDispatcher { listed(groupId).filter { it.status != 0 && it.status != 1 } }
+            confirmRemove(failed, R.string.no_unavailable_profiles)
+        }
+    }
+
+    private fun removeDuplicates() {
+        val groupId = tabGroupId()
+        lifecycleScope.launch {
+            val duplicates = onDefaultDispatcher {
+                val seen = HashSet<Protocols.Deduplication>()
+                listed(groupId).filterNot { seen.add(Protocols.Deduplication(it.requireBean())) }
+            }
+            confirmRemove(duplicates, R.string.no_duplicate_profiles)
+        }
+    }
+
+    private fun addExitProxy() {
+        exitProxyBaseId = DataStore.selectedProxy
+        if (exitProxyBaseId <= 0L) {
+            snackbar(R.string.profile_empty).show()
+        } else {
+            selectExitProxy.launch(Intent(requireActivity(), ProfileSelectActivity::class.java))
+        }
+    }
+
+    // +: the ways to add here. Home: scan, paste, a file, a new profile of a type, a group. The Proxies screen: its own.
+    @OptIn(ExperimentalMaterial3Api::class)
+    @Composable
+    private fun AddSheet() {
+        val close = { adding = false }
+        val entries: List<Pair<Int, () -> Unit>> = if (proxies) {
+            listOf(
+                R.string.proxies_paste to ::pasteProxies,
+                R.string.proxies_mullvad to ::pickMullvadProxies,
+                R.string.proxies_new_socks to { newProfile(SocksSettingsActivity::class.java) },
+                R.string.proxies_new_http to { newProfile(HttpSettingsActivity::class.java) },
+                R.string.proxies_new_list to { dialog = HomeDialog.NewProxyList },
+            )
+        } else {
+            listOf(
+                R.string.add_profile_methods_scan_qr_code to { startActivity(Intent(requireContext(), ScannerActivity::class.java)) },
+                R.string.action_import to ::importClipboard,
+                R.string.action_import_file to { startFilesForResult(importFile, "*/*") },
+                R.string.profile_new to { dialog = HomeDialog.NewProfile },
+                R.string.group_create to { dialog = HomeDialog.NewGroup },
+            )
+        }
+        ModalBottomSheet(close, Modifier.testTag(HOME_ADD_SHEET)) {
+            Column(Modifier.navigationBarsPadding().padding(bottom = 16.dp)) {
+                for ((text, action) in entries) {
+                    Text(
+                        stringResource(text),
+                        Modifier.fillMaxWidth().heightIn(min = 56.dp).clickable {
+                            close()
+                            action()
+                        }.padding(horizontal = 24.dp, vertical = 16.dp),
+                        style = MaterialTheme.typography.bodyLarge,
+                    )
+                }
+            }
+        }
+    }
+
+    private fun importClipboard() {
+        val text = NekoBox.getClipboardText()
+        if (text.isBlank()) return snackbar(getString(R.string.clipboard_empty)).show()
+        runOnDefaultDispatcher {
+            try {
+                val parsed = RawUpdater.parseImport(text)
+                if (parsed == null) {
+                    onMainDispatcher { snackbar(getString(R.string.no_proxies_found_in_clipboard)).show() }
+                } else {
+                    confirmImport(ImportPreview.of(parsed), parsed.proxies)
+                }
+            } catch (e: SubscriptionFoundException) {
+                onMainDispatcher {
+                    if (e.link.startsWith("sn://")) {
+                        (requireActivity() as MainActivity).importSubscription(e.link.toUri())
+                    } else {
+                        val subscriptionLink = Uri.parse(e.link).getQueryParameter("url") ?: e.link
+                        startActivity(Intent(requireContext(), GroupSettingsActivity::class.java).putExtra(GroupSettingsActivity.EXTRA_GROUP_SUBSCRIPTION_LINK, subscriptionLink))
+                    }
+                }
+            } catch (e: Exception) {
+                Logs.w(e)
+                onMainDispatcher { snackbar(e.readableMessage).show() }
+            }
+        }
+    }
+
+    @Composable
+    private fun ShownDialog() {
+        val close = { dialog = null }
+        when (val shown = dialog) {
+            null -> Unit
+
+            is HomeDialog.Choice -> ChoiceDialog(shown.title, shown.rows, shown.checked, close, shown.onPick)
+
+            is HomeDialog.Confirm -> ConfirmDialog(shown.title, shown.message, shown.confirm, close, shown.onConfirm)
+
+            is HomeDialog.Message -> NekoDialog(close, null, { DialogButton(stringResource(android.R.string.ok), onClick = close) }) {
+                Text(shown.text, Modifier.verticalScroll(rememberScrollState()).padding(horizontal = 24.dp), MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium)
+            }
+
+            is HomeDialog.DeleteGroup -> ConfirmDialog(
+                stringResource(R.string.group_delete),
+                "${shown.group.displayName()} · ${pluralStringResource(R.plurals.group_profiles, shown.count, shown.count)}",
+                stringResource(R.string.delete),
+                close,
+            ) { deleteGroup(shown.group) }
+
+            is HomeDialog.Rename -> TextDialog(
+                stringResource(if (shown.group.type == GroupType.PROXIES) R.string.proxies_rename_list else R.string.group_rename),
+                null,
+                shown.group.name.orEmpty(),
+                close,
+                valid = { it.isNotBlank() },
+            ) { renameGroup(shown.group, it.trim()) }
+
+            HomeDialog.NewProxyList -> TextDialog(stringResource(R.string.proxies_new_list), stringResource(R.string.proxies_list_name), "", close, valid = { it.isNotBlank() }) { name ->
+                runOnDefaultDispatcher { createProxyList(name.trim()) }
+            }
+
+            HomeDialog.NewGroup -> NewGroupDialog(close)
+
+            HomeDialog.NewProfile -> NewProfileDialog(close)
+        }
+    }
+
+    // New profile…: every type, by family, each opening its editor.
+    @Composable
+    private fun NewProfileDialog(close: () -> Unit) {
+        NekoDialog(close, stringResource(R.string.profile_new), { DialogButton(stringResource(android.R.string.cancel), onClick = close) }) {
+            LazyColumn(Modifier.testTag(HOME_TYPE_PICKER)) {
+                for ((family, types) in PROFILE_TYPES) {
+                    item(family) {
+                        Text(
+                            stringResource(family),
+                            Modifier.fillMaxWidth().padding(start = 24.dp, top = 12.dp, end = 24.dp, bottom = 4.dp).semantics { heading() },
+                            MaterialTheme.colorScheme.primary,
+                            style = MaterialTheme.typography.labelLarge,
+                        )
+                    }
+                    items(types, { it.first }) { (name, editor) ->
+                        Text(
+                            if (name == 0) "VLESS" else stringResource(name),
+                            Modifier.fillMaxWidth().heightIn(min = 48.dp).clickable {
+                                close()
+                                startActivity(Intent(requireActivity(), editor).apply { if (name == 0) putExtra("vless", true) })
+                            }.padding(horizontal = 24.dp, vertical = 12.dp),
+                            style = MaterialTheme.typography.bodyLarge,
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    private fun onProfileEvent(event: ProfileEvent) {
+        when (event) {
+            is ProfileEvent.Tap -> if (select) {
+                val picker = activity as? SelectCallback ?: return
+                val profile = profileById(event.id) ?: return
+                if (picker.offers(profile)) picker.returnProfile(event.id)
+            } else {
+                selectProfile(event.id)
+            }
+
+            // An inert reason in its place: the last test's error is not what the line shows.
+            is ProfileEvent.Status -> profileById(event.id)?.let { dialog = HomeDialog.Message(it.error ?: "<?>") }
+
+            is ProfileEvent.Action -> when (event.action) {
+                RowAction.Connect -> selectProfile(event.id, connect = true)
+                RowAction.Favorite -> toggleFavorite(event.id)
+                RowAction.Edit -> openSettings(event.id)
+                RowAction.UseAsExit -> useAsExit(event.id)
+                RowAction.Delete -> requestRemove(event.id)
+                RowAction.Share -> Unit
+                else -> share(event.id, event.action)
+            }
+        }
+    }
+
+    // The page that lists [profileId]: the open one first.
+    private fun pageListing(profileId: Long) = currentPage()?.takeIf { it.profileById(profileId) != null } ?: pages.values.firstOrNull { it.profileById(profileId) != null }
+
+    private fun profileById(profileId: Long) = pageListing(profileId)?.profileById(profileId)
+
+    /** A row's ⋮ and Share menus as they open now. */
+    private fun menuOf(profileId: Long): RowMenu? {
+        val page = pageListing(profileId) ?: return null
+        val profile = page.profileById(profileId) ?: return null
+        val running = isRunningProfile(profileId)
+        val favorite = getString(if (profileId in DataStore.favoriteSet) R.string.favorite_remove else R.string.favorite_add)
+        val more = when {
+            // A picker picks: favorites are made on Home and the Proxies screen. It opens no editor either: the screen that
+            // asked for a profile is often an editor itself, and every editor keeps its fields in one shared store.
+            select -> listOf(RowAction.Share to getString(R.string.share))
+
+            // A proxy connects at once or becomes a group's exit; Remove comes last, apart.
+            proxies -> listOfNotNull(
+                (RowAction.Connect to getString(R.string.proxies_connect)).takeIf { profile.isSelectable() },
+                (RowAction.Favorite to favorite).takeIf { !page.isFavorites },
+                (RowAction.Edit to getString(R.string.edit)).takeIf { profile.haveSettings() },
+                RowAction.UseAsExit to getString(R.string.proxies_use_as_exit),
+                RowAction.Share to getString(R.string.share),
+                null to "",
+                RowAction.Delete to getString(R.string.delete),
+            )
+
+            else -> listOfNotNull(
+                (RowAction.Favorite to favorite).takeIf { !page.isFavorites },
+                (RowAction.Edit to getString(R.string.edit)).takeIf { profile.haveSettings() },
+                RowAction.Share to getString(R.string.share),
+                RowAction.Delete to getString(R.string.delete),
+            )
+        }
+        val standard = getString(R.string.standard)
+        val share = buildList<Pair<String?, List<Pair<RowAction, String>>>> {
+            // Rows with ⋮ keep Favorite there; a one-column card shows buttons instead, so its Share menu holds it.
+            val buttons = page.layout == GroupLayout.CARDS && !proxies && !select
+            if (buttons && !page.isFavorites) add(null to listOf(RowAction.Favorite to favorite))
+            if (profile.haveLink()) {
+                add(getString(R.string.share_qr_nfc) to listOfNotNull((RowAction.StandardQr to standard).takeIf { profile.haveStandardLink() }, RowAction.UniversalQr to "SN Link"))
+                add(getString(R.string.action_export_clipboard) to listOfNotNull((RowAction.StandardCopy to standard).takeIf { profile.haveStandardLink() }, RowAction.UniversalCopy to "SN Link"))
+            }
+            // No config can be made of it, or none is exported (Tailcat's would carry the device key). A picker copies:
+            // rebuilt by Android, it puts a new list in place of the one that asked, so a file picker's answer would find
+            // nobody waiting for it.
+            if (profile.canBuild() && profile.type != ProxyEntity.TYPE_TAILCAT) {
+                add(getString(R.string.menu_configuration) to listOfNotNull(RowAction.ConfigCopy to getString(R.string.action_export_clipboard), (RowAction.ConfigFile to getString(R.string.action_export_file)).takeIf { !select }))
+            }
+        }
+        return RowMenu(more, if (running) setOf(RowAction.Edit, RowAction.Delete) else emptySet(), share)
+    }
+
+    private fun openSettings(profileId: Long) {
+        if (isRunningProfile(profileId)) return
+        val profile = profileById(profileId) ?: return
+        startActivity(profile.settingIntent(requireContext()) ?: return)
+    }
+
+    private fun performRemove(profileId: Long) {
+        val page = pageListing(profileId) ?: return
+        if (select || (!page.isFavorites && isRunningProfile(profileId))) return
+        val (index, profile) = page.removeById(profileId) ?: return
+        pendingRemovals += profileId
+        // The other pages on show (Favorites, the profile's group) read again and leave it out too.
+        pages.values.filter { it !== page }.forEach { it.reread() }
+        undo().remove(index to Removal(page.group.id, profile))
+    }
+
+    private fun requestRemove(profileId: Long) {
+        val page = pageListing(profileId) ?: return
+        if (select || (!page.isFavorites && isRunningProfile(profileId))) return
+        if (DataStore.confirmProfileDelete && !page.isFavorites) {
+            dialog = HomeDialog.Confirm(getString(R.string.delete_confirm_prompt), "", getString(R.string.yes)) { performRemove(profileId) }
+        } else {
+            performRemove(profileId)
+        }
+    }
+
+    // Pins or unpins: the Favorites tab follows, the profile's rows show or drop their star, and a snackbar says so,
+    // which TalkBack reads out.
+    private fun toggleFavorite(profileId: Long) {
+        val added = profileId !in DataStore.favoriteSet
+        snackbar(if (added) R.string.favorite_added else R.string.favorite_removed).show()
+        runOnDefaultDispatcher {
+            DataStore.updateFavoriteProfiles { if (added) it + profileId else it - profileId }
+            GroupManager.postReload(FAVORITES_GROUP_ID)
+            ProfileManager.postUpdate(profileId, noTraffic = true)
+        }
+    }
+
+    private val profileAccess = Mutex()
+
+    // Every selection made while connected reaches the service, the last one last, from any tab.
+    private val reload = LatestReload({ DataStore.selectedProxy }) { NekoBox.reloadService(it) }
+
+    // Selects the profile, and connects with [connect]; one that can't be the selected profile (Tailcat) is never written.
+    private fun selectProfile(profileId: Long, connect: Boolean = false) {
+        val profile = profileById(profileId) ?: return
+        if (!profile.isSelectable()) return snackbar(R.string.tailcat_not_selectable).show()
+        runOnDefaultDispatcher {
+            if (DataStore.serviceState.canStop && runningGroupSelectsAutomatically(profile.groupId)) {
+                onMainDispatcher { if (isAdded) snackbar(R.string.auto_select_active).show() }
+                return@runOnDefaultDispatcher
+            }
+            var update: Boolean
+            var lastSelected: Long
+            profileAccess.withLock {
+                update = DataStore.selectedProxy != profileId
+                lastSelected = DataStore.selectedProxy
+                DataStore.selectedProxy = profileId
+            }
+            // Before the lists show the new selection, so their Recent has it first.
+            DataStore.rememberPick(profile.groupId, profileId)
+            refreshProfileState()
+            // With its address: two profiles of one name are told apart, and the second selection is heard too.
+            val announced = listOf(profile.displayName(), profile.displayAddress()).filter { it.isNotBlank() }.distinct().joinToString(", ")
+            if (update) onMainDispatcher { if (isAdded) selectedAnnouncement = getString(R.string.profile_selected, announced) }
+
+            if (connect && !DataStore.serviceState.started) {
+                if (update) ProfileManager.postUpdate(lastSelected, noTraffic = true)
+                onMainDispatcher { (activity as? MainActivity)?.startConnecting() }
+            } else if (update) {
+                ProfileManager.postUpdate(lastSelected, noTraffic = true)
+                if (DataStore.serviceState.canStop) reload.send()
+            } else if (!connect && NekoBox.isTv) {
+                if (DataStore.serviceState.started) {
+                    NekoBox.stopService()
+                } else {
+                    NekoBox.startService()
+                }
+            }
+        }
+    }
+
+    /** Copies [text] and says whether it worked, on Home, the Proxies screen and in a picker alike. */
+    private fun copyToClipboard(text: String, sensitive: Boolean = false) {
+        snackbar(if (NekoBox.trySetPrimaryClip(text, sensitive)) R.string.action_export_msg else R.string.action_export_err).show()
+    }
+
+    /**
+     * Copies the stored profile's config, or asks where to save it. Building it reads the profile's group, its hops
+     * and the route rules, so it runs off the main thread. A screen left meanwhile gets the answer when it comes back,
+     * so nothing opens over the screen that took its place.
+     */
+    private fun exportProfileConfig(profileId: Long, toFile: Boolean) {
+        lifecycleScope.launch {
+            val (config, fileName) = try {
+                onDefaultDispatcher { ProfileManager.getProfile(profileId)?.exportConfig() } ?: return@launch
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Logs.w(e)
+                withResumed { snackbar(e.readableMessage).show() }
+                return@launch
+            }
+            withResumed { if (toFile) saveConfigAs(profileId, fileName) else copyToClipboard(config) }
+        }
+    }
+
+    private fun share(profileId: Long, action: RowAction) {
+        val profile = profileById(profileId) ?: return
+        // Whoever gets a Tailcat address can connect to the computer: its codes and copies ask first, and a copy is
+        // sensitive. Archives under its type id count too, as their links carry the address.
+        val tailcat = profile.type == ProxyEntity.TYPE_TAILCAT
+        fun askFirst(run: () -> Unit) {
+            if (!tailcat) return run()
+            dialog = HomeDialog.Confirm(null, getString(R.string.tailcat_share_confirm), getString(R.string.share), run)
+        }
+        fun showCode(link: String) = QRCodeDialog(link, profile.displayName().orEmpty(), tailcat).showAllowingStateLoss(parentFragmentManager)
+        try {
+            when (action) {
+                RowAction.Favorite -> toggleFavorite(profileId)
+                RowAction.StandardQr -> profile.toStdLink().let { askFirst { showCode(it) } }
+                RowAction.StandardCopy -> profile.toStdLink().let { askFirst { copyToClipboard(it, tailcat) } }
+                RowAction.UniversalQr -> profile.requireBean().toUniversalLink().let { askFirst { showCode(it) } }
+                RowAction.UniversalCopy -> profile.requireBean().toUniversalLink().let { askFirst { copyToClipboard(it, tailcat) } }
+                RowAction.ConfigCopy -> exportProfileConfig(profileId, toFile = false)
+                RowAction.ConfigFile -> exportProfileConfig(profileId, toFile = true)
+                else -> Unit
+            }
+        } catch (e: Exception) {
+            Logs.w(e)
+            snackbar(e.readableMessage).show()
+        }
     }
 
     private val importFile =
@@ -924,36 +1740,6 @@ open class ConfigurationFragment @JvmOverloads constructor(
             }
         }
 
-    private lateinit var emptyState: View
-
-    // The Proxies screen without a list says what goes there and starts one; the tabs wait for the first list.
-    private fun showEmpty() {
-        if (!proxies || view == null) return
-        val empty = adapter.groupList.isEmpty()
-        emptyState.isVisible = empty
-        tabBar.isVisible = !empty
-    }
-
-    // Home's menu on the Proxies screen: its own ways to add, a check that also reads where each proxy leaves
-    // from, and none of what belongs to Home (subscriptions, the exit picker, global mode).
-    private fun fitProxiesMenu(menu: Menu) {
-        menu.findItem(R.id.action_add)?.subMenu?.apply {
-            removeGroup(R.id.group_add_profile)
-            removeGroup(R.id.group_add_group)
-            add(R.id.group_add_profile, R.id.action_paste_proxies, 0, R.string.proxies_paste)
-            add(R.id.group_add_profile, R.id.action_mullvad_proxies, 1, R.string.proxies_mullvad)
-            add(R.id.group_add_profile, R.id.action_new_socks, 2, R.string.proxies_new_socks)
-            add(R.id.group_add_profile, R.id.action_new_http, 3, R.string.proxies_new_http)
-            add(R.id.group_add_group, R.id.action_new_proxy_list, 4, R.string.proxies_new_list)
-        }
-        menu.findItem(R.id.action_misc)?.subMenu?.apply {
-            findItem(R.id.action_connection_url_test)?.setTitle(R.string.proxies_check)
-            removeItem(R.id.action_update_subscription)
-            removeItem(R.id.action_share_subscription)
-            removeGroup(R.id.group_connection)
-        }
-    }
-
     private suspend fun createProxyList(name: String) = GroupManager.createGroup(ProxyGroup(name = name, type = GroupType.PROXIES))
 
     // A new profile goes where this screen adds: the open list on the Proxies screen, or a first list made when the
@@ -971,27 +1757,6 @@ open class ConfigurationFragment @JvmOverloads constructor(
         startActivity(intent)
     }
 
-    // A name for a new list of proxies, as a group's name is asked for.
-    private fun newProxyList() {
-        val binding = LayoutGroupNameDialogBinding.inflate(layoutInflater)
-        binding.nameLayout.hint = getString(R.string.proxies_list_name)
-        val dialog = MaterialAlertDialogBuilder(requireContext())
-            .setTitle(R.string.proxies_new_list)
-            .setView(binding.root)
-            .setPositiveButton(R.string.add) { _, _ ->
-                val name = binding.name.text?.toString()?.trim().orEmpty()
-                if (name.isNotEmpty()) runOnDefaultDispatcher { createProxyList(name) }
-            }
-            .setNegativeButton(android.R.string.cancel, null)
-            .create()
-        dialog.window?.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_VISIBLE)
-        dialog.show()
-        binding.name.requestFocus()
-        val ok = dialog.getButton(DialogInterface.BUTTON_POSITIVE)
-        ok.isEnabled = false
-        binding.name.doAfterTextChanged { ok.isEnabled = !it.isNullOrBlank() }
-    }
-
     /**
      * Proxies as a provider lists them, into the open list; the first paste also names the first list. A list on
      * the clipboard fills the field, and the count of proxies and skipped lines follows the text. A provider's list
@@ -999,7 +1764,8 @@ open class ConfigurationFragment @JvmOverloads constructor(
      */
     private fun pasteProxies() {
         val binding = LayoutPasteProxiesBinding.inflate(layoutInflater)
-        val open = adapter.groupList.getOrNull(groupPager.currentItem)
+        // Favorites is no list: there the first paste names a new one.
+        val open = openTab()?.takeIf { it.id > 0L }
         binding.listLayout.isVisible = open == null
         binding.listName.setText(R.string.proxies_default_list)
         val dialog = MaterialAlertDialogBuilder(requireContext())
@@ -1008,7 +1774,7 @@ open class ConfigurationFragment @JvmOverloads constructor(
             .setPositiveButton(R.string.add, null)
             .setNegativeButton(android.R.string.cancel, null)
             .create()
-        val scope = viewLifecycleOwner.lifecycleScope
+        val scope = lifecycleScope
         var parsing: Job? = null
         // What the text held when it was last read; Add stays off until the text on screen has been read.
         var read: ProxyLines.Result? = null
@@ -1070,7 +1836,7 @@ open class ConfigurationFragment @JvmOverloads constructor(
     /** The countries and cities of the list of Mullvad's proxies, picked from its server list; the first pick makes the list. */
     private fun pickMullvadProxies() {
         val loading = loadingMullvad()
-        viewLifecycleOwner.lifecycleScope.launch {
+        lifecycleScope.launch {
             val loaded = try {
                 withContext(Dispatchers.IO) {
                     runCatching { MullvadRelays.parse(MullvadRelays.fetch()) to ProfileDatabase.groupDao.allGroups().firstOrNull(MullvadRelays::isRelayList) }
@@ -1167,19 +1933,17 @@ open class ConfigurationFragment @JvmOverloads constructor(
 
     /** Makes the servers of a group the user picks leave through [profileId], so sites see the proxy's address. */
     internal fun useAsExit(profileId: Long) {
-        val context = requireContext()
-        runOnDefaultDispatcher {
-            val proxy = ProfileManager.getProfile(profileId) ?: return@runOnDefaultDispatcher
-            // A profile cannot leave through itself: a server starred into Favorites here is not offered its own group.
-            val groups = ProfileDatabase.groupDao.allGroups().filter { it.type != GroupType.PROXIES && it.id != proxy.groupId }
-            onMainDispatcher {
-                if (!isAdded) return@onMainDispatcher
-                // A group that leaves through it already says so; picking it again stops that.
-                val rows = groups.map { it.displayName() to getString(R.string.proxies_exit_now).takeIf { _ -> it.landingProxy == profileId } }
-                showChoiceDialog(context, getString(R.string.proxies_exit_title, proxy.displayName()), rows, -1) { index ->
-                    val group = groups[index]
-                    setExit(group.id, if (group.landingProxy == profileId) -1L else profileId)
-                }
+        lifecycleScope.launch {
+            val (proxy, groups) = onDefaultDispatcher {
+                val proxy = ProfileManager.getProfile(profileId) ?: return@onDefaultDispatcher null
+                // A profile cannot leave through itself: a server starred into Favorites here is not offered its own group.
+                proxy to ProfileDatabase.groupDao.allGroups().filter { it.type != GroupType.PROXIES && it.id != proxy.groupId }
+            } ?: return@launch
+            // A group that leaves through it already says so; picking it again stops that.
+            val rows = groups.map { ChoiceRow(it.displayName(), getString(R.string.proxies_exit_now).takeIf { _ -> it.landingProxy == profileId }) }
+            dialog = HomeDialog.Choice(getString(R.string.proxies_exit_title, proxy.displayName()), rows, -1) { index ->
+                val group = groups[index]
+                setExit(group.id, if (group.landingProxy == profileId) -1L else profileId)
             }
         }
     }
@@ -1253,312 +2017,65 @@ open class ConfigurationFragment @JvmOverloads constructor(
             return
         }
         val names = profiles.take(20).joinToString("\n") { it.displayName() }
-        MaterialAlertDialogBuilder(requireContext())
-            .setTitle(resources.getQuantityString(R.plurals.remove_profiles, profiles.size, profiles.size))
-            .setMessage(if (profiles.size > 20) "$names\n…" else names)
-            .setPositiveButton(R.string.delete) { _, _ -> deleteProfilesFromGroup(profiles.first().groupId, profiles) }
-            .setNegativeButton(android.R.string.cancel, null)
-            .show()
+        dialog = HomeDialog.Confirm(
+            resources.getQuantityString(R.plurals.remove_profiles, profiles.size, profiles.size),
+            if (profiles.size > 20) "$names\n…" else names,
+            getString(R.string.delete),
+        ) { deleteProfilesFromGroup(profiles.first().groupId, profiles) }
     }
 
+    // All or none: a running Tailscale node among them keeps every one (LeaseBusyException), and a message says why.
     private fun deleteProfilesFromGroup(groupId: Long, profiles: List<ProxyEntity>) {
-        val profileIds = profiles.map { it.id }
         runOnDefaultDispatcher {
             try {
                 ProfileManager.deleteProfiles(profiles)
                 val groupEmptied = ProfileDatabase.proxyDao.countByGroup(groupId) == 0L &&
                     ProfileDatabase.groupDao.getById(groupId)?.ungrouped == true
-                val fallbackGroupId = if (groupEmptied) {
-                    ProfileDatabase.groupDao.allGroups().firstOrNull { it.id != groupId }?.id
-                } else {
-                    null
-                }
+                val fallbackGroupId = if (groupEmptied) ProfileDatabase.groupDao.allGroups().firstOrNull { it.id != groupId }?.id else null
                 onMainDispatcher {
-                    if (view != null && ::adapter.isInitialized) {
-                        adapter.groupFragments[groupId]?.adapter?.removeProfiles(profileIds)
-                        if (groupEmptied) {
-                            if (fallbackGroupId != null && openGroupId == groupId) {
-                                openGroupId = fallbackGroupId
-                            }
-                            adapter.reload()
-                        }
+                    if (groupEmptied && isAdded) {
+                        if (fallbackGroupId != null && openGroupId == groupId) openGroupId = fallbackGroupId
+                        reloadTabs()
                     }
                 }
             } catch (e: Exception) {
                 Logs.w(e)
                 GroupManager.postReload(groupId)
-                onMainDispatcher {
-                    if (view != null) snackbar(e.readableMessage).show()
-                }
+                val message = if (e is LeaseBusyException) app.getString(R.string.tailscale_node_in_use) else e.readableMessage
+                onMainDispatcher { if (isAdded) say(message) }
             }
         }
     }
 
-    override fun onMenuItemClick(item: MenuItem): Boolean {
-        when (item.itemId) {
-            R.id.action_create_group -> showNewGroupChoices(requireContext())
+    // The test under way, while its progress shows.
+    private var testShown by mutableStateOf<TestProgress?>(null)
 
-            R.id.action_scan_qr_code -> {
-                startActivity(Intent(context, ScannerActivity::class.java))
-            }
+    /** What a test's dialog shows: the profile tested last, with its type in its color and its result, and how far it is. */
+    private class TestProgress(val test: TestDialog, val name: String? = null, val type: String? = null, val typeColor: Int = 0, val status: String? = null, val statusColor: Int = 0, val progress: String = "")
 
-            R.id.action_import_clipboard -> {
-                val text = NekoBox.getClipboardText()
-                if (text.isBlank()) {
-                    snackbar(getString(R.string.clipboard_empty)).show()
-                } else {
-                    runOnDefaultDispatcher {
-                        try {
-                            val parsed = RawUpdater.parseImport(text)
-                            if (parsed == null) {
-                                onMainDispatcher {
-                                    snackbar(getString(R.string.no_proxies_found_in_clipboard)).show()
-                                }
-                            } else {
-                                confirmImport(ImportPreview.of(parsed), parsed.proxies)
-                            }
-                        } catch (e: SubscriptionFoundException) {
-                            onMainDispatcher {
-                                if (e.link.startsWith("sn://")) {
-                                    (requireActivity() as MainActivity).importSubscription(e.link.toUri())
-                                } else {
-                                    val subscriptionLink = Uri.parse(e.link).getQueryParameter("url") ?: e.link
-
-                                    val group = ProxyGroup(type = GroupType.SUBSCRIPTION)
-                                    val subscription = SubscriptionBean()
-                                    group.subscription = subscription
-                                    subscription.link = subscriptionLink
-                                    subscription.autoUpdate = false
-                                    group.name = ""
-                                    startActivity(
-                                        Intent(requireContext(), GroupSettingsActivity::class.java).apply {
-                                            putExtra(
-                                                GroupSettingsActivity.EXTRA_GROUP_SUBSCRIPTION_LINK,
-                                                subscriptionLink,
-                                            )
-                                        },
-                                    )
-                                }
-                            }
-                        } catch (e: Exception) {
-                            Logs.w(e)
-                            onMainDispatcher {
-                                snackbar(e.readableMessage).show()
-                            }
-                        }
-                    }
+    @Composable
+    private fun TestProgressDialog(shown: TestProgress) {
+        // Not dismissed by a tap outside: Minimize or Cancel.
+        NekoDialog(
+            {},
+            stringResource(R.string.connection_test),
+            {
+                DialogButton(stringResource(android.R.string.cancel)) { shown.test.cancel() }
+                DialogButton(stringResource(R.string.minimize)) { shown.test.minimize() }
+            },
+        ) {
+            Column(Modifier.padding(horizontal = 24.dp).testTag(HOME_TEST)) {
+                shown.name?.let { Text(it, style = MaterialTheme.typography.bodyLarge) }
+                Row {
+                    shown.type?.let { Text(it, color = Color(shown.typeColor), style = MaterialTheme.typography.bodyMedium) }
+                    shown.status?.let { Text(" $it", color = Color(shown.statusColor), style = MaterialTheme.typography.bodyMedium) }
                 }
-            }
-
-            R.id.action_import_file -> {
-                startFilesForResult(importFile, "*/*")
-            }
-
-            R.id.action_new_socks -> newProfile(SocksSettingsActivity::class.java)
-
-            R.id.action_new_http -> newProfile(HttpSettingsActivity::class.java)
-
-            R.id.action_paste_proxies -> pasteProxies()
-
-            R.id.action_mullvad_proxies -> pickMullvadProxies()
-
-            R.id.action_new_proxy_list -> newProxyList()
-
-            R.id.action_new_ss -> {
-                startActivity(Intent(requireActivity(), ShadowsocksSettingsActivity::class.java))
-            }
-
-            R.id.action_new_ssr -> {
-                startActivity(Intent(requireActivity(), ShadowsocksRSettingsActivity::class.java))
-            }
-
-            R.id.action_new_vmess -> {
-                startActivity(Intent(requireActivity(), VMessSettingsActivity::class.java))
-            }
-
-            R.id.action_new_vless -> {
-                startActivity(
-                    Intent(requireActivity(), VMessSettingsActivity::class.java).apply {
-                        putExtra("vless", true)
-                    },
-                )
-            }
-
-            R.id.action_new_trojan -> {
-                startActivity(Intent(requireActivity(), TrojanSettingsActivity::class.java))
-            }
-
-            R.id.action_new_mieru -> {
-                startActivity(Intent(requireActivity(), MieruSettingsActivity::class.java))
-            }
-
-            R.id.action_new_naive -> {
-                startActivity(Intent(requireActivity(), NaiveSettingsActivity::class.java))
-            }
-
-            R.id.action_new_hysteria -> {
-                startActivity(Intent(requireActivity(), HysteriaSettingsActivity::class.java))
-            }
-
-            R.id.action_new_tuic -> {
-                startActivity(Intent(requireActivity(), TuicSettingsActivity::class.java))
-            }
-
-            R.id.action_new_juicity -> {
-                startActivity(Intent(requireActivity(), JuicitySettingsActivity::class.java))
-            }
-
-            R.id.action_new_ssh -> {
-                startActivity(Intent(requireActivity(), SSHSettingsActivity::class.java))
-            }
-
-            R.id.action_new_snell -> {
-                startActivity(Intent(requireActivity(), SnellSettingsActivity::class.java))
-            }
-
-            R.id.action_new_wg -> {
-                startActivity(Intent(requireActivity(), WireGuardSettingsActivity::class.java))
-            }
-
-            R.id.action_new_awg -> {
-                startActivity(Intent(requireActivity(), AmneziaWGSettingsActivity::class.java))
-            }
-
-            R.id.action_new_tailscale -> {
-                startActivity(Intent(requireActivity(), TailscaleSettingsActivity::class.java))
-            }
-
-            R.id.action_new_tailcat -> {
-                startActivity(Intent(requireActivity(), TailcatSettingsActivity::class.java))
-            }
-
-            R.id.action_new_shadowtls -> {
-                startActivity(Intent(requireActivity(), ShadowTLSSettingsActivity::class.java))
-            }
-
-            R.id.action_new_anytls -> {
-                startActivity(Intent(requireActivity(), AnyTLSSettingsActivity::class.java))
-            }
-
-            R.id.action_new_config -> {
-                startActivity(Intent(requireActivity(), ConfigSettingActivity::class.java))
-            }
-
-            R.id.action_new_chain -> {
-                startActivity(Intent(requireActivity(), ChainSettingsActivity::class.java))
-            }
-
-            R.id.action_add_exit_proxy -> {
-                exitProxyBaseId = DataStore.selectedProxy
-                if (exitProxyBaseId <= 0L) {
-                    snackbar(R.string.profile_empty).show()
-                } else {
-                    selectExitProxy.launch(Intent(requireActivity(), ProfileSelectActivity::class.java))
-                }
-            }
-
-            R.id.action_share_connection -> {
-                startActivity(Intent(requireActivity(), ShareConnectionActivity::class.java))
-            }
-
-            R.id.action_update_subscription -> {
-                // An unset selection uses the default group; never follow a later tab switch.
-                val groupId = DataStore.configurationStore.getLong(Key.PROFILE_GROUP)?.takeIf { it > 0L }
-                runOnLifecycleDispatcher {
-                    val group = if (groupId == null) {
-                        ProfileDatabase.groupDao.allGroups().firstOrNull()
-                    } else {
-                        ProfileDatabase.groupDao.getById(groupId)
-                    }
-                    if (group?.type != GroupType.SUBSCRIPTION) {
-                        onMainDispatcher { snackbar(R.string.group_not_subscription).show() }
-                    } else {
-                        GroupUpdater.startUpdate(group, true)
-                    }
-                }
-            }
-
-            R.id.action_share_subscription -> shareSubscription(tabGroupId())
-
-            R.id.action_clear_traffic_statistics -> {
-                val groupId = tabGroupId()
-                runOnDefaultDispatcher { ProfileManager.clearTraffic(groupId) }
-            }
-
-            R.id.action_connection_test_clear_results -> {
-                val groupId = tabGroupId()
-                runOnDefaultDispatcher { ProfileManager.clearTestResults(groupId) }
-            }
-
-            R.id.action_connection_test_delete_unavailable -> {
-                val groupId = tabGroupId()
-                runOnDefaultDispatcher {
-                    val profiles = ProfileDatabase.proxyDao.getByGroup(groupId)
-                    // Status 0 is untested, 1 available; the rest failed their last test.
-                    val failed = profiles.filter { it.status != 0 && it.status != 1 }
-                    onMainDispatcher { confirmRemove(failed, R.string.no_unavailable_profiles) }
-                }
-            }
-
-            R.id.action_remove_duplicate -> {
-                val groupId = tabGroupId()
-                runOnDefaultDispatcher {
-                    val profiles = ProfileDatabase.proxyDao.getByGroup(groupId)
-                    val seen = HashSet<Protocols.Deduplication>()
-                    val duplicates = profiles.filterNot { seen.add(Protocols.Deduplication(it.requireBean())) }
-                    onMainDispatcher { confirmRemove(duplicates, R.string.no_duplicate_profiles) }
-                }
-            }
-
-            R.id.action_connection_tcp_ping -> {
-                pingTest(false)
-            }
-
-            R.id.action_connection_icmp_ping -> {
-                pingTest(true)
-            }
-
-            R.id.action_connection_url_test -> {
-                urlTest()
-            }
-
-            R.id.action_misc -> {
-                // The menu is opening: only an open subscription group can update, and only one with a link can be shared.
-                val open = adapter.groupList.getOrNull(groupPager.currentItem)
-                val update = item.subMenu?.findItem(R.id.action_update_subscription)
-                update?.isVisible = open?.type == GroupType.SUBSCRIPTION
-                item.subMenu?.findItem(R.id.action_share_subscription)?.isVisible = open?.subscriptionLink() != null
-                item.subMenu?.findItem(R.id.action_recents)?.setTitle(if (DataStore.recentsOn) R.string.recents_turn_off else R.string.recents_turn_on)
-            }
-
-            // Off forgets every pick at once; lists drop their Recent, or show it again.
-            R.id.action_recents -> {
-                DataStore.turnRecents(!DataStore.recentsOn)
-                recentsShown = DataStore.recentsOn
-                switchAllGroupFragmentsLayout()
-            }
-
-            R.id.action_global_mode -> {
-                item.isChecked = !item.isChecked
-                // A running VPN takes it on Apply, in the Apply bar (ServiceReload).
-                DataStore.globalMode = item.isChecked
-                return true
+                Text(shown.progress, Modifier.padding(top = 8.dp), style = MaterialTheme.typography.bodyMedium)
             }
         }
-        return false
     }
 
     private inner class TestDialog {
-        val binding = LayoutProgressListBinding.inflate(layoutInflater)
-        val builder = MaterialAlertDialogBuilder(requireContext()).setView(binding.root)
-            .setPositiveButton(R.string.minimize) { _, _ ->
-                minimize()
-            }
-            .setNegativeButton(android.R.string.cancel) { _, _ ->
-                cancel()
-            }
-            .setCancelable(false)
-
         lateinit var cancel: () -> Unit
         lateinit var minimize: () -> Unit
 
@@ -1569,13 +2086,23 @@ open class ConfigurationFragment @JvmOverloads constructor(
         var proxyN = 0
         val finishedN = AtomicInteger(0)
 
+        val context: android.content.Context get() = requireContext()
+
+        fun show() = also { testShown = TestProgress(this) }
+
+        fun dismiss() {
+            if (testShown?.test === this) testShown = null
+        }
+
+        fun hide() = dismiss()
+
         fun update(result: ProfileTestResult) {
             val profile = result.profile
             if (dialogStatus.get() != 2) {
                 results.add(result)
             }
             runOnMainDispatcher {
-                val context = context ?: return@runOnMainDispatcher
+                val context = this@ConfigurationFragment.context ?: return@runOnMainDispatcher
                 val progress = finishedN.addAndGet(1)
                 val status = dialogStatus.get()
                 notification?.updateNotification(
@@ -1586,59 +2113,25 @@ open class ConfigurationFragment @JvmOverloads constructor(
                 if (status >= 1) return@runOnMainDispatcher
                 if (!isAdded) return@runOnMainDispatcher
 
-                // refresh dialog
+                val secondary = context.getColorAttr(android.R.attr.textColorSecondary)
+                val (text, color) = when (profile.status) {
+                    -1 -> profile.error to secondary
 
-                var profileStatusText: String? = null
-                var profileStatusColor = 0
+                    0 -> getString(R.string.connection_test_testing) to secondary
 
-                when (profile.status) {
-                    -1 -> {
-                        profileStatusText = profile.error
-                        profileStatusColor = context.getColorAttr(android.R.attr.textColorSecondary)
-                    }
+                    1 -> getString(R.string.available, profile.ping) to context.getColorAttr(R.attr.testAvailableColor)
 
-                    0 -> {
-                        profileStatusText = getString(R.string.connection_test_testing)
-                        profileStatusColor = context.getColorAttr(android.R.attr.textColorSecondary)
-                    }
-
-                    1 -> {
-                        profileStatusText = getString(R.string.available, profile.ping)
-                        profileStatusColor = context.getColorAttr(R.attr.testAvailableColor)
-                    }
-
-                    2 -> {
-                        profileStatusText = profile.error
-                        profileStatusColor = context.getColorAttr(R.attr.testFailColor)
-                    }
+                    2 -> profile.error to context.getColorAttr(R.attr.testFailColor)
 
                     3 -> {
                         val err = profile.error ?: ""
                         val msg = Protocols.genFriendlyMsg(err)
-                        profileStatusText = if (msg != err) msg else getString(R.string.unavailable)
-                        profileStatusColor = context.getColorAttr(R.attr.testFailColor)
+                        (if (msg != err) msg else getString(R.string.unavailable)) to context.getColorAttr(R.attr.testFailColor)
                     }
-                }
 
-                val text = SpannableStringBuilder().apply {
-                    append("\n" + profile.displayName())
-                    append("\n")
-                    append(
-                        profile.displayType(),
-                        ForegroundColorSpan(context.getProtocolColor(profile.type)),
-                        SPAN_EXCLUSIVE_EXCLUSIVE,
-                    )
-                    append(" ")
-                    append(
-                        profileStatusText,
-                        ForegroundColorSpan(profileStatusColor),
-                        SPAN_EXCLUSIVE_EXCLUSIVE,
-                    )
-                    append("\n")
+                    else -> null to 0
                 }
-
-                binding.nowTesting.text = text
-                binding.progress.text = "$progress / $proxyN"
+                testShown = TestProgress(this@TestDialog, profile.displayName(), profile.displayType(), context.getProtocolColor(profile.type), text, color, "$progress / $proxyN")
             }
         }
     }
@@ -1648,7 +2141,7 @@ open class ConfigurationFragment @JvmOverloads constructor(
     fun pingTest(icmpPing: Boolean) {
         if (DataStore.runningTest) return else DataStore.runningTest = true
         val test = TestDialog()
-        val dialog = test.builder.show()
+        val dialog = test.show()
         val testJobs = mutableListOf<Job>()
         // Group display name for the minimize->notification callback. The DAO read must stay off
         // the main thread, so it is fetched inside the worker below and cached here for the
@@ -1659,7 +2152,7 @@ open class ConfigurationFragment @JvmOverloads constructor(
         val mainJob = runOnDefaultDispatcher {
             val group = ProfileDatabase.groupDao.getById(groupId) ?: return@runOnDefaultDispatcher
             groupName = group.displayName()
-            val profilesList = ProfileDatabase.proxyDao.getByGroup(group.id).filter {
+            val profilesList = listed(group.id).filter {
                 if (icmpPing) {
                     if (it.requireBean().canICMPing()) {
                         return@filter true
@@ -1801,7 +2294,7 @@ open class ConfigurationFragment @JvmOverloads constructor(
     fun urlTest() {
         if (DataStore.runningTest) return else DataStore.runningTest = true
         val test = TestDialog()
-        val dialog = test.builder.show()
+        val dialog = test.show()
         val testJobs = mutableListOf<Job>()
         // See pingTest(): cache the group name off-thread for the minimize callback.
         var groupName = ""
@@ -1812,7 +2305,7 @@ open class ConfigurationFragment @JvmOverloads constructor(
         val mainJob = runOnDefaultDispatcher {
             val group = ProfileDatabase.groupDao.getById(groupId) ?: return@runOnDefaultDispatcher
             groupName = group.displayName()
-            val profilesList = ProfileDatabase.proxyDao.getByGroup(group.id)
+            val profilesList = listed(group.id)
             test.proxyN = profilesList.size
             val profiles = ConcurrentLinkedQueue(profilesList.map(::ProfileTestResult))
             repeat(DataStore.connectionTestConcurrent) {
@@ -1899,178 +2392,6 @@ open class ConfigurationFragment @JvmOverloads constructor(
         }
     }
 
-    inner class GroupPagerAdapter :
-        FragmentStateAdapter(this),
-        ProfileManager.Listener,
-        GroupManager.Listener {
-
-        var selectedGroupIndex = 0
-        var groupList: ArrayList<ProxyGroup> = ArrayList()
-        var groupFragments: HashMap<Long, ConfigurationGroupFragment> = HashMap()
-        private var disposed = false
-        private val mainHandler = Handler(Looper.getMainLooper())
-
-        fun dispose() {
-            disposed = true
-        }
-
-        fun reload(now: Boolean = false) {
-            if (disposed) return
-            if (!select) {
-                groupPager.unregisterOnPageChangeCallback(updateSelectedCallback)
-            }
-
-            runOnDefaultDispatcher {
-                var newGroupList = ArrayList(ProfileDatabase.groupDao.allGroups().filter(::shows))
-                if (newGroupList.isEmpty() && !proxies) {
-                    ProfileDatabase.groupDao.createGroup(ProxyGroup(ungrouped = true))
-                    newGroupList = ArrayList(ProfileDatabase.groupDao.allGroups().filter(::shows))
-                }
-                newGroupList.find { it.ungrouped }?.let {
-                    if (newGroupList.size > 1 && ProfileDatabase.proxyDao.countByGroup(it.id) == 0L) {
-                        newGroupList.remove(it)
-                    }
-                }
-                // Favorites leads the tabs while it holds a profile, on the Proxies screen once there is a list to sit
-                // beside; deleted profiles drop out of it.
-                val favorites = DataStore.favoriteProfiles
-                val liveFavorites = ProfileDatabase.proxyDao.getEntities(favorites).mapTo(HashSet()) { it.id }
-                // Only pins known to be gone are dropped; one added meanwhile stays.
-                val gone = favorites.toSet() - liveFavorites
-                if (gone.isNotEmpty()) DataStore.updateFavoriteProfiles { it - gone }
-                if (liveFavorites.isNotEmpty() && (!proxies || newGroupList.isNotEmpty())) newGroupList.add(0, ProxyGroup(id = FAVORITES_GROUP_ID, name = app.getString(R.string.favorites)))
-
-                var selectedGroup = selectedItem?.groupId ?: if (proxies) DataStore.selectedProxyList else DataStore.currentGroupId()
-                var set = false
-                if (selectedGroup > 0L) {
-                    val index = newGroupList.indexOfFirst { it.id == selectedGroup }
-                    if (index >= 0) {
-                        selectedGroupIndex = index
-                        set = true
-                    }
-                }
-                val firstGroup = newGroupList.indexOfFirst { it.id != FAVORITES_GROUP_ID }
-                if (!set && firstGroup >= 0) {
-                    selectedGroupIndex = firstGroup
-                    selectedGroup = newGroupList[firstGroup].id
-                    if (openGroupId != selectedGroup) {
-                        openGroupId = selectedGroup
-                    }
-                    set = true
-                }
-                // An open Favorites tab stays open when its list changes.
-                if (favoritesShown && liveFavorites.isNotEmpty()) selectedGroupIndex = 0
-
-                // On the main thread whether or not the screen is in the window: a screen kept alive off screen has
-                // its view detached, where a view's post would wait for it to come back and pile up reloads.
-                val runFunc = if (now) activity?.let { it::runOnUiThread } else mainHandler::post
-                if (runFunc != null) {
-                    runFunc {
-                        if (!disposed) {
-                            val liveIds = newGroupList.mapTo(HashSet()) { it.id }
-                            groupFragments.keys.retainAll(liveIds)
-                            groupList = newGroupList
-                            notifyDataSetChanged()
-                            updateGroupPicker()
-                            showEmpty()
-                            if (set) groupPager.setCurrentItem(selectedGroupIndex, false)
-                            if (!select) {
-                                // Once, however many reloads ran meanwhile.
-                                groupPager.unregisterOnPageChangeCallback(updateSelectedCallback)
-                                groupPager.registerOnPageChangeCallback(updateSelectedCallback)
-                            }
-                        }
-                    }
-                }
-            }
-        }
-
-        init {
-            reload(true)
-        }
-
-        override fun getItemCount(): Int = groupList.size
-
-        override fun createFragment(position: Int): Fragment = ConfigurationGroupFragment().apply {
-            proxyGroup = groupList[position]
-            groupFragments[proxyGroup.id] = this
-            if (position == selectedGroupIndex) {
-                selected = true
-            }
-        }
-
-        override fun getItemId(position: Int): Long = groupList[position].id
-
-        override fun containsItem(itemId: Long): Boolean = groupList.any { it.id == itemId }
-
-        override suspend fun groupAdd(group: ProxyGroup) {
-            if (disposed || !shows(group)) return
-            // On the main queue, as reload's results are: a screen kept off screen has its tabs out of the window,
-            // where their own queue waits. A reload may have brought the group already.
-            mainHandler.post {
-                if (disposed || groupList.any { it.id == group.id }) return@post
-                groupList.add(group)
-                notifyItemInserted(groupList.size - 1)
-                updateGroupPicker()
-                showEmpty()
-                tabLayout.getTabAt(groupList.size - 1)?.select()
-            }
-        }
-
-        override suspend fun groupRemoved(groupId: Long) {
-            if (disposed) return
-            mainHandler.post {
-                if (disposed) return@post
-                val index = groupList.indexOfFirst { it.id == groupId }
-                if (index == -1) return@post
-                groupFragments.remove(groupId)
-                groupList.removeAt(index)
-                notifyItemRemoved(index)
-                updateGroupPicker()
-                showEmpty()
-            }
-        }
-
-        override suspend fun groupUpdated(group: ProxyGroup) {
-            if (disposed) return
-            mainHandler.post {
-                if (disposed) return@post
-                val index = groupList.indexOfFirst { it.id == group.id }
-                if (index == -1) return@post
-                // Keep the type current too: the menu reads it.
-                groupList[index] = group
-                tabLayout.getTabAt(index)?.text = group.displayName()
-            }
-        }
-
-        override suspend fun groupUpdated(groupId: Long) {
-            onMainDispatcher {
-                if (!disposed && (groupId == FAVORITES_GROUP_ID || groupList.none { it.id == groupId })) reload()
-            }
-        }
-
-        override suspend fun onAdd(profile: ProxyEntity) {
-            if (disposed) return
-            if (groupList.find { it.id == profile.groupId } == null) {
-                if (ProfileDatabase.groupDao.getById(profile.groupId)?.let(::shows) != true) return
-                openGroupId = profile.groupId
-                reload()
-            }
-        }
-
-        override suspend fun onUpdated(data: TrafficData) = Unit
-
-        override suspend fun onUpdated(profile: ProxyEntity, noTraffic: Boolean) = Unit
-
-        override suspend fun onRemoved(groupId: Long, profileId: Long) {
-            if (disposed) return
-            val group = groupList.find { it.id == groupId } ?: return
-            if (group.ungrouped && ProfileDatabase.proxyDao.countByGroup(groupId) == 0L) {
-                reload()
-            }
-        }
-    }
-
     /** The profile whose config waits for its file, from the file picker's launch to its answer; 0 when none does. */
     internal var exportingProfile = 0L
         private set
@@ -2105,69 +2426,60 @@ open class ConfigurationFragment @JvmOverloads constructor(
                 }
             }
         }
-
-    private fun cancelSearch(searchView: SearchView) {
-        searchView.onActionViewCollapsed()
-        searchView.clearFocus()
-        updatePaging()
-    }
-
-    /** Whether the search field is open. */
-    val searchOpen get() = searchView?.isIconified == false
-
-    /** Whether the first group is on screen, with no group to its left. */
-    val atFirstGroup get() = ::groupPager.isInitialized && groupPager.currentItem == 0
-
-    // A sideways swipe moves between the groups, except in the profile picker and while searching.
-    private fun updatePaging() {
-        if (::groupPager.isInitialized) groupPager.isUserInputEnabled = !select && !searchOpen
-        searchBackStep = searchOpen
-    }
-
-    // Compose state, so the main window knows ahead that Back closes the search, and its gesture previews only that.
-    private var searchBackStep by mutableStateOf(false)
-
-    override val hasBackStep get() = searchBackStep
-
-    override fun onBackPressed() = closeSearch()
-
-    /** Closes the search if it is open; false when it was not. */
-    fun closeSearch(): Boolean {
-        val searchView = searchView?.takeIf { !it.isIconified } ?: return false
-        cancelSearch(searchView)
-        return true
-    }
-
-    private inner class SearchResultAdapter : ListAdapter<SearchResult, SearchResultHolder>(SearchResultDiff) {
-        override fun onCreateViewHolder(parent: ViewGroup, viewType: Int) = SearchResultHolder(
-            LayoutInflater.from(parent.context).inflate(android.R.layout.simple_list_item_2, parent, false),
-        )
-
-        override fun onBindViewHolder(holder: SearchResultHolder, position: Int) = holder.bind(getItem(position))
-    }
-
-    private inner class SearchResultHolder(view: View) : RecyclerView.ViewHolder(view) {
-        private val name: TextView = view.findViewById(android.R.id.text1)
-        private val detail: TextView = view.findViewById(android.R.id.text2)
-
-        fun bind(result: SearchResult) {
-            name.text = result.name
-            detail.text = result.detail
-            itemView.setOnClickListener {
-                searchView?.let(::cancelSearch)
-                jumpToProfile(result.id)
-            }
-        }
-    }
 }
+
+/** What Home's dialogs ask: each kind with what it needs to answer. */
+private sealed interface HomeDialog {
+    class Choice(val title: String, val rows: List<ChoiceRow>, val checked: Int, val onPick: (Int) -> Unit) : HomeDialog
+    class Confirm(val title: String?, val message: String, val confirm: String, val onConfirm: () -> Unit) : HomeDialog
+    class Message(val text: String) : HomeDialog
+    class DeleteGroup(val group: ProxyGroup, val count: Int) : HomeDialog
+    class Rename(val group: ProxyGroup) : HomeDialog
+    data object NewProxyList : HomeDialog
+    data object NewGroup : HomeDialog
+    data object NewProfile : HomeDialog
+}
+
+/** New profile…'s types by family, each with its editor; 0 names VLESS, which VMess's editor makes. */
+private val PROFILE_TYPES: List<Pair<Int, List<Pair<Int, Class<out Activity>>>>> = listOf(
+    R.string.profile_family_v2ray to listOf(
+        R.string.action_vmess to VMessSettingsActivity::class.java,
+        0 to VMessSettingsActivity::class.java,
+        R.string.action_trojan to TrojanSettingsActivity::class.java,
+    ),
+    R.string.profile_family_shadowsocks to listOf(
+        R.string.action_shadowsocks to ShadowsocksSettingsActivity::class.java,
+        R.string.action_shadowsocksr to ShadowsocksRSettingsActivity::class.java,
+        R.string.action_shadowtls to ShadowTLSSettingsActivity::class.java,
+        R.string.action_snell to SnellSettingsActivity::class.java,
+    ),
+    R.string.profile_family_quic to listOf(
+        R.string.action_hysteria2 to HysteriaSettingsActivity::class.java,
+        R.string.action_tuic to TuicSettingsActivity::class.java,
+        R.string.action_juicity to JuicitySettingsActivity::class.java,
+    ),
+    R.string.profile_family_tls to listOf(
+        R.string.action_anytls to AnyTLSSettingsActivity::class.java,
+        R.string.action_naive to NaiveSettingsActivity::class.java,
+        R.string.action_mieru to MieruSettingsActivity::class.java,
+    ),
+    R.string.profile_family_plain to listOf(
+        R.string.action_socks to SocksSettingsActivity::class.java,
+        R.string.action_http to HttpSettingsActivity::class.java,
+        R.string.action_ssh to SSHSettingsActivity::class.java,
+    ),
+    R.string.profile_family_vpn to listOf(
+        R.string.action_wireguard to WireGuardSettingsActivity::class.java,
+        R.string.action_amneziawg to AmneziaWGSettingsActivity::class.java,
+        R.string.action_tailscale to TailscaleSettingsActivity::class.java,
+    ),
+    R.string.profile_family_other to listOf(
+        R.string.proxy_chain to ChainSettingsActivity::class.java,
+        R.string.custom_config to ConfigSettingActivity::class.java,
+    ),
+)
 
 private data class SearchResult(val id: Long, val name: String, val detail: String)
-
-private object SearchResultDiff : DiffUtil.ItemCallback<SearchResult>() {
-    override fun areItemsTheSame(oldItem: SearchResult, newItem: SearchResult) = oldItem.id == newItem.id
-
-    override fun areContentsTheSame(oldItem: SearchResult, newItem: SearchResult) = oldItem == newItem
-}
 
 /**
  * Closes this resource, ignoring any exception. Replacement for OkHttp's internal
@@ -2178,4 +2490,27 @@ private fun Closeable.closeQuietly() {
         close()
     } catch (_: Exception) {
     }
+}
+
+/** Test tags of Home and the Proxies screen. */
+const val HOME_TABS = "home_tabs"
+const val HOME_TAB = "home_tab"
+const val HOME_GROUP_PICKER = "home_group_picker"
+const val HOME_SEARCH = "home_search"
+const val HOME_SEARCH_RESULTS = "home_search_results"
+const val HOME_MENU = "home_menu"
+const val HOME_ADD_SHEET = "home_add_sheet"
+const val HOME_TYPE_PICKER = "home_type_picker"
+const val HOME_EMPTY = "home_empty"
+const val HOME_UPDATE_BANNER = "home_update_banner"
+const val HOME_TEST = "home_test"
+
+/**
+ * Sends the service the selection as it stands when the send's turn comes ([selected]), one send at a time: a send that
+ * waits for another is not dropped, and the last one sent is the newest selection, whichever tab made it.
+ */
+internal class LatestReload(private val selected: () -> Long, private val send: (Long) -> Unit) {
+    private val turn = Mutex()
+
+    suspend fun send() = turn.withLock { send(selected()) }
 }

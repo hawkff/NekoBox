@@ -515,6 +515,20 @@ data class ProxyEntity(
         @Query("UPDATE proxy_entities SET status = 0, ping = 0, error = NULL WHERE groupId = :groupId AND status != 0")
         fun clearTestResults(groupId: Long): Int
 
+        @Query("UPDATE proxy_entities SET rx = 0, tx = 0, trafficResets = trafficResets + 1 WHERE groupId = :groupId AND id IN (:ids)")
+        fun clearTrafficBatch(groupId: Long, ids: List<Long>): Int
+
+        @Query("UPDATE proxy_entities SET status = 0, ping = 0, error = NULL WHERE groupId = :groupId AND status != 0 AND id IN (:ids)")
+        fun clearTestResultsBatch(groupId: Long, ids: List<Long>): Int
+
+        /** [clearTraffic] for the rows [ids] of the group alone; SQLite before Android 12 takes at most 999 values. */
+        @Transaction
+        fun clearTraffic(groupId: Long, ids: List<Long>): Int = ids.distinct().chunked(500).sumOf { clearTrafficBatch(groupId, it) }
+
+        /** [clearTestResults] for the rows [ids] of the group alone. */
+        @Transaction
+        fun clearTestResults(groupId: Long, ids: List<Long>): Int = ids.distinct().chunked(500).sumOf { clearTestResultsBatch(groupId, it) }
+
         // Additive lifetime accumulation (schema v12). Callers pass the per-session DELTA since
         // the last flush (never absolute totals) so re-entrant persist() cannot double-count.
         @Query(

@@ -175,14 +175,17 @@ class GlassScreensDeviceTest {
     }
 
     /**
-     * The drawer over a View screen frosts its content without its bars, as over a Compose screen: with the blur off
-     * the frost is sharp, and where Home's toolbar is, it holds only the canvas over the list's empty top.
+     * The drawer over a View screen (Local API) frosts its content without its bars, as over a Compose screen: with the
+     * blur off the frost is sharp, and where the screen's toolbar is, it holds only the canvas over the content's empty
+     * top.
      */
     @Test
     fun theDrawerOverAViewScreenFrostsItsContentWithoutItsBars() {
         if (!live) return
         DataStore.glassBlur = "0"
         ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+            settle()
+            scenario.onActivity { it.show(Destination.LocalApi) }
             settle()
             scenario.onActivity { it.openDrawer() }
             settle()
@@ -191,16 +194,16 @@ class GlassScreensDeviceTest {
             scenario.onActivity {
                 val frost = it.shellGlass!!.frost!!
                 layer = frost.frost
-                val home = it.currentScreen() as ConfigurationFragment
-                val at = IntArray(2).also { place -> home.toolbar.getLocationInWindow(place) }[1] - frost.origin!!.y.toInt()
-                toolbar = at until at + home.toolbar.height
+                val screen = it.currentScreen()!!
+                val at = IntArray(2).also { place -> screen.toolbar.getLocationInWindow(place) }[1] - frost.origin!!.y.toInt()
+                toolbar = at until at + screen.toolbar.height
             }
             // Read back as a hardware bitmap: copied to read its pixels.
             val copy = runBlocking(Dispatchers.Main) { layer.toImageBitmap() }.asAndroidBitmap().copy(Bitmap.Config.ARGB_8888, false)
             val canvas = copy.getPixel(copy.width / 2, toolbar.first)
             var differing = 0
             for (y in toolbar) for (x in 0 until copy.width) if (copy.getPixel(x, y) != canvas) differing++
-            assertTrue("$differing of ${toolbar.count() * copy.width} pixels where Home's toolbar is differ from the canvas", differing < toolbar.count() * copy.width / 100)
+            assertTrue("$differing of ${toolbar.count() * copy.width} pixels where the toolbar is differ from the canvas", differing < toolbar.count() * copy.width / 100)
         }
     }
 
@@ -209,7 +212,7 @@ class GlassScreensDeviceTest {
      * device tests and the test above.
      */
     private fun everyDrawerScreen(style: String): Int {
-        val screens = listOf(Destination.Home, Destination.LocalApi)
+        val screens = listOf(Destination.LocalApi)
         var tintAlpha = -1
         ActivityScenario.launch(MainActivity::class.java).use { scenario ->
             for (screen in screens) {

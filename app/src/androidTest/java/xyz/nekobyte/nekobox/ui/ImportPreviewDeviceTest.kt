@@ -112,7 +112,9 @@ class ImportPreviewDeviceTest {
         )
         ActivityScenario.launch(MainActivity::class.java).use { scenario ->
             settle()
-            scenario.onActivity { (it.currentScreen() as ConfigurationFragment).run { onMenuItemClick(toolbar.menu.findItem(R.id.action_import_clipboard)) } }
+            // Home's Add sheet: Import from clipboard.
+            compose.onShownNode(hasContentDescription(context.getString(R.string.add))).performClick()
+            compose.onNodeWithText(context.getString(R.string.action_import)).performClick()
             awaitPreview()
             shoot("home-paste.png")
             compose.onNodeWithText(context.resources.getQuantityString(R.plurals.import_preview_duplicates, 2, 2)).assertExists()
