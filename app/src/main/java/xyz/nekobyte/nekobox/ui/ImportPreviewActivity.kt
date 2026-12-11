@@ -108,16 +108,21 @@ class ImportPreviewActivity : ThemedActivity() {
                 .putExtra(EXTRA_PENDING, PendingImports.write(beans, summary))
         }
 
-        /** Opens the preview made by [intent] through [launcher] when [open]; otherwise, or when it cannot start, removes its profiles. */
-        fun launch(launcher: ActivityResultLauncher<Intent>, intent: Intent, open: Boolean) {
+        /**
+         * Opens the preview made by [intent] through [launcher] when [open]; otherwise, or when it cannot start, removes its
+         * profiles. True when it opened.
+         */
+        fun launch(launcher: ActivityResultLauncher<Intent>, intent: Intent, open: Boolean): Boolean {
             if (open) {
                 try {
-                    return launcher.launch(intent)
+                    launcher.launch(intent)
+                    return true
                 } catch (e: RuntimeException) {
                     Logs.w(e)
                 }
             }
             discard(intent)
+            return false
         }
 
         private fun discard(intent: Intent) {

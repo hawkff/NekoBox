@@ -163,4 +163,24 @@ class ImportPreviewTest {
         )
         assertTrue(ImportPreview.duplicates(emptyList(), incoming.drop(3)).isEmpty())
     }
+
+    // Picked QR codes read as one summary: counts add up, dropped sections and reasons appear once.
+    @Test
+    fun previewsOfSeveralSourcesAddUp() = runTest {
+        val config = preview(
+            """
+            {"dns": {"servers": []}, "outbounds": [{"type": "socks", "tag": "a", "server": "192.0.2.1", "server_port": 1080},
+             {"type": "direct"}], "route": {"rules": []}}
+            """.trimIndent(),
+        )
+        val links = preview("socks://192.0.2.2:1080#b\nsocks://192.0.2.3:1080#c\nmieru://example")
+        val both = config + links
+        assertEquals(config.acceptedCount + links.acceptedCount, both.acceptedCount)
+        assertEquals((config.accepted.keys + links.accepted.keys), both.accepted.keys)
+        assertEquals(config.skipped.values.sum() + links.skipped.values.sum(), both.skippedCount)
+        assertEquals(setOf(Section.DNS, Section.RULES), both.dropped.toSet())
+        assertEquals(both.dropped.distinct(), both.dropped)
+        assertEquals(config.failed + links.failed, both.failed)
+        assertTrue(both.behaviorDiffers)
+    }
 }

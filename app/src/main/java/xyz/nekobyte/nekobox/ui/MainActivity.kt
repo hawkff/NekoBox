@@ -335,13 +335,16 @@ class MainActivity :
 
     /**
      * Home's link offers, oldest first: the link that started Home (once per launch) and every link delivered since. One
-     * shows at a time; each leaves the queue on its own when it is answered (the profile preview opened, its question
-     * replied to or cancelled, its error dismissed), and the next shows. A recreation shows the head again. The links stay
+     * shows at a time; each leaves the queue on its own when it is answered (its profile preview returned, its question
+     * replied to or cancelled, its error dismissed), and the next shows. A profile offer whose preview is open stays at the
+     * head until the preview returns, so queued profile links open one preview at a time. A recreation shows the head again. The links stay
      * in memory, out of the saved state (they can carry credentials), so process death loses the delivered ones; the
      * starting one comes back with the activity's intent until it has been answered.
      */
     class LinkOffers : ViewModel() {
-        class Offer(val link: Intent, val start: Boolean)
+        class Offer(val link: Intent, val start: Boolean) {
+            var previewing = false
+        }
 
         val queue = ArrayDeque<Offer>()
         var startQueued = false
@@ -372,21 +375,30 @@ class MainActivity :
     private fun showLinkOffer() {
         if (offerShown || isFinishing || isDestroyed) return
         val offer = linkOffers.queue.firstOrNull() ?: return
+        // Its preview is open: its answer (reviewImport) moves the queue on.
+        if (offer.previewing) return
         val uri = offer.link.data!!
         offerShown = true
-        val answered = {
-            linkOffers.queue.remove(offer)
+        val answered = { answerLinkOffer(offer) }
+        val opened = {
+            offer.previewing = true
+            // Opened: process death, which loses the queue, does not offer the starting link again.
             if (offer.start) startLinkAnswered = true
-            offerShown = false
-            showLinkOffer()
         }
         runOnDefaultDispatcher {
             when {
                 (uri.scheme == "sn" && uri.host == "subscription") || uri.scheme == "clash" -> importSubscription(uri, answered)
                 uri.scheme == "sn" && uri.host == "routing" -> importRoutingProfile(uri, answered)
-                else -> importProfile(uri, answered)
+                else -> importProfile(uri, answered, opened)
             }
         }
+    }
+
+    private fun answerLinkOffer(offer: LinkOffers.Offer) {
+        linkOffers.queue.remove(offer)
+        if (offer.start) startLinkAnswered = true
+        offerShown = false
+        showLinkOffer()
     }
 
     // [answered] runs once the offer is answered: replied to, cancelled, or its error dismissed.
@@ -484,8 +496,9 @@ class MainActivity :
         }
     }
 
-    // [answered] runs once the preview opens or the link's error is dismissed; a recreated Home offers it again otherwise.
-    private suspend fun importProfile(uri: Uri, answered: () -> Unit) {
+    // [opened] runs once the preview opens, [answered] once the link's error is dismissed; a recreated Home offers it again
+    // otherwise.
+    private suspend fun importProfile(uri: Uri, answered: () -> Unit, opened: () -> Unit) {
         val intent = try {
             val profile = parseProxies(uri.toString()).getOrNull(0) ?: error(getString(R.string.no_proxies_found))
             ImportPreviewActivity.intent(this, listOf(profile))
@@ -497,14 +510,20 @@ class MainActivity :
         }
         onMainDispatcher {
             val open = !isFinishing && !isDestroyed
-            ImportPreviewActivity.launch(reviewImport, intent, open)
-            if (open) answered()
+            // A preview that cannot start is answered: nothing would come back to move the queue on.
+            if (ImportPreviewActivity.launch(reviewImport, intent, open)) {
+                opened()
+            } else if (open) {
+                answered()
+            }
         }
     }
 
     // Home opens on the group that took the profile, which the message names; a Tailcat profile has its own screen.
     // The answer comes while this activity starts: the screen changes once it is back.
     private val reviewImport = registerForActivityResult(ImportPreviewActivity.Review()) { result ->
+        // Imported or closed, the profile offer is answered and the next one may show.
+        linkOffers.queue.firstOrNull()?.takeIf { it.previewing }?.let(::answerLinkOffer)
         if (result == null) return@registerForActivityResult
         DataStore.selectedGroup = result.groupId
         DataStore.editingGroup = result.groupId

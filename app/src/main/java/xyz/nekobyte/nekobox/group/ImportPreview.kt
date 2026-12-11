@@ -97,6 +97,15 @@ data class ImportPreview(
     /** True when applying only the nodes cannot reproduce what the source configures. */
     val behaviorDiffers get() = dropped.isNotEmpty()
 
+    /** This preview and [other] as one, for an import of several sources such as picked QR codes. */
+    operator fun plus(other: ImportPreview) = ImportPreview(
+        (accepted.keys + other.accepted.keys).associateWith { (accepted[it] ?: 0) + (other.accepted[it] ?: 0) },
+        (skipped.keys + other.skipped.keys).associateWith { (skipped[it] ?: 0) + (other.skipped[it] ?: 0) },
+        (dropped + other.dropped).distinct(),
+        failed + other.failed,
+        (reasons + other.reasons).distinct(),
+    )
+
     companion object {
         /**
          * The [incoming] profiles, by index, that the group's [existing] profiles or an earlier incoming one already

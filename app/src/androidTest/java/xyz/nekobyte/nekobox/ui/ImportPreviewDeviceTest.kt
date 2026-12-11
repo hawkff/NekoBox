@@ -183,6 +183,43 @@ class ImportPreviewDeviceTest {
         assertTrue(ProfileDatabase.groupDao.allGroups().none { it.name == subscriptionName })
     }
 
+    // Two profile links queued behind a subscription question open one preview at a time, in order: the second waits until
+    // the first preview returns.
+    @Test
+    fun queuedProfileLinksOpenOnePreviewAtATime() {
+        val subscriptionName = "queued-subscription-$mark"
+        fun send(link: String) = context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(link), context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        fun previews() = onMain { Stage.values().filter { it != Stage.DESTROYED }.flatMap { ActivityLifecycleMonitorRegistry.getInstance().getActivitiesInStage(it) }.filterIsInstance<ImportPreviewActivity>().distinct() }
+        fun awaitRow(name: String) = compose.waitUntil(20_000) { compose.onAllNodes(hasTestTag(IMPORT_ROW) and hasText(name)).fetchSemanticsNodes().isNotEmpty() }
+        ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+            settle()
+            send("sn://subscription?url=${Uri.encode("https://sub.example.invalid/$mark")}&name=${Uri.encode(subscriptionName)}")
+            await("the subscription question") { dialogShows(subscriptionName) }
+            send("socks5://192.0.2.36:1080#first-$mark")
+            send("socks5://192.0.2.37:1080#second-$mark")
+            settle()
+            assertTrue(previews().isEmpty())
+            answer(cancel = true)
+            awaitPreview()
+            awaitRow("first-$mark")
+            settle()
+            assertEquals(1, previews().size)
+            assertTrue(compose.onAllNodes(hasTestTag(IMPORT_ROW) and hasText("second-$mark")).fetchSemanticsNodes().isEmpty())
+            // Closed, the first preview lets the second open.
+            instrumentation.sendKeyDownUpSync(KeyEvent.KEYCODE_BACK)
+            awaitRow("second-$mark")
+            // The first one, closed, ends; only the second stays.
+            await("one preview") { previews().size == 1 }
+            compose.onNodeWithTag(IMPORT_CONFIRM).performClick()
+            await("Home") { resumed() is MainActivity }
+            await("the message") { snackbar(scenario) == context.resources.getQuantityString(R.plurals.added_to, 1, 1, groupName) }
+            assertEquals(listOf("stored-$mark", "second-$mark"), names())
+            settle()
+            assertTrue(previews().isEmpty())
+        }
+        assertTrue(ProfileDatabase.groupDao.allGroups().none { it.name == subscriptionName })
+    }
+
     // A link whose error is dismissed is answered: a recreated Home does not show the error again.
     @Test
     fun aDismissedLinkErrorDoesNotComeBack() {

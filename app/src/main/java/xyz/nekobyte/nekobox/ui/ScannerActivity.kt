@@ -40,6 +40,8 @@ import xyz.nekobyte.nekobox.R
 import xyz.nekobyte.nekobox.database.DataStore
 import xyz.nekobyte.nekobox.databinding.LayoutScannerBinding
 import xyz.nekobyte.nekobox.fmt.AbstractBean
+import xyz.nekobyte.nekobox.group.ImportPreview
+import xyz.nekobyte.nekobox.group.ParsedContent
 import xyz.nekobyte.nekobox.group.RawUpdater
 import xyz.nekobyte.nekobox.ktx.*
 import java.util.concurrent.ConcurrentLinkedQueue
@@ -189,7 +191,7 @@ class ScannerActivity : ThemedActivity() {
                     // the scanner.
                     runOnDefaultDispatcher {
                         val found = parsed(text)
-                        if (found.isEmpty()) onMainDispatcher { finishImport() } else review(found)
+                        if (found == null) onMainDispatcher { finishImport() } else review(found.proxies, ImportPreview.of(found))
                     }
                 }
             }
@@ -231,6 +233,8 @@ class ScannerActivity : ThemedActivity() {
         runOnDefaultDispatcher {
             var foundQr = false
             val found = mutableListOf<AbstractBean>()
+            // What every picked code's parse kept and dropped, as one summary.
+            var preview: ImportPreview? = null
             try {
                 uris.forEachTry { uri ->
                     val bitmap = decodeBoundedBitmap(uri)
@@ -246,7 +250,10 @@ class ScannerActivity : ThemedActivity() {
                     val text = barcodes.firstOrNull { !it.rawValue.isNullOrBlank() }?.rawValue
                     if (text != null) {
                         foundQr = true
-                        found += parsed(text, deferSubscription = true)
+                        parsed(text, deferSubscription = true)?.let {
+                            found += it.proxies
+                            preview = preview?.plus(ImportPreview.of(it)) ?: ImportPreview.of(it)
+                        }
                     }
                 }
                 if (!foundQr) {
@@ -263,7 +270,7 @@ class ScannerActivity : ThemedActivity() {
             // Every picked code's profiles in one preview, then a picked subscription; without profiles, the camera scans
             // again.
             if (found.isNotEmpty()) {
-                review(found)
+                review(found, preview)
             } else {
                 finished.set(false)
                 onMainDispatcher { if (openDeferredSubscriptions()) finish() }
@@ -310,34 +317,36 @@ class ScannerActivity : ThemedActivity() {
     }
 
     /**
-     * The profiles of a decoded QR payload; none when it holds none or cannot be read, which a Toast says. A subscription
-     * link (SubscriptionFoundException) opens the subscription import instead; with [deferSubscription], only after the
-     * profiles of the other picked codes have been reviewed (Home's start ends the scanner).
+     * The profiles of a decoded QR payload with what its parse dropped (routing, DNS), as Home's paste reads them; null
+     * when it holds none or cannot be read, which a Toast says. A subscription link (SubscriptionFoundException) opens the
+     * subscription import instead; with [deferSubscription], only after the profiles of the other picked codes have been
+     * reviewed (Home's start ends the scanner).
      */
-    private suspend fun parsed(text: String, deferSubscription: Boolean = false): List<AbstractBean> = try {
-        RawUpdater.parseRaw(text).orEmpty().ifEmpty {
+    private suspend fun parsed(text: String, deferSubscription: Boolean = false): ParsedContent? = try {
+        RawUpdater.parseImport(text) ?: run {
             onMainDispatcher {
                 Toast.makeText(app, R.string.action_import_err, Toast.LENGTH_SHORT).show()
             }
-            emptyList()
+            null
         }
     } catch (e: SubscriptionFoundException) {
         deferredSubscriptions.add(e.link)
         if (!deferSubscription) onMainDispatcher { openDeferredSubscriptions() }
-        emptyList()
+        null
     } catch (e: Throwable) {
         Logs.w(e)
         onMainDispatcher {
             val msg = getString(R.string.action_import_err) + "\n" + e.readableMessage
             Toast.makeText(app, msg, Toast.LENGTH_SHORT).show()
         }
-        emptyList()
+        null
     }
 
-    // The import preview of [found]; when it cannot be made, a Toast says why and the camera scans again.
-    private suspend fun review(found: List<AbstractBean>) {
+    // The import preview of [found], [preview] its summary; when it cannot be made, a Toast says why and the camera scans
+    // again.
+    private suspend fun review(found: List<AbstractBean>, preview: ImportPreview?) {
         val intent = try {
-            ImportPreviewActivity.intent(this, found)
+            ImportPreviewActivity.intent(this, found, preview?.let { ImportPreviewActivity.describe(this, it) })
         } catch (e: Exception) {
             Logs.w(e)
             finished.set(false)
