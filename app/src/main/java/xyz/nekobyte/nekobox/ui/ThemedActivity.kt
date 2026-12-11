@@ -53,7 +53,7 @@ abstract class ThemedActivity : AppCompatActivity {
         }
 
         // findViewById (not ViewBinding): ThemedActivity is a base class applied over arbitrary
-        // child-activity layouts. android.R.id.content is a framework id, and appbar/stats are
+        // child-activity layouts. android.R.id.content is a framework id, and the app bars are
         // resolved across whatever layout the subclass set - no single binding owns them.
         ViewCompat.setOnApplyWindowInsetsListener(findViewById(android.R.id.content)) { content, insets ->
             val bars = insets.getInsets(
@@ -61,12 +61,6 @@ abstract class ThemedActivity : AppCompatActivity {
             )
             // Every app bar: Home stays, hidden, under the other screens, so a window can hold more than one.
             content.forEachWithId(R.id.appbar) { it.updatePadding(top = bars.top) }
-            // Lift the bottom bar (and the FAB docked into it, plus the FAB's
-            // progress ring anchored to the FAB) above the navigation bar so the
-            // ring isn't clipped by the system inset under edge-to-edge.
-            findViewById<View>(R.id.stats)?.apply {
-                updatePadding(bottom = bars.bottom)
-            }
             insets
         }
     }

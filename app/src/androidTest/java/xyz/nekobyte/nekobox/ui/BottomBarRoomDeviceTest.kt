@@ -68,7 +68,7 @@ class BottomBarRoomDeviceTest {
                 Thread.sleep(500)
                 scenario.onActivity { activity ->
                     val name = screen.toString()
-                    val button = activity.findViewById<View>(R.id.fab)
+                    val button = activity.findViewById<View>(R.id.orb_anchor)
                     assertTrue("$name: the connect button shows", button.isShown)
                     val buttonTop = top(button)
                     for (scroller in scrollers) {
@@ -91,7 +91,7 @@ class BottomBarRoomDeviceTest {
             instrumentation.waitForIdleSync()
             Thread.sleep(1500)
             scenario.onActivity { activity ->
-                assertFalse("the connect button shows over Settings", activity.findViewById<View>(R.id.fab).isShown)
+                assertFalse("the connect button shows over Settings", activity.findViewById<View>(R.id.orb_anchor).isShown || activity.bottomRoom.orbShown)
             }
         }
     }
@@ -112,8 +112,7 @@ class BottomBarRoomDeviceTest {
                     Thread.sleep(1000)
                 }
                 scenario.onActivity { activity ->
-                    val bar = activity.findViewById<View>(R.id.stats)
-                    assertTrue("the stats bar is slid away on Home", bar.isShown && bar.translationY == 0f)
+                    assertTrue("the stats bar is slid away on Home", !activity.bottomRoom.statsHidden && activity.bottomRoom.statsSlide == 0f)
                 }
             } finally {
                 DataStore.serviceState = saved

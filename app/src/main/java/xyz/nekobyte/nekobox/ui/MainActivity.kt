@@ -96,15 +96,11 @@ import xyz.nekobyte.nekobox.ktx.runOnMainDispatcher
 import xyz.nekobyte.nekobox.ktx.whenStill
 import xyz.nekobyte.nekobox.plugin.PluginTrust
 import xyz.nekobyte.nekobox.plugin.Plugins
+import xyz.nekobyte.nekobox.ui.compose.GlassHost
 import xyz.nekobyte.nekobox.ui.compose.NekoTheme
 import xyz.nekobyte.nekobox.utils.Util
 import xyz.nekobyte.nekobox.widget.glass.Glass
-import xyz.nekobyte.nekobox.widget.glass.GlassBackdrop
-import xyz.nekobyte.nekobox.widget.glass.GlassBackdropFrameLayout
-import xyz.nekobyte.nekobox.widget.glass.GlassBand
-import xyz.nekobyte.nekobox.widget.glass.GlassDrawable
 import xyz.nekobyte.nekobox.widget.glass.WarmUp
-import xyz.nekobyte.nekobox.widget.glass.followSwell
 import java.lang.ref.WeakReference
 import java.util.Locale
 import java.util.WeakHashMap
@@ -133,10 +129,21 @@ class MainActivity :
     /** Home's first rows, inflated while the activity starts. */
     val rowWarmup = RowWarmup(this)
 
-    // FabContainer: lets ktx layout managers drive the FAB without importing ui (cycle break).
-    override val fabView get() = binding.fab
-    override fun showFab() = binding.fab.show()
-    override fun hideFab() = binding.fab.hide()
+    /** The window's liquid glass as the shell made it (MainShell); null while glass is off. */
+    internal var shellGlass: GlassHost? = null
+
+    /** The connect button and the stats bar, drawn by the shell (MainShell). */
+    val bottomRoom = BottomRoomState(this)
+
+    // FabContainer: lets ktx layout managers drive the connect button without importing ui (cycle break). The button's
+    // place in the window is its anchor's.
+    override val fabView get() = binding.orbAnchor
+    override fun showFab() {
+        bottomRoom.orbShown = true
+    }
+    override fun hideFab() {
+        bottomRoom.orbShown = false
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -156,7 +163,6 @@ class MainActivity :
         // Home's rows are made off the main thread from the first frame on, before the profiles come; started sooner,
         // they would hold up that frame, which inflates on the main thread from the same resources.
         binding.root.doOnPreDraw { binding.root.post { rowWarmup.start(lifecycleScope) } }
-        if (Glass.enabled) decorateGlass()
 
         binding.root.postDelayed(::buildAhead, 2000)
         // The connect button and the stats bar follow the screen on show.
@@ -167,17 +173,6 @@ class MainActivity :
             setContent { NekoTheme { Destinations(this@MainActivity) } }
         }
 
-        binding.fab.setOnClickListener {
-            when {
-                DataStore.serviceState.canStop -> NekoBox.stopService()
-
-                // Without a profile the start would end at once, after the VPN permission dialog on a first run.
-                DataStore.selectedProxy == 0L -> snackbar(R.string.profile_empty).show()
-
-                else -> connect.launch(null)
-            }
-        }
-        binding.stats.setOnClickListener { if (DataStore.serviceState.connected) binding.stats.testConnection() }
 
         setComposeContent { NekoTheme { MainShell(this) { AndroidView({ binding.root }, Modifier.fillMaxSize()) } } }
         // A recreated activity asks again until the user answers; the dialog itself is not restored.
@@ -229,41 +224,6 @@ class MainActivity :
     override fun onWindowFocusChanged(hasFocus: Boolean) {
         super.onWindowFocusChanged(hasFocus)
         if (hasFocus) LocalApiAccess.clearCopiedToken(this)
-    }
-
-    // Liquid glass: the connect button and the stats bar float as glass over the profiles. Glass sets itself off by
-    // its edge, not a shadow.
-    private fun decorateGlass() {
-        val content = binding.fragmentHolder.backdrop
-        val tint = Glass.tint(this)
-        val fab = binding.fab
-        fab.compatElevation = 0f
-        fab.compatPressedTranslationZ = 0f
-        // The glass at the bottom shows the screen's own backdrop, which the screen's bars frost already.
-        fab.useGlass(
-            GlassDrawable(fab, content, tint, source = ::shownBackdrop) { bounds ->
-                pane().apply {
-                    rect.set(bounds)
-                    radius = rect.width() / 2
-                    anchor = fab
-                }
-            },
-        )
-        val stats = binding.stats
-        val statsContent = stats.findViewById<View>(R.id.stats_content)
-        val inset = resources.getDimension(R.dimen.glass_capsule_inset)
-        stats.elevation = 0f
-        stats.useGlass(
-            GlassDrawable(stats, content, tint, source = ::shownBackdrop) { bounds ->
-                val capsule = pane()
-                capsule.rect.set(bounds.left + inset, bounds.top + inset, bounds.right - inset, bounds.bottom - stats.paddingBottom - inset)
-                capsule.radius = 2 * inset
-                capsule.anchor = statsContent
-                capsule.followSwell()
-                // The profiles fade out under the capsule, so its status reads over any of them.
-                band.set(GlassBand.BOTTOM, capsule.rect.top, inset)
-            },
-        )
     }
 
     // Reports stay off until the user answers once; builds without reporting keys never ask.
@@ -627,6 +587,9 @@ class MainActivity :
     /** The fragment of each destination on show, while it shows; Compose state. */
     private val shown = mutableStateMapOf<Destination, ToolbarFragment>()
 
+    /** [destination]'s fragment while it shows, else null; Compose state. */
+    internal fun screenOf(destination: Destination) = shown[destination]
+
     /** The screen on show: the fragment of the back stack's last destination. */
     fun currentScreen() = shown[backStack.last()]
 
@@ -751,29 +714,27 @@ class MainActivity :
     /** The connect button and the stats bar show on Home, and on every screen while the user wants them there. */
     private fun fitBottomBar(destination: Destination) {
         if (destination == Destination.Home || destination == Destination.Proxies) {
-            binding.stats.allowShow = true
+            bottomRoom.statsAllowed = true
             // Another screen may have slid the bar away; while connected it belongs on Home.
-            if (DataStore.serviceState.connected) binding.stats.performShow()
-            binding.fab.show()
+            if (DataStore.serviceState.connected) bottomRoom.showStats()
+            bottomRoom.orbShown = true
         } else if (!DataStore.showBottomBar) {
-            binding.stats.allowShow = false
-            // The bar slides away by its own height, which it has only once laid out.
-            binding.stats.post { binding.stats.performHide() }
-            binding.fab.hide()
+            bottomRoom.statsAllowed = false
+            bottomRoom.hideStats()
+            bottomRoom.orbShown = false
         }
     }
 
-    private var backdropScreen: View? = null
-    private var screenBackdrop: GlassBackdrop? = null
+    /** Starts the connection for the selected profile, or stops it: the connect button. */
+    internal fun connectOrStop() {
+        when {
+            DataStore.serviceState.canStop -> NekoBox.stopService()
 
-    /** The backdrop of the screen on show, under its bars, if it has one. */
-    private fun shownBackdrop(): GlassBackdrop? {
-        val view = currentScreen()?.view
-        if (view !== backdropScreen) {
-            backdropScreen = view
-            screenBackdrop = view?.findViewById<GlassBackdropFrameLayout>(R.id.glass_content)?.backdrop
+            // Without a profile the start would end at once, after the VPN permission dialog on a first run.
+            DataStore.selectedProxy == 0L -> snackbar(R.string.profile_empty).show()
+
+            else -> connect.launch(null)
         }
-        return screenBackdrop
     }
 
     // Home follows the connection while off screen too, so it shows the right state when it comes back.
@@ -796,8 +757,7 @@ class MainActivity :
         DataStore.serviceState = state
         refreshConfigurationProfileState()
 
-        binding.fab.changeState(state, animate)
-        binding.stats.changeState(state)
+        bottomRoom.changeState(state, animate)
         if (msg != null) snackbar(getString(R.string.vpn_error, msg)).show()
         if (state == BaseService.State.Connected) askForBackgroundUse()
     }
@@ -897,27 +857,39 @@ class MainActivity :
                 }
             }
         }
-        // Follows the connect button and the stats bar as they show, hide and slide away.
+        // Follows the connect button and the stats bar as they show, hide and slide away: as the shell places them, and
+        // as the Apply bar itself changes.
+        bottomRoom.onPlaced = ::followBottomRoom
         binding.coordinator.viewTreeObserver.addOnPreDrawListener {
-            val nav = ViewCompat.getRootWindowInsets(bar)?.getInsets(WindowInsetsCompat.Type.navigationBars())?.bottom ?: 0
-            val bottom = binding.coordinator.height - nav
-            // Where they are now, and where they are with the stats bar shown in full while it comes back with a scroll:
-            // lists keep room for the latter, so it does not change while the stats bar slides away (the button cradled in
-            // it moves along). A stats bar put away on purpose (Home only, not connected) takes no room.
-            val returns = binding.stats.allowShow && binding.stats.hideOnScroll
-            val slide = if (returns) binding.stats.translationY else 0f
-            var now = bottom.toFloat()
-            var shown = bottom.toFloat()
-            for (dock in listOf(binding.stats, binding.fab)) {
-                if (!dock.isShown) continue
-                now = minOf(now, dock.y)
-                shown = minOf(shown, dock.y - slide)
-            }
-            val shift = now - bar.bottom
-            if (bar.translationY != shift) bar.translationY = shift
-            applyBarReach.value = if (bar.height > 0) (binding.coordinator.height - shown).roundToInt() + bar.height else 0
+            followBottomRoom()
             true
         }
+    }
+
+    private fun followBottomRoom() {
+        val bar = binding.applyBar
+        val anchor = binding.orbAnchor
+        // The button's anchor stands where the button is, for messages and lists to keep clear of.
+        anchor.visibility = if (bottomRoom.orbVisible) View.VISIBLE else View.INVISIBLE
+        if (anchor.height > 0 && bottomRoom.orbTop.isFinite()) anchor.translationY = bottomRoom.orbTop - anchor.top
+        val nav = ViewCompat.getRootWindowInsets(bar)?.getInsets(WindowInsetsCompat.Type.navigationBars())?.bottom ?: 0
+        val bottom = binding.coordinator.height - nav
+        // Where they are now, and where they are with the stats bar shown in full while it comes back with a scroll:
+        // lists keep room for the latter, so it does not change while the stats bar slides away (the button cradled in
+        // it moves along). A stats bar put away on purpose (Home only, not connected) takes no room.
+        val returns = bottomRoom.statsAllowed && bottomRoom.hideOnScroll
+        val slide = if (returns) bottomRoom.statsSlide else 0f
+        var now = bottom.toFloat()
+        var shown = bottom.toFloat()
+        val docks = listOfNotNull(bottomRoom.statsTop, bottomRoom.orbTop.takeIf { bottomRoom.orbVisible })
+        for (top in docks) {
+            if (!top.isFinite()) continue
+            now = minOf(now, top)
+            shown = minOf(shown, top - slide)
+        }
+        val shift = now - bar.bottom
+        if (bar.translationY != shift) bar.translationY = shift
+        applyBarReach.value = if (bar.height > 0) (binding.coordinator.height - shown).roundToInt() + bar.height else 0
     }
 
     override fun snackbarInternal(text: CharSequence): Snackbar = Snackbar.make(binding.coordinator, text, Snackbar.LENGTH_LONG).also {
@@ -929,7 +901,7 @@ class MainActivity :
     private fun anchor(snackbar: Snackbar) {
         snackbar.anchorView = when {
             applyBarReach.value > 0 -> binding.applyBar
-            binding.fab.isShown -> binding.fab
+            binding.orbAnchor.isShown -> binding.orbAnchor
             else -> null
         }
     }
@@ -1028,7 +1000,7 @@ class MainActivity :
     // may NOT called when app is in background
     // ONLY do UI update here, write DB in bg process
     override fun cbSpeedUpdate(stats: SpeedDisplayData) {
-        binding.stats.updateSpeed(stats.txRateProxy, stats.rxRateProxy)
+        bottomRoom.updateSpeed(stats.txRateProxy, stats.rxRateProxy)
     }
 
     override fun cbTrafficUpdate(data: TrafficData) {

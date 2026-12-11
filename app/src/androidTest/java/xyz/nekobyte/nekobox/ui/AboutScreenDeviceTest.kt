@@ -141,7 +141,7 @@ class AboutScreenDeviceTest {
             compose.onNodeWithTag(ABOUT_CAT).assertIsDisplayed()
             val cat = compose.onNodeWithTag(ABOUT_CAT).fetchSemanticsNode().boundsInWindow
             scenario.onActivity {
-                val button = it.findViewById<View>(R.id.fab)
+                val button = it.findViewById<View>(R.id.orb_anchor)
                 assertTrue("the connect button shows", button.isShown)
                 val top = IntArray(2).also { at -> button.getLocationInWindow(at) }[1]
                 assertTrue("the cat ends at ${cat.bottom}, under the button at $top", cat.bottom <= top)
@@ -222,13 +222,10 @@ class AboutScreenDeviceTest {
                 compose.waitForIdle()
                 compose.onNodeWithTag(ABOUT_CAT).assertIsDisplayed()
                 val cat = compose.onNodeWithTag(ABOUT_CAT).fetchSemanticsNode().boundsInWindow
-                scenario.onActivity {
-                    val bar = it.findViewById<View>(R.id.stats)
-                    assertTrue("the stats bar shows", bar.isShown && bar.translationY == 0f)
-                    for (view in listOf(bar, it.findViewById<View>(R.id.fab))) {
-                        val top = IntArray(2).also { at -> view.getLocationInWindow(at) }[1]
-                        assertTrue("the cat ends at ${cat.bottom}, under ${it.resources.getResourceEntryName(view.id)} at $top", cat.bottom <= top)
-                    }
+                scenario.onActivity { assertTrue("the stats bar shows", !it.bottomRoom.statsHidden && it.bottomRoom.statsSlide == 0f) }
+                for (tag in listOf(STATS, ORB)) {
+                    val top = compose.onNodeWithTag(tag).fetchSemanticsNode().boundsInWindow.top
+                    assertTrue("the cat ends at ${cat.bottom}, under $tag at $top", cat.bottom <= top)
                 }
             }
         } finally {
@@ -260,9 +257,10 @@ class AboutScreenDeviceTest {
                     val name = context.getString(R.string.app_name)
                     val before = compose.onNodeWithText(name).fetchSemanticsNode().boundsInWindow
                     assertTrue("the title at ${before.top} sits under the bar ending at ${bar.bottom}", before.top >= bar.bottom - fade)
-                    // The glass of the connect button and the stats bar (View glass) shows the page: on Android 13+ its frosted copy is made again as the page moves.
+                    // The window's glass, which the connect button and the stats bar show too: on Android 13+ the page records
+                    // it again as it moves.
                     var made = 0L
-                    scenario.onActivity { made = it.binding.fragmentHolder.backdrop.frost?.made ?: 0L }
+                    scenario.onActivity { made = it.shellGlass?.frost?.recordings ?: 0L }
                     compose.onNodeWithTag(ABOUT_PAGE).performTouchInput { swipeUp() }
                     compose.waitForIdle()
                     instrumentation.waitForIdleSync()
@@ -272,9 +270,9 @@ class AboutScreenDeviceTest {
                     compose.onNodeWithTag(GLASS_BAR).assertIsDisplayed()
                     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                         scenario.onActivity {
-                            val frost = it.binding.fragmentHolder.backdrop.frost
-                            assertTrue("the connect button's glass did not frost the page", frost != null)
-                            assertTrue("the frost was not made again while About scrolled", frost!!.made > made)
+                            val frost = it.shellGlass?.frost
+                            assertTrue("the window's glass did not frost the page", frost != null)
+                            assertTrue("the frost was not made again while About scrolled", frost!!.recordings > made)
                         }
                     }
                 }

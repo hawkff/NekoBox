@@ -4,9 +4,12 @@ import android.os.Build
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.neverEqualPolicy
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithContent
@@ -24,6 +27,7 @@ import androidx.compose.ui.graphics.drawOutline
 import androidx.compose.ui.graphics.drawscope.ContentDrawScope
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.graphicsLayer
@@ -33,20 +37,23 @@ import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.rememberGraphicsLayer
 import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInWindow
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.dimensionResource
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import com.kyant.backdrop.Backdrop
+import com.kyant.backdrop.backdrops.LayerBackdrop
+import com.kyant.backdrop.backdrops.rememberLayerBackdrop
 import com.kyant.backdrop.drawPlainBackdrop
 import com.kyant.backdrop.effects.lens
 import xyz.nekobyte.nekobox.R
 import xyz.nekobyte.nekobox.widget.glass.Glass
 import kotlin.math.ceil
-import kotlin.math.min
 
 /**
  * Liquid glass for a Compose screen, as the View screens draw it (widget/glass): panes float over the content and
@@ -63,48 +70,119 @@ class GlassHost internal constructor(
     internal val blur: Dp,
     internal val bezel: Dp,
     internal val refraction: Dp,
+    /** Which content records the frost through this host ([glassContent]); null for a host of one screen. */
+    internal val source: Any? = null,
 ) {
     val live get() = frost != null
     internal val dark = canvas.luminance() < 0.5f
+
+    /** This host as [source]'s content uses it: it records the frost only while the frost's [GlassFrost.recorder] is [source]. */
+    fun recordedBy(source: Any) = GlassHost(frost, canvas, tint, blur, bezel, refraction, source)
 }
 
 /**
- * The content behind the glass, recorded once a frame and shown from that recording, and the strip of it under the top
- * band frosted once for the band and every pane: drawn at a quarter of its size and blurred there (a sixteenth of the
- * pixels), then drawn back at full size, as the View glass's SharedFrost does. Blurring the band and each pane at full
- * size cost the render thread more than the screen itself. Without blur the strip stays at full size, so the panes
- * refract the content sharp. [margin] is how far past the band the blur and the bend reach.
+ * The main window's glass, made by its shell: the screen on show records the frost, and its bars, the connect button,
+ * the stats bar and the drawer show it. Null elsewhere, where a screen makes its own (rememberGlassHost).
+ */
+val LocalGlassHost = staticCompositionLocalOf<GlassHost?> { null }
+
+/**
+ * The content behind the glass, recorded once a frame and shown from that recording, and the parts of it the glass
+ * reaches frosted once for all of it: drawn at a quarter of its size and blurred there (a sixteenth of the pixels), then
+ * drawn back at full size, as the View glass's SharedFrost does. Blurring each pane at full size cost the render thread
+ * more than the screen itself. Without blur the copy stays at full size, so the panes refract the content sharp. The
+ * parts: the strip under the top band, the bottom from [bottomFrom] (the connect button and the stats bar), and the
+ * whole content while [whole] (the drawer out; the content is still then, so the copy is not made again). [margin] is
+ * how far past a part the blur and the bend reach.
  */
 @Stable
-internal class GlassFrost(private val content: GraphicsLayer, private val strip: GraphicsLayer, private val canvas: Color, private val blur: Float, private val margin: Float) : Backdrop {
+internal class GlassFrost(private val content: GraphicsLayer, private val frost: GraphicsLayer, private val canvas: Color, private val blur: Float, private val margin: Float) : Backdrop {
     internal val resolution = if (blur > 0f) FROST else 1f
 
-    /** Where the content lies, for the panes and the band to find their part of the strip. */
-    var coordinates: LayoutCoordinates? by mutableStateOf(null)
+    /** The content that records the frost now (a [GlassHost.source]); null lets every content record. */
+    var recorder: () -> Any? = { null }
+
+    /** Whether the glass reaches over the whole content, as the drawer does while it is out. */
+    var whole: () -> Boolean = { false }
+
+    /** The window y from which the glass at the bottom reaches down; infinite while none shows there. */
+    var bottomFrom by mutableFloatStateOf(Float.POSITIVE_INFINITY)
+
+    /** Where the content lies in the window, for the glass to find its part of the frost. */
+    var origin: Offset? by mutableStateOf(null)
+
+    /** How many recordings there were, in all and by each source, for the tests. */
+    internal var recordings = 0L
+        private set
+    internal val recordingsBy = HashMap<Any?, Long>()
 
     override val isCoordinatesDependent = true
 
-    /** Draws the content through its recording and frosts the strip down to [reach], the bottom of the band. */
-    fun ContentDrawScope.drawAndFrost(reach: Float) {
+    /** Draws the content through its recording and frosts what the glass reaches; [reach] is the bottom of the top band. */
+    fun ContentDrawScope.drawAndFrost(source: Any?, reach: Float) {
         content.record { this@drawAndFrost.drawContent() }
         drawLayer(content)
+        recordings++
+        recordingsBy[source] = (recordingsBy[source] ?: 0L) + 1
+        val parts = frostParts(size.height, reach + margin, bottomFrom - (origin?.y ?: 0f) - margin, whole())
         val width = ceil(size.width * resolution).toInt()
-        val height = ceil(min(reach + margin, size.height) * resolution).toInt()
+        val height = ceil((parts.maxOfOrNull { it.second } ?: 0f) * resolution).toInt()
         if (width <= 0 || height <= 0) return
-        if (blur > 0f && strip.renderEffect == null) strip.renderEffect = BlurEffect(blur * resolution, blur * resolution, TileMode.Clamp)
-        strip.record(IntSize(width, height)) {
-            // The canvas under the content, so the glass hides what it covers instead of showing it sharp.
-            drawRect(canvas)
-            scale(resolution, resolution, Offset.Zero) { drawLayer(content) }
+        if (blur > 0f && frost.renderEffect == null) frost.renderEffect = BlurEffect(blur * resolution, blur * resolution, TileMode.Clamp)
+        frost.record(IntSize(width, height)) {
+            scale(resolution, resolution, Offset.Zero) {
+                for ((from, to) in parts) {
+                    clipRect(0f, from, size.width / resolution, to) {
+                        // The canvas under the content, so the glass hides what it covers instead of showing it sharp.
+                        drawRect(canvas)
+                        drawLayer(content)
+                    }
+                }
+            }
         }
     }
 
     override fun DrawScope.drawBackdrop(density: Density, coordinates: LayoutCoordinates?, layerBlock: (GraphicsLayerScope.() -> Unit)?) {
-        val glass = coordinates ?: return
-        val origin = this@GlassFrost.coordinates?.takeIf { it.isAttached } ?: return
-        val offset = origin.localPositionOf(glass)
-        translate(-offset.x, -offset.y) { scale(1 / resolution, 1 / resolution, Offset.Zero) { drawLayer(strip) } }
+        val glass = coordinates?.takeIf { it.isAttached } ?: return
+        val origin = origin ?: return
+        // In the window: the glass of the shell and the content it shows are in compositions of their own.
+        val offset = glass.positionInWindow() - origin
+        translate(-offset.x, -offset.y) { scale(1 / resolution, 1 / resolution, Offset.Zero) { drawLayer(frost) } }
     }
+}
+
+/**
+ * The stretches of content, from its top, that the frost covers: the whole [height] while [whole], else from the top to
+ * [top], and from [bottom] (infinite for none) to the end; within the content, empty ones left out.
+ */
+internal fun frostParts(height: Float, top: Float, bottom: Float, whole: Boolean): List<Pair<Float, Float>> = when {
+    whole -> listOf(0f to height)
+    bottom.isFinite() -> listOf(0f to top, bottom to height)
+    else -> listOf(0f to top)
+}.map { (from, to) -> from.coerceIn(0f, height) to to.coerceIn(0f, height) }.filter { (from, to) -> to > from }
+
+/**
+ * What a pane drew, for the glass over it ([GlassHost] panes given it as their backdrop): the stats bar for the connect
+ * button. Never content the pane itself shows, so no glass draws itself.
+ */
+@Stable
+class GlassExport internal constructor(internal val layer: LayerBackdrop) : Backdrop {
+    internal var coordinates: LayoutCoordinates? by mutableStateOf(null, neverEqualPolicy())
+
+    override val isCoordinatesDependent = true
+
+    override fun DrawScope.drawBackdrop(density: Density, coordinates: LayoutCoordinates?, layerBlock: (GraphicsLayerScope.() -> Unit)?) {
+        val glass = coordinates?.takeIf { it.isAttached } ?: return
+        val pane = this@GlassExport.coordinates?.takeIf { it.isAttached } ?: return
+        val offset = glass.positionInWindow() - pane.positionInWindow()
+        translate(-offset.x, -offset.y) { drawLayer(layer.graphicsLayer) }
+    }
+}
+
+@Composable
+fun rememberGlassExport(): GlassExport {
+    val layer = rememberLayerBackdrop()
+    return remember(layer) { GlassExport(layer) }
 }
 
 /**
@@ -134,21 +212,27 @@ fun rememberGlassHost(live: Boolean = true): GlassHost? {
 
 /**
  * The content the panes show, beneath them, frosted down to [reach] from its top, where the band and the panes end. One
- * per screen; the panes must not sit inside it.
+ * records at a time, the host's source while it is the frost's recorder (the screen on show); the others, such as a
+ * screen on its way out, draw as they are. The panes must not sit inside it.
  */
 fun Modifier.glassContent(host: GlassHost?, reach: Dp): Modifier {
     val frost = host?.frost ?: return this
-    return onGloballyPositioned { frost.coordinates = it }.drawWithContent { with(frost) { drawAndFrost(reach.toPx()) } }
+    return onGloballyPositioned { if (frost.recorder() == host.source) frost.origin = it.positionInWindow() }.drawWithContent {
+        if (frost.recorder() == host.source) with(frost) { drawAndFrost(host.source, reach.toPx()) } else drawContent()
+    }
 }
 
 /**
  * The scroll edge band below the top bar: the content passing under it frosts (live) and fades into the canvas, so
  * the bar's text reads over anything. Solid down to [solid], then fading out over the rest of the height.
  */
-fun Modifier.glassBand(host: GlassHost, solid: Dp): Modifier {
+fun Modifier.glassBand(host: GlassHost, solid: Dp, bottom: Boolean = false): Modifier {
+    // From the band's screen edge: the top for a top band, the bottom for one at the bottom ([bottom]).
+    fun gradient(vararg stops: Pair<Float, Color>) =
+        if (bottom) Brush.verticalGradient(*stops.map { (at, color) -> 1f - at to color }.reversed().toTypedArray()) else Brush.verticalGradient(*stops)
     val frost = host.frost ?: return drawBehind {
         val end = solid.toPx() / size.height
-        drawRect(Brush.verticalGradient(0f to host.canvas.copy(alpha = SHARP_BAND_EDGE), end to host.canvas.copy(alpha = SHARP_BAND_SOLID), 1f to Color.Transparent))
+        drawRect(gradient(0f to host.canvas.copy(alpha = SHARP_BAND_EDGE), end to host.canvas.copy(alpha = SHARP_BAND_SOLID), 1f to Color.Transparent))
     }
     // The canvas over the frosted content: denser at the screen edge, denser still without blur.
     val (edge, inner) = if (host.blur > 0.dp) LIVE_BAND_EDGE to LIVE_BAND_SOLID else SHARP_BAND_EDGE to SHARP_BAND_SOLID
@@ -158,11 +242,11 @@ fun Modifier.glassBand(host: GlassHost, solid: Dp): Modifier {
         effects = {},
         onDrawSurface = {
             val end = solid.toPx() / size.height
-            drawRect(Brush.verticalGradient(0f to host.canvas.copy(alpha = edge), end to host.canvas.copy(alpha = inner), 1f to host.canvas.copy(alpha = inner)))
+            drawRect(gradient(0f to host.canvas.copy(alpha = edge), end to host.canvas.copy(alpha = inner), 1f to host.canvas.copy(alpha = inner)))
         },
         onDrawFront = {
             val end = solid.toPx() / size.height
-            drawRect(Brush.verticalGradient(0f to Color.Black, end to Color.Black, 1f to Color.Transparent), blendMode = BlendMode.DstIn)
+            drawRect(gradient(0f to Color.Black, end to Color.Black, 1f to Color.Transparent), blendMode = BlendMode.DstIn)
         },
     )
 }
@@ -170,9 +254,10 @@ fun Modifier.glassBand(host: GlassHost, solid: Dp): Modifier {
 /**
  * A pane of glass in [shape]: frosted and bent at its rim (live) under the theme's glass tint, with a hairline rim,
  * and on light canvases a soft edge that sets it off the content. [press] (0 to 1, past 1 while it overshoots) swells
- * the pane and what it holds and brightens it, as the View glass does for a pressed button.
+ * the pane and what it holds and brightens it, as the View glass does for a pressed button. [over] is glass the pane
+ * lies on, which it shows over the frost; [export] keeps what this pane drew for glass that lies on it.
  */
-fun Modifier.glassPane(host: GlassHost, shape: Shape, press: () -> Float): Modifier {
+fun Modifier.glassPane(host: GlassHost, shape: Shape, over: GlassExport? = null, export: GlassExport? = null, press: () -> Float): Modifier {
     val swell = { 1f + SWELL * press() }
     val edged = if (host.dark) this else drawBehind { scale(swell()) { drawPaneEdge(shape, EDGE, outside = true) } }
     val surface: DrawScope.() -> Unit = {
@@ -192,8 +277,9 @@ fun Modifier.glassPane(host: GlassHost, shape: Shape, press: () -> Float): Modif
             rim()
         }
     // The frost comes blurred: the pane only bends it.
-    return edged.drawPlainBackdrop(
-        backdrop = frost,
+    val exported = if (export != null) edged.onGloballyPositioned { export.coordinates = it } else edged
+    return exported.drawPlainBackdrop(
+        backdrop = if (over != null) Combined(frost, over) else frost,
         shape = { shape },
         effects = { lens(host.bezel.toPx(), host.refraction.toPx()) },
         layerBlock = {
@@ -205,9 +291,37 @@ fun Modifier.glassPane(host: GlassHost, shape: Shape, press: () -> Float): Modif
             val grown = swell()
             scale(1 / grown, 1 / grown, Offset.Zero) { draw() }
         },
+        exportedBackdrop = export?.layer,
         onDrawSurface = surface,
         onDrawFront = rim,
     )
+}
+
+/** [under], then [over] on it. */
+private class Combined(private val under: Backdrop, private val over: Backdrop) : Backdrop {
+    override val isCoordinatesDependent = true
+
+    override fun DrawScope.drawBackdrop(density: Density, coordinates: LayoutCoordinates?, layerBlock: (GraphicsLayerScope.() -> Unit)?) {
+        with(under) { drawBackdrop(density, coordinates, layerBlock) }
+        with(over) { drawBackdrop(density, coordinates, layerBlock) }
+    }
+}
+
+/**
+ * The drawer's sheet as glass: the frost under the theme's surface tint at the opacity its labels need ([Glass.surfaceTint],
+ * 4.5:1), open at the screen's edges, so only its inner edge has a rim (the left one when it opens from the right). Flat,
+ * the tint alone.
+ */
+fun Modifier.glassSheet(host: GlassHost, tint: Color): Modifier {
+    val rim: DrawScope.() -> Unit = {
+        val x = if (layoutDirection == LayoutDirection.Rtl) density / 2 else size.width - density / 2
+        drawLine(if (host.dark) RIM_DARK else RIM_LIGHT, Offset(x, 0f), Offset(x, size.height), strokeWidth = density)
+    }
+    val frost = host.frost ?: return drawBehind {
+        drawRect(tint)
+        rim()
+    }
+    return drawPlainBackdrop(backdrop = frost, shape = { RectangleShape }, effects = {}, onDrawSurface = { drawRect(tint) }, onDrawFront = rim)
 }
 
 /** A 1 px hairline along the pane's outline, just inside it or just outside. */

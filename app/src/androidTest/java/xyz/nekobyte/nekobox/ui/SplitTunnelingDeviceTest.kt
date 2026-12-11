@@ -520,7 +520,7 @@ class SplitTunnelingDeviceTest {
                 val row = list.findViewHolderForAdapterPosition(last)?.itemView
                 if (row == null) list.scrollToPosition(last)
                 end = row?.let { IntArray(2).also { at -> it.getLocationInWindow(at) }[1] + it.height }
-                if (dock) assertTrue("the connect button shows", (list.context as MainActivity).binding.fab.isShown)
+                if (dock) assertTrue("the connect button shows", (list.context as MainActivity).binding.orbAnchor.isShown)
             }
             end != null
         }

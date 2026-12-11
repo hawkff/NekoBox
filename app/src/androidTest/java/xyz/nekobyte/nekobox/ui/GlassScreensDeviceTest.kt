@@ -94,8 +94,8 @@ class GlassScreensDeviceTest {
 
     /**
      * A Settings page scrolls beneath the floating glass bar at every blur step, the bar staying. On Android 13+ the
-     * bar's band shows the page as it moved (its frosted copy is made again), and the connect button's live glass (View
-     * glass) copies and frosts the page again as it moves, with the blur off too.
+     * bar's band shows the page as it moved: the page records the window's glass again, the one frost the bar, the
+     * connect button and the stats bar show, with the blur off too.
      */
     @Test
     fun scrollingBeneathTheBarsKeepsTheGlassDrawingAtEveryBlur() {
@@ -118,7 +118,7 @@ class GlassScreensDeviceTest {
                     val fade = resources.getDimension(R.dimen.glass_edge_fade)
                     assertTrue("blur $blur: the first row at $before starts under the bar ending at ${bar.bottom}", before >= bar.bottom - fade)
                     var made = 0L
-                    scenario.onActivity { made = it.binding.fragmentHolder.backdrop.frost?.made ?: 0L }
+                    scenario.onActivity { made = it.shellGlass?.frost?.recordings ?: 0L }
                     // Above its fade the band covers the page: what shows there is only its frosted copy.
                     val frosted = { compose.onNodeWithTag(GLASS_BAR).captureToImage().asAndroidBitmap().let { Bitmap.createBitmap(it, 0, 0, it.width, it.height - fade.toInt()) } }
                     val band = if (live) frosted() else null
@@ -131,15 +131,46 @@ class GlassScreensDeviceTest {
                     compose.onNodeWithTag(GLASS_BAR).assertIsDisplayed()
                     if (live) {
                         scenario.onActivity {
-                            val frost = it.binding.fragmentHolder.backdrop.frost
+                            val frost = it.shellGlass?.frost
                             assertNotNull("blur $blur: live glass did not draw", frost)
-                            assertTrue("blur $blur: the frost was not made again", frost!!.made > made)
+                            assertTrue("blur $blur: the frost was not made again", frost!!.recordings > made)
+                            assertTrue("blur $blur: Settings did not record it", (frost.recordingsBy[Destination.Settings] ?: 0L) > 0L)
+                            // The connect button shows over Settings: the frost reaches down to it too.
+                            assertTrue("blur $blur: the frost does not reach the connect button", frost.bottomFrom.isFinite())
                         }
                     }
                 }
             }
         } finally {
             DataStore.showBottomBar = savedBottomBar
+        }
+    }
+
+    /** A screen on its way out, still drawn while the next one comes in, never records the window's glass. */
+    @Test
+    fun aScreenOnItsWayOutNeverRecordsTheGlass() {
+        if (!live) return
+        DataStore.glassBlur = "${Glass.DEFAULT_BLUR_DP}"
+        ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+            for ((from, to) in listOf(Destination.Settings to Destination.About, Destination.Diagnostics to Destination.Logs, Destination.Logs to Destination.Diagnostics)) {
+                scenario.onActivity { it.show(from) }
+                settle()
+                var before = 0L
+                var drawn = 0L
+                scenario.onActivity {
+                    val frost = it.shellGlass!!.frost!!
+                    before = frost.recordingsBy[from] ?: 0L
+                    drawn = frost.recordings
+                    if (to == from.parent) it.pop() else it.show(to)
+                }
+                settle()
+                scenario.onActivity {
+                    val frost = it.shellGlass!!.frost!!
+                    assertTrue("$from -> $to: nothing drew", frost.recordings > drawn)
+                    assertEquals("$from recorded on its way out to $to", before, frost.recordingsBy[from] ?: 0L)
+                    assertTrue("$to did not record", (frost.recordingsBy[to] ?: 0L) > 0L)
+                }
+            }
         }
     }
 

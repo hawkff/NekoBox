@@ -98,7 +98,9 @@ fun NekoScaffold(
     val top = WindowInsets.systemBars.union(WindowInsets.displayCutout).only(WindowInsetsSides.Top)
     // The shell lifts the connect button and the stats bar above the navigation bar, so the room comes on top of it.
     val bottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding() + bottomRoom
-    val glass = rememberGlassHost(liveGlass)
+    // In the main window the shell's glass, which this screen records while it shows; a window of its own makes its own.
+    val shell = LocalGlassHost.current
+    val glass = if (liveGlass && shell != null) shell else rememberGlassHost(liveGlass)
     // The stats bar slides away while the content scrolls, as it does over the View screens.
     val scrolling = Modifier.nestedScroll(rememberNestedScrollInteropConnection())
     if (glass == null) {

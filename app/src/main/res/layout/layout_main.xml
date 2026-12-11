@@ -1,96 +1,25 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- The main window under its Compose drawer (MainActivity). The destination holder records what it draws for the
-     liquid glass of the connect button and the stats bar. -->
-<xyz.nekobyte.nekobox.widget.glass.GlassBackdropCoordinatorLayout xmlns:android="http://schemas.android.com/apk/res/android"
-    xmlns:app="http://schemas.android.com/apk/res-auto"
-    xmlns:tools="http://schemas.android.com/tools"
+<!-- The main window under its Compose drawer, connect button and stats bar (MainActivity, MainShell). -->
+<androidx.coordinatorlayout.widget.CoordinatorLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:id="@+id/coordinator"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
     android:clipChildren="false">
 
-    <xyz.nekobyte.nekobox.widget.glass.GlassBackdropCoordinatorLayout
-        android:id="@+id/fragment_holder"
+    <!-- The back stack's destinations (MainActivity). -->
+    <androidx.compose.ui.platform.ComposeView
+        android:id="@+id/destinations"
         android:layout_width="match_parent"
-        android:layout_height="match_parent">
+        android:layout_height="match_parent" />
 
-        <!-- The back stack's destinations (MainActivity). -->
-        <androidx.compose.ui.platform.ComposeView
-            android:id="@+id/destinations"
-            android:layout_width="match_parent"
-            android:layout_height="match_parent" />
-
-    </xyz.nekobyte.nekobox.widget.glass.GlassBackdropCoordinatorLayout>
-
-    <xyz.nekobyte.nekobox.widget.StatsBar
-        android:id="@+id/stats"
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:layout_gravity="bottom"
-        android:nextFocusUp="@+id/fab"
-        app:contentInsetStart="0dp"
-        app:fabAlignmentMode="center"
-        app:fabAnchorMode="cradle"
-        app:hideOnScroll="true"
-        app:layout_scrollFlags="enterAlways|scroll">
-
-        <LinearLayout
-            android:id="@+id/stats_content"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:background="?android:attr/selectableItemBackground"
-            android:orientation="vertical"
-            android:padding="16dp">
-
-            <TextView
-                android:id="@+id/tx"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:layout_gravity="fill_horizontal"
-                android:ellipsize="marquee"
-                android:singleLine="true"
-                android:textColor="?attr/speedTextColor"
-                android:textSize="14sp" />
-
-            <TextView
-                android:id="@+id/rx"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:layout_gravity="fill_horizontal"
-                android:ellipsize="marquee"
-                android:singleLine="true"
-                android:textColor="?attr/speedTextColor"
-                android:textSize="14sp" />
-
-            <TextView
-                android:id="@+id/status"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:accessibilityLiveRegion="polite"
-                android:layout_gravity="fill_horizontal"
-                android:ellipsize="end"
-                android:maxLines="1"
-                android:textColor="?attr/colorOnPrimary"
-                android:textSize="16sp"
-                tools:text="@string/connection_test_available" />
-
-        </LinearLayout>
-
-    </xyz.nekobyte.nekobox.widget.StatsBar>
-
-    <!-- The FAB is declared AFTER the StatsBar so the orb draws on top of the bottom bar
-         and wins touch in the overlap region. StatsBar opts into the legacy BottomAppBar
-         cradle so the centered FAB docks into the bar. -->
-    <xyz.nekobyte.nekobox.widget.ServiceButton
-        android:id="@+id/fab"
-        android:layout_width="wrap_content"
-        android:layout_height="wrap_content"
-        android:elevation="6dp"
-        android:nextFocusDown="@+id/stats"
-        app:backgroundTint="?attr/colorSurfaceContainerHigh"
-        app:fabCustomSize="72dp"
-        app:layout_anchor="@id/stats"
-        app:pressedTranslationZ="6dp" />
+    <!-- Where the connect button (drawn by the shell, MainShell) stands, kept there by MainActivity: messages anchor
+         above it and lists keep clear of it. -->
+    <View
+        android:id="@+id/orb_anchor"
+        android:layout_width="72dp"
+        android:layout_height="72dp"
+        android:layout_gravity="bottom|center_horizontal"
+        android:importantForAccessibility="no" />
 
     <!-- Apply for pending split tunneling changes, a bar of its own: snackbars stack above it. MainActivity keeps
          it above the navigation bar, and above the connect button and the stats bar while they show. -->
@@ -100,4 +29,4 @@
         android:layout_height="wrap_content"
         android:layout_gravity="bottom" />
 
-</xyz.nekobyte.nekobox.widget.glass.GlassBackdropCoordinatorLayout>
+</androidx.coordinatorlayout.widget.CoordinatorLayout>

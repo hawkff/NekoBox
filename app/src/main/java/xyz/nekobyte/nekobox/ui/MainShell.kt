@@ -15,6 +15,7 @@ import androidx.compose.animation.scaleIn
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -23,6 +24,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.DrawerDefaults
 import androidx.compose.material3.DrawerValue
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -32,12 +34,19 @@ import androidx.compose.material3.ModalNavigationDrawer
 import androidx.compose.material3.NavigationDrawerItem
 import androidx.compose.material3.NavigationDrawerItemDefaults
 import androidx.compose.material3.Text
+import androidx.compose.material3.contentColorFor
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.RectangleShape
+import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
+import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLayoutDirection
@@ -63,6 +72,11 @@ import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.receiveAsFlow
 import xyz.nekobyte.nekobox.R
 import xyz.nekobyte.nekobox.ktx.getColorAttr
+import xyz.nekobyte.nekobox.ui.compose.LocalGlassHost
+import xyz.nekobyte.nekobox.ui.compose.glassContent
+import xyz.nekobyte.nekobox.ui.compose.glassSheet
+import xyz.nekobyte.nekobox.ui.compose.rememberGlassHost
+import xyz.nekobyte.nekobox.widget.glass.Glass
 
 /** What Back does, the first that applies: close the drawer, undo the screen's own state, pop the back stack, leave. */
 enum class BackStep { DRAWER, SCREEN, POP, LEAVE }
@@ -76,13 +90,23 @@ fun backStepOf(drawerOpen: Boolean, screenHasStep: Boolean, stackSize: Int) = wh
 }
 
 /**
- * The main window: the drawer over [content], which holds the destinations, the connect button, the stats bar and the
- * Apply bar. Back runs one step of [BackStep]: the drawer's own handler closes it, the back stack's pops
- * ([Destinations]), the others are here; only one is enabled at a time, so the gesture previews the step that runs.
+ * The main window: the drawer over [content], which holds the destinations and the Apply bar, and the connect button and
+ * the stats bar ([BottomRoom]) over it. Back runs one step of [BackStep]: the drawer's own handler closes it, the back
+ * stack's pops ([Destinations]), the others are here; only one is enabled at a time, so the gesture previews the step
+ * that runs. With liquid glass one host serves the window ([LocalGlassHost]): the screen on show records it, and its
+ * bars, the connect button, the stats bar and the drawer show it; the drawer reaches over all of it while it is out.
  */
 @Composable
 internal fun MainShell(shell: MainActivity, content: @Composable () -> Unit) {
     val drawer = shell.drawerState
+    val glass = rememberGlassHost()
+    remember(glass, drawer) {
+        shell.shellGlass = glass
+        glass?.frost?.apply {
+            recorder = { shell.backStack.last() }
+            whole = { drawer.currentValue == DrawerValue.Open || drawer.targetValue == DrawerValue.Open || drawer.isAnimationRunning }
+        }
+    }
     LaunchedEffect(drawer) {
         shell.drawerMoves.receiveAsFlow().collectLatest { if (it == DrawerValue.Open) drawer.open() else drawer.close() }
     }
@@ -92,7 +116,22 @@ internal fun MainShell(shell: MainActivity, content: @Composable () -> Unit) {
     BackHandler(step == BackStep.LEAVE && !shell.leavesByPlatform) { shell.moveTaskToBack(true) }
     ModalNavigationDrawer(
         drawerContent = {
-            ModalDrawerSheet(drawer, Modifier.testTag(DRAWER)) {
+            val context = LocalContext.current
+            val sheet = if (glass != null) {
+                val tint = remember(context) { Color(Glass.surfaceTint(context)) }
+                Modifier.glassSheet(glass, tint)
+            } else {
+                Modifier
+            }
+            ModalDrawerSheet(
+                drawer,
+                sheet.testTag(DRAWER),
+                drawerShape = if (glass != null) RectangleShape else DrawerDefaults.shape,
+                drawerContainerColor = if (glass != null) Color.Transparent else DrawerDefaults.modalContainerColor,
+                // The words of the flat sheet's, over the glass too.
+                drawerContentColor = contentColorFor(DrawerDefaults.modalContainerColor),
+                drawerTonalElevation = if (glass != null) 0.dp else DrawerDefaults.ModalDrawerElevation,
+            ) {
                 // Closed, the items stay built but out of reach of TalkBack, as the View drawer's were.
                 val hidden = drawer.isClosed && drawer.targetValue == DrawerValue.Closed
                 if (shell.drawerBuilt || drawer.targetValue == DrawerValue.Open) DrawerItems(shell, if (hidden) Modifier.clearAndSetSemantics {} else Modifier)
@@ -102,8 +141,22 @@ internal fun MainShell(shell: MainActivity, content: @Composable () -> Unit) {
         // Sideways swipes over the screens stay theirs (group pages, rows): the drawer opens by its button, Home's wide
         // swipe and the keys, and a swipe closes it.
         gesturesEnabled = drawer.isOpen,
-        content = content,
-    )
+    ) {
+        // Scrolls in the screens slide the stats bar away and back.
+        val room = shell.bottomRoom
+        val scrolls = remember(room) {
+            object : NestedScrollConnection {
+                override fun onPostScroll(consumed: Offset, available: Offset, source: NestedScrollSource): Offset {
+                    room.onScroll(consumed.y + available.y)
+                    return Offset.Zero
+                }
+            }
+        }
+        Box(Modifier.fillMaxSize()) {
+            Box(Modifier.fillMaxSize().nestedScroll(scrolls)) { CompositionLocalProvider(LocalGlassHost provides glass, content = content) }
+            BottomRoom(room, glass, shell::connectOrStop, Modifier.align(Alignment.BottomCenter))
+        }
+    }
 }
 
 /** The drawer's items in their sections, the screen on show (or the one it is pushed on) selected. */
@@ -215,16 +268,23 @@ private fun slide(rtl: Boolean, back: Boolean): ContentTransform {
 @Composable
 private fun DestinationFragment(shell: MainActivity, destination: Destination) {
     val container = remember(shell, destination) { shell.containerOf(destination) }
-    AndroidView(
-        { context ->
-            FrameLayout(context).apply {
-                (container.parent as? FrameLayout)?.removeView(container)
-                addView(container)
-            }
-        },
-        Modifier.fillMaxSize(),
-        onRelease = { it.removeAllViews() },
-    )
+    // The screen records the window's glass while it shows: a Compose screen beneath its bars (NekoScaffold), a View
+    // screen here, whole (its bars are View glass of its own).
+    val shellGlass = LocalGlassHost.current
+    val glass = remember(shellGlass, destination) { shellGlass?.recordedBy(destination) }
+    val recordsHere = shell.screenOf(destination).let { it != null && it !is ComposeToolbarFragment }
+    CompositionLocalProvider(LocalGlassHost provides glass) {
+        AndroidView(
+            { context ->
+                FrameLayout(context).apply {
+                    (container.parent as? FrameLayout)?.removeView(container)
+                    addView(container)
+                }
+            },
+            Modifier.fillMaxSize().then(if (recordsHere) Modifier.glassContent(glass, 0.dp) else Modifier),
+            onRelease = { it.removeAllViews() },
+        )
+    }
     // A screen built anew while it shows (MainActivity.show) leaves and comes back as a new one.
     DisposableEffect(shell, destination, shell.hostingOf(destination)) {
         val fragment = shell.attach(destination)
