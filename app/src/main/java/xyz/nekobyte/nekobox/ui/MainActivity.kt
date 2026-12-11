@@ -175,7 +175,6 @@ class MainActivity :
             setContent { NekoTheme { Destinations(this@MainActivity) } }
         }
 
-
         setComposeContent { NekoTheme { MainShell(this) { AndroidView({ binding.root }, Modifier.fillMaxSize()) } } }
         // A recreated activity asks again until the user answers; the dialog itself is not restored.
         askHelpToImprove()

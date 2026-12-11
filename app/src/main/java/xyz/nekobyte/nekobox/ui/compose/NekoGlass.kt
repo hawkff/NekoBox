@@ -228,8 +228,7 @@ fun Modifier.glassContent(host: GlassHost?, reach: Dp): Modifier {
  */
 fun Modifier.glassBand(host: GlassHost, solid: Dp, bottom: Boolean = false): Modifier {
     // From the band's screen edge: the top for a top band, the bottom for one at the bottom ([bottom]).
-    fun gradient(vararg stops: Pair<Float, Color>) =
-        if (bottom) Brush.verticalGradient(*stops.map { (at, color) -> 1f - at to color }.reversed().toTypedArray()) else Brush.verticalGradient(*stops)
+    fun gradient(vararg stops: Pair<Float, Color>) = if (bottom) Brush.verticalGradient(*stops.map { (at, color) -> 1f - at to color }.reversed().toTypedArray()) else Brush.verticalGradient(*stops)
     val frost = host.frost ?: return drawBehind {
         val end = solid.toPx() / size.height
         drawRect(gradient(0f to host.canvas.copy(alpha = SHARP_BAND_EDGE), end to host.canvas.copy(alpha = SHARP_BAND_SOLID), 1f to Color.Transparent))

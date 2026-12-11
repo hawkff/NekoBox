@@ -155,7 +155,11 @@ class BottomRoomState(private val activity: MainActivity) {
     /** A scroll of [dy] beneath the room, in Compose's sign (below 0 towards the end): away, or back. */
     fun onScroll(dy: Float) {
         if (!hideOnScroll || !statsAllowed) return
-        if (dy < 0) hideStats() else if (dy > 0) showStats()
+        if (dy < 0) {
+            hideStats()
+        } else if (dy > 0) {
+            showStats()
+        }
     }
 
     fun changeState(state: BaseService.State, animate: Boolean) {
