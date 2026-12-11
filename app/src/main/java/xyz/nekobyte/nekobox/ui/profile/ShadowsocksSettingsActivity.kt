@@ -34,9 +34,6 @@ class ShadowsocksSettingsActivity : ProfileEditorActivity<ShadowsocksBean>(R.xml
         numberField("muxBrutalDownMbps", ShadowsocksBean::muxBrutalDownMbps),
     )
 
-    // One string holds both.
-    override val linkedFields = listOf(setOf("pluginName", "pluginConfig"))
-
     override fun shows(key: String, values: Map<String, String>) = showsMux(key, values)
 }
 

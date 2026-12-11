@@ -1,5 +1,6 @@
 package xyz.nekobyte.nekobox.ui.compose
 
+import android.app.Activity
 import android.content.DialogInterface
 import android.content.Intent
 import android.os.Build
@@ -12,6 +13,7 @@ import androidx.appcompat.app.AlertDialog
 import androidx.compose.foundation.layout.Box
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -157,12 +159,6 @@ abstract class ProfileEditorActivity<B : AbstractBean>(@XmlRes private val schem
     /** The keys of the categories that fold under More options; null folds every category after the first. */
     open val foldedCategories: Set<String>? get() = null
 
-    /**
-     * Fields that are stored together (one setter writes them all, or [adjust] ties them): a save takes or refuses each
-     * set whole.
-     */
-    open val linkedFields: List<Set<String>> get() = emptyList()
-
     /** What kind of profile [bean] is, for this editor: a stored profile of another kind is not edited here. */
     open fun kindOf(bean: AbstractBean): String = bean.javaClass.name
 
@@ -216,9 +212,6 @@ abstract class ProfileEditorActivity<B : AbstractBean>(@XmlRes private val schem
     // A change that was not kept counts as a change: leaving asks.
     private fun needSave() = draft.let { it != null && (it != original || notKept.isNotEmpty()) }
 
-    // [keys] with every field stored together with one of them.
-    private fun linked(keys: Set<String>) = keys + linkedFields.filter { set -> set.any { it in keys } }.flatten()
-
     // The editor's own Back goes through the system's; the wide swipe does not compete with its fields.
     override fun canSwipeBack() = false
 
@@ -268,7 +261,18 @@ abstract class ProfileEditorActivity<B : AbstractBean>(@XmlRes private val schem
                 // large for it, which are the stored profile's again; those changed here ask to be entered again.
                 val secrets = boundFields.filter { it.secret }.map { it.key }.toSet()
                 fun restore(saved: Bundle) = read.mapValues { (key, value) -> if (key in secrets) value else saved.getString(key) ?: value }
-                Held(restore(savedOriginal), restore(savedDraft), lost intersect (schema.mapNotNull { it.key } + customKeys).toSet())
+                val restoredDraft = restore(savedDraft)
+                val restoredOriginal = restore(savedOriginal)
+                // Fields whose value as the editor opened is not in the state cannot tell a change made elsewhere since; a
+                // change here that would change one of them as stored (by its setter or by what the serializer keeps)
+                // is not taken on that unknown ground: it asks to be made again. A new profile has nothing stored to lose.
+                val kept = savedDraft.keySet()
+                val coupled = if (editingId == 0L) emptySet() else kept.filter { key -> restoredDraft[key] != read[key] && rewrites(key, restoredDraft.getValue(key), read, kept) }.toSet()
+                Held(
+                    restoredOriginal + coupled.associateWith { read.getValue(it) },
+                    restoredDraft + coupled.associateWith { read.getValue(it) },
+                    (lost intersect (schema.mapNotNull { it.key } + customKeys).toSet()) + coupled,
+                )
             }
             return
         }
@@ -277,6 +281,14 @@ abstract class ProfileEditorActivity<B : AbstractBean>(@XmlRes private val schem
     }
 
     private class Held(val original: Map<String, String>, val draft: Map<String, String>, val notKept: Set<String>)
+
+    // Whether [value] written into field [key] of the loaded profile changes, as it would be stored, a field outside [kept].
+    @Suppress("UNCHECKED_CAST")
+    private fun rewrites(key: String, value: String, read: Map<String, String>, kept: Set<String>): Boolean {
+        val field = boundFields.firstOrNull { it.key == key }?.takeIf { it.valid(value) } ?: return false
+        val written = (loaded!!.clone() as B).also { field.write(it, value) }.clone() as B
+        return boundFields.any { it.key != key && it.key !in kept && !it.same(it.read(written), read[it.key]) }
+    }
 
     // Reads the profile, or makes a new one, and shows the draft [start] makes of its values.
     @Suppress("UNCHECKED_CAST")
@@ -360,8 +372,8 @@ abstract class ProfileEditorActivity<B : AbstractBean>(@XmlRes private val schem
         }
         synchronized(heldDrafts) { heldDrafts[openKey] = Held(original, draft, notKept) }
         val secrets = boundFields.filter { it.secret }.map { it.key }.toSet()
-        // Only what this editor changed (with what is stored together with it); the rest is read again from storage.
-        val changed = linked(draft.keys.filter { draft[it] != original[it] }.toSet())
+        // Only what this editor changed; the rest is read again from storage.
+        val changed = draft.keys.filter { draft[it] != original[it] }.toSet()
         // Secrets and values too large for saved state stay out of it: only their names go in.
         val lost = changed.filter { it in secrets || draft[it].orEmpty().length > MAX_SAVED_CHARS || original[it].orEmpty().length > MAX_SAVED_CHARS }.toSet()
         fun Map<String, String>.kept() = Bundle().also { bundle -> for (key in changed - lost) bundle.putString(key, get(key)) }
@@ -459,6 +471,7 @@ abstract class ProfileEditorActivity<B : AbstractBean>(@XmlRes private val schem
                     SettingKind.SWITCH -> {
                         EditorSwitch(title, value.toBoolean(), { edit(rowKey, it.toString()) }, enabled = !saving)
                         item.summary?.let { EditorNote(it) }
+                        NotKept(rowKey)
                     }
 
                     SettingKind.CHOICE -> {
@@ -468,6 +481,7 @@ abstract class ProfileEditorActivity<B : AbstractBean>(@XmlRes private val schem
                         if (dialog == rowKey) {
                             ChoiceDialog(title, options.map { ChoiceRow(it.first) }, checked, { dialog = null }) { edit(rowKey, options[it].second) }
                         }
+                        NotKept(rowKey)
                     }
 
                     else -> EditorField(
@@ -484,6 +498,12 @@ abstract class ProfileEditorActivity<B : AbstractBean>(@XmlRes private val schem
                 }
             }
         }
+    }
+
+    // Under a choice or a switch whose change was not kept: what a text field says as its error.
+    @Composable
+    private fun NotKept(key: String) {
+        if (key in notKept) Text(stringResource(R.string.profile_editor_not_kept), color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
     }
 
     // The actions on the stored profile, in the bar's menu.
@@ -546,8 +566,9 @@ abstract class ProfileEditorActivity<B : AbstractBean>(@XmlRes private val schem
             .show()
     }
 
-    private val editCustomConfig = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { customEdited(Key.SERVER_CUSTOM) }
-    private val editCustomOutbound = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { customEdited(Key.SERVER_CUSTOM_OUTBOUND) }
+    // The code editor says RESULT_OK only once it has stored the text; left without saving, nothing comes back.
+    private val editCustomConfig = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { if (it.resultCode == Activity.RESULT_OK) customEdited(Key.SERVER_CUSTOM) }
+    private val editCustomOutbound = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { if (it.resultCode == Activity.RESULT_OK) customEdited(Key.SERVER_CUSTOM_OUTBOUND) }
 
     // The code editor edits the custom configuration [key] through the profile store; its text comes back into the draft.
     private fun editCustom(key: String) {
@@ -632,9 +653,10 @@ abstract class ProfileEditorActivity<B : AbstractBean>(@XmlRes private val schem
 
     /**
      * Writes what [values] changed from [original] over the profile as stored now, read and written in one transaction.
-     * Each changed field, or set of [linkedFields], must stand there as it was or as here; and the merged profile must be
-     * one the form allows ([adjust] leaves it as it is) unless the stored one was not either. Otherwise nothing is
-     * written. A refusal to show, or null.
+     * Each changed field must stand there as it was or as here; every field changed there must come out of the merge, as
+     * it will be stored (serialized and read back), as it stands there; and the merged profile must be one the form
+     * allows ([adjust] leaves it as it is) unless the stored one was not either. Otherwise nothing is written. A refusal
+     * to show, or null.
      */
     @Suppress("UNCHECKED_CAST")
     private suspend fun update(kind: String, values: Map<String, String>, original: Map<String, String>, fields: List<ProfileField<B>>): String? {
@@ -642,7 +664,6 @@ abstract class ProfileEditorActivity<B : AbstractBean>(@XmlRes private val schem
         val byKey = fields.associateBy { it.key }
         val changed = fields.filter { !it.same(values[it.key], original[it.key]) && it.valid(values[it.key].orEmpty()) }.map { it.key }.toSet()
         if (changed.isEmpty()) return null
-        val units = changed.map { key -> linked(setOf(key)) }.distinct()
         val written = ProfileDatabase.instance.runInTransaction(
             Callable {
                 val row = ProfileDatabase.proxyDao.getById(editingId) ?: return@Callable null
@@ -651,16 +672,17 @@ abstract class ProfileEditorActivity<B : AbstractBean>(@XmlRes private val schem
                     conflict = true
                     return@Callable null
                 }
-                fun readAll() = fields.associate { it.key to it.read(now as B) }
-                val there = readAll()
-                fun standsAs(unit: Set<String>, side: Map<String, String>) = unit.all { byKey.getValue(it).same(there[it], side[it]) }
-                if (units.any { !standsAs(it, original) && !standsAs(it, values) }) {
+                fun readAll(bean: AbstractBean) = fields.associate { it.key to it.read(bean as B) }
+                val there = readAll(now)
+                if (changed.any { !byKey.getValue(it).same(there[it], original[it]) && !byKey.getValue(it).same(there[it], values[it]) }) {
                     conflict = true
                     return@Callable null
                 }
-                for (key in units.flatten()) values[key]?.takeIf(byKey.getValue(key)::valid)?.let { byKey.getValue(key).write(now as B, it) }
-                val merged = readAll()
-                if (adjust(merged) != merged && adjust(there) == there) {
+                for (key in changed) byKey.getValue(key).write(now as B, values.getValue(key))
+                // As it will be stored: what a setter or the serializer drops is gone.
+                val merged = readAll(now.clone())
+                val overwritten = fields.any { it.key !in changed && !it.same(there[it.key], original[it.key]) && !it.same(merged[it.key], there[it.key]) }
+                if (overwritten || (adjust(merged) != merged && adjust(there) == there)) {
                     conflict = true
                     return@Callable null
                 }
