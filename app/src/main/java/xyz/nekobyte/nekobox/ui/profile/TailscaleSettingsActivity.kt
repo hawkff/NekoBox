@@ -189,19 +189,24 @@ class TailscaleSettingsActivity :
     // the local API's) is not undone by a save of the rest.
     override fun onResume() {
         super.onResume()
-        if (editingId == 0L || baseline == null) return
+        if (editingId == 0L) return
         lifecycleScope.launch {
             val current = withContext(Dispatchers.IO) {
                 runCatching { ProfileDatabase.proxyDao.getById(editingId) }.getOrNull()
             } ?: return@launch
-            val old = baseline ?: return@launch
-            // An exit edited here keeps the baseline it was edited from: a save then refuses a change made meanwhile.
-            if (edited(EXIT_NODE)) return@launch
-            val refreshed = old.refreshed(current.uuid, current.tailscaleBean?.exitNode.orEmpty())
-            if (old == refreshed) return@launch
-            baseline = refreshed
-            refresh(EXIT_NODE, refreshed.exit)
+            // The shown exit and its baseline move together, on the loaded draft.
+            afterLoad { takeStoredExit(current.uuid, current.tailscaleBean?.exitNode.orEmpty()) }
         }
+    }
+
+    // An exit edited here keeps the baseline it was edited from: a save then refuses a change made meanwhile.
+    private fun takeStoredExit(identity: String, exit: String) {
+        val old = baseline ?: return
+        if (edited(EXIT_NODE)) return
+        val refreshed = old.refreshed(identity, exit)
+        if (old == refreshed) return
+        baseline = refreshed
+        refresh(EXIT_NODE, refreshed.exit)
     }
 
     // Into the node the draft was loaded from, under its lease: a node a core runs, also as a chain's hop, or another one

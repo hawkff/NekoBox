@@ -39,7 +39,7 @@ class ConfigSettingActivity : ProfileEditorActivity<ConfigBean>(R.xml.config_pre
     // The code editor edits the configuration through the profile store; what it saved comes back into the draft.
     private val editConfig = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
         // Taken once the draft shows, also when the editor was rebuilt while the code editor was open.
-        if (result.resultCode == RESULT_OK) DataStore.profileCacheStore.getString(Key.SERVER_CONFIG)?.let { whenShown { edit(Key.SERVER_CONFIG, it) } }
+        if (result.resultCode == RESULT_OK) DataStore.profileCacheStore.getString(Key.SERVER_CONFIG)?.let { config -> afterLoad { edit(Key.SERVER_CONFIG, config) } }
     }
 
     private fun openConfig() {

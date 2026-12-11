@@ -8,6 +8,7 @@ import android.os.Bundle
 import android.widget.Toast
 import androidx.activity.addCallback
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.activity.viewModels
 import androidx.annotation.XmlRes
 import androidx.appcompat.app.AlertDialog
 import androidx.compose.foundation.layout.Box
@@ -22,7 +23,6 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
-import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
@@ -31,6 +31,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.core.content.pm.ShortcutInfoCompat
 import androidx.core.content.pm.ShortcutManagerCompat
 import androidx.core.graphics.drawable.IconCompat
+import androidx.lifecycle.ViewModel
 import androidx.lifecycle.lifecycleScope
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import kotlinx.coroutines.Deferred
@@ -38,7 +39,6 @@ import kotlinx.coroutines.DelicateCoroutinesApi
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.GlobalScope
 import kotlinx.coroutines.async
-import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import xyz.nekobyte.nekobox.GroupType
@@ -214,11 +214,11 @@ abstract class ProfileEditorActivity<B : AbstractBean>(@XmlRes private val schem
     /** The profile is read, [bean] stored or new; on the main thread, before its draft shows. */
     open fun loaded(bean: B) {}
 
-    /** The profile was saved, [changed] when it wrote something; on the main thread, before the editor closes. */
-    open fun saved(changed: Boolean) {}
-
-    /** The save was refused, said with a message; on the main thread, the editor staying open. */
-    open fun saveRefused() {}
+    /**
+     * The profile was saved: [changed] when the save wrote something, [followUp] what the editor asked of that save
+     * ([save]); on the main thread, before the editor closes. Both come with the save, also to a screen rebuilt meanwhile.
+     */
+    open fun saved(changed: Boolean, followUp: String?) {}
 
     /** The Tailscale node this editor loaded, as it was then; null for any other profile. Delete removes only it. */
     open val tailscaleTarget: TailscaleTarget? get() = null
@@ -241,12 +241,25 @@ abstract class ProfileEditorActivity<B : AbstractBean>(@XmlRes private val schem
     /** Whether the draft's [key] differs from the profile as read. */
     fun edited(key: String) = draft?.get(key) != original[key]
 
-    /** Runs [action] on the main thread once the draft shows: a child's answer that comes before it is not lost. */
-    fun whenShown(action: () -> Unit) {
+    /**
+     * Runs [action] on this editor once its draft is loaded: at once when it is, else queued. The queue outlives a rebuild
+     * of the screen (in memory, never in the saved state) and is run in order, right as the draft shows: a child's answer,
+     * a refresh, Back and Save each act on the loaded draft, in the order they came. [action] gets the editor it runs on,
+     * which may be a rebuilt one.
+     */
+    @Suppress("UNCHECKED_CAST")
+    fun <A : ProfileEditorActivity<*>> A.afterLoad(action: A.() -> Unit) {
         if (draft != null) return action()
-        lifecycleScope.launch {
-            snapshotFlow { draft }.first { it != null }
-            action()
+        pending.actions += { editor -> (editor as A).action() }
+    }
+
+    // What waits for the draft, in order.
+    private val pending by viewModels<PendingActions>()
+
+    private fun drain() {
+        while (draft != null && !isFinishing) {
+            val next = pending.actions.removeFirstOrNull() ?: return
+            next(this)
         }
     }
 
@@ -275,29 +288,6 @@ abstract class ProfileEditorActivity<B : AbstractBean>(@XmlRes private val schem
     // The saved state this screen was rebuilt from, until its draft is shown: rebuilt again before then, it passes it on.
     private var restoring: Bundle? = null
 
-    // Back, or the unsaved-changes dialog's Yes, asked for before the draft shows: it runs once it does.
-    private var whenReady: (() -> Unit)? = null
-
-    // A custom configuration edited before the draft showed.
-    private var pendingCustom: Pair<String, String>? = null
-
-    private fun ready(action: () -> Unit) {
-        whenReady = action
-        settle()
-    }
-
-    private fun settle() {
-        if (draft == null) return
-        pendingCustom?.let { (key, value) ->
-            pendingCustom = null
-            draft = draft!! + (key to value)
-            notKept = notKept - key
-        }
-        val action = whenReady ?: return
-        whenReady = null
-        action()
-    }
-
     // A change that was not kept counts as a change: leaving asks.
     private fun needSave() = draft.let { it != null && (it != original || notKept.isNotEmpty()) }
 
@@ -307,7 +297,7 @@ abstract class ProfileEditorActivity<B : AbstractBean>(@XmlRes private val schem
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         onBackPressedDispatcher.addCallback(this) {
-            ready {
+            afterLoad {
                 if (needSave()) UnsavedChangesDialogFragment().apply { key() }.showAllowingStateLoss(supportFragmentManager) else finish()
             }
         }
@@ -325,7 +315,7 @@ abstract class ProfileEditorActivity<B : AbstractBean>(@XmlRes private val schem
                             // A profile not saved yet has nothing to delete; closing discards it. While a save runs,
                             // nothing else acts on the profile.
                             if (stored != null && !saving && !busy) BarButton(R.drawable.ic_delete, stringResource(R.string.delete), ::confirmDelete, glass = glass)
-                            BarButton(R.drawable.ic_check, stringResource(R.string.apply), { ready(::save) }, glass = glass)
+                            BarButton(R.drawable.ic_check, stringResource(R.string.apply), { afterLoad { save() } }, glass = glass)
                             stored?.takeIf { !saving }?.let { StoredMenu(it, glass) }
                         }
                     },
@@ -402,6 +392,7 @@ abstract class ProfileEditorActivity<B : AbstractBean>(@XmlRes private val schem
     // Reads the profile, or makes a new one, and shows the draft [start] makes of its values.
     @Suppress("UNCHECKED_CAST")
     private fun load(start: (Map<String, String>) -> Held) = lifecycleScope.launch {
+        loadGate?.invoke()
         val restored = restoring != null
         val entity = withContext(Dispatchers.IO) {
             if (editingId == 0L) {
@@ -457,7 +448,7 @@ abstract class ProfileEditorActivity<B : AbstractBean>(@XmlRes private val schem
         loaded(bean)
         if (isFinishing) return@launch
         draft = held.draft
-        settle()
+        drain()
     }
 
     private fun withSchemaDefaults(values: Map<String, String>) = values + schema.mapNotNull { item ->
@@ -727,8 +718,11 @@ abstract class ProfileEditorActivity<B : AbstractBean>(@XmlRes private val schem
     }
 
     private fun customEdited(key: String) {
-        pendingCustom = key to (DataStore.profileCacheStore.getString(key) ?: return)
-        settle()
+        val value = DataStore.profileCacheStore.getString(key) ?: return
+        afterLoad {
+            draft = draft!! + (key to value)
+            notKept = notKept - key
+        }
     }
 
     // The bar menu's item that edits the custom configuration [key].
@@ -759,16 +753,22 @@ abstract class ProfileEditorActivity<B : AbstractBean>(@XmlRes private val schem
     // also on a screen rebuilt meanwhile. The form takes no edits meanwhile.
     private var saving by mutableStateOf(false)
 
+    /** What a save ended with: a refusal to show, or null; whether it wrote; and what the editor asked of it. */
+    private class SaveOutcome(val refusal: String?, val changed: Boolean, val followUp: String?)
+
+    /** Checks the form and stores it; [followUp], handed to [saved] when the save ends, belongs to this save only. */
     @OptIn(DelicateCoroutinesApi::class)
-    internal fun save() {
+    internal fun save(followUp: String? = null) {
         val values = draft ?: return
         val bean = loaded ?: return
         if (saving || !check(values)) return
         val original = original
         val fields = boundFields
+        val changed = editingId == 0L || values != original
         // Not tied to the screen: a save that started finishes, as the screen closes.
         val write = GlobalScope.async(Dispatchers.Default) {
-            try {
+            saveGate?.invoke()
+            val refusal = try {
                 if (editingId == 0L) {
                     val group = targetGroup.takeIf { it > 0L }
                         ?: GroupManager.createGroup(ProxyGroup(name = intent.getStringExtra(ProfileSettingsActivity.EXTRA_NEW_PROXY_LIST), type = GroupType.PROXIES)).id
@@ -786,23 +786,24 @@ abstract class ProfileEditorActivity<B : AbstractBean>(@XmlRes private val schem
                 Logs.w(e)
                 e.readableMessage
             }
+            SaveOutcome(refusal, changed && refusal == null, followUp)
         }
         synchronized(saves) { saves[openKey] = write }
         follow(write)
     }
 
     // Closes when [write] has stored the profile, or shows its refusal.
-    private fun follow(write: Deferred<String?>) {
+    private fun follow(write: Deferred<SaveOutcome>) {
         saving = true
         lifecycleScope.launch {
-            val refusal = write.await()
+            val outcome = write.await()
             synchronized(saves) { saves.remove(openKey) }
+            val refusal = outcome.refusal
             if (refusal == null) {
-                saved(editingId == 0L || draft != original)
+                saved(outcome.changed, outcome.followUp)
                 return@launch finish()
             }
             saving = false
-            saveRefused()
             snackbar(refusal).show()
         }
     }
@@ -878,7 +879,7 @@ abstract class ProfileEditorActivity<B : AbstractBean>(@XmlRes private val schem
             setTitle(R.string.unsaved_changes_prompt)
             setPositiveButton(R.string.yes) { _, _ ->
                 val activity = requireActivity() as ProfileEditorActivity<*>
-                activity.ready(activity::save)
+                with(activity) { afterLoad { save() } }
             }
             setNegativeButton(R.string.no) { _, _ -> requireActivity().finish() }
             setNeutralButton(android.R.string.cancel, null)
@@ -901,7 +902,14 @@ abstract class ProfileEditorActivity<B : AbstractBean>(@XmlRes private val schem
         private val heldDrafts = HashMap<String, Held>()
 
         // Each open's save under way, until a screen of that open has seen it end.
-        private val saves = HashMap<String, Deferred<String?>>()
+        private val saves = HashMap<String, Deferred<SaveOutcome>>()
+
+        /** Tests: runs before a draft's profile is read, and before a save writes, to hold either back. */
+        @androidx.annotation.VisibleForTesting
+        internal var loadGate: (suspend () -> Unit)? = null
+
+        @androidx.annotation.VisibleForTesting
+        internal var saveGate: (suspend () -> Unit)? = null
 
         // The custom configurations, edited in the code editor from the bar's menu; they can hold credentials.
         private val customKeys = setOf(Key.SERVER_CUSTOM_OUTBOUND, Key.SERVER_CUSTOM)
@@ -910,4 +918,9 @@ abstract class ProfileEditorActivity<B : AbstractBean>(@XmlRes private val schem
             textField(Key.SERVER_CUSTOM, AbstractBean::customConfigJson, secret = true),
         )
     }
+}
+
+/** An editor's actions that wait for its draft ([ProfileEditorActivity.afterLoad]), kept across a rebuild of the screen. */
+class PendingActions : ViewModel() {
+    internal val actions = ArrayDeque<(ProfileEditorActivity<*>) -> Unit>()
 }

@@ -81,15 +81,12 @@ class TailcatSettingsActivity : ProfileEditorActivity<TailcatBean>(R.xml.tailcat
 
     override fun onCreate(savedInstanceState: Bundle?) {
         openedAs = savedInstanceState?.getByteArray(OPENED_AS)
-        exitRuleAfterSave = savedInstanceState?.getBoolean(EXIT_RULE_AFTER_SAVE) == true
         super.onCreate(savedInstanceState)
     }
 
     override fun onSaveInstanceState(outState: Bundle) {
         super.onSaveInstanceState(outState)
         openedAs?.let { outState.putByteArray(OPENED_AS, it) }
-        // A save under way that the exit rule asked for opens the rule from the rebuilt screen.
-        outState.putBoolean(EXIT_RULE_AFTER_SAVE, exitRuleAfterSave)
     }
 
     // Restored after the end of the process, the form keeps the settings it was first filled from.
@@ -108,7 +105,7 @@ class TailcatSettingsActivity : ProfileEditorActivity<TailcatBean>(R.xml.tailcat
 
     /**
      * Writes over the stored profile while it is still as the form was filled from it. A stored profile that changed
-     * meanwhile is not written over: the editor says so and opens again with the stored settings.
+     * meanwhile is not written over: the editor says so and stays open.
      */
     override suspend fun updateStored(kind: String, values: Map<String, String>, original: Map<String, String>, fields: List<ProfileField<TailcatBean>>): String? {
         val opened = openedAs ?: return update(kind, values, original, fields)
@@ -119,18 +116,15 @@ class TailcatSettingsActivity : ProfileEditorActivity<TailcatBean>(R.xml.tailcat
         return if (ProfileManager.updateTailcatIfUnchanged(editingId, opened, edited)) null else getString(R.string.tailcat_changed_meanwhile)
     }
 
-    override fun saved(changed: Boolean) {
+    // The reload message and the exit rule come with the save that wrote, or was asked to open the rule.
+    override fun saved(changed: Boolean, followUp: String?) {
         if (changed && DataStore.serviceState.started) Toast.makeText(NekoBox.application, R.string.tailcat_reload, Toast.LENGTH_LONG).show()
-        if (exitRuleAfterSave) startActivity(Intent(this, RouteSettingsActivity::class.java).putExtra(RouteSettingsActivity.EXTRA_TAILCAT_EXIT, editingId))
-    }
-
-    override fun saveRefused() {
-        exitRuleAfterSave = false
+        if (followUp == EXIT_RULE) startActivity(Intent(this, RouteSettingsActivity::class.java).putExtra(RouteSettingsActivity.EXTRA_TAILCAT_EXIT, editingId))
     }
 
     // Picked apps that come back before a rebuilt editor's draft shows are taken once it does.
     private val pickApps = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
-        if (result.resultCode == RESULT_OK) result.data?.getStringExtra(AppPickerActivity.EXTRA_PACKAGES)?.let { whenShown { edit(APPS, it) } }
+        if (result.resultCode == RESULT_OK) result.data?.getStringExtra(AppPickerActivity.EXTRA_PACKAGES)?.let { apps -> afterLoad { edit(APPS, apps) } }
     }
 
     @Composable
@@ -182,15 +176,8 @@ class TailcatSettingsActivity : ProfileEditorActivity<TailcatBean>(R.xml.tailcat
         }
     }
 
-    // The rule editor reads the stored profile: this editor saves its changes first, and the rule opens once they are.
-    private var exitRuleAfterSave = false
-
-    private fun openExitRule() {
-        exitRuleAfterSave = true
-        save()
-        // Refused before it started (an error on the form): the rule does not open later on another save.
-        if (!saveRunning) exitRuleAfterSave = false
-    }
+    // The rule editor reads the stored profile: this editor saves its changes first, and the rule opens with that save.
+    private fun openExitRule() = save(followUp = EXIT_RULE)
 
     private fun askToRemoveKey() {
         MaterialAlertDialogBuilder(this)
@@ -228,7 +215,6 @@ class TailcatSettingsActivity : ProfileEditorActivity<TailcatBean>(R.xml.tailcat
 
     companion object {
         private const val OPENED_AS = "tailcatOpenedAs"
-        private const val EXIT_RULE_AFTER_SAVE = "tailcatExitRuleAfterSave"
         private const val ADDRESS = "address"
         private const val APPS = "apps"
         private const val PRIVATE_KEY = "clientPrivateKey"

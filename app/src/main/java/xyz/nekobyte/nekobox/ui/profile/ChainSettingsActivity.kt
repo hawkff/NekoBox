@@ -32,7 +32,6 @@ import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
-import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
@@ -45,7 +44,6 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.lifecycleScope
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
@@ -121,15 +119,16 @@ class ChainSettingsActivity : ProfileEditorActivity<ChainBean>(R.xml.name_prefer
     // The hops' profiles are read once the draft shows. A hop whose profile was deleted is not shown, and leaves the
     // draft: Save stores the hops on screen.
     override fun loaded(bean: ChainBean) {
-        lifecycleScope.launch {
-            // The draft shows right after this; restored, it may hold hops picked before.
-            snapshotFlow { ready }.first { it }
-            val hops = ids(value(HOPS).orEmpty())
-            val read = withContext(Dispatchers.IO) { ProfileManager.getProfiles(hops) } ?: return@launch
-            read.forEach { profiles[it.id] = it }
-            val shown = hops.filter { it in profiles }
-            if (shown != hops) edit(HOPS, shown.joinToString(","))
-        }
+        // Read once the draft shows: restored, it may hold hops picked before.
+        afterLoad { lifecycleScope.launch { readHops() } }
+    }
+
+    private suspend fun readHops() {
+        val hops = ids(value(HOPS).orEmpty())
+        val read = withContext(Dispatchers.IO) { ProfileManager.getProfiles(hops) } ?: return
+        read.forEach { profiles[it.id] = it }
+        val shown = hops.filter { it in profiles }
+        if (shown != hops) edit(HOPS, shown.joinToString(","))
     }
 
     /** The hops as the draft holds them. */
@@ -181,7 +180,7 @@ class ChainSettingsActivity : ProfileEditorActivity<ChainBean>(R.xml.name_prefer
         EditorNote(hint, Modifier.padding(top = 16.dp).testTag(CHAIN_HINT))
         EditorSection(stringResource(R.string.chain_hops))
         hops.forEachIndexed { index, hop -> key(index, hop.id) { Hop(index, hop, hops.lastIndex) } }
-        TextButton({ pick(0) }, Modifier.padding(top = 4.dp).testTag(CHAIN_ADD)) {
+        TextButton({ pick(0) }, Modifier.padding(top = 4.dp).testTag(CHAIN_ADD), enabled = !saveRunning) {
             Icon(painterResource(R.drawable.ic_add), null, Modifier.size(18.dp))
             Spacer(Modifier.width(8.dp))
             Text(stringResource(R.string.add_profile))
@@ -196,13 +195,18 @@ class ChainSettingsActivity : ProfileEditorActivity<ChainBean>(R.xml.name_prefer
         val remove = stringResource(R.string.chain_hop_remove)
         var menu by remember { mutableStateOf(false) }
         Row(
-            Modifier.fillMaxWidth().heightIn(min = 56.dp).clickable { pick(index + 1, hop) }.testTag(CHAIN_HOP)
+            Modifier.fillMaxWidth().heightIn(min = 56.dp).clickable(enabled = !saveRunning) { pick(index + 1, hop) }.testTag(CHAIN_HOP)
                 .semantics {
-                    customActions = listOfNotNull(
-                        CustomAccessibilityAction(up) { moveHop(index, index - 1).let { true } }.takeIf { index > 0 },
-                        CustomAccessibilityAction(down) { moveHop(index, index + 1).let { true } }.takeIf { index < last },
-                        CustomAccessibilityAction(remove) { removeHop(index).let { true } },
-                    )
+                    // None while a save runs: the hops take no change then.
+                    customActions = if (saveRunning) {
+                        emptyList()
+                    } else {
+                        listOfNotNull(
+                            CustomAccessibilityAction(up) { moveHop(index, index - 1).let { true } }.takeIf { index > 0 },
+                            CustomAccessibilityAction(down) { moveHop(index, index + 1).let { true } }.takeIf { index < last },
+                            CustomAccessibilityAction(remove) { removeHop(index).let { true } },
+                        )
+                    }
                 },
             verticalAlignment = Alignment.CenterVertically,
         ) {
@@ -212,8 +216,8 @@ class ChainSettingsActivity : ProfileEditorActivity<ChainBean>(R.xml.name_prefer
                 Text(hop.displayType() + traffic, color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium)
             }
             Box {
-                IconButton({ menu = true }) { Icon(painterResource(R.drawable.ic_more_vert), stringResource(R.string.more_options)) }
-                DropdownMenu(menu, { menu = false }) {
+                IconButton({ menu = true }, enabled = !saveRunning) { Icon(painterResource(R.drawable.ic_more_vert), stringResource(R.string.more_options)) }
+                DropdownMenu(menu && !saveRunning, { menu = false }) {
                     DropdownMenuItem({ Text(stringResource(R.string.chain_hop_replace)) }, {
                         menu = false
                         pick(index + 1, hop)
@@ -244,7 +248,7 @@ class ChainSettingsActivity : ProfileEditorActivity<ChainBean>(R.xml.name_prefer
         registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { (resultCode, data) ->
             if (resultCode != Activity.RESULT_OK) return@registerForActivityResult
             val id = data?.getLongExtra(ProfileSelectActivity.EXTRA_PROFILE_ID, 0L) ?: return@registerForActivityResult
-            whenShown { picked(id) }
+            afterLoad { picked(id) }
         }
 
     private fun picked(id: Long) {

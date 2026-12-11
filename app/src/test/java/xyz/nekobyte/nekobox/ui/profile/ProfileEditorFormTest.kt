@@ -18,6 +18,7 @@ import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.v2.createEmptyComposeRule
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runBlocking
 import org.junit.After
@@ -694,6 +695,159 @@ class ProfileEditorFormTest {
             compose.onNode(hasTestTag(Key.SERVER_SNI)).performScrollTo().assertIsNotEnabled()
         } finally {
             controller.pause().stop().destroy()
+        }
+    }
+
+    // Holds back the reading of the next drafts until [gate] completes; then reads go on at once.
+    private fun holdLoads(gate: CompletableDeferred<Unit>) {
+        ProfileEditorActivity.loadGate = { gate.await() }
+    }
+
+    private fun release(gate: CompletableDeferred<Unit>) {
+        ProfileEditorActivity.loadGate = null
+        ProfileEditorActivity.saveGate = null
+        gate.complete(Unit)
+        idle()
+    }
+
+    // The code editor's answer to a rebuilt Config editor whose draft is still loading, then Back: once the draft shows,
+    // the answer is in it and Back asks.
+    @Test
+    fun aChildsAnswerThenBackBeforeTheDraftLoads() {
+        val config = add(samples().first { it.editor == ConfigSettingActivity::class.java }.bean())
+        val controller = open(ConfigSettingActivity::class.java, config.id)
+        compose.onNode(hasTestTag(Key.SERVER_CONFIG)).performScrollTo().performClick()
+        idle()
+        val request = shadowOf(controller.get()).nextStartedActivityForResult.requestCode
+        val gate = CompletableDeferred<Unit>()
+        try {
+            holdLoads(gate)
+            controller.recreate()
+            assertFalse(controller.get().ready)
+            DataStore.profileCacheStore.putString(Key.SERVER_CONFIG, "{\"type\": \"direct\"}")
+            controller.get().activityResultRegistry.dispatchResult(request, android.app.Activity.RESULT_OK, null)
+            controller.get().onBackPressedDispatcher.onBackPressed()
+            idle()
+            assertFalse(controller.get().isFinishing)
+        } finally {
+            release(gate)
+        }
+        try {
+            await("the draft") { controller.get().ready }
+            assertEquals("{\"type\": \"direct\"}", controller.get().value(Key.SERVER_CONFIG))
+            assertFalse(controller.get().isFinishing)
+            assertEquals(app.getString(R.string.unsaved_changes_prompt), shadowOf(ShadowDialog.getLatestDialog() as AlertDialog).title)
+        } finally {
+            controller.pause().stop().destroy()
+        }
+    }
+
+    // Rebuilt twice while the draft loads: the answer that came in between is kept.
+    @Test
+    fun aChildsAnswerSurvivesTwoRebuildsBeforeTheDraftLoads() {
+        val mac = add(samples().first { it.editor == TailcatSettingsActivity::class.java }.bean())
+        val controller = open(TailcatSettingsActivity::class.java, mac.id)
+        compose.onNode(hasTestTag("apps")).performScrollTo().performClick()
+        idle()
+        val request = shadowOf(controller.get()).nextStartedActivityForResult.requestCode
+        val gate = CompletableDeferred<Unit>()
+        try {
+            holdLoads(gate)
+            controller.recreate()
+            val picked = Intent().putExtra(xyz.nekobyte.nekobox.ui.AppPickerActivity.EXTRA_PACKAGES, "test.term\ntest.other")
+            controller.get().activityResultRegistry.dispatchResult(request, android.app.Activity.RESULT_OK, picked)
+            controller.recreate()
+            assertFalse(controller.get().ready)
+        } finally {
+            release(gate)
+        }
+        try {
+            await("the draft") { controller.get().ready }
+            assertEquals("test.term\ntest.other", controller.get().value("apps"))
+        } finally {
+            controller.pause().stop().destroy()
+        }
+    }
+
+    // The stored exit read on resume before the rebuilt draft loads moves the field and its baseline together: an exit
+    // chosen here after that saves over it.
+    @Test
+    fun aStoredExitReadBeforeTheDraftLoadsMovesFieldAndBaseline() {
+        val profile = node { exitNode = "100.64.0.1" }
+        val controller = open(TailscaleSettingsActivity::class.java, profile.id)
+        changeNode(profile.id) { exitNode = "100.64.0.3" }
+        val gate = CompletableDeferred<Unit>()
+        try {
+            holdLoads(gate)
+            controller.recreate()
+            // The resume query ends while the draft is held back.
+            repeat(30) {
+                Thread.sleep(20)
+                idle()
+            }
+            assertFalse(controller.get().ready)
+        } finally {
+            release(gate)
+        }
+        try {
+            await("the stored exit") { controller.get().ready && controller.get().value("exitNode") == "100.64.0.3" }
+            controller.get().edit("exitNode", "100.64.0.4")
+            controller.get().save()
+            await("the save") { controller.get().isFinishing }
+            assertEquals("100.64.0.4", tailscale(profile.id).exitNode)
+        } finally {
+            controller.pause().stop().destroy()
+        }
+    }
+
+    // A save that wrote nothing, ended on a rebuilt screen whose draft is still loading: no reload message.
+    @Test
+    fun aRebuiltNoOpSaveShowsNoReloadMessage() {
+        val mac = add(samples().first { it.editor == TailcatSettingsActivity::class.java }.bean())
+        val state = DataStore.serviceState
+        DataStore.serviceState = xyz.nekobyte.nekobox.bg.BaseService.State.Connected
+        org.robolectric.shadows.ShadowToast.reset()
+        val controller = open(TailcatSettingsActivity::class.java, mac.id)
+        val gate = CompletableDeferred<Unit>()
+        try {
+            ProfileEditorActivity.saveGate = { gate.await() }
+            controller.get().save()
+            holdLoads(gate)
+            controller.recreate()
+        } finally {
+            release(gate)
+        }
+        try {
+            await("the save") { controller.get().isFinishing }
+            assertFalse(org.robolectric.shadows.ShadowToast.showedToast(app.getString(R.string.tailcat_reload)))
+        } finally {
+            DataStore.serviceState = state
+            controller.pause().stop().destroy()
+        }
+    }
+
+    // Send all traffic… asked for a save that the end of the process cut off: the restored editor's Apply opens no rule.
+    @Test
+    fun anExitRuleWhoseSaveEndedWithTheProcessIsDropped() {
+        val mac = add(samples().first { it.editor == TailcatSettingsActivity::class.java }.bean())
+        val first = open(TailcatSettingsActivity::class.java, mac.id)
+        val gate = CompletableDeferred<Unit>()
+        val saved = Bundle()
+        try {
+            ProfileEditorActivity.saveGate = { gate.await() }
+            compose.onNode(hasTestTag("tailcatExitRule")).performScrollTo().performClick()
+            idle()
+            first.saveInstanceState(saved).pause().stop().destroy()
+        } finally {
+            release(gate)
+        }
+        val restored = open(TailcatSettingsActivity::class.java, mac.id, newProcess(saved))
+        try {
+            restored.get().save()
+            await("the save") { restored.get().isFinishing }
+            assertEquals(null, shadowOf(restored.get()).nextStartedActivity)
+        } finally {
+            restored.pause().stop().destroy()
         }
     }
 
