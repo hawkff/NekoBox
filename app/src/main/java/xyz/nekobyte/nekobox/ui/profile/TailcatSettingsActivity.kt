@@ -64,8 +64,6 @@ class TailcatSettingsActivity : ProfileEditorActivity<TailcatBean>(R.xml.tailcat
         textField("derpMapUrl", TailcatBean::derpMapUrl),
     )
 
-    override val linkedFields = listOf(setOf(PRIVATE_KEY, PUBLIC_KEY))
-
     // The guide's "More options" category is the folded one.
     override val foldedCategories = setOf("tailcatMore")
 
