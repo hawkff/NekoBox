@@ -8,6 +8,7 @@ import androidx.activity.compose.BackHandler
 import androidx.annotation.DrawableRes
 import androidx.annotation.StringRes
 import androidx.compose.animation.ContentTransform
+import androidx.compose.animation.EnterExitState
 import androidx.compose.animation.core.EaseInExpo
 import androidx.compose.animation.core.EaseOutExpo
 import androidx.compose.animation.core.tween
@@ -41,9 +42,11 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.RectangleShape
@@ -71,6 +74,7 @@ import androidx.navigation3.runtime.rememberDecoratedNavEntries
 import androidx.navigation3.scene.SinglePaneSceneStrategy
 import androidx.navigation3.scene.rememberNavigationEventState
 import androidx.navigation3.scene.rememberSceneState
+import androidx.navigation3.ui.LocalNavAnimatedContentScope
 import androidx.navigation3.ui.NavDisplay
 import androidx.navigationevent.compose.NavigationBackHandler
 import kotlinx.coroutines.flow.collectLatest
@@ -282,6 +286,10 @@ private fun DestinationFragment(shell: MainActivity, destination: Destination) {
     val recordsHere = screen != null && screen !is ComposeToolbarFragment
     // The frost copies a View screen's content without its bars, as a Compose screen's (NekoScaffold) is.
     val copy = remember(screen?.view, container) { screen?.view?.findViewById<GlassBackdropFrameLayout>(R.id.glass_content)?.let { contentOnly(it, container) } }
+    // On its way out, faded out before the next screen is in: not drawn from then on, where its glass would still be
+    // rendered on every frame the next one moves the frost. Back, or a Back gesture let go of, brings it back drawn.
+    val visibility = LocalNavAnimatedContentScope.current.transition
+    val faded = remember(visibility) { derivedStateOf { visibility.targetState == EnterExitState.PostExit && visibility.playTimeNanos >= visibility.totalDurationNanos } }
     CompositionLocalProvider(LocalGlassHost provides glass) {
         AndroidView(
             { context ->
@@ -290,7 +298,7 @@ private fun DestinationFragment(shell: MainActivity, destination: Destination) {
                     addView(container)
                 }
             },
-            Modifier.fillMaxSize().then(if (recordsHere) Modifier.glassContent(glass, 0.dp, copy) else Modifier),
+            Modifier.fillMaxSize().drawWithContent { if (!faded.value) drawContent() }.then(if (recordsHere) Modifier.glassContent(glass, 0.dp, copy) else Modifier),
             onRelease = { it.removeAllViews() },
         )
     }

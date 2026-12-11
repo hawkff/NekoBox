@@ -3,8 +3,10 @@ package xyz.nekobyte.nekobox.ui
 import android.Manifest
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.graphics.Bitmap
 import android.net.Uri
 import android.os.Build
+import android.os.ParcelFileDescriptor
 import android.os.SystemClock
 import android.view.KeyEvent
 import android.view.View
@@ -228,6 +230,40 @@ class ShellDeviceTest {
         settle()
         assertEquals(listOf(Home), stack(scenario))
         assertEquals(Lifecycle.State.RESUMED, homeState(scenario))
+    }
+
+    /**
+     * A screen on its way out is not drawn once its exit has faded: a Back during the switch, or a Back gesture let go
+     * of after it faded, brings it back drawn as before.
+     */
+    @Test
+    fun aScreenFadedOutOnItsWayIsDrawnAgainWhenBackBringsItBack() {
+        // Twenty times slower: under Logs coming in (220 ms), Diagnostics has faded out (150 ms) between 3 and 4.4 s.
+        val scale = shell("settings get global animator_duration_scale").trim().takeIf { it.toFloatOrNull() != null }
+        shell("settings put global animator_duration_scale 20")
+        try {
+            launch { scenario ->
+                scenario.onActivity { it.show(Diagnostics) }
+                settleSlowed()
+                val shown = screenTop()
+
+                scenario.onActivity { it.show(Logs) }
+                SystemClock.sleep(3_700)
+                back(scenario)
+                settleSlowed()
+                assertEquals(listOf(Home, Diagnostics), stack(scenario))
+                assertSameTop("Diagnostics after a Back during the switch", shown)
+
+                // Half of the fade through to Home: Diagnostics' own fade (60 of 200 ms) is over; then let go of.
+                gesture(scenario)
+                scenario.onActivity { it.onBackPressedDispatcher.dispatchOnBackCancelled() }
+                settleSlowed()
+                assertEquals(listOf(Home, Diagnostics), stack(scenario))
+                assertSameTop("Diagnostics after a cancelled Back gesture", shown)
+            }
+        } finally {
+            shell("settings put global animator_duration_scale ${scale ?: "1"}")
+        }
     }
 
     @Test
@@ -709,5 +745,25 @@ class ShellDeviceTest {
         compose.waitForIdle()
         instrumentation.waitForIdleSync()
         SystemClock.sleep(800)
+    }
+
+    // With the animations slowed twentyfold, a switch takes 4.4 s.
+    private fun settleSlowed() {
+        settle()
+        SystemClock.sleep(5_000)
+    }
+
+    private fun shell(command: String) = ParcelFileDescriptor.AutoCloseInputStream(instrumentation.uiAutomation.executeShellCommand(command)).use { it.readBytes().decodeToString() }
+
+    // The screen's top fifth below the status bar: its bar and first rows, clear of the connect button.
+    private fun screenTop(): IntArray = instrumentation.uiAutomation.takeScreenshot()!!.copy(Bitmap.Config.ARGB_8888, false).let { shot ->
+        val rows = shot.height / 5
+        IntArray(shot.width * rows).also { shot.getPixels(it, 0, shot.width, 0, shot.height / 10, shot.width, rows) }
+    }
+
+    private fun assertSameTop(what: String, expected: IntArray) {
+        val now = screenTop()
+        val differing = now.indices.count { now[it] != expected[it] }
+        assertTrue("$what: $differing of ${now.size} pixels differ", differing < now.size / 50)
     }
 }
