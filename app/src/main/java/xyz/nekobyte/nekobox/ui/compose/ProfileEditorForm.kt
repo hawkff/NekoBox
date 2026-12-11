@@ -117,8 +117,7 @@ class ProfileField<in B : AbstractBean>(
     }
 }
 
-fun <B : AbstractBean> textField(key: String, property: KMutableProperty1<B, String?>, secret: Boolean = false, lines: Int = 1, concealed: Boolean = false) =
-    ProfileField<B>(key, { property.get(it).orEmpty() }, { bean, text -> property.set(bean, text) }, secret = secret || concealed, lines = lines, concealed = concealed)
+fun <B : AbstractBean> textField(key: String, property: KMutableProperty1<B, String?>, secret: Boolean = false, lines: Int = 1, concealed: Boolean = false) = ProfileField<B>(key, { property.get(it).orEmpty() }, { bean, text -> property.set(bean, text) }, secret = secret || concealed, lines = lines, concealed = concealed)
 
 fun <B : AbstractBean> numberField(key: String, property: KMutableProperty1<B, Int?>, kind: FieldKind = FieldKind.NUMBER) = ProfileField<B>(key, { property.get(it)?.toString().orEmpty() }, { bean, text -> property.set(bean, text.trim().toIntOrNull() ?: 0) }, kind)
 
@@ -189,7 +188,7 @@ abstract class ProfileEditorActivity<B : AbstractBean>(@XmlRes private val schem
 
     /** Draws the row [item] of [customRows] while the form holds [values]. */
     @Composable
-    open fun CustomRow(item: SettingItem, values: Map<String, String>) {}
+    internal open fun CustomRow(item: SettingItem, values: Map<String, String>) {}
 
     /** What the form shows after the schema's rows. */
     @Composable
@@ -725,18 +724,17 @@ abstract class ProfileEditorActivity<B : AbstractBean>(@XmlRes private val schem
     }
 
     /**
+     * Writes the form over the stored profile; off the main thread. A refusal to show, or null. By default [update]; an
+     * editor with rules of its own for its profile writes it its own way.
+     */
+    protected open suspend fun updateStored(kind: String, values: Map<String, String>, original: Map<String, String>, fields: List<ProfileField<B>>): String? = update(kind, values, original, fields)
+
+    /**
      * Writes what [values] changed from [original] over the profile as stored now, read and written in one transaction.
      * Each changed field, or set of [linkedFields], must stand there as it was or as here; and the merged profile must be
      * one the form allows ([adjust] leaves it as it is) unless the stored one was not either. Otherwise nothing is
      * written. A refusal to show, or null.
      */
-    /**
-     * Writes the form over the stored profile; off the main thread. A refusal to show, or null. By default [update]; an
-     * editor with rules of its own for its profile writes it its own way.
-     */
-    protected open suspend fun updateStored(kind: String, values: Map<String, String>, original: Map<String, String>, fields: List<ProfileField<B>>): String? =
-        update(kind, values, original, fields)
-
     @Suppress("UNCHECKED_CAST")
     protected suspend fun update(kind: String, values: Map<String, String>, original: Map<String, String>, fields: List<ProfileField<B>>): String? {
         var conflict = false

@@ -11,7 +11,7 @@ import xyz.nekobyte.nekobox.ktx.readableMessage
 internal fun wireGuardDraftProblem(draft: AbstractBean): String? = runCatching { draft.checkWireGuardLimits() }.exceptionOrNull()?.readableMessage
 
 /** The ranges of the WireGuard and AmneziaWG number rows that take fewer than any digits, as main refused the rest. */
-internal val wireGuardRanges = mapOf("persistentKeepalive" to 0..65535, "serverPeerPosition" to 0 until MAX_WIREGUARD_PEERS)
+internal val wireGuardRanges = mapOf("persistentKeepalive" to 0..65535, "serverPeerPosition" to (0 until MAX_WIREGUARD_PEERS))
 
 /** What is wrong with the row [key] of a WireGuard or AmneziaWG form holding [values], or null. */
 internal fun wireGuardProblem(key: String, values: Map<String, String>): String? {

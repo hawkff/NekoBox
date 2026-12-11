@@ -48,6 +48,7 @@ import xyz.nekobyte.nekobox.fmt.ConfigBuilderTestEnv
 import xyz.nekobyte.nekobox.fmt.tailcat.FakeTailcatTools
 import xyz.nekobyte.nekobox.fmt.tailcat.TailcatBean
 import xyz.nekobyte.nekobox.fmt.tailcat.TailcatTools
+import xyz.nekobyte.nekobox.ktx.Logs
 import xyz.nekobyte.nekobox.ktx.app
 import xyz.nekobyte.nekobox.ui.RouteSettingsActivity
 import xyz.nekobyte.nekobox.utils.PackageCache
@@ -63,6 +64,7 @@ class TailcatSettingsActivityTest {
     private val address = "tcEXAMPLEonlyNOTaREALaddress" + "Fictional0123456789_-".repeat(3)
     private val tools = FakeTailcatTools()
     private val originalRunner = TailcatTools.runner
+    private val logSink = Logs.sink
     private var groupId = 0L
     private lateinit var controller: ActivityController<TailcatSettingsActivity>
 
@@ -73,6 +75,8 @@ class TailcatSettingsActivityTest {
         shadowOf(application).declareComponentUnbindable(ComponentName(application, "androidx.room.MultiInstanceInvalidationService"))
         ConfigBuilderTestEnv.reset()
         TailcatTools.runner = tools
+        // A refused save is logged; the core's logger is not loaded here.
+        Logs.sink = {}
         // test.shared runs under test.ssh's UID.
         PackageCache.packageMap = mapOf("test.ssh" to 10001, "test.term" to 10003, "test.shared" to 10001)
         PackageCache.installedApps = emptyMap()
@@ -84,6 +88,7 @@ class TailcatSettingsActivityTest {
     fun tearDown() {
         if (::controller.isInitialized) controller.pause().stop().destroy()
         TailcatTools.runner = originalRunner
+        Logs.sink = logSink
     }
 
     @Test
@@ -309,9 +314,11 @@ class TailcatSettingsActivityTest {
 
     private fun save() = controller.get().save()
 
-    private fun awaitSnackbar(text: String) = await("the message \"$text\"") {
-        controller.get().findViewById<TextView>(com.google.android.material.R.id.snackbar_text)?.text?.toString() == text
-    }
+    private fun awaitSnackbar(text: String) = runCatching {
+        await("the message \"$text\"") { shown() == text }
+    }.getOrElse { throw AssertionError("message: ${shown()}, finishing: ${controller.get().isFinishing}, profiles: ${tailcatProfiles().size}", it) }
+
+    private fun shown() = controller.get().findViewById<TextView>(com.google.android.material.R.id.snackbar_text)?.text?.toString()
 
     private fun idle() = shadowOf(Looper.getMainLooper()).idle()
 

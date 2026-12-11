@@ -122,6 +122,8 @@ class ChainSettingsActivity : ProfileEditorActivity<ChainBean>(R.xml.name_prefer
     // draft: Save stores the hops on screen.
     override fun loaded(bean: ChainBean) {
         lifecycleScope.launch {
+            // The draft shows right after this; restored, it may hold hops picked before.
+            snapshotFlow { ready }.first { it }
             val hops = ids(value(HOPS).orEmpty())
             val read = withContext(Dispatchers.IO) { ProfileManager.getProfiles(hops) } ?: return@launch
             read.forEach { profiles[it.id] = it }
