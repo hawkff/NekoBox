@@ -1,273 +1,158 @@
 package xyz.nekobyte.nekobox.ui.profile
 
-import android.os.Bundle
-import androidx.preference.EditTextPreference
-import androidx.preference.PreferenceCategory
-import androidx.preference.PreferenceFragmentCompat
-import androidx.preference.SwitchPreference
 import xyz.nekobyte.nekobox.Key
 import xyz.nekobyte.nekobox.R
-import xyz.nekobyte.nekobox.database.preference.EditTextPreferenceModifiers
+import xyz.nekobyte.nekobox.fmt.AbstractBean
 import xyz.nekobyte.nekobox.fmt.http.HttpBean
 import xyz.nekobyte.nekobox.fmt.trojan.TrojanBean
 import xyz.nekobyte.nekobox.fmt.v2ray.StandardV2RayBean
 import xyz.nekobyte.nekobox.fmt.v2ray.VMessBean
-import xyz.nekobyte.nekobox.proxy.PreferenceBinding
-import xyz.nekobyte.nekobox.proxy.PreferenceBindingManager
-import xyz.nekobyte.nekobox.proxy.Type
-import xyz.nekobyte.nekobox.ui.ChoicePreference
+import xyz.nekobyte.nekobox.ui.compose.FieldKind
+import xyz.nekobyte.nekobox.ui.compose.ProfileEditorActivity
+import xyz.nekobyte.nekobox.ui.compose.ProfileField
+import xyz.nekobyte.nekobox.ui.compose.numberField
+import xyz.nekobyte.nekobox.ui.compose.serverFields
+import xyz.nekobyte.nekobox.ui.compose.switchField
+import xyz.nekobyte.nekobox.ui.compose.textField
 
-abstract class StandardV2RaySettingsActivity : ProfileSettingsActivity<StandardV2RayBean>() {
+/** The editor of HTTP, VMess, VLESS and Trojan profiles, which share one schema; each shows the rows it has. */
+abstract class StandardV2RaySettingsActivity : ProfileEditorActivity<StandardV2RayBean>(R.xml.standard_v2ray_preferences) {
 
-    var tmpBean: StandardV2RayBean? = null
+    private enum class Kind { HTTP, VMESS, VLESS, TROJAN }
 
-    private val pbm = PreferenceBindingManager()
-    private val name = pbm.add(PreferenceBinding(Type.Text, "name"))
-    private val serverAddress = pbm.add(PreferenceBinding(Type.Text, "serverAddress"))
-    private val serverPort = pbm.add(PreferenceBinding(Type.TextToInt, "serverPort"))
-    private val uuid = pbm.add(PreferenceBinding(Type.Text, "uuid"))
-    private val username = pbm.add(PreferenceBinding(Type.Text, "username"))
-    private val password = pbm.add(PreferenceBinding(Type.Text, "password"))
-    private val alterId = pbm.add(PreferenceBinding(Type.TextToInt, "alterId"))
-    private val encryption = pbm.add(PreferenceBinding(Type.Text, "encryption"))
-    private val type = pbm.add(PreferenceBinding(Type.Text, "type"))
-    private val host = pbm.add(PreferenceBinding(Type.Text, "host"))
-    private val path = pbm.add(PreferenceBinding(Type.Text, "path"))
-    private val packetEncoding = pbm.add(PreferenceBinding(Type.TextToInt, "packetEncoding"))
-    private val wsMaxEarlyData = pbm.add(PreferenceBinding(Type.TextToInt, "wsMaxEarlyData"))
-    private val earlyDataHeaderName = pbm.add(PreferenceBinding(Type.Text, "earlyDataHeaderName"))
-    private val security = pbm.add(PreferenceBinding(Type.Text, "security"))
-    private val sni = pbm.add(PreferenceBinding(Type.Text, "sni"))
-    private val alpn = pbm.add(PreferenceBinding(Type.Text, "alpn"))
-    private val certificates = pbm.add(PreferenceBinding(Type.Text, "certificates"))
-    private val pinnedPeerCertSha256 = pbm.add(PreferenceBinding(Type.Text, "pinnedPeerCertSha256"))
-    private val verifyPeerCertByName = pbm.add(PreferenceBinding(Type.Text, "verifyPeerCertByName"))
-    private val allowInsecure = pbm.add(PreferenceBinding(Type.Bool, "allowInsecure"))
-    private val tlsFragment = pbm.add(PreferenceBinding(Type.Bool, "tlsFragment"))
-    private val utlsFingerprint = pbm.add(PreferenceBinding(Type.Text, "utlsFingerprint"))
-    private val realityPubKey = pbm.add(PreferenceBinding(Type.Text, "realityPubKey"))
-    private val realityShortId = pbm.add(PreferenceBinding(Type.Text, "realityShortId"))
+    private var kind = Kind.VMESS
 
-    private val enableECH = pbm.add(PreferenceBinding(Type.Bool, "enableECH"))
-    private val echConfig = pbm.add(PreferenceBinding(Type.Text, "echConfig"))
+    // A field of one kind of bean, given only for a bean of that kind.
+    @Suppress("UNCHECKED_CAST")
+    private fun <T : StandardV2RayBean> ProfileField<T>.ofAny() = this as ProfileField<StandardV2RayBean>
 
-    private val enableMux = pbm.add(PreferenceBinding(Type.Bool, "enableMux"))
-    private val muxPadding = pbm.add(PreferenceBinding(Type.Bool, "muxPadding"))
-    private val muxType = pbm.add(PreferenceBinding(Type.TextToInt, "muxType"))
-    private val muxConcurrency = pbm.add(PreferenceBinding(Type.TextToInt, "muxConcurrency"))
-    private val muxMode = pbm.add(PreferenceBinding(Type.TextToInt, "muxMode"))
-    private val muxMaxConnections = pbm.add(PreferenceBinding(Type.TextToInt, "muxMaxConnections"))
-    private val muxMinStreams = pbm.add(PreferenceBinding(Type.TextToInt, "muxMinStreams"))
-    private val muxBrutal = pbm.add(PreferenceBinding(Type.Bool, "muxBrutal"))
-    private val muxBrutalUpMbps = pbm.add(PreferenceBinding(Type.TextToInt, "muxBrutalUpMbps"))
-    private val muxBrutalDownMbps = pbm.add(PreferenceBinding(Type.TextToInt, "muxBrutalDownMbps"))
-
-    private val xhttpMode = pbm.add(PreferenceBinding(Type.Text, "xhttpMode"))
-    private val xhttpExtra = pbm.add(PreferenceBinding(Type.Text, "xhttpExtra"))
-    private val vlessEncryption = pbm.add(PreferenceBinding(Type.Text, "vlessEncryption"))
-
-    // KCP
-    private val mKcpSeed = pbm.add(PreferenceBinding(Type.Text, "mKcpSeed"))
-    private val headerType = pbm.add(PreferenceBinding(Type.Text, "headerType"))
-    private val kcpMtu = pbm.add(PreferenceBinding(Type.TextToInt, "kcpMtu"))
-    private val kcpTti = pbm.add(PreferenceBinding(Type.TextToInt, "kcpTti"))
-    private val kcpCwndMultiplier = pbm.add(PreferenceBinding(Type.TextToInt, "kcpCwndMultiplier"))
-    private val kcpLegacy = pbm.add(PreferenceBinding(Type.Bool, "kcpLegacy"))
-
-    override fun StandardV2RayBean.init() {
-        if (this is TrojanBean) {
-            this@StandardV2RaySettingsActivity.uuid.fieldName = "password"
-            this@StandardV2RaySettingsActivity.password.disable = true
+    override fun fields(bean: StandardV2RayBean): List<ProfileField<StandardV2RayBean>> {
+        kind = when {
+            bean is HttpBean -> Kind.HTTP
+            bean is TrojanBean -> Kind.TROJAN
+            bean.isVLESS -> Kind.VLESS
+            else -> Kind.VMESS
         }
+        val credentials = when (bean) {
+            is HttpBean -> listOf(textField("username", HttpBean::username).ofAny(), textField("password", HttpBean::password, secret = true).ofAny())
 
-        tmpBean = this // copy bean
-        pbm.writeToCacheAll(this)
+            // Trojan's password is under the user ID's row.
+            is TrojanBean -> listOf(textField("uuid", TrojanBean::password, secret = true).ofAny())
+
+            is VMessBean -> listOf(textField("uuid", StandardV2RayBean::uuid, secret = true), numberField("alterId", VMessBean::alterId, FieldKind.DIGITS).ofAny())
+
+            else -> listOf(textField("uuid", StandardV2RayBean::uuid, secret = true))
+        }
+        return serverFields("name") + credentials + listOf(
+            textField("encryption", StandardV2RayBean::encryption),
+            textField("vlessEncryption", StandardV2RayBean::vlessEncryption),
+            numberField("packetEncoding", StandardV2RayBean::packetEncoding),
+            textField("type", StandardV2RayBean::type),
+            textField("host", StandardV2RayBean::host),
+            textField("path", StandardV2RayBean::path),
+            textField("headerType", StandardV2RayBean::headerType),
+            numberField("kcpCwndMultiplier", StandardV2RayBean::kcpCwndMultiplier),
+            textField("mKcpSeed", StandardV2RayBean::mKcpSeed, secret = true),
+            numberField("kcpMtu", StandardV2RayBean::kcpMtu),
+            numberField("kcpTti", StandardV2RayBean::kcpTti),
+            switchField("kcpLegacy", StandardV2RayBean::kcpLegacy),
+            textField("security", StandardV2RayBean::security),
+            numberField("wsMaxEarlyData", StandardV2RayBean::wsMaxEarlyData),
+            textField("earlyDataHeaderName", StandardV2RayBean::earlyDataHeaderName),
+            textField("xhttpMode", StandardV2RayBean::xhttpMode),
+            // Its headers can carry a credential.
+            textField("xhttpExtra", StandardV2RayBean::xhttpExtra, secret = true, lines = 2),
+            textField("sni", StandardV2RayBean::sni),
+            textField("alpn", StandardV2RayBean::alpn),
+            textField("certificates", StandardV2RayBean::certificates, lines = 2),
+            textField("pinnedPeerCertSha256", StandardV2RayBean::pinnedPeerCertSha256),
+            textField("verifyPeerCertByName", StandardV2RayBean::verifyPeerCertByName),
+            switchField("allowInsecure", StandardV2RayBean::allowInsecure),
+            switchField("tlsFragment", StandardV2RayBean::tlsFragment),
+            textField("utlsFingerprint", StandardV2RayBean::utlsFingerprint),
+            textField("realityPubKey", StandardV2RayBean::realityPubKey),
+            textField("realityShortId", StandardV2RayBean::realityShortId),
+            switchField("enableMux", StandardV2RayBean::enableMux),
+            numberField("muxType", StandardV2RayBean::muxType),
+            numberField("muxMode", StandardV2RayBean::muxMode),
+            numberField("muxConcurrency", StandardV2RayBean::muxConcurrency),
+            numberField("muxMaxConnections", StandardV2RayBean::muxMaxConnections),
+            numberField("muxMinStreams", StandardV2RayBean::muxMinStreams),
+            switchField("muxPadding", StandardV2RayBean::muxPadding),
+            switchField("muxBrutal", StandardV2RayBean::muxBrutal),
+            numberField("muxBrutalUpMbps", StandardV2RayBean::muxBrutalUpMbps),
+            numberField("muxBrutalDownMbps", StandardV2RayBean::muxBrutalDownMbps),
+            switchField("enableECH", StandardV2RayBean::enableECH),
+            textField("echConfig", StandardV2RayBean::echConfig, lines = 2),
+        )
     }
 
-    override fun StandardV2RayBean.serialize() {
-        pbm.fromCacheAll(this)
-    }
+    // VLESS is a VMess profile whose Alter ID is -1: one is not edited as the other.
+    override fun kindOf(bean: AbstractBean) = if (bean is VMessBean && bean.isVLESS) "VLESS" else super.kindOf(bean)
 
-    private lateinit var securityCategory: PreferenceCategory
-    private lateinit var tlsCamouflageCategory: PreferenceCategory
-    private lateinit var wsCategory: PreferenceCategory
-    private lateinit var xhttpCategory: PreferenceCategory
-    private lateinit var echCategory: PreferenceCategory
+    override val foldedCategories = setOf(Key.SERVER_WS_CATEGORY, "serverMuxCategory", Key.SERVER_ECH_CATEORY)
 
-    override fun PreferenceFragmentCompat.createPreferences(savedInstanceState: Bundle?, rootKey: String?) {
-        addPreferencesFromResource(R.xml.standard_v2ray_preferences)
-        pbm.setPreferenceFragment(this)
-        securityCategory = findPreference(Key.SERVER_SECURITY_CATEGORY)!!
-        tlsCamouflageCategory = findPreference(Key.SERVER_TLS_CAMOUFLAGE_CATEGORY)!!
-        echCategory = findPreference(Key.SERVER_ECH_CATEORY)!!
-        wsCategory = findPreference(Key.SERVER_WS_CATEGORY)!!
-        xhttpCategory = findPreference("serverXhttpCategory")!!
+    override fun shows(key: String, values: Map<String, String>): Boolean {
+        val network = values["type"]
+        return when (key) {
+            "type" -> kind != Kind.HTTP
 
-        // vmess/vless/http/trojan
-        val isHttp = tmpBean is HttpBean
-        val isVmess = tmpBean is VMessBean && tmpBean?.isVLESS == false
-        val isVless = tmpBean?.isVLESS == true
+            "encryption", "packetEncoding" -> kind == Kind.VMESS || kind == Kind.VLESS
 
-        serverPort.preference.apply {
-            this as EditTextPreference
-            setOnBindEditTextListener(EditTextPreferenceModifiers.Port)
-        }
+            "alterId" -> kind == Kind.VMESS
 
-        alterId.preference.apply {
-            this as EditTextPreference
-            setOnBindEditTextListener(EditTextPreferenceModifiers.Port)
-        }
+            "vlessEncryption" -> kind == Kind.VLESS
 
-        uuid.preference.summaryProvider = PasswordSummaryProvider
+            // The transport's rows, for the transport picked.
+            "host" -> network in setOf("http", "ws", "httpupgrade", "xhttp")
 
-        type.preference.isVisible = !isHttp
-        uuid.preference.isVisible = !isHttp
-        packetEncoding.preference.isVisible = isVmess || isVless
-        alterId.preference.isVisible = isVmess
-        encryption.preference.isVisible = isVmess || isVless
-        vlessEncryption.preference.isVisible = isVless
-        username.preference.isVisible = isHttp
-        password.preference.isVisible = isHttp
+            "path" -> network in setOf("http", "ws", "grpc", "httpupgrade", "xhttp")
 
-        if (tmpBean is TrojanBean) {
-            uuid.preference.title = resources.getString(R.string.password)
-        }
+            "headerType", "kcpCwndMultiplier", "mKcpSeed", "kcpMtu", "kcpTti", "kcpLegacy" -> network == "kcp"
 
-        encryption.preference.apply {
-            this as ChoicePreference
-            if (isVless) {
-                title = resources.getString(R.string.xtls_flow)
-                setIcon(R.drawable.ic_stream)
-                setEntries(R.array.xtls_flow_value)
-                setEntryValues(R.array.xtls_flow_value)
-            } else {
-                setEntries(R.array.vmess_encryption_entry)
-                setEntryValues(R.array.vmess_encryption_value)
-            }
-        }
+            "wsMaxEarlyData", "earlyDataHeaderName" -> network == "ws"
 
-        // menu with listener
+            "xhttpMode", "xhttpExtra" -> network == "xhttp"
 
-        type.preference.apply {
-            updateView(type.readStringFromCache())
-            this as ChoicePreference
-            setOnPreferenceChangeListener { _, newValue ->
-                updateView(newValue as String)
-                true
-            }
-        }
+            // TLS's rows, with TLS.
+            "sni", "alpn", "certificates", "pinnedPeerCertSha256", "verifyPeerCertByName", "allowInsecure", "tlsFragment",
+            "utlsFingerprint", "realityPubKey", "realityShortId", "enableECH", "echConfig",
+            -> "tls" in values["security"].orEmpty()
 
-        security.preference.apply {
-            updateTls(security.readStringFromCache())
-            this as ChoicePreference
-            setOnPreferenceChangeListener { _, newValue ->
-                updateTls(newValue as String)
-                true
-            }
-        }
-
-        // Mux mode visibility control
-        muxMode.preference.apply {
-            updateMuxMode(muxMode.readIntFromCache())
-            this as ChoicePreference
-            setOnPreferenceChangeListener { _, newValue ->
-                updateMuxMode((newValue as String).toInt())
-                true
-            }
-        }
-
-        muxBrutal.preference.apply {
-            updateMuxBrutal(muxBrutal.readBoolFromCache())
-            this as SwitchPreference
-            setOnPreferenceChangeListener { _, newValue ->
-                updateMuxBrutal(newValue as Boolean)
-                true
-            }
+            else -> showsMux(key, values)
         }
     }
 
-    private fun updateMuxBrutal(enabled: Boolean) {
-        muxBrutalUpMbps.preference.isVisible = enabled
-        muxBrutalDownMbps.preference.isVisible = enabled
-    }
+    override fun label(key: String, values: Map<String, String>): String? {
+        val network = values["type"]
+        return when (key) {
+            "uuid" -> if (kind == Kind.TROJAN) getString(R.string.password) else null
 
-    private fun updateMuxMode(mode: Int) {
-        // mode 0: max_streams mode - show muxConcurrency, hide muxMaxConnections/muxMinStreams
-        // mode 1: connections mode - hide muxConcurrency, show muxMaxConnections/muxMinStreams
-        val isMaxStreamsMode = mode == 0
-        muxConcurrency.preference.isVisible = isMaxStreamsMode
-        muxMaxConnections.preference.isVisible = !isMaxStreamsMode
-        muxMinStreams.preference.isVisible = !isMaxStreamsMode
-    }
+            "encryption" -> if (kind == Kind.VLESS) getString(R.string.xtls_flow) else null
 
-    private fun updateView(network: String) {
-        host.preference.isVisible = false
-        path.preference.isVisible = false
-        mKcpSeed.preference.isVisible = false
-        headerType.preference.isVisible = false
-        kcpMtu.preference.isVisible = false
-        kcpTti.preference.isVisible = false
-        kcpCwndMultiplier.preference.isVisible = false
-        kcpLegacy.preference.isVisible = false
-        wsCategory.isVisible = false
-        xhttpCategory.isVisible = false
-
-        when (network) {
-            "tcp" -> {
-                host.preference.setTitle(R.string.http_host)
-                path.preference.setTitle(R.string.http_path)
+            "host" -> when (network) {
+                "ws" -> getString(R.string.ws_host)
+                "httpupgrade" -> getString(R.string.http_upgrade_host)
+                "xhttp" -> getString(R.string.xhttp_host)
+                else -> getString(R.string.http_host)
             }
 
-            "kcp" -> {
-                mKcpSeed.preference.isVisible = true
-                headerType.preference.isVisible = true
-                kcpMtu.preference.isVisible = true
-                kcpTti.preference.isVisible = true
-                kcpCwndMultiplier.preference.isVisible = true
-                kcpLegacy.preference.isVisible = true
+            "path" -> when (network) {
+                "ws" -> getString(R.string.ws_path)
+                "grpc" -> getString(R.string.grpc_service_name)
+                "httpupgrade" -> getString(R.string.http_upgrade_path)
+                "xhttp" -> getString(R.string.xhttp_path)
+                else -> getString(R.string.http_path)
             }
 
-            "http" -> {
-                host.preference.setTitle(R.string.http_host)
-                path.preference.setTitle(R.string.http_path)
-                host.preference.isVisible = true
-                path.preference.isVisible = true
-            }
-
-            "ws" -> {
-                host.preference.setTitle(R.string.ws_host)
-                path.preference.setTitle(R.string.ws_path)
-                host.preference.isVisible = true
-                path.preference.isVisible = true
-                wsCategory.isVisible = true
-            }
-
-            "grpc" -> {
-                path.preference.setTitle(R.string.grpc_service_name)
-                path.preference.isVisible = true
-            }
-
-            "httpupgrade" -> {
-                host.preference.setTitle(R.string.http_upgrade_host)
-                path.preference.setTitle(R.string.http_upgrade_path)
-                host.preference.isVisible = true
-                path.preference.isVisible = true
-            }
-
-            "xhttp" -> {
-                host.preference.setTitle(R.string.xhttp_host)
-                path.preference.setTitle(R.string.xhttp_path)
-                host.preference.isVisible = true
-                path.preference.isVisible = true
-                xhttpCategory.isVisible = true
-            }
+            else -> null
         }
     }
 
-    private fun updateTls(tls: String) {
-        val isTLS = "tls" in tls
-        securityCategory.isVisible = isTLS
-        tlsCamouflageCategory.isVisible = isTLS
-        echCategory.isVisible = isTLS
+    // VLESS's flow in place of VMess's encryption.
+    override fun choices(key: String, values: Map<String, String>) = if (key == "encryption" && kind == Kind.VLESS) {
+        resources.getStringArray(R.array.xtls_flow_value).map { it to it }
+    } else {
+        null
     }
 }
