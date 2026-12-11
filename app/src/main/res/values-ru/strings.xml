@@ -430,7 +430,6 @@
 <string name="theme">Тема</string>
 <string name="tile_title">Переключатель</string>
 <string name="tls_camouflage_settings">Настройки защиты TLS</string>
-<string name="tools_network">Сеть</string>
 <string name="traffic_sniffing">Сниффинг трафика</string>
 <string name="tuic_congestion_controller">Контроллер перегрузки</string>
 <string name="tuic_disable_sni">Отключить SNI</string>
@@ -1258,6 +1257,11 @@
 <string name="utls_randomized">Рандомизированный</string>
     <string name="menu_home">Главная</string>
     <string name="menu_api">Локальный API</string>
+    <string name="settings_local_api_summary">Управление NekoBox из приложений на этом устройстве</string>
+    <string name="diagnostics">Диагностика</string>
+    <string name="diagnostics_connections_summary">Текущие соединения через NekoBox</string>
+    <string name="diagnostics_logs_summary">Что сообщают приложение и ядро</string>
+    <string name="drawer_networks">Сети</string>
     <string name="night_mode_dark">Тёмный</string>
     <string name="night_mode_light">Светлый</string>
     <string name="night_mode_battery">Тёмный при экономии заряда</string>

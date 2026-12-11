@@ -306,7 +306,6 @@
     <string name="stun_test">کشف رفتار NAT</string>
     <string name="stun_test_summary">تعیین رفتار NAT و رفتار فیلتر NAT تعریف‌شده در RFC 3478 با استفاده از STUN.</string>
     <string name="nat_stun_server_hint">سرور STUN</string>
-    <string name="tools_network">شبکه</string>
     <string name="mtu" translatable="false">MTU</string>
 
     <string name="backup">پشتیبان‌گیری</string>

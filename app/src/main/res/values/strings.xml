@@ -804,7 +804,6 @@
     <string name="nat_filtering_endpoint">Any host can send to the public port</string>
     <string name="nat_filtering_address">Only hosts this device sent to can reply</string>
     <string name="nat_filtering_address_port">Only the address and port this device sent to can reply</string>
-    <string name="tools_network">Network</string>
     <string name="mtu" translatable="false">MTU</string>
 
     <string name="backup">Backup</string>
@@ -1288,6 +1287,11 @@
     <string name="utls_randomized">Randomized</string>
     <string name="menu_home">Home</string>
     <string name="menu_api">Local API</string>
+    <string name="settings_local_api_summary">Let apps on this device control NekoBox</string>
+    <string name="diagnostics">Diagnostics</string>
+    <string name="diagnostics_connections_summary">Live connections through NekoBox</string>
+    <string name="diagnostics_logs_summary">What the app and the core report</string>
+    <string name="drawer_networks">Networks</string>
     <string name="night_mode_dark">Dark</string>
     <string name="night_mode_light">Light</string>
     <string name="night_mode_battery">Dark with Battery Saver</string>

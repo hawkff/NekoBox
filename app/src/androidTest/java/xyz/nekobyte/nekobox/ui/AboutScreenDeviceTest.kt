@@ -16,8 +16,10 @@ import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertHasClickAction
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasContentDescription
+import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.v2.createEmptyComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
@@ -79,7 +81,7 @@ class AboutScreenDeviceTest {
     }
 
     private fun about(block: (ActivityScenario<MainActivity>) -> Unit) = ActivityScenario.launch(MainActivity::class.java).use { scenario ->
-        scenario.onActivity { it.displayFragmentWithId(R.id.nav_about) }
+        scenario.onActivity { it.show(Destination.About) }
         compose.waitForIdle()
         block(scenario)
     }
@@ -122,16 +124,18 @@ class AboutScreenDeviceTest {
         compose.onNodeWithContentDescription(context.getString(R.string.open_menu)).assertHasClickAction().performClick()
         compose.waitForIdle()
         instrumentation.waitForIdleSync()
-        scenario.onActivity { assertTrue("the drawer opens", it.binding.drawerLayout.isOpen) }
+        scenario.onActivity { assertTrue("the drawer opens", it.drawerOpen) }
         // Back closes the drawer first, and leaves About on show.
         scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }
+        compose.waitForIdle()
         instrumentation.waitForIdleSync()
         Thread.sleep(500)
         scenario.onActivity {
-            assertFalse(it.binding.drawerLayout.isOpen)
+            assertFalse(it.drawerOpen)
             assertTrue(it.currentScreen() is AboutFragment)
         }
         scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }
+        compose.waitForIdle()
         instrumentation.waitForIdleSync()
         Thread.sleep(500)
         scenario.onActivity { assertTrue("Back goes Home", it.currentScreen() is ConfigurationFragment) }
@@ -147,7 +151,7 @@ class AboutScreenDeviceTest {
             compose.onNodeWithTag(ABOUT_CAT).assertIsDisplayed()
             val cat = compose.onNodeWithTag(ABOUT_CAT).fetchSemanticsNode().boundsInWindow
             scenario.onActivity {
-                val button = it.findViewById<View>(R.id.fab)
+                val button = it.findViewById<View>(R.id.orb_anchor)
                 assertTrue("the connect button shows", button.isShown)
                 val top = IntArray(2).also { at -> button.getLocationInWindow(at) }[1]
                 assertTrue("the cat ends at ${cat.bottom}, under the button at $top", cat.bottom <= top)
@@ -192,14 +196,17 @@ class AboutScreenDeviceTest {
         scenario.recreate()
         compose.waitForIdle()
         instrumentation.waitForIdleSync()
+        var statusBar = 0
         scenario.onActivity {
             assertTrue(it.currentScreen() is AboutFragment)
-            val statusBar = ViewCompat.getRootWindowInsets(it.window.decorView)!!.getInsets(WindowInsetsCompat.Type.systemBars()).top
-            assertTrue(statusBar > 0)
-            // Without a header the drawer's list keeps the status bar clear by its top padding.
-            val list = it.navigation.getChildAt(0)
-            assertEquals("the drawer's list top padding", statusBar, list.paddingTop)
+            statusBar = ViewCompat.getRootWindowInsets(it.window.decorView)!!.getInsets(WindowInsetsCompat.Type.systemBars()).top
+            it.openDrawer()
         }
+        assertTrue(statusBar > 0)
+        compose.waitForIdle()
+        // The drawer's first item starts below the status bar.
+        val first = compose.onAllNodes(hasAnyAncestor(hasTestTag(DRAWER)) and hasClickAction())[0].fetchSemanticsNode().boundsInWindow.top
+        assertTrue("the drawer's first item at $first is under the status bar of $statusBar", first >= statusBar)
     }
 
     /** Connected, the stats bar shows under the connect button; scrolled to its end without hiding it, the page ends above both. */
@@ -214,8 +221,8 @@ class AboutScreenDeviceTest {
                 instrumentation.waitForIdleSync()
                 Thread.sleep(1500)
                 DataStore.serviceState = BaseService.State.Connected
-                for (screen in listOf(R.id.nav_settings, R.id.nav_configuration, R.id.nav_about)) {
-                    scenario.onActivity { it.displayFragmentWithId(screen) }
+                for (screen in listOf(Destination.Settings, Destination.Home, Destination.About)) {
+                    scenario.onActivity { it.show(screen) }
                     compose.waitForIdle()
                     instrumentation.waitForIdleSync()
                     Thread.sleep(1000)
@@ -225,13 +232,10 @@ class AboutScreenDeviceTest {
                 compose.waitForIdle()
                 compose.onNodeWithTag(ABOUT_CAT).assertIsDisplayed()
                 val cat = compose.onNodeWithTag(ABOUT_CAT).fetchSemanticsNode().boundsInWindow
-                scenario.onActivity {
-                    val bar = it.findViewById<View>(R.id.stats)
-                    assertTrue("the stats bar shows", bar.isShown && bar.translationY == 0f)
-                    for (view in listOf(bar, it.findViewById<View>(R.id.fab))) {
-                        val top = IntArray(2).also { at -> view.getLocationInWindow(at) }[1]
-                        assertTrue("the cat ends at ${cat.bottom}, under ${it.resources.getResourceEntryName(view.id)} at $top", cat.bottom <= top)
-                    }
+                scenario.onActivity { assertTrue("the stats bar shows", !it.bottomRoom.statsHidden && it.bottomRoom.statsSlide == 0f) }
+                for (tag in listOf(STATS, ORB)) {
+                    val top = compose.onNodeWithTag(tag, useUnmergedTree = true).fetchSemanticsNode().boundsInWindow.top
+                    assertTrue("the cat ends at ${cat.bottom}, under $tag at $top", cat.bottom <= top)
                 }
             }
         } finally {
@@ -248,36 +252,37 @@ class AboutScreenDeviceTest {
         try {
             for (glass in listOf(false, true)) {
                 DataStore.liquidGlass = glass
-                about { scenario ->
-                    val page = compose.onNodeWithTag(ABOUT_PAGE).fetchSemanticsNode().boundsInWindow
-                    compose.onNodeWithText(context.getString(R.string.menu_about)).assertIsDisplayed()
-                    if (!glass) {
-                        val bar = compose.onNodeWithTag(APP_BAR).fetchSemanticsNode().boundsInWindow
-                        assertEquals("the page starts below the bar", bar.bottom, page.top)
-                        return@about
-                    }
-                    // The page fills the screen from the top, and its first line starts below the bar.
-                    assertEquals(0f, page.top)
-                    val bar = compose.onNodeWithTag(GLASS_BAR).fetchSemanticsNode().boundsInWindow
-                    val fade = context.resources.getDimension(R.dimen.glass_edge_fade)
-                    val name = context.getString(R.string.app_name)
-                    val before = compose.onNodeWithText(name).fetchSemanticsNode().boundsInWindow
-                    assertTrue("the title at ${before.top} sits under the bar ending at ${bar.bottom}", before.top >= bar.bottom - fade)
-                    // The glass of the connect button and the stats bar (View glass) shows the page: on Android 13+ its frosted copy is made again as the page moves.
-                    var made = 0L
-                    scenario.onActivity { made = it.binding.fragmentHolder.backdrop.frost?.made ?: 0L }
-                    compose.onNodeWithTag(ABOUT_PAGE).performTouchInput { swipeUp() }
-                    compose.waitForIdle()
-                    instrumentation.waitForIdleSync()
-                    // The page moved up beneath the floating bar, which stays.
-                    val after = compose.onNodeWithText(name).fetchSemanticsNode().boundsInWindow
-                    assertTrue("the title moved from ${before.top} to ${after.top}, under the bar ending at ${bar.bottom}", after.top < before.top && after.top < bar.bottom)
-                    compose.onNodeWithTag(GLASS_BAR).assertIsDisplayed()
-                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                        scenario.onActivity {
-                            val frost = it.binding.fragmentHolder.backdrop.frost
-                            assertTrue("the connect button's glass did not frost the page", frost != null)
-                            assertTrue("the frost was not made again while About scrolled", frost!!.made > made)
+                GlassRecordings().use { recordings ->
+                    about { scenario ->
+                        val page = compose.onNodeWithTag(ABOUT_PAGE).fetchSemanticsNode().boundsInWindow
+                        compose.onNodeWithText(context.getString(R.string.menu_about)).assertIsDisplayed()
+                        if (!glass) {
+                            val bar = compose.onNodeWithTag(APP_BAR).fetchSemanticsNode().boundsInWindow
+                            assertEquals("the page starts below the bar", bar.bottom, page.top)
+                            return@about
+                        }
+                        // The page fills the screen from the top, and its first line starts below the bar.
+                        assertEquals(0f, page.top)
+                        val bar = compose.onNodeWithTag(GLASS_BAR).fetchSemanticsNode().boundsInWindow
+                        val fade = context.resources.getDimension(R.dimen.glass_edge_fade)
+                        val name = context.getString(R.string.app_name)
+                        val before = compose.onNodeWithText(name).fetchSemanticsNode().boundsInWindow
+                        assertTrue("the title at ${before.top} sits under the bar ending at ${bar.bottom}", before.top >= bar.bottom - fade)
+                        compose.onNodeWithTag(ABOUT_PAGE).performTouchInput { swipeUp() }
+                        compose.waitForIdle()
+                        instrumentation.waitForIdleSync()
+                        // The page moved up beneath the floating bar, which stays.
+                        val after = compose.onNodeWithText(name).fetchSemanticsNode().boundsInWindow
+                        assertTrue("the title moved from ${before.top} to ${after.top}, under the bar ending at ${bar.bottom}", after.top < before.top && after.top < bar.bottom)
+                        compose.onNodeWithTag(GLASS_BAR).assertIsDisplayed()
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                            scenario.onActivity {
+                                val frost = it.shellGlass?.frost
+                                // On Android 13+ About records the window's glass, which the connect button shows too.
+                                assertTrue("the window's glass did not frost the page", frost != null)
+                                assertTrue("About did not record the window's glass", recordings[Destination.About] > 0L)
+                                assertTrue("the frost does not reach the connect button", frost!!.bottomFrom.isFinite())
+                            }
                         }
                     }
                 }

@@ -10,4 +10,19 @@
     <item name="action_paste_proxies" type="id" />
     <item name="action_mullvad_proxies" type="id" />
     <item name="action_new_proxy_list" type="id" />
+    <!-- The view that holds each main-window destination's fragment (ui/Destination). -->
+    <item name="destination_home" type="id" />
+    <item name="destination_proxies" type="id" />
+    <item name="destination_groups" type="id" />
+    <item name="destination_routing" type="id" />
+    <item name="destination_tailscale" type="id" />
+    <item name="destination_tailcat" type="id" />
+    <item name="destination_nebula" type="id" />
+    <item name="destination_diagnostics" type="id" />
+    <item name="destination_connections" type="id" />
+    <item name="destination_logs" type="id" />
+    <item name="destination_backup" type="id" />
+    <item name="destination_settings" type="id" />
+    <item name="destination_local_api" type="id" />
+    <item name="destination_about" type="id" />
 </resources>

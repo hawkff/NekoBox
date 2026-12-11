@@ -6,6 +6,8 @@ import android.content.DialogInterface
 import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.os.SystemClock
 import android.provider.OpenableColumns
 import android.text.SpannableStringBuilder
@@ -27,6 +29,9 @@ import androidx.appcompat.widget.PopupMenu
 import androidx.appcompat.widget.SearchView
 import androidx.appcompat.widget.Toolbar
 import androidx.appcompat.widget.TooltipCompat
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.core.net.toUri
 import androidx.core.view.MenuCompat
 import androidx.core.view.doOnPreDraw
@@ -893,7 +898,7 @@ open class ConfigurationFragment @JvmOverloads constructor(
         val main = activity as? MainActivity ?: return@registerForActivityResult
         main.lifecycleScope.launch(Dispatchers.Main) {
             main.withResumed {
-                if (result.tailcat) main.displayFragmentWithId(R.id.nav_tailcat)
+                if (result.tailcat) main.show(Destination.Tailcat)
                 main.snackbar(resources.getQuantityString(R.plurals.added_to, result.count, result.count, result.groupName)).show()
             }
         }
@@ -1903,6 +1908,7 @@ open class ConfigurationFragment @JvmOverloads constructor(
         var groupList: ArrayList<ProxyGroup> = ArrayList()
         var groupFragments: HashMap<Long, ConfigurationGroupFragment> = HashMap()
         private var disposed = false
+        private val mainHandler = Handler(Looper.getMainLooper())
 
         fun dispose() {
             disposed = true
@@ -1955,7 +1961,9 @@ open class ConfigurationFragment @JvmOverloads constructor(
                 // An open Favorites tab stays open when its list changes.
                 if (favoritesShown && liveFavorites.isNotEmpty()) selectedGroupIndex = 0
 
-                val runFunc = if (now) activity?.let { it::runOnUiThread } else groupPager::post
+                // On the main thread whether or not the screen is in the window: a screen kept alive off screen has
+                // its view detached, where a view's post would wait for it to come back and pile up reloads.
+                val runFunc = if (now) activity?.let { it::runOnUiThread } else mainHandler::post
                 if (runFunc != null) {
                     runFunc {
                         if (!disposed) {
@@ -1967,6 +1975,8 @@ open class ConfigurationFragment @JvmOverloads constructor(
                             showEmpty()
                             if (set) groupPager.setCurrentItem(selectedGroupIndex, false)
                             if (!select) {
+                                // Once, however many reloads ran meanwhile.
+                                groupPager.unregisterOnPageChangeCallback(updateSelectedCallback)
                                 groupPager.registerOnPageChangeCallback(updateSelectedCallback)
                             }
                         }
@@ -1995,8 +2005,10 @@ open class ConfigurationFragment @JvmOverloads constructor(
 
         override suspend fun groupAdd(group: ProxyGroup) {
             if (disposed || !shows(group)) return
-            tabLayout.post {
-                if (disposed) return@post
+            // On the main queue, as reload's results are: a screen kept off screen has its tabs out of the window,
+            // where their own queue waits. A reload may have brought the group already.
+            mainHandler.post {
+                if (disposed || groupList.any { it.id == group.id }) return@post
                 groupList.add(group)
                 notifyItemInserted(groupList.size - 1)
                 updateGroupPicker()
@@ -2007,7 +2019,7 @@ open class ConfigurationFragment @JvmOverloads constructor(
 
         override suspend fun groupRemoved(groupId: Long) {
             if (disposed) return
-            tabLayout.post {
+            mainHandler.post {
                 if (disposed) return@post
                 val index = groupList.indexOfFirst { it.id == groupId }
                 if (index == -1) return@post
@@ -2021,7 +2033,7 @@ open class ConfigurationFragment @JvmOverloads constructor(
 
         override suspend fun groupUpdated(group: ProxyGroup) {
             if (disposed) return
-            tabLayout.post {
+            mainHandler.post {
                 if (disposed) return@post
                 val index = groupList.indexOfFirst { it.id == group.id }
                 if (index == -1) return@post
@@ -2109,7 +2121,15 @@ open class ConfigurationFragment @JvmOverloads constructor(
     // A sideways swipe moves between the groups, except in the profile picker and while searching.
     private fun updatePaging() {
         if (::groupPager.isInitialized) groupPager.isUserInputEnabled = !select && !searchOpen
+        searchBackStep = searchOpen
     }
+
+    // Compose state, so the main window knows ahead that Back closes the search, and its gesture previews only that.
+    private var searchBackStep by mutableStateOf(false)
+
+    override val hasBackStep get() = searchBackStep
+
+    override fun onBackPressed() = closeSearch()
 
     /** Closes the search if it is open; false when it was not. */
     fun closeSearch(): Boolean {

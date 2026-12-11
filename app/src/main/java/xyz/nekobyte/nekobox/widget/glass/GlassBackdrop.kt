@@ -10,7 +10,6 @@ import android.view.View
 import android.view.ViewGroup
 import android.widget.FrameLayout
 import androidx.annotation.RequiresApi
-import androidx.coordinatorlayout.widget.CoordinatorLayout
 
 /**
  * The content behind glass. While liquid glass is on, the container records its children into a
@@ -91,21 +90,6 @@ class GlassBackdropFrameLayout @JvmOverloads constructor(
     context: Context,
     attrs: AttributeSet? = null,
 ) : FrameLayout(context, attrs) {
-    val backdrop = GlassBackdrop(this)
-
-    override fun dispatchDraw(canvas: Canvas) = backdrop.dispatchDraw(canvas) { super.dispatchDraw(it) }
-
-    @RequiresApi(26)
-    override fun onDescendantInvalidated(child: View, target: View) {
-        super.onDescendantInvalidated(child, target)
-        backdrop.onDescendantInvalidated()
-    }
-}
-
-class GlassBackdropCoordinatorLayout @JvmOverloads constructor(
-    context: Context,
-    attrs: AttributeSet? = null,
-) : CoordinatorLayout(context, attrs) {
     val backdrop = GlassBackdrop(this)
 
     override fun dispatchDraw(canvas: Canvas) = backdrop.dispatchDraw(canvas) { super.dispatchDraw(it) }

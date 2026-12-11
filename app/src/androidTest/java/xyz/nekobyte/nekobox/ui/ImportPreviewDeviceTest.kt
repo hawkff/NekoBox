@@ -112,7 +112,7 @@ class ImportPreviewDeviceTest {
         )
         ActivityScenario.launch(MainActivity::class.java).use { scenario ->
             settle()
-            scenario.onActivity { (it.supportFragmentManager.findFragmentByTag(ConfigurationFragment::class.java.name) as ConfigurationFragment).run { onMenuItemClick(toolbar.menu.findItem(R.id.action_import_clipboard)) } }
+            scenario.onActivity { (it.currentScreen() as ConfigurationFragment).run { onMenuItemClick(toolbar.menu.findItem(R.id.action_import_clipboard)) } }
             awaitPreview()
             shoot("home-paste.png")
             compose.onNodeWithText(context.resources.getQuantityString(R.plurals.import_preview_duplicates, 2, 2)).assertExists()

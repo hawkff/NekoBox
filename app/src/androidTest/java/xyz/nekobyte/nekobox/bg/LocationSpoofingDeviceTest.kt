@@ -60,6 +60,7 @@ import xyz.nekobyte.nekobox.database.GroupManager
 import xyz.nekobyte.nekobox.database.ProfileManager
 import xyz.nekobyte.nekobox.database.ProxyGroup
 import xyz.nekobyte.nekobox.fmt.socks.SOCKSBean
+import xyz.nekobyte.nekobox.ui.Destination
 import xyz.nekobyte.nekobox.ui.MainActivity
 import xyz.nekobyte.nekobox.ui.SETTINGS_LIST
 import java.io.File
@@ -583,7 +584,7 @@ class LocationSpoofingDeviceTest {
 
     // Opens Settings, Leak protection the way the hub does, with its location spoofing rows in view.
     private fun openProtectionSettings(scenario: ActivityScenario<MainActivity>) {
-        scenario.onActivity { it.displayFragmentWithId(R.id.nav_settings) }
+        scenario.onActivity { it.show(Destination.Settings) }
         compose.onNodeWithText(context.getString(R.string.settings_protection)).performClick()
         compose.onNode(hasTestTag(SETTINGS_LIST)).performScrollToNode(hasText(context.getString(R.string.gps_spoofing_lookup)))
     }

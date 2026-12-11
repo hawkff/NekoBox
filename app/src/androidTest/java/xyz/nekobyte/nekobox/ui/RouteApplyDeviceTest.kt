@@ -173,7 +173,7 @@ class RouteApplyDeviceTest {
             await("the screen sees the VPN", 20_000) { DataStore.serviceState.connected }
             // The screen is built ahead, hidden: it shows once the transaction has run.
             scenario.onActivity {
-                it.displayFragmentWithId(R.id.nav_route)
+                it.show(Destination.Routing)
                 it.supportFragmentManager.executePendingTransactions()
             }
             compose.waitUntil(10_000) { compose.onAllNodes(hasTestTag(ROUTE_TRAFFIC)).fetchSemanticsNodes().isNotEmpty() }
@@ -248,6 +248,8 @@ class RouteApplyDeviceTest {
     private fun await(what: String, timeoutMs: Long, state: () -> String = { "" }, condition: () -> Boolean) {
         val deadline = SystemClock.elapsedRealtime() + timeoutMs
         while (!condition()) {
+            // The rule's clock drives Compose: what the shell shows comes as it catches up.
+            compose.waitForIdle()
             check(SystemClock.elapsedRealtime() < deadline) { "timed out waiting for $what ${state()}" }
             SystemClock.sleep(200)
         }

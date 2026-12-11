@@ -57,7 +57,7 @@ class RowActionsDeviceTest {
             ActivityScenario.launch(MainActivity::class.java).use { scenario ->
                 // The screen is built ahead, hidden: it shows once the transaction has run.
                 scenario.onActivity {
-                    it.displayFragmentWithId(R.id.nav_group)
+                    it.show(Destination.Groups)
                     it.supportFragmentManager.executePendingTransactions()
                 }
                 // The groups made here are the last ones: the list scrolls to them once a read has brought them (a lazy

@@ -80,7 +80,15 @@ class SettingsFragment : ComposeToolbarFragment() {
     override fun Screen(bottomRoom: Dp) {
         val context = LocalContext.current
         val pages = remember(context) { SettingsPages.registered(context) }
-        val hub = remember(context) { SettingsPages.hub(context) }
+        val localApiTitle = stringResource(R.string.menu_api)
+        val localApiSummary = stringResource(R.string.settings_local_api_summary)
+        val hub = remember(context, localApiTitle, localApiSummary) {
+            // Local API is a screen of its own: its controls act at once, they are not stored settings with a page.
+            val localApi = SettingItem(SettingKind.PAGE, LOCAL_API, localApiTitle, localApiSummary, R.drawable.ic_api, null)
+            val rows = SettingsPages.hub(context)
+            val advanced = rows.indexOfFirst { it.key == ADVANCED }.takeIf { it >= 0 } ?: rows.size
+            rows.take(advanced) + localApi + rows.drop(advanced)
+        }
         // The open page by its hub row's key; null on the hub.
         var page by rememberSaveable { mutableStateOf<String?>(null) }
         // The setting a search result opened its page at, until it has flashed.
@@ -96,6 +104,7 @@ class SettingsFragment : ComposeToolbarFragment() {
             query = null
             // Routing options are a page of the Routing screen.
             if (pageKey == ROUTING_OPTIONS) return (requireActivity() as MainActivity).showRoutingSetting(setting)
+            if (pageKey == LOCAL_API) return (requireActivity() as MainActivity).show(Destination.LocalApi)
             highlight = setting
             page = pageKey
         }
@@ -202,10 +211,14 @@ class SettingsFragment : ComposeToolbarFragment() {
         const val HUB = "hub"
         const val RESULTS = "results"
         const val EDITING = "editing"
+        const val ADVANCED = "screen_advanced"
         const val ENTER = 220
         const val EXIT = 150
     }
 }
+
+/** The Settings row of Local API, a screen of its own: its controls act at once, they are not settings of a page. */
+internal const val LOCAL_API = "local_api"
 
 /** Test tags: the list on show (hub, page or results) and the search field. */
 const val SETTINGS_LIST = "settings_list"

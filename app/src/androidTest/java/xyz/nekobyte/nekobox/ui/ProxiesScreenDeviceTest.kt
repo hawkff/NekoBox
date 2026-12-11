@@ -133,7 +133,7 @@ class ProxiesScreenDeviceTest {
             // The Proxies screen is built first, on Favorites, and stays in the background as a visit leaves it.
             scenario.onActivity { activity ->
                 home = activity.currentScreen() as ConfigurationFragment
-                activity.displayFragmentWithId(R.id.nav_proxies)
+                activity.show(Destination.Proxies)
             }
             settle()
             scenario.onActivity { activity ->
@@ -142,7 +142,7 @@ class ProxiesScreenDeviceTest {
             }
             settle()
             assertEquals("Favorites shows the tabs' layout until it has its own", GroupLayout.TWO_COLUMNS, rowType(proxies, FAVORITES_GROUP_ID))
-            scenario.onActivity { activity -> activity.displayFragmentWithId(R.id.nav_configuration) }
+            scenario.onActivity { activity -> activity.show(Destination.Home) }
             settle()
             scenario.onActivity { home.groupPager.setCurrentItem(home.adapter.groupList.indexOfFirst { it.id == FAVORITES_GROUP_ID }, false) }
             settle()
@@ -182,7 +182,7 @@ class ProxiesScreenDeviceTest {
                 assertFalse(menu.findItem(R.id.action_layout_double).isChecked)
             }
             // Back on the kept Proxies screen, Favorites shows its own layout.
-            scenario.onActivity { activity -> activity.displayFragmentWithId(R.id.nav_proxies) }
+            scenario.onActivity { activity -> activity.show(Destination.Proxies) }
             settle()
             assertEquals(GroupLayout.COMPACT, rowType(proxies, FAVORITES_GROUP_ID))
         }
@@ -208,7 +208,7 @@ class ProxiesScreenDeviceTest {
         val picked = ProfileDatabase.proxyDao.getByGroup(list).first { it.requireBean().serverAddress == "198.51.100.13" }
         ActivityScenario.launch(MainActivity::class.java).use { scenario ->
             settle()
-            scenario.onActivity { activity -> activity.displayFragmentWithId(R.id.nav_proxies) }
+            scenario.onActivity { activity -> activity.show(Destination.Proxies) }
             settle()
             lateinit var screen: ConfigurationFragment
             scenario.onActivity { activity ->
@@ -280,6 +280,8 @@ class ProxiesScreenDeviceTest {
     }
 
     private fun settle() {
+        // The rule's clock drives Compose: the shell shows a screen once it has caught up.
+        compose.waitForIdle()
         instrumentation.waitForIdleSync()
         SystemClock.sleep(1_500)
         instrumentation.waitForIdleSync()
@@ -295,7 +297,7 @@ class ProxiesScreenDeviceTest {
                 val home = activity.currentScreen() as ConfigurationFragment
                 assertTrue("Home shows the servers", serversName in tabs(home))
                 assertFalse("Home leaves the proxy list out", listName in tabs(home))
-                activity.displayFragmentWithId(R.id.nav_proxies)
+                activity.show(Destination.Proxies)
             }
             settle()
             scenario.onActivity { activity ->
@@ -316,7 +318,7 @@ class ProxiesScreenDeviceTest {
                 assertTrue("a checked proxy names its exit: $texts", texts.any { context.getString(R.string.proxies_exit, "203.0.113.77") in it })
                 // Proxy rows keep Connect and Use as exit under ⋮: the card buttons stay hidden.
                 assertTrue(list.findViewById<View>(R.id.double_column_menu).visibility == View.VISIBLE)
-                activity.displayFragmentWithId(R.id.nav_group)
+                activity.show(Destination.Groups)
                 activity.supportFragmentManager.executePendingTransactions()
             }
             settle()
@@ -368,7 +370,7 @@ class ProxiesScreenDeviceTest {
         DataStore.rememberProxyExits(ProfileDatabase.proxyDao.getByGroup(list).associate { it.id to "2001:db8::${it.id}" })
         ActivityScenario.launch(MainActivity::class.java).use { scenario ->
             settle()
-            scenario.onActivity { activity -> activity.displayFragmentWithId(R.id.nav_proxies) }
+            scenario.onActivity { activity -> activity.show(Destination.Proxies) }
             settle()
             lateinit var screen: ConfigurationFragment
             scenario.onActivity { activity ->

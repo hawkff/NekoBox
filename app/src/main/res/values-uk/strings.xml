@@ -290,7 +290,6 @@
     <string name="stun_test">Виявлення поведінки NAT</string>
     <string name="stun_test_summary">Визначити поведінку відображення NAT клієнта та поведінку фільтрації NAT, визначену в RFC 3478, за допомогою STUN.</string>
     <string name="nat_stun_server_hint">STUN-сервер</string>
-    <string name="tools_network">Мережа</string>
     <string name="mtu" translatable="false">MTU</string>
     <string name="backup">Резервне копіювання</string>
     <string name="backup_groups_and_configurations">Групи та конфігурації</string>

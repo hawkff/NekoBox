@@ -22,7 +22,6 @@ import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
-import xyz.nekobyte.nekobox.R
 import kotlin.math.roundToInt
 
 /**
@@ -44,19 +43,19 @@ class AccessibleControlsDeviceTest {
         val problems = sortedSetOf<String>()
         ActivityScenario.launch(MainActivity::class.java).use { scenario ->
             for (screen in SCREENS) {
-                scenario.onActivity { it.displayFragmentWithId(screen) }
+                scenario.onActivity { it.show(screen) }
                 settle()
                 var drawnInCompose = false
                 scenario.onActivity {
-                    walk(it.window.decorView, it.resources.getResourceEntryName(screen), problems)
+                    walk(it.window.decorView, screen.toString(), problems)
                     drawnInCompose = it.currentScreen()?.view?.let(::holdsCompose) == true
                 }
                 // Controls drawn in Compose, a whole screen or a part of one, are nodes of its semantics tree, not Views.
-                if (drawnInCompose) checkSemantics(instrumentation.targetContext.resources.getResourceEntryName(screen), problems)
+                if (drawnInCompose) checkSemantics(screen.toString(), problems)
             }
-            scenario.onActivity { it.binding.drawerLayout.open() }
+            scenario.onActivity { it.openDrawer() }
             settle()
-            scenario.onActivity { walk(it.navigation, "drawer", problems) }
+            checkSemantics("drawer", problems)
         }
         assertTrue(problems.joinToString("\n", prefix = "${problems.size} problems:\n"), problems.isEmpty())
     }
@@ -81,6 +80,8 @@ class AccessibleControlsDeviceTest {
     private fun holdsCompose(view: View): Boolean = view.isShown && (view is AbstractComposeView || (view is ViewGroup && view.children.any(::holdsCompose)))
 
     private fun settle() {
+        // The rule's clock drives Compose: the shell shows a screen once it has caught up.
+        compose.waitForIdle()
         instrumentation.waitForIdleSync()
         Thread.sleep(1200)
     }
@@ -138,19 +139,19 @@ class AccessibleControlsDeviceTest {
 
     private companion object {
         val SCREENS = listOf(
-            R.id.nav_configuration,
-            R.id.nav_group,
-            R.id.nav_route,
-            R.id.nav_tailscale,
-            R.id.nav_tailcat,
-            R.id.nav_nebula,
-            R.id.nav_settings,
-            R.id.nav_logcat,
-            R.id.nav_connections,
-            R.id.nav_tools,
-            R.id.nav_backup,
-            R.id.nav_local_api,
-            R.id.nav_about,
+            Destination.Home,
+            Destination.Groups,
+            Destination.Routing,
+            Destination.Tailscale,
+            Destination.Tailcat,
+            Destination.Nebula,
+            Destination.Settings,
+            Destination.Diagnostics,
+            Destination.Logs,
+            Destination.Connections,
+            Destination.Backup,
+            Destination.LocalApi,
+            Destination.About,
         )
     }
 }

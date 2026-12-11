@@ -143,7 +143,7 @@ Settings and routing changes report whether a reload or restart is needed. Use `
 
 Use `automation.set` to replace the network-rule list. Each rule has `kind`, `action`, and optional `ssid` and `profileId`. Kinds are `MOBILE`, `WIFI`, `SSID` and `ETHERNET`; actions are `CONNECT` and `DISCONNECT`. Enable or disable automation through `settings.set`.
 
-`ui.status` lists the available screen names. `ui.navigate` accepts one of those names. `backup` opens the Backup screen. Launch the main activity first if the API reports `ui_unavailable`. Screen navigation never opens a browser.
+`ui.status` lists the available screen names. `ui.navigate` accepts one of those names. `backup` opens the Backup screen. `diagnostics` opens Diagnostics, as `tools` still does; `connections` and `logs` open those screens inside Diagnostics, so Back returns to it. Launch the main activity first if the API reports `ui_unavailable`. Screen navigation never opens a browser.
 
 ### Rule sets, backups and external services
 
