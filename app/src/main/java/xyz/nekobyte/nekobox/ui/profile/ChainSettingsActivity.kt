@@ -41,10 +41,8 @@ import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
-import androidx.lifecycle.lifecycleScope
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
 import xyz.nekobyte.nekobox.Key
@@ -118,17 +116,18 @@ class ChainSettingsActivity : ProfileEditorActivity<ChainBean>(R.xml.name_prefer
 
     // The hops' profiles are read once the draft shows. A hop whose profile was deleted is not shown, and leaves the
     // draft: Save stores the hops on screen.
-    override fun loaded(bean: ChainBean) {
-        // Read once the draft shows: restored, it may hold hops picked before.
-        afterLoad { lifecycleScope.launch { readHops() } }
-    }
+    // Read once the draft shows (restored, it may hold hops picked before). A pick, Back or Save that comes meanwhile
+    // waits for the lookup.
+    override fun loaded(bean: ChainBean) = holdingQueue { readHops() }
 
+    // The hops whose profiles are gone leave the draft as it is now; nothing else in it changes.
     private suspend fun readHops() {
-        val hops = ids(value(HOPS).orEmpty())
-        val read = withContext(Dispatchers.IO) { ProfileManager.getProfiles(hops) } ?: return
+        hopsGate?.invoke()
+        val asked = hops()
+        val read = withContext(Dispatchers.IO) { ProfileManager.getProfiles(asked) } ?: return
         read.forEach { profiles[it.id] = it }
-        val shown = hops.filter { it in profiles }
-        if (shown != hops) edit(HOPS, shown.joinToString(","))
+        val gone = asked.filter { it !in profiles }.toSet()
+        if (gone.isNotEmpty()) setHops(hops().filter { it !in gone })
     }
 
     /** The hops as the draft holds them. */
@@ -277,6 +276,10 @@ class ChainSettingsActivity : ProfileEditorActivity<ChainBean>(R.xml.name_prefer
         const val CHAIN_HINT = "chain_hint"
         const val CHAIN_HOP = "chain_hop"
         const val CHAIN_ADD = "chain_add"
+
+        /** Tests: runs before the hops' profiles are read, to hold the lookup back. */
+        @androidx.annotation.VisibleForTesting
+        internal var hopsGate: (suspend () -> Unit)? = null
 
         private fun ids(text: String) = text.split(",").mapNotNull { it.trim().toLongOrNull() }
     }

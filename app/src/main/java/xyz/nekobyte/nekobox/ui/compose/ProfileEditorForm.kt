@@ -34,6 +34,7 @@ import androidx.core.graphics.drawable.IconCompat
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.lifecycleScope
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.DelicateCoroutinesApi
 import kotlinx.coroutines.Dispatchers
@@ -249,15 +250,36 @@ abstract class ProfileEditorActivity<B : AbstractBean>(@XmlRes private val schem
      */
     @Suppress("UNCHECKED_CAST")
     fun <A : ProfileEditorActivity<*>> A.afterLoad(action: A.() -> Unit) {
-        if (draft != null) return action()
+        if (draft != null && holds == 0) return action()
         pending.actions += { editor -> (editor as A).action() }
     }
 
-    // What waits for the draft, in order.
+    /**
+     * Runs [lookup] once the draft is loaded, and holds the queue ([afterLoad]) until it ends: what came meanwhile (a
+     * child's answer, Back, Save) then acts on the draft as the lookup left it. A rebuild cuts the lookup off; the rebuilt
+     * editor starts its own from [loaded].
+     */
+    fun <A : ProfileEditorActivity<*>> A.holdingQueue(lookup: suspend A.() -> Unit) = afterLoad {
+        holds++
+        lifecycleScope.launch {
+            try {
+                lookup()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Logs.w(e)
+            }
+            holds--
+            drain()
+        }
+    }
+
+    // What waits for the draft, in order; and the lookups that hold it back.
     private val pending by viewModels<PendingActions>()
+    private var holds = 0
 
     private fun drain() {
-        while (draft != null && !isFinishing) {
+        while (draft != null && holds == 0 && !isFinishing) {
             val next = pending.actions.removeFirstOrNull() ?: return
             next(this)
         }
@@ -759,6 +781,8 @@ abstract class ProfileEditorActivity<B : AbstractBean>(@XmlRes private val schem
     /** Checks the form and stores it; [followUp], handed to [saved] when the save ends, belongs to this save only. */
     @OptIn(DelicateCoroutinesApi::class)
     internal fun save(followUp: String? = null) {
+        // Before the draft loads, or while a lookup holds it, the save waits its turn.
+        if (draft == null || holds > 0) return afterLoad { save(followUp) }
         val values = draft ?: return
         val bean = loaded ?: return
         if (saving || !check(values)) return

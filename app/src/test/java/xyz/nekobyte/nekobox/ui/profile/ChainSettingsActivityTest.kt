@@ -5,6 +5,7 @@ import android.app.Application
 import android.content.ComponentName
 import android.content.Intent
 import android.os.Looper
+import kotlinx.coroutines.CompletableDeferred
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -189,6 +190,34 @@ class ChainSettingsActivityTest {
         val made = ConfigBuilderTestEnv.io { ProfileDatabase.proxyDao.getIdsByType(ProxyEntity.TYPE_CHAIN) }.filter { it !in before }
         assertTrue(made.size == 1)
         assertEquals(listOf(added), stored(made.single()).proxies)
+    }
+
+    // A hop picked while the lookup of the hops' profiles is held back stays; the hop whose profile is gone leaves; Save
+    // waits for the lookup.
+    @Test
+    fun aHopPickedDuringTheLookupStaysAndAGoneOneLeaves() {
+        val deleted = socks("gone")
+        val hops = listOf(socks("a"), deleted, socks("b"))
+        val added = socks("c")
+        val chain = chain("Chain", hops)
+        ConfigBuilderTestEnv.io { ProfileDatabase.proxyDao.deleteById(deleted) }
+        val gate = CompletableDeferred<Unit>()
+        ChainSettingsActivity.hopsGate = { gate.await() }
+        try {
+            controller = Robolectric.buildActivity(ChainSettingsActivity::class.java, intent(chain)).setup()
+            await("the draft") { controller.get().ready }
+            answer(controller.get(), pick(controller.get()), added)
+            controller.get().save()
+            idle()
+            // Held: neither the pick nor the save has acted yet.
+            assertEquals(hops, controller.get().hops())
+            assertFalse(controller.get().isFinishing)
+        } finally {
+            ChainSettingsActivity.hopsGate = null
+            gate.complete(Unit)
+        }
+        await("the editor to close") { controller.get().isFinishing }
+        assertEquals(listOf(hops[0], hops[2], added), stored(chain).proxies)
     }
 
     private fun idle() = shadowOf(Looper.getMainLooper()).idle()
