@@ -49,6 +49,7 @@ import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -365,7 +366,7 @@ private fun Orb(room: BottomRoomState, glass: GlassHost?, over: GlassExport?, sc
     )
     val state = room.state
     val enabled = state.canStop || state == BaseService.State.Stopped
-    val description = context.getString(if (state.canStop) R.string.stop else R.string.connect)
+    val description = stringResource(if (state.canStop) R.string.stop else R.string.connect)
     val plate = if (glass != null) {
         Modifier.glassPane(glass, CircleShape, over = over) { press }
     } else {
