@@ -881,7 +881,7 @@ open class ConfigurationFragment @JvmOverloads constructor(
                     ArrayList(ProfileDatabase.groupDao.allGroups().filter(::shows))
                 }
             }
-            val (shown, favorites) = onDefaultDispatcher {
+            val (shown, favorites, opened) = onDefaultDispatcher {
                 groups.find { it.ungrouped }?.let {
                     if (groups.size > 1 && ProfileDatabase.proxyDao.countByGroup(it.id) == 0L) groups.remove(it)
                 }
@@ -892,12 +892,14 @@ open class ConfigurationFragment @JvmOverloads constructor(
                 // Only pins known to be gone are dropped; one added meanwhile stays.
                 val gone = favorites.toSet() - ProfileDatabase.proxyDao.getEntities(favorites).mapTo(HashSet()) { it.id }
                 if (gone.isNotEmpty()) DataStore.updateFavoriteProfiles { it - gone }
-                groups to live
+                // The open group, which reads the groups when none is set yet.
+                val opened = selectedItem?.groupId ?: if (proxies) DataStore.selectedProxyList else DataStore.currentGroupId()
+                Triple(groups, live, opened)
             }
             if (read != tabReads) return@launch
             if (favorites.isNotEmpty() && (!proxies || shown.isNotEmpty())) shown.add(0, ProxyGroup(id = FAVORITES_GROUP_ID, name = app.getString(R.string.favorites)))
             val wasFavorites = favoritesShown
-            var wanted = selectedItem?.groupId ?: if (proxies) DataStore.selectedProxyList else DataStore.currentGroupId()
+            var wanted = opened
             var index = shown.indexOfFirst { it.id == wanted }
             if (index < 0) {
                 index = shown.indexOfFirst { it.id != FAVORITES_GROUP_ID }
