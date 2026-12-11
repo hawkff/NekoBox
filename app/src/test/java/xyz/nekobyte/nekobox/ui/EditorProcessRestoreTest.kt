@@ -659,6 +659,46 @@ class EditorProcessRestoreTest {
         }
     }
 
+    // A Snell profile stored as v2 with UDP, taken to v3 (which allows UDP) and renamed: after a new process neither change
+    // is blamed for the stored mismatch; the rename is back and saves, with v3 and UDP.
+    @Test
+    fun aRenameSurvivesRestoreOverAStoredMismatch() {
+        val id = storeProfile(
+            SnellBean().apply {
+                initializeDefaultValues()
+                name = "Imported"
+                version = 2
+                network = "udp"
+            },
+        )
+        val intent = editorIntent(SnellSettingsActivity::class.java, id)
+        val first = Robolectric.buildActivity(SnellSettingsActivity::class.java, intent).setup()
+        compose.waitUntil(10_000) { compose.onAllNodes(hasTestTag(EDITOR_SENTENCE)).fetchSemanticsNodes().isNotEmpty() }
+        compose.onNode(hasText(app.getString(R.string.snell_version)) and hasClickAction()).performScrollTo().performClick()
+        compose.onNode(hasText("3") and SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.RadioButton)).performClick()
+        compose.onNode(field(R.string.profile_name)).performTextReplacement("Renamed")
+        compose.waitForIdle()
+        val saved = Bundle()
+        first.saveInstanceState(saved).pause().stop().destroy()
+
+        val restored = Robolectric.buildActivity(SnellSettingsActivity::class.java, intent).setup(newProcess(saved))
+        try {
+            compose.waitUntil(10_000) { compose.onAllNodes(field(R.string.profile_name) and hasText("Renamed")).fetchSemanticsNodes().isNotEmpty() }
+            compose.onNode(hasText(app.getString(R.string.profile_editor_not_kept)), useUnmergedTree = true).assertDoesNotExist()
+            compose.onNode(hasContentDescription(app.getString(R.string.apply)) and hasClickAction()).performClick()
+            val deadline = System.currentTimeMillis() + 10_000
+            while (!restored.get().isFinishing) {
+                check(System.currentTimeMillis() < deadline) { "the profile was never saved" }
+                shadowOf(Looper.getMainLooper()).idle()
+                Thread.sleep(10)
+            }
+            val stored = ConfigBuilderTestEnv.io { ProfileDatabase.proxyDao.getById(id) }!!.requireBean() as SnellBean
+            assertEquals(listOf("Renamed", "3", "udp"), listOf(stored.name, stored.version.toString(), stored.network))
+        } finally {
+            restored.pause().stop().destroy()
+        }
+    }
+
     // Saved state holds only what the editor changed: a large stored certificate stays out of it, and a changed value too
     // large for it is not kept and asks to be entered again, as a secret does.
     @Test
