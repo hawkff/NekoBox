@@ -285,9 +285,28 @@ abstract class ProfileEditorActivity<B : AbstractBean>(@XmlRes private val schem
     // Whether [value] written into field [key] of the loaded profile changes, as it would be stored, a field outside [kept].
     @Suppress("UNCHECKED_CAST")
     private fun rewrites(key: String, value: String, read: Map<String, String>, kept: Set<String>): Boolean {
-        val field = boundFields.firstOrNull { it.key == key }?.takeIf { it.valid(value) } ?: return false
-        val written = (loaded!!.clone() as B).also { field.write(it, value) }.clone() as B
-        return boundFields.any { it.key != key && it.key !in kept && !it.same(it.read(written), read[it.key]) }
+        if (boundFields.firstOrNull { it.key == key }?.valid(value) != true) return false
+        val written = stores(loaded!!.clone() as B, read, mapOf(key to value), boundFields)
+        return boundFields.any { it.key != key && it.key !in kept && !it.same(written[it.key], read[it.key]) }
+    }
+
+    /**
+     * What a save stores: [local], this editor's changes by field key, over [base], the values [bean] holds, with what
+     * depends on them brought in line ([adjust]), written into [bean] and read back as stored (serialized and read again:
+     * what a setter or the serializer drops is gone). Changes [bean]; the values read back.
+     */
+    @Suppress("UNCHECKED_CAST")
+    private fun stores(bean: B, base: Map<String, String>, local: Map<String, String>, fields: List<ProfileField<B>>): Map<String, String> {
+        val target = adjust(base + local)
+        for (field in fields) target[field.key]?.takeIf { it != base[field.key] && field.valid(it) }?.let { field.write(bean, it) }
+        val stored = bean.clone() as B
+        return fields.associate { it.key to it.read(stored) }
+    }
+
+    // The profile as this editor opened it: the loaded one with the values it had then (saved state's, after a new process).
+    @Suppress("UNCHECKED_CAST")
+    private fun baseline(original: Map<String, String>, fields: List<ProfileField<B>>) = (loaded!!.clone() as B).also { bean ->
+        for (field in fields) original[field.key]?.takeIf { !field.same(field.read(bean), it) && field.valid(it) }?.let { field.write(bean, it) }
     }
 
     // Reads the profile, or makes a new one, and shows the draft [start] makes of its values.
@@ -652,18 +671,21 @@ abstract class ProfileEditorActivity<B : AbstractBean>(@XmlRes private val schem
     }
 
     /**
-     * Writes what [values] changed from [original] over the profile as stored now, read and written in one transaction.
-     * Each changed field must stand there as it was or as here; every field changed there must come out of the merge, as
-     * it will be stored (serialized and read back), as it stands there; and the merged profile must be one the form
-     * allows ([adjust] leaves it as it is) unless the stored one was not either. Otherwise nothing is written. A refusal
-     * to show, or null.
+     * Writes what [values] changed from [original] over the profile as stored now, read and written in one transaction,
+     * through the pipeline a save runs ([stores]). Every field changed there (stored now differs from [original]) must
+     * read back from the merge as it stands there, also one this editor changed too; every field changed here must read
+     * back as it does from [original] with this editor's changes alone; and the merged profile must be one the form allows
+     * ([adjust] leaves it as it is) unless the stored one was not either. Otherwise nothing is written. A refusal to show,
+     * or null.
      */
     @Suppress("UNCHECKED_CAST")
     private suspend fun update(kind: String, values: Map<String, String>, original: Map<String, String>, fields: List<ProfileField<B>>): String? {
         var conflict = false
         val byKey = fields.associateBy { it.key }
-        val changed = fields.filter { !it.same(values[it.key], original[it.key]) && it.valid(values[it.key].orEmpty()) }.map { it.key }.toSet()
-        if (changed.isEmpty()) return null
+        val local = fields.filter { !it.same(values[it.key], original[it.key]) && it.valid(values[it.key].orEmpty()) }.associate { it.key to values.getValue(it.key) }
+        if (local.isEmpty()) return null
+        // What this editor's changes alone store: a drop they cause (a password for key sign-in) is theirs to make.
+        val alone = stores(baseline(original, fields), original, local, fields)
         val written = ProfileDatabase.instance.runInTransaction(
             Callable {
                 val row = ProfileDatabase.proxyDao.getById(editingId) ?: return@Callable null
@@ -674,15 +696,10 @@ abstract class ProfileEditorActivity<B : AbstractBean>(@XmlRes private val schem
                 }
                 fun readAll(bean: AbstractBean) = fields.associate { it.key to it.read(bean as B) }
                 val there = readAll(now)
-                if (changed.any { !byKey.getValue(it).same(there[it], original[it]) && !byKey.getValue(it).same(there[it], values[it]) }) {
-                    conflict = true
-                    return@Callable null
-                }
-                for (key in changed) byKey.getValue(key).write(now as B, values.getValue(key))
-                // As it will be stored: what a setter or the serializer drops is gone.
-                val merged = readAll(now.clone())
-                val overwritten = fields.any { it.key !in changed && !it.same(there[it.key], original[it.key]) && !it.same(merged[it.key], there[it.key]) }
-                if (overwritten || (adjust(merged) != merged && adjust(there) == there)) {
+                val merged = stores(now as B, there, local, fields)
+                val overwritten = fields.any { !it.same(there[it.key], original[it.key]) && !it.same(merged[it.key], there[it.key]) }
+                val lost = local.keys.any { !byKey.getValue(it).same(merged[it], alone[it]) }
+                if (overwritten || lost || (adjust(merged) != merged && adjust(there) == there)) {
                     conflict = true
                     return@Callable null
                 }

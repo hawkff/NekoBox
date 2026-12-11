@@ -53,6 +53,7 @@ import xyz.nekobyte.nekobox.fmt.AbstractBean
 import xyz.nekobyte.nekobox.fmt.ConfigBuilderTestEnv
 import xyz.nekobyte.nekobox.fmt.naive.NaiveBean
 import xyz.nekobyte.nekobox.fmt.shadowsocksr.ShadowsocksRBean
+import xyz.nekobyte.nekobox.fmt.snell.SnellBean
 import xyz.nekobyte.nekobox.fmt.socks.SOCKSBean
 import xyz.nekobyte.nekobox.fmt.ssh.SSHBean
 import xyz.nekobyte.nekobox.fmt.v2ray.VMessBean
@@ -64,6 +65,7 @@ import xyz.nekobyte.nekobox.ui.profile.NaiveSettingsActivity
 import xyz.nekobyte.nekobox.ui.profile.ProfileSettingsActivity
 import xyz.nekobyte.nekobox.ui.profile.SSHSettingsActivity
 import xyz.nekobyte.nekobox.ui.profile.ShadowsocksRSettingsActivity
+import xyz.nekobyte.nekobox.ui.profile.SnellSettingsActivity
 import xyz.nekobyte.nekobox.ui.profile.SocksSettingsActivity
 import xyz.nekobyte.nekobox.ui.profile.TuicSettingsActivity
 import xyz.nekobyte.nekobox.ui.profile.VMessSettingsActivity
@@ -615,6 +617,43 @@ class EditorProcessRestoreTest {
                 Thread.sleep(10)
             }
             assertEquals(SSHBean.AUTH_TYPE_PRIVATE_KEY, (ConfigBuilderTestEnv.io { ProfileDatabase.proxyDao.getById(id) }!!.requireBean() as SSHBean).authType)
+        } finally {
+            restored.pause().stop().destroy()
+        }
+    }
+
+    // Snell taken to version 2 here, which allows no UDP, while UDP was stored elsewhere before a new process: version 2
+    // would clear that UDP, whose value at opening is not in saved state, so it asks to be made again; a rename meanwhile
+    // does not save it either, and the stored UDP stays.
+    @Test
+    fun aVersionChangeTiedToANetworkChangedElsewhereIsMadeAgain() {
+        val id = storeProfile(
+            SnellBean().apply {
+                initializeDefaultValues()
+                name = "Snell"
+                version = 3
+                network = ""
+            },
+        )
+        val intent = editorIntent(SnellSettingsActivity::class.java, id)
+        val first = Robolectric.buildActivity(SnellSettingsActivity::class.java, intent).setup()
+        compose.waitUntil(10_000) { compose.onAllNodes(hasTestTag(EDITOR_SENTENCE)).fetchSemanticsNodes().isNotEmpty() }
+        compose.onNode(hasText(app.getString(R.string.snell_version)) and hasClickAction()).performScrollTo().performClick()
+        compose.onNode(hasText("2") and SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.RadioButton)).performClick()
+        compose.waitForIdle()
+        val saved = Bundle()
+        first.saveInstanceState(saved).pause().stop().destroy()
+        ConfigBuilderTestEnv.io { ProfileDatabase.proxyDao.getById(id)!!.let { ProfileDatabase.proxyDao.updateProxy(it.putBean((it.requireBean() as SnellBean).apply { network = "udp" })) } }
+
+        val restored = Robolectric.buildActivity(SnellSettingsActivity::class.java, intent).setup(newProcess(saved))
+        try {
+            compose.waitUntil(10_000) { compose.onAllNodes(hasText(app.getString(R.string.profile_editor_not_kept)), useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty() }
+            compose.onNode(field(R.string.profile_name)).performTextReplacement("Renamed")
+            compose.onNode(hasContentDescription(app.getString(R.string.apply)) and hasClickAction()).performClick()
+            shadowOf(Looper.getMainLooper()).idle()
+            assertFalse(restored.get().isFinishing)
+            val stored = ConfigBuilderTestEnv.io { ProfileDatabase.proxyDao.getById(id) }!!.requireBean() as SnellBean
+            assertEquals(listOf("Snell", "3", "udp"), listOf(stored.name, stored.version.toString(), stored.network))
         } finally {
             restored.pause().stop().destroy()
         }
