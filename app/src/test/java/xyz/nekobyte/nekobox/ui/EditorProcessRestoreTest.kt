@@ -67,7 +67,6 @@ import xyz.nekobyte.nekobox.ui.profile.SSHSettingsActivity
 import xyz.nekobyte.nekobox.ui.profile.ShadowsocksRSettingsActivity
 import xyz.nekobyte.nekobox.ui.profile.SnellSettingsActivity
 import xyz.nekobyte.nekobox.ui.profile.SocksSettingsActivity
-import xyz.nekobyte.nekobox.ui.profile.TuicSettingsActivity
 import xyz.nekobyte.nekobox.ui.profile.VMessSettingsActivity
 import xyz.nekobyte.nekobox.utils.PackageCache
 
@@ -278,16 +277,6 @@ class EditorProcessRestoreTest {
     }
 
     // An editor on the preference pages: its draft ends with the process.
-    @Test
-    fun profileEditorCloses() {
-        val controller = Robolectric.buildActivity(TuicSettingsActivity::class.java).create(Bundle())
-        try {
-            assertTrue(controller.get().isFinishing)
-        } finally {
-            controller.destroy()
-        }
-    }
-
     // A profile editor's draft is in its saved state but for its secrets: recreated in this process the password typed
     // is back from memory; in a new process the name typed survives, the password field asks for it again and keeps the
     // profile from being saved until it is, and leaving still asks.

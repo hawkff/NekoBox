@@ -73,6 +73,7 @@
             app:title="@string/hysteria_download_mbps"
             app:useSimpleSummaryProvider="true" />
         <EditTextPreference
+            app:defaultValue="10"
             app:key="hopInterval"
             app:title="@string/hop_interval"
             app:useSimpleSummaryProvider="true" />

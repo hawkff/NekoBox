@@ -682,7 +682,6 @@
     <string name="tailscale_only_tcp_443">Always use DERP</string>
     <string name="tailscale_amnezia_wg">AmneziaWG</string>
     <string name="tailscale_amnezia_wg_sum">Paste the JSON that tailscale awg get prints on a node of this tailnet. Every node this one reaches needs the same settings. Empty keeps plain WireGuard.</string>
-    <string name="tailscale_amnezia_wg_invalid">Invalid AmneziaWG settings: %s</string>
     <string name="tailscale_only_tcp_443_sum">Relay all peer traffic over TCP 443 and send no UDP. Required for a chain in front of Tailscale, otherwise direct peer connections leave from this device.</string>
     <string name="tailcat_not_selectable">Tailcat works beside the selected profile. Its apps reach it by themselves.</string>
     <string name="tailcat_needs_vpn">Tailcat needs VPN mode: on the local proxy port apps cannot be told apart.</string>
