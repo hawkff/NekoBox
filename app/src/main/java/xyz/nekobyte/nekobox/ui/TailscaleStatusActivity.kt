@@ -51,8 +51,6 @@ class TailscaleStatusActivity : ThemedActivity() {
     private val model by viewModels<TailscaleStatusViewModel>()
     private val browser = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { }
 
-    override fun canSwipeBack() = false
-
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         model.initialize(intent.getLongExtra(EXTRA_PROFILE_ID, 0L))

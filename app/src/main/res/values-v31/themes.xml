@@ -9,10 +9,6 @@
         <!-- Section headings and other accents follow the wallpaper's primary, not the base theme's pink. -->
         <item name="colorAccent">?attr/colorPrimary</item>
         <item name="bottomAppBarStyle">@style/Widget.NekoBox.BottomAppBar.Surface</item>
-        <item name="tabTextColor">?attr/colorOnSurfaceVariant</item>
-        <item name="tabSelectedTextColor">?attr/colorPrimary</item>
-        <item name="tabIndicatorColor">?attr/colorPrimary</item>
-        <item name="tabRippleColor">?attr/colorPrimary</item>
         <item name="primaryOrTextPrimary">?attr/colorPrimary</item>
         <item name="primaryOrTextSecondary">?attr/colorPrimary</item>
         <item name="protocolColor">?attr/colorPrimary</item>
@@ -52,8 +48,6 @@
         <item name="colorControlActivated">?attr/colorPrimary</item>
         <item name="primaryOrTextPrimary">?attr/colorPrimary</item>
         <item name="primaryOrTextSecondary">?attr/colorPrimary</item>
-        <item name="tabSelectedTextColor">?attr/colorPrimary</item>
-        <item name="tabIndicatorColor">?attr/colorPrimary</item>
     </style>
 
     <style name="ThemeOverlay.NekoBox.DynamicAccents" parent="Base.ThemeOverlay.NekoBox.DynamicAccents" />

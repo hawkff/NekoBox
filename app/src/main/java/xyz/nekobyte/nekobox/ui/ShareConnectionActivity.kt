@@ -94,8 +94,6 @@ class ShareConnectionActivity :
     private var status by mutableStateOf("")
     private var switchEnabled by mutableStateOf(false)
 
-    override fun canSwipeBack() = false
-
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContent {

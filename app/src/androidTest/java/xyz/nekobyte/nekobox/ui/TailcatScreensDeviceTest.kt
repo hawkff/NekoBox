@@ -80,7 +80,7 @@ import xyz.nekobyte.nekobox.fmt.toUniversalLink
 import xyz.nekobyte.nekobox.ktx.applyDefaultValues
 import xyz.nekobyte.nekobox.ui.compose.APP_BAR
 import xyz.nekobyte.nekobox.ui.compose.GLASS_BAR
-import xyz.nekobyte.nekobox.ui.profile.ProfileSettingsActivity
+import xyz.nekobyte.nekobox.ui.compose.ProfileEditorActivity
 import xyz.nekobyte.nekobox.ui.profile.TailcatSettingsActivity
 import xyz.nekobyte.nekobox.utils.PackageCache
 import xyz.nekobyte.nekobox.utils.Theme
@@ -346,7 +346,7 @@ class TailcatScreensDeviceTest {
     fun theEditorInTwoPalettes() {
         val savedTheme = DataStore.appTheme
         val savedNight = DataStore.nightTheme
-        val intent = Intent(context, TailcatSettingsActivity::class.java).putExtra(ProfileSettingsActivity.EXTRA_PROFILE_ID, mac.id)
+        val intent = Intent(context, TailcatSettingsActivity::class.java).putExtra(ProfileEditorActivity.EXTRA_PROFILE_ID, mac.id)
         fun look(theme: Int, night: Int) {
             DataStore.appTheme = theme
             DataStore.nightTheme = night

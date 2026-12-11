@@ -2,7 +2,7 @@
 <!-- A Settings page, opened from its row (screen_notification) in global_preferences.xml. -->
 <PreferenceScreen xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:app="http://schemas.android.com/apk/res-auto">
-    <xyz.nekobyte.nekobox.ui.ChoicePreference
+    <ChoicePreference
         app:defaultValue="1000"
         app:entries="@array/notification_entry"
         app:entryValues="@array/notification_value"

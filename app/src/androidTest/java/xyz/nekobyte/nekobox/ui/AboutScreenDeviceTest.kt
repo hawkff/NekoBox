@@ -120,7 +120,6 @@ class AboutScreenDeviceTest {
 
     @Test
     fun theBarOpensTheDrawerAndBackGoesHome() = about { scenario ->
-        scenario.onActivity { assertFalse("the wide swipe is off on Compose screens", it.canSwipeBack()) }
         compose.onNodeWithContentDescription(context.getString(R.string.open_menu)).assertHasClickAction().performClick()
         compose.waitForIdle()
         instrumentation.waitForIdleSync()

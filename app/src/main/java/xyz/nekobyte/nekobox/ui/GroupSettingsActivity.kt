@@ -317,9 +317,6 @@ class GroupSettingsActivity : ThemedActivity() {
 
     private fun needSave() = draft.let { it != null && it != original }
 
-    // The editor's own Back goes through the system's; the wide swipe does not compete with its fields and chips.
-    override fun canSwipeBack() = false
-
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         onBackPressedDispatcher.addCallback(this) {

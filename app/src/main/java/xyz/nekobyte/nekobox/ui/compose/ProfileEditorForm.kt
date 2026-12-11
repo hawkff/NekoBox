@@ -5,6 +5,7 @@ import android.content.DialogInterface
 import android.content.Intent
 import android.os.Build
 import android.os.Bundle
+import android.os.Parcelable
 import android.widget.Toast
 import androidx.activity.addCallback
 import androidx.activity.result.contract.ActivityResultContracts
@@ -42,6 +43,7 @@ import kotlinx.coroutines.GlobalScope
 import kotlinx.coroutines.async
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.parcelize.Parcelize
 import xyz.nekobyte.nekobox.GroupType
 import xyz.nekobyte.nekobox.Key
 import xyz.nekobyte.nekobox.NekoBox
@@ -67,7 +69,6 @@ import xyz.nekobyte.nekobox.ui.SettingItem
 import xyz.nekobyte.nekobox.ui.SettingKind
 import xyz.nekobyte.nekobox.ui.ThemedActivity
 import xyz.nekobyte.nekobox.ui.profile.ConfigEditActivity
-import xyz.nekobyte.nekobox.ui.profile.ProfileSettingsActivity
 import xyz.nekobyte.nekobox.ui.readSettingsSchema
 import xyz.nekobyte.nekobox.ui.setComposeContent
 import java.util.UUID
@@ -225,7 +226,7 @@ abstract class ProfileEditorActivity<B : AbstractBean>(@XmlRes private val schem
     open val tailscaleTarget: TailscaleTarget? get() = null
 
     /** Deletes the profile once its removal is confirmed. */
-    open fun deleteConfirmed(target: ProfileSettingsActivity.ProfileIdArg) {
+    open fun deleteConfirmed(target: ProfileIdArg) {
         runOnDefaultDispatcher { ProfileManager.deleteProfile(target.groupId, target.profileId) }
         finish()
     }
@@ -286,7 +287,7 @@ abstract class ProfileEditorActivity<B : AbstractBean>(@XmlRes private val schem
     }
 
     /** The stored profile being edited; 0 for a new one. */
-    protected val editingId by lazy { intent.getLongExtra(ProfileSettingsActivity.EXTRA_PROFILE_ID, 0L) }
+    protected val editingId by lazy { intent.getLongExtra(EXTRA_PROFILE_ID, 0L) }
     private val schema by lazy { readSettingsSchema(this, schemaFile) }
 
     // The group a new profile goes to; 0 for a first list of proxies, made on Save.
@@ -312,9 +313,6 @@ abstract class ProfileEditorActivity<B : AbstractBean>(@XmlRes private val schem
 
     // A change that was not kept counts as a change: leaving asks.
     private fun needSave() = draft.let { it != null && (it != original || notKept.isNotEmpty()) }
-
-    // The editor's own Back goes through the system's; the wide swipe does not compete with its fields.
-    override fun canSwipeBack() = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -419,8 +417,8 @@ abstract class ProfileEditorActivity<B : AbstractBean>(@XmlRes private val schem
         val entity = withContext(Dispatchers.IO) {
             if (editingId == 0L) {
                 if (!restored) {
-                    targetGroup = intent.getLongExtra(ProfileSettingsActivity.EXTRA_GROUP_ID, 0L).takeIf { it > 0L }
-                        ?: if (intent.hasExtra(ProfileSettingsActivity.EXTRA_NEW_PROXY_LIST)) 0L else DataStore.selectedGroupForImport()
+                    targetGroup = intent.getLongExtra(EXTRA_GROUP_ID, 0L).takeIf { it > 0L }
+                        ?: if (intent.hasExtra(EXTRA_NEW_PROXY_LIST)) 0L else DataStore.selectedGroupForImport()
                 }
                 return@withContext null
             }
@@ -753,7 +751,7 @@ abstract class ProfileEditorActivity<B : AbstractBean>(@XmlRes private val schem
     private fun confirmDelete() {
         val entity = stored ?: return
         DeleteDialogFragment().apply {
-            arg(ProfileSettingsActivity.ProfileIdArg(entity.id, entity.groupId, tailscaleTarget))
+            arg(ProfileIdArg(entity.id, entity.groupId, tailscaleTarget))
             key()
         }.show(supportFragmentManager, null)
     }
@@ -795,7 +793,7 @@ abstract class ProfileEditorActivity<B : AbstractBean>(@XmlRes private val schem
             val refusal = try {
                 if (editingId == 0L) {
                     val group = targetGroup.takeIf { it > 0L }
-                        ?: GroupManager.createGroup(ProxyGroup(name = intent.getStringExtra(ProfileSettingsActivity.EXTRA_NEW_PROXY_LIST), type = GroupType.PROXIES)).id
+                        ?: GroupManager.createGroup(ProxyGroup(name = intent.getStringExtra(EXTRA_NEW_PROXY_LIST), type = GroupType.PROXIES)).id
 
                     @Suppress("UNCHECKED_CAST")
                     val created = (bean.clone() as B).apply { for (field in fields) values[field.key]?.takeIf(field::valid)?.let { field.write(this, it) } }
@@ -890,7 +888,7 @@ abstract class ProfileEditorActivity<B : AbstractBean>(@XmlRes private val schem
         return null
     }
 
-    class DeleteDialogFragment : AlertDialogFragment<ProfileSettingsActivity.ProfileIdArg, Empty>() {
+    class DeleteDialogFragment : AlertDialogFragment<ProfileIdArg, Empty>() {
         override fun AlertDialog.Builder.prepare(listener: DialogInterface.OnClickListener) {
             setTitle(R.string.delete_confirm_prompt)
             setPositiveButton(R.string.yes) { _, _ -> (requireActivity() as ProfileEditorActivity<*>).deleteConfirmed(arg) }
@@ -910,7 +908,20 @@ abstract class ProfileEditorActivity<B : AbstractBean>(@XmlRes private val schem
         }
     }
 
+    /** The profile a Delete confirmation is about, as the editor showed it. */
+    @Parcelize
+    data class ProfileIdArg(val profileId: Long, val groupId: Long, val tailscale: TailscaleTarget? = null) : Parcelable
+
     companion object {
+        /** The stored profile an editor opens; none or 0 for a new one. */
+        const val EXTRA_PROFILE_ID = "id"
+
+        /** The group a new profile goes to, such as the list open on the Proxies screen; else the import target. */
+        const val EXTRA_GROUP_ID = "group"
+
+        /** The name of a first list of proxies, made when the new proxy is saved, so a canceled editor leaves none. */
+        const val EXTRA_NEW_PROXY_LIST = "newProxyList"
+
         private const val DRAFT = "draft"
         private const val ORIGINAL = "original"
         private const val MORE = "more"

@@ -93,7 +93,7 @@ import xyz.nekobyte.nekobox.ktx.runOnDefaultDispatcher
 import xyz.nekobyte.nekobox.ktx.showAllowingStateLoss
 import xyz.nekobyte.nekobox.ui.compose.BarButton
 import xyz.nekobyte.nekobox.ui.compose.NekoScaffold
-import xyz.nekobyte.nekobox.ui.profile.ProfileSettingsActivity
+import xyz.nekobyte.nekobox.ui.compose.ProfileEditorActivity
 import xyz.nekobyte.nekobox.ui.profile.TailcatSettingsActivity
 import xyz.nekobyte.nekobox.widget.QRCodeDialog
 
@@ -172,7 +172,7 @@ class TailcatFragment : ComposeToolbarFragment() {
 
     private fun onEvent(event: TailcatEvent) {
         when (event) {
-            is TailcatEvent.Edit -> startActivity(Intent(requireContext(), TailcatSettingsActivity::class.java).putExtra(ProfileSettingsActivity.EXTRA_PROFILE_ID, event.id))
+            is TailcatEvent.Edit -> startActivity(Intent(requireContext(), TailcatSettingsActivity::class.java).putExtra(ProfileEditorActivity.EXTRA_PROFILE_ID, event.id))
             is TailcatEvent.Apps -> pickApps(event.card)
             is TailcatEvent.Key -> if (event.card.publicKey.isEmpty()) createKey(event.card) else copyKey(event.card.publicKey)
             is TailcatEvent.CopyAddress -> shareAddress(event.card) { if (NekoBox.trySetPrimaryClip(it, sensitive = true)) say(getString(R.string.tailcat_address_copied)) }

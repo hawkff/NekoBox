@@ -49,7 +49,7 @@ import xyz.nekobyte.nekobox.fmt.tailscale.acquireTailscaleState
 import xyz.nekobyte.nekobox.fmt.tailscale.tailscaleRestoreDirectory
 import xyz.nekobyte.nekobox.fmt.tailscale.tailscaleStateFile
 import xyz.nekobyte.nekobox.ktx.applyDefaultValues
-import xyz.nekobyte.nekobox.ui.profile.ProfileSettingsActivity
+import xyz.nekobyte.nekobox.ui.compose.ProfileEditorActivity
 import xyz.nekobyte.nekobox.ui.profile.TailscaleEditorViewModel
 import xyz.nekobyte.nekobox.ui.profile.TailscaleSettingsActivity
 import java.io.File
@@ -122,7 +122,7 @@ class TailscaleScreenDeviceTest {
             open(scenario)
             val editor = started { menu("Office", R.string.edit) }
             assertEquals(TailscaleSettingsActivity::class.java.name, editor?.component?.className)
-            assertEquals(office, editor?.getLongExtra(ProfileSettingsActivity.EXTRA_PROFILE_ID, 0L))
+            assertEquals(office, editor?.getLongExtra(ProfileEditorActivity.EXTRA_PROFILE_ID, 0L))
 
             menu("Office", R.string.delete)
             confirmRemoval()
@@ -237,7 +237,7 @@ class TailscaleScreenDeviceTest {
     // once it is let go.
     @Test
     fun theEditorsDeleteKeepsARunningNode() {
-        ActivityScenario.launch<TailscaleSettingsActivity>(Intent(context, TailscaleSettingsActivity::class.java).putExtra(ProfileSettingsActivity.EXTRA_PROFILE_ID, office)).use { editor ->
+        ActivityScenario.launch<TailscaleSettingsActivity>(Intent(context, TailscaleSettingsActivity::class.java).putExtra(ProfileEditorActivity.EXTRA_PROFILE_ID, office)).use { editor ->
             val activity = activityOf(editor)
             await("the stored node") { deleteOffered(editor) }
             acquireTailscaleState(listOf(office)).use {
@@ -310,7 +310,7 @@ class TailscaleScreenDeviceTest {
     // node it loaded, so Delete and Save both refuse and the restored node stays as it is.
     @Test
     fun theEditorKeepsItsNodeAcrossARestoreAndARecreation() {
-        ActivityScenario.launch<TailscaleSettingsActivity>(Intent(context, TailscaleSettingsActivity::class.java).putExtra(ProfileSettingsActivity.EXTRA_PROFILE_ID, office)).use { editor ->
+        ActivityScenario.launch<TailscaleSettingsActivity>(Intent(context, TailscaleSettingsActivity::class.java).putExtra(ProfileEditorActivity.EXTRA_PROFILE_ID, office)).use { editor ->
             await("the stored node") { deleteOffered(editor) }
             assertEquals(1, ProfileDatabase.proxyDao.setTailscaleMarker(office, "restored identity"))
             editor.recreate()
@@ -343,7 +343,7 @@ class TailscaleScreenDeviceTest {
     @Test
     fun anEditedDraftSavesAfterAResetIdentity() {
         for (recreate in listOf(false, true)) {
-            ActivityScenario.launch<TailscaleSettingsActivity>(Intent(context, TailscaleSettingsActivity::class.java).putExtra(ProfileSettingsActivity.EXTRA_PROFILE_ID, office)).use { editor ->
+            ActivityScenario.launch<TailscaleSettingsActivity>(Intent(context, TailscaleSettingsActivity::class.java).putExtra(ProfileEditorActivity.EXTRA_PROFILE_ID, office)).use { editor ->
                 await("the stored node") { deleteOffered(editor) }
                 val before = ProfileDatabase.proxyDao.getById(office)!!.uuid
                 resetIdentity(editor)
@@ -383,7 +383,7 @@ class TailscaleScreenDeviceTest {
             bundledReset(it)
         }
         try {
-            ActivityScenario.launch<TailscaleSettingsActivity>(Intent(context, TailscaleSettingsActivity::class.java).putExtra(ProfileSettingsActivity.EXTRA_PROFILE_ID, office)).use { editor ->
+            ActivityScenario.launch<TailscaleSettingsActivity>(Intent(context, TailscaleSettingsActivity::class.java).putExtra(ProfileEditorActivity.EXTRA_PROFILE_ID, office)).use { editor ->
                 await("the stored node") { deleteOffered(editor) }
                 val before = ProfileDatabase.proxyDao.getById(office)!!.uuid
                 editor.onActivity { it.edit("hostname", "edited-during-reset") }
@@ -423,7 +423,7 @@ class TailscaleScreenDeviceTest {
             bundledDelete(it)
         }
         try {
-            ActivityScenario.launch<TailscaleSettingsActivity>(Intent(context, TailscaleSettingsActivity::class.java).putExtra(ProfileSettingsActivity.EXTRA_PROFILE_ID, office)).use { editor ->
+            ActivityScenario.launch<TailscaleSettingsActivity>(Intent(context, TailscaleSettingsActivity::class.java).putExtra(ProfileEditorActivity.EXTRA_PROFILE_ID, office)).use { editor ->
                 await("the stored node") { deleteOffered(editor) }
                 chooseDelete(editor)
                 confirmRemoval()
@@ -456,7 +456,7 @@ class TailscaleScreenDeviceTest {
             bundledDelete(it)
         }
         try {
-            ActivityScenario.launch<TailscaleSettingsActivity>(Intent(context, TailscaleSettingsActivity::class.java).putExtra(ProfileSettingsActivity.EXTRA_PROFILE_ID, office)).use { editor ->
+            ActivityScenario.launch<TailscaleSettingsActivity>(Intent(context, TailscaleSettingsActivity::class.java).putExtra(ProfileEditorActivity.EXTRA_PROFILE_ID, office)).use { editor ->
                 await("the stored node") { deleteOffered(editor) }
                 val activity = activityOf(editor)
                 chooseDelete(editor)
@@ -480,7 +480,7 @@ class TailscaleScreenDeviceTest {
     // refuses and changes nothing.
     @Test
     fun aStaleEditorsResetLeavesAReplacementAsItIs() {
-        ActivityScenario.launch<TailscaleSettingsActivity>(Intent(context, TailscaleSettingsActivity::class.java).putExtra(ProfileSettingsActivity.EXTRA_PROFILE_ID, office)).use { editor ->
+        ActivityScenario.launch<TailscaleSettingsActivity>(Intent(context, TailscaleSettingsActivity::class.java).putExtra(ProfileEditorActivity.EXTRA_PROFILE_ID, office)).use { editor ->
             await("the stored node") { deleteOffered(editor) }
             assertEquals(1, ProfileDatabase.proxyDao.setTailscaleMarker(office, "restored identity"))
             val restored = ProfileDatabase.proxyDao.getById(office)!!.tailscaleBean
@@ -535,7 +535,7 @@ class TailscaleScreenDeviceTest {
             open(scenario)
             val editor = started { compose.onNodeWithContentDescription(context.getString(R.string.tailscale_add_node)).performClick() }
             assertEquals(TailscaleSettingsActivity::class.java.name, editor?.component?.className)
-            assertFalse(editor!!.hasExtra(ProfileSettingsActivity.EXTRA_PROFILE_ID))
+            assertFalse(editor!!.hasExtra(ProfileEditorActivity.EXTRA_PROFILE_ID))
         }
     }
 

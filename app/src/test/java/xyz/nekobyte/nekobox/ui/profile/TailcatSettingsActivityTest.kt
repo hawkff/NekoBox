@@ -51,6 +51,7 @@ import xyz.nekobyte.nekobox.fmt.tailcat.TailcatTools
 import xyz.nekobyte.nekobox.ktx.Logs
 import xyz.nekobyte.nekobox.ktx.app
 import xyz.nekobyte.nekobox.ui.RouteSettingsActivity
+import xyz.nekobyte.nekobox.ui.compose.ProfileEditorActivity
 import xyz.nekobyte.nekobox.utils.PackageCache
 
 /** The Tailcat editor's rules: what Save refuses, the device key, the exit node's DNS field, names for screen readers. */
@@ -297,7 +298,7 @@ class TailcatSettingsActivityTest {
     private fun tailcatProfiles() = ConfigBuilderTestEnv.io { ProfileDatabase.proxyDao.getEntities(ProfileDatabase.proxyDao.getIdsByType(ProxyEntity.TYPE_TAILCAT)) }
 
     private fun open(id: Long = 0L) {
-        val intent = Intent(RuntimeEnvironment.getApplication(), TailcatSettingsActivity::class.java).putExtra(ProfileSettingsActivity.EXTRA_PROFILE_ID, id)
+        val intent = Intent(RuntimeEnvironment.getApplication(), TailcatSettingsActivity::class.java).putExtra(ProfileEditorActivity.EXTRA_PROFILE_ID, id)
         controller = Robolectric.buildActivity(TailcatSettingsActivity::class.java, intent).setup()
         await("the form to show") { controller.get().ready }
     }

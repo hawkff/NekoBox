@@ -21,6 +21,7 @@ import androidx.compose.ui.platform.ViewCompositionStrategy
 import androidx.compose.ui.res.dimensionResource
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.fragment.app.Fragment
 import kotlinx.coroutines.flow.MutableStateFlow
 import xyz.nekobyte.nekobox.R
 import xyz.nekobyte.nekobox.database.DataStore
@@ -33,7 +34,7 @@ import xyz.nekobyte.nekobox.ui.compose.NekoTheme
  * as for every screen: an open drawer closes, then the screen's own state ([ScreenBackHandler]) takes it, then the back
  * stack; and its content keeps clear of the connect button and the stats bar while they show over it.
  */
-abstract class ComposeToolbarFragment : ToolbarFragment() {
+abstract class ComposeToolbarFragment : Fragment() {
 
     /** The screen's title in its top bar. */
     abstract val title: Int
@@ -65,10 +66,19 @@ abstract class ComposeToolbarFragment : ToolbarFragment() {
         }
     }
 
+    /** Whether the shell pushed this screen on another (Destination.parent): its bar's button goes back up. */
+    val pushed get() = arguments?.getBoolean(PUSHED) == true
+
+    /** Whether this screen stays, hidden and paused, while another shows, so coming back to it is instant. */
+    open val keepsAlive get() = false
+
     private var builtWithBottomBar: Boolean? = null
 
-    // Read when the screen is built: a screen kept alive meanwhile is built anew once it changed.
-    override fun current() = builtWithBottomBar.let { it == null || it == showsBottomBar }
+    /**
+     * Whether the settings this screen reads once, when built, still have the values it was built with. Read when the
+     * screen is built: a screen kept alive meanwhile is built anew once they changed.
+     */
+    open fun current() = builtWithBottomBar.let { it == null || it == showsBottomBar }
 
     /**
      * Whether the connect button and the stats bar show over this screen: on the drawer's screens while the user wants
@@ -79,9 +89,10 @@ abstract class ComposeToolbarFragment : ToolbarFragment() {
     // Steps of screen-local state that Back undoes, newest last; state, so the shell knows ahead what Back will do.
     private val backSteps = mutableStateListOf<() -> Unit>()
 
-    override val hasBackStep get() = backSteps.isNotEmpty()
+    /** Whether Back now undoes state of this screen's own ([onBackPressed]) before it leaves; read as Compose state. */
+    val hasBackStep get() = backSteps.isNotEmpty()
 
-    override fun onBackPressed(): Boolean {
+    fun onBackPressed(): Boolean {
         val step = backSteps.lastOrNull() ?: return false
         step()
         return true
@@ -101,8 +112,10 @@ abstract class ComposeToolbarFragment : ToolbarFragment() {
         }
     }
 
-    // The View toolbar, glass bars and list padding of ToolbarFragment do not apply: NekoScaffold draws its own.
-    override fun onViewCreated(view: View, savedInstanceState: Bundle?) = Unit
-
     protected fun openDrawer() = (requireActivity() as MainActivity).openDrawer()
+
+    companion object {
+        /** The argument that marks a screen [pushed]. */
+        const val PUSHED = "pushed"
+    }
 }

@@ -8,7 +8,7 @@
         app:key="remoteDns"
         app:title="@string/remote_dns"
         app:useSimpleSummaryProvider="true" />
-    <xyz.nekobyte.nekobox.ui.ChoicePreference
+    <ChoicePreference
         app:defaultValue="auto"
         app:entries="@array/dns_strategy_entry"
         app:entryValues="@array/dns_network_select"
@@ -21,14 +21,14 @@
         app:key="directDns"
         app:title="@string/direct_dns"
         app:useSimpleSummaryProvider="true" />
-    <xyz.nekobyte.nekobox.ui.ChoicePreference
+    <ChoicePreference
         app:defaultValue="auto"
         app:entries="@array/dns_strategy_entry"
         app:entryValues="@array/dns_network_select"
         app:key="domain_strategy_for_direct"
         app:title="@string/domain_strategy_for_direct"
         app:useSimpleSummaryProvider="true" />
-    <xyz.nekobyte.nekobox.ui.ChoicePreference
+    <ChoicePreference
         app:defaultValue="auto"
         app:entries="@array/dns_strategy_entry"
         app:entryValues="@array/dns_network_select"

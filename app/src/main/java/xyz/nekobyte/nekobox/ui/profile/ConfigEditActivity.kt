@@ -101,8 +101,6 @@ class ConfigEditActivity : ThemedActivity() {
 
     private var editor: CodeEditor? = null
 
-    override fun canSwipeBack() = false
-
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         intent?.extras?.apply {

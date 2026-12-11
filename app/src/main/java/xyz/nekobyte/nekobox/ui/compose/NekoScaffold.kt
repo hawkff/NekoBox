@@ -68,7 +68,7 @@ import xyz.nekobyte.nekobox.ktx.resolveStyle
 
 /**
  * A drawer screen: its top bar with the drawer button and title, and the content below it. With liquid glass the
- * content fills the screen and scrolls beneath the floating bar, as the View screens do (ToolbarFragment). The content
+ * content fills the screen and scrolls beneath the floating bar, as the View screens did. The content
  * gets the padding that keeps it clear of the bar, the navigation bar and, above that, the shell's [bottomRoom] (the
  * connect button and the stats bar, when they show over this screen); it scrolls into that padding. [pinned] rides
  * under the bar, as part of it, and its panes are glass too: the content's padding keeps clear of it as well.

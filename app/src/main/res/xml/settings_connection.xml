@@ -8,7 +8,7 @@
         app:key="isAutoConnect"
         app:summary="@string/auto_connect_summary"
         app:title="@string/auto_connect" />
-    <xyz.nekobyte.nekobox.ui.ChoicePreference
+    <ChoicePreference
         app:defaultValue="vpn"
         app:entries="@array/service_modes"
         app:entrySummaries="@array/service_mode_summaries"
@@ -17,7 +17,7 @@
         app:key="serviceMode"
         app:title="@string/service_mode"
         app:useSimpleSummaryProvider="true" />
-    <xyz.nekobyte.nekobox.ui.ChoicePreference
+    <ChoicePreference
         app:defaultValue="0"
         app:entries="@array/tun_implementation"
         app:entrySummaries="@array/tun_implementation_summaries"
@@ -26,7 +26,7 @@
         app:key="tunImplementation"
         app:title="@string/tun_implementation"
         app:useSimpleSummaryProvider="true" />
-    <xyz.nekobyte.nekobox.ui.MTUPreference
+    <MTUPreference
         app:defaultValue="1500"
         app:entries="@array/mtu_entries"
         app:entrySummaries="@array/mtu_summaries"

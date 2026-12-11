@@ -34,7 +34,7 @@ import xyz.nekobyte.nekobox.ktx.app
 import xyz.nekobyte.nekobox.proxy.anytls.AnyTLSBean
 import xyz.nekobyte.nekobox.proxy.config.ConfigBean
 import xyz.nekobyte.nekobox.proxy.shadowtls.ShadowTLSBean
-import xyz.nekobyte.nekobox.ui.profile.ProfileSettingsActivity
+import xyz.nekobyte.nekobox.ui.compose.ProfileEditorActivity
 import java.util.UUID
 
 /** A profile's traffic totals as stored, and how often they were cleared. */
@@ -370,7 +370,7 @@ data class ProxyEntity(
         if (!haveSettings()) return null
         val activityClass = descriptor()?.settingsActivityClass ?: return null
         return Intent(ctx, activityClass).apply {
-            putExtra(ProfileSettingsActivity.EXTRA_PROFILE_ID, id)
+            putExtra(ProfileEditorActivity.EXTRA_PROFILE_ID, id)
         }
     }
 

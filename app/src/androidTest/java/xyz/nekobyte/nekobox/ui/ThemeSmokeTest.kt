@@ -74,8 +74,9 @@ class ThemeSmokeTest {
     @Test
     fun everyPaletteResolvesLayoutAttrs() {
         val layouts = intArrayOf(
-            R.layout.layout_appbar,
-            R.layout.layout_profile,
+            R.layout.layout_paste_proxies,
+            R.layout.layout_subscription_qr,
+            R.layout.layout_dont_show_again,
         )
         for (id in allThemes) {
             for (dialog in booleanArrayOf(false, true)) {
