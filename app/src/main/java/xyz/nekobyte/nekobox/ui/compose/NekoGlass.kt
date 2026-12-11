@@ -131,10 +131,12 @@ internal class GlassFrost(private val content: GraphicsLayer, private val frost:
         if (blur > 0f && frost.renderEffect == null) frost.renderEffect = BlurEffect(blur * resolution, blur * resolution, TileMode.Clamp)
         frost.record(IntSize(width, height)) {
             scale(resolution, resolution, Offset.Zero) {
+                // In the content's own size here: the copy is drawn at [resolution] of it.
+                val contentWidth = size.width / resolution
                 for ((from, to) in parts) {
-                    clipRect(0f, from, size.width / resolution, to) {
+                    clipRect(0f, from, contentWidth, to) {
                         // The canvas under the content, so the glass hides what it covers instead of showing it sharp.
-                        drawRect(canvas)
+                        drawRect(canvas, Offset(0f, from), Size(contentWidth, to - from))
                         drawLayer(content)
                     }
                 }
