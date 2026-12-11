@@ -16,5 +16,7 @@
     <string name="dont_show_again">Don\'t show again</string>
     <string name="about_check_updates">Check for updates</string>
     <string name="about_releases">Releases</string>
+    <string name="about_report_bug">Report a bug</string>
+    <string name="about_request_feature">Request a feature</string>
     <string name="about_opens_browser">%s, opens in the browser</string>
 </resources>
