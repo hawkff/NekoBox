@@ -19,6 +19,8 @@ import androidx.lifecycle.Lifecycle
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import androidx.test.runner.lifecycle.ActivityLifecycleMonitorRegistry
+import androidx.test.runner.lifecycle.Stage
 import com.google.zxing.BarcodeFormat
 import com.google.zxing.qrcode.QRCodeWriter
 import org.junit.After
@@ -38,7 +40,8 @@ import java.util.UUID
 
 /**
  * The scanner in Compose: the camera view under its viewfinder and hint, Close and Import from file in the bar; a picked
- * picture of a code imports its profile and closes the scanner, and a picture without one leaves it open.
+ * picture of a code imports its profile through the import preview and closes the scanner, and a picture without one
+ * leaves it open.
  */
 @RunWith(AndroidJUnit4::class)
 class ScannerDeviceTest {
@@ -78,6 +81,10 @@ class ScannerDeviceTest {
             compose.onNodeWithText(context.getString(R.string.scan_qr_hint)).assertIsDisplayed()
             barButton(R.string.close).assertIsDisplayed()
             withPickedFile(Uri.fromFile(code)) { barButton(R.string.action_import_file).performClick() }
+            // Its profile goes through the import preview.
+            await("the import preview") { resumed() is ImportPreviewActivity }
+            compose.waitUntil(20_000) { compose.onAllNodes(hasTestTag(IMPORT_ROW)).fetchSemanticsNodes().isNotEmpty() }
+            compose.onNodeWithTag(IMPORT_CONFIRM).performClick()
             await("the import") { imported().size == 1 }
             await("the scanner to close") { scenario.state == Lifecycle.State.DESTROYED }
         }
@@ -119,6 +126,12 @@ class ScannerDeviceTest {
         } finally {
             instrumentation.removeMonitor(picker)
         }
+    }
+
+    private fun resumed(): Activity? {
+        var activity: Activity? = null
+        instrumentation.runOnMainSync { activity = ActivityLifecycleMonitorRegistry.getInstance().getActivitiesInStage(Stage.RESUMED).firstOrNull() }
+        return activity
     }
 
     private fun await(what: String, condition: () -> Boolean) {

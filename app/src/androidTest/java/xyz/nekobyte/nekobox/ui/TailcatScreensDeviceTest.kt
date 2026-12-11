@@ -600,14 +600,14 @@ class TailcatScreensDeviceTest {
             // Home's Add: from the clipboard, through the import preview.
             NekoBox.trySetPrimaryClip(address)
             scenario.onActivity { it.home().run { onMenuItemClick(toolbar.menu.findItem(R.id.action_import_clipboard)) } }
-            confirm(context.getString(R.string.import_preview_title), "home-clipboard-preview.png")
+            importInPreview("home-clipboard-preview.png")
             landed(1)
 
             // Home's Add: from a file.
             scenario.onActivity { it.displayFragmentWithId(R.id.nav_configuration) }
             settle()
             withPickedFile(Uri.fromFile(file)) { scenario.onActivity { it.home().run { onMenuItemClick(toolbar.menu.findItem(R.id.action_import_file)) } } }
-            confirm(context.getString(R.string.import_preview_title), "home-file-preview.png")
+            importInPreview("home-file-preview.png")
             landed(2)
 
             // The Tailcat screen's own Add: the clipboard and a file.
@@ -634,13 +634,13 @@ class TailcatScreensDeviceTest {
             assertEquals(4, imported())
         }
 
-        // A link opened from elsewhere, after its question.
+        // A link opened from elsewhere, through the import preview.
         val link = TailcatBean().apply {
             this.address = address
             initializeDefaultValues()
         }.toUniversalLink()
         ActivityScenario.launch<MainActivity>(Intent(context, MainActivity::class.java).setAction(Intent.ACTION_VIEW).setData(Uri.parse(link))).use {
-            confirm(context.getString(R.string.profile_import), "link-confirm.png")
+            importInPreview("link-preview.png")
             landed(5)
         }
 
@@ -655,6 +655,7 @@ class TailcatScreensDeviceTest {
             withPickedFile(Uri.fromFile(code)) {
                 compose.onNode(hasContentDescription(context.getString(R.string.action_import_file)) and hasAnyAncestor(hasTestTag(APP_BAR) or hasTestTag(GLASS_BAR))).performClick()
             }
+            importInPreview("scanner-preview.png")
             landed(6)
         }
         file.delete()
@@ -712,6 +713,16 @@ class TailcatScreensDeviceTest {
     }
 
     private fun codeIn(manager: FragmentManager): QRCodeDialog? = manager.fragments.firstNotNullOfOrNull { it as? QRCodeDialog ?: codeIn(it.childFragmentManager) }
+
+    // Waits for the import preview, shoots it to [shot] and imports every profile it lists: the same address imported
+    // again comes unticked as a duplicate.
+    private fun importInPreview(shot: String) {
+        await("the import preview") { resumed() is ImportPreviewActivity }
+        compose.waitUntil(20_000) { compose.onAllNodes(hasTestTag(IMPORT_ROW)).fetchSemanticsNodes().isNotEmpty() }
+        shoot(shot)
+        compose.onNodeWithText(context.getString(R.string.import_preview_select_all)).performClick()
+        compose.onNodeWithTag(IMPORT_CONFIRM).performClick()
+    }
 
     // Waits for the dialog that says [message], shoots it to [shot] and taps its positive button.
     private fun confirm(message: String, shot: String) {

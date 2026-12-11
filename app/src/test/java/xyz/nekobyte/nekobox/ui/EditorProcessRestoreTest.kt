@@ -8,9 +8,16 @@ import android.content.Intent
 import android.os.Bundle
 import android.os.Looper
 import android.os.Parcel
+import android.widget.TextView
+import androidx.activity.ComponentActivity
 import androidx.appcompat.app.AlertDialog
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.hasClickAction
+import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
@@ -18,6 +25,7 @@ import androidx.compose.ui.test.junit4.v2.createEmptyComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTextReplacement
 import androidx.core.os.BundleCompat
 import org.junit.Assert.assertEquals
@@ -35,18 +43,32 @@ import org.robolectric.annotation.Config
 import org.robolectric.shadows.ShadowDialog
 import xyz.nekobyte.nekobox.GroupType
 import xyz.nekobyte.nekobox.R
+import xyz.nekobyte.nekobox.database.DataStore
 import xyz.nekobyte.nekobox.database.ProfileDatabase
 import xyz.nekobyte.nekobox.database.ProxyEntity
 import xyz.nekobyte.nekobox.database.ProxyGroup
 import xyz.nekobyte.nekobox.database.RuleEntity
 import xyz.nekobyte.nekobox.database.SubscriptionBean
+import xyz.nekobyte.nekobox.fmt.AbstractBean
 import xyz.nekobyte.nekobox.fmt.ConfigBuilderTestEnv
+import xyz.nekobyte.nekobox.fmt.naive.NaiveBean
+import xyz.nekobyte.nekobox.fmt.shadowsocksr.ShadowsocksRBean
+import xyz.nekobyte.nekobox.fmt.snell.SnellBean
 import xyz.nekobyte.nekobox.fmt.socks.SOCKSBean
+import xyz.nekobyte.nekobox.fmt.ssh.SSHBean
+import xyz.nekobyte.nekobox.fmt.v2ray.VMessBean
 import xyz.nekobyte.nekobox.ktx.app
 import xyz.nekobyte.nekobox.ktx.applyDefaultValues
 import xyz.nekobyte.nekobox.ui.compose.EDITOR_MORE
 import xyz.nekobyte.nekobox.ui.compose.EDITOR_SENTENCE
+import xyz.nekobyte.nekobox.ui.profile.NaiveSettingsActivity
+import xyz.nekobyte.nekobox.ui.profile.ProfileSettingsActivity
+import xyz.nekobyte.nekobox.ui.profile.SSHSettingsActivity
+import xyz.nekobyte.nekobox.ui.profile.ShadowsocksRSettingsActivity
+import xyz.nekobyte.nekobox.ui.profile.SnellSettingsActivity
 import xyz.nekobyte.nekobox.ui.profile.SocksSettingsActivity
+import xyz.nekobyte.nekobox.ui.profile.TuicSettingsActivity
+import xyz.nekobyte.nekobox.ui.profile.VMessSettingsActivity
 import xyz.nekobyte.nekobox.utils.PackageCache
 
 /** An editor rebuilt in a new process, whose in-memory draft is gone: a saved state without this process's store id. */
@@ -255,13 +277,463 @@ class EditorProcessRestoreTest {
         }
     }
 
+    // An editor on the preference pages: its draft ends with the process.
     @Test
     fun profileEditorCloses() {
-        val controller = Robolectric.buildActivity(SocksSettingsActivity::class.java).create(Bundle())
+        val controller = Robolectric.buildActivity(TuicSettingsActivity::class.java).create(Bundle())
         try {
             assertTrue(controller.get().isFinishing)
         } finally {
             controller.destroy()
+        }
+    }
+
+    // A profile editor's draft is in its saved state but for its secrets: recreated in this process the password typed
+    // is back from memory; in a new process the name typed survives, the password field asks for it again and keeps the
+    // profile from being saved until it is, and leaving still asks.
+    @Test
+    fun profileEditorKeepsItsDraftButNotItsSecrets() {
+        val stored = "stored-socks-secret"
+        val typed = "typed-socks-secret"
+        val id = ConfigBuilderTestEnv.io {
+            val group = ProfileDatabase.groupDao.createGroup(ProxyGroup(name = "Work", userOrder = 1L))
+            ProfileDatabase.proxyDao.addProxy(
+                ProxyEntity(groupId = group).putBean(
+                    SOCKSBean().apply {
+                        initializeDefaultValues()
+                        name = "Socks"
+                        serverAddress = "192.0.2.1"
+                        serverPort = 1080
+                        password = stored
+                    },
+                ),
+            )
+        }
+        val intent = Intent(RuntimeEnvironment.getApplication(), SocksSettingsActivity::class.java).putExtra(ProfileSettingsActivity.EXTRA_PROFILE_ID, id)
+        val name = hasText(app.getString(R.string.profile_name)) and hasSetTextAction()
+        val password = hasText(app.getString(R.string.password_opt)) and hasSetTextAction()
+        val save = hasContentDescription(app.getString(R.string.apply)) and hasClickAction()
+        val first = Robolectric.buildActivity(SocksSettingsActivity::class.java, intent).setup()
+        compose.waitUntil(10_000) { compose.onAllNodes(name and hasText("Socks")).fetchSemanticsNodes().isNotEmpty() }
+        compose.onNode(name).performTextReplacement("Home")
+        compose.onNode(password).performTextReplacement(typed)
+        compose.waitForIdle()
+
+        // Recreated in this process: the draft, the password typed included, is back.
+        first.recreate()
+        compose.waitUntil(10_000) { compose.onAllNodes(name and hasText("Home")).fetchSemanticsNodes().isNotEmpty() }
+        compose.onNode(hasContentDescription(app.getString(com.google.android.material.R.string.password_toggle_content_description))).performSemanticsAction(SemanticsActions.OnClick)
+        compose.onNode(hasContentDescription(app.getString(com.google.android.material.R.string.password_toggle_content_description))).assertIsOn()
+        compose.onNode(password and hasText(typed)).assertExists()
+        val saved = Bundle()
+        first.saveInstanceState(saved).pause().stop().destroy()
+        val state = newProcess(saved)
+        assertFalse("no password in the saved state", state.holds(stored) || state.holds(typed))
+
+        val restored = Robolectric.buildActivity(SocksSettingsActivity::class.java, intent).setup(state)
+        try {
+            val notKept = app.getString(R.string.profile_editor_not_kept)
+            compose.waitUntil(10_000) { compose.onAllNodes(name and hasText("Home")).fetchSemanticsNodes().isNotEmpty() }
+            compose.onNode(hasText(notKept), useUnmergedTree = true).assertExists()
+            // Save waits for the password.
+            compose.onNode(save).performClick()
+            shadowOf(Looper.getMainLooper()).idle()
+            assertFalse(restored.get().isFinishing)
+            // Leaving asks.
+            restored.get().onBackPressedDispatcher.onBackPressed()
+            shadowOf(Looper.getMainLooper()).idle()
+            assertFalse(restored.get().isFinishing)
+            assertEquals(app.getString(R.string.unsaved_changes_prompt), shadowOf(ShadowDialog.getLatestDialog() as AlertDialog).title)
+            (ShadowDialog.getLatestDialog() as AlertDialog).getButton(DialogInterface.BUTTON_NEUTRAL).performClick()
+            assertEquals("Socks", ConfigBuilderTestEnv.io { ProfileDatabase.proxyDao.getById(id) }?.requireBean()?.name)
+            // Entered again, it saves.
+            compose.onNode(password).performTextReplacement(typed)
+            compose.onNode(hasText(notKept), useUnmergedTree = true).assertDoesNotExist()
+            compose.onNode(save).performClick()
+            val deadline = System.currentTimeMillis() + 10_000
+            while (!restored.get().isFinishing) {
+                check(System.currentTimeMillis() < deadline) { "the profile was never saved" }
+                shadowOf(Looper.getMainLooper()).idle()
+                Thread.sleep(10)
+            }
+            val bean = ConfigBuilderTestEnv.io { ProfileDatabase.proxyDao.getById(id) }!!.requireBean() as SOCKSBean
+            assertEquals("Home", bean.name)
+            assertEquals(typed, bean.password)
+        } finally {
+            restored.pause().stop().destroy()
+        }
+    }
+
+    // Only a secret was changed before the process ended: the form looks unchanged, but leaving still asks.
+    @Test
+    fun aLostSecretChangeStillAsksBeforeLeaving() {
+        val id = ConfigBuilderTestEnv.io {
+            val group = ProfileDatabase.groupDao.createGroup(ProxyGroup(name = "Work", userOrder = 1L))
+            ProfileDatabase.proxyDao.addProxy(
+                ProxyEntity(groupId = group).putBean(
+                    SOCKSBean().apply {
+                        initializeDefaultValues()
+                        name = "Socks"
+                        password = "stored-socks-secret"
+                    },
+                ),
+            )
+        }
+        val intent = Intent(RuntimeEnvironment.getApplication(), SocksSettingsActivity::class.java).putExtra(ProfileSettingsActivity.EXTRA_PROFILE_ID, id)
+        val password = hasText(app.getString(R.string.password_opt)) and hasSetTextAction()
+        val first = Robolectric.buildActivity(SocksSettingsActivity::class.java, intent).setup()
+        compose.waitUntil(10_000) { compose.onAllNodes(password).fetchSemanticsNodes().isNotEmpty() }
+        compose.onNode(password).performTextReplacement("typed-socks-secret")
+        compose.waitForIdle()
+        val saved = Bundle()
+        first.saveInstanceState(saved).pause().stop().destroy()
+
+        val restored = Robolectric.buildActivity(SocksSettingsActivity::class.java, intent).setup(newProcess(saved))
+        try {
+            compose.waitUntil(10_000) { compose.onAllNodes(hasText(app.getString(R.string.profile_editor_not_kept)), useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty() }
+            restored.get().onBackPressedDispatcher.onBackPressed()
+            shadowOf(Looper.getMainLooper()).idle()
+            assertFalse(restored.get().isFinishing)
+            assertEquals(app.getString(R.string.unsaved_changes_prompt), shadowOf(ShadowDialog.getLatestDialog() as AlertDialog).title)
+        } finally {
+            restored.pause().stop().destroy()
+        }
+    }
+
+    // A profile in a new group, as stored.
+    private fun storeProfile(bean: AbstractBean) = ConfigBuilderTestEnv.io {
+        val group = ProfileDatabase.groupDao.createGroup(ProxyGroup(name = "Work", userOrder = 1L))
+        ProfileDatabase.proxyDao.addProxy(ProxyEntity(groupId = group).putBean(bean))
+    }
+
+    private fun editorIntent(editor: Class<*>, id: Long) = Intent(RuntimeEnvironment.getApplication(), editor).putExtra(ProfileSettingsActivity.EXTRA_PROFILE_ID, id)
+
+    private fun field(label: Int) = hasText(app.getString(label)) and hasSetTextAction()
+
+    // XHTTP's extra settings can hold an Authorization header and SSR's protocol parameter a "uid:password": both are
+    // masked and stay out of saved state, like passwords.
+    @Test
+    fun credentialsInOtherFieldsStayOutOfSavedState() {
+        val vless = storeProfile(
+            VMessBean().apply {
+                alterId = -1
+                initializeDefaultValues()
+                name = "XHTTP"
+                type = "xhttp"
+                xhttpExtra = "{\"headers\":{\"Authorization\":\"Bearer stored-xhttp-token\"}}"
+            },
+        )
+        val ssr = storeProfile(
+            ShadowsocksRBean().apply {
+                initializeDefaultValues()
+                name = "SSR"
+                protocolParam = "1024:stored-ssr-password"
+            },
+        )
+        val cases = listOf(
+            Triple(VMessSettingsActivity::class.java to vless, R.string.xhttp_extra, "{\"headers\":{\"Authorization\":\"Bearer typed-xhttp-token\"}}"),
+            Triple(ShadowsocksRSettingsActivity::class.java to ssr, R.string.protocol_param, "1024:typed-ssr-password"),
+        )
+        for ((opened, label, typed) in cases) {
+            val (editorClass, id) = opened
+            val editor = Robolectric.buildActivity(editorClass, editorIntent(editorClass, id)).setup()
+            compose.waitUntil(10_000) { compose.onAllNodes(field(label)).fetchSemanticsNodes().isNotEmpty() }
+            compose.onNode(field(label) and SemanticsMatcher.keyIsDefined(SemanticsProperties.Password)).assertExists()
+            compose.onNode(field(label)).performScrollTo().performTextReplacement(typed)
+            compose.waitForIdle()
+            val saved = Bundle()
+            editor.saveInstanceState(saved).pause().stop().destroy()
+            val state = newProcess(saved)
+            for (secret in listOf("stored-xhttp-token", "typed-xhttp-token", "stored-ssr-password", "typed-ssr-password")) {
+                assertFalse("$secret in the saved state", state.holds(secret))
+            }
+        }
+    }
+
+    // A custom configuration changed from the menu is a secret too: after the process ended it is the stored one again,
+    // leaving asks, and Save says to set it again until the code editor brings one back.
+    @Test
+    fun aLostCustomConfigurationAsksAndBlocksSave() {
+        val id = storeProfile(
+            SOCKSBean().apply {
+                initializeDefaultValues()
+                name = "Socks"
+            },
+        )
+        val intent = editorIntent(SocksSettingsActivity::class.java, id)
+        val save = hasContentDescription(app.getString(R.string.apply)) and hasClickAction()
+
+        // Edits the custom outbound through the menu, as the code editor would bring [json] back, saved, or leave it with
+        // [result] RESULT_CANCELED.
+        fun editOutbound(activity: Activity, json: String, result: Int = Activity.RESULT_OK) {
+            compose.onNode(hasContentDescription(app.getString(R.string.more_options)) and hasClickAction()).performClick()
+            compose.onNode(hasText(app.getString(R.string.custom_outbound_json)) and hasClickAction()).performClick()
+            var request: Int? = null
+            val deadline = System.currentTimeMillis() + 10_000
+            while (request == null) {
+                check(System.currentTimeMillis() < deadline) { "the code editor never opened" }
+                shadowOf(Looper.getMainLooper()).idle()
+                request = shadowOf(activity).nextStartedActivityForResult?.requestCode
+            }
+            DataStore.serverCustomOutbound = json
+            (activity as ComponentActivity).activityResultRegistry.dispatchResult(request, result, Intent())
+            shadowOf(Looper.getMainLooper()).idle()
+        }
+
+        val first = Robolectric.buildActivity(SocksSettingsActivity::class.java, intent).setup()
+        compose.waitUntil(10_000) { compose.onAllNodes(save).fetchSemanticsNodes().isNotEmpty() && compose.onAllNodes(hasContentDescription(app.getString(R.string.more_options))).fetchSemanticsNodes().isNotEmpty() }
+        editOutbound(first.get(), "{\"tag\":\"typed-outbound\"}")
+        val saved = Bundle()
+        first.saveInstanceState(saved).pause().stop().destroy()
+        val state = newProcess(saved)
+        assertFalse(state.holds("typed-outbound"))
+
+        val restored = Robolectric.buildActivity(SocksSettingsActivity::class.java, intent).setup(state)
+        try {
+            compose.waitUntil(10_000) { compose.onAllNodes(hasContentDescription(app.getString(R.string.more_options))).fetchSemanticsNodes().isNotEmpty() }
+            restored.get().onBackPressedDispatcher.onBackPressed()
+            shadowOf(Looper.getMainLooper()).idle()
+            assertFalse(restored.get().isFinishing)
+            val dialog = ShadowDialog.getLatestDialog() as AlertDialog
+            assertEquals(app.getString(R.string.unsaved_changes_prompt), shadowOf(dialog).title)
+            dialog.getButton(DialogInterface.BUTTON_NEUTRAL).performClick()
+            compose.onNode(save).performClick()
+            shadowOf(Looper.getMainLooper()).idle()
+            assertFalse(restored.get().isFinishing)
+            val message = app.getString(R.string.profile_editor_custom_not_kept, app.getString(R.string.custom_outbound_json))
+            assertEquals(message, restored.get().findViewById<TextView>(com.google.android.material.R.id.snackbar_text)?.text?.toString())
+
+            // Opened and left without saving: still not set again. Leaving asks, Save refuses.
+            editOutbound(restored.get(), "{\"tag\":\"not-saved\"}", Activity.RESULT_CANCELED)
+            restored.get().onBackPressedDispatcher.onBackPressed()
+            shadowOf(Looper.getMainLooper()).idle()
+            assertFalse(restored.get().isFinishing)
+            val again = ShadowDialog.getLatestDialog() as AlertDialog
+            assertEquals(app.getString(R.string.unsaved_changes_prompt), shadowOf(again).title)
+            again.getButton(DialogInterface.BUTTON_NEUTRAL).performClick()
+            compose.onNode(save).performClick()
+            shadowOf(Looper.getMainLooper()).idle()
+            assertFalse(restored.get().isFinishing)
+
+            editOutbound(restored.get(), "{\"tag\":\"set-again\"}")
+            compose.onNode(save).performClick()
+            val deadline = System.currentTimeMillis() + 10_000
+            while (!restored.get().isFinishing) {
+                check(System.currentTimeMillis() < deadline) { "the profile was never saved" }
+                shadowOf(Looper.getMainLooper()).idle()
+                Thread.sleep(10)
+            }
+            assertEquals("{\"tag\":\"set-again\"}", ConfigBuilderTestEnv.io { ProfileDatabase.proxyDao.getById(id) }!!.requireBean().customOutboundJson)
+        } finally {
+            restored.pause().stop().destroy()
+        }
+    }
+
+    // A restore can put another kind of profile under the id an editor was rebuilt for: SSH under a SOCKS editor, VLESS
+    // under a VMess one. The editor closes without reading it.
+    @Test
+    fun aReplacedProfileClosesItsRestoredEditor() {
+        val socks = storeProfile(SOCKSBean().applyDefaultValues())
+        val vmess = storeProfile(VMessBean().applyDefaultValues())
+        val vless = VMessBean().apply {
+            alterId = -1
+            initializeDefaultValues()
+        }
+        val cases = listOf(
+            Triple(SocksSettingsActivity::class.java, socks, SSHBean().applyDefaultValues() as AbstractBean),
+            Triple(VMessSettingsActivity::class.java, vmess, vless as AbstractBean),
+        )
+        for ((editorClass, id, replacement) in cases) {
+            val intent = editorIntent(editorClass, id)
+            val first = Robolectric.buildActivity(editorClass, intent).setup()
+            compose.waitUntil(10_000) { compose.onAllNodes(hasTestTag(EDITOR_SENTENCE)).fetchSemanticsNodes().isNotEmpty() }
+            compose.onNode(field(R.string.profile_name)).performTextReplacement("Edited")
+            compose.waitForIdle()
+            val saved = Bundle()
+            first.saveInstanceState(saved).pause().stop().destroy()
+            ConfigBuilderTestEnv.io { ProfileDatabase.proxyDao.getById(id)!!.let { ProfileDatabase.proxyDao.updateProxy(it.putBean(replacement)) } }
+
+            val restored = Robolectric.buildActivity(editorClass, intent).setup(newProcess(saved))
+            try {
+                val deadline = System.currentTimeMillis() + 10_000
+                while (!restored.get().isFinishing) {
+                    check(System.currentTimeMillis() < deadline) { "${editorClass.simpleName} stayed open on another kind of profile" }
+                    shadowOf(Looper.getMainLooper()).idle()
+                    Thread.sleep(10)
+                }
+                assertEquals(replacement.javaClass, ConfigBuilderTestEnv.io { ProfileDatabase.proxyDao.getById(id) }!!.requireBean().javaClass)
+            } finally {
+                restored.pause().stop().destroy()
+            }
+        }
+    }
+
+    // A change that would drop a stored setting whose value at opening is not in saved state (SSH key sign-in drops the
+    // password, a secret) cannot tell whether that setting changed elsewhere meanwhile: in a new process it asks to be
+    // made again, leaving asks and Save refuses; made again, it saves.
+    @Test
+    fun aChangeThatWouldDropASettingWithoutItsBaselineIsMadeAgain() {
+        val id = storeProfile(
+            SSHBean().apply {
+                initializeDefaultValues()
+                name = "SSH"
+                authType = SSHBean.AUTH_TYPE_PASSWORD
+                password = "stored-ssh-password"
+            },
+        )
+        val intent = editorIntent(SSHSettingsActivity::class.java, id)
+        val save = hasContentDescription(app.getString(R.string.apply)) and hasClickAction()
+        fun pickKeySignIn() {
+            compose.onNode(hasText(app.getString(R.string.hysteria_auth_type)) and hasClickAction()).performScrollTo().performClick()
+            compose.onNode(hasText(app.getString(R.string.ssh_public_key)) and SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.RadioButton)).performClick()
+            compose.waitForIdle()
+        }
+        val first = Robolectric.buildActivity(SSHSettingsActivity::class.java, intent).setup()
+        compose.waitUntil(10_000) { compose.onAllNodes(hasTestTag(EDITOR_SENTENCE)).fetchSemanticsNodes().isNotEmpty() }
+        pickKeySignIn()
+        val saved = Bundle()
+        first.saveInstanceState(saved).pause().stop().destroy()
+
+        val restored = Robolectric.buildActivity(SSHSettingsActivity::class.java, intent).setup(newProcess(saved))
+        try {
+            compose.waitUntil(10_000) { compose.onAllNodes(hasText(app.getString(R.string.profile_editor_not_kept)), useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty() }
+            restored.get().onBackPressedDispatcher.onBackPressed()
+            shadowOf(Looper.getMainLooper()).idle()
+            assertFalse(restored.get().isFinishing)
+            val dialog = ShadowDialog.getLatestDialog() as AlertDialog
+            assertEquals(app.getString(R.string.unsaved_changes_prompt), shadowOf(dialog).title)
+            dialog.getButton(DialogInterface.BUTTON_NEUTRAL).performClick()
+            compose.onNode(save).performClick()
+            shadowOf(Looper.getMainLooper()).idle()
+            assertFalse(restored.get().isFinishing)
+            assertEquals(SSHBean.AUTH_TYPE_PASSWORD, (ConfigBuilderTestEnv.io { ProfileDatabase.proxyDao.getById(id) }!!.requireBean() as SSHBean).authType)
+
+            pickKeySignIn()
+            compose.onNode(save).performClick()
+            val deadline = System.currentTimeMillis() + 10_000
+            while (!restored.get().isFinishing) {
+                check(System.currentTimeMillis() < deadline) { "the profile was never saved" }
+                shadowOf(Looper.getMainLooper()).idle()
+                Thread.sleep(10)
+            }
+            assertEquals(SSHBean.AUTH_TYPE_PRIVATE_KEY, (ConfigBuilderTestEnv.io { ProfileDatabase.proxyDao.getById(id) }!!.requireBean() as SSHBean).authType)
+        } finally {
+            restored.pause().stop().destroy()
+        }
+    }
+
+    // Snell taken to version 2 here, which allows no UDP, while UDP was stored elsewhere before a new process: version 2
+    // would clear that UDP, whose value at opening is not in saved state, so it asks to be made again; a rename meanwhile
+    // does not save it either, and the stored UDP stays.
+    @Test
+    fun aVersionChangeTiedToANetworkChangedElsewhereIsMadeAgain() {
+        val id = storeProfile(
+            SnellBean().apply {
+                initializeDefaultValues()
+                name = "Snell"
+                version = 3
+                network = ""
+            },
+        )
+        val intent = editorIntent(SnellSettingsActivity::class.java, id)
+        val first = Robolectric.buildActivity(SnellSettingsActivity::class.java, intent).setup()
+        compose.waitUntil(10_000) { compose.onAllNodes(hasTestTag(EDITOR_SENTENCE)).fetchSemanticsNodes().isNotEmpty() }
+        compose.onNode(hasText(app.getString(R.string.snell_version)) and hasClickAction()).performScrollTo().performClick()
+        compose.onNode(hasText("2") and SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.RadioButton)).performClick()
+        compose.waitForIdle()
+        val saved = Bundle()
+        first.saveInstanceState(saved).pause().stop().destroy()
+        ConfigBuilderTestEnv.io { ProfileDatabase.proxyDao.getById(id)!!.let { ProfileDatabase.proxyDao.updateProxy(it.putBean((it.requireBean() as SnellBean).apply { network = "udp" })) } }
+
+        val restored = Robolectric.buildActivity(SnellSettingsActivity::class.java, intent).setup(newProcess(saved))
+        try {
+            compose.waitUntil(10_000) { compose.onAllNodes(hasText(app.getString(R.string.profile_editor_not_kept)), useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty() }
+            compose.onNode(field(R.string.profile_name)).performTextReplacement("Renamed")
+            compose.onNode(hasContentDescription(app.getString(R.string.apply)) and hasClickAction()).performClick()
+            shadowOf(Looper.getMainLooper()).idle()
+            assertFalse(restored.get().isFinishing)
+            val stored = ConfigBuilderTestEnv.io { ProfileDatabase.proxyDao.getById(id) }!!.requireBean() as SnellBean
+            assertEquals(listOf("Snell", "3", "udp"), listOf(stored.name, stored.version.toString(), stored.network))
+        } finally {
+            restored.pause().stop().destroy()
+        }
+    }
+
+    // A Snell profile stored as v2 with UDP, taken to v3 (which allows UDP) and renamed: after a new process neither change
+    // is blamed for the stored mismatch; the rename is back and saves, with v3 and UDP.
+    @Test
+    fun aRenameSurvivesRestoreOverAStoredMismatch() {
+        val id = storeProfile(
+            SnellBean().apply {
+                initializeDefaultValues()
+                name = "Imported"
+                version = 2
+                network = "udp"
+            },
+        )
+        val intent = editorIntent(SnellSettingsActivity::class.java, id)
+        val first = Robolectric.buildActivity(SnellSettingsActivity::class.java, intent).setup()
+        compose.waitUntil(10_000) { compose.onAllNodes(hasTestTag(EDITOR_SENTENCE)).fetchSemanticsNodes().isNotEmpty() }
+        compose.onNode(hasText(app.getString(R.string.snell_version)) and hasClickAction()).performScrollTo().performClick()
+        compose.onNode(hasText("3") and SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.RadioButton)).performClick()
+        compose.onNode(field(R.string.profile_name)).performTextReplacement("Renamed")
+        compose.waitForIdle()
+        val saved = Bundle()
+        first.saveInstanceState(saved).pause().stop().destroy()
+
+        val restored = Robolectric.buildActivity(SnellSettingsActivity::class.java, intent).setup(newProcess(saved))
+        try {
+            compose.waitUntil(10_000) { compose.onAllNodes(field(R.string.profile_name) and hasText("Renamed")).fetchSemanticsNodes().isNotEmpty() }
+            compose.onNode(hasText(app.getString(R.string.profile_editor_not_kept)), useUnmergedTree = true).assertDoesNotExist()
+            compose.onNode(hasContentDescription(app.getString(R.string.apply)) and hasClickAction()).performClick()
+            val deadline = System.currentTimeMillis() + 10_000
+            while (!restored.get().isFinishing) {
+                check(System.currentTimeMillis() < deadline) { "the profile was never saved" }
+                shadowOf(Looper.getMainLooper()).idle()
+                Thread.sleep(10)
+            }
+            val stored = ConfigBuilderTestEnv.io { ProfileDatabase.proxyDao.getById(id) }!!.requireBean() as SnellBean
+            assertEquals(listOf("Renamed", "3", "udp"), listOf(stored.name, stored.version.toString(), stored.network))
+        } finally {
+            restored.pause().stop().destroy()
+        }
+    }
+
+    // Saved state holds only what the editor changed: a large stored certificate stays out of it, and a changed value too
+    // large for it is not kept and asks to be entered again, as a secret does.
+    @Test
+    fun savedStateHoldsOnlyChangesOfAFittingSize() {
+        val certificate = "-----BEGIN CERTIFICATE-----\n" + "A".repeat(300_000) + "\n-----END CERTIFICATE-----"
+        val id = storeProfile(
+            NaiveBean().apply {
+                initializeDefaultValues()
+                name = "Naive"
+                certificates = certificate
+            },
+        )
+        val intent = editorIntent(NaiveSettingsActivity::class.java, id)
+        val first = Robolectric.buildActivity(NaiveSettingsActivity::class.java, intent).setup()
+        compose.waitUntil(10_000) { compose.onAllNodes(field(R.string.profile_name)).fetchSemanticsNodes().isNotEmpty() }
+        compose.onNode(field(R.string.profile_name)).performTextReplacement("Big")
+        compose.onNode(field(R.string.sni)).performScrollTo().performTextReplacement("s".repeat(70_000))
+        compose.waitForIdle()
+        val saved = Bundle()
+        first.saveInstanceState(saved).pause().stop().destroy()
+        val size = Parcel.obtain().run {
+            writeBundle(saved)
+            dataSize().also { recycle() }
+        }
+        assertTrue("saved state of $size bytes", size < 32 * 1024)
+
+        val restored = Robolectric.buildActivity(NaiveSettingsActivity::class.java, intent).setup(newProcess(saved))
+        try {
+            compose.waitUntil(10_000) { compose.onAllNodes(field(R.string.profile_name) and hasText("Big")).fetchSemanticsNodes().isNotEmpty() }
+            compose.onNode(hasText(app.getString(R.string.profile_editor_not_kept)), useUnmergedTree = true).assertExists()
+            restored.get().onBackPressedDispatcher.onBackPressed()
+            shadowOf(Looper.getMainLooper()).idle()
+            assertEquals(app.getString(R.string.unsaved_changes_prompt), shadowOf(ShadowDialog.getLatestDialog() as AlertDialog).title)
+        } finally {
+            restored.pause().stop().destroy()
         }
     }
 
