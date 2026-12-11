@@ -425,6 +425,11 @@ class ConnectionCheckActivity : ThemedActivity() {
         lookingUp = true
         lookup?.cancel()
         lookup = lifecycleScope.launch {
+            // An answer or a failure shows only while the path it was asked on holds, as the check's own results; else
+            // the results it belongs to go.
+            fun show(row: Item.Result) {
+                if (path() == path) lookupRow = row else followPath()
+            }
             try {
                 val result = AddressReputation.proxycheck(client(path), address)
                 val flags = listOfNotNull(
@@ -434,15 +439,17 @@ class ConnectionCheckActivity : ThemedActivity() {
                     R.string.connection_check_flag_hosting.takeIf { result.hosting },
                 ).map { getString(it) }
                 val detail = listOfNotNull(result.operator?.let { getString(R.string.connection_check_proxycheck_operator, it) }, result.network).joinToString("\n")
-                lookupRow = if (flags.isEmpty()) {
-                    Item.Result(R.string.connection_check_proxycheck_title, getString(R.string.connection_check_proxycheck_none), CheckTone.OK, detail)
-                } else {
-                    Item.Result(R.string.connection_check_proxycheck_title, getString(R.string.connection_check_proxycheck_found, flags.joinToString(", ")), CheckTone.INFO, detail)
-                }
+                show(
+                    if (flags.isEmpty()) {
+                        Item.Result(R.string.connection_check_proxycheck_title, getString(R.string.connection_check_proxycheck_none), CheckTone.OK, detail)
+                    } else {
+                        Item.Result(R.string.connection_check_proxycheck_title, getString(R.string.connection_check_proxycheck_found, flags.joinToString(", ")), CheckTone.INFO, detail)
+                    },
+                )
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                lookupRow = Item.Result(R.string.connection_check_proxycheck_title, getString(R.string.connection_check_proxycheck_failed, e.readableMessage), CheckTone.WARNING)
+                show(Item.Result(R.string.connection_check_proxycheck_title, getString(R.string.connection_check_proxycheck_failed, e.readableMessage), CheckTone.WARNING))
             } finally {
                 lookingUp = false
             }
