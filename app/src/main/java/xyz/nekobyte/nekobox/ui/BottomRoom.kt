@@ -315,13 +315,13 @@ private fun StatsBar(room: BottomRoomState, glass: GlassHost?, export: GlassExpo
             val solid = with(LocalDensity.current) { height.toDp() } - inset
             // The screen fades out under the capsule, so its status reads over anything.
             Box(Modifier.matchParentSize().onSizeChanged { height = it.height }.glassBand(glass, solid = solid, bottom = true))
-            Box(Modifier.matchParentSize().padding(start = inset, top = inset, end = inset, bottom = nav + inset).glassPane(glass, RoundedCornerShape(2 * inset), export = export) { 0f })
+            Box(Modifier.matchParentSize().padding(start = inset, top = inset, end = inset, bottom = nav + inset).glassPane(glass, RoundedCornerShape(inset * 2), export = export) { 0f })
         } else {
             val fill = remember(context) { Color(context.statsBarColor()) }
             Box(Modifier.matchParentSize().background(fill, CradleShape(cradle)))
         }
         // With glass the words keep clear of the capsule's round ends.
-        val side = BAR_PADDING + if (glass != null) 2 * inset else 0.dp
+        val side = BAR_PADDING + if (glass != null) inset * 2 else 0.dp
         Column(Modifier.padding(bottom = nav).heightIn(min = BAR_HEIGHT).padding(start = side, end = side, top = 16.dp, bottom = 16.dp)) {
             val speed = remember(context) { Color(context.getColorAttr(R.attr.speedTextColor)) }
             val line = TextStyle(fontSize = 14.sp, color = speed, platformStyle = PlatformTextStyle(includeFontPadding = true))

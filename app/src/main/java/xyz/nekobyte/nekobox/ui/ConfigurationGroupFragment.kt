@@ -441,17 +441,17 @@ class ConfigurationGroupFragment : Fragment() {
 
             override fun onScrolled(recyclerView: RecyclerView, dx: Int, dy: Int) {
                 if (!stableState()) return
-                val fab = (activity as? MainActivity)?.binding?.fab ?: return
+                val shell = activity as? MainActivity ?: return
                 if (dy > 4) {
-                    fab.hide()
+                    shell.hideFab()
                 } else if (dy < -4) {
-                    fab.show()
+                    shell.showFab()
                 }
             }
 
             override fun onScrollStateChanged(recyclerView: RecyclerView, newState: Int) {
                 if (newState == RecyclerView.SCROLL_STATE_IDLE && stableState()) {
-                    (activity as? MainActivity)?.binding?.fab?.show()
+                    (activity as? MainActivity)?.showFab()
                 }
             }
         })
