@@ -6,17 +6,19 @@ import android.os.SystemClock
 import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.View
-import androidx.appcompat.widget.SearchView
+import androidx.compose.ui.test.hasContentDescription
+import androidx.compose.ui.test.junit4.v2.createEmptyComposeRule
+import androidx.compose.ui.test.performClick
 import androidx.lifecycle.Lifecycle
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
-import androidx.viewpager2.widget.ViewPager2
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Before
+import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import xyz.nekobyte.nekobox.R
@@ -30,6 +32,9 @@ import xyz.nekobyte.nekobox.ktx.applyDefaultValues
 /** Swiping between groups on the profile list, with touches the way a finger sends them. */
 @RunWith(AndroidJUnit4::class)
 class GroupPagingDeviceTest {
+    @get:Rule
+    val compose = createEmptyComposeRule()
+
     private val instrumentation = InstrumentationRegistry.getInstrumentation()
     private lateinit var groups: List<Long>
     private var savedGroup = 0L
@@ -71,13 +76,9 @@ class GroupPagingDeviceTest {
     fun aSwipeMovesBetweenGroupsButNotWhileSearching() {
         ActivityScenario.launch(MainActivity::class.java).use { scenario ->
             settle()
-            lateinit var pager: ViewPager2
-            lateinit var search: SearchView
-            scenario.onActivity {
-                pager = it.findViewById(R.id.group_pager)
-                search = it.findViewById(R.id.action_search)
-            }
-            assertTrue(pager.isUserInputEnabled)
+            lateinit var home: ConfigurationFragment
+            scenario.onActivity { home = it.currentScreen() as ConfigurationFragment }
+            val pager = home.requireView()
 
             // A drag that rests before lifting springs back and selects nothing.
             drag(pager, from = 0.8f, to = 0.55f, rest = true)
@@ -87,40 +88,45 @@ class GroupPagingDeviceTest {
             drag(pager, from = 0.8f, to = 0.2f, rest = false)
             assertEquals(groups[1], DataStore.selectedGroup)
 
-            // With the search open the pager stays put; its close button lets it page again.
-            instrumentation.runOnMainSync { search.isIconified = false }
+            // With the search open the pager stays put; closed, it pages again.
+            compose.onShownNode(hasContentDescription(instrumentation.targetContext.getString(android.R.string.search_go))).performClick()
             settle()
-            assertFalse(pager.isUserInputEnabled)
+            assertTrue(home.searchOpen)
             drag(pager, from = 0.2f, to = 0.8f, rest = false)
             assertEquals(groups[1], DataStore.selectedGroup)
-            instrumentation.runOnMainSync { search.isIconified = true }
+            instrumentation.runOnMainSync { assertTrue(home.closeSearch()) }
             settle()
-            assertTrue(pager.isUserInputEnabled)
+            drag(pager, from = 0.2f, to = 0.8f, rest = false)
+            assertEquals(groups[0], DataStore.selectedGroup)
         }
     }
 
+    // Home takes the system Back gesture only: a sideways swipe pages between the groups, and on the first one it stays.
     @Test
-    fun fromTheFirstGroupASwipeOpensTheDrawer() {
+    fun aSwipeFromTheSecondGroupPagesBack_andTheFirstStays() {
         ActivityScenario.launch(MainActivity::class.java).use { scenario ->
             settle()
             lateinit var activity: MainActivity
-            lateinit var pager: ViewPager2
+            lateinit var home: ConfigurationFragment
             scenario.onActivity {
                 activity = it
-                pager = it.findViewById(R.id.group_pager)
+                home = it.currentScreen() as ConfigurationFragment
+                assertTrue(home.showGroup(groups[1]))
             }
-            instrumentation.runOnMainSync { pager.setCurrentItem(1, false) }
             settle()
+            val pager = home.requireView()
 
-            // From the second group a rightward swipe pages back.
-            drag(pager, from = 0.6f, to = 0.95f, rest = false)
-            assertEquals(0, pager.currentItem)
+            // Past half the width: the page turns however fast the finger goes (each step waits for the window to draw).
+            drag(pager, from = 0.3f, to = 0.95f, rest = false)
+            assertEquals(groups[0], DataStore.selectedGroup)
             assertFalse(activity.drawerOpen)
 
-            // On the first nothing lies to the left: the same swipe, from the middle of the list, opens the drawer.
-            drag(pager, from = 0.6f, to = 0.95f, rest = false)
-            assertTrue(activity.drawerOpen)
-            instrumentation.runOnMainSync { activity.closeDrawer() }
+            // On the first tab, whichever it is (Favorites, or a group the device has), nothing lies to the left.
+            instrumentation.runOnMainSync { assertTrue(home.showGroup(home.tabIds.first())) }
+            settle()
+            drag(pager, from = 0.3f, to = 0.95f, rest = false)
+            assertTrue(home.atFirstGroup)
+            assertFalse(activity.drawerOpen)
         }
     }
 
@@ -153,9 +159,11 @@ class GroupPagingDeviceTest {
         }
     }
 
+    // The rule's clock drives Compose, the pager's settling too: what the test changed shows once it has caught up.
     private fun settle() {
         instrumentation.waitForIdleSync()
         Thread.sleep(800)
+        compose.waitForIdle()
     }
 
     /** A horizontal drag across [view] from and to fractions of its width; with [rest] the finger stops before lifting. */

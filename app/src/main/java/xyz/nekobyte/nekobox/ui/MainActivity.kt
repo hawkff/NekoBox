@@ -130,9 +130,6 @@ class MainActivity :
     internal var drawerBuilt by mutableStateOf(false)
         private set
 
-    /** Home's first rows, inflated while the activity starts. */
-    val rowWarmup = RowWarmup(this)
-
     /** The window's liquid glass as the shell made it (MainShell); null while glass is off. */
     internal var shellGlass: GlassHost? = null
 
@@ -165,9 +162,6 @@ class MainActivity :
         drawerBuilt = savedInstanceState != null
 
         binding = LayoutMainBinding.inflate(layoutInflater)
-        // Home's rows are made off the main thread from the first frame on, before the profiles come; started sooner,
-        // they would hold up that frame, which inflates on the main thread from the same resources.
-        binding.root.doOnPreDraw { binding.root.post { rowWarmup.start(lifecycleScope) } }
 
         binding.root.postDelayed(::buildAhead, 2000)
         // The connect button and the stats bar follow the screen on show.

@@ -56,6 +56,19 @@
     <string name="section_collapse">Collapse</string>
     <string name="layout_single_column">Cards</string>
     <string name="layout_double_column">Cards in two columns</string>
+    <string name="profile_selected">%s selected</string>
+    <string name="show_selected_profile">Show the selected profile</string>
+    <string name="search_profiles">Search profiles</string>
+    <string name="group_menu">Group menu</string>
+    <string name="clean_up">Clean up</string>
+    <string name="profile_new">New profile…</string>
+    <string name="profile_family_v2ray">V2Ray</string>
+    <string name="profile_family_shadowsocks">Shadowsocks and relatives</string>
+    <string name="profile_family_quic">QUIC</string>
+    <string name="profile_family_tls">TLS and HTTP tunnels</string>
+    <string name="profile_family_plain">Plain proxies</string>
+    <string name="profile_family_vpn">VPN tunnels</string>
+    <string name="profile_family_other">Chains and configs</string>
     <string name="sort_and_layout">Sort and layout</string>
     <!-- On the Favorites tab, in place of Sort and layout: the layout Favorites keeps apart from the other tabs. -->
     <string name="favorites_layout">Favorites layout</string>

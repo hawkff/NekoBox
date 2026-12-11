@@ -45,7 +45,7 @@ class BottomBarRoomDeviceTest {
     @Test
     fun everyDrawerScreenScrollsItsLastRowAboveTheConnectButton() {
         // The screens in Compose keep the room through NekoScaffold, which AboutScreenDeviceTest checks.
-        val screens = listOf(Destination.Home, Destination.LocalApi)
+        val screens = listOf(Destination.LocalApi)
         ActivityScenario.launch(MainActivity::class.java).use { scenario ->
             for (screen in screens) {
                 scenario.onActivity { it.show(screen) }

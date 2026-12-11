@@ -7,14 +7,12 @@ import android.net.Uri
 import android.os.Build
 import android.os.SystemClock
 import android.view.KeyEvent
-import android.view.View
 import android.view.ViewGroup
 import android.view.accessibility.AccessibilityNodeInfo
-import android.widget.TextView
 import androidx.activity.BackEventCompat
-import androidx.appcompat.widget.SearchView
 import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasClickAction
+import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isFocused
@@ -23,16 +21,16 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollToNode
+import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.test.requestFocus
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
-import androidx.core.view.children
 import androidx.lifecycle.Lifecycle
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import androidx.test.runner.lifecycle.ActivityLifecycleMonitorRegistry
 import androidx.test.runner.lifecycle.Stage
-import androidx.viewpager2.widget.ViewPager2
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
@@ -232,13 +230,8 @@ class ShellDeviceTest {
 
     @Test
     fun backClosesHomesSearchWithAQueryFirst() = launch { scenario ->
-        scenario.onActivity {
-            val search = (it.currentScreen() as ConfigurationFragment).toolbar.findViewById<SearchView>(R.id.action_search)
-            search.isIconified = false
-            search.setQuery("Shell test $run", false)
-            // The keyboard put away: the search stays, with its query.
-            search.clearFocus()
-        }
+        compose.onShownNode(hasContentDescription(context.getString(android.R.string.search_go))).performClick()
+        compose.onNodeWithTag(HOME_SEARCH).performTextInput("Shell test $run")
         settle()
         assertTrue(onMain(scenario) { (it.currentScreen() as ConfigurationFragment).searchOpen })
         assertEquals(BackStep.SCREEN, onMain(scenario) { it.backStep })
@@ -378,20 +371,25 @@ class ShellDeviceTest {
         DataStore.selectedGroup = group
         val savedFavorites = DataStore.favoriteProfiles
         try {
+            // No other pin: the Favorites tab comes and goes with this one.
+            DataStore.favoriteProfiles = emptyList()
             launch { scenario ->
                 val home = onMain(scenario) { it.currentScreen() as ConfigurationFragment }
                 scenario.onActivity { it.show(Destination.Proxies) }
                 settle()
-                // Two favorite changes, a while apart, each reloading Home's tabs while Home is out of the window.
+                // Two favorite changes, a while apart, each reloading Home's tabs while Home is out of the window: each
+                // reaches Home's tabs.
                 for (added in listOf(true, false)) {
                     DataStore.updateFavoriteProfiles { if (added) it + profile else it - profile }
                     runBlocking { GroupManager.postReload(FAVORITES_GROUP_ID) }
                     settle()
+                    assertEquals("Home's tabs after the pin ${if (added) "came" else "went"}", added, context.getString(R.string.favorites) in onMain(scenario) { home.tabNames })
                 }
                 scenario.onActivity { it.show(Home) }
                 settle()
                 assertSame(home, onMain(scenario) { it.currentScreen() })
-                assertEquals("Home's page callback registrations", 1, onMain(scenario) { pageCallbacks(home.groupPager).count { it === home.updateSelectedCallback } })
+                // The last reload, made off screen, is the one on show: no Favorites tab once its pin went.
+                assertFalse("Home's tabs", context.getString(R.string.favorites) in onMain(scenario) { home.tabNames })
             }
         } finally {
             DataStore.favoriteProfiles = savedFavorites
@@ -497,27 +495,18 @@ class ShellDeviceTest {
                     runBlocking { ApiUi.recreate() }
                     settle()
                     SystemClock.sleep(2000)
+                    val name = "theme $theme, glass $glass"
+                    var statusBar = 0f
                     scenario.onActivity { activity ->
-                        val name = "theme $theme, glass $glass"
-                        val home = activity.currentScreen() as ConfigurationFragment
-                        val toolbar = home.toolbar
-                        val top = IntArray(2).also { toolbar.getLocationInWindow(it) }[1]
-                        val statusBar = ViewCompat.getRootWindowInsets(toolbar)!!.getInsets(WindowInsetsCompat.Type.statusBars()).top
-                        assertTrue("$name: the toolbar shows", toolbar.isShown && toolbar.height > 0)
-                        // Its app bar holds it whole, below the status bar's room.
-                        val appBar = toolbar.parent as View
-                        assertTrue("$name: the app bar ends at ${appBar.height}, the toolbar in it at ${toolbar.bottom}", appBar.height >= toolbar.bottom)
-                        assertTrue("$name: the toolbar at $top is under the status bar ending at $statusBar", top >= statusBar)
-                        val title = toolbar.children.filterIsInstance<TextView>().firstOrNull { it.text.toString() == home.toolbar.title.toString() }
-                        assertTrue("$name: the title shows", title != null && title.isShown && title.width > 0 && title.text.isNotEmpty())
-                        val drawerButton = toolbar.children.first { it.contentDescription == context.getString(R.string.open_menu) }
-                        assertTrue("$name: the drawer button shows", drawerButton.isShown && drawerButton.width > 0)
-                        val tabs = home.requireView().findViewById<View>(R.id.group_tab_bar)
-                        if (tabs.isShown) {
-                            val tabsTop = IntArray(2).also { tabs.getLocationInWindow(it) }[1]
-                            assertTrue("$name: the tabs at $tabsTop are under the toolbar ending at ${top + toolbar.height}", tabsTop >= top + toolbar.height)
-                        }
+                        statusBar = ViewCompat.getRootWindowInsets(activity.window.decorView)!!.getInsets(WindowInsetsCompat.Type.statusBars()).top.toFloat()
                     }
+                    // The bar's title and drawer button show whole, below the status bar; the tabs below them.
+                    val title = compose.onShownNode(hasText(context.getString(R.string.menu_home))).fetchSemanticsNode().boundsInWindow
+                    assertTrue("$name: the title at ${title.top} is under the status bar ending at $statusBar", title.top >= statusBar && title.height > 0f)
+                    val button = compose.onShownNode(hasContentDescription(context.getString(R.string.open_menu))).fetchSemanticsNode().boundsInWindow
+                    assertTrue("$name: the drawer button shows", button.top >= statusBar && button.width > 0f)
+                    val tabs = compose.onAllNodes(hasTestTag(HOME_TABS)).fetchSemanticsNodes().firstOrNull()?.boundsInWindow
+                    if (tabs != null) assertTrue("$name: the tabs at ${tabs.top} are under the bar ending at ${button.bottom}", tabs.top >= button.bottom - 1f)
                 }
             }
         } finally {
@@ -548,10 +537,9 @@ class ShellDeviceTest {
             scenario.onActivity { it.show(Home) }
             settle()
             assertSame(home, onMain(scenario) { it.currentScreen() })
-            val ids = onMain(scenario) { home.adapter.groupList.map { it.id } }
-            assertEquals("Home's tabs of $name", 1, ids.count { it == group })
-            assertEquals("Home's groups", ids.distinct(), ids)
-            assertEquals("Home's tabs", ids.size, onMain(scenario) { home.tabLayout.tabCount })
+            val names = onMain(scenario) { home.tabNames }
+            assertEquals("Home's tabs of $name", 1, names.count { it == name })
+            assertEquals("Home's tabs", 1, compose.onAllNodes(hasTestTag(HOME_TAB) and hasText(name)).fetchSemanticsNodes().size)
         }
     }
 
@@ -606,15 +594,14 @@ class ShellDeviceTest {
 
     @Test
     fun dpadLeftAtHomesLeftEdgeMovesTheFocusIntoTheDrawer() {
-        val selectedScreen = DataStore.selectedGroup
         launch { scenario ->
             instrumentation.setInTouchMode(false)
             settle()
+            // As Home opened it: a group an earlier run left selected and removed since gives way to the first one.
+            val selectedScreen = DataStore.selectedGroup
             // The leftmost control of the first screen, its drawer button: nothing lies to its left.
-            scenario.onActivity {
-                val button = (it.currentScreen() as ConfigurationFragment).toolbar.children.first { child -> child.contentDescription == context.getString(R.string.open_menu) }
-                assertTrue("the drawer button takes the focus", button.requestFocus())
-            }
+            compose.onShownNode(hasContentDescription(context.getString(R.string.open_menu))).requestFocus()
+            settle()
             instrumentation.sendKeyDownUpSync(KeyEvent.KEYCODE_DPAD_LEFT)
             settle()
             assertTrue("the drawer opens", onMain(scenario) { it.drawerOpen })
@@ -626,13 +613,6 @@ class ShellDeviceTest {
             assertFalse(onMain(scenario) { it.drawerOpen })
             assertEquals(selectedScreen, DataStore.selectedGroup)
         }
-    }
-
-    // ViewPager2 keeps the callbacks it was given in a list of its own: read it to count one callback's registrations.
-    private fun pageCallbacks(pager: ViewPager2): List<Any> {
-        val composite = ViewPager2::class.java.getDeclaredField("mExternalPageChangeCallbacks").apply { isAccessible = true }.get(pager)
-        @Suppress("UNCHECKED_CAST")
-        return composite.javaClass.getDeclaredField("mCallbacks").apply { isAccessible = true }.get(composite) as List<Any>
     }
 
     private fun launch(intent: Intent = Intent(context, MainActivity::class.java), block: (ActivityScenario<MainActivity>) -> Unit) = ActivityScenario.launch<MainActivity>(intent).use { scenario ->

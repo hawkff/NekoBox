@@ -2,8 +2,6 @@ package xyz.nekobyte.nekobox.ui
 
 import android.app.Application
 import android.content.ComponentName
-import android.view.View
-import android.widget.PopupMenu
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleRegistry
 import kotlinx.coroutines.CompletableDeferred
@@ -24,7 +22,6 @@ import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import xyz.nekobyte.nekobox.GroupType
 import xyz.nekobyte.nekobox.Key
-import xyz.nekobyte.nekobox.R
 import xyz.nekobyte.nekobox.bg.BaseService
 import xyz.nekobyte.nekobox.database.DataStore
 import xyz.nekobyte.nekobox.database.GroupManager
@@ -91,8 +88,6 @@ class SubscriptionSelectionTest {
         val fragment = ConfigurationFragment()
         val lifecycle = fragment.lifecycle as LifecycleRegistry
         lifecycle.handleLifecycleEvent(Lifecycle.Event.ON_CREATE)
-        val application = RuntimeEnvironment.getApplication()
-        val item = PopupMenu(application, View(application)).menu.add(0, R.id.action_update_subscription, 0, "Update")
         val workerCount = Runtime.getRuntime().availableProcessors().coerceAtLeast(2)
         val ready = CountDownLatch(workerCount)
         val release = CountDownLatch(1)
@@ -105,7 +100,7 @@ class SubscriptionSelectionTest {
         }
         try {
             assertTrue("Default workers did not start", ready.await(5, TimeUnit.SECONDS))
-            fragment.onMenuItemClick(item)
+            fragment.updateOpenSubscription()
             DataStore.selectedGroup = groups[1]
             release.countDown()
             assertEquals(groups[0], withTimeout(5_000) { updated.await() })
