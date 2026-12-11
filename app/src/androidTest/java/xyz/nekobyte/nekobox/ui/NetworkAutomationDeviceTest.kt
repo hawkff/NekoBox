@@ -165,8 +165,9 @@ class NetworkAutomationDeviceTest {
 
             // As a restore writes them: in the database, before the settings reload.
             val restored = listOf(NetworkRule(Kind.ETHERNET, "", Action.DISCONNECT), NetworkRule(Kind.SSID, "Home $run", Action.DISCONNECT))
+            // Whether the settings already reloaded is left to Room's invalidation: CachedPreferenceDataStoreTest covers
+            // the reload still pending; here only the rules stored in the end count.
             PublicDatabase.kvPairDao.put(KeyValuePair(Key.NETWORK_AUTOMATION_RULES).put(JSONArray(restored.map { it.toJson() }).toString()))
-            assertEquals(emptyList<NetworkRule>(), NetworkAutomation.rules())
 
             instrumentation.runOnMainSync {
                 picker.setResult(Activity.RESULT_OK, Intent().putExtra(ProfileSelectActivity.EXTRA_PROFILE_ID, profile))

@@ -165,8 +165,9 @@ class StunActivity : ThemedActivity() {
                 keyboardOptions = KeyboardOptions(autoCorrectEnabled = false, keyboardType = KeyboardType.Uri, imeAction = ImeAction.Go),
                 keyboardActions = KeyboardActions(onGo = { onGo() }),
             )
-            // Not focusable, so typing goes on in the field while it shows.
-            DropdownMenu(open && offered.isNotEmpty(), { open = false }, properties = PopupProperties(focusable = false)) {
+            // Offered while typing, it leaves the focus in the field; opened with the arrow, it takes it, so a keyboard or
+            // D-pad reaches its servers.
+            DropdownMenu(open && offered.isNotEmpty(), { open = false }, properties = PopupProperties(focusable = !filtered)) {
                 for (choice in offered) {
                     DropdownMenuItem({ Text(choice) }, {
                         open = false

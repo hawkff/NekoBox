@@ -13,6 +13,7 @@ import android.os.Looper
 import android.os.Process
 import androidx.annotation.VisibleForTesting
 import androidx.core.content.ContextCompat
+import kotlinx.coroutines.CancellationException
 import org.json.JSONArray
 import org.json.JSONObject
 import xyz.nekobyte.nekobox.BootReceiver
@@ -21,6 +22,7 @@ import xyz.nekobyte.nekobox.NekoBox
 import xyz.nekobyte.nekobox.R
 import xyz.nekobyte.nekobox.database.DataStore
 import xyz.nekobyte.nekobox.database.ProfileDatabase
+import xyz.nekobyte.nekobox.database.preference.RoomPreferenceDataStore
 import xyz.nekobyte.nekobox.ktx.Logs
 import xyz.nekobyte.nekobox.ktx.onMainDispatcher
 import xyz.nekobyte.nekobox.ktx.runOnDefaultDispatcher
@@ -211,8 +213,25 @@ object NetworkAutomation {
      * Writes what [change] makes of the rules as stored, read and written in one transaction: a restore committed just
      * before is what it changes, never overwritten with rules read before it. Null writes nothing; returns whether it wrote.
      */
-    suspend fun updateRules(change: (List<Rule>) -> List<Rule>?): Boolean = DataStore.configurationStore.updateStringDurable(Key.NETWORK_AUTOMATION_RULES) { stored ->
+    suspend fun updateRules(change: (List<Rule>) -> List<Rule>?, store: RoomPreferenceDataStore = DataStore.configurationStore): Boolean = store.updateStringDurable(Key.NETWORK_AUTOMATION_RULES) { stored ->
         change(parseRules(stored))?.let(::encode)
+    }
+
+    /** What an edit of the rules came to. */
+    enum class Edit { SAVED, UNCHANGED, FAILED }
+
+    /**
+     * [updateRules], then the watcher synced to the rules saved (it runs only while a connect rule exists). A write that
+     * fails (the database, a reset under way) is logged and reported, never thrown: the rules and the watcher stay as
+     * they were.
+     */
+    suspend fun editRules(context: Context, change: (List<Rule>) -> List<Rule>?, store: RoomPreferenceDataStore = DataStore.configurationStore): Edit = try {
+        if (updateRules(change, store)) Edit.SAVED.also { onRulesChanged(context) } else Edit.UNCHANGED
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        Logs.w("network automation: rules not saved", e)
+        Edit.FAILED
     }
 
     private fun encode(rules: List<Rule>) = JSONArray().apply { rules.forEach { put(it.toJson()) } }.toString()

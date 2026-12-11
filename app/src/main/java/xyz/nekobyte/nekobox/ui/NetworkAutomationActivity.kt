@@ -3,6 +3,7 @@ package xyz.nekobyte.nekobox.ui
 import android.Manifest
 import android.content.Intent
 import android.os.Bundle
+import android.widget.Toast
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
@@ -47,6 +48,7 @@ import xyz.nekobyte.nekobox.bg.NetworkAutomation.Kind
 import xyz.nekobyte.nekobox.bg.NetworkAutomation.Rule
 import xyz.nekobyte.nekobox.database.DataStore
 import xyz.nekobyte.nekobox.database.ProfileManager
+import xyz.nekobyte.nekobox.ktx.onMainDispatcher
 import xyz.nekobyte.nekobox.ktx.runOnDefaultDispatcher
 import xyz.nekobyte.nekobox.ui.compose.BarButton
 import xyz.nekobyte.nekobox.ui.compose.DialogButton
@@ -230,10 +232,15 @@ class NetworkAutomationActivity : ThemedActivity() {
     }
 
     // Read, changed and written in one transaction, off the main thread; a rule picked as the screen closes is still
-    // saved. The watcher runs only while a connect rule exists.
+    // saved. A write that failed says so; the list keeps showing the rules as stored.
     private fun update(change: (List<Rule>) -> List<Rule>?) {
         val context = applicationContext
-        runOnDefaultDispatcher { if (NetworkAutomation.updateRules(change)) NetworkAutomation.onRulesChanged(context) }
+        runOnDefaultDispatcher {
+            if (NetworkAutomation.editRules(context, change) != NetworkAutomation.Edit.FAILED) return@runOnDefaultDispatcher
+            onMainDispatcher {
+                if (!isFinishing && !isDestroyed) snackbar(R.string.network_rule_not_saved).show() else Toast.makeText(context, R.string.network_rule_not_saved, Toast.LENGTH_LONG).show()
+            }
+        }
     }
 
     @Composable
