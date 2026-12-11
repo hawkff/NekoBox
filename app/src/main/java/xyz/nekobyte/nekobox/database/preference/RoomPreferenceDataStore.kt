@@ -627,11 +627,29 @@ open class RoomPreferenceDataStore(
      * committed in one transaction on the ordered disk executor, after every write and durable replacement scheduled
      * before it, and only then made visible; a failed commit is rethrown and changes nothing. False saves nothing.
      */
-    suspend fun putStringsIf(expected: Map<String, String?>, values: Map<String, String?>): Boolean {
+    suspend fun putStringsIf(expected: Map<String, String?>, values: Map<String, String?>): Boolean = writeDurable { stored ->
+        values.takeIf { expected.all { (key, value) -> stored(key) == value } }
+    }
+
+    /**
+     * Writes what [change] makes of [key]'s stored string, read from the database in the transaction that writes it, as
+     * [putStringsIf] commits; null from [change] writes nothing. A replacement committed before (a restore) is what it
+     * reads, even while this store's snapshot still holds the value before it. Returns whether it wrote.
+     */
+    suspend fun updateStringDurable(key: String, change: (String?) -> String?): Boolean = writeDurable { stored ->
+        change(stored(key))?.let { mapOf(key to it) }
+    }
+
+    // What [decide] makes of the stored values (it reads them by key), written in one transaction; null writes nothing.
+    private suspend fun writeDurable(decide: ((String) -> String?) -> Map<String, String?>?): Boolean {
+        var values: Map<String, String?> = emptyMap()
         val checkAndWrite = {
-            val unchanged = expected.all { (key, value) -> kvPairDao[key]?.string == value }
-            if (unchanged) values.forEach { (key, value) -> if (value == null) kvPairDao.delete(key) else kvPairDao.put(KeyValuePair(key).put(value)) }
-            unchanged
+            val decided = decide { kvPairDao[it]?.string }
+            if (decided != null) {
+                values = decided
+                decided.forEach { (key, value) -> if (value == null) kvPairDao.delete(key) else kvPairDao.put(KeyValuePair(key).put(value)) }
+            }
+            decided != null
         }
         val inTransaction = {
             val roomDatabase = database

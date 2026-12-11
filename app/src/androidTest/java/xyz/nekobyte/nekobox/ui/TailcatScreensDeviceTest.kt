@@ -20,7 +20,6 @@ import android.view.accessibility.AccessibilityNodeInfo
 import android.widget.Button
 import android.widget.TextView
 import androidx.appcompat.app.AppCompatDelegate
-import androidx.appcompat.widget.PopupMenu
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.ComposeTimeoutException
 import androidx.compose.ui.test.SemanticsMatcher
@@ -657,10 +656,7 @@ class TailcatScreensDeviceTest {
         ActivityScenario.launch(ScannerActivity::class.java).use { scenario ->
             settle()
             withPickedFile(Uri.fromFile(code)) {
-                scenario.onActivity {
-                    val item = PopupMenu(it, it.window.decorView).apply { menuInflater.inflate(R.menu.scanner_menu, menu) }.menu.findItem(R.id.action_import_file)
-                    it.onOptionsItemSelected(item)
-                }
+                compose.onNode(hasContentDescription(context.getString(R.string.action_import_file)) and hasAnyAncestor(hasTestTag(APP_BAR) or hasTestTag(GLASS_BAR))).performClick()
             }
             importInPreview("scanner-preview.png")
             landed(6)

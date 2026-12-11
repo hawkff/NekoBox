@@ -26,7 +26,7 @@ class TailscaleStatusBoundaryTest {
         )) {
             assertFalse(forbidden, sources.contains(forbidden))
         }
-        assertTrue(source("TailscaleStatusActivity").contains("ThemedActivity(R.layout.layout_tailscale_status)"))
+        assertTrue(source("TailscaleStatusActivity").contains("class TailscaleStatusActivity : ThemedActivity()"))
         assertFalse(source("TailscaleStatusActivity").contains("ProfileSettingsActivity"))
     }
 

@@ -405,6 +405,23 @@ class CachedPreferenceDataStoreTest {
         assertEquals("A", store.getString("server", null))
     }
 
+    /** A change reads the stored row, not the snapshot: a restore committed before the snapshot reloads is what it edits. */
+    @Test
+    fun updateStringDurable_editsTheStoredRowEvenBeforeTheSnapshotReloads() = runBlocking {
+        val dao = FakeDao().apply { put(KeyValuePair("rules").put("old")) }
+        val store = RoomPreferenceDataStore(dao, cached = true, database = null, diskExecutor = directExecutor)
+        store.prime()
+        // Committed by a restore; the snapshot still holds the value before it.
+        dao.put(KeyValuePair("rules").put("restored"))
+        assertEquals("old", store.getString("rules", null))
+        assertTrue(store.updateStringDurable("rules") { "$it+new" })
+        assertEquals("restored+new", dao.get("rules")?.string)
+        assertEquals("restored+new", store.getString("rules", null))
+        // Null from the change writes nothing.
+        assertFalse(store.updateStringDurable("rules") { null })
+        assertEquals("restored+new", dao.get("rules")?.string)
+    }
+
     /** A screen showing a setting sees each change of it, whoever made it: this process, another one, a restore, a reset. */
     @Test
     fun flow_followsItsKeyAndEveryRefreshOrReplacement() = runBlocking {
