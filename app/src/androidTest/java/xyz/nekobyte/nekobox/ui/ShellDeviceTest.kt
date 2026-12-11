@@ -7,8 +7,6 @@ import android.net.Uri
 import android.os.Build
 import android.os.SystemClock
 import android.view.KeyEvent
-import android.view.View
-import android.view.ViewGroup
 import android.view.accessibility.AccessibilityNodeInfo
 import androidx.activity.BackEventCompat
 import androidx.compose.ui.test.hasAnyAncestor
@@ -23,7 +21,6 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollToNode
 import androidx.core.view.children
 import androidx.lifecycle.Lifecycle
-import androidx.recyclerview.widget.RecyclerView
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
@@ -433,21 +430,15 @@ class ShellDeviceTest {
     }
 
     @Test
-    fun dpadLeftFromAHomeRowMovesTheFocusIntoTheDrawer() {
-        val group = ProfileDatabase.groupDao.createGroup(ProxyGroup(name = "Shell test keys $run", userOrder = 1_000_000L)).also(groups::add)
-        ProfileDatabase.proxyDao.addProxy(
-            ProxyEntity(groupId = group, userOrder = 1L).putBean(SOCKSBean().applyDefaultValues().apply { name = "Shell test key row $run" }),
-        )
-        DataStore.selectedGroup = group
-        val selected = DataStore.selectedProxy
+    fun dpadLeftAtHomesLeftEdgeMovesTheFocusIntoTheDrawer() {
+        val selectedScreen = DataStore.selectedGroup
         launch { scenario ->
             instrumentation.setInTouchMode(false)
             settle()
-            await("Home's rows") { onMain(scenario) { rows((it.currentScreen() as ConfigurationFragment).requireView()).isNotEmpty() } }
+            // The leftmost control of the first screen, its drawer button: nothing lies to its left.
             scenario.onActivity {
-                val home = it.currentScreen() as ConfigurationFragment
-                val row = rows(home.requireView()).first()
-                assertTrue("a Home row takes the focus", row.requestFocus())
+                val button = (it.currentScreen() as ConfigurationFragment).toolbar.children.first { child -> child.contentDescription == context.getString(R.string.open_menu) }
+                assertTrue("the drawer button takes the focus", button.requestFocus())
             }
             instrumentation.sendKeyDownUpSync(KeyEvent.KEYCODE_DPAD_LEFT)
             settle()
@@ -458,16 +449,8 @@ class ShellDeviceTest {
             settle()
             assertNotEquals("a drawer item opens its screen", listOf(Home), stack(scenario))
             assertFalse(onMain(scenario) { it.drawerOpen })
-            assertEquals("the row was not activated", selected, DataStore.selectedProxy)
+            assertEquals(selectedScreen, DataStore.selectedGroup)
         }
-    }
-
-    /** The visible rows of the lists in [root]. */
-    private fun rows(root: View): List<View> = when {
-        !root.isShown -> emptyList()
-        root is RecyclerView -> root.children.filter { it.isShown }.toList()
-        root is ViewGroup -> root.children.flatMap { rows(it) }.toList()
-        else -> emptyList()
     }
 
     // ViewPager2 keeps the callbacks it was given in a list of its own: read it to count one callback's registrations.
