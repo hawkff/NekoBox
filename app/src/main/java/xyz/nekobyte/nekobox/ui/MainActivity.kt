@@ -1071,10 +1071,11 @@ class MainActivity :
 
     override fun onKeyDown(keyCode: Int, event: KeyEvent): Boolean {
         when (keyCode) {
-            // The drawer takes the focus as it opens.
+            // The drawer takes the focus as it opens; the key is spent on that, not passed to the screen.
             KeyEvent.KEYCODE_DPAD_LEFT -> {
                 if (super.onKeyDown(keyCode, event)) return true
                 openDrawer()
+                return true
             }
 
             KeyEvent.KEYCODE_DPAD_RIGHT -> {
