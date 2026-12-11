@@ -541,6 +541,59 @@ class ProfileEditorsTest {
         assertEquals(SSHBean.AUTH_TYPE_PRIVATE_KEY, (bean(ssh) as SSHBean).authType)
     }
 
+    // Changes made in both editors, or made here over a setting another editor removed, that the merge would drop: the
+    // plugin's options set to obfs=tls in both, then cleared with the plugin here; options typed while the plugin was
+    // removed elsewhere; an SSH password set to the same value in both, then dropped here for key sign-in. Each refuses and
+    // leaves the stored bytes as they are.
+    @Test
+    fun overlappingChangesTheMergeWouldDropAreAConflict() {
+        val both = store(
+            ShadowsocksBean().apply {
+                initializeDefaultValues()
+                plugin = "obfs-local;obfs=http"
+            },
+        )
+        var editor = open(ShadowsocksSettingsActivity::class.java, both)
+        compose.onNode(hasText(app.getString(R.string.plugin_configure)) and hasSetTextAction()).performScrollTo().performTextReplacement("obfs=tls")
+        // The first plugin choice is none.
+        pickAt(R.string.plugin, 0)
+        change(both) { (this as ShadowsocksBean).plugin = "obfs-local;obfs=tls" }
+        var before = bytes(both)
+        save()
+        awaitConflict(editor)
+        assertArrayEquals(before, bytes(both))
+
+        val removed = store(
+            ShadowsocksBean().apply {
+                initializeDefaultValues()
+                plugin = "obfs-local;"
+            },
+        )
+        editor = open(ShadowsocksSettingsActivity::class.java, removed)
+        compose.onNode(hasText(app.getString(R.string.plugin_configure)) and hasSetTextAction()).performScrollTo().performTextReplacement("obfs=http")
+        change(removed) { (this as ShadowsocksBean).plugin = "" }
+        before = bytes(removed)
+        save()
+        awaitConflict(editor)
+        assertArrayEquals(before, bytes(removed))
+
+        val ssh = store(
+            SSHBean().apply {
+                initializeDefaultValues()
+                authType = SSHBean.AUTH_TYPE_PASSWORD
+                password = "password-a"
+            },
+        )
+        editor = open(SSHSettingsActivity::class.java, ssh)
+        compose.onNode(hasText(app.getString(R.string.password)) and hasSetTextAction()).performTextReplacement("password-b")
+        pick(R.string.hysteria_auth_type, app.getString(R.string.ssh_public_key))
+        change(ssh) { (this as SSHBean).password = "password-b" }
+        before = bytes(ssh)
+        save()
+        awaitConflict(editor)
+        assertArrayEquals(before, bytes(ssh))
+    }
+
     // A new profile shows the schema's mKCP multiplier, 20, and is not changed by it: leaving asks nothing.
     @Test
     fun aNewProfileShowsTheSchemaDefaultsUnchanged() {
@@ -559,6 +612,13 @@ class ProfileEditorsTest {
     private fun pick(title: Int, option: String) {
         compose.onNode(hasText(app.getString(title)) and hasClickAction()).performScrollTo().performClick()
         compose.onNode(hasText(option) and SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.RadioButton)).performClick()
+        compose.waitForIdle()
+    }
+
+    // Opens the choice row [title] and picks its option at [index], for an option without a name.
+    private fun pickAt(title: Int, index: Int) {
+        compose.onNode(hasText(app.getString(title)) and hasClickAction()).performScrollTo().performClick()
+        compose.onAllNodes(SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.RadioButton))[index].performClick()
         compose.waitForIdle()
     }
 
