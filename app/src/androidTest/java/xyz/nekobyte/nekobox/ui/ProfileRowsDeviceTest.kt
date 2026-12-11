@@ -7,18 +7,23 @@ import android.content.Intent
 import android.os.Build
 import android.os.Bundle
 import android.os.SystemClock
+import android.view.KeyEvent
 import android.view.View
 import android.widget.TextView
 import androidx.appcompat.widget.Toolbar
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.isFocused
 import androidx.compose.ui.test.junit4.v2.createEmptyComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollToNode
+import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipeUp
 import androidx.lifecycle.Lifecycle
@@ -208,32 +213,163 @@ class ProfileRowsDeviceTest {
     }
 
     // A read of the list that lands while a row is held (a subscription update ends) shows once the row is let go, also
-    // when it did not move.
+    // when it did not move: a read begun before the hold, and one begun during it.
     @Test
-    fun aReadDuringAHoldShowsAfterTheDrop() {
+    fun aReadAroundAHoldShowsAfterTheDrop() {
         ActivityScenario.launch(MainActivity::class.java).use { scenario ->
             settle()
             awaitCard(names[0])
             lateinit var page: ProfilePage
             scenario.onActivity { page = (it.currentScreen() as ConfigurationFragment).pageOf(group)!! }
             fun shown() = rows(page)
+            fun addLate(index: Int) = "Row test late $index $run".also { late ->
+                ProfileDatabase.proxyDao.addProxy(
+                    ProxyEntity(groupId = group, userOrder = 10L + index).putBean(
+                        SOCKSBean().applyDefaultValues().apply {
+                            name = late
+                            serverAddress = "192.0.2.${90 + index}"
+                            serverPort = 1080
+                        },
+                    ),
+                )
+            }
+            // Begun before the hold: the reload's read is under way when the row is picked up.
+            val before = addLate(1)
+            val reading = Thread { runBlocking { GroupManager.postReload(group) } }.apply { start() }
             instrumentation.runOnMainSync { page.beginDrag() }
-            val late = "Row test late $run"
-            ProfileDatabase.proxyDao.addProxy(
-                ProxyEntity(groupId = group, userOrder = 9L).putBean(
+            reading.join()
+            settle()
+            instrumentation.runOnMainSync { page.commitMove() }
+            settle()
+            assertTrue("the drop reads again: ${shown()}", before in shown())
+            // Begun during the hold.
+            instrumentation.runOnMainSync { page.beginDrag() }
+            val during = addLate(2)
+            runBlocking { GroupManager.postReload(group) }
+            settle()
+            assertFalse("the held list keeps its rows: ${shown()}", during in shown())
+            instrumentation.runOnMainSync { page.commitMove() }
+            settle()
+            assertTrue("the drop reads again: ${shown()}", during in shown())
+        }
+    }
+
+    // A subscription update that stores new orders while a row is held wins: the drop writes nothing over them, and the
+    // list reads them again.
+    @Test
+    fun aDropOverOrdersStoredDuringTheHoldWritesNothing() {
+        ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+            settle()
+            awaitCard(names[0])
+            lateinit var page: ProfilePage
+            scenario.onActivity { page = (it.currentScreen() as ConfigurationFragment).pageOf(group)!! }
+            val a = profile(names[0]).id
+            val b = profile(names[1]).id
+            val c = profile(names[2]).id
+            instrumentation.runOnMainSync {
+                page.beginDrag()
+                assertTrue(page.move(b, a))
+            }
+            // As an update stores them: a new server first, the others after it.
+            val x = ProfileDatabase.proxyDao.addProxy(
+                ProxyEntity(groupId = group, userOrder = 1L).putBean(
                     SOCKSBean().applyDefaultValues().apply {
-                        name = late
-                        serverAddress = "192.0.2.99"
+                        name = "Row test new $run"
+                        serverAddress = "192.0.2.80"
                         serverPort = 1080
                     },
                 ),
             )
-            runBlocking { GroupManager.postReload(group) }
-            settle()
-            assertFalse("the held list keeps its rows: ${shown()}", late in shown())
+            ProfileDatabase.proxyDao.updateOrders(mapOf(a to 2L, b to 3L, c to 4L))
             instrumentation.runOnMainSync { page.commitMove() }
             settle()
-            assertTrue("the drop reads again: ${shown()}", late in shown())
+            val orders = ProfileDatabase.proxyDao.getByGroup(group).associate { it.id to it.userOrder }
+            assertEquals(mapOf(x to 1L, a to 2L, b to 3L, c to 4L), orders)
+            assertEquals(listOf("Row test new $run") + names, rows(page))
+        }
+    }
+
+    // A group added and removed while the tabs are read does not come back as a tab.
+    @Test
+    fun aGroupRemovedWhileTheTabsAreReadStaysGone() {
+        val name = "Row test passing $run"
+        ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+            settle()
+            runBlocking {
+                val added = GroupManager.createGroup(ProxyGroup(name = name))
+                GroupManager.deleteGroup(added.id)
+            }
+            settle()
+            scenario.onActivity { assertFalse(name in (it.currentScreen() as ConfigurationFragment).tabNames) }
+        }
+    }
+
+    // A removal waiting for its Undo stays undone while its page is let go (a tab far away): nothing is deleted yet.
+    @Test
+    fun aRemovalWaitsForItsUndoWhenItsPageGoes() {
+        val confirm = DataStore.confirmProfileDelete
+        DataStore.confirmProfileDelete = false
+        val far = (1..3).map { ProfileDatabase.groupDao.createGroup(ProxyGroup(name = "Row test far $it $run", userOrder = 2_000_000L + it)) }
+        far.forEach { id ->
+            ProfileDatabase.proxyDao.addProxy(
+                ProxyEntity(groupId = id).putBean(
+                    SOCKSBean().applyDefaultValues().apply {
+                        serverAddress = "192.0.2.70"
+                        serverPort = 1080
+                    },
+                ),
+            )
+        }
+        val removed = profile(names[0]).id
+        try {
+            ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+                settle()
+                awaitCard(names[0])
+                lateinit var home: ConfigurationFragment
+                scenario.onActivity { home = it.currentScreen() as ConfigurationFragment }
+                compose.onNode(hasTestTag(PROFILE_MORE) and hasAnyAncestor(card(names[0]))).performClick()
+                tap(context.getString(R.string.delete))
+                // Quickly: the Undo lasts a few seconds of its own.
+                instrumentation.runOnMainSync { assertTrue(home.showGroup(far.last())) }
+                compose.waitUntil(5_000) {
+                    var gone = false
+                    instrumentation.runOnMainSync { gone = home.pageOf(group) == null }
+                    gone
+                }
+                // A page that committed its removal as it went would have deleted the profile by now.
+                SystemClock.sleep(300)
+                var pending = false
+                instrumentation.runOnMainSync { pending = home.isPendingRemoval(removed) }
+                assertTrue("the removal still waits for its Undo", pending)
+                assertNotNull("a page let go commits nothing", ProfileDatabase.proxyDao.getById(removed))
+            }
+        } finally {
+            DataStore.confirmProfileDelete = confirm
+            far.forEach {
+                ProfileDatabase.proxyDao.deleteAll(it)
+                ProfileDatabase.groupDao.deleteById(it)
+            }
+        }
+    }
+
+    // Under search results the pages behind take no keyboard focus: Tab moves through the bar, the field and the results
+    // only. A card behind them that took the focus would leave Home's view focused with no focused node a reader sees.
+    @Test
+    fun theCoveredPagesTakeNoKeyboardFocus() {
+        ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+            settle()
+            awaitCard(names[0])
+            compose.onShownNode(hasContentDescription(context.getString(android.R.string.search_go))).performClick()
+            compose.onNodeWithTag(HOME_SEARCH).performTextInput(run)
+            settle()
+            compose.onNodeWithTag(HOME_SEARCH_RESULTS).assertExists()
+            repeat(16) { step ->
+                instrumentation.sendKeyDownUpSync(KeyEvent.KEYCODE_TAB)
+                compose.waitForIdle()
+                var inHome = false
+                scenario.onActivity { inHome = (it.currentScreen() as ConfigurationFragment).view?.hasFocus() == true }
+                if (inHome) assertTrue("Tab $step reached a covered control", compose.onAllNodes(isFocused()).fetchSemanticsNodes().isNotEmpty())
+            }
         }
     }
 

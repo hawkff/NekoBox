@@ -14,6 +14,7 @@ import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -63,6 +64,7 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
@@ -300,13 +302,67 @@ open class ConfigurationFragment @JvmOverloads constructor(
     private var held: CharSequence? = null
 
     private fun say(text: CharSequence) {
-        if (pages.values.any { it.undoManager?.waiting == true }) held = text else snackbar(text).show()
+        if (undoManager?.waiting == true) held = text else snackbar(text).show()
     }
 
-    override fun undoEnded() {
+    // Once no removal waits for its Undo any more.
+    private fun sayHeld() {
+        if (undoManager?.waiting == true) return
         val text = held ?: return
         held = null
         if (isAdded) snackbar(text).show()
+    }
+
+    /** A profile taken off a page while its removal waits for Undo, with the page (group or Favorites) it left. */
+    private class Removal(val page: Long, val profile: ProxyEntity)
+
+    // Removals waiting for their Undo, by profile id. The screen holds them, not a page: a page let go meanwhile (a tab
+    // far away, a jump from search) neither commits nor forgets them, and a page built again leaves them out.
+    private val pendingRemovals = HashSet<Long>()
+    private var undoManager: UndoSnackbarManager<Removal>? = null
+
+    private fun undo() = undoManager ?: UndoSnackbarManager(requireActivity() as ThemedActivity, removals).also { undoManager = it }
+
+    override fun isPendingRemoval(profileId: Long) = profileId in pendingRemovals
+
+    private val removals = object : UndoSnackbarManager.Interface<Removal> {
+        override fun undo(actions: List<Pair<Int, Removal>>) {
+            val back = actions.map { it.second }
+            pendingRemovals -= back.map { it.profile.id }.toSet()
+            for ((page, removed) in back.groupBy { it.page }) pages[page]?.restore(removed.map { it.profile })
+            sayHeld()
+        }
+
+        // Not tied to the screen: leaving it does not stop a removal whose Undo ran out.
+        override fun commit(actions: List<Pair<Int, Removal>>) {
+            sayHeld()
+            val removed = actions.map { it.second }
+            val ids = removed.map { it.profile.id }.toSet()
+            val (unpinned, deleted) = removed.partition { it.page == FAVORITES_GROUP_ID }
+            runOnDefaultDispatcher {
+                // Removing from Favorites unpins the profile; it stays in its group, which drops its star.
+                if (unpinned.isNotEmpty()) {
+                    val pins = unpinned.map { it.profile.id }.toSet()
+                    DataStore.updateFavoriteProfiles { it - pins }
+                }
+                val failed = try {
+                    for (removal in deleted) ProfileManager.deleteProfile(removal.profile.groupId, removal.profile.id)
+                    false
+                } catch (e: Exception) {
+                    Logs.w(e)
+                    true
+                }
+                onMainDispatcher {
+                    pendingRemovals -= ids
+                    // Unpinned ones show again when pinned again; a failed deletion brings its rows back.
+                    if (failed) pages.values.forEach { it.reread() }
+                }
+                if (unpinned.isNotEmpty()) {
+                    GroupManager.postReload(FAVORITES_GROUP_ID)
+                    for (removal in unpinned) ProfileManager.postUpdate(removal.profile.id, noTraffic = true)
+                }
+            }
+        }
     }
     private var adding by mutableStateOf(false)
     private var updateBanner by mutableStateOf<String?>(null)
@@ -445,6 +501,8 @@ open class ConfigurationFragment @JvmOverloads constructor(
         GroupManager.removeListener(tabListener)
         ProfileManager.removeListener(tabListener)
         super.onDestroy()
+        // The removals still waiting go through, as the screen goes.
+        undoManager?.flush()
     }
 
     private fun showUpdateBanner() {
@@ -497,15 +555,20 @@ open class ConfigurationFragment @JvmOverloads constructor(
             liveGlass = !select,
         ) { padding ->
             val results = searchResults
+            // Under search results the pages are out of reach: for touch, screen readers and keyboard focus.
+            val covered = searching && results != null
+            val cover = if (covered) {
+                Modifier.clearAndSetSemantics {}.focusProperties { onEnter = { cancelFocusChange() } }.focusGroup()
+            } else {
+                Modifier
+            }
             if (proxies && tabsLoaded && tabs.isEmpty()) {
                 // The Proxies screen without a list says what goes there and starts one.
-                ProxiesEmpty(padding)
+                Box(cover) { ProxiesEmpty(padding) }
             } else {
-                // Under search results the pages are out of reach, for touch and for screen readers.
-                val covered = searching && results != null
                 HorizontalPager(
                     pager,
-                    Modifier.fillMaxSize().then(if (covered) Modifier.clearAndSetSemantics {} else Modifier),
+                    Modifier.fillMaxSize().then(cover),
                     beyondViewportPageCount = 1,
                     // A sideways swipe moves between the groups, except in the profile picker and while searching.
                     userScrollEnabled = !select && !searching,
@@ -722,9 +785,8 @@ open class ConfigurationFragment @JvmOverloads constructor(
     // One tab's list, built when the pager shows or nears it and let go when it leaves.
     @Composable
     private fun Page(group: ProxyGroup, padding: PaddingValues) {
-        val activity = requireActivity() as ThemedActivity
         val page = remember(group.id) {
-            ProfilePage(group, this, lifecycleScope, { layoutOf(group.id) }, if (select) null else ({ UndoSnackbarManager(activity, it) }))
+            ProfilePage(group, this, lifecycleScope, { layoutOf(group.id) })
         }
         val grid = rememberLazyGridState()
         DisposableEffect(page) {
@@ -801,10 +863,12 @@ open class ConfigurationFragment @JvmOverloads constructor(
         }
         searchJob = lifecycleScope.launch {
             delay(150)
+            // Rows waiting for their Undo are off the lists: search leaves them out too.
+            val removing = pendingRemovals.toSet()
             val results = withContext(Dispatchers.IO) {
                 val groups = ProfileDatabase.groupDao.allGroups().filter(::shows).associate { it.id to it.displayName() }
                 ProfileDatabase.proxyDao.getAll().asSequence()
-                    .filter { it.groupId in groups && offers(it) }
+                    .filter { it.groupId in groups && offers(it) && it.id !in removing }
                     .filter { profile -> listOf(profile.displayName(), profile.displayType(), profile.displayAddress()).any { it.lowercase().contains(needle) } }
                     .take(MAX_SEARCH_RESULTS)
                     .map { SearchResult(it.id, it.displayName(), "${groups[it.groupId].orEmpty()} · ${it.displayType()}") }
@@ -971,10 +1035,8 @@ open class ConfigurationFragment @JvmOverloads constructor(
             onMainDispatcher { reloadTabs(open = group.id) }
         }
 
-        override suspend fun groupRemoved(groupId: Long) = onMainDispatcher {
-            if (tabs.none { it.id == groupId }) return@onMainDispatcher
-            reloadTabs()
-        }
+        // Whether it shows yet or not: a read under way may hold it.
+        override suspend fun groupRemoved(groupId: Long) = onMainDispatcher { reloadTabs() }
 
         // Keep the type current too: the menu reads it.
         override suspend fun groupUpdated(group: ProxyGroup) = onMainDispatcher {
@@ -1419,8 +1481,9 @@ open class ConfigurationFragment @JvmOverloads constructor(
     private fun performRemove(profileId: Long) {
         val page = pageListing(profileId) ?: return
         if (select || (!page.isFavorites && isRunningProfile(profileId))) return
-        val manager = page.undoManager ?: return
-        manager.remove(page.removeById(profileId) ?: return)
+        val (index, profile) = page.removeById(profileId) ?: return
+        pendingRemovals += profileId
+        undo().remove(index to Removal(page.group.id, profile))
     }
 
     private fun requestRemove(profileId: Long) {
@@ -1467,7 +1530,7 @@ open class ConfigurationFragment @JvmOverloads constructor(
             // Before the lists show the new selection, so their Recent has it first.
             DataStore.rememberPick(profile.groupId, profileId)
             refreshProfileState()
-            if (update) onMainDispatcher { selectedAnnouncement = getString(R.string.profile_selected, profile.displayName()) }
+            if (update) onMainDispatcher { if (isAdded) selectedAnnouncement = getString(R.string.profile_selected, profile.displayName()) }
 
             if (connect && !DataStore.serviceState.started) {
                 if (update) ProfileManager.postUpdate(lastSelected, noTraffic = true)

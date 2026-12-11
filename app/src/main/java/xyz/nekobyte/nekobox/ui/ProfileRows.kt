@@ -194,6 +194,8 @@ private fun FastScroll(grid: LazyGridState, top: Dp, bottom: Dp) {
     val active = dragging || grid.isScrollInProgress
     // In at once; out a second after the list stands still.
     val shown by animateFloatAsState(if (active) 1f else 0f, if (active) tween(150) else tween(600, delayMillis = 1000), label = "thumb")
+    // Faded out, it takes no touches: the cards under it get them.
+    if (shown == 0f) return
 
     // Where along the list the first row in view is, 0 to 1.
     fun fraction() = (grid.firstVisibleItemIndex.toFloat() / (total - visible).coerceAtLeast(1)).coerceIn(0f, 1f)

@@ -28,7 +28,6 @@ import xyz.nekobyte.nekobox.ktx.onDefaultDispatcher
 import xyz.nekobyte.nekobox.ktx.onMainDispatcher
 import xyz.nekobyte.nekobox.ktx.runOnDefaultDispatcher
 import xyz.nekobyte.nekobox.utils.PackageCache
-import xyz.nekobyte.nekobox.widget.UndoSnackbarManager
 import java.util.concurrent.atomic.AtomicLong
 
 /** The pager tab of profiles pinned from any group. It is not a group: it never becomes the selected group. */
@@ -68,8 +67,8 @@ interface PageHost {
     fun isRunningProfile(profileId: Long): Boolean
     fun isConnectingProfile(profileId: Long): Boolean
 
-    /** A removal's Undo ran out or was taken: feedback held back for it may show now. */
-    fun undoEnded() = Unit
+    /** Whether [profileId] is off the lists while its removal waits for Undo, on whichever page it was removed. */
+    fun isPendingRemoval(profileId: Long): Boolean
 }
 
 /** A row of a page: a section's header or a profile. [key] is a header's negative id, a profile's id, or a Recent row's. */
@@ -148,10 +147,8 @@ internal class ProfilePage(
     private val host: PageHost,
     private val scope: CoroutineScope,
     private val layoutOf: () -> Int,
-    undo: ((ProfilePage) -> UndoSnackbarManager<ProxyEntity>?)? = null,
 ) : ProfileManager.Listener,
-    GroupManager.Listener,
-    UndoSnackbarManager.Interface<ProxyEntity> {
+    GroupManager.Listener {
 
     var group: ProxyGroup = group
         private set
@@ -169,8 +166,6 @@ internal class ProfilePage(
         private set
 
     class ScrollRequest(val index: Int, val animate: Boolean)
-
-    val undoManager = undo?.invoke(this)
 
     /**
      * The layout the rows were made for. State of its own: rows that read the same in two layouts do not change, and the
@@ -225,7 +220,6 @@ internal class ProfilePage(
         batching?.cancel()
         ProfileManager.removeListener(this)
         GroupManager.removeListener(this)
-        undoManager?.flush()
     }
 
     private fun foldKey(sectionKey: String) = "${group.id}\t${sectionKey.replace('\n', ' ')}"
@@ -259,7 +253,10 @@ internal class ProfilePage(
         submit()
     }
 
-    fun profileById(profileId: Long): ProxyEntity? = if (profileId in pendingRemovalIds) null else masterProfiles[profileId]
+    fun profileById(profileId: Long): ProxyEntity? = if (gone(profileId)) null else masterProfiles[profileId]
+
+    // Deleted (heard of here), or waiting for its Undo (the screen keeps those).
+    private fun gone(profileId: Long) = profileId in pendingRemovalIds || host.isPendingRemoval(profileId)
 
     /** The selection, the running or the connecting profile changed among [profileIds]. */
     fun refreshProfileState(profileIds: Set<Long>) {
@@ -629,7 +626,11 @@ internal class ProfilePage(
         reloadGeneration.incrementAndGet()
         batching?.cancel()
         dragging = true
+        // The group and order of every row as the drag found them: the drop writes only over the same.
+        dragOrigin = masterProfiles.mapValues { (_, profile) -> profile.groupId to profile.userOrder }
     }
+
+    private var dragOrigin = emptyMap<Long, Pair<Long, Long>>()
 
     /** The row [key] takes the place of the row [to] in its section; false when it may not. */
     fun move(key: Long, to: Long): Boolean {
@@ -664,60 +665,60 @@ internal class ProfilePage(
         return true
     }
 
-    /** The drag ended: the orders it gave are written, then the list is read again. */
+    /**
+     * The drag ended: the list is read again, after the orders it gave are written. They are written only while the moved
+     * rows still have the group and the order the drag started from (checked in the write's transaction): a subscription
+     * update stored meanwhile wins, and the drag is undone by the read.
+     */
     fun commitMove() {
         if (!dragging) return
         dragging = false
         val orders = HashMap(updated)
         updated.clear()
-        if (orders.isEmpty()) {
-            if (submitAfterDrag) submit()
-            submitAfterDrag = false
-            // A read that came during the drag was held back: read again, also after a drop that moved nothing.
-            if (readAfterDrag) {
-                readAfterDrag = false
-                scope.launch { reloadProfiles() }
-            }
-            return
-        }
+        val origin = dragOrigin
+        dragOrigin = emptyMap()
         submitAfterDrag = false
-        // The write below reads the list again.
-        readAfterDrag = false
-        // One write after another, in the order of the drops; a failed one does not stop the next.
+        val groupId = group.id
+        // One drop after another, in their order; a failed write does not stop the next drop.
         val previous = writes
         writes = runOnDefaultDispatcher {
             previous?.join()
-            try {
-                ProfileDatabase.proxyDao.updateOrders(orders)
-            } catch (e: Exception) {
-                Logs.w(e)
+            if (orders.isNotEmpty()) {
+                try {
+                    ProfileDatabase.instance.runInTransaction {
+                        val now = ProfileDatabase.proxyDao.getEntities(orders.keys.toList()).associateBy { it.id }
+                        val same = orders.keys.all { id -> now[id]?.let { it.groupId == groupId && origin[id] == (it.groupId to it.userOrder) } == true }
+                        if (same) ProfileDatabase.proxyDao.updateOrders(orders)
+                    }
+                } catch (e: Exception) {
+                    Logs.w(e)
+                }
             }
             reloadProfiles()
         }
     }
 
     private var writes: Job? = null
-    private var readAfterDrag = false
 
     /** Takes [profileId] off the list while its removal waits for Undo; its place and profile, or null. */
     fun removeById(profileId: Long): Pair<Int, ProxyEntity>? {
-        if (disposed || profileId in pendingRemovalIds) return null
+        if (disposed || gone(profileId)) return null
         val index = rows.indexOfFirst { it is ProfileRow && it.id == profileId }
         val profile = masterProfiles[profileId] ?: return null
         if (index < 0) return null
         reloadGeneration.incrementAndGet()
-        pendingRemovalIds.add(profileId)
         masterIds.remove(profileId)
         masterProfiles.remove(profileId)
         submit()
         return index to profile
     }
 
-    override fun undo(actions: List<Pair<Int, ProxyEntity>>) {
-        host.undoEnded()
+    /** Undo brought [profiles] back: they show again, as they were. */
+    fun restore(profiles: List<ProxyEntity>) {
+        if (disposed) return
         reloadGeneration.incrementAndGet()
-        for ((_, item) in actions) {
-            pendingRemovalIds.remove(item.id)
+        for (item in profiles) {
+            if (!isFavorites && item.groupId != group.id) continue
             masterProfiles[item.id] = item
             made.keys.removeAll { profileOf(it) == item.id }
         }
@@ -725,30 +726,9 @@ internal class ProfilePage(
         submit()
     }
 
-    override fun commit(actions: List<Pair<Int, ProxyEntity>>) {
-        host.undoEnded()
-        val profiles = actions.map { it.second }
-        val profileIds = profiles.map { it.id }
-        if (isFavorites) {
-            // Removing from Favorites unpins the profile; it stays in its group, which drops its star.
-            runOnDefaultDispatcher {
-                DataStore.updateFavoriteProfiles { it - profileIds.toSet() }
-                // Unpinned for good: pinned again, it shows again.
-                onMainDispatcher { pendingRemovalIds.removeAll(profileIds.toSet()) }
-                GroupManager.postReload(FAVORITES_GROUP_ID)
-                for (id in profileIds) ProfileManager.postUpdate(id, noTraffic = true)
-            }
-            return
-        }
-        runOnDefaultDispatcher {
-            try {
-                for (entity in profiles) ProfileManager.deleteProfile(entity.groupId, entity.id)
-            } catch (e: Exception) {
-                Logs.w(e)
-                onMainDispatcher { pendingRemovalIds.removeAll(profileIds.toSet()) }
-                reloadProfiles()
-            }
-        }
+    /** A removal ended without Undo, or failed: the list is read again. */
+    fun reread() {
+        if (!disposed) scope.launch { reloadProfiles() }
     }
 
     private fun sortMaster() {
@@ -815,7 +795,7 @@ internal class ProfilePage(
         if ((profile.groupId != group.id && !isFavorites) || !onMainDispatcher { host.offers(profile) }) return
         onDefaultDispatcher { ServerCountries.lookUp(listOf(ProfileWords.serverIp(profile))) }
         onMainDispatcher {
-            if (disposed || profile.id in pendingRemovalIds) return@onMainDispatcher
+            if (disposed || gone(profile.id)) return@onMainDispatcher
             if (isFavorites && profile.id !in masterProfiles) return@onMainDispatcher
             if (!changed()) return@onMainDispatcher
             val old = masterProfiles[profile.id]
@@ -907,14 +887,11 @@ internal class ProfilePage(
         }
         onMainDispatcher {
             if (disposed || generation != reloadGeneration.get()) return@onMainDispatcher
-            // A drag under way moves the rows on show: the read waits, and its drop reads again.
-            if (dragging) {
-                readAfterDrag = true
-                return@onMainDispatcher
-            }
+            // A drag under way moves the rows on show: its drop reads again.
+            if (dragging) return@onMainDispatcher
             batching?.cancel()
             masterProfiles.clear()
-            for (profile in profiles) if (profile.id !in pendingRemovalIds && host.offers(profile)) masterProfiles[profile.id] = profile
+            for (profile in profiles) if (!gone(profile.id) && host.offers(profile)) masterProfiles[profile.id] = profile
             made.clear()
             sortMaster()
             val first = !loaded
