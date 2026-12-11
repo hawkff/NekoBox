@@ -166,7 +166,8 @@ fun CheckButton(running: Boolean, label: String, @DrawableRes icon: Int, onClick
                 }
                 .semantics {
                     liveRegion = LiveRegionMode.Polite
-                    if (running) contentDescription = label
+                    // Named whenever the label is not drawn: running, and while the capsule draws in or grows back.
+                    if (running || round != 0f) contentDescription = label
                 }
                 .testTag(CHECK_BUTTON),
             contentAlignment = Alignment.Center,

@@ -204,11 +204,18 @@ object NetworkAutomation {
     fun rules(): List<Rule> = parseRules(DataStore.configurationStore.getString(Key.NETWORK_AUTOMATION_RULES))
 
     fun saveRules(rules: List<Rule>) {
-        DataStore.configurationStore.putString(
-            Key.NETWORK_AUTOMATION_RULES,
-            JSONArray().apply { rules.forEach { put(it.toJson()) } }.toString(),
-        )
+        DataStore.configurationStore.putString(Key.NETWORK_AUTOMATION_RULES, encode(rules))
     }
+
+    /**
+     * Writes what [change] makes of the rules as stored, read and written in one transaction: a restore committed just
+     * before is what it changes, never overwritten with rules read before it. Null writes nothing; returns whether it wrote.
+     */
+    suspend fun updateRules(change: (List<Rule>) -> List<Rule>?): Boolean = DataStore.configurationStore.updateStringDurable(Key.NETWORK_AUTOMATION_RULES) { stored ->
+        change(parseRules(stored))?.let(::encode)
+    }
+
+    private fun encode(rules: List<Rule>) = JSONArray().apply { rules.forEach { put(it.toJson()) } }.toString()
 
     /** SSID rules win over generic Wi-Fi rules; Ethernet and mobile rules match their own networks. */
     fun match(rules: List<Rule>, snapshot: Snapshot): Rule? = when (snapshot.kind) {

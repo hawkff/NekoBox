@@ -15,6 +15,8 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -45,6 +47,7 @@ import xyz.nekobyte.nekobox.bg.NetworkAutomation.Kind
 import xyz.nekobyte.nekobox.bg.NetworkAutomation.Rule
 import xyz.nekobyte.nekobox.database.DataStore
 import xyz.nekobyte.nekobox.database.ProfileManager
+import xyz.nekobyte.nekobox.ktx.runOnDefaultDispatcher
 import xyz.nekobyte.nekobox.ui.compose.BarButton
 import xyz.nekobyte.nekobox.ui.compose.DialogButton
 import xyz.nekobyte.nekobox.ui.compose.NekoDialog
@@ -74,6 +77,8 @@ class NetworkAutomationActivity : ThemedActivity() {
 
     // A refusal or a pause, explained under the rules until automation works again; read whenever the screen shows.
     private var status by mutableIntStateOf(R.string.network_automation_summary)
+
+    override fun canSwipeBack() = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -182,15 +187,18 @@ class NetworkAutomationActivity : ThemedActivity() {
     @Composable
     private fun Choices(title: String, choices: List<Pair<String, () -> Unit>>, close: () -> Unit) {
         NekoDialog(close, title, { DialogButton(stringResource(android.R.string.cancel), onClick = close) }) {
-            for ((label, choose) in choices) {
-                Text(
-                    label,
-                    Modifier.fillMaxWidth().heightIn(min = 48.dp).clickable {
-                        close()
-                        choose()
-                    }.padding(horizontal = 24.dp, vertical = 12.dp),
-                    style = MaterialTheme.typography.bodyLarge,
-                )
+            // Scrolls in a short window, as a ChoiceDialog does, so every choice stays in reach.
+            Column(Modifier.verticalScroll(rememberScrollState())) {
+                for ((label, choose) in choices) {
+                    Text(
+                        label,
+                        Modifier.fillMaxWidth().heightIn(min = 48.dp).clickable {
+                            close()
+                            choose()
+                        }.padding(horizontal = 24.dp, vertical = 12.dp),
+                        style = MaterialTheme.typography.bodyLarge,
+                    )
+                }
             }
         }
     }
@@ -208,7 +216,7 @@ class NetworkAutomationActivity : ThemedActivity() {
 
     private fun add(rule: Rule) {
         // Added to the rules as stored now, not as last shown.
-        save(NetworkAutomation.rules() + rule)
+        update { it + rule }
         if (rule.kind == Kind.SSID && !NetworkAutomation.hasLocationPermission(this)) {
             // Android 12 and later ignore a fine location request that does not also carry coarse.
             requestLocation.launch(arrayOf(Manifest.permission.ACCESS_COARSE_LOCATION, Manifest.permission.ACCESS_FINE_LOCATION))
@@ -217,16 +225,15 @@ class NetworkAutomationActivity : ThemedActivity() {
 
     // Removes the rule at [index] of the rules [shown], only while the stored rules are still those: a second tap on a
     // row already going away, or a change made elsewhere since, removes nothing (the list shows the stored rules again).
-    private fun remove(shown: List<Rule>, index: Int) {
-        val rules = NetworkAutomation.rules()
-        if (rules != shown || index !in rules.indices) return
-        save(rules.toMutableList().apply { removeAt(index) })
+    private fun remove(shown: List<Rule>, index: Int) = update { rules ->
+        rules.takeIf { it == shown && index in it.indices }?.toMutableList()?.apply { removeAt(index) }
     }
 
-    // The watcher runs only while a connect rule exists.
-    private fun save(rules: List<Rule>) {
-        NetworkAutomation.saveRules(rules)
-        NetworkAutomation.onRulesChanged(applicationContext)
+    // Read, changed and written in one transaction, off the main thread; a rule picked as the screen closes is still
+    // saved. The watcher runs only while a connect rule exists.
+    private fun update(change: (List<Rule>) -> List<Rule>?) {
+        val context = applicationContext
+        runOnDefaultDispatcher { if (NetworkAutomation.updateRules(change)) NetworkAutomation.onRulesChanged(context) }
     }
 
     @Composable

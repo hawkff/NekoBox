@@ -25,7 +25,10 @@ import androidx.compose.ui.test.swipeLeft
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import androidx.test.runner.lifecycle.ActivityLifecycleMonitorRegistry
+import androidx.test.runner.lifecycle.Stage
 import kotlinx.coroutines.runBlocking
+import org.json.JSONArray
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Before
@@ -42,6 +45,8 @@ import xyz.nekobyte.nekobox.database.DataStore
 import xyz.nekobyte.nekobox.database.ProfileDatabase
 import xyz.nekobyte.nekobox.database.ProxyEntity
 import xyz.nekobyte.nekobox.database.ProxyGroup
+import xyz.nekobyte.nekobox.database.preference.KeyValuePair
+import xyz.nekobyte.nekobox.database.preference.PublicDatabase
 import xyz.nekobyte.nekobox.fmt.socks.SOCKSBean
 import xyz.nekobyte.nekobox.ui.compose.APP_BAR
 import xyz.nekobyte.nekobox.ui.compose.GLASS_BAR
@@ -74,6 +79,8 @@ class NetworkAutomationDeviceTest {
         }
         saved = DataStore.configurationStore.getString(Key.NETWORK_AUTOMATION_RULES)
         NetworkAutomation.saveRules(emptyList())
+        // Written before a test writes the table itself.
+        runBlocking { DataStore.configurationStore.awaitWrites() }
         group = ProfileDatabase.groupDao.createGroup(ProxyGroup(name = "Automation test $run", userOrder = 1_000_000L))
         profile = ProfileDatabase.proxyDao.addProxy(
             ProxyEntity(groupId = group).putBean(
@@ -143,6 +150,47 @@ class NetworkAutomationDeviceTest {
             compose.onNode(row(text(R.string.network_rule_ethernet))).performTouchInput { swipeLeft() }
             awaitRow(text(R.string.network_rule_ethernet), present = false)
             assertEquals(listOf(NetworkRule(Kind.MOBILE, "", Action.CONNECT, profile)), NetworkAutomation.rules())
+        }
+    }
+
+    // A restore commits its rules before this process reloads them. A profile picked after it lands on the restored rules,
+    // which a write of the rules last read would overwrite.
+    @Test
+    fun aProfilePickedAfterARestoreLandsOnTheRestoredRules() {
+        ActivityScenario.launch(NetworkAutomationActivity::class.java).use {
+            add()
+            choose(text(R.string.network_rule_mobile))
+            choose(text(R.string.network_rule_connect_profile))
+            val picker = await("the profile list") { resumed() as? ProfileSelectActivity }
+
+            // As a restore writes them: in the database, before the settings reload.
+            val restored = listOf(NetworkRule(Kind.ETHERNET, "", Action.DISCONNECT), NetworkRule(Kind.SSID, "Home $run", Action.DISCONNECT))
+            PublicDatabase.kvPairDao.put(KeyValuePair(Key.NETWORK_AUTOMATION_RULES).put(JSONArray(restored.map { it.toJson() }).toString()))
+            assertEquals(emptyList<NetworkRule>(), NetworkAutomation.rules())
+
+            instrumentation.runOnMainSync {
+                picker.setResult(Activity.RESULT_OK, Intent().putExtra(ProfileSelectActivity.EXTRA_PROFILE_ID, profile))
+                picker.finish()
+            }
+            val expected = restored + NetworkRule(Kind.MOBILE, "", Action.CONNECT, profile)
+            await("the rule on the restored ones") { NetworkAutomation.parseRules(PublicDatabase.kvPairDao[Key.NETWORK_AUTOMATION_RULES]?.string).takeIf { it == expected } }
+            runBlocking { DataStore.configurationStore.refreshSuspend() }
+            assertEquals(expected, NetworkAutomation.rules())
+        }
+    }
+
+    private fun resumed() = run {
+        var activity: Activity? = null
+        instrumentation.runOnMainSync { activity = ActivityLifecycleMonitorRegistry.getInstance().getActivitiesInStage(Stage.RESUMED).firstOrNull() }
+        activity
+    }
+
+    private fun <T : Any> await(what: String, read: () -> T?): T {
+        val deadline = SystemClock.elapsedRealtime() + 20_000
+        while (true) {
+            read()?.let { return it }
+            check(SystemClock.elapsedRealtime() < deadline) { "Timed out waiting for $what" }
+            SystemClock.sleep(200)
         }
     }
 

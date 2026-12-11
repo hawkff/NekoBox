@@ -103,6 +103,8 @@ class ConnectionCheckActivity : ThemedActivity() {
         DIRECT(R.string.connection_check_path_direct, R.drawable.ic_public),
     }
 
+    override fun canSwipeBack() = false
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContent {

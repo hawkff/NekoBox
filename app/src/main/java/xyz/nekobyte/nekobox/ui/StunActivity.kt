@@ -41,6 +41,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.PopupProperties
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.CancellationException
@@ -68,6 +69,8 @@ class StunActivity : ThemedActivity() {
     // The path the test takes, read again whenever the screen shows.
     private var vpn by mutableStateOf(false)
     private var started by mutableStateOf(false)
+
+    override fun canSwipeBack() = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -136,14 +139,25 @@ class StunActivity : ThemedActivity() {
     @Composable
     private fun ServerField(server: String, onChange: (String) -> Unit, missing: Boolean, onGo: () -> Unit) {
         var open by remember { mutableStateOf(false) }
+        // Typing offers the known servers that contain what is typed; the arrow offers them all. Any other server can be typed.
+        var filtered by remember { mutableStateOf(false) }
+        val typed = server.trim()
+        val offered = if (filtered) SERVERS.filter { it.contains(typed, ignoreCase = true) && it != typed } else SERVERS
         Box(Modifier.padding(top = 16.dp)) {
             OutlinedTextField(
                 server,
-                onChange,
+                {
+                    onChange(it)
+                    open = true
+                    filtered = true
+                },
                 Modifier.fillMaxWidth(),
                 label = { Text(stringResource(R.string.nat_stun_server_hint)) },
                 trailingIcon = {
-                    IconButton({ open = true }) { Icon(painterResource(R.drawable.ic_arrow_drop_down), stringResource(R.string.nat_stun_server_hint)) }
+                    IconButton({
+                        open = true
+                        filtered = false
+                    }) { Icon(painterResource(R.drawable.ic_arrow_drop_down), stringResource(R.string.nat_stun_server_hint)) }
                 },
                 supportingText = { Text(stringResource(if (missing) R.string.nat_server_missing else R.string.nat_stun_server_helper)) },
                 isError = missing,
@@ -151,8 +165,9 @@ class StunActivity : ThemedActivity() {
                 keyboardOptions = KeyboardOptions(autoCorrectEnabled = false, keyboardType = KeyboardType.Uri, imeAction = ImeAction.Go),
                 keyboardActions = KeyboardActions(onGo = { onGo() }),
             )
-            DropdownMenu(open, { open = false }) {
-                for (choice in SERVERS) {
+            // Not focusable, so typing goes on in the field while it shows.
+            DropdownMenu(open && offered.isNotEmpty(), { open = false }, properties = PopupProperties(focusable = false)) {
+                for (choice in offered) {
                     DropdownMenuItem({ Text(choice) }, {
                         open = false
                         onChange(choice)

@@ -5,8 +5,14 @@ import android.os.Bundle
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.only
+import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.runtime.Composable
@@ -45,13 +51,18 @@ class TailscaleStatusActivity : ThemedActivity() {
     private val model by viewModels<TailscaleStatusViewModel>()
     private val browser = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { }
 
+    override fun canSwipeBack() = false
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         model.initialize(intent.getLongExtra(EXTRA_PROFILE_ID, 0L))
         setContent {
             NekoTheme {
-                NekoScaffold(stringResource(R.string.tailscale_status_title), {}, 0.dp, onUp = ::finish, liveGlass = false) { padding ->
-                    Status(model.state.collectAsState().value, padding)
+                // Clear of side cutouts and a side navigation bar, bar and list alike.
+                Box(Modifier.windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal))) {
+                    NekoScaffold(stringResource(R.string.tailscale_status_title), {}, 0.dp, onUp = ::finish, liveGlass = false) { padding ->
+                        Status(model.state.collectAsState().value, padding)
+                    }
                 }
             }
         }

@@ -94,6 +94,8 @@ class ShareConnectionActivity :
     private var status by mutableStateOf("")
     private var switchEnabled by mutableStateOf(false)
 
+    override fun canSwipeBack() = false
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContent {
@@ -164,7 +166,8 @@ class ShareConnectionActivity :
         Text(stringResource(R.string.share_connection_username) + ": " + Key.SHARE_USERNAME, Modifier.padding(top = 8.dp), style = mono)
         Row(verticalAlignment = Alignment.CenterVertically) {
             val password = stringResource(R.string.share_connection_password) + ": "
-            SelectionContainer(Modifier.weight(1f)) { Text(password + if (shown) secret else MASK.repeat(secret.length), Modifier.testTag(SHARE_PASSWORD), style = mono) }
+            // Not selectable: a copy goes only through Export to clipboard, which marks it sensitive.
+            Text(password + if (shown) secret else MASK.repeat(secret.length), Modifier.weight(1f).testTag(SHARE_PASSWORD), style = mono)
             IconToggleButton(shown, { shown = it }) {
                 Icon(painterResource(if (shown) R.drawable.ic_visibility_off else R.drawable.ic_visibility), stringResource(MaterialR.string.password_toggle_content_description))
             }

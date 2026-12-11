@@ -113,6 +113,18 @@ class NetworkChecksDeviceTest {
         }
     }
 
+    // As the exposed dropdown did: typing offers the known servers that match, a tap takes one; any other can be typed.
+    @Test
+    fun typingOffersTheKnownServersThatMatch() {
+        ActivityScenario.launch(StunActivity::class.java).use {
+            compose.onNode(hasSetTextAction()).performTextReplacement("nextc")
+            compose.waitUntil(5_000) { compose.onAllNodes(hasText("stun.nextcloud.com:3478")).fetchSemanticsNodes().isNotEmpty() }
+            assertTrue("a server that does not match is offered", compose.onAllNodes(hasText("stun.voipgate.com:3478")).fetchSemanticsNodes().isEmpty())
+            compose.onNode(hasText("stun.nextcloud.com:3478")).performClick()
+            compose.onNode(hasSetTextAction()).assert(hasText("stun.nextcloud.com:3478"))
+        }
+    }
+
     // The check goes out to the internet: whether it answers or fails, it ends with an answer and Check again.
     @Test
     fun theConnectionCheckSaysWhichPathItTestsAndRunsToAnAnswer() {
