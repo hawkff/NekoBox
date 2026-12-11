@@ -625,14 +625,17 @@ class MainActivity :
 
     /**
      * Whether Back on Home is the platform's: from Android 12 it puts a task started from a launcher entry (the app's
-     * icon) in the back, as the shell would; any other root it ends. Elsewhere the shell does it.
+     * icon) in the back, as the shell would, and from Android 14 only one the home screen started; any other root it
+     * ends. Elsewhere the shell does it.
      */
-    internal val leavesByPlatform get() = Build.VERSION.SDK_INT >= 31 && isTaskRoot && startedFromLauncherEntry
+    internal val leavesByPlatform get() = Build.VERSION.SDK_INT >= 31 && isTaskRoot && startedFromTheIcon
 
-    private val startedFromLauncherEntry by lazy {
+    private val startedFromTheIcon by lazy {
         val start = intent ?: return@lazy false
         val entries = packageManager.queryIntentActivities(Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER).setPackage(packageName), 0)
-        start.action == Intent.ACTION_MAIN && start.hasCategory(Intent.CATEGORY_LAUNCHER) && entries.any { it.activityInfo.name == start.component?.className }
+        val home = packageManager.resolveActivity(Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME), PackageManager.MATCH_DEFAULT_ONLY)?.activityInfo?.packageName
+        start.action == Intent.ACTION_MAIN && start.hasCategory(Intent.CATEGORY_LAUNCHER) && entries.any { it.activityInfo.name == start.component?.className } &&
+            (Build.VERSION.SDK_INT < 34 || (home != null && referrer?.host == home))
     }
 
     /** What Back does now; read as Compose state, so the gesture previews only that. */

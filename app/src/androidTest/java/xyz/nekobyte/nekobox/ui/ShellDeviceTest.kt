@@ -2,6 +2,7 @@ package xyz.nekobyte.nekobox.ui
 
 import android.Manifest
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.os.SystemClock
@@ -385,8 +386,10 @@ class ShellDeviceTest {
     @Test
     fun backOnHomeStartedFromTheAppIconIsThePlatformsWithItsPreview() {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return
-        // The app's icon: its enabled launcher entry.
+        // The app's icon: its enabled launcher entry, started (as far as the app can tell) by the home screen.
+        val home = context.packageManager.resolveActivity(Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME), PackageManager.MATCH_DEFAULT_ONLY)!!.activityInfo.packageName
         val icon = context.packageManager.getLaunchIntentForPackage(context.packageName)!!.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            .putExtra(Intent.EXTRA_REFERRER, Uri.parse("android-app://$home"))
         context.startActivity(icon)
         var shell: MainActivity? = null
         await("the window") {
@@ -397,7 +400,14 @@ class ShellDeviceTest {
         settle()
         assertTrue(onMainThread { activity.isTaskRoot })
         // No callback of the app's takes it: the system previews the way to the launcher and puts the task back.
+        assertTrue(onMainThread { activity.leavesByPlatform })
         assertFalse("the app takes Home's Back", onMainThread { activity.onBackPressedDispatcher.hasEnabledCallbacks() })
+        // From Android 14 the platform checks that the home screen itself started the task, which a test cannot do: it
+        // would end this window.
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+            onMainThread { activity.finish() }
+            return
+        }
         instrumentation.sendKeyDownUpSync(KeyEvent.KEYCODE_BACK)
         await("the task in the back") { onMainThread { activity.lifecycle.currentState == Lifecycle.State.CREATED } }
         assertFalse("the window ended", onMainThread { activity.isFinishing || activity.isDestroyed })
