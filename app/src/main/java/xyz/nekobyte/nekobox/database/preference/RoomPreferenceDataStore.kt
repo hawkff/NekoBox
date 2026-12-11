@@ -1,6 +1,5 @@
 package xyz.nekobyte.nekobox.database.preference
 
-import androidx.preference.PreferenceDataStore
 import androidx.room.InvalidationTracker
 import androidx.room.RoomDatabase
 import kotlinx.coroutines.Dispatchers
@@ -19,7 +18,7 @@ import java.util.concurrent.atomic.AtomicLong
 import java.util.concurrent.atomic.AtomicReference
 
 /**
- * androidx [PreferenceDataStore] backed by a Room `KeyValuePair.Dao`.
+ * The app's key-value settings store, backed by a Room `KeyValuePair.Dao`.
  *
  * Two modes:
  *  - **uncached** (default, e.g. `profileCacheStore` over [InMemoryKeyValuePairDao]): every
@@ -49,7 +48,7 @@ open class RoomPreferenceDataStore(
     private val cached: Boolean = false,
     private val database: RoomDatabase? = null,
     private val diskExecutor: Executor = PrefSnapshotExecutor.disk,
-) : PreferenceDataStore() {
+) {
 
     // ---- snapshot cache (cached mode only) -------------------------------------------------
 
@@ -530,12 +529,12 @@ open class RoomPreferenceDataStore(
         fireReplaced()
     }
 
-    override fun getBoolean(key: String, defValue: Boolean) = getBoolean(key) ?: defValue
-    override fun getFloat(key: String, defValue: Float) = getFloat(key) ?: defValue
-    override fun getInt(key: String, defValue: Int) = getInt(key) ?: defValue
-    override fun getLong(key: String, defValue: Long) = getLong(key) ?: defValue
-    override fun getString(key: String, defValue: String?) = getString(key) ?: defValue
-    override fun getStringSet(key: String, defValue: MutableSet<String>?) = getStringSet(key) ?: defValue
+    fun getBoolean(key: String, defValue: Boolean) = getBoolean(key) ?: defValue
+    fun getFloat(key: String, defValue: Float) = getFloat(key) ?: defValue
+    fun getInt(key: String, defValue: Int) = getInt(key) ?: defValue
+    fun getLong(key: String, defValue: Long) = getLong(key) ?: defValue
+    fun getString(key: String, defValue: String?) = getString(key) ?: defValue
+    fun getStringSet(key: String, defValue: Set<String>?) = getStringSet(key) ?: defValue
 
     fun putBoolean(key: String, value: Boolean?) = if (value == null) remove(key) else putBoolean(key, value)
 
@@ -545,7 +544,7 @@ open class RoomPreferenceDataStore(
 
     fun putLong(key: String, value: Long?) = if (value == null) remove(key) else putLong(key, value)
 
-    override fun putBoolean(key: String, value: Boolean) {
+    fun putBoolean(key: String, value: Boolean) {
         if (cached) {
             writeThrough(key, CachedValue.Bool(value), KeyValuePair(key).put(value))
         } else {
@@ -554,7 +553,7 @@ open class RoomPreferenceDataStore(
         fireChangeListener(key)
     }
 
-    override fun putFloat(key: String, value: Float) {
+    fun putFloat(key: String, value: Float) {
         if (cached) {
             writeThrough(key, CachedValue.Flt(value), KeyValuePair(key).put(value))
         } else {
@@ -563,7 +562,7 @@ open class RoomPreferenceDataStore(
         fireChangeListener(key)
     }
 
-    override fun putInt(key: String, value: Int) {
+    fun putInt(key: String, value: Int) {
         if (cached) {
             writeThrough(key, CachedValue.Lng(value.toLong()), KeyValuePair(key).put(value.toLong()))
         } else {
@@ -572,7 +571,7 @@ open class RoomPreferenceDataStore(
         fireChangeListener(key)
     }
 
-    override fun putLong(key: String, value: Long) {
+    fun putLong(key: String, value: Long) {
         if (cached) {
             writeThrough(key, CachedValue.Lng(value), KeyValuePair(key).put(value))
         } else {
@@ -581,7 +580,7 @@ open class RoomPreferenceDataStore(
         fireChangeListener(key)
     }
 
-    override fun putString(key: String, value: String?) = if (value == null) {
+    fun putString(key: String, value: String?) = if (value == null) {
         remove(key)
     } else {
         if (cached) {
@@ -592,7 +591,7 @@ open class RoomPreferenceDataStore(
         fireChangeListener(key)
     }
 
-    override fun putStringSet(key: String, values: MutableSet<String>?) = if (values == null) {
+    fun putStringSet(key: String, values: Set<String>?) = if (values == null) {
         remove(key)
     } else {
         if (cached) {
@@ -753,7 +752,7 @@ open class RoomPreferenceDataStore(
     fun <T> flow(key: String, read: () -> T): Flow<T> = callbackFlow {
         val watched = key
         val changed = object : OnPreferenceDataStoreChangeListener {
-            override fun onPreferenceDataStoreChanged(store: PreferenceDataStore, key: String) {
+            override fun onPreferenceDataStoreChanged(store: RoomPreferenceDataStore, key: String) {
                 if (key == watched) trySend(Unit)
             }
         }

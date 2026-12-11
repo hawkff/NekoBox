@@ -27,7 +27,6 @@
             app:title="@string/hysteria2_obfs_type"
             app:useSimpleSummaryProvider="true" />
         <EditTextPreference
-            app:dialogLayout="@layout/layout_password_dialog"
             app:icon="@drawable/ic_texture"
             app:key="serverObfs"
             app:title="@string/hysteria_obfs"
@@ -43,7 +42,6 @@
             app:title="@string/hysteria2_gecko_max_packet"
             app:useSimpleSummaryProvider="true" />
         <EditTextPreference
-            app:dialogLayout="@layout/layout_password_dialog"
             app:icon="@drawable/ic_password"
             app:key="serverPassword"
             app:title="@string/password" />

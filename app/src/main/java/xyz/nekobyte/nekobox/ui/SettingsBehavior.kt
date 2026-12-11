@@ -371,14 +371,14 @@ internal class SettingsBehavior(private val fragment: Fragment) {
 
             Key.GLOBAL_CUSTOM_CONFIG -> {
                 val lines = (value as String).takeIf { it.isNotBlank() }?.split('\n')?.size
-                return if (lines == null) stringResource(androidx.preference.R.string.not_set) else pluralStringResource(R.plurals.config_lines, lines, lines)
+                return if (lines == null) stringResource(R.string.not_set) else pluralStringResource(R.plurals.config_lines, lines, lines)
             }
         }
         // A switch's summary is its text, whatever the file asks.
         if (!item.showsValue || value !is String) return item.summary
         return when (item.kind) {
             SettingKind.CHOICE -> item.entries.getOrNull(item.values.indexOf(value))
-            else -> value.ifEmpty { stringResource(androidx.preference.R.string.not_set) }
+            else -> value.ifEmpty { stringResource(R.string.not_set) }
         }
     }
 

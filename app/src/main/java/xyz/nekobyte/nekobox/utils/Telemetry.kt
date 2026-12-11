@@ -6,7 +6,6 @@ import android.net.NetworkCapabilities
 import android.net.NetworkRequest
 import android.os.Build
 import android.os.SystemClock
-import androidx.preference.PreferenceDataStore
 import androidx.room.InvalidationTracker
 import com.posthog.PersonProfiles
 import com.posthog.PostHog
@@ -33,6 +32,7 @@ import xyz.nekobyte.nekobox.database.DataStore
 import xyz.nekobyte.nekobox.database.ProxyEntity
 import xyz.nekobyte.nekobox.database.preference.OnPreferenceDataStoreChangeListener
 import xyz.nekobyte.nekobox.database.preference.PublicDatabase
+import xyz.nekobyte.nekobox.database.preference.RoomPreferenceDataStore
 import xyz.nekobyte.nekobox.fmt.v2ray.StandardV2RayBean
 import xyz.nekobyte.nekobox.group.ImportFormat
 import xyz.nekobyte.nekobox.group.ImportPreview
@@ -362,7 +362,7 @@ object Telemetry : OnPreferenceDataStoreChangeListener {
         diagnostic { sendOrHold { Sentry.captureEvent(event) } }
     }
 
-    override fun onPreferenceDataStoreChanged(store: PreferenceDataStore, key: String) {
+    override fun onPreferenceDataStoreChanged(store: RoomPreferenceDataStore, key: String) {
         if (key != Key.HELP_TO_IMPROVE) return
         // Revoke this generation before asynchronous SDK shutdown can flush anything.
         if (!DataStore.helpToImprove) consent.set(false)

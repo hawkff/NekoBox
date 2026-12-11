@@ -22,7 +22,6 @@
             app:useSimpleSummaryProvider="true" />
 
         <EditTextPreference
-            app:dialogLayout="@layout/layout_password_dialog"
             app:icon="@drawable/ic_password"
             app:key="psk"
             app:title="@string/snell_psk" />

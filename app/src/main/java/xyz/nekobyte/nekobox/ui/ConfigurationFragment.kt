@@ -94,7 +94,6 @@ import androidx.core.view.isVisible
 import androidx.core.widget.doAfterTextChanged
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.withResumed
-import androidx.preference.PreferenceDataStore
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.google.android.material.snackbar.Snackbar
 import kotlinx.coroutines.CancellationException
@@ -130,6 +129,7 @@ import xyz.nekobyte.nekobox.database.ProfileTestResult
 import xyz.nekobyte.nekobox.database.ProxyEntity
 import xyz.nekobyte.nekobox.database.ProxyGroup
 import xyz.nekobyte.nekobox.database.preference.OnPreferenceDataStoreChangeListener
+import xyz.nekobyte.nekobox.database.preference.RoomPreferenceDataStore
 import xyz.nekobyte.nekobox.databinding.LayoutPasteProxiesBinding
 import xyz.nekobyte.nekobox.fmt.AbstractBean
 import xyz.nekobyte.nekobox.fmt.ProxyLines
@@ -516,7 +516,7 @@ open class ConfigurationFragment @JvmOverloads constructor(
         updateBanner = if (!select && !proxies && updateBannerShown(available, DataStore.updateDismissed)) getString(R.string.app_update_available, available) else null
     }
 
-    override fun onPreferenceDataStoreChanged(store: PreferenceDataStore, key: String) {
+    override fun onPreferenceDataStoreChanged(store: RoomPreferenceDataStore, key: String) {
         if (store == DataStore.configurationStore) {
             if (key == Key.UPDATE_AVAILABLE || key == Key.UPDATE_DISMISSED) runOnMainDispatcher { if (isAdded) showUpdateBanner() }
             return
