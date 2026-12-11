@@ -137,7 +137,6 @@ import xyz.nekobyte.nekobox.fmt.internal.ChainBean
 import xyz.nekobyte.nekobox.fmt.internal.chainContains
 import xyz.nekobyte.nekobox.fmt.internal.chainHopRefusal
 import xyz.nekobyte.nekobox.fmt.internal.chainHops
-import xyz.nekobyte.nekobox.fmt.tailcat.TailcatBean
 import xyz.nekobyte.nekobox.fmt.toUniversalLink
 import xyz.nekobyte.nekobox.group.GroupUpdater
 import xyz.nekobyte.nekobox.group.ImportPreview
@@ -826,23 +825,23 @@ open class ConfigurationFragment @JvmOverloads constructor(
     private val fabOnScroll = FabOnScroll()
 
     private inner class FabOnScroll : NestedScrollConnection {
-        // The button of the screen on show: a screen kept under another leaves it alone.
-        private fun fab() = (activity as? MainActivity)?.takeIf { !select && it.currentScreen() === this@ConfigurationFragment }?.binding?.fab
+        // The shell's button, from the screen on show: a screen kept under another leaves it alone.
+        private fun shell() = (activity as? MainActivity)?.takeIf { !select && it.currentScreen() === this@ConfigurationFragment }
             ?.takeIf { DataStore.serviceState.let { state -> state == BaseService.State.Stopped || state == BaseService.State.Connected } }
 
         override fun onPostScroll(consumed: Offset, available: Offset, source: NestedScrollSource): Offset {
-            fab()?.let { fab ->
+            shell()?.let { shell ->
                 if (consumed.y < -4) {
-                    fab.hide()
+                    shell.hideFab()
                 } else if (consumed.y > 4) {
-                    fab.show()
+                    shell.showFab()
                 }
             }
             return Offset.Zero
         }
 
         fun showIfSteady() {
-            fab()?.show()
+            shell()?.showFab()
         }
     }
 
@@ -1694,56 +1693,28 @@ open class ConfigurationFragment @JvmOverloads constructor(
             }
         }
 
-    /** Show what the import keeps and drops before creating profiles. Sources without a preview (zip) import directly. */
+    /**
+     * Opens the import preview of [proxies], with what the parse keeps and drops from [preview] on top (none for a ZIP of
+     * configs). Runs off the main thread: the preview's profiles are written for it first.
+     */
     private suspend fun confirmImport(preview: ImportPreview?, proxies: List<AbstractBean>) {
-        if (preview == null) return import(proxies)
-        onMainDispatcher {
-            if (!isAdded) return@onMainDispatcher
-            MaterialAlertDialogBuilder(requireContext())
-                .setTitle(R.string.import_preview_title)
-                .setMessage(describe(preview))
-                .setPositiveButton(R.string.import_preview_confirm) { _, _ ->
-                    runOnDefaultDispatcher { storeOrExplain({ onMainDispatcher { snackbar(it).show() } }) { import(proxies) } }
-                }
-                .setNegativeButton(android.R.string.cancel, null)
-                .show()
-        }
-    }
-
-    private fun describe(preview: ImportPreview): String = buildString {
-        append(getString(R.string.import_preview_accepted, preview.acceptedCount))
-        if (preview.accepted.isNotEmpty()) {
-            append(preview.accepted.entries.joinToString(", ", " (", ")") { "${it.key} ${it.value}" })
-        }
-        for ((reason, count) in preview.skipped) {
-            append('\n')
-            append(
-                getString(
-                    when (reason) {
-                        ImportPreview.Reason.BUILTIN -> R.string.import_preview_skipped_builtin
-                        ImportPreview.Reason.UNPARSED -> R.string.import_preview_skipped_unparsed
-                    },
-                    count,
-                ),
-            )
-        }
-        if (preview.reasons.isNotEmpty()) append('\n').append(getString(R.string.subscription_import_reasons, preview.reasons.joinToString(", ")))
-        if (preview.behaviorDiffers) {
-            val sections = preview.dropped.joinToString(", ") { getString(it.title) }
-            append("\n\n").append(getString(R.string.import_preview_dropped, sections))
-        }
+        val context = requireContext()
+        val intent = ImportPreviewActivity.intent(context, proxies, preview?.let { ImportPreviewActivity.describe(context, it) })
+        onMainDispatcher { ImportPreviewActivity.launch(reviewImport, intent, isAdded) }
     }
 
     // A subscription's group cannot take them, so the message names the group that did; Home opens its tab. A Tailcat
-    // profile among them opens the Tailcat screen, where it is looked after.
-    suspend fun import(proxies: List<AbstractBean>) {
-        val targetId = DataStore.selectedGroupForImport()
-        ProfileManager.createProfiles(targetId, proxies)
-        val group = ProfileDatabase.groupDao.getById(targetId)?.displayName().orEmpty()
-        onMainDispatcher {
-            DataStore.editingGroup = targetId
-            if (proxies.any { it is TailcatBean }) (activity as? MainActivity)?.displayFragmentWithId(R.id.nav_tailcat)
-            snackbar(resources.getQuantityString(R.plurals.added_to, proxies.size, proxies.size, group)).show()
+    // profile among them opens the Tailcat screen, where it is looked after. The answer comes while this fragment starts,
+    // inside the fragment manager's own work: the screen changes and the message wait until the window is back.
+    private val reviewImport = registerForActivityResult(ImportPreviewActivity.Review()) { result ->
+        if (result == null) return@registerForActivityResult
+        DataStore.editingGroup = result.groupId
+        val main = activity as? MainActivity ?: return@registerForActivityResult
+        main.lifecycleScope.launch(Dispatchers.Main) {
+            main.withResumed {
+                if (result.tailcat) main.show(Destination.Tailcat)
+                main.snackbar(resources.getQuantityString(R.plurals.added_to, result.count, result.count, result.groupName)).show()
+            }
         }
     }
 

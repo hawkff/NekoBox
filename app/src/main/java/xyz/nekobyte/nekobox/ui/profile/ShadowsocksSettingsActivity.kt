@@ -1,103 +1,49 @@
 package xyz.nekobyte.nekobox.ui.profile
 
-import android.os.Bundle
-import androidx.preference.EditTextPreference
-import androidx.preference.PreferenceFragmentCompat
-import androidx.preference.SwitchPreference
 import xyz.nekobyte.nekobox.R
-import xyz.nekobyte.nekobox.database.DataStore
-import xyz.nekobyte.nekobox.database.preference.EditTextPreferenceModifiers
 import xyz.nekobyte.nekobox.fmt.shadowsocks.ShadowsocksBean
-import xyz.nekobyte.nekobox.proxy.PreferenceBinding
-import xyz.nekobyte.nekobox.proxy.PreferenceBindingManager
-import xyz.nekobyte.nekobox.proxy.Type
-import xyz.nekobyte.nekobox.ui.ChoicePreference
+import xyz.nekobyte.nekobox.ui.compose.ProfileEditorActivity
+import xyz.nekobyte.nekobox.ui.compose.ProfileField
+import xyz.nekobyte.nekobox.ui.compose.numberField
+import xyz.nekobyte.nekobox.ui.compose.serverFields
+import xyz.nekobyte.nekobox.ui.compose.switchField
+import xyz.nekobyte.nekobox.ui.compose.textField
 
-class ShadowsocksSettingsActivity : ProfileSettingsActivity<ShadowsocksBean>() {
+class ShadowsocksSettingsActivity : ProfileEditorActivity<ShadowsocksBean>(R.xml.shadowsocks_preferences) {
 
-    override fun createEntity() = ShadowsocksBean()
+    override fun createBean() = ShadowsocksBean()
 
-    private val pbm = PreferenceBindingManager()
-    private val name = pbm.add(PreferenceBinding(Type.Text, "name"))
-    private val serverAddress = pbm.add(PreferenceBinding(Type.Text, "serverAddress"))
-    private val serverPort = pbm.add(PreferenceBinding(Type.TextToInt, "serverPort"))
-    private val password = pbm.add(PreferenceBinding(Type.Text, "password"))
-    private val method = pbm.add(PreferenceBinding(Type.Text, "method"))
-    private val pluginName =
-        pbm.add(PreferenceBinding(Type.Text, "pluginName").apply { disable = true })
-    private val pluginConfig =
-        pbm.add(PreferenceBinding(Type.Text, "pluginConfig").apply { disable = true })
-    private val sUoT = pbm.add(PreferenceBinding(Type.Bool, "sUoT"))
-    private val enableMux = pbm.add(PreferenceBinding(Type.Bool, "enableMux"))
-    private val muxType = pbm.add(PreferenceBinding(Type.TextToInt, "muxType"))
-    private val muxConcurrency = pbm.add(PreferenceBinding(Type.TextToInt, "muxConcurrency"))
-    private val muxMode = pbm.add(PreferenceBinding(Type.TextToInt, "muxMode"))
-    private val muxMaxConnections = pbm.add(PreferenceBinding(Type.TextToInt, "muxMaxConnections"))
-    private val muxMinStreams = pbm.add(PreferenceBinding(Type.TextToInt, "muxMinStreams"))
-    private val muxPadding = pbm.add(PreferenceBinding(Type.Bool, "muxPadding"))
-    private val muxBrutal = pbm.add(PreferenceBinding(Type.Bool, "muxBrutal"))
-    private val muxBrutalUpMbps = pbm.add(PreferenceBinding(Type.TextToInt, "muxBrutalUpMbps"))
-    private val muxBrutalDownMbps = pbm.add(PreferenceBinding(Type.TextToInt, "muxBrutalDownMbps"))
+    // The plugin is stored as "name;options"; no name, no plugin.
+    private fun plugin(name: String, options: String) = if (name.isNotBlank()) "$name;$options" else ""
 
-    override fun ShadowsocksBean.init() {
-        pbm.writeToCacheAll(this)
+    override fun fields(bean: ShadowsocksBean) = serverFields("name") + listOf(
+        textField("method", ShadowsocksBean::method),
+        textField("password", ShadowsocksBean::password, secret = true),
+        ProfileField<ShadowsocksBean>("pluginName", { it.plugin.orEmpty().substringBefore(";") }, { bean, name -> bean.plugin = plugin(name, bean.plugin.orEmpty().substringAfter(";", "")) }),
+        ProfileField<ShadowsocksBean>("pluginConfig", { it.plugin.orEmpty().substringAfter(";", "") }, { bean, options -> bean.plugin = plugin(bean.plugin.orEmpty().substringBefore(";"), options) }),
+        switchField("sUoT", ShadowsocksBean::sUoT),
+        switchField("enableMux", ShadowsocksBean::enableMux),
+        numberField("muxType", ShadowsocksBean::muxType),
+        numberField("muxMode", ShadowsocksBean::muxMode),
+        numberField("muxConcurrency", ShadowsocksBean::muxConcurrency),
+        numberField("muxMaxConnections", ShadowsocksBean::muxMaxConnections),
+        numberField("muxMinStreams", ShadowsocksBean::muxMinStreams),
+        switchField("muxPadding", ShadowsocksBean::muxPadding),
+        switchField("muxBrutal", ShadowsocksBean::muxBrutal),
+        numberField("muxBrutalUpMbps", ShadowsocksBean::muxBrutalUpMbps),
+        numberField("muxBrutalDownMbps", ShadowsocksBean::muxBrutalDownMbps),
+    )
 
-        DataStore.profileCacheStore.putString("pluginName", plugin!!.substringBefore(";"))
-        DataStore.profileCacheStore.putString("pluginConfig", plugin!!.substringAfter(";"))
-    }
+    override fun shows(key: String, values: Map<String, String>) = showsMux(key, values)
+}
 
-    override fun ShadowsocksBean.serialize() {
-        pbm.fromCacheAll(this)
-
-        val pn = pluginName.readStringFromCache()
-        val pc = pluginConfig.readStringFromCache()
-        plugin = if (pn.isNotBlank()) "$pn;$pc" else ""
-    }
-
-    override fun PreferenceFragmentCompat.createPreferences(savedInstanceState: Bundle?, rootKey: String?) {
-        addPreferencesFromResource(R.xml.shadowsocks_preferences)
-        pbm.setPreferenceFragment(this)
-
-        serverPort.preference.apply {
-            this as EditTextPreference
-            setOnBindEditTextListener(EditTextPreferenceModifiers.Port)
-        }
-        password.preference.apply {
-            this as EditTextPreference
-            summaryProvider = PasswordSummaryProvider
-        }
-
-        // Mux mode visibility control
-        muxMode.preference.apply {
-            updateMuxMode(muxMode.readIntFromCache())
-            this as ChoicePreference
-            setOnPreferenceChangeListener { _, newValue ->
-                updateMuxMode((newValue as String).toInt())
-                true
-            }
-        }
-
-        muxBrutal.preference.apply {
-            updateMuxBrutal(muxBrutal.readBoolFromCache())
-            this as SwitchPreference
-            setOnPreferenceChangeListener { _, newValue ->
-                updateMuxBrutal(newValue as Boolean)
-                true
-            }
-        }
-    }
-
-    private fun updateMuxBrutal(enabled: Boolean) {
-        muxBrutalUpMbps.preference.isVisible = enabled
-        muxBrutalDownMbps.preference.isVisible = enabled
-    }
-
-    private fun updateMuxMode(mode: Int) {
-        // mode 0: max_streams mode - show muxConcurrency, hide muxMaxConnections/muxMinStreams
-        // mode 1: connections mode - hide muxConcurrency, show muxMaxConnections/muxMinStreams
-        val isMaxStreamsMode = mode == 0
-        muxConcurrency.preference.isVisible = isMaxStreamsMode
-        muxMaxConnections.preference.isVisible = !isMaxStreamsMode
-        muxMinStreams.preference.isVisible = !isMaxStreamsMode
-    }
+/**
+ * Whether the multiplexing row [key] shows, as Shadowsocks and the V2Ray-like editors have them: the stream limit in the
+ * streams mode (0), the connection limits in the other; Brutal's speeds while it is on. Any other row shows.
+ */
+internal fun showsMux(key: String, values: Map<String, String>) = when (key) {
+    "muxConcurrency" -> values["muxMode"] == "0"
+    "muxMaxConnections", "muxMinStreams" -> values["muxMode"] != "0"
+    "muxBrutalUpMbps", "muxBrutalDownMbps" -> values["muxBrutal"] == "true"
+    else -> true
 }

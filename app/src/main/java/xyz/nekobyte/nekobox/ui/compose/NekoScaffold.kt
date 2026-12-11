@@ -45,6 +45,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -79,9 +80,9 @@ fun NekoScaffold(
     title: String,
     onOpenDrawer: () -> Unit,
     bottomRoom: Dp,
-    // A back arrow in place of the drawer button, for a page inside the screen; [upIcon] draws it otherwise, as an
-    // editor's close.
-    onUp: (() -> Unit)? = null,
+    // A back arrow in place of the drawer button, for a page inside the screen or a screen pushed on another
+    // ([LocalScreenUp]); [upIcon] draws it otherwise, as an editor's close.
+    onUp: (() -> Unit)? = LocalScreenUp.current,
     upIcon: Int = R.drawable.ic_arrow_back,
     upDescription: String = stringResource(androidx.appcompat.R.string.abc_action_bar_up_description),
     // In place of the title, such as a search field.
@@ -97,7 +98,9 @@ fun NekoScaffold(
     val top = WindowInsets.systemBars.union(WindowInsets.displayCutout).only(WindowInsetsSides.Top)
     // The shell lifts the connect button and the stats bar above the navigation bar, so the room comes on top of it.
     val bottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding() + bottomRoom
-    val glass = rememberGlassHost(liveGlass)
+    // In the main window the shell's glass, which this screen records while it shows; a window of its own makes its own.
+    val shell = LocalGlassHost.current
+    val glass = if (liveGlass && shell != null) shell else rememberGlassHost(liveGlass)
     // The stats bar slides away while the content scrolls, as it does over the View screens.
     val scrolling = Modifier.nestedScroll(rememberNestedScrollInteropConnection())
     if (glass == null) {
@@ -114,7 +117,7 @@ fun NekoScaffold(
     val fade = dimensionResource(R.dimen.glass_edge_fade)
     val solid = statusBar + barHeight + if (pinned != null) pinnedHeight else 0.dp
     Box(Modifier.fillMaxSize()) {
-        Box(scrolling.fillMaxSize().glassContent(glass)) { content(PaddingValues(top = solid, bottom = bottom)) }
+        Box(scrolling.fillMaxSize().glassContent(glass, reach = solid + fade)) { content(PaddingValues(top = solid, bottom = bottom)) }
         Box(Modifier.fillMaxWidth().height(solid + fade).glassBand(glass, solid = solid).testTag(GLASS_BAR)) {
             // Unbounded, so the pinned part is measured whole and the band grows to it.
             Column(Modifier.wrapContentHeight(Alignment.Top, unbounded = true).padding(top = statusBar)) {
@@ -195,6 +198,9 @@ private fun Context.actionBarSize(): Int {
 
 private val OVERSHOOT = OvershootInterpolator(2.5f)
 private val DECELERATE = DecelerateInterpolator(1.5f)
+
+/** Goes back up from a screen the main window pushed on another, in place of its drawer button; null on the others. */
+val LocalScreenUp = staticCompositionLocalOf<(() -> Unit)?> { null }
 
 /** Test tags of the bar: solid without liquid glass, floating glass with it. */
 const val APP_BAR = "app_bar"

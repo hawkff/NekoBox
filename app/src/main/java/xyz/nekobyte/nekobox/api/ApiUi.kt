@@ -6,7 +6,6 @@ import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
 import xyz.nekobyte.nekobox.NekoBox
-import xyz.nekobyte.nekobox.R
 import xyz.nekobyte.nekobox.database.DataStore
 import xyz.nekobyte.nekobox.ui.*
 import xyz.nekobyte.nekobox.utils.AppLocale
@@ -19,21 +18,8 @@ internal object ApiUi {
         current = WeakReference(activity)
     }
 
-    private val pages = mapOf(
-        "profiles" to R.id.nav_configuration,
-        "groups" to R.id.nav_group,
-        "proxies" to R.id.nav_proxies,
-        "routes" to R.id.nav_route,
-        "tailscale" to R.id.nav_tailscale,
-        "tailcat" to R.id.nav_tailcat,
-        "nebula" to R.id.nav_nebula,
-        "settings" to R.id.nav_settings,
-        "connections" to R.id.nav_connections,
-        "tools" to R.id.nav_tools,
-        "backup" to R.id.nav_backup,
-        "logs" to R.id.nav_logcat,
-    )
-    private val activities = mapOf(
+    /** The `ui.navigate` names of screens with an activity of their own. */
+    internal val activities = mapOf(
         "assets" to AssetsActivity::class.java,
         "routing" to RoutingProfilesActivity::class.java,
         "automation" to NetworkAutomationActivity::class.java,
@@ -44,18 +30,18 @@ internal object ApiUi {
     suspend fun status() = withContext(Dispatchers.Main) {
         val activity = current.get()?.takeUnless { it.isFinishing || it.isDestroyed }
         JSONObject().put("available", activity != null).put("focused", activity?.hasWindowFocus() == true)
-            .put("screens", JSONArray((pages.keys + activities.keys).toList()))
+            .put("screens", JSONArray((uiNavigateDestinations.keys + activities.keys).toList()))
     }
 
     suspend fun navigate(screen: String) = withContext(Dispatchers.Main) {
         val activity = current.get()?.takeUnless { it.isFinishing || it.isDestroyed }
             ?: reject("ui_unavailable", "Launch MainActivity before navigating")
-        val page = pages[screen]
+        val destination = uiNavigateDestinations[screen]
         val target = activities[screen]
-        requireApi(page != null || target != null, "Unknown screen")
-        if (page != null) {
+        requireApi(destination != null || target != null, "Unknown screen")
+        if (destination != null) {
             activity.startActivity(Intent(activity, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_REORDER_TO_FRONT))
-            activity.displayFragmentWithId(page)
+            activity.show(destination)
         } else {
             activity.startActivity(Intent(activity, target))
         }

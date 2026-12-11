@@ -241,7 +241,6 @@
     <string name="subscription_import">匯入訂閱</string>
     <string name="subscription_import_message">您確定要匯入訂閱 %s 嗎？如果訂閱的來源不可信，您的 IP 和行為將被洩漏。</string>
     <string name="profile_import">匯入設定檔</string>
-    <string name="profile_import_message">您確定要匯入設定檔 %s 嗎？</string>
     <string name="clear_profiles_message">您確定要清除此群組嗎？</string>
     <string name="select_apps">選擇應用程式</string>
     <string name="file_manager_missing">您的裝置缺少 Android 標準檔案選擇器, 請安裝一個, 如 Material Files.</string>
@@ -280,7 +279,6 @@
     <string name="stun_test_summary">使用 STUN 確定用戶端的 NAT 映射行為和 RFC 5780 中定義的 NAT 篩選行為。</string>
     <string name="backup">備份</string>
     <string name="backup_rules">路由規則</string>
-    <string name="tools_network">網路</string>
     <string name="backup_settings">設定</string>
     <string name="backup_import">匯入</string>
     <string name="backup_import_summary">匯入將覆蓋現有資料。</string>

@@ -257,7 +257,6 @@
     <string name="subscription_import">Імпортувати підписку</string>
     <string name="subscription_import_message">Підтвердьте, що ви хочете імпортувати підписку %s? Якщо ви робите це з ненадійного джерела, це може призвести до витоку вашої IP-адреси та даних про цю дію.</string>
     <string name="profile_import">Імпортувати профіль</string>
-    <string name="profile_import_message">Підтвердьте, що ви хочете імпортувати профіль %s?</string>
     <string name="clear_profiles_message">Ви впевнені, що хочете очистити цю групу?</string>
     <string name="select_apps">Вибрати програми</string>
     <string name="hysteria_obfs">Пароль обфускації</string>
@@ -291,7 +290,6 @@
     <string name="stun_test">Виявлення поведінки NAT</string>
     <string name="stun_test_summary">Визначити поведінку відображення NAT клієнта та поведінку фільтрації NAT, визначену в RFC 3478, за допомогою STUN.</string>
     <string name="nat_stun_server_hint">STUN-сервер</string>
-    <string name="tools_network">Мережа</string>
     <string name="mtu" translatable="false">MTU</string>
     <string name="backup">Резервне копіювання</string>
     <string name="backup_groups_and_configurations">Групи та конфігурації</string>

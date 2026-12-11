@@ -48,6 +48,25 @@ class NekoGlassTest {
         assertEquals(20.dp, glass.blur)
     }
 
+    // The band and the panes share one copy of the content: a quarter of its size when blurred, whole when not.
+    @Test
+    fun blurredGlassFrostsAQuarterSizedCopy() = assertEquals(0.25f, host(enabled = true, blur = "12")!!.frost!!.resolution)
+
+    @Test
+    fun glassWithoutBlurKeepsTheCopyWhole() = assertEquals(1f, host(enabled = true, blur = "0")!!.frost!!.resolution)
+
+    // One frost for every glass of the window: the top band's strip, and the bottom from the connect button down.
+    @Test
+    fun theFrostCoversWhatTheGlassReaches() {
+        assertEquals(300f, frostTop(2000f, 300f))
+        assertEquals(2000f, frostBottom(2000f, 300f, Float.POSITIVE_INFINITY))
+        assertEquals(1700f, frostBottom(2000f, 300f, 1700f))
+        // A band past the content stops at its end; a bottom part never starts above the top part's end.
+        assertEquals(2000f, frostTop(2000f, 2500f))
+        assertEquals(2000f, frostBottom(2000f, 2000f, 1700f))
+        assertEquals(2000f, frostBottom(2000f, 300f, 2100f))
+    }
+
     @Test
     @Config(sdk = [31])
     fun android12DrawsFlatGlass() = assertFalse(host(enabled = true)!!.live)

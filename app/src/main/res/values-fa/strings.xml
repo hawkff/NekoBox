@@ -263,7 +263,6 @@
     <string name="subscription_import">وارد کردن اشتراک</string>
     <string name="subscription_import_message">تأیید می‌کنید که می‌خواهید اشتراک %s را وارد کنید؟ اگر از یک منبع نامعتبر وارد کنید، ممکن است منجر به لو رفتن IP شما شود.</string>
     <string name="profile_import">اضافه کردن پراکسی</string>
-    <string name="profile_import_message">تأیید می‌کنید که می‌خواهید پراکسی %s اضافه شود؟</string>
     <string name="clear_profiles_message">آیا می‌خواهید پراکسی‌های این گروه را پاک کنید؟</string>
     <string name="select_apps">انتخاب برنامه‌های مورد نظر</string>
     <string name="hysteria_obfs">رمز دستورالعمل مبهم‌سازی</string>
@@ -307,7 +306,6 @@
     <string name="stun_test">کشف رفتار NAT</string>
     <string name="stun_test_summary">تعیین رفتار NAT و رفتار فیلتر NAT تعریف‌شده در RFC 3478 با استفاده از STUN.</string>
     <string name="nat_stun_server_hint">سرور STUN</string>
-    <string name="tools_network">شبکه</string>
     <string name="mtu" translatable="false">MTU</string>
 
     <string name="backup">پشتیبان‌گیری</string>

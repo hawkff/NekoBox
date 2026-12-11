@@ -19,7 +19,6 @@ import android.view.WindowManager
 import android.view.accessibility.AccessibilityNodeInfo
 import android.widget.TextView
 import androidx.appcompat.app.AppCompatDelegate
-import androidx.appcompat.widget.PopupMenu
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.ComposeTimeoutException
 import androidx.compose.ui.test.SemanticsMatcher
@@ -248,13 +247,13 @@ class TailcatScreensDeviceTest {
         try {
             ActivityScenario.launch(MainActivity::class.java).use { scenario ->
                 settle()
-                scenario.onActivity { it.displayFragmentWithId(R.id.nav_proxies) }
+                scenario.onActivity { it.show(Destination.Proxies) }
                 settle()
                 lateinit var proxies: ConfigurationFragment
                 scenario.onActivity { proxies = it.currentScreen() as ConfigurationFragment }
                 // Its only pin is a Tailcat profile: no Favorites tab on either screen.
                 assertFalse(onMain { context.getString(R.string.favorites) in proxies.tabNames })
-                scenario.onActivity { it.displayFragmentWithId(R.id.nav_configuration) }
+                scenario.onActivity { it.show(Destination.Home) }
                 settle()
                 scenario.onActivity { assertFalse(context.getString(R.string.favorites) in (it.currentScreen() as ConfigurationFragment).tabNames) }
                 assertEquals(selected, DataStore.selectedProxy)
@@ -287,7 +286,7 @@ class TailcatScreensDeviceTest {
             settle()
             // The screen is built ahead, hidden: it shows once the transaction has run.
             scenario.onActivity {
-                it.displayFragmentWithId(R.id.nav_group)
+                it.show(Destination.Groups)
                 it.supportFragmentManager.executePendingTransactions()
             }
             // A row reads out its name first.
@@ -358,7 +357,8 @@ class TailcatScreensDeviceTest {
                 look(theme, night = 2)
                 ActivityScenario.launch<TailcatSettingsActivity>(intent).use { scenario ->
                     settle()
-                    assertEquals(context.getString(R.string.tailcat_key_sum, "nodekey:" + "2".repeat(64)), scenario.preferenceSummary("tailcatKey"))
+                    val summary = context.getString(R.string.tailcat_key_sum, "nodekey:" + "2".repeat(64))
+                    await("the key's row") { compose.onAllNodes(hasTestTag("tailcatKey") and hasText(summary)).fetchSemanticsNodes().isNotEmpty() }
                     shoot(name)
                 }
             }
@@ -374,7 +374,7 @@ class TailcatScreensDeviceTest {
         TailcatTools.runner = TailcatTools.Runner { command, input -> if (command == "parse") PARSED else bundledTools.run(command, input) }
         ActivityScenario.launch(MainActivity::class.java).use { scenario ->
             settle()
-            scenario.onActivity { it.displayFragmentWithId(R.id.nav_tailcat) }
+            scenario.onActivity { it.show(Destination.Tailcat) }
             settle()
             awaitCard("Mac")
             // A name that repeats an address shows as the profile's number.
@@ -545,7 +545,7 @@ class TailcatScreensDeviceTest {
                     ActivityScenario.launch(MainActivity::class.java).use { scenario ->
                         settle()
                         scenario.onActivity {
-                            it.displayFragmentWithId(R.id.nav_tailcat)
+                            it.show(Destination.Tailcat)
                             it.serviceStates.value = BaseService.State.Connected
                         }
                         TailcatRowStates.update(JSONObject().put(mac.id.toString(), context.getString(R.string.tailcat_key_busy)).toString())
@@ -559,13 +559,16 @@ class TailcatScreensDeviceTest {
                             // screen shows.
                             instrumentation.sendKeyDownUpSync(KeyEvent.KEYCODE_BACK)
                             compose.waitForIdle()
-                            scenario.onActivity { it.binding.drawerLayout.open() }
+                            scenario.onActivity { it.openDrawer() }
+                            compose.waitUntil(5_000) { compose.drawerItems().isNotEmpty() }
                             shoot("drawer.png")
-                            scenario.onActivity {
-                                val items = (0 until it.navigation.menu.size()).map { i -> it.navigation.menu.getItem(i) }
-                                assertEquals(listOf(R.id.nav_tailscale, R.id.nav_tailcat, R.id.nav_nebula), items.map { item -> item.itemId }.dropWhile { id -> id != R.id.nav_tailscale }.take(3))
-                                assertTrue(it.navigation.menu.findItem(R.id.nav_tailcat).isChecked)
-                            }
+                            val items = compose.drawerItems()
+                            val tailscale = context.getString(R.string.tailscale)
+                            assertEquals(
+                                listOf(tailscale, context.getString(R.string.action_tailcat), context.getString(R.string.nebula)),
+                                items.map { item -> item.label }.dropWhile { label -> label != tailscale }.take(3),
+                            )
+                            assertEquals(listOf(context.getString(R.string.action_tailcat)), items.filter { item -> item.selected }.map { item -> item.label })
                         }
                     }
                 }
@@ -601,14 +604,14 @@ class TailcatScreensDeviceTest {
             // Home's Add: from the clipboard, through the import preview.
             NekoBox.trySetPrimaryClip(address)
             homeAdd(R.string.action_import)
-            confirm(context.getString(R.string.import_preview_title), "home-clipboard-preview.png")
+            importInPreview("home-clipboard-preview.png")
             landed(1)
 
             // Home's Add: from a file.
-            scenario.onActivity { it.displayFragmentWithId(R.id.nav_configuration) }
+            scenario.onActivity { it.show(Destination.Home) }
             settle()
             withPickedFile(Uri.fromFile(file)) { homeAdd(R.string.action_import_file) }
-            confirm(context.getString(R.string.import_preview_title), "home-file-preview.png")
+            importInPreview("home-file-preview.png")
             landed(2)
 
             // The Tailcat screen's own Add: the clipboard and a file.
@@ -635,13 +638,13 @@ class TailcatScreensDeviceTest {
             assertEquals(4, imported())
         }
 
-        // A link opened from elsewhere, after its question.
+        // A link opened from elsewhere, through the import preview.
         val link = TailcatBean().apply {
             this.address = address
             initializeDefaultValues()
         }.toUniversalLink()
         ActivityScenario.launch<MainActivity>(Intent(context, MainActivity::class.java).setAction(Intent.ACTION_VIEW).setData(Uri.parse(link))).use {
-            confirm(context.getString(R.string.profile_import), "link-confirm.png")
+            importInPreview("link-preview.png")
             landed(5)
         }
 
@@ -654,11 +657,9 @@ class TailcatScreensDeviceTest {
         ActivityScenario.launch(ScannerActivity::class.java).use { scenario ->
             settle()
             withPickedFile(Uri.fromFile(code)) {
-                scenario.onActivity {
-                    val item = PopupMenu(it, it.window.decorView).apply { menuInflater.inflate(R.menu.scanner_menu, menu) }.menu.findItem(R.id.action_import_file)
-                    it.onOptionsItemSelected(item)
-                }
+                compose.onNode(hasContentDescription(context.getString(R.string.action_import_file)) and hasAnyAncestor(hasTestTag(APP_BAR) or hasTestTag(GLASS_BAR))).performClick()
             }
+            importInPreview("scanner-preview.png")
             landed(6)
         }
         file.delete()
@@ -717,6 +718,16 @@ class TailcatScreensDeviceTest {
 
     private fun codeIn(manager: FragmentManager): QRCodeDialog? = manager.fragments.firstNotNullOfOrNull { it as? QRCodeDialog ?: codeIn(it.childFragmentManager) }
 
+    // Waits for the import preview, shoots it to [shot] and imports every profile it lists: the same address imported
+    // again comes unticked as a duplicate.
+    private fun importInPreview(shot: String) {
+        await("the import preview") { resumed() is ImportPreviewActivity }
+        compose.waitUntil(20_000) { compose.onAllNodes(hasTestTag(IMPORT_ROW)).fetchSemanticsNodes().isNotEmpty() }
+        shoot(shot)
+        compose.onNodeWithText(context.getString(R.string.import_preview_select_all)).performClick()
+        compose.onNodeWithTag(IMPORT_CONFIRM).performClick()
+    }
+
     // Waits for the dialog that says [message], shoots it to [shot] and taps its positive button: a View dialog's, or a
     // Compose dialog's [button].
     private fun confirm(message: String, shot: String, button: String? = null) {
@@ -743,12 +754,6 @@ class TailcatScreensDeviceTest {
         var text: String? = null
         onActivity { text = it.findViewById<TextView>(id)?.takeIf { view -> view.visibility == View.VISIBLE }?.text?.toString() }
         return text
-    }
-
-    private fun ActivityScenario<TailcatSettingsActivity>.preferenceSummary(key: String): String? {
-        var summary: String? = null
-        onActivity { summary = it.child.findPreference<androidx.preference.Preference>(key)?.summary?.toString() }
-        return summary
     }
 
     private fun <A : android.app.Activity> snackbar(scenario: ActivityScenario<A>) = scenario.text(com.google.android.material.R.id.snackbar_text)
@@ -779,6 +784,8 @@ class TailcatScreensDeviceTest {
     }
 
     private fun settle() {
+        // The rule's clock drives Compose: the shell shows a screen once it has caught up.
+        compose.waitForIdle()
         instrumentation.waitForIdleSync()
         SystemClock.sleep(1_500)
         instrumentation.waitForIdleSync()
@@ -787,6 +794,8 @@ class TailcatScreensDeviceTest {
     private fun await(what: String, condition: () -> Boolean) {
         val deadline = SystemClock.elapsedRealtime() + 20_000
         while (!condition()) {
+            // The rule's clock drives Compose: what the shell shows comes as it catches up.
+            compose.waitForIdle()
             check(SystemClock.elapsedRealtime() < deadline) { "Timed out waiting for $what" }
             SystemClock.sleep(200)
         }

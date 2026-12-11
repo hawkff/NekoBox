@@ -8,12 +8,10 @@ import android.graphics.ImageDecoder
 import android.os.Build
 import android.os.Bundle
 import android.util.Size
-import android.view.Menu
-import android.view.MenuItem
 import android.widget.Toast
+import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.annotation.VisibleForTesting
-import androidx.appcompat.widget.Toolbar
 import androidx.camera.core.CameraSelector
 import androidx.camera.core.ExperimentalGetImage
 import androidx.camera.core.ImageAnalysis
@@ -22,35 +20,77 @@ import androidx.camera.core.Preview
 import androidx.camera.core.resolutionselector.ResolutionSelector
 import androidx.camera.core.resolutionselector.ResolutionStrategy
 import androidx.camera.lifecycle.ProcessCameraProvider
+import androidx.camera.view.PreviewView
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
+import androidx.compose.material3.FloatingActionButton
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.BlendMode
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.CompositingStrategy
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.ContextCompat
 import androidx.core.content.getSystemService
 import androidx.core.net.toUri
 import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.ViewModelProvider
+import androidx.lifecycle.lifecycleScope
+import androidx.lifecycle.withResumed
 import com.google.mlkit.vision.barcode.BarcodeScanner
 import com.google.mlkit.vision.barcode.BarcodeScannerOptions
 import com.google.mlkit.vision.barcode.BarcodeScanning
 import com.google.mlkit.vision.barcode.common.Barcode
 import com.google.mlkit.vision.common.InputImage
+import kotlinx.coroutines.launch
 import xyz.nekobyte.nekobox.R
 import xyz.nekobyte.nekobox.database.DataStore
-import xyz.nekobyte.nekobox.database.ProfileManager
-import xyz.nekobyte.nekobox.databinding.LayoutScannerBinding
-import xyz.nekobyte.nekobox.fmt.tailcat.TailcatBean
+import xyz.nekobyte.nekobox.fmt.AbstractBean
+import xyz.nekobyte.nekobox.group.ImportPreview
+import xyz.nekobyte.nekobox.group.ParsedContent
 import xyz.nekobyte.nekobox.group.RawUpdater
 import xyz.nekobyte.nekobox.ktx.*
+import xyz.nekobyte.nekobox.ui.compose.BarButton
+import xyz.nekobyte.nekobox.ui.compose.NekoScaffold
+import xyz.nekobyte.nekobox.ui.compose.NekoTheme
+import java.util.concurrent.ConcurrentLinkedQueue
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
+import kotlin.math.min
 import androidx.annotation.OptIn as AndroidXOptIn
+import androidx.compose.ui.geometry.Size as Area
 
 class ScannerActivity : ThemedActivity() {
 
-    private lateinit var binding: LayoutScannerBinding
+    private lateinit var preview: PreviewView
     private lateinit var cameraExecutor: ExecutorService
     private var cameraProvider: ProcessCameraProvider? = null
     private var camera: androidx.camera.core.Camera? = null
-    private var torchOn = false
+    private var torchOn by mutableStateOf(false)
+
+    // Shown once the camera runs and has a flash unit.
+    private var hasFlash by mutableStateOf(false)
 
     // Bundled ML Kit barcode scanner restricted to QR for speed; works fully offline.
     private val barcodeScanner = CloseOnceHolder<BarcodeScanner> {
@@ -84,21 +124,50 @@ class ScannerActivity : ThemedActivity() {
         if (granted) startCamera() else finish()
     }
 
+    override fun canSwipeBack() = false
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        deferredSubscriptions = ViewModelProvider(this)[DeferredSubscriptions::class.java].links
 
         if (Build.VERSION.SDK_INT >= 25) getSystemService<ShortcutManager>()!!.reportShortcutUsed("scan")
-        binding = LayoutScannerBinding.inflate(layoutInflater)
-        setContentView(binding.root)
-        setSupportActionBar(findViewById<Toolbar>(R.id.toolbar))
-        supportActionBar?.apply {
-            setTitle(R.string.add_profile_methods_scan_qr_code)
-            setDisplayHomeAsUpEnabled(true)
-            setHomeAsUpIndicator(R.drawable.ic_close)
+        preview = PreviewView(this)
+        setContent {
+            NekoTheme {
+                NekoScaffold(
+                    stringResource(R.string.add_profile_methods_scan_qr_code),
+                    {},
+                    0.dp,
+                    onUp = ::finish,
+                    upIcon = R.drawable.ic_close,
+                    upDescription = stringResource(R.string.close),
+                    liveGlass = false,
+                    actions = { glass -> BarButton(R.drawable.ic_image, stringResource(R.string.action_import_file), { importCodeFile.launch("image/*") }, glass = glass) },
+                ) { padding ->
+                    Box(Modifier.fillMaxSize().testTag(SCANNER)) {
+                        AndroidView({ preview }, Modifier.fillMaxSize())
+                        Viewfinder()
+                        Text(
+                            stringResource(R.string.scan_qr_hint),
+                            Modifier.align(Alignment.TopCenter).padding(top = padding.calculateTopPadding() + 64.dp).background(Color(0x66000000)).padding(horizontal = 16.dp, vertical = 8.dp),
+                            Color.White,
+                            style = MaterialTheme.typography.bodyMedium,
+                        )
+                        if (hasFlash) {
+                            FloatingActionButton(::toggleTorch, Modifier.align(Alignment.BottomCenter).padding(bottom = padding.calculateBottomPadding() + 48.dp)) {
+                                Icon(
+                                    painterResource(if (torchOn) R.drawable.ic_flash_on else R.drawable.ic_flash_off),
+                                    // Says what a tap will do.
+                                    stringResource(if (torchOn) R.string.scan_torch_turn_off else R.string.scan_torch_turn_on),
+                                )
+                            }
+                        }
+                    }
+                }
+            }
         }
 
         cameraExecutor = Executors.newSingleThreadExecutor()
-        binding.fabTorch.setOnClickListener { toggleTorch() }
 
         if (ContextCompat.checkSelfPermission(this, Manifest.permission.CAMERA)
             == PackageManager.PERMISSION_GRANTED
@@ -123,7 +192,7 @@ class ScannerActivity : ThemedActivity() {
             cameraProvider = provider
 
             val preview = Preview.Builder().build().also {
-                it.surfaceProvider = binding.previewView.surfaceProvider
+                it.surfaceProvider = preview.surfaceProvider
             }
 
             val resolutionSelector = ResolutionSelector.Builder()
@@ -149,14 +218,7 @@ class ScannerActivity : ThemedActivity() {
                     preview,
                     analysis,
                 )
-                // Hide the torch button if the device has no flash unit.
-                binding.fabTorch.visibility =
-                    if (camera?.cameraInfo?.hasFlashUnit() == true) {
-                        android.view.View.VISIBLE
-                    } else {
-                        android.view.View.GONE
-                    }
-                binding.fabTorch.contentDescription = getString(R.string.scan_torch_turn_on)
+                hasFlash = camera?.cameraInfo?.hasFlashUnit() == true
             } catch (e: Exception) {
                 Logs.w(e)
                 Toast.makeText(app, e.readableMessage, Toast.LENGTH_LONG).show()
@@ -179,12 +241,11 @@ class ScannerActivity : ThemedActivity() {
                 val text = barcodes.firstOrNull { !it.rawValue.isNullOrBlank() }?.rawValue
                 // A result that lands after onStop (closed or recreated scanner) must not import unseen.
                 if (text != null && lifecycle.currentState >= Lifecycle.State.STARTED && !finished.getAndSet(true)) {
-                    // First successful scan wins. Import first, then finish on the main
-                    // thread, so importedN is populated before onDestroy() reads it for
-                    // the "N profile(s)" toast (finishing first raced the background import).
+                    // First successful scan wins: its profiles go to the import preview, and a code without any ends
+                    // the scanner.
                     runOnDefaultDispatcher {
-                        importText(text)
-                        onMainDispatcher { finishImport() }
+                        val found = parsed(text)
+                        if (found == null) onMainDispatcher { finishImport() } else review(found.proxies, ImportPreview.of(found))
                     }
                 }
             }
@@ -197,34 +258,18 @@ class ScannerActivity : ThemedActivity() {
         if (cam.cameraInfo.hasFlashUnit() != true) return
         torchOn = !torchOn
         cam.cameraControl.enableTorch(torchOn)
-        binding.fabTorch.setImageResource(
-            if (torchOn) R.drawable.ic_flash_on else R.drawable.ic_flash_off,
-        )
-        // Keep the accessibility label describing the action the button will perform.
-        binding.fabTorch.contentDescription = getString(
-            if (torchOn) R.string.scan_torch_turn_off else R.string.scan_torch_turn_on,
-        )
-    }
-
-    override fun onCreateOptionsMenu(menu: Menu): Boolean {
-        menuInflater.inflate(R.menu.scanner_menu, menu)
-        return true
-    }
-
-    override fun onOptionsItemSelected(item: MenuItem): Boolean = if (item.itemId == R.id.action_import_file) {
-        importCodeFile.launch("image/*")
-        true
-    } else {
-        super.onOptionsItemSelected(item)
     }
 
     private val importCodeFile = registerForActivityResult(
         ActivityResultContracts.GetMultipleContents(),
     ) { uris ->
-        if (uris.isEmpty()) return@registerForActivityResult
+        // The picked codes take the scanner's one preview: the camera does not open another meanwhile.
+        if (uris.isEmpty() || finished.getAndSet(true)) return@registerForActivityResult
         runOnDefaultDispatcher {
             var foundQr = false
-            var imported = 0
+            val found = mutableListOf<AbstractBean>()
+            // What every picked code's parse kept and dropped, as one summary.
+            var preview: ImportPreview? = null
             try {
                 uris.forEachTry { uri ->
                     val bitmap = decodeBoundedBitmap(uri)
@@ -240,7 +285,10 @@ class ScannerActivity : ThemedActivity() {
                     val text = barcodes.firstOrNull { !it.rawValue.isNullOrBlank() }?.rawValue
                     if (text != null) {
                         foundQr = true
-                        imported += importText(text)
+                        parsed(text, deferSubscription = true)?.let {
+                            found += it.proxies
+                            preview = preview?.plus(ImportPreview.of(it)) ?: ImportPreview.of(it)
+                        }
                     }
                 }
                 if (!foundQr) {
@@ -253,10 +301,14 @@ class ScannerActivity : ThemedActivity() {
                 onMainDispatcher {
                     Toast.makeText(app, e.readableMessage, Toast.LENGTH_LONG).show()
                 }
-            } finally {
-                // Only finish once the import actually completed (importText is awaited
-                // above) and at least one profile was created.
-                if (imported > 0) onMainDispatcher { finishImport() }
+            }
+            // Every picked code's profiles in one preview, then a picked subscription; without profiles, the camera scans
+            // again.
+            if (found.isNotEmpty()) {
+                review(found, preview)
+            } else {
+                finished.set(false)
+                onMainDispatcher { if (openDeferredSubscriptions()) finish() }
             }
         }
     }
@@ -300,44 +352,79 @@ class ScannerActivity : ThemedActivity() {
     }
 
     /**
-     * Parse a decoded QR payload and create the resulting profile(s). Suspends until the
-     * import completes and returns the number of profiles created (0 if none / on error),
-     * so callers can wait before finishing. A SubscriptionFoundException opens the
-     * subscription import flow instead.
+     * The profiles of a decoded QR payload with what its parse dropped (routing, DNS), as Home's paste reads them; null
+     * when it holds none or cannot be read, which a Toast says. A subscription link (SubscriptionFoundException) opens the
+     * subscription import instead; with [deferSubscription], only after the profiles of the other picked codes have been
+     * reviewed (Home's start ends the scanner).
      */
-    private suspend fun importText(text: String): Int = try {
-        val results = RawUpdater.parseRaw(text)
-        if (!results.isNullOrEmpty()) {
-            val currentGroupId = DataStore.selectedGroupForImport()
-            if (DataStore.selectedGroup != currentGroupId) {
-                DataStore.selectedGroup = currentGroupId
-            }
-            // One payload is one batch: all of it is stored, or none and the reason is shown.
-            ProfileManager.createProfiles(currentGroupId, results)
-            importedN.addAndGet(results.size)
-            if (results.any { it is TailcatBean }) importedTailcat.set(true)
-            results.size
-        } else {
+    private suspend fun parsed(text: String, deferSubscription: Boolean = false): ParsedContent? = try {
+        RawUpdater.parseImport(text) ?: run {
             onMainDispatcher {
                 Toast.makeText(app, R.string.action_import_err, Toast.LENGTH_SHORT).show()
             }
-            0
+            null
         }
     } catch (e: SubscriptionFoundException) {
-        startActivity(
-            Intent(this@ScannerActivity, MainActivity::class.java).apply {
-                action = Intent.ACTION_VIEW
-                data = e.link.toUri()
-            },
-        )
-        0
+        deferredSubscriptions.add(e.link)
+        if (!deferSubscription) onMainDispatcher { openDeferredSubscriptions() }
+        null
     } catch (e: Throwable) {
         Logs.w(e)
         onMainDispatcher {
             val msg = getString(R.string.action_import_err) + "\n" + e.readableMessage
             Toast.makeText(app, msg, Toast.LENGTH_SHORT).show()
         }
-        0
+        null
+    }
+
+    // The import preview of [found], [preview] its summary; when it cannot be made, a Toast says why and the camera scans
+    // again.
+    private suspend fun review(found: List<AbstractBean>, preview: ImportPreview?) {
+        val intent = try {
+            ImportPreviewActivity.intent(this, found, preview?.let { ImportPreviewActivity.describe(this, it) })
+        } catch (e: Exception) {
+            Logs.w(e)
+            finished.set(false)
+            onMainDispatcher { Toast.makeText(app, e.readableMessage, Toast.LENGTH_LONG).show() }
+            return
+        }
+        onMainDispatcher { ImportPreviewActivity.launch(reviewImport, intent, !isFinishing && !isDestroyed) }
+    }
+
+    /**
+     * Subscription links from picked codes, every one in order, opened once the picked codes' profiles have been reviewed.
+     * Kept across a rotation, not past process death: a link can carry the subscription's credentials.
+     */
+    class DeferredSubscriptions : ViewModel() {
+        val links = ConcurrentLinkedQueue<String>()
+    }
+
+    private lateinit var deferredSubscriptions: ConcurrentLinkedQueue<String>
+
+    private fun openDeferredSubscriptions(): Boolean {
+        var opened = false
+        while (true) {
+            val link = deferredSubscriptions.poll() ?: break
+            startActivity(Intent(this, MainActivity::class.java).setAction(Intent.ACTION_VIEW).setData(link.toUri()))
+            opened = true
+        }
+        return opened
+    }
+
+    // A closed preview stored nothing: the camera scans again. An import ends the scanner and selects the group that took
+    // it, as Home's imports do. A picked subscription link opens after either.
+    private val reviewImport = registerForActivityResult(ImportPreviewActivity.Review()) { result ->
+        if (result == null) {
+            finished.set(false)
+            if (openDeferredSubscriptions()) finish()
+            return@registerForActivityResult
+        }
+        DataStore.selectedGroup = result.groupId
+        DataStore.editingGroup = result.groupId
+        importedN.addAndGet(result.count)
+        if (result.tailcat) importedTailcat.set(true)
+        // The answer comes while the scanner starts again: it ends once back in front, as after a scan.
+        lifecycleScope.launch { withResumed { if (openDeferredSubscriptions()) finish() else finishImport() } }
     }
 
     override fun onDestroy() {
@@ -352,9 +439,26 @@ class ScannerActivity : ThemedActivity() {
     }
 
     companion object {
+        /** Test tag of the scanner's camera view. */
+        const val SCANNER = "scanner"
+
         // Bound for decoding imported images; large enough for ML Kit to read dense QR
         // codes, small enough to avoid OOM on arbitrary full-resolution gallery photos.
         private const val MAX_IMPORT_DIMEN = 2048
+    }
+}
+
+/** Dims the camera view around a clear square, ~70 % of its shorter side, with a white rim: where a code is read. */
+@Composable
+private fun Viewfinder() {
+    // Its own layer, so the clear square cuts through the dim and not through the camera view under it.
+    Canvas(Modifier.fillMaxSize().graphicsLayer(compositingStrategy = CompositingStrategy.Offscreen)) {
+        val side = min(size.width, size.height) * 0.7f
+        val corner = Offset((size.width - side) / 2, (size.height - side) / 2)
+        val radius = CornerRadius(16.dp.toPx())
+        drawRect(Color(0x99000000))
+        drawRoundRect(Color.Transparent, corner, Area(side, side), radius, blendMode = BlendMode.Clear)
+        drawRoundRect(Color.White, corner, Area(side, side), radius, Stroke(3.dp.toPx()))
     }
 }
 

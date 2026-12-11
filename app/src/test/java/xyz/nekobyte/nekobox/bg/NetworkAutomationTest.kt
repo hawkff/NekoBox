@@ -1,6 +1,8 @@
 package xyz.nekobyte.nekobox.bg
 
 import android.net.NetworkCapabilities
+import kotlinx.coroutines.runBlocking
+import org.json.JSONArray
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
@@ -9,9 +11,11 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.shadows.ShadowNetworkCapabilities
+import xyz.nekobyte.nekobox.Key
 import xyz.nekobyte.nekobox.bg.BaseService.State
 import xyz.nekobyte.nekobox.bg.NetworkAutomation.Action
 import xyz.nekobyte.nekobox.bg.NetworkAutomation.Command
@@ -19,6 +23,10 @@ import xyz.nekobyte.nekobox.bg.NetworkAutomation.Kind
 import xyz.nekobyte.nekobox.bg.NetworkAutomation.Rule
 import xyz.nekobyte.nekobox.bg.NetworkAutomation.Snapshot
 import xyz.nekobyte.nekobox.bg.NetworkAutomation.Tracker
+import xyz.nekobyte.nekobox.database.preference.InMemoryKeyValuePairDao
+import xyz.nekobyte.nekobox.database.preference.KeyValuePair
+import xyz.nekobyte.nekobox.database.preference.RoomPreferenceDataStore
+import xyz.nekobyte.nekobox.ktx.Logs
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35], application = android.app.Application::class)
@@ -33,6 +41,31 @@ class NetworkAutomationTest {
     private val atHome = Snapshot(Kind.WIFI, "Home")
     private val hiddenWifi = Snapshot(Kind.WIFI, null)
     private val cellular = Snapshot(Kind.MOBILE, null)
+
+    // A store whose commit fails (the disk, a reset under way): the edit says so instead of throwing, and nothing changes.
+    @Test
+    fun aRuleEditThatFailsToSaveIsReportedAndChangesNothing() = runBlocking {
+        val dao = InMemoryKeyValuePairDao()
+        val stored = JSONArray().put(home.toJson()).toString()
+        dao.put(KeyValuePair(Key.NETWORK_AUTOMATION_RULES).put(stored))
+        val failing = object : KeyValuePair.Dao by dao {
+            override fun put(value: KeyValuePair): Long = throw IllegalStateException("disk full")
+        }
+        val store = RoomPreferenceDataStore(failing)
+        val app = RuntimeEnvironment.getApplication()
+        // The core's log is not loaded in JVM tests: the warning is kept here.
+        val sink = Logs.sink
+        val logged = mutableListOf<String>()
+        Logs.sink = { logged += it }
+        try {
+            assertEquals(NetworkAutomation.Edit.FAILED, NetworkAutomation.editRules(app, { it + mobile }, store))
+            assertTrue(logged.single().contains("rules not saved"))
+            assertEquals(stored, dao[Key.NETWORK_AUTOMATION_RULES]?.string)
+            assertEquals(NetworkAutomation.Edit.UNCHANGED, NetworkAutomation.editRules(app, { null }, store))
+        } finally {
+            Logs.sink = sink
+        }
+    }
 
     @Test
     fun mostSpecificRuleWins() {

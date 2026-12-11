@@ -75,7 +75,6 @@ class ThemeSmokeTest {
     fun everyPaletteResolvesLayoutAttrs() {
         val layouts = intArrayOf(
             R.layout.layout_appbar,
-            R.layout.item_keyboard_key,
             R.layout.layout_profile,
         )
         for (id in allThemes) {
@@ -117,7 +116,7 @@ class ThemeSmokeTest {
         }
         check("primaryOrTextPrimary/surface", ctx.getColorAttr(R.attr.primaryOrTextPrimary), surface, 4.5)
         check("protocolColor/surface", ctx.getColorAttr(R.attr.protocolColor), surface, 4.5)
-        // The ring lights in the blue of a dark theme, or the deeper blue of a light one, as ServiceButton picks.
+        // The ring lights in the blue of a dark theme, or the deeper blue of a light one, as the connect button picks (OrbView).
         val dark = ColorUtils.calculateLuminance(ctx.getColorAttr(android.R.attr.textColorPrimary)) > 0.5
         val orb = ctx.getColorAttr(com.google.android.material.R.attr.colorSurfaceContainerHigh)
         // The rim as drawn: that blue at its own alpha over the orb's fill.

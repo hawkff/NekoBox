@@ -61,7 +61,8 @@ class GlobalPreferencesLayoutTest {
         val registered = SettingsPages.registered(context)
         assertEquals(SettingsPages.byKey.keys.toList(), registered.map { it.key })
         assertEquals(registered.filter { it.visible }, SettingsPages.hub(context))
-        assertEquals(SettingsPages.byKey.keys, readSettingsSearchEntries(context).map { it.pageKey }.toSet())
+        // Every page, and Local API's row, which opens its own screen.
+        assertEquals(SettingsPages.byKey.keys + LOCAL_API, readSettingsSearchEntries(context).map { it.pageKey }.toSet())
     }
 
     /** Calls [element] for every start tag of [file], with its depth: 1 for the root. */

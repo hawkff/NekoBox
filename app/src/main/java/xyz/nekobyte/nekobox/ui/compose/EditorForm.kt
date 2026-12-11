@@ -29,12 +29,17 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.IconToggleButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -45,12 +50,16 @@ import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.password
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import xyz.nekobyte.nekobox.R
+import com.google.android.material.R as MaterialR
 
 /**
  * The house editor (DESIGN's Editor form) in an editor activity: [sentence] on top says what the thing being edited
@@ -104,7 +113,8 @@ fun EditorNote(text: String, modifier: Modifier = Modifier) {
 /**
  * A text field of the form, its [label] in its outline and [helper] under it, or in its place the [error] that keeps the
  * form from being saved. [readOnly], its text can still be selected and copied. [lines] above 1 gives a box that grows
- * with what is typed. [placeholder] shows while it is empty; [clearable], a button at its end empties it.
+ * with what is typed. [placeholder] shows while it is empty; [clearable], a button at its end empties it. A [secret] is
+ * masked until its button at the end shows it; one not [revealable] has no such button.
  */
 @Composable
 fun EditorField(
@@ -122,25 +132,37 @@ fun EditorField(
     enabled: Boolean = true,
     placeholder: String? = null,
     clearable: Boolean = false,
+    secret: Boolean = false,
+    revealable: Boolean = true,
 ) {
+    // Shown on this screen only: a rebuilt one starts masked.
+    var shown by remember { mutableStateOf(false) }
     OutlinedTextField(
         value,
         onChange,
-        modifier.fillMaxWidth().padding(top = 12.dp),
+        // A masked secret is a password to a screen reader, one line or several.
+        modifier.fillMaxWidth().padding(top = 12.dp).then(if (secret && !shown) Modifier.semantics { password() } else Modifier),
         enabled = enabled,
         readOnly = readOnly,
         label = { Text(label) },
         placeholder = placeholder?.let { { Text(it) } },
-        trailingIcon = if (clearable && value.isNotEmpty() && !readOnly) {
+        trailingIcon = if (secret && revealable) {
+            {
+                IconToggleButton(shown, { shown = it }) {
+                    Icon(painterResource(if (shown) R.drawable.ic_visibility_off else R.drawable.ic_visibility), stringResource(MaterialR.string.password_toggle_content_description))
+                }
+            }
+        } else if (clearable && value.isNotEmpty() && !readOnly) {
             { IconButton({ onChange("") }) { Icon(painterResource(R.drawable.ic_close), stringResource(androidx.appcompat.R.string.abc_searchview_description_clear)) } }
         } else {
             null
         },
         supportingText = (error ?: helper)?.let { { Text(it) } },
         isError = error != null,
+        visualTransformation = if (secret && !shown) PasswordVisualTransformation() else VisualTransformation.None,
         singleLine = !multiline,
         minLines = lines,
-        keyboardOptions = KeyboardOptions(capitalization, autoCorrectEnabled = false, keyboardType = keyboardType),
+        keyboardOptions = KeyboardOptions(capitalization, autoCorrectEnabled = false, keyboardType = if (secret && !multiline) KeyboardType.Password else keyboardType),
     )
 }
 
@@ -168,7 +190,7 @@ fun EditorRow(title: String, summary: String, onClick: (() -> Unit)?, modifier: 
             .padding(vertical = 8.dp),
     ) {
         Text(title, style = MaterialTheme.typography.titleMedium)
-        Text(summary, color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium)
+        if (summary.isNotEmpty()) Text(summary, color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium)
     }
 }
 

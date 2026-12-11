@@ -305,7 +305,6 @@
 <string name="profile_config">Конфигурация профиля</string>
 <string name="profile_empty">Пожалуйста, выберите профиль</string>
 <string name="profile_import">Импортировать профиль</string>
-<string name="profile_import_message">Подтвердите, что хотите импортировать профиль %s?</string>
 <string name="profile_name">Имя профиля</string>
 <string name="profile_requiring_plugin">Профиль %s требует установки подключаемого модуля %s, но он не найден.</string>
 <string name="profile_traffic_statistics">Статистика трафика профиля</string>
@@ -431,7 +430,6 @@
 <string name="theme">Тема</string>
 <string name="tile_title">Переключатель</string>
 <string name="tls_camouflage_settings">Настройки защиты TLS</string>
-<string name="tools_network">Сеть</string>
 <string name="traffic_sniffing">Сниффинг трафика</string>
 <string name="tuic_congestion_controller">Контроллер перегрузки</string>
 <string name="tuic_disable_sni">Отключить SNI</string>
@@ -695,11 +693,26 @@
     <string name="plugin_approval_conflict_title">Конфликт пакетов плагина</string>
     <string name="plugin_approval_conflict_message">Этот плагин предоставляют несколько недоверенных пакетов: %s\n\nУстраните конфликт, прежде чем одобрять пакет.</string>
     <string name="import_preview_title">Предпросмотр импорта</string>
-    <string name="import_preview_confirm">Импортировать</string>
     <string name="import_preview_accepted">Принято узлов: %d</string>
     <string name="import_preview_skipped_builtin">Пропущено встроенных и групповых исходящих: %d</string>
     <string name="import_preview_skipped_unparsed">Пропущено неподдерживаемых или нераспознанных записей: %d</string>
     <string name="import_preview_dropped">Не импортировано: %s. Импортируются только узлы, поэтому результат будет работать иначе, чем исходная конфигурация.</string>
+    <string name="import_preview_select_all">Выбрать все</string>
+    <string name="import_preview_select_none">Снять выбор</string>
+    <string name="import_preview_in_group">Уже есть в «%s»</string>
+    <string name="import_preview_repeated">Повторяется в этом импорте</string>
+    <plurals name="import_preview_duplicates">
+        <item quantity="one">%d дубликат не выбран</item>
+        <item quantity="few">%d дубликата не выбраны</item>
+        <item quantity="many">%d дубликатов не выбрано</item>
+        <item quantity="other">%d дубликата не выбрано</item>
+    </plurals>
+    <plurals name="import_preview_import">
+        <item quantity="one">Импортировать %d профиль</item>
+        <item quantity="few">Импортировать %d профиля</item>
+        <item quantity="many">Импортировать %d профилей</item>
+        <item quantity="other">Импортировать %d профиля</item>
+    </plurals>
     <string name="import_section_proxy_groups">группы прокси</string>
     <string name="import_section_rules">правила маршрутизации</string>
     <string name="import_section_rule_providers">провайдеры правил</string>
@@ -745,6 +758,7 @@
     <string name="network_rule_connect_profile">Подключиться с определённым профилем…</string>
     <string name="network_rule_connect_named">Подключиться с %s</string>
     <string name="network_rule_disconnect">Отключиться (доверенная сеть)</string>
+    <string name="network_rule_not_saved">Изменение правил не сохранено</string>
     <string name="network_rule_ssid_permission">Без разрешения на местоположение Android скрывает имя Wi-Fi, поэтому это правило не сработает.</string>
     <string name="routing_profiles">Профили маршрутизации</string>
 <string name="routing_profiles_empty">Профилей маршрутизации пока нет. Профиль хранит текущие правила, настройки DNS и раздельного туннелирования, чтобы переключаться между ними одним касанием.</string>
@@ -870,7 +884,6 @@
     <string name="tailscale_only_tcp_443">Всегда через DERP</string>
     <string name="tailscale_amnezia_wg">AmneziaWG</string>
     <string name="tailscale_amnezia_wg_sum">Вставьте JSON, который выводит tailscale awg get на узле этого tailnet. Всем узлам, с которыми связывается этот узел, нужны те же настройки. Если пусто, используется обычный WireGuard.</string>
-    <string name="tailscale_amnezia_wg_invalid">Неверные настройки AmneziaWG: %s</string>
     <string name="tailscale_only_tcp_443_sum">Передавать весь трафик между узлами через ретранслятор по TCP 443 без UDP. Нужно для цепочки перед Tailscale, иначе прямые соединения с узлами уходят с этого устройства.</string>
     <string name="tailcat_not_selectable">Tailcat работает рядом с выбранным профилем. Его приложения подключаются к нему сами.</string>
     <string name="tailcat_needs_vpn">Tailcat нужен режим VPN: на локальном порту прокси приложения не различить.</string>
@@ -1257,6 +1270,11 @@
 <string name="utls_randomized">Рандомизированный</string>
     <string name="menu_home">Главная</string>
     <string name="menu_api">Локальный API</string>
+    <string name="settings_local_api_summary">Управление NekoBox из приложений на этом устройстве</string>
+    <string name="diagnostics">Диагностика</string>
+    <string name="diagnostics_connections_summary">Текущие соединения через NekoBox</string>
+    <string name="diagnostics_logs_summary">Что сообщают приложение и ядро</string>
+    <string name="drawer_networks">Сети</string>
     <string name="night_mode_dark">Тёмный</string>
     <string name="night_mode_light">Светлый</string>
     <string name="night_mode_battery">Тёмный при экономии заряда</string>

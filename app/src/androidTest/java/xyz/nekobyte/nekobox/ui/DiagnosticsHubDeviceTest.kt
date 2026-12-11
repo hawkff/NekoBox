@@ -12,6 +12,7 @@ import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.v2.createEmptyComposeRule
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.performClick
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -26,8 +27,8 @@ import xyz.nekobyte.nekobox.R
 import xyz.nekobyte.nekobox.api.ApiUi
 
 /**
- * The diagnostics hub in Compose, Tools' Network tab: each diagnostic shows its name and what it tells, and a tap opens
- * its screen; the local API opens Tools as `tools`.
+ * Diagnostics: each test shows its name and what it tells, and a tap opens its screen; Connections and Logs open inside
+ * Diagnostics, with a way back up to it. The local API opens Diagnostics as `diagnostics` and, as before, `tools`.
  */
 @RunWith(AndroidJUnit4::class)
 class DiagnosticsHubDeviceTest {
@@ -46,7 +47,7 @@ class DiagnosticsHubDeviceTest {
             settle()
             runBlocking { ApiUi.navigate("tools") }
             settle()
-            scenario.onActivity { assertTrue(it.currentScreen() is ToolsFragment) }
+            scenario.onActivity { assertTrue(it.currentScreen() is DiagnosticsFragment) }
             for ((title, summary, screen) in listOf(
                 Triple(R.string.connection_check, R.string.connection_check_summary, ConnectionCheckActivity::class.java),
                 Triple(R.string.stun_test, R.string.stun_test_summary, StunActivity::class.java),
@@ -55,6 +56,24 @@ class DiagnosticsHubDeviceTest {
                 row.assertIsDisplayed()
                 assertEquals(screen.name, started { row.performClick() }?.component?.className)
             }
+            for ((title, summary, screen) in listOf(
+                Triple(R.string.menu_connections, R.string.diagnostics_connections_summary, Destination.Connections),
+                Triple(R.string.menu_log, R.string.diagnostics_logs_summary, Destination.Logs),
+            )) {
+                compose.onNode(hasText(context.getString(title)) and hasText(context.getString(summary)) and hasClickAction() and hasAnyAncestor(hasTestTag(DIAGNOSTICS_HUB))).performClick()
+                settle()
+                scenario.onActivity { assertEquals(listOf(Destination.Home, Destination.Diagnostics, screen), it.backStack.toList()) }
+                // Its bar goes back up to Diagnostics in place of the drawer button.
+                compose.onNodeWithContentDescription(context.getString(androidx.appcompat.R.string.abc_action_bar_up_description)).performClick()
+                settle()
+                scenario.onActivity {
+                    assertEquals(listOf(Destination.Home, Destination.Diagnostics), it.backStack.toList())
+                    assertTrue(it.currentScreen() is DiagnosticsFragment)
+                }
+            }
+            runBlocking { ApiUi.navigate("diagnostics") }
+            settle()
+            scenario.onActivity { assertTrue(it.currentScreen() is DiagnosticsFragment) }
         }
     }
 
@@ -79,6 +98,8 @@ class DiagnosticsHubDeviceTest {
     }
 
     private fun settle() {
+        // The rule's clock drives Compose: the shell shows a screen once it has caught up.
+        compose.waitForIdle()
         instrumentation.waitForIdleSync()
         SystemClock.sleep(1_200)
         instrumentation.waitForIdleSync()

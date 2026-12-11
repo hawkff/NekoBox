@@ -1,0 +1,82 @@
+name: Report a bug
+description: Something in NekoBox doesn't work as expected.
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        > [!WARNING]
+        > Issues are public. Never paste subscription links, server addresses, ports, UUIDs, passwords, keys or unredacted logs.
+
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. Open ...
+        2. Tap ...
+        3. See ...
+    validations:
+      required: true
+
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected behavior
+    validations:
+      required: true
+
+  - type: textarea
+    id: actual
+    attributes:
+      label: Actual behavior
+    validations:
+      required: true
+
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs
+      description: |
+        **Redact first.** Remove subscription links, server addresses, ports, UUIDs, passwords and keys before you paste.
+      render: text
+
+  - type: input
+    id: app-version
+    attributes:
+      label: App version
+      placeholder: 2.0.8 (280)
+    validations:
+      required: true
+
+  - type: input
+    id: android-version
+    attributes:
+      label: Android version
+      placeholder: Android 15 (API 35)
+    validations:
+      required: true
+
+  - type: input
+    id: device
+    attributes:
+      label: Device
+      placeholder: Google Pixel 8 (shiba)
+    validations:
+      required: true
+
+  - type: textarea
+    id: other-details
+    attributes:
+      label: Other details
+      description: Screenshots, the protocol you use, anything else that helps. No credentials.
+
+  - type: checkboxes
+    id: acknowledgements
+    attributes:
+      label: Acknowledgements
+      options:
+        - label: I searched the existing issues and this is not a duplicate.
+          required: true
+        - label: I'm on the latest release.
+          required: true

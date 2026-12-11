@@ -118,12 +118,12 @@ class GroupPagingDeviceTest {
 
             drag(pager, from = 0.6f, to = 0.95f, rest = false)
             assertEquals(groups[0], DataStore.selectedGroup)
-            assertFalse(activity.binding.drawerLayout.isOpen)
+            assertFalse(activity.drawerOpen)
 
             drag(pager, from = 0.6f, to = 0.95f, rest = false)
             assertEquals(groups[0], DataStore.selectedGroup)
             assertTrue(home.atFirstGroup)
-            assertFalse(activity.binding.drawerLayout.isOpen)
+            assertFalse(activity.drawerOpen)
         }
     }
 
@@ -134,23 +134,23 @@ class GroupPagingDeviceTest {
             lateinit var activity: MainActivity
             scenario.onActivity {
                 activity = it
-                it.binding.drawerLayout.open()
+                it.openDrawer()
             }
             settle()
             instrumentation.sendKeyDownUpSync(KeyEvent.KEYCODE_BACK)
             settle()
-            assertFalse(activity.binding.drawerLayout.isOpen)
+            assertFalse(activity.drawerOpen)
             assertEquals(Lifecycle.State.RESUMED, scenario.state)
 
             // On another screen too: the drawer closes and the screen stays.
-            scenario.onActivity { it.displayFragmentWithId(R.id.nav_route) }
+            scenario.onActivity { it.show(Destination.Routing) }
             settle()
-            scenario.onActivity { it.binding.drawerLayout.open() }
+            scenario.onActivity { it.openDrawer() }
             settle()
             instrumentation.sendKeyDownUpSync(KeyEvent.KEYCODE_BACK)
             settle()
             scenario.onActivity {
-                assertFalse(it.binding.drawerLayout.isOpen)
+                assertFalse(it.drawerOpen)
                 assertTrue(it.currentScreen() is RouteFragment)
             }
         }

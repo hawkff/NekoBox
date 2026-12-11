@@ -6,14 +6,20 @@ import android.content.DialogInterface
 import android.content.Intent
 import android.os.Bundle
 import android.os.Looper
-import android.text.InputType
-import android.widget.EditText
+import android.widget.TextView
 import androidx.appcompat.app.AlertDialog
-import androidx.preference.EditTextPreference
-import androidx.preference.Preference
-import androidx.preference.PreferenceGroup
-import androidx.preference.SwitchPreference
-import com.google.android.material.textfield.TextInputLayout
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.getOrNull
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.hasAnyDescendant
+import androidx.compose.ui.test.hasContentDescription
+import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.isToggleable
+import androidx.compose.ui.test.junit4.v2.createEmptyComposeRule
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runBlocking
 import org.junit.After
@@ -22,6 +28,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Before
+import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.Robolectric
@@ -30,9 +37,7 @@ import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.android.controller.ActivityController
 import org.robolectric.annotation.Config
-import org.robolectric.fakes.RoboMenuItem
 import org.robolectric.shadows.ShadowDialog
-import org.robolectric.shadows.ShadowToast
 import xyz.nekobyte.nekobox.R
 import xyz.nekobyte.nekobox.database.DataStore
 import xyz.nekobyte.nekobox.database.ProfileDatabase
@@ -43,6 +48,7 @@ import xyz.nekobyte.nekobox.fmt.ConfigBuilderTestEnv
 import xyz.nekobyte.nekobox.fmt.tailcat.FakeTailcatTools
 import xyz.nekobyte.nekobox.fmt.tailcat.TailcatBean
 import xyz.nekobyte.nekobox.fmt.tailcat.TailcatTools
+import xyz.nekobyte.nekobox.ktx.Logs
 import xyz.nekobyte.nekobox.ktx.app
 import xyz.nekobyte.nekobox.ui.RouteSettingsActivity
 import xyz.nekobyte.nekobox.utils.PackageCache
@@ -51,10 +57,14 @@ import xyz.nekobyte.nekobox.utils.PackageCache
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35], application = Application::class)
 class TailcatSettingsActivityTest {
+    @get:Rule
+    val compose = createEmptyComposeRule()
+
     // Fictional, from the address alphabet.
     private val address = "tcEXAMPLEonlyNOTaREALaddress" + "Fictional0123456789_-".repeat(3)
     private val tools = FakeTailcatTools()
     private val originalRunner = TailcatTools.runner
+    private val logSink = Logs.sink
     private var groupId = 0L
     private lateinit var controller: ActivityController<TailcatSettingsActivity>
 
@@ -64,8 +74,9 @@ class TailcatSettingsActivityTest {
         // One process here; Robolectric cannot connect Room's remote invalidation service.
         shadowOf(application).declareComponentUnbindable(ComponentName(application, "androidx.room.MultiInstanceInvalidationService"))
         ConfigBuilderTestEnv.reset()
-        ShadowToast.reset()
         TailcatTools.runner = tools
+        // A refused save is logged; the core's logger is not loaded here.
+        Logs.sink = {}
         // test.shared runs under test.ssh's UID.
         PackageCache.packageMap = mapOf("test.ssh" to 10001, "test.term" to 10003, "test.shared" to 10001)
         PackageCache.installedApps = emptyMap()
@@ -77,14 +88,15 @@ class TailcatSettingsActivityTest {
     fun tearDown() {
         if (::controller.isInitialized) controller.pause().stop().destroy()
         TailcatTools.runner = originalRunner
+        Logs.sink = logSink
     }
 
     @Test
     fun saveRefusesABadAddressAndStoresNothing() {
         open()
-        DataStore.profileCacheStore.putString("address", "tc-not-an-address")
+        controller.get().edit("address", "tc-not-an-address")
         save()
-        awaitToast(app.getString(R.string.tailcat_address_invalid))
+        awaitSnackbar(app.getString(R.string.tailcat_address_invalid))
         assertTrue(tailcatProfiles().isEmpty())
         assertFalse(controller.get().isFinishing)
     }
@@ -93,11 +105,11 @@ class TailcatSettingsActivityTest {
     fun saveRefusesAnAppListedInAnotherTailcatProfile() {
         stored("Mac", "test.ssh")
         open()
-        DataStore.profileCacheStore.putString("address", address)
+        controller.get().edit("address", address)
         // Not the same package, but the same UID: allowing one allows both.
-        DataStore.routePackages = "test.term\ntest.shared"
+        controller.get().edit("apps", "test.term\ntest.shared")
         save()
-        awaitToast(app.getString(R.string.tailcat_app_conflict, "test.shared", "Mac"))
+        awaitSnackbar(app.getString(R.string.tailcat_app_conflict, "test.shared", "Mac"))
         assertEquals(1, tailcatProfiles().size)
     }
 
@@ -106,23 +118,23 @@ class TailcatSettingsActivityTest {
     fun saveRefusesAPaddedPackageThatAnotherProfileLists() {
         stored("Mac", "test.ssh")
         open()
-        DataStore.profileCacheStore.putString("address", address)
-        DataStore.routePackages = "test.term\n test.ssh "
+        controller.get().edit("address", address)
+        controller.get().edit("apps", "test.term\n test.ssh ")
         save()
-        awaitToast(app.getString(R.string.tailcat_app_conflict, "test.ssh", "Mac"))
+        awaitSnackbar(app.getString(R.string.tailcat_app_conflict, "test.ssh", "Mac"))
         assertEquals(1, tailcatProfiles().size)
     }
 
-    // The address shows masked, with no way to reveal it, and a password field offers paste but no copy or cut.
+    // The address shows masked, with no way to reveal it; a masked field offers paste but no copy or cut.
     @Test
     fun theAddressFieldIsMaskedWithoutReveal() {
         open()
-        click("address")
-        val edit = ShadowDialog.getLatestDialog().findViewById<EditText>(android.R.id.edit)
-        assertEquals(InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD, edit.inputType)
-        var parent = edit.parent
-        while (parent !is TextInputLayout) parent = parent.parent
-        assertEquals(TextInputLayout.END_ICON_NONE, parent.endIconMode)
+        controller.get().edit("address", address)
+        idle()
+        val field = compose.onNode(hasTestTag("address"), useUnmergedTree = true).fetchSemanticsNode()
+        assertTrue(field.config.contains(SemanticsProperties.Password))
+        assertTrue(compose.onAllNodes(hasTestTag("address") and hasAnyDescendant(hasContentDescription(app.getString(com.google.android.material.R.string.password_toggle_content_description)))).fetchSemanticsNodes().isEmpty())
+        assertEquals(null, field.config.getOrNull(SemanticsActions.CopyText))
     }
 
     // A recreated screen keeps its changes: Send all traffic... stores them first and opens the rule for the new apps.
@@ -130,11 +142,11 @@ class TailcatSettingsActivityTest {
     fun changesSurviveRecreationAndTheExitRuleSavesThemFirst() {
         val mac = stored("Mac", "test.ssh", exitNode = true)
         open(mac.id)
-        DataStore.routePackages = "test.term"
-        await("the change to count") { DataStore.dirty }
+        controller.get().edit("apps", "test.term")
+        idle()
         controller.recreate()
-        await("the form again") { preferenceOrNull("tailcatExitRule") != null }
-        assertTrue(DataStore.dirty)
+        await("the form again") { controller.get().ready }
+        assertEquals("test.term", controller.get().value("apps"))
         click("tailcatExitRule")
         await("the profile to be stored") { (tailcatProfiles().single().requireBean() as TailcatBean).apps == listOf("test.term") }
         var started: Intent? = null
@@ -177,9 +189,10 @@ class TailcatSettingsActivityTest {
         open(mac.id)
         val revoked = (tailcatProfiles().single().requireBean() as TailcatBean).clone().apply { apps = listOf("test.ssh") }
         runBlocking(Dispatchers.IO) { ProfileManager.updateBean(mac.id, revoked) }
-        (preference("name") as EditTextPreference).text = "Mac 2"
+        controller.get().edit("name", "Mac 2")
         save()
-        awaitToast(app.getString(R.string.tailcat_changed_meanwhile))
+        awaitSnackbar(app.getString(R.string.tailcat_changed_meanwhile))
+        assertFalse(controller.get().isFinishing)
         val bean = tailcatProfiles().single().requireBean() as TailcatBean
         assertEquals(listOf("test.ssh"), bean.apps)
         assertEquals("Mac", bean.name)
@@ -188,10 +201,10 @@ class TailcatSettingsActivityTest {
     @Test
     fun aGoodProfileIsStoredWithItsAppsAndKey() {
         open()
-        DataStore.profileCacheStore.putString("address", address)
-        DataStore.routePackages = "test.term"
+        controller.get().edit("address", address)
+        controller.get().edit("apps", "test.term")
         click("tailcatKey")
-        await("the key to be made") { DataStore.profileCacheStore.getString("clientPrivateKey").orEmpty().isNotEmpty() }
+        await("the key to be made") { controller.get().value("clientPrivateKey").orEmpty().isNotEmpty() }
         save()
         await("the profile to be stored") { tailcatProfiles().isNotEmpty() }
         val bean = tailcatProfiles().single().requireBean() as TailcatBean
@@ -205,61 +218,66 @@ class TailcatSettingsActivityTest {
     @Test
     fun keyIsCreatedShownAndRemoved() {
         open()
-        val key = preference("tailcatKey")
-        val remove = preference("tailcatKeyRemove")
-        assertEquals(app.getString(R.string.tailcat_key_create), key.title)
-        assertFalse(remove.isVisible)
+        assertTrue(shows("tailcatKey", app.getString(R.string.tailcat_key_create)))
+        assertFalse(exists("tailcatKeyRemove"))
 
         click("tailcatKey")
-        await("the key to be made") { DataStore.profileCacheStore.getString("clientPublicKey").orEmpty().isNotEmpty() }
-        assertEquals(app.getString(R.string.tailcat_key), key.title)
-        assertTrue(key.summary.toString().startsWith("nodekey:" + "2".repeat(64)))
-        assertTrue(remove.isVisible)
+        await("the key to be made") { controller.get().value("clientPublicKey").orEmpty().isNotEmpty() }
+        assertTrue(shows("tailcatKey", app.getString(R.string.tailcat_key)))
+        assertTrue(shows("tailcatKey", "nodekey:" + "2".repeat(64)))
+        assertTrue(exists("tailcatKeyRemove"))
         assertTrue("genkey" in tools.commands)
         // The private key is never shown.
-        assertFalse(key.summary.toString().contains("privkey"))
+        assertTrue(compose.onAllNodes(hasText("privkey", substring = true), useUnmergedTree = true).fetchSemanticsNodes().isEmpty())
 
         click("tailcatKeyRemove")
         val dialog = ShadowDialog.getLatestDialog() as AlertDialog
         dialog.getButton(DialogInterface.BUTTON_POSITIVE).performClick()
         idle()
-        assertEquals("", DataStore.profileCacheStore.getString("clientPrivateKey"))
-        assertEquals("", DataStore.profileCacheStore.getString("clientPublicKey"))
-        assertEquals(app.getString(R.string.tailcat_key_create), key.title)
-        assertFalse(remove.isVisible)
+        assertEquals("", controller.get().value("clientPrivateKey"))
+        assertEquals("", controller.get().value("clientPublicKey"))
+        assertTrue(shows("tailcatKey", app.getString(R.string.tailcat_key_create)))
+        assertFalse(exists("tailcatKeyRemove"))
     }
 
     @Test
     fun exitNodeShowsTheDnsField() {
         open()
-        val exitNode = preference("exitNode") as SwitchPreference
-        val dns = preference("exitDns")
-        assertFalse(dns.isVisible)
-        exitNode.performClick()
-        idle()
-        assertTrue(exitNode.isChecked)
-        assertTrue(dns.isVisible)
-        exitNode.performClick()
-        idle()
-        assertFalse(dns.isVisible)
+        assertFalse(exists("exitDns"))
+        click("exitNode")
+        assertTrue(controller.get().value("exitNode").toBoolean())
+        assertTrue(exists("exitDns"))
+        click("exitNode")
+        assertFalse(exists("exitDns"))
     }
 
     @Test
     fun everyControlHasANameAndTheAddressIsNeverShown() {
         open()
-        (preference("address") as EditTextPreference).text = address
-        val screen = controller.get().child.preferenceScreen
-        fun walk(group: PreferenceGroup): List<Preference> = (0 until group.preferenceCount).flatMap { index ->
-            val preference = group.getPreference(index)
-            listOf(preference) + if (preference is PreferenceGroup) walk(preference) else emptyList()
+        controller.get().edit("address", address)
+        idle()
+        val controls = compose.onAllNodes(hasClickActionOrToggle(), useUnmergedTree = false).fetchSemanticsNodes()
+        assertTrue(controls.size > 5)
+        for (node in controls) {
+            val named = node.config.getOrNull(SemanticsProperties.Text).orEmpty().isNotEmpty() ||
+                node.config.getOrNull(SemanticsProperties.ContentDescription).orEmpty().isNotEmpty() ||
+                node.config.getOrNull(SemanticsProperties.EditableText) != null
+            assertTrue("a control without a name: ${node.config}", named)
         }
-        val shown = walk(screen).filter { it.isVisible }
-        assertTrue(shown.size > 5)
-        for (preference in shown) assertFalse("${preference.key} has no name", preference.title.isNullOrBlank())
-        assertEquals(app.getString(R.string.tailcat_apps_none), preference("apps").summary)
-        val addressSummary = preference("address").summary.toString()
-        assertFalse(addressSummary.contains("tcEXAMPLE"))
+        assertTrue(shows("apps", app.getString(R.string.tailcat_apps_none)))
+        // A screen reader reads EditableText, masked; the field's own InputText is for autofill.
+        assertTrue(
+            compose.onAllNodes(
+                SemanticsMatcher("shows the address") { node ->
+                    node.config.getOrNull(SemanticsProperties.Text).orEmpty().any { "tcEXAMPLE" in it.text } ||
+                        node.config.getOrNull(SemanticsProperties.EditableText)?.text?.contains("tcEXAMPLE") == true
+                },
+                useUnmergedTree = true,
+            ).fetchSemanticsNodes().isEmpty(),
+        )
     }
+
+    private fun hasClickActionOrToggle() = androidx.compose.ui.test.hasClickAction() or isToggleable()
 
     private fun stored(name: String, vararg apps: String, exitNode: Boolean = false) = ConfigBuilderTestEnv.io {
         ProxyEntity(groupId = groupId).apply {
@@ -281,24 +299,27 @@ class TailcatSettingsActivityTest {
     private fun open(id: Long = 0L) {
         val intent = Intent(RuntimeEnvironment.getApplication(), TailcatSettingsActivity::class.java).putExtra(ProfileSettingsActivity.EXTRA_PROFILE_ID, id)
         controller = Robolectric.buildActivity(TailcatSettingsActivity::class.java, intent).setup()
-        await("the form to show") { controller.get().supportFragmentManager.findFragmentById(R.id.settings) != null && preferenceOrNull("tailcatKey") != null }
+        await("the form to show") { controller.get().ready }
     }
 
-    private fun preferenceOrNull(key: String) = (controller.get().supportFragmentManager.findFragmentById(R.id.settings) as? ProfileSettingsActivity.MyPreferenceFragmentCompat)
-        ?.findPreference<Preference>(key)
+    private fun exists(tag: String) = compose.onAllNodes(hasTestTag(tag)).fetchSemanticsNodes().isNotEmpty()
 
-    private fun preference(key: String) = preferenceOrNull(key) ?: error("no preference $key")
+    // Whether the row [tag] reads [text], in its title or its summary.
+    private fun shows(tag: String, text: String) = compose.onAllNodes(hasTestTag(tag) and hasAnyDescendant(hasText(text, substring = true)), useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty() ||
+        compose.onAllNodes(hasTestTag(tag) and hasText(text, substring = true)).fetchSemanticsNodes().isNotEmpty()
 
-    private fun click(key: String) {
-        preference(key).performClick()
+    private fun click(tag: String) {
+        compose.onNode(hasTestTag(tag)).performScrollTo().performClick()
         idle()
     }
 
-    private fun save() {
-        controller.get().onOptionsItemSelected(RoboMenuItem(R.id.action_apply))
-    }
+    private fun save() = controller.get().save()
 
-    private fun awaitToast(text: String) = await("the toast \"$text\"") { ShadowToast.showedToast(text) }
+    private fun awaitSnackbar(text: String) = runCatching {
+        await("the message \"$text\"") { shown() == text }
+    }.getOrElse { throw AssertionError("message: ${shown()}, finishing: ${controller.get().isFinishing}, profiles: ${tailcatProfiles().size}", it) }
+
+    private fun shown() = controller.get().findViewById<TextView>(com.google.android.material.R.id.snackbar_text)?.text?.toString()
 
     private fun idle() = shadowOf(Looper.getMainLooper()).idle()
 

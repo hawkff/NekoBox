@@ -2,6 +2,7 @@ package xyz.nekobyte.nekobox.ui
 
 import android.os.Bundle
 import android.view.View
+import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
@@ -19,6 +20,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -31,8 +33,12 @@ import androidx.compose.ui.text.style.LineBreak
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.lifecycleScope
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import libcore.Libcore
@@ -124,6 +130,12 @@ fun LogScreen(padding: PaddingValues, log: AnnotatedString, reads: Int) {
         // Once the new log is laid out, where its end is is known.
         withFrameNanos {}
         scroll.scrollTo(scroll.maxValue)
+        // Room the page gets after that (the window's insets, the bars) moves its end: a log at its end stays there.
+        var end = scroll.maxValue
+        snapshotFlow { scroll.maxValue }.collect {
+            if (scroll.value == end) followTo(scroll, it)
+            end = it
+        }
     }
     Column(Modifier.fillMaxSize().testTag(LOG_PAGE).verticalScroll(scroll).padding(padding).padding(8.dp)) {
         val color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -133,6 +145,25 @@ fun LogScreen(padding: PaddingValues, log: AnnotatedString, reads: Int) {
             Text(stringResource(R.string.log_empty), Modifier.fillMaxWidth().heightIn(min = 48.dp), color, style = style)
         } else {
             SelectionContainer { Text(log, Modifier.fillMaxWidth().testTag(LOG_TEXT), color, style = style) }
+        }
+    }
+}
+
+/**
+ * Scrolls [scroll] to [end]. A finger holding the page turns that down: once it lets go, the page goes on to [end] if
+ * the finger left it where it was, and stays where the finger took it otherwise.
+ */
+private suspend fun followTo(scroll: ScrollState, end: Int) {
+    while (true) {
+        val at = scroll.value
+        try {
+            scroll.scrollTo(end)
+            return
+        } catch (refused: CancellationException) {
+            // The screen itself going ends this too.
+            currentCoroutineContext().ensureActive()
+            snapshotFlow { scroll.isScrollInProgress }.first { !it }
+            if (scroll.value != at) return
         }
     }
 }

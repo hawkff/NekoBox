@@ -219,26 +219,47 @@ object ProfileManager {
     /** Adds [beans] to the group [groupId] while it still exists with the [groupType] the caller checked. */
     suspend fun createProfiles(groupId: Long, beans: List<AbstractBean>, groupType: Int = GroupType.BASIC) {
         if (beans.isEmpty()) return
+        insertProfiles(groupId, beans, groupType)
+        GroupManager.postReload(groupId)
+    }
+
+    /**
+     * [createProfiles]' write without telling the listeners. [groupId] 0 makes a new ungrouped group for [beans] in the
+     * same transaction, after their checks, so a refused import leaves no group. Returns the group's id and the group
+     * made, if one was.
+     */
+    suspend fun insertProfiles(groupId: Long, beans: List<AbstractBean>, groupType: Int = GroupType.BASIC): Pair<Long, ProxyGroup?> {
         TailcatIngest.normalizeAll(beans)
-        tailcatGrants.withLock {
+        return tailcatGrants.withLock {
             // Imports bring no app lists; any that come are checked against the stored ones and each other.
             val granted = beans.filterIsInstance<TailcatBean>().filter { !it.apps.isNullOrEmpty() }
             granted.forEachIndexed { index, bean ->
                 TailcatIngest.appConflict(bean.apps!!, 0L, granted.take(index))?.let { throw TailcatIngest.Refused(it) }
             }
-            ProfileDatabase.instance.runInTransaction {
-                // The caller's check can be older than a restore that removed the group or changed its type.
-                if (ProfileDatabase.groupDao.getById(groupId)?.type != groupType) throw TargetGroupChanged()
-                val firstOrder = ProfileDatabase.proxyDao.nextOrder(groupId) ?: 1L
-                ProfileDatabase.proxyDao.insert(
-                    beans.mapIndexed { index, bean ->
-                        ProxyEntity(groupId = groupId, userOrder = firstOrder + index)
-                            .putBean(bean.applyDefaultValues())
-                    },
-                )
-            }
+            ProfileDatabase.instance.runInTransaction(
+                Callable {
+                    val made = if (groupId == 0L) {
+                        ProxyGroup(ungrouped = true).applyDefaultValues().apply {
+                            userOrder = ProfileDatabase.groupDao.nextOrder() ?: 1
+                            id = ProfileDatabase.groupDao.createGroup(this)
+                        }
+                    } else {
+                        // The caller's check can be older than a restore that removed the group or changed its type.
+                        if (ProfileDatabase.groupDao.getById(groupId)?.type != groupType) throw TargetGroupChanged()
+                        null
+                    }
+                    val target = made?.id ?: groupId
+                    val firstOrder = ProfileDatabase.proxyDao.nextOrder(target) ?: 1L
+                    ProfileDatabase.proxyDao.insert(
+                        beans.mapIndexed { index, bean ->
+                            ProxyEntity(groupId = target, userOrder = firstOrder + index)
+                                .putBean(bean.applyDefaultValues())
+                        },
+                    )
+                    target to made
+                },
+            )
         }
-        GroupManager.postReload(groupId)
     }
 
     /**
@@ -385,6 +406,9 @@ object ProfileManager {
      * that node (TailscaleProfileStore.saveEditor checks, in its transaction; "tailscale:conflict" otherwise).
      */
     fun saveTailscaleNode(target: TailscaleTarget, expectedExit: String, proposed: TailscaleBean, exitEdited: Boolean): ProxyEntity = acquireTailscaleState(listOf(target.id)).use { TailscaleProfileStore.saveEditor(target, expectedExit, proposed, exitEdited) }
+
+    /** As above, the bean made by [merge] from the node as stored now, under the lease and in the save's transaction. */
+    fun saveTailscaleNode(target: TailscaleTarget, expectedExit: String, exitEdited: Boolean, merge: (TailscaleBean) -> TailscaleBean?): ProxyEntity = acquireTailscaleState(listOf(target.id)).use { TailscaleProfileStore.saveEditor(target, expectedExit, exitEdited, merge) }
 
     /**
      * Deletes the Tailcat profile [id] while it is still in [groupId] and as [approved] (its settings' digest) was shown,

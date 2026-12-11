@@ -3,13 +3,22 @@ package xyz.nekobyte.nekobox.ui.profile
 import android.content.Context
 import android.content.Intent
 import android.os.Bundle
-import android.view.Menu
 import android.widget.Toast
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.layout.padding
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.unit.dp
 import androidx.lifecycle.lifecycleScope
-import androidx.preference.EditTextPreference
-import androidx.preference.Preference
-import androidx.preference.PreferenceFragmentCompat
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -17,46 +26,58 @@ import kotlinx.coroutines.withContext
 import xyz.nekobyte.nekobox.NekoBox
 import xyz.nekobyte.nekobox.R
 import xyz.nekobyte.nekobox.database.DataStore
+import xyz.nekobyte.nekobox.database.ProfileDatabase
 import xyz.nekobyte.nekobox.database.ProfileManager
 import xyz.nekobyte.nekobox.fmt.tailcat.TailcatBean
 import xyz.nekobyte.nekobox.fmt.tailcat.TailcatConfig
-import xyz.nekobyte.nekobox.fmt.tailcat.TailcatIngest
 import xyz.nekobyte.nekobox.fmt.tailcat.TailcatTools
-import xyz.nekobyte.nekobox.ktx.onMainDispatcher
-import xyz.nekobyte.nekobox.proxy.PreferenceBinding
-import xyz.nekobyte.nekobox.proxy.PreferenceBindingManager
-import xyz.nekobyte.nekobox.proxy.Type
 import xyz.nekobyte.nekobox.ui.AppPickerActivity
 import xyz.nekobyte.nekobox.ui.RouteSettingsActivity
+import xyz.nekobyte.nekobox.ui.SettingItem
+import xyz.nekobyte.nekobox.ui.compose.EditorField
+import xyz.nekobyte.nekobox.ui.compose.EditorNote
+import xyz.nekobyte.nekobox.ui.compose.EditorRow
+import xyz.nekobyte.nekobox.ui.compose.ProfileEditorActivity
+import xyz.nekobyte.nekobox.ui.compose.ProfileField
+import xyz.nekobyte.nekobox.ui.compose.switchField
+import xyz.nekobyte.nekobox.ui.compose.textField
 import xyz.nekobyte.nekobox.utils.PackageCache
 
 /**
  * A Tailcat profile: the computer's address, the apps that may reach it as server.tailcat, this device's key and the
- * exit node. The app list lives in the settings store under DataStore.routePackages, where AppPickerActivity picks.
+ * exit node. Save writes over the stored settings only while they are as the form was filled from them.
  */
-class TailcatSettingsActivity : ProfileSettingsActivity<TailcatBean>() {
+class TailcatSettingsActivity : ProfileEditorActivity<TailcatBean>(R.xml.tailcat_preferences) {
 
-    override fun createEntity() = TailcatBean()
+    override fun createBean() = TailcatBean()
 
-    private val pbm = PreferenceBindingManager()
-    private val name = pbm.add(PreferenceBinding(Type.Text, "name"))
-    private val address = pbm.add(PreferenceBinding(Type.Text, "address"))
-    private val privateKey = pbm.add(PreferenceBinding(Type.Text, "clientPrivateKey"))
-    private val publicKey = pbm.add(PreferenceBinding(Type.Text, "clientPublicKey"))
-    private val exitNode = pbm.add(PreferenceBinding(Type.Bool, "exitNode"))
-    private val exitDns = pbm.add(PreferenceBinding(Type.Text, "exitDns"))
-    private val derpMapUrl = pbm.add(PreferenceBinding(Type.Text, "derpMapUrl"))
+    // Whoever has the address can connect to the computer: it is never shown. The key pair goes and comes as one.
+    override fun fields(bean: TailcatBean) = listOf(
+        textField("name", TailcatBean::name),
+        textField(ADDRESS, TailcatBean::address, concealed = true),
+        ProfileField<TailcatBean>(APPS, { it.apps.orEmpty().joinToString("\n") }, { tailcat, text -> tailcat.apps = text.split('\n').filter { it.isNotBlank() } }),
+        textField(PRIVATE_KEY, TailcatBean::clientPrivateKey, secret = true),
+        textField(PUBLIC_KEY, TailcatBean::clientPublicKey, secret = true),
+        switchField(EXIT_NODE, TailcatBean::exitNode),
+        textField(EXIT_DNS, TailcatBean::exitDns),
+        textField("derpMapUrl", TailcatBean::derpMapUrl),
+    )
 
-    private lateinit var appsPreference: Preference
-    private lateinit var keyPreference: Preference
-    private lateinit var keyRemovePreference: Preference
+    // The guide's "More options" category is the folded one.
+    override val foldedCategories = setOf("tailcatMore")
 
-    private val pickApps = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { showApps() }
+    // Storing clears custom JSON, and the profile is never the selected one a shortcut would connect.
+    override val offersCustomJson = false
+
+    override fun sentence(values: Map<String, String>): String? = null
+
+    override val customRows = setOf("tailcatIntro", ADDRESS, APPS, KEY, KEY_REMOVE, EXIT_RULE)
 
     // The digest of the stored settings this form was filled from: Save writes over them only, never over a change made
-    // meanwhile (an app revoked through the API, a subscription refresh). Kept across a recreation, without the address
-    // or the key.
+    // meanwhile (an app revoked through the API, a subscription refresh). Kept in the saved state, without the address or
+    // the key.
     private var openedAs: ByteArray? = null
+    private var creatingKey by mutableStateOf(false)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         openedAs = savedInstanceState?.getByteArray(OPENED_AS)
@@ -68,163 +89,141 @@ class TailcatSettingsActivity : ProfileSettingsActivity<TailcatBean>() {
         openedAs?.let { outState.putByteArray(OPENED_AS, it) }
     }
 
-    override fun TailcatBean.init() {
-        if (DataStore.editingId != 0L) openedAs = digest()
-        pbm.writeToCacheAll(this)
-        DataStore.routePackages = apps!!.joinToString("\n")
+    // Restored after the end of the process, the form keeps the settings it was first filled from.
+    override fun loaded(bean: TailcatBean) {
+        if (editingId != 0L && openedAs == null) openedAs = bean.digest()
     }
 
-    override fun TailcatBean.serialize() {
-        pbm.fromCacheAll(this)
-        apps = DataStore.routePackages.split('\n').filter { it.isNotBlank() }
-    }
-
-    override suspend fun saveAndExit() {
-        save()
+    // The DNS server is behind the exit node: without one there is nothing to ask it. A rule can send traffic to a stored
+    // profile only.
+    override fun shows(key: String, values: Map<String, String>) = when (key) {
+        EXIT_DNS -> values[EXIT_NODE].toBoolean()
+        EXIT_RULE -> values[EXIT_NODE].toBoolean() && editingId != 0L
+        KEY_REMOVE -> values[PUBLIC_KEY].orEmpty().isNotEmpty()
+        else -> true
     }
 
     /**
-     * Stores the form and closes; true when stored. Storing checks the apps against the other Tailcat profiles and writes
-     * them in one step. A stored profile that changed since the form was filled is not written over: the editor says so
-     * and opens again with the stored settings.
+     * Writes over the stored profile while it is still as the form was filled from it. A stored profile that changed
+     * meanwhile is not written over: the editor says so and stays open.
      */
-    private suspend fun save(): Boolean {
-        val id = DataStore.editingId
-        val opened = openedAs
-        val problem = try {
-            if (id == 0L || opened == null) {
-                super.saveAndExit()
-            } else {
-                val edited = ((proxyEntity?.requireBean() as? TailcatBean)?.clone() ?: createEntity()).apply { serialize() }
-                if (!ProfileManager.updateTailcatIfUnchanged(id, opened, edited)) {
-                    onMainDispatcher {
-                        Toast.makeText(NekoBox.application, R.string.tailcat_changed_meanwhile, Toast.LENGTH_LONG).show()
-                        startActivity(Intent(intent))
-                        finish()
-                    }
-                    return false
+    override suspend fun updateStored(kind: String, values: Map<String, String>, original: Map<String, String>, fields: List<ProfileField<TailcatBean>>): String? {
+        val opened = openedAs ?: return update(kind, values, original, fields)
+        val stored = ProfileDatabase.proxyDao.getById(editingId)?.requireBean() as? TailcatBean
+        val edited = (stored?.clone() ?: createBean()).apply { for (field in fields) values[field.key]?.let { field.write(this, it) } }
+        // Changed meanwhile (an app revoked through the API, a subscription refresh): nothing is written, and the editor
+        // stays to say so.
+        return if (ProfileManager.updateTailcatIfUnchanged(editingId, opened, edited)) null else getString(R.string.tailcat_changed_meanwhile)
+    }
+
+    // The reload message and the exit rule come with the save that wrote, or was asked to open the rule.
+    override fun saved(changed: Boolean, followUp: String?) {
+        if (changed && DataStore.serviceState.started) Toast.makeText(NekoBox.application, R.string.tailcat_reload, Toast.LENGTH_LONG).show()
+        if (followUp == EXIT_RULE) startActivity(Intent(this, RouteSettingsActivity::class.java).putExtra(RouteSettingsActivity.EXTRA_TAILCAT_EXIT, editingId))
+    }
+
+    // Picked apps that come back before a rebuilt editor's draft shows are taken once it does.
+    private val pickApps = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
+        if (result.resultCode == RESULT_OK) result.data?.getStringExtra(AppPickerActivity.EXTRA_PACKAGES)?.let { apps -> afterLoad { edit(APPS, apps) } }
+    }
+
+    @Composable
+    override fun CustomRow(item: SettingItem, values: Map<String, String>) {
+        val key = item.key ?: return
+        val modifier = Modifier.padding(top = 8.dp).testTag(key)
+        when (key) {
+            "tailcatIntro" -> EditorNote(item.summary.orEmpty(), modifier)
+
+            // Masked, with no way to show it.
+            ADDRESS -> {
+                val value = values[key].orEmpty()
+                EditorField(
+                    value,
+                    { edit(key, it) },
+                    item.title,
+                    Modifier.testTag(key),
+                    helper = if (value.isBlank()) null else stringResource(R.string.tailcat_address_set),
+                    error = errorOf(key, values),
+                    secret = true,
+                    revealable = false,
+                    enabled = !saveRunning,
+                )
+            }
+
+            APPS -> {
+                val packages = values[APPS].orEmpty()
+                var summary by remember { mutableStateOf("") }
+                LaunchedEffect(packages) { summary = withContext(Dispatchers.Default) { appsSummary(this@TailcatSettingsActivity, packages.split('\n').filter { it.isNotBlank() }) } }
+                EditorRow(item.title, summary, { pickApps.launch(AppPickerActivity.intent(this, packages, appsOnly = true)) }.takeUnless { saveRunning }, modifier)
+            }
+
+            KEY -> {
+                val shown = values[PUBLIC_KEY].orEmpty()
+                EditorRow(
+                    stringResource(if (shown.isEmpty()) R.string.tailcat_key_create else R.string.tailcat_key),
+                    if (shown.isEmpty()) stringResource(R.string.tailcat_key_create_sum) else stringResource(R.string.tailcat_key_sum, shown),
+                    { if (shown.isEmpty()) createKey() else copyKey(shown) }.takeUnless { creatingKey || saveRunning },
+                    modifier,
+                )
+                (errorOf(PRIVATE_KEY, values) ?: errorOf(PUBLIC_KEY, values))?.let {
+                    Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
                 }
-                finish()
             }
-            if (DataStore.serviceState.started) onMainDispatcher { Toast.makeText(NekoBox.application, R.string.tailcat_reload, Toast.LENGTH_LONG).show() }
-            null
-        } catch (e: TailcatIngest.Refused) {
-            e.message
+
+            KEY_REMOVE -> EditorRow(item.title, "", ::askToRemoveKey.takeUnless { saveRunning }, modifier)
+
+            EXIT_RULE -> EditorRow(item.title, "", ::openExitRule.takeUnless { saveRunning }, modifier)
         }
-        if (problem != null) onMainDispatcher { Toast.makeText(this@TailcatSettingsActivity, problem, Toast.LENGTH_LONG).show() }
-        return problem == null
     }
 
-    override fun onCreateOptionsMenu(menu: Menu): Boolean {
-        super.onCreateOptionsMenu(menu)
-        // Storing clears custom JSON, and the profile is never the selected one a shortcut would connect.
-        for (id in listOf(R.id.action_custom_outbound_json, R.id.action_custom_config_json, R.id.action_create_shortcut)) {
-            menu.findItem(id)?.isVisible = false
-        }
-        return true
-    }
+    // The rule editor reads the stored profile: this editor saves its changes first, and the rule opens with that save.
+    private fun openExitRule() = save(followUp = EXIT_RULE)
 
-    override fun PreferenceFragmentCompat.createPreferences(savedInstanceState: Bundle?, rootKey: String?) {
-        addPreferencesFromResource(R.xml.tailcat_preferences)
-        pbm.setPreferenceFragment(this)
-        (address.preference as EditTextPreference).summaryProvider = Preference.SummaryProvider<EditTextPreference> {
-            getString(if (it.text.isNullOrBlank()) androidx.preference.R.string.not_set else R.string.tailcat_address_set)
-        }
-        (exitDns.preference as EditTextPreference).summaryProvider = Preference.SummaryProvider<EditTextPreference> {
-            it.text?.takeIf(String::isNotBlank) ?: getString(R.string.tailcat_exit_dns_sum)
-        }
-        (derpMapUrl.preference as EditTextPreference).summaryProvider = Preference.SummaryProvider<EditTextPreference> {
-            it.text?.takeIf(String::isNotBlank) ?: getString(R.string.tailcat_relay_list_sum)
-        }
-        // The DNS server is behind the exit node: without one there is nothing to ask it. A rule can send traffic to a
-        // stored profile only.
-        val exitRule = findPreference<Preference>("tailcatExitRule")!!
-        fun showExit(on: Boolean) {
-            exitDns.preference.isVisible = on
-            exitRule.isVisible = on && DataStore.editingId != 0L
-        }
-        showExit(exitNode.readBoolFromCache())
-        exitNode.preference.setOnPreferenceChangeListener { _, on ->
-            showExit(on as Boolean)
-            true
-        }
-        // The rule editor reads the stored profile, and its app list uses the settings store this one does: this editor
-        // saves its changes and closes first.
-        exitRule.setOnPreferenceClickListener {
-            val id = DataStore.editingId
-            lifecycleScope.launch {
-                val stored = if (DataStore.dirty) withContext(Dispatchers.Default) { save() } else true.also { finish() }
-                if (stored) startActivity(Intent(this@TailcatSettingsActivity, RouteSettingsActivity::class.java).putExtra(RouteSettingsActivity.EXTRA_TAILCAT_EXIT, id))
-            }
-            true
-        }
-        appsPreference = findPreference("apps")!!
-        appsPreference.setOnPreferenceClickListener {
-            pickApps.launch(AppPickerActivity.intent(this@TailcatSettingsActivity, appsOnly = true))
-            true
-        }
-        keyPreference = findPreference("tailcatKey")!!
-        keyPreference.setOnPreferenceClickListener {
-            if (publicKey.readStringFromCache().isEmpty()) createKey() else copyKey()
-            true
-        }
-        keyRemovePreference = findPreference("tailcatKeyRemove")!!
-        keyRemovePreference.setOnPreferenceClickListener {
-            MaterialAlertDialogBuilder(requireContext())
-                .setTitle(R.string.tailcat_key_remove)
-                .setMessage(R.string.tailcat_key_remove_confirm)
-                .setPositiveButton(R.string.yes) { _, _ -> setKey("", "") }
-                .setNegativeButton(R.string.no, null)
-                .show()
-            true
-        }
-        showKey()
-        showApps()
+    private fun askToRemoveKey() {
+        MaterialAlertDialogBuilder(this)
+            .setTitle(R.string.tailcat_key_remove)
+            .setMessage(R.string.tailcat_key_remove_confirm)
+            .setPositiveButton(R.string.yes) { _, _ -> setKey("", "") }
+            .setNegativeButton(R.string.no, null)
+            .show()
     }
 
     private fun createKey() {
-        keyPreference.isEnabled = false
+        creatingKey = true
         lifecycleScope.launch {
             try {
                 val pair = TailcatTools.generateKey()
                 setKey(pair.privateKey, pair.publicKey)
             } catch (_: TailcatTools.Unavailable) {
-                Toast.makeText(this@TailcatSettingsActivity, R.string.tailcat_unavailable, Toast.LENGTH_LONG).show()
+                snackbar(R.string.tailcat_unavailable).show()
             } catch (_: TailcatTools.Failed) {
-                Toast.makeText(this@TailcatSettingsActivity, R.string.tailcat_check_failed, Toast.LENGTH_LONG).show()
+                snackbar(R.string.tailcat_check_failed).show()
             } finally {
-                keyPreference.isEnabled = true
+                creatingKey = false
             }
         }
     }
 
-    private fun copyKey() {
-        if (NekoBox.trySetPrimaryClip(publicKey.readStringFromCache())) Toast.makeText(this, R.string.tailcat_key_copied, Toast.LENGTH_SHORT).show()
+    private fun copyKey(key: String) {
+        if (NekoBox.trySetPrimaryClip(key)) snackbar(R.string.tailcat_key_copied).show()
     }
 
     private fun setKey(newPrivate: String, newPublic: String) {
-        DataStore.profileCacheStore.putString(privateKey.cacheName, newPrivate)
-        DataStore.profileCacheStore.putString(publicKey.cacheName, newPublic)
-        showKey()
-    }
-
-    private fun showKey() {
-        val shown = publicKey.readStringFromCache()
-        keyPreference.setTitle(if (shown.isEmpty()) R.string.tailcat_key_create else R.string.tailcat_key)
-        keyPreference.summary = if (shown.isEmpty()) getString(R.string.tailcat_key_create_sum) else getString(R.string.tailcat_key_sum, shown)
-        keyRemovePreference.isVisible = shown.isNotEmpty()
-    }
-
-    private fun showApps() {
-        if (!::appsPreference.isInitialized) return
-        val packages = DataStore.routePackages.split('\n').filter { it.isNotBlank() }
-        lifecycleScope.launch {
-            appsPreference.summary = withContext(Dispatchers.Default) { appsSummary(this@TailcatSettingsActivity, packages) }
-        }
+        edit(PRIVATE_KEY, newPrivate)
+        edit(PUBLIC_KEY, newPublic)
     }
 
     companion object {
         private const val OPENED_AS = "tailcatOpenedAs"
+        private const val ADDRESS = "address"
+        private const val APPS = "apps"
+        private const val PRIVATE_KEY = "clientPrivateKey"
+        private const val PUBLIC_KEY = "clientPublicKey"
+        private const val KEY = "tailcatKey"
+        private const val KEY_REMOVE = "tailcatKeyRemove"
+        private const val EXIT_NODE = "exitNode"
+        private const val EXIT_DNS = "exitDns"
+        private const val EXIT_RULE = "tailcatExitRule"
 
         /** The apps by name, or that there are none; then the first that the per-app VPN settings keep out. Reads PackageCache. */
         fun appsSummary(context: Context, packages: List<String>): String {

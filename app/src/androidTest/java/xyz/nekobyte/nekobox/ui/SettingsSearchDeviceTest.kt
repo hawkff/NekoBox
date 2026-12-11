@@ -51,7 +51,7 @@ class SettingsSearchDeviceTest {
     }
 
     private fun settings(block: (ActivityScenario<MainActivity>) -> Unit) = ActivityScenario.launch(MainActivity::class.java).use { scenario ->
-        scenario.onActivity { it.displayFragmentWithId(R.id.nav_settings) }
+        scenario.onActivity { it.show(Destination.Settings) }
         compose.waitForIdle()
         block(scenario)
     }
@@ -82,6 +82,19 @@ class SettingsSearchDeviceTest {
         compose.onNode(hasContentDescription(context.getString(R.string.settings_search_hint))).assertDoesNotExist()
         compose.onNodeWithText(context.getString(R.string.settings_protection)).assertIsDisplayed()
         compose.onNodeWithContentDescription(context.getString(androidx.appcompat.R.string.abc_action_bar_up_description)).assertIsDisplayed()
+    }
+
+    @Test
+    fun theSearchFindsLocalApiAndOpensItsScreen() = settings { scenario ->
+        openSearch()
+        val title = context.getString(R.string.menu_api)
+        search.performTextInput(title)
+        compose.onAllNodes(inList(title))[0].performClick()
+        compose.waitForIdle()
+        instrumentation.waitForIdleSync()
+        var stack = emptyList<Destination>()
+        scenario.onActivity { stack = it.backStack.toList() }
+        assertEquals(listOf(Destination.Home, Destination.Settings, Destination.LocalApi), stack)
     }
 
     @Test
@@ -124,6 +137,7 @@ class SettingsSearchDeviceTest {
         search.assertDoesNotExist()
         scenario.onActivity { assertTrue(it.currentScreen() is SettingsFragment) }
         scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }
+        compose.waitForIdle()
         instrumentation.waitForIdleSync()
         Thread.sleep(500)
         scenario.onActivity { assertTrue("Back goes Home", it.currentScreen() is ConfigurationFragment) }

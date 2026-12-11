@@ -118,6 +118,9 @@ dependencies {
     implementation(platform("androidx.compose:compose-bom:2026.12.00"))
     implementation("androidx.compose.material3:material3")
     implementation("androidx.activity:activity-compose:1.13.0")
+    // The main window's back stack (ui/MainShell.kt); its destinations host the screens' fragments.
+    implementation("androidx.navigation3:navigation3-runtime:1.2.2")
+    implementation("androidx.navigation3:navigation3-ui:1.2.2")
     // Liquid glass in Compose, pinned and reached only through ui/compose/NekoGlass.kt.
     implementation("io.github.kyant0:backdrop:2.0.2")
 

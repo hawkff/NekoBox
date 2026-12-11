@@ -19,55 +19,25 @@
 
 package xyz.nekobyte.nekobox.ui.profile
 
-import android.os.Bundle
-import androidx.preference.EditTextPreference
-import androidx.preference.PreferenceFragmentCompat
 import xyz.nekobyte.nekobox.Key
 import xyz.nekobyte.nekobox.R
-import xyz.nekobyte.nekobox.database.DataStore
-import xyz.nekobyte.nekobox.database.preference.EditTextPreferenceModifiers
 import xyz.nekobyte.nekobox.fmt.mieru.MieruBean
-import xyz.nekobyte.nekobox.ktx.applyDefaultValues
-import xyz.nekobyte.nekobox.ui.ChoicePreference
+import xyz.nekobyte.nekobox.ui.compose.ProfileEditorActivity
+import xyz.nekobyte.nekobox.ui.compose.numberField
+import xyz.nekobyte.nekobox.ui.compose.serverFields
+import xyz.nekobyte.nekobox.ui.compose.textField
 
-class MieruSettingsActivity : ProfileSettingsActivity<MieruBean>() {
+class MieruSettingsActivity : ProfileEditorActivity<MieruBean>(R.xml.mieru_preferences) {
 
-    override fun createEntity() = MieruBean().applyDefaultValues()
+    override fun createBean() = MieruBean()
 
-    override fun MieruBean.init() {
-        DataStore.profileName = name!!
-        DataStore.serverAddress = serverAddress!!
-        DataStore.serverPort = serverPort!!
-        DataStore.serverProtocol = protocol!!
-        DataStore.serverUsername = username!!
-        DataStore.serverPassword = password!!
-        DataStore.serverMTU = mtu!!
-    }
+    override fun fields(bean: MieruBean) = serverFields(Key.PROFILE_NAME) + listOf(
+        textField(Key.SERVER_PROTOCOL, MieruBean::protocol),
+        textField(Key.SERVER_USERNAME, MieruBean::username),
+        textField(Key.SERVER_PASSWORD, MieruBean::password, secret = true),
+        numberField(Key.SERVER_MTU, MieruBean::mtu),
+    )
 
-    override fun MieruBean.serialize() {
-        name = DataStore.profileName
-        serverAddress = DataStore.serverAddress
-        serverPort = DataStore.serverPort
-        protocol = DataStore.serverProtocol
-        username = DataStore.serverUsername
-        password = DataStore.serverPassword
-        mtu = DataStore.serverMTU
-    }
-
-    override fun PreferenceFragmentCompat.createPreferences(savedInstanceState: Bundle?, rootKey: String?) {
-        addPreferencesFromResource(R.xml.mieru_preferences)
-        findPreference<EditTextPreference>(Key.SERVER_PORT)!!.apply {
-            setOnBindEditTextListener(EditTextPreferenceModifiers.Port)
-        }
-        findPreference<EditTextPreference>(Key.SERVER_PASSWORD)!!.apply {
-            summaryProvider = PasswordSummaryProvider
-        }
-        val protocol = findPreference<ChoicePreference>(Key.SERVER_PROTOCOL)!!
-        val mtu = findPreference<EditTextPreference>(Key.SERVER_MTU)!!
-        mtu.isVisible = protocol.value.equals("UDP")
-        protocol.setOnPreferenceChangeListener { _, newValue ->
-            mtu.isVisible = newValue.equals("UDP")
-            true
-        }
-    }
+    // The MTU is UDP's.
+    override fun shows(key: String, values: Map<String, String>) = key != Key.SERVER_MTU || values[Key.SERVER_PROTOCOL] == "UDP"
 }
