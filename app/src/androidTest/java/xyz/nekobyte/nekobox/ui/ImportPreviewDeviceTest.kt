@@ -13,11 +13,12 @@ import android.view.KeyEvent
 import android.view.accessibility.AccessibilityNodeInfo
 import android.widget.TextView
 import androidx.appcompat.app.AppCompatDelegate
-import androidx.appcompat.widget.PopupMenu
 import androidx.compose.ui.test.ComposeTimeoutException
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsOff
 import androidx.compose.ui.test.assertIsOn
+import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isRoot
@@ -52,6 +53,8 @@ import xyz.nekobyte.nekobox.database.RoutingProfiles
 import xyz.nekobyte.nekobox.group.ImportPreview
 import xyz.nekobyte.nekobox.group.RawUpdater
 import xyz.nekobyte.nekobox.ktx.applyDefaultValues
+import xyz.nekobyte.nekobox.ui.compose.APP_BAR
+import xyz.nekobyte.nekobox.ui.compose.GLASS_BAR
 import xyz.nekobyte.nekobox.utils.Theme
 import java.io.File
 
@@ -261,10 +264,7 @@ class ImportPreviewDeviceTest {
             }
             instrumentation.addMonitor(picker)
             try {
-                instrumentation.runOnMainSync {
-                    val item = PopupMenu(scanner, scanner.window.decorView).apply { menuInflater.inflate(R.menu.scanner_menu, menu) }.menu.findItem(R.id.action_import_file)
-                    scanner.onOptionsItemSelected(item)
-                }
+                compose.onNode(hasContentDescription(context.getString(R.string.action_import_file)) and hasAnyAncestor(hasTestTag(APP_BAR) or hasTestTag(GLASS_BAR))).performClick()
                 awaitPreview()
             } finally {
                 instrumentation.removeMonitor(picker)

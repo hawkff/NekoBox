@@ -746,6 +746,7 @@
     <string name="network_rule_connect_profile">Подключиться с определённым профилем…</string>
     <string name="network_rule_connect_named">Подключиться с %s</string>
     <string name="network_rule_disconnect">Отключиться (доверенная сеть)</string>
+    <string name="network_rule_not_saved">Изменение правил не сохранено</string>
     <string name="network_rule_ssid_permission">Без разрешения на местоположение Android скрывает имя Wi-Fi, поэтому это правило не сработает.</string>
     <string name="routing_profiles">Профили маршрутизации</string>
 <string name="routing_profiles_empty">Профилей маршрутизации пока нет. Профиль хранит текущие правила, настройки DNS и раздельного туннелирования, чтобы переключаться между ними одним касанием.</string>

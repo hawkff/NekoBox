@@ -1,6 +1,7 @@
 package xyz.nekobyte.nekobox.ui
 
 import android.app.Application
+import androidx.annotation.VisibleForTesting
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.Dispatchers
@@ -36,7 +37,7 @@ class TailscaleStatusViewModel(application: Application) : AndroidViewModel(appl
                 return@launch
             }
             profileName = profile.displayName()
-            val owner = TailscaleStatusSession(TailscaleStatusClient(getApplication()), profile.id, profile.uuid)
+            val owner = TailscaleStatusSession(transport(getApplication()), profile.id, profile.uuid)
             session = owner
             if (foreground) owner.foreground()
             owner.state.collect { mutableState.value = it }
@@ -55,5 +56,11 @@ class TailscaleStatusViewModel(application: Application) : AndroidViewModel(appl
 
     override fun onCleared() {
         session?.close()
+    }
+
+    companion object {
+        /** How the screen reaches the service; device tests answer in its place. */
+        @VisibleForTesting
+        internal var transport: (Application) -> TailscaleStatusTransport = ::TailscaleStatusClient
     }
 }

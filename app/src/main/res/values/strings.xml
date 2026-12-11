@@ -457,6 +457,7 @@
     <string name="network_rule_connect_profile">Connect with a specific profile…</string>
     <string name="network_rule_connect_named">Connect with %s</string>
     <string name="network_rule_disconnect">Disconnect (trusted network)</string>
+    <string name="network_rule_not_saved">The rule change was not saved</string>
     <string name="network_rule_ssid_permission">Without the location permission Android hides the Wi-Fi name, so this rule cannot match.</string>
     <!-- routing profiles -->
     <string name="routing_profiles">Routing profiles</string>

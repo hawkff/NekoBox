@@ -2,14 +2,45 @@ package xyz.nekobyte.nekobox.ui
 
 import android.os.Bundle
 import android.os.RemoteException
-import android.view.Gravity
-import android.widget.LinearLayout
-import android.widget.TextView
+import androidx.activity.compose.setContent
 import androidx.activity.viewModels
-import androidx.appcompat.widget.Toolbar
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.selection.SelectionContainer
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconToggleButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedCard
+import androidx.compose.material3.Switch
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.unit.dp
 import androidx.lifecycle.lifecycleScope
-import com.google.android.material.button.MaterialButton
-import com.google.android.material.snackbar.Snackbar
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
@@ -21,26 +52,29 @@ import xyz.nekobyte.nekobox.bg.BaseService
 import xyz.nekobyte.nekobox.bg.NekoBoxConnection
 import xyz.nekobyte.nekobox.database.DataStore
 import xyz.nekobyte.nekobox.database.ProfileManager
-import xyz.nekobyte.nekobox.databinding.LayoutShareConnectionBinding
 import xyz.nekobyte.nekobox.fmt.socks.SOCKSBean
 import xyz.nekobyte.nekobox.fmt.socks.toUri
 import xyz.nekobyte.nekobox.ktx.Logs
 import xyz.nekobyte.nekobox.ktx.onMainDispatcher
 import xyz.nekobyte.nekobox.ktx.runOnDefaultDispatcher
+import xyz.nekobyte.nekobox.ui.compose.NekoScaffold
+import xyz.nekobyte.nekobox.ui.compose.NekoTheme
 import xyz.nekobyte.nekobox.widget.QRCodeDialog
 import java.net.Inet4Address
 import java.net.NetworkInterface
+import com.google.android.material.R as MaterialR
 
 /**
  * Hands the running proxy to other devices on the local networks: the mixed inbound binds to
  * every IPv4 interface with a dedicated credential. Sharing is the existing allowAccess flag;
- * this screen shows where the proxy is reachable and what to import.
+ * this screen shows where the proxy is reachable and what to import. The credentials grant
+ * access: the password shows only when asked, copies are marked sensitive, and QR codes show in
+ * a secure window.
  */
 class ShareConnectionActivity :
     ThemedActivity(),
     NekoBoxConnection.Callback {
 
-    private lateinit var binding: LayoutShareConnectionBinding
     private val connection = NekoBoxConnection(NekoBoxConnection.CONNECTION_ID_SHARE_CONNECTION)
     private val sync by viewModels<ShareServiceSync>()
     private var applyJob: Job? = null
@@ -52,35 +86,113 @@ class ShareConnectionActivity :
     }
     private var refreshVersion = 0
 
+    // What refresh() read; the status and whether the switch may change wait for the profile lookup.
+    private var sharing by mutableStateOf(DataStore.allowAccess)
+    private var secret by mutableStateOf("")
+    private var port by mutableIntStateOf(0)
+    private var addresses by mutableStateOf(emptyList<Pair<String, String>>())
+    private var status by mutableStateOf("")
+    private var switchEnabled by mutableStateOf(false)
+
+    override fun canSwipeBack() = false
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        binding = LayoutShareConnectionBinding.inflate(layoutInflater)
-        setContentView(binding.root)
-        setSupportActionBar(findViewById<Toolbar>(R.id.toolbar))
-        supportActionBar?.apply {
-            setTitle(R.string.share_connection)
-            setDisplayHomeAsUpEnabled(true)
-            setHomeAsUpIndicator(R.drawable.ic_arrow_back)
-        }
-
-        binding.shareSwitch.setOnCheckedChangeListener { _, checked ->
-            if (checked == DataStore.allowAccess) return@setOnCheckedChangeListener
-            DataStore.allowAccess = checked
-            // refresh() reads shareSecret and so creates it on first use; that write must be
-            // queued before applyToService() waits for writes and the service reads the store.
-            refresh()
-            applyToService(startIfStopped = checked)
-        }
-        binding.shareCopyCredentials.setOnClickListener {
-            copy("${Key.SHARE_USERNAME}:${DataStore.shareSecret}")
-        }
-        binding.shareRegenerate.setOnClickListener {
-            DataStore.regenerateShareSecret()
-            refresh()
-            applyToService(startIfStopped = false)
-            snackbar(R.string.share_connection_regenerated).show()
+        setContent {
+            NekoTheme {
+                NekoScaffold(
+                    stringResource(R.string.share_connection),
+                    {},
+                    0.dp,
+                    onUp = ::finish,
+                    liveGlass = false,
+                ) { padding ->
+                    Column(
+                        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(padding).padding(start = 16.dp, end = 16.dp, bottom = 16.dp).testTag(SHARE_CONNECTION),
+                        verticalArrangement = Arrangement.spacedBy(16.dp),
+                    ) {
+                        SharingCard()
+                        AddressesCard()
+                        CredentialsCard()
+                    }
+                }
+            }
         }
         connection.connect(this, this)
+    }
+
+    @Composable
+    private fun Section(content: @Composable ColumnScope.() -> Unit) {
+        OutlinedCard(Modifier.fillMaxWidth(), shape = RoundedCornerShape(16.dp)) {
+            Column(Modifier.padding(16.dp), content = content)
+        }
+    }
+
+    @Composable
+    private fun SharingCard() = Section {
+        Row(
+            Modifier.fillMaxWidth().heightIn(min = 48.dp).toggleable(sharing, switchEnabled, Role.Switch, onValueChange = ::switchSharing).alpha(if (switchEnabled) 1f else DISABLED),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(stringResource(R.string.share_connection), Modifier.weight(1f), style = MaterialTheme.typography.titleLarge)
+            Switch(sharing, null, enabled = switchEnabled)
+        }
+        Text(status, Modifier.padding(top = 8.dp), style = MaterialTheme.typography.bodyMedium)
+        Text(stringResource(R.string.share_connection_scope), Modifier.padding(top = 8.dp), MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium)
+    }
+
+    @Composable
+    private fun AddressesCard() = Section {
+        Text(stringResource(R.string.share_connection_addresses), style = MaterialTheme.typography.titleSmall)
+        Text(stringResource(R.string.share_connection_addresses_summary), Modifier.padding(top = 4.dp), MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium)
+        if (addresses.isEmpty()) Text(stringResource(R.string.share_connection_no_address), Modifier.padding(top = 8.dp), style = MaterialTheme.typography.bodyMedium)
+        val name = stringResource(R.string.share_connection_link_name)
+        for ((label, address) in addresses) {
+            // The address takes the full width: next to the buttons it broke inside the port.
+            SelectionContainer(Modifier.padding(top = 8.dp)) { Text("$address:$port\n$label", style = MaterialTheme.typography.bodyMedium) }
+            Row(Modifier.fillMaxWidth(), Arrangement.End) {
+                TextButton({ showCode(address, name) }) { Text(stringResource(R.string.share_qr_nfc)) }
+                TextButton({ copy(link(address, name)) }) { Text(stringResource(R.string.share_connection_copy_link)) }
+            }
+        }
+    }
+
+    @Composable
+    private fun CredentialsCard() = Section {
+        // Shown only on request, and hidden again whenever the screen is rebuilt: never kept in saved state.
+        var shown by remember { mutableStateOf(false) }
+        Text(stringResource(R.string.share_connection_credentials), style = MaterialTheme.typography.titleSmall)
+        val mono = MaterialTheme.typography.bodyMedium.copy(fontFamily = FontFamily.Monospace)
+        Text(stringResource(R.string.share_connection_username) + ": " + Key.SHARE_USERNAME, Modifier.padding(top = 8.dp), style = mono)
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            val password = stringResource(R.string.share_connection_password) + ": "
+            // Not selectable: a copy goes only through Export to clipboard, which marks it sensitive.
+            Text(password + if (shown) secret else MASK.repeat(secret.length), Modifier.weight(1f).testTag(SHARE_PASSWORD), style = mono)
+            IconToggleButton(shown, { shown = it }) {
+                Icon(painterResource(if (shown) R.drawable.ic_visibility_off else R.drawable.ic_visibility), stringResource(MaterialR.string.password_toggle_content_description))
+            }
+        }
+        // The buttons wrap to a second line, end-aligned, where they do not fit side by side.
+        FlowRow(Modifier.fillMaxWidth(), Arrangement.End) {
+            TextButton({ copy("${Key.SHARE_USERNAME}:${DataStore.shareSecret}") }) { Text(stringResource(R.string.action_export_clipboard)) }
+            TextButton(::regenerate) { Text(stringResource(R.string.share_connection_regenerate)) }
+        }
+    }
+
+    private fun switchSharing(checked: Boolean) {
+        if (checked == DataStore.allowAccess) return
+        DataStore.allowAccess = checked
+        // refresh() reads shareSecret and so creates it on first use; that write must be
+        // queued before applyToService() waits for writes and the service reads the store.
+        refresh()
+        applyToService(startIfStopped = checked)
+    }
+
+    private fun regenerate() {
+        DataStore.regenerateShareSecret()
+        refresh()
+        applyToService(startIfStopped = false)
+        snackbar(R.string.share_connection_regenerated).show()
     }
 
     override fun onResume() {
@@ -92,13 +204,6 @@ class ShareConnectionActivity :
         connection.disconnect(this)
         super.onDestroy()
     }
-
-    override fun onSupportNavigateUp(): Boolean {
-        if (!super.onSupportNavigateUp()) finish()
-        return true
-    }
-
-    override fun snackbarInternal(text: CharSequence): Snackbar = Snackbar.make(binding.coordinator, text, Snackbar.LENGTH_LONG)
 
     override fun stateChanged(state: BaseService.State, profileName: String?, msg: String?) {
         sync.onState(state)
@@ -155,16 +260,11 @@ class ShareConnectionActivity :
 
     private fun refresh() {
         val sharing = DataStore.allowAccess
-        binding.shareSwitch.isChecked = sharing
-        binding.shareCredentials.text = getString(R.string.share_connection_username) + ": " + Key.SHARE_USERNAME +
-            "\n" + getString(R.string.share_connection_password) + ": " + DataStore.shareSecret
         val port = DataStore.mixedPort
-        val addresses = lanAddresses()
-        binding.shareAddresses.removeAllViews()
-        if (addresses.isEmpty()) {
-            binding.shareAddresses.addView(TextView(this).apply { setText(R.string.share_connection_no_address) })
-        }
-        addresses.forEach { (label, address) -> binding.shareAddresses.addView(addressRow(label, address, port)) }
+        this.sharing = sharing
+        this.port = port
+        secret = DataStore.shareSecret
+        addresses = lanAddresses()
         // Only the latest lookup may write the status: an older one finishing late would re-enable
         // the switch from a sharing value that has since changed.
         val version = ++refreshVersion
@@ -182,49 +282,28 @@ class ShareConnectionActivity :
             }
             onMainDispatcher {
                 if (version != refreshVersion) return@onMainDispatcher
-                binding.shareStatus.text = status
-                // The switch starts disabled in the layout until this lookup has run. Turning sharing
-                // off must stay possible whatever the current profile is.
-                binding.shareSwitch.isEnabled = shareable || DataStore.allowAccess
+                this@ShareConnectionActivity.status = status
+                // The switch stays disabled until this lookup has run. Turning sharing off must stay
+                // possible whatever the current profile is.
+                switchEnabled = shareable || DataStore.allowAccess
             }
         }
     }
 
-    private fun addressRow(label: String, address: String, port: Int): LinearLayout {
-        val link = SOCKSBean().apply {
-            serverAddress = address
-            serverPort = port
-            username = Key.SHARE_USERNAME
-            password = DataStore.shareSecret
-            name = getString(R.string.share_connection_link_name)
-            initializeDefaultValues()
-        }.toUri()
-        // The address takes the full width: next to the buttons it broke inside the port.
-        return LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            addView(
-                TextView(context).apply {
-                    text = "$address:$port\n$label"
-                    setTextIsSelectable(true)
-                },
-            )
-            addView(
-                LinearLayout(context).apply {
-                    gravity = Gravity.END
-                    addView(textButton(R.string.share_qr_nfc) { QRCodeDialog(link, "$address:$port").show(supportFragmentManager, null) })
-                    addView(textButton(R.string.share_connection_copy_link) { copy(link) })
-                },
-            )
-        }
-    }
+    private fun link(address: String, name: String) = SOCKSBean().apply {
+        serverAddress = address
+        serverPort = port
+        username = Key.SHARE_USERNAME
+        password = DataStore.shareSecret
+        this.name = name
+        initializeDefaultValues()
+    }.toUri()
 
-    private fun textButton(textRes: Int, onClick: () -> Unit) = MaterialButton(this, null, R.attr.borderlessButtonStyle).apply {
-        setText(textRes)
-        setOnClickListener { onClick() }
-    }
+    // The code carries the password: out of screenshots and Recents, and out of the saved state.
+    private fun showCode(address: String, name: String) = QRCodeDialog(link(address, name), "$address:$port", secure = true).show(supportFragmentManager, null)
 
     private fun copy(text: String) {
-        snackbar(if (NekoBox.trySetPrimaryClip(text)) R.string.copy_success else R.string.copy_failed).show()
+        snackbar(if (NekoBox.trySetPrimaryClip(text, sensitive = true)) R.string.copy_success else R.string.copy_failed).show()
     }
 
     // IPv4 only: the inbound listens on 0.0.0.0. The tun address belongs to this device alone.
@@ -244,4 +323,13 @@ class ShareConnectionActivity :
                     }
             }
     }.getOrDefault(emptyList())
+
+    companion object {
+        /** Test tags of the screen's content and of the password line. */
+        const val SHARE_CONNECTION = "share_connection"
+        const val SHARE_PASSWORD = "share_password"
+
+        private const val MASK = "•"
+        private const val DISABLED = 0.38f
+    }
 }
