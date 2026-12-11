@@ -242,23 +242,19 @@ class ShellDeviceTest {
             assertEquals(listOf(Home, Groups), stack(scenario))
             assertTrue(ProfileDatabase.groupDao.allGroups().none { it.name == subscription })
 
-            // Warm: a profile link while the window shows.
-            val profile = "Shell test profile $run"
-            val target = ProfileDatabase.groupDao.createGroup(ProxyGroup(name = "Shell test import $run", userOrder = 1_000_000L)).also(groups::add)
-            DataStore.selectedGroup = target
+            // Warm: another link while the window shows (a profile link opens the import preview: ImportPreviewDeviceTest).
+            val warm = "Shell test warm subscription $run"
             context.startActivity(
-                Intent(Intent.ACTION_VIEW, Uri.parse("socks5://192.0.2.9:1080#" + Uri.encode(profile))).setClass(context, MainActivity::class.java)
-                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+                Intent(Intent.ACTION_VIEW, Uri.Builder().scheme("sn").authority("subscription").appendQueryParameter("url", "https://sub.invalid/w$run").appendQueryParameter("name", warm).build())
+                    .setClass(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
             )
-            val askedProfile = context.getString(R.string.profile_import_message, profile)
-            awaitDialog(askedProfile)
-            dialogButton("android:id/button1")
-            await("the profile") { ProfileDatabase.proxyDao.getByGroup(target).count { it.displayName() == profile } == 1 }
-            await("Home") { stack(scenario) == listOf(Home) }
+            val askedWarm = context.getString(R.string.subscription_import_message, warm)
+            awaitDialog(askedWarm)
+            dialogButton("android:id/button2")
             scenario.recreate()
             settle()
-            assertFalse("the import asked again", dialogShows(askedProfile))
-            assertEquals(1, ProfileDatabase.proxyDao.getByGroup(target).count { it.displayName() == profile })
+            assertFalse("the import asked again", dialogShows(askedWarm))
+            assertTrue(ProfileDatabase.groupDao.allGroups().none { it.name == warm })
         }
     }
 

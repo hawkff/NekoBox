@@ -305,6 +305,9 @@
             android:configChanges="uiMode"
             android:windowSoftInputMode="adjustResize" />
         <activity
+            android:name="xyz.nekobyte.nekobox.ui.ImportPreviewActivity"
+            android:configChanges="uiMode" />
+        <activity
             android:name=".QuickToggleShortcut"
             android:excludeFromRecents="true"
             android:exported="true"

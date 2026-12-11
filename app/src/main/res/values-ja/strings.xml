@@ -254,7 +254,6 @@
     <string name="subscription_import">サブスクリプションをインポート</string>
     <string name="subscription_import_message">サブスクリプション %s をインポートしますか？信頼できないソースから来た場合、これにより IP とこの動作が漏洩する可能性があります。</string>
     <string name="profile_import">プロファイルをインポート</string>
-    <string name="profile_import_message">プロファイル %s をインポートしますか？</string>
     <string name="clear_profiles_message">このグループをクリアしてもよろしいですか？</string>
     <string name="select_apps">アプリケーションを選択</string>
     <string name="hysteria_obfs">難読化パスワード</string>

@@ -18,7 +18,6 @@
     <string name="confirm">Confirmer</string>
     <string name="select_apps">Sélectionnez les applications</string>
     <string name="clear_profiles_message">Êtes-vous sûr(e) de vouloir supprimer ce groupe \?</string>
-    <string name="profile_import_message">Confirmez-vous que vous voulez importer le profil %s \?</string>
     <string name="service_mode">Mode service</string>
     <string name="group_diff">Diff (%s)</string>
     <string name="group_updated">%s : %d proxys mis à jour</string>

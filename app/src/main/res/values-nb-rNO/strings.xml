@@ -72,7 +72,6 @@
     <string name="port_proxy">SOCKS5-mellomtjenerport</string>
     <string name="service_mode_proxy">Kun mellomtjener</string>
     <string name="clear_profiles_message">Er du sikker på at du vil slette denne gruppen\?</string>
-    <string name="profile_import_message">Bekreft at du vil importere profilen %s\?</string>
     <string name="profile_import">Importer profil</string>
     <string name="subscription_import_message">Bekrefter du at du vil importere abonnement %s\? Hvis du kommer fra en kilde som du ikke har tillit til, kan dette føre til at din IP og denne oppførselen lekker.</string>
     <string name="subscription_import">Importer abonnement</string>

@@ -2,6 +2,7 @@ package xyz.nekobyte.nekobox.group
 
 import androidx.annotation.StringRes
 import org.json.JSONObject
+import xyz.nekobyte.nekobox.Protocols
 import xyz.nekobyte.nekobox.R
 import xyz.nekobyte.nekobox.database.ProxyEntity
 import xyz.nekobyte.nekobox.database.RoutingProfiles
@@ -74,6 +75,9 @@ data class ImportPreview(
 ) {
     enum class Reason { BUILTIN, UNPARSED }
 
+    /** Why an imported profile is a duplicate: the target group has it, or an earlier entry of the import is it. */
+    enum class Duplicate { IN_GROUP, IN_IMPORT }
+
     enum class Section(@param:StringRes val title: Int) {
         PROXY_GROUPS(R.string.import_section_proxy_groups),
         RULES(R.string.import_section_rules),
@@ -93,7 +97,34 @@ data class ImportPreview(
     /** True when applying only the nodes cannot reproduce what the source configures. */
     val behaviorDiffers get() = dropped.isNotEmpty()
 
+    /** This preview and [other] as one, for an import of several sources such as picked QR codes. */
+    operator fun plus(other: ImportPreview) = ImportPreview(
+        (accepted.keys + other.accepted.keys).associateWith { (accepted[it] ?: 0) + (other.accepted[it] ?: 0) },
+        (skipped.keys + other.skipped.keys).associateWith { (skipped[it] ?: 0) + (other.skipped[it] ?: 0) },
+        (dropped + other.dropped).distinct(),
+        failed + other.failed,
+        (reasons + other.reasons).distinct(),
+    )
+
     companion object {
+        /**
+         * The [incoming] profiles, by index, that the group's [existing] profiles or an earlier incoming one already
+         * hold, compared as Remove duplicates compares them (Protocols.Deduplication). The first copy is not one.
+         */
+        fun duplicates(existing: List<AbstractBean>, incoming: List<AbstractBean>): Map<Int, Duplicate> {
+            val stored = existing.mapTo(HashSet()) { Protocols.Deduplication(it) }
+            val seen = HashSet<Protocols.Deduplication>()
+            return buildMap {
+                incoming.forEachIndexed { index, bean ->
+                    val key = Protocols.Deduplication(bean)
+                    when {
+                        key in stored -> put(index, Duplicate.IN_GROUP)
+                        !seen.add(key) -> put(index, Duplicate.IN_IMPORT)
+                    }
+                }
+            }
+        }
+
         fun of(parsed: ParsedContent) = ImportPreview(
             parsed.proxies.groupingBy { ProxyEntity().apply { putBean(it) }.displayType() }.eachCount(),
             mapOf(Reason.BUILTIN to parsed.report.builtin, Reason.UNPARSED to parsed.report.failed.size).filterValues { it > 0 },

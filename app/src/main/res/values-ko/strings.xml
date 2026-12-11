@@ -248,7 +248,6 @@
     <string name="subscription_import">구독 가져오기</string>
     <string name="subscription_import_message">구독 %s을(를) 가져오시겠습니까? 신뢰할 수 없는 출처에서 온 경우 IP와 이 동작이 유출될 수 있습니다.</string>
     <string name="profile_import">프로파일 가져오기</string>
-    <string name="profile_import_message">프로파일 %s을(를) 가져오시겠습니까?</string>
     <string name="clear_profiles_message">이 그룹을 지우시겠습니까?</string>
     <string name="select_apps">애플리케이션 선택</string>
     <string name="hysteria_obfs">난독화 비밀번호</string>

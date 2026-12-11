@@ -394,11 +394,22 @@
     <string name="not_set">Not set</string>
     <!-- import preview -->
     <string name="import_preview_title">Import preview</string>
-    <string name="import_preview_confirm">Import</string>
     <string name="import_preview_accepted">Nodes accepted: %d</string>
     <string name="import_preview_skipped_builtin">Built-in or group outbounds skipped: %d</string>
     <string name="import_preview_skipped_unparsed">Unsupported or unreadable entries skipped: %d</string>
     <string name="import_preview_dropped">Not imported: %s. Only nodes are imported, so the result will not behave like the source configuration.</string>
+    <string name="import_preview_select_all">Select all</string>
+    <string name="import_preview_select_none">Select none</string>
+    <string name="import_preview_in_group">Already in %s</string>
+    <string name="import_preview_repeated">Repeated in this import</string>
+    <plurals name="import_preview_duplicates">
+        <item quantity="one">%d duplicate unselected</item>
+        <item quantity="other">%d duplicates unselected</item>
+    </plurals>
+    <plurals name="import_preview_import">
+        <item quantity="one">Import %d profile</item>
+        <item quantity="other">Import %d profiles</item>
+    </plurals>
     <string name="import_section_proxy_groups">proxy groups</string>
     <string name="import_section_rules">routing rules</string>
     <string name="import_section_rule_providers">rule providers</string>
@@ -544,7 +555,6 @@
         are coming from an untrusted source, doing this may result in your IP and this behavior
         being leaked.</string>
     <string name="profile_import">Import profile</string>
-    <string name="profile_import_message">Confirm you want to import profile %s?</string>
     <string name="clear_profiles_message">Are you sure you want to clear this group?</string>
     <string name="select_apps">Select apps</string>
     <string name="hysteria_obfs">Obfuscation password</string>

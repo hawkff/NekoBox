@@ -14,6 +14,7 @@ import android.view.KeyEvent
 import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
+import androidx.activity.viewModels
 import androidx.appcompat.app.AlertDialog
 import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
@@ -44,10 +45,13 @@ import androidx.fragment.app.Fragment
 import androidx.fragment.app.FragmentContainerView
 import androidx.fragment.app.FragmentManager
 import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.ViewModel
 import androidx.lifecycle.lifecycleScope
+import androidx.lifecycle.withResumed
 import androidx.preference.PreferenceDataStore
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.google.android.material.snackbar.Snackbar
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -78,10 +82,8 @@ import xyz.nekobyte.nekobox.database.SubscriptionBean
 import xyz.nekobyte.nekobox.database.preference.OnPreferenceDataStoreChangeListener
 import xyz.nekobyte.nekobox.databinding.LayoutDontShowAgainBinding
 import xyz.nekobyte.nekobox.databinding.LayoutMainBinding
-import xyz.nekobyte.nekobox.fmt.AbstractBean
 import xyz.nekobyte.nekobox.fmt.KryoConverters
 import xyz.nekobyte.nekobox.fmt.PluginEntry
-import xyz.nekobyte.nekobox.fmt.tailcat.TailcatBean
 import xyz.nekobyte.nekobox.group.GroupInterfaceAdapter
 import xyz.nekobyte.nekobox.group.GroupUpdater
 import xyz.nekobyte.nekobox.ktx.FabContainer
@@ -183,7 +185,13 @@ class MainActivity :
         GroupManager.userInterface = GroupInterfaceAdapter(this)
         showApplyBar()
 
-        actOnLaunch(savedInstanceState)
+        // Not when Recents reopens a task the notification started: that offer was answered.
+        val fromHistory = (intent?.flags ?: 0) and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0
+        val fromNotification = savedInstanceState == null && !fromHistory
+        offerStartLink(savedInstanceState)
+        if (intent?.action in setOf(AppUpdates.ACTION_OFFER, AutoBackupWorker.ACTION_OPEN_BACKUP, TailcatFragment.ACTION_OPEN) && fromNotification) {
+            onNewIntent(intent)
+        }
 
         // sdk 33 notification
         if (Build.VERSION.SDK_INT >= 33) {
@@ -254,42 +262,85 @@ class MainActivity :
             show(Destination.Tailcat)
             return
         }
-        offerLink(intent.data ?: return)
+        offerLink(intent)
     }
 
     /**
-     * A launch acts on its intent; Recents reopening a task that a link or the notification started does not, that was
-     * answered. A recreated activity asks again about a link whose question went unanswered: kept in memory, or after
-     * process death the launch link, which the system keeps (a link can hold credentials: it is not saved here).
+     * Home's link offers, oldest first: the link that started Home (once per launch) and every link delivered since. One
+     * shows at a time; each leaves the queue on its own when it is answered (its profile preview returned, its question
+     * replied to or cancelled, its error dismissed), and the next shows. A profile offer whose preview is open stays at the
+     * head until the preview returns, so queued profile links open one preview at a time. A recreation shows the head again. The links stay
+     * in memory, out of the saved state (they can carry credentials), so process death loses the delivered ones; the
+     * starting one comes back with the activity's intent until it has been answered.
      */
-    private fun actOnLaunch(savedInstanceState: Bundle?) {
-        if (savedInstanceState == null) {
-            // A question of an activity that went for good is not this one's.
-            unansweredLink = null
-            val fromHistory = (intent?.flags ?: 0) and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0
-            if (!fromHistory && intent?.action in setOf(Intent.ACTION_VIEW, AppUpdates.ACTION_OFFER, AutoBackupWorker.ACTION_OPEN_BACKUP, TailcatFragment.ACTION_OPEN)) onNewIntent(intent)
-            return
+    class LinkOffers : ViewModel() {
+        class Offer(val link: Intent, val start: Boolean) {
+            var previewing = false
         }
-        (unansweredLink ?: intent?.data?.takeIf { savedInstanceState.getBoolean(LAUNCH_LINK_UNANSWERED) })?.let(::offerLink)
+
+        val queue = ArrayDeque<Offer>()
+        var startQueued = false
     }
 
-    /** Asks about importing [uri]; until the question is answered (any way it closes), a recreated activity asks again. */
-    private fun offerLink(uri: Uri) {
-        unansweredLink = uri
+    private val linkOffers by viewModels<LinkOffers>()
+
+    // Whether this window shows the head offer: a recreated Home shows it again.
+    private var offerShown = false
+    private var startLinkAnswered = false
+
+    private fun offerStartLink(savedInstanceState: Bundle?) {
+        startLinkAnswered = savedInstanceState?.getBoolean(START_LINK_ANSWERED) == true
+        if (!linkOffers.startQueued) {
+            linkOffers.startQueued = true
+            val link = intent
+            if (link?.action == Intent.ACTION_VIEW && link.data != null && !startLinkAnswered) linkOffers.queue.addLast(LinkOffers.Offer(link, true))
+        }
+        showLinkOffer()
+    }
+
+    private fun offerLink(link: Intent) {
+        if (link.data == null) return
+        linkOffers.queue.addLast(LinkOffers.Offer(link, false))
+        showLinkOffer()
+    }
+
+    private fun showLinkOffer() {
+        if (offerShown || isFinishing || isDestroyed) return
+        val offer = linkOffers.queue.firstOrNull() ?: return
+        // Its preview is open: its answer (reviewImport) moves the queue on.
+        if (offer.previewing) return
+        val uri = offer.link.data!!
+        offerShown = true
+        val answered = { answerLinkOffer(offer) }
+        val opened = {
+            offer.previewing = true
+            // Opened: process death, which loses the queue, does not offer the starting link again.
+            if (offer.start) startLinkAnswered = true
+        }
         runOnDefaultDispatcher {
             when {
-                (uri.scheme == "sn" && uri.host == "subscription") || uri.scheme == "clash" -> importSubscription(uri)
-                uri.scheme == "sn" && uri.host == "routing" -> importRoutingProfile(uri)
-                else -> importProfile(uri)
+                (uri.scheme == "sn" && uri.host == "subscription") || uri.scheme == "clash" -> importSubscription(uri, answered)
+                uri.scheme == "sn" && uri.host == "routing" -> importRoutingProfile(uri, answered)
+                else -> importProfile(uri, answered, opened)
             }
         }
     }
 
-    private suspend fun importRoutingProfile(uri: Uri) {
+    private fun answerLinkOffer(offer: LinkOffers.Offer) {
+        linkOffers.queue.remove(offer)
+        if (offer.start) startLinkAnswered = true
+        offerShown = false
+        showLinkOffer()
+    }
+
+    // [answered] runs once the offer is answered: replied to, cancelled, or its error dismissed.
+    private suspend fun importRoutingProfile(uri: Uri, answered: () -> Unit) {
         val candidate = RoutingProfiles.parse(uri.toString())
         onMainDispatcher {
+            // A Home recreated meanwhile shows the offer itself.
+            if (isFinishing || isDestroyed) return@onMainDispatcher
             if (candidate == null) {
-                alert(getString(R.string.routing_profile_import_invalid)).apply { setOnDismissListener { unansweredLink = null } }.show()
+                alert(getString(R.string.routing_profile_import_invalid)).apply { setOnDismissListener { answered() } }.show()
                 return@onMainDispatcher
             }
             MaterialAlertDialogBuilder(this@MainActivity).setTitle(R.string.routing_profiles)
@@ -301,7 +352,7 @@ class MainActivity :
                     }
                 }
                 .setNegativeButton(android.R.string.cancel, null)
-                .setOnDismissListener { unansweredLink = null }
+                .setOnDismissListener { answered() }
                 .show()
         }
     }
@@ -313,7 +364,8 @@ class MainActivity :
         return connection.service!!.urlTest()
     }
 
-    suspend fun importSubscription(uri: Uri) {
+    /** Asks before importing the subscription of [uri]; [answered] runs once it is replied to, cancelled or refused. */
+    suspend fun importSubscription(uri: Uri, answered: () -> Unit = {}) {
         val group: ProxyGroup
 
         val url = uri.getQueryParameter("url")
@@ -326,7 +378,7 @@ class MainActivity :
             subscription.link = url
             group.name = uri.getQueryParameter("name")
         } else {
-            val data = uri.encodedQuery.takeIf { !it.isNullOrBlank() } ?: return
+            val data = uri.encodedQuery.takeIf { !it.isNullOrBlank() } ?: return onMainDispatcher { answered() }
             try {
                 group = KryoConverters.deserialize(
                     ProxyGroup().apply { export = true },
@@ -336,7 +388,7 @@ class MainActivity :
                 }
             } catch (e: Exception) {
                 onMainDispatcher {
-                    alert(e.readableMessage).apply { setOnDismissListener { unansweredLink = null } }.show()
+                    if (!isFinishing && !isDestroyed) alert(e.readableMessage).apply { setOnDismissListener { answered() } }.show()
                 }
                 return
             }
@@ -344,12 +396,13 @@ class MainActivity :
 
         val name = group.name.takeIf { !it.isNullOrBlank() } ?: group.subscription?.link
             ?: group.subscription?.token
-        if (name.isNullOrBlank()) return
+        if (name.isNullOrBlank()) return onMainDispatcher { answered() }
 
         group.name = group.name.takeIf { !it.isNullOrBlank() }
             ?: ("Subscription #" + System.currentTimeMillis())
 
         onMainDispatcher {
+            if (isFinishing || isDestroyed) return@onMainDispatcher
             show(Destination.Groups)
 
             MaterialAlertDialogBuilder(this@MainActivity).setTitle(R.string.subscription_import)
@@ -360,7 +413,7 @@ class MainActivity :
                     }
                 }
                 .setNegativeButton(android.R.string.cancel, null)
-                .setOnDismissListener { unansweredLink = null }
+                .setOnDismissListener { answered() }
                 .show()
         }
     }
@@ -375,43 +428,42 @@ class MainActivity :
         }
     }
 
-    suspend fun importProfile(uri: Uri) {
-        val profile = try {
-            parseProxies(uri.toString()).getOrNull(0) ?: error(getString(R.string.no_proxies_found))
+    // [opened] runs once the preview opens, [answered] once the link's error is dismissed; a recreated Home offers it again
+    // otherwise.
+    private suspend fun importProfile(uri: Uri, answered: () -> Unit, opened: () -> Unit) {
+        val intent = try {
+            val profile = parseProxies(uri.toString()).getOrNull(0) ?: error(getString(R.string.no_proxies_found))
+            ImportPreviewActivity.intent(this, listOf(profile))
         } catch (e: Exception) {
             onMainDispatcher {
-                alert(e.readableMessage).apply { setOnDismissListener { unansweredLink = null } }.show()
+                if (!isFinishing && !isDestroyed) alert(e.readableMessage).apply { setOnDismissListener { answered() } }.show()
             }
             return
         }
-
         onMainDispatcher {
-            MaterialAlertDialogBuilder(this@MainActivity).setTitle(R.string.profile_import)
-                .setMessage(getString(R.string.profile_import_message, profile.displayName()))
-                .setPositiveButton(R.string.yes) { _, _ ->
-                    runOnDefaultDispatcher {
-                        finishImportProfile(profile)
-                    }
-                }
-                .setNegativeButton(android.R.string.cancel, null)
-                .setOnDismissListener { unansweredLink = null }
-                .show()
+            val open = !isFinishing && !isDestroyed
+            // A preview that cannot start is answered: nothing would come back to move the queue on.
+            if (ImportPreviewActivity.launch(reviewImport, intent, open)) {
+                opened()
+            } else if (open) {
+                answered()
+            }
         }
     }
 
-    private suspend fun finishImportProfile(profile: AbstractBean) {
-        val targetId = DataStore.selectedGroupForImport()
-
-        storeOrExplain({ onMainDispatcher { alert(it).show() } }) { ProfileManager.createProfile(targetId, profile) } ?: return
-        val group = ProfileDatabase.groupDao.getById(targetId)?.displayName().orEmpty()
-
-        onMainDispatcher {
-            // Home opens on the group that took the profile, which the message names; a Tailcat profile has its own screen.
-            DataStore.selectedGroup = targetId
-            DataStore.editingGroup = targetId
-            show(if (profile is TailcatBean) Destination.Tailcat else Destination.Home)
-
-            snackbar(resources.getQuantityString(R.plurals.added_to, 1, 1, group)).show()
+    // Home opens on the group that took the profile, which the message names; a Tailcat profile has its own screen.
+    // The answer comes while this activity starts: the screen changes once it is back.
+    private val reviewImport = registerForActivityResult(ImportPreviewActivity.Review()) { result ->
+        // Imported or closed, the profile offer is answered and the next one may show.
+        linkOffers.queue.firstOrNull()?.takeIf { it.previewing }?.let(::answerLinkOffer)
+        if (result == null) return@registerForActivityResult
+        DataStore.selectedGroup = result.groupId
+        DataStore.editingGroup = result.groupId
+        lifecycleScope.launch(Dispatchers.Main) {
+            withResumed {
+                show(if (result.tailcat) Destination.Tailcat else Destination.Home)
+                snackbar(resources.getQuantityString(R.plurals.added_to, result.count, result.count, result.groupName)).show()
+            }
         }
     }
 
@@ -951,9 +1003,9 @@ class MainActivity :
         outState.putBoolean(BACKGROUND_USE_ASKED, backgroundUseAsked)
         outState.putParcelableArrayList(BACK_STACK, ArrayList(backStack))
         outState.putBoolean(DRAWER_OPEN, drawerOpen)
-        outState.putBoolean(LAUNCH_LINK_UNANSWERED, unansweredLink != null && unansweredLink == intent?.data)
         outState.putParcelableArrayList(SAVED_DESTINATIONS, ArrayList(savedScreens.keys))
         outState.putParcelableArrayList(SAVED_SCREENS, ArrayList(savedScreens.values))
+        outState.putBoolean(START_LINK_ANSWERED, startLinkAnswered)
     }
 
     val connection = NekoBoxConnection(NekoBoxConnection.CONNECTION_ID_MAIN_ACTIVITY_FOREGROUND, true)
@@ -1095,15 +1147,9 @@ class MainActivity :
 private const val BACKGROUND_USE_ASKED = "backgroundUseAsked"
 private const val BACK_STACK = "backStack"
 private const val DRAWER_OPEN = "drawerOpen"
-private const val LAUNCH_LINK_UNANSWERED = "launchLinkUnanswered"
-
-/**
- * The import link whose question is not answered yet, in memory only (a link can hold credentials): the activity
- * recreated asks again.
- */
-private var unansweredLink: Uri? = null
 private const val SAVED_DESTINATIONS = "savedDestinations"
 private const val SAVED_SCREENS = "savedScreens"
+private const val START_LINK_ANSWERED = "startLinkAnswered"
 
 /**
  * Whether the wide swipe may start: never over an open drawer. On Home ([searchOpen] not null) a
