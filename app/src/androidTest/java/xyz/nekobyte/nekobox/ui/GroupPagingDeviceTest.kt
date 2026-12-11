@@ -116,11 +116,12 @@ class GroupPagingDeviceTest {
             settle()
             val pager = home.requireView()
 
-            drag(pager, from = 0.6f, to = 0.95f, rest = false)
+            // Past half the width: the page turns however fast the finger goes (each step waits for the window to draw).
+            drag(pager, from = 0.3f, to = 0.95f, rest = false)
             assertEquals(groups[0], DataStore.selectedGroup)
             assertFalse(activity.drawerOpen)
 
-            drag(pager, from = 0.6f, to = 0.95f, rest = false)
+            drag(pager, from = 0.3f, to = 0.95f, rest = false)
             assertEquals(groups[0], DataStore.selectedGroup)
             assertTrue(home.atFirstGroup)
             assertFalse(activity.drawerOpen)

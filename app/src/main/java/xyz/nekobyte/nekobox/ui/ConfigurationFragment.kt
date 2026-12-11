@@ -831,7 +831,8 @@ open class ConfigurationFragment @JvmOverloads constructor(
 
         override fun onPostScroll(consumed: Offset, available: Offset, source: NestedScrollSource): Offset {
             shell()?.let { shell ->
-                if (consumed.y < -4) {
+                // While the Apply bar shows, the button stays: the bar stands on it, and the list's end keeps clear of both.
+                if (consumed.y < -4 && shell.applyBarReach.value == 0) {
                     shell.hideFab()
                 } else if (consumed.y > 4) {
                     shell.showFab()
@@ -1489,6 +1490,8 @@ open class ConfigurationFragment @JvmOverloads constructor(
         if (select || (!page.isFavorites && isRunningProfile(profileId))) return
         val (index, profile) = page.removeById(profileId) ?: return
         pendingRemovals += profileId
+        // The other pages on show (Favorites, the profile's group) read again and leave it out too.
+        pages.values.filter { it !== page }.forEach { it.reread() }
         undo().remove(index to Removal(page.group.id, profile))
     }
 

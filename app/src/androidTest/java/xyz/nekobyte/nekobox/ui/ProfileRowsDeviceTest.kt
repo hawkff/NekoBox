@@ -353,7 +353,8 @@ class ProfileRowsDeviceTest {
                 }
                 lateinit var favorites: ProfilePage
                 instrumentation.runOnMainSync { favorites = home.pageOf(FAVORITES_GROUP_ID)!! }
-                assertFalse(names[0] in rows(favorites))
+                // Its read, or the one the removal asked of it when it was built already, leaves the profile out.
+                compose.waitUntil(3_000) { names[0] !in rows(favorites) }
                 undo(scenario)
                 compose.waitUntil(5_000) { names[0] in rows(favorites) }
                 assertNotNull(ProfileDatabase.proxyDao.getById(removed))

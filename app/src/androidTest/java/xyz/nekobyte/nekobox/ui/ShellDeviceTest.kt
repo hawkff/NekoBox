@@ -590,10 +590,11 @@ class ShellDeviceTest {
 
     @Test
     fun dpadLeftAtHomesLeftEdgeMovesTheFocusIntoTheDrawer() {
-        val selectedScreen = DataStore.selectedGroup
         launch { scenario ->
             instrumentation.setInTouchMode(false)
             settle()
+            // As Home opened it: a group an earlier run left selected and removed since gives way to the first one.
+            val selectedScreen = DataStore.selectedGroup
             // The leftmost control of the first screen, its drawer button: nothing lies to its left.
             compose.onShownNode(hasContentDescription(context.getString(R.string.open_menu))).requestFocus()
             settle()
