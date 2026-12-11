@@ -304,6 +304,65 @@ class ProfileRowsDeviceTest {
         }
     }
 
+    // Undo brings a removed profile back wherever it was left out meanwhile: in an open search, and on Favorites built
+    // while the removal waited. Quickly: the Undo lasts a few seconds of its own.
+    @Test
+    fun undoBringsTheProfileBackToSearchAndFavorites() {
+        val confirm = DataStore.confirmProfileDelete
+        DataStore.confirmProfileDelete = false
+        val savedFavorites = DataStore.configurationStore.getString(Key.FAVORITE_PROFILES)
+        val removed = profile(names[0]).id
+        DataStore.updateFavoriteProfiles { it + removed }
+        fun undo(scenario: ActivityScenario<MainActivity>) {
+            compose.waitUntil(3_000) {
+                var shown = false
+                scenario.onActivity { shown = it.findViewById<View>(com.google.android.material.R.id.snackbar_action)?.isShown == true }
+                shown
+            }
+            scenario.onActivity { it.findViewById<View>(com.google.android.material.R.id.snackbar_action).performClick() }
+        }
+        fun remove() {
+            // The card of the page on screen: Favorites beside it shows the profile too.
+            compose.onShownNode(hasTestTag(PROFILE_MORE) and hasAnyAncestor(card(names[0]))).performClick()
+            compose.onNodeWithText(context.getString(R.string.delete)).performClick()
+        }
+        val result = hasText(names[0]) and hasAnyAncestor(hasTestTag(HOME_SEARCH_RESULTS))
+        try {
+            ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+                lateinit var home: ConfigurationFragment
+                scenario.onActivity { home = it.currentScreen() as ConfigurationFragment }
+                instrumentation.runOnMainSync { home.showGroup(group) }
+                awaitCard(names[0])
+                // Search: no result while the removal waits, the result after Undo.
+                remove()
+                compose.onShownNode(hasContentDescription(context.getString(android.R.string.search_go))).performClick()
+                compose.onNodeWithTag(HOME_SEARCH).performTextInput(names[0])
+                compose.waitUntil(3_000) { compose.onAllNodesWithText(context.getString(R.string.search_no_results)).fetchSemanticsNodes().isNotEmpty() }
+                undo(scenario)
+                compose.waitUntil(5_000) { compose.onAllNodes(result).fetchSemanticsNodes().isNotEmpty() }
+                instrumentation.runOnMainSync { home.closeSearch() }
+                compose.waitForIdle()
+                // Favorites, built while the removal waits, leaves it out; after Undo it shows it.
+                remove()
+                instrumentation.runOnMainSync { assertTrue(home.showGroup(FAVORITES_GROUP_ID)) }
+                compose.waitUntil(3_000) {
+                    var built = false
+                    instrumentation.runOnMainSync { built = home.pageOf(FAVORITES_GROUP_ID)?.loaded == true }
+                    built
+                }
+                lateinit var favorites: ProfilePage
+                instrumentation.runOnMainSync { favorites = home.pageOf(FAVORITES_GROUP_ID)!! }
+                assertFalse(names[0] in rows(favorites))
+                undo(scenario)
+                compose.waitUntil(5_000) { names[0] in rows(favorites) }
+                assertNotNull(ProfileDatabase.proxyDao.getById(removed))
+            }
+        } finally {
+            DataStore.confirmProfileDelete = confirm
+            DataStore.configurationStore.putString(Key.FAVORITE_PROFILES, savedFavorites.orEmpty())
+        }
+    }
+
     // A removal waiting for its Undo stays undone while its page is let go (a tab far away): nothing is deleted yet.
     @Test
     fun aRemovalWaitsForItsUndoWhenItsPageGoes() {
