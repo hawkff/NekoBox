@@ -26,6 +26,6 @@ class TuicSettingsActivity : ProfileEditorActivity<TuicBean>(R.xml.tuic_preferen
         switchField(Key.SERVER_ALLOW_INSECURE, TuicBean::allowInsecure),
     )
 
-    // Without SNI there is no name to send.
-    override fun shows(key: String, values: Map<String, String>) = key != Key.SERVER_SNI || !values[Key.SERVER_DISABLE_SNI].toBoolean()
+    // Without SNI there is no name to send: the field shows its value and takes no edits.
+    override fun editable(key: String, values: Map<String, String>) = key != Key.SERVER_SNI || !values[Key.SERVER_DISABLE_SNI].toBoolean()
 }

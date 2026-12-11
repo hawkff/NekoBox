@@ -10,11 +10,14 @@ import androidx.appcompat.app.AlertDialog
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.v2.createEmptyComposeRule
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runBlocking
 import org.junit.After
@@ -487,6 +490,208 @@ class ProfileEditorFormTest {
             await("the refusal") { controller.get().findViewById<android.widget.TextView>(com.google.android.material.R.id.snackbar_text)?.text?.toString() == problem }
             assertFalse(controller.get().isFinishing)
             assertEquals(1380, (stored(profile.id) as WireGuardBean).mtu)
+        } finally {
+            controller.pause().stop().destroy()
+        }
+    }
+
+    // A stored Tailscale node and its row as it is now.
+    private fun node(edit: TailscaleBean.() -> Unit = {}) = add(samples().first { it.editor == TailscaleSettingsActivity::class.java }.bean().let { (it as TailscaleBean).apply(edit) })
+
+    private fun tailscale(id: Long) = stored(id) as TailscaleBean
+
+    // Writes the node's settings elsewhere, as the Status screen or the local API does.
+    private fun changeNode(id: Long, edit: TailscaleBean.() -> Unit) = ConfigBuilderTestEnv.io {
+        val row = ProfileDatabase.proxyDao.getById(id)!!
+        ProfileDatabase.proxyDao.updateTailscaleBean(id, row.uuid, row.tailscaleBean!!.clone().apply(edit))
+    }
+
+    private fun snackbar(activity: ProfileEditorActivity<*>) = activity.findViewById<android.widget.TextView>(com.google.android.material.R.id.snackbar_text)?.text?.toString()
+
+    // The AmneziaWG JSON can carry a header protection key: masked, out of the saved state, its error quoting nothing.
+    @Test
+    fun theTailscaleAmneziaWgSettingsAreASecret() {
+        val stored = "{\"JC\":4,\"JMin\":40,\"JMax\":70,\"S1\":20,\"S2\":30,\"S3\":20,\"S4\":16,\"HeaderProtectionKey\":\"${"07".repeat(32)}\"}"
+        val typed = stored.replace("07".repeat(32), "0a".repeat(32))
+        val profile = node { amneziaWG = stored }
+        val first = open(TailscaleSettingsActivity::class.java, profile.id)
+        assertTrue(masked("0707070707"))
+        first.get().edit("amneziaWG", typed)
+        val saved = Bundle()
+        first.saveInstanceState(saved).pause().stop().destroy()
+        assertFalse(newProcess(saved).holds("0707070707") || newProcess(saved).holds("0a0a0a0a0a"))
+
+        val second = open(TailscaleSettingsActivity::class.java, profile.id)
+        try {
+            second.get().edit("amneziaWG", "{\"HeaderProtectionKey\": \"SECRETVALUE\", \"Unknown\": 1}")
+            compose.waitUntil(10_000) { compose.onAllNodes(hasText(app.getString(R.string.tailscale_amnezia_wg_unreadable)), useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty() }
+            val quoted = compose.onAllNodes(SemanticsMatcher("quotes it") { node -> node.config.getOrNull(SemanticsProperties.Text).orEmpty().any { "SECRETVALUE" in it.text } }, useUnmergedTree = true)
+            assertTrue(quoted.fetchSemanticsNodes().isEmpty())
+        } finally {
+            second.pause().stop().destroy()
+        }
+    }
+
+    // Exit A edited to B here while C was stored from Status: the stored exit moves the baseline only while the form leaves
+    // the exit alone, so Save refuses instead of writing B over C.
+    @Test
+    fun anExitEditedHereIsNotSavedOverOneStoredMeanwhile() {
+        val profile = node { exitNode = "100.64.0.1" }
+        val controller = open(TailscaleSettingsActivity::class.java, profile.id)
+        val activity = controller.get()
+        try {
+            activity.edit("exitNode", "100.64.0.2")
+            changeNode(profile.id) { exitNode = "100.64.0.3" }
+            controller.pause().resume()
+            idle()
+            activity.save()
+            await("the refusal") { snackbar(activity) == app.getString(R.string.tailscale_editor_conflict) }
+            assertFalse(activity.isFinishing)
+            assertEquals("100.64.0.3", tailscale(profile.id).exitNode)
+        } finally {
+            controller.pause().stop().destroy()
+        }
+
+        // Left alone, the exit stored meanwhile is shown and kept by a save of the rest.
+        val second = open(TailscaleSettingsActivity::class.java, profile.id)
+        try {
+            changeNode(profile.id) { exitNode = "100.64.0.4" }
+            second.pause().resume()
+            await("the stored exit") { second.get().value("exitNode") == "100.64.0.4" }
+            second.get().edit("name", "Renamed")
+            second.get().save()
+            await("the save") { second.get().isFinishing }
+            assertEquals("100.64.0.4", tailscale(profile.id).exitNode)
+        } finally {
+            second.pause().stop().destroy()
+        }
+    }
+
+    // Save writes only what the form changed over the node as stored now: a hostname changed elsewhere survives a rename.
+    @Test
+    fun aTailscaleSaveKeepsWhatChangedElsewhere() {
+        val profile = node()
+        val controller = open(TailscaleSettingsActivity::class.java, profile.id)
+        try {
+            changeNode(profile.id) { hostname = "tablet" }
+            controller.get().edit("name", "Renamed")
+            controller.get().save()
+            await("the save") { controller.get().isFinishing }
+            assertEquals("Renamed", tailscale(profile.id).name)
+            assertEquals("tablet", tailscale(profile.id).hostname)
+        } finally {
+            controller.pause().stop().destroy()
+        }
+    }
+
+    // A Tailcat key made or removed before the end of the process is marked to be done again: Back asks, Save waits.
+    @Test
+    fun aTailcatKeyChangeLostWithTheProcessIsMarked() {
+        val mac = samples().first { it.editor == TailcatSettingsActivity::class.java }
+        for ((stored, typed) in listOf(Pair("", "nodekey:" + "3".repeat(64)), Pair("nodekey:" + "4".repeat(64), ""))) {
+            val profile = add(
+                (mac.bean() as TailcatBean).apply {
+                    clientPublicKey = stored
+                    clientPrivateKey = if (stored.isEmpty()) "" else "privkey:" + "4".repeat(64)
+                },
+            )
+            val first = open(TailcatSettingsActivity::class.java, profile.id)
+            first.get().edit("clientPrivateKey", if (typed.isEmpty()) "" else "privkey:" + "3".repeat(64))
+            first.get().edit("clientPublicKey", typed)
+            val saved = Bundle()
+            first.saveInstanceState(saved).pause().stop().destroy()
+            val restored = open(TailcatSettingsActivity::class.java, profile.id, newProcess(saved))
+            val activity = restored.get()
+            try {
+                assertEquals(stored, activity.value("clientPublicKey"))
+                compose.waitUntil(10_000) { compose.onAllNodes(hasText(app.getString(R.string.profile_editor_not_kept)), useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty() }
+                activity.save()
+                idle()
+                assertFalse(activity.isFinishing)
+                activity.onBackPressedDispatcher.onBackPressed()
+                idle()
+                assertEquals(app.getString(R.string.unsaved_changes_prompt), shadowOf(ShadowDialog.getLatestDialog() as AlertDialog).title)
+            } finally {
+                restored.pause().stop().destroy()
+            }
+        }
+    }
+
+    // A refused save asked for by Send all traffic… opens no rule, neither then nor with a later save.
+    @Test
+    fun aRefusedSaveOpensNoExitRule() {
+        val mac = add(samples().first { it.editor == TailcatSettingsActivity::class.java }.bean())
+        val controller = open(TailcatSettingsActivity::class.java, mac.id)
+        val activity = controller.get()
+        try {
+            activity.edit("name", "Mac 2")
+            runBlocking(Dispatchers.IO) { ProfileManager.updateBean(mac.id, (stored(mac.id) as TailcatBean).apply { apps = listOf() }) }
+            compose.onNode(hasTestTag("tailcatExitRule")).performScrollTo().performClick()
+            await("the refusal") { snackbar(activity) == app.getString(R.string.tailcat_changed_meanwhile) }
+            assertEquals(null, shadowOf(activity).nextStartedActivity)
+            assertFalse(activity.isFinishing)
+        } finally {
+            controller.pause().stop().destroy()
+        }
+    }
+
+    // A child's answer that comes to a rebuilt editor before its draft shows is taken once it does.
+    @Test
+    fun aChildsAnswerBeforeTheDraftShowsIsKept() {
+        val config = add(samples().first { it.editor == ConfigSettingActivity::class.java }.bean())
+        val controller = open(ConfigSettingActivity::class.java, config.id)
+        compose.onNode(hasTestTag(Key.SERVER_CONFIG)).performScrollTo().performClick()
+        idle()
+        val request = shadowOf(controller.get()).nextStartedActivityForResult.requestCode
+        DataStore.profileCacheStore.putString(Key.SERVER_CONFIG, "{\"type\": \"direct\"}")
+        controller.recreate()
+        controller.get().activityResultRegistry.dispatchResult(request, android.app.Activity.RESULT_OK, null)
+        try {
+            await("the answer in the draft") { controller.get().value(Key.SERVER_CONFIG) == "{\"type\": \"direct\"}" }
+        } finally {
+            controller.pause().stop().destroy()
+        }
+    }
+
+    // Numbers keep main's values: no length cap, an emptied field takes its default, an empty keepalive is refused.
+    @Test
+    fun numbersKeepMainsValues() {
+        val hysteria = add(samples().first().bean())
+        val first = open(HysteriaSettingsActivity::class.java, hysteria.id)
+        try {
+            first.get().edit(Key.SERVER_UPLOAD_SPEED, "100000")
+            assertEquals("100000", first.get().value(Key.SERVER_UPLOAD_SPEED))
+            first.get().edit(Key.SERVER_HOP_INTERVAL, "")
+            first.get().edit(Key.SERVER_HY2_GECKO_MIN_PACKET, "")
+            first.get().save()
+            await("the save") { first.get().isFinishing }
+            val bean = stored(hysteria.id) as HysteriaBean
+            assertEquals(100000, bean.uploadMbps)
+            assertEquals(10, bean.hopInterval)
+            assertEquals(512, bean.geckoMinPacketSize)
+        } finally {
+            first.pause().stop().destroy()
+        }
+        val wireGuard = add(samples().first { it.editor == WireGuardSettingsActivity::class.java }.bean())
+        val second = open(WireGuardSettingsActivity::class.java, wireGuard.id)
+        try {
+            second.get().edit("persistentKeepalive", "")
+            second.get().save()
+            idle()
+            assertFalse(second.get().isFinishing)
+            assertEquals(25, (stored(wireGuard.id) as WireGuardBean).persistentKeepalive)
+        } finally {
+            second.pause().stop().destroy()
+        }
+    }
+
+    // With SNI off, TUIC's SNI shows its value and takes no edits.
+    @Test
+    fun tuicSniShowsButTakesNoEditsWithSniOff() {
+        val tuic = add((samples()[1].bean() as TuicBean).apply { disableSNI = true })
+        val controller = open(TuicSettingsActivity::class.java, tuic.id)
+        try {
+            compose.onNode(hasTestTag(Key.SERVER_SNI)).performScrollTo().assertIsNotEnabled()
         } finally {
             controller.pause().stop().destroy()
         }

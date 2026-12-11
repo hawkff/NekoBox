@@ -21,24 +21,24 @@ class WireGuardSettingsActivity : ProfileEditorActivity<WireGuardBean>(R.xml.wir
         textField("privateKey", WireGuardBean::privateKey, secret = true),
         textField("peerPublicKey", WireGuardBean::peerPublicKey),
         textField("peerPreSharedKey", WireGuardBean::peerPreSharedKey, secret = true),
-        numberField("mtu", WireGuardBean::mtu, FieldKind.DIGITS),
+        numberField("mtu", WireGuardBean::mtu, FieldKind.UNSIGNED),
         textField("reserved", WireGuardBean::reserved),
-        textField("allowedIPs", WireGuardBean::allowedIPs),
-        numberField("persistentKeepalive", WireGuardBean::persistentKeepalive, FieldKind.DIGITS),
+        textField("allowedIPs", WireGuardBean::allowedIPs, lines = 2),
+        numberField("persistentKeepalive", WireGuardBean::persistentKeepalive, FieldKind.UNSIGNED),
         // The other peers' text holds their pre-shared keys.
         textField("extraPeers", WireGuardBean::extraPeers, secret = true, lines = 3),
-        numberField("serverPeerPosition", WireGuardBean::serverPeerPosition, FieldKind.DIGITS),
+        numberField("serverPeerPosition", WireGuardBean::serverPeerPosition, FieldKind.UNSIGNED),
         numberField("dnsMode", WireGuardBean::dnsMode),
         textField("importedDnsServers", WireGuardBean::importedDnsServers),
         textField("importedDnsDomains", WireGuardBean::importedDnsDomains),
-        textField("customDnsServers", WireGuardBean::customDnsServers),
-        textField("customDnsDomains", WireGuardBean::customDnsDomains),
+        textField("customDnsServers", WireGuardBean::customDnsServers, lines = 2),
+        textField("customDnsDomains", WireGuardBean::customDnsDomains, lines = 2),
     )
 
     override val customRows = setOf(WireGuardStatusLoader.STATUS)
 
     @Composable
-    override fun CustomRow(item: SettingItem, values: Map<String, String>) = status.StatusRow(item, editingId)
+    override fun CustomRow(item: SettingItem, values: Map<String, String>) = status.StatusRow(item, editingId, enabled = !saveRunning)
 
     override fun problem(key: String, values: Map<String, String>) = wireGuardProblem(key, values)
 

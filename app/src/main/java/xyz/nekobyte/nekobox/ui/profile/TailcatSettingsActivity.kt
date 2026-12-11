@@ -31,7 +31,6 @@ import xyz.nekobyte.nekobox.database.ProfileManager
 import xyz.nekobyte.nekobox.fmt.tailcat.TailcatBean
 import xyz.nekobyte.nekobox.fmt.tailcat.TailcatConfig
 import xyz.nekobyte.nekobox.fmt.tailcat.TailcatTools
-import xyz.nekobyte.nekobox.ktx.onMainDispatcher
 import xyz.nekobyte.nekobox.ui.AppPickerActivity
 import xyz.nekobyte.nekobox.ui.RouteSettingsActivity
 import xyz.nekobyte.nekobox.ui.SettingItem
@@ -82,12 +81,15 @@ class TailcatSettingsActivity : ProfileEditorActivity<TailcatBean>(R.xml.tailcat
 
     override fun onCreate(savedInstanceState: Bundle?) {
         openedAs = savedInstanceState?.getByteArray(OPENED_AS)
+        exitRuleAfterSave = savedInstanceState?.getBoolean(EXIT_RULE_AFTER_SAVE) == true
         super.onCreate(savedInstanceState)
     }
 
     override fun onSaveInstanceState(outState: Bundle) {
         super.onSaveInstanceState(outState)
         openedAs?.let { outState.putByteArray(OPENED_AS, it) }
+        // A save under way that the exit rule asked for opens the rule from the rebuilt screen.
+        outState.putBoolean(EXIT_RULE_AFTER_SAVE, exitRuleAfterSave)
     }
 
     // Restored after the end of the process, the form keeps the settings it was first filled from.
@@ -112,23 +114,23 @@ class TailcatSettingsActivity : ProfileEditorActivity<TailcatBean>(R.xml.tailcat
         val opened = openedAs ?: return update(kind, values, original, fields)
         val stored = ProfileDatabase.proxyDao.getById(editingId)?.requireBean() as? TailcatBean
         val edited = (stored?.clone() ?: createBean()).apply { for (field in fields) values[field.key]?.let { field.write(this, it) } }
-        if (!ProfileManager.updateTailcatIfUnchanged(editingId, opened, edited)) {
-            onMainDispatcher {
-                exitRuleAfterSave = false
-                Toast.makeText(NekoBox.application, R.string.tailcat_changed_meanwhile, Toast.LENGTH_LONG).show()
-                startActivity(Intent(intent))
-            }
-        }
-        return null
+        // Changed meanwhile (an app revoked through the API, a subscription refresh): nothing is written, and the editor
+        // stays to say so.
+        return if (ProfileManager.updateTailcatIfUnchanged(editingId, opened, edited)) null else getString(R.string.tailcat_changed_meanwhile)
     }
 
-    override fun saved() {
-        if (DataStore.serviceState.started) Toast.makeText(NekoBox.application, R.string.tailcat_reload, Toast.LENGTH_LONG).show()
+    override fun saved(changed: Boolean) {
+        if (changed && DataStore.serviceState.started) Toast.makeText(NekoBox.application, R.string.tailcat_reload, Toast.LENGTH_LONG).show()
         if (exitRuleAfterSave) startActivity(Intent(this, RouteSettingsActivity::class.java).putExtra(RouteSettingsActivity.EXTRA_TAILCAT_EXIT, editingId))
     }
 
+    override fun saveRefused() {
+        exitRuleAfterSave = false
+    }
+
+    // Picked apps that come back before a rebuilt editor's draft shows are taken once it does.
     private val pickApps = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
-        if (result.resultCode == RESULT_OK) result.data?.getStringExtra(AppPickerActivity.EXTRA_PACKAGES)?.let { edit(APPS, it) }
+        if (result.resultCode == RESULT_OK) result.data?.getStringExtra(AppPickerActivity.EXTRA_PACKAGES)?.let { whenShown { edit(APPS, it) } }
     }
 
     @Composable
@@ -150,6 +152,7 @@ class TailcatSettingsActivity : ProfileEditorActivity<TailcatBean>(R.xml.tailcat
                     error = errorOf(key, values),
                     secret = true,
                     revealable = false,
+                    enabled = !saveRunning,
                 )
             }
 
@@ -157,7 +160,7 @@ class TailcatSettingsActivity : ProfileEditorActivity<TailcatBean>(R.xml.tailcat
                 val packages = values[APPS].orEmpty()
                 var summary by remember { mutableStateOf("") }
                 LaunchedEffect(packages) { summary = withContext(Dispatchers.Default) { appsSummary(this@TailcatSettingsActivity, packages.split('\n').filter { it.isNotBlank() }) } }
-                EditorRow(item.title, summary, { pickApps.launch(AppPickerActivity.intent(this, packages, appsOnly = true)) }, modifier)
+                EditorRow(item.title, summary, { pickApps.launch(AppPickerActivity.intent(this, packages, appsOnly = true)) }.takeUnless { saveRunning }, modifier)
             }
 
             KEY -> {
@@ -165,7 +168,7 @@ class TailcatSettingsActivity : ProfileEditorActivity<TailcatBean>(R.xml.tailcat
                 EditorRow(
                     stringResource(if (shown.isEmpty()) R.string.tailcat_key_create else R.string.tailcat_key),
                     if (shown.isEmpty()) stringResource(R.string.tailcat_key_create_sum) else stringResource(R.string.tailcat_key_sum, shown),
-                    { if (shown.isEmpty()) createKey() else copyKey(shown) }.takeUnless { creatingKey },
+                    { if (shown.isEmpty()) createKey() else copyKey(shown) }.takeUnless { creatingKey || saveRunning },
                     modifier,
                 )
                 (errorOf(PRIVATE_KEY, values) ?: errorOf(PUBLIC_KEY, values))?.let {
@@ -173,9 +176,9 @@ class TailcatSettingsActivity : ProfileEditorActivity<TailcatBean>(R.xml.tailcat
                 }
             }
 
-            KEY_REMOVE -> EditorRow(item.title, "", ::askToRemoveKey, modifier)
+            KEY_REMOVE -> EditorRow(item.title, "", ::askToRemoveKey.takeUnless { saveRunning }, modifier)
 
-            EXIT_RULE -> EditorRow(item.title, "", ::openExitRule, modifier)
+            EXIT_RULE -> EditorRow(item.title, "", ::openExitRule.takeUnless { saveRunning }, modifier)
         }
     }
 
@@ -185,6 +188,8 @@ class TailcatSettingsActivity : ProfileEditorActivity<TailcatBean>(R.xml.tailcat
     private fun openExitRule() {
         exitRuleAfterSave = true
         save()
+        // Refused before it started (an error on the form): the rule does not open later on another save.
+        if (!saveRunning) exitRuleAfterSave = false
     }
 
     private fun askToRemoveKey() {
@@ -223,6 +228,7 @@ class TailcatSettingsActivity : ProfileEditorActivity<TailcatBean>(R.xml.tailcat
 
     companion object {
         private const val OPENED_AS = "tailcatOpenedAs"
+        private const val EXIT_RULE_AFTER_SAVE = "tailcatExitRuleAfterSave"
         private const val ADDRESS = "address"
         private const val APPS = "apps"
         private const val PRIVATE_KEY = "clientPrivateKey"

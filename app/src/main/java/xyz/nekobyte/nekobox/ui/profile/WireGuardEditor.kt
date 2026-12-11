@@ -16,7 +16,7 @@ internal val wireGuardRanges = mapOf("persistentKeepalive" to 0..65535, "serverP
 /** What is wrong with the row [key] of a WireGuard or AmneziaWG form holding [values], or null. */
 internal fun wireGuardProblem(key: String, values: Map<String, String>): String? {
     val range = wireGuardRanges[key] ?: return null
-    val number = values[key].orEmpty().trim()
-    if (number.isEmpty() || number.toIntOrNull() in range) return null
+    // Left empty, it is refused too, as main refused it.
+    if (values[key].orEmpty().trim().toIntOrNull() in range) return null
     return app.getString(R.string.wireguard_number_out_of_range, range.first, range.last)
 }

@@ -22,6 +22,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
@@ -37,6 +38,7 @@ import kotlinx.coroutines.DelicateCoroutinesApi
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.GlobalScope
 import kotlinx.coroutines.async
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import xyz.nekobyte.nekobox.GroupType
@@ -83,6 +85,9 @@ enum class FieldKind {
 
     /** Up to five digits, no sign; anything else typed is dropped. */
     DIGITS,
+
+    /** A whole number from 0, digits only, of any length an Int holds; anything else typed is dropped. */
+    UNSIGNED,
 }
 
 /**
@@ -105,10 +110,15 @@ class ProfileField<in B : AbstractBean>(
         FieldKind.NUMBER -> text.isBlank() || text.trim().toIntOrNull() != null
         FieldKind.PORT -> text.trim().toIntOrNull() in 1..65535
         FieldKind.DIGITS -> text.isBlank() || text.trim().matches(Regex("\\d{1,5}"))
+        FieldKind.UNSIGNED -> text.isBlank() || (text.trim().all(Char::isDigit) && text.trim().toIntOrNull() != null)
     }
 
     /** [text] as typed, kept to what the field takes. */
-    fun typed(text: String) = if (kind == FieldKind.DIGITS) text.filter(Char::isDigit).take(5) else text
+    fun typed(text: String) = when (kind) {
+        FieldKind.DIGITS -> text.filter(Char::isDigit).take(5)
+        FieldKind.UNSIGNED -> text.filter(Char::isDigit)
+        else -> text
+    }
 
     /** Whether [a] and [b] store the same: a number typed with a leading zero is the number. */
     fun same(a: String?, b: String?): Boolean {
@@ -121,7 +131,8 @@ class ProfileField<in B : AbstractBean>(
 
 fun <B : AbstractBean> textField(key: String, property: KMutableProperty1<B, String?>, secret: Boolean = false, lines: Int = 1, concealed: Boolean = false) = ProfileField<B>(key, { property.get(it).orEmpty() }, { bean, text -> property.set(bean, text) }, secret = secret || concealed, lines = lines, concealed = concealed)
 
-fun <B : AbstractBean> numberField(key: String, property: KMutableProperty1<B, Int?>, kind: FieldKind = FieldKind.NUMBER) = ProfileField<B>(key, { property.get(it)?.toString().orEmpty() }, { bean, text -> property.set(bean, text.trim().toIntOrNull() ?: 0) }, kind)
+/** A number field; left empty, it stores [blank] (a field's default where the profile has one). */
+fun <B : AbstractBean> numberField(key: String, property: KMutableProperty1<B, Int?>, kind: FieldKind = FieldKind.NUMBER, blank: Int = 0) = ProfileField<B>(key, { property.get(it)?.toString().orEmpty() }, { bean, text -> property.set(bean, text.trim().toIntOrNull() ?: blank) }, kind)
 
 fun <B : AbstractBean> switchField(key: String, property: KMutableProperty1<B, Boolean?>) = ProfileField<B>(key, { (property.get(it) == true).toString() }, { bean, text -> property.set(bean, text.toBoolean()) })
 
@@ -203,8 +214,11 @@ abstract class ProfileEditorActivity<B : AbstractBean>(@XmlRes private val schem
     /** The profile is read, [bean] stored or new; on the main thread, before its draft shows. */
     open fun loaded(bean: B) {}
 
-    /** The profile was saved; on the main thread, before the editor closes. */
-    open fun saved() {}
+    /** The profile was saved, [changed] when it wrote something; on the main thread, before the editor closes. */
+    open fun saved(changed: Boolean) {}
+
+    /** The save was refused, said with a message; on the main thread, the editor staying open. */
+    open fun saveRefused() {}
 
     /** The Tailscale node this editor loaded, as it was then; null for any other profile. Delete removes only it. */
     open val tailscaleTarget: TailscaleTarget? get() = null
@@ -217,6 +231,24 @@ abstract class ProfileEditorActivity<B : AbstractBean>(@XmlRes private val schem
 
     /** Whether an action on the stored profile is under way, which then offers no Delete. */
     protected var busy by mutableStateOf(false)
+
+    /** Whether the row [key] takes edits while the form holds [values]; one that does not still shows its value. */
+    open fun editable(key: String, values: Map<String, String>) = true
+
+    /** Whether a save is under way: rows and actions the editor draws take nothing meanwhile. */
+    val saveRunning get() = saving
+
+    /** Whether the draft's [key] differs from the profile as read. */
+    fun edited(key: String) = draft?.get(key) != original[key]
+
+    /** Runs [action] on the main thread once the draft shows: a child's answer that comes before it is not lost. */
+    fun whenShown(action: () -> Unit) {
+        if (draft != null) return action()
+        lifecycleScope.launch {
+            snapshotFlow { draft }.first { it != null }
+            action()
+        }
+    }
 
     /** The stored profile being edited; 0 for a new one. */
     protected val editingId by lazy { intent.getLongExtra(ProfileSettingsActivity.EXTRA_PROFILE_ID, 0L) }
@@ -328,7 +360,8 @@ abstract class ProfileEditorActivity<B : AbstractBean>(@XmlRes private val schem
                 Held(
                     restoredOriginal + coupled.associateWith { read.getValue(it) },
                     restoredDraft + coupled.associateWith { read.getValue(it) },
-                    (lost intersect (schema.mapNotNull { it.key } + customKeys).toSet()) + coupled,
+                    // Every bound field, also one no row shows (a Tailcat key pair), keeps its mark.
+                    (lost intersect boundFields.map { it.key }.toSet()) + coupled,
                 )
             }
             return
@@ -582,7 +615,7 @@ abstract class ProfileEditorActivity<B : AbstractBean>(@XmlRes private val schem
             key(rowKey) {
                 when (item.kind) {
                     SettingKind.SWITCH -> {
-                        EditorSwitch(title, value.toBoolean(), { edit(rowKey, it.toString()) }, Modifier.testTag(rowKey), enabled = !saving)
+                        EditorSwitch(title, value.toBoolean(), { edit(rowKey, it.toString()) }, Modifier.testTag(rowKey), enabled = !saving && editable(rowKey, values))
                         item.summary?.let { EditorNote(it) }
                         NotKept(rowKey)
                     }
@@ -608,7 +641,7 @@ abstract class ProfileEditorActivity<B : AbstractBean>(@XmlRes private val schem
                         lines = field.lines,
                         keyboardType = if (field.kind == FieldKind.TEXT) KeyboardType.Text else KeyboardType.Number,
                         readOnly = !item.enabled,
-                        enabled = !saving,
+                        enabled = !saving && editable(rowKey, values),
                         secret = field.secret,
                         revealable = !field.concealed,
                     )
@@ -765,10 +798,11 @@ abstract class ProfileEditorActivity<B : AbstractBean>(@XmlRes private val schem
             val refusal = write.await()
             synchronized(saves) { saves.remove(openKey) }
             if (refusal == null) {
-                saved()
+                saved(editingId == 0L || draft != original)
                 return@launch finish()
             }
             saving = false
+            saveRefused()
             snackbar(refusal).show()
         }
     }

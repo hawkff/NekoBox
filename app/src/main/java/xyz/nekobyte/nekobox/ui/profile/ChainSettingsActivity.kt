@@ -136,15 +136,15 @@ class ChainSettingsActivity : ProfileEditorActivity<ChainBean>(R.xml.name_prefer
     fun hops() = ids(value(HOPS).orEmpty())
 
     /** Moves the hop at [from] to [to], places in the list from 0. */
-    fun moveHop(from: Int, to: Int) = setHops(hops().toMutableList().apply { add(to, removeAt(from)) })
+    fun moveHop(from: Int, to: Int) = if (saveRunning) Unit else setHops(hops().toMutableList().apply { add(to, removeAt(from)) })
 
-    fun removeHop(index: Int) = setHops(hops().toMutableList().apply { removeAt(index) })
+    fun removeHop(index: Int) = if (saveRunning) Unit else setHops(hops().toMutableList().apply { removeAt(index) })
 
     private fun setHops(hops: List<Long>) = edit(HOPS, hops.joinToString(","))
 
     // Picks a profile to add as a hop ([place] 0), or to take the hop's place at [place], from 1.
     private fun pick(place: Int, selected: ProxyEntity? = null) {
-        if (!ready) return
+        if (!ready || saveRunning) return
         replacing = place
         selectProfileForAdd.launch(Intent(this, ProfileSelectActivity::class.java).apply { selected?.let { putExtra(ProfileSelectActivity.EXTRA_SELECTED, it) } })
     }
@@ -244,14 +244,7 @@ class ChainSettingsActivity : ProfileEditorActivity<ChainBean>(R.xml.name_prefer
         registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { (resultCode, data) ->
             if (resultCode != Activity.RESULT_OK) return@registerForActivityResult
             val id = data?.getLongExtra(ProfileSelectActivity.EXTRA_PROFILE_ID, 0L) ?: return@registerForActivityResult
-            if (ready) {
-                picked(id)
-            } else {
-                lifecycleScope.launch {
-                    snapshotFlow { ready }.first { it }
-                    picked(id)
-                }
-            }
+            whenShown { picked(id) }
         }
 
     private fun picked(id: Long) {

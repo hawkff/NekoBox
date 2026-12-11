@@ -272,6 +272,33 @@ class ProfileEditorsDeviceTest {
         }
     }
 
+    // The code editor keeps its document across a rotation, so Undo still takes back what was typed before it.
+    @Test
+    fun theCodeEditorKeepsItsUndoAcrossARotation() {
+        DataStore.profileCacheStore.putString(Key.SERVER_CONFIG, "{}")
+        ActivityScenario.launch<ConfigEditActivity>(Intent(context, ConfigEditActivity::class.java).putExtra("key", Key.SERVER_CONFIG)).use { scenario ->
+            compose.onNodeWithTag(ConfigEditActivity.CONFIG_EDITOR).assertExists()
+            scenario.onActivity { codeEditor(it).insertText("\"typed\"", 7) }
+            scenario.recreate()
+            compose.onNodeWithTag(ConfigEditActivity.CONFIG_EDITOR).assertExists()
+            var text = ""
+            scenario.onActivity {
+                val editor = codeEditor(it)
+                text = editor.text.toString()
+                editor.undo()
+            }
+            assertTrue(text, text.contains("typed"))
+            scenario.onActivity { assertFalse(codeEditor(it).text.toString().contains("typed")) }
+        }
+    }
+
+    // The Sora view inside the Compose screen.
+    private fun codeEditor(activity: android.app.Activity): io.github.rosemoe.sora.widget.CodeEditor {
+        fun find(view: android.view.View): io.github.rosemoe.sora.widget.CodeEditor? = view as? io.github.rosemoe.sora.widget.CodeEditor
+            ?: (view as? android.view.ViewGroup)?.let { group -> (0 until group.childCount).firstNotNullOfOrNull { find(group.getChildAt(it)) } }
+        return checkNotNull(find(activity.window.decorView))
+    }
+
     private fun look(theme: Int, night: Int, materialYou: Boolean, glass: Boolean) {
         DataStore.appTheme = theme
         DataStore.nightTheme = night

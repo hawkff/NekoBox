@@ -11,4 +11,5 @@
     <string name="chain_hop_replace">Заменить</string>
     <string name="chain_hop_remove">Убрать из цепочки</string>
     <string name="chain_hops">Звенья</string>
+    <string name="tailscale_amnezia_wg_unreadable">Эти настройки AmneziaWG не читаются как JSON, который выводит tailscale awg get</string>
 </resources>

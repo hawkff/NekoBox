@@ -46,6 +46,7 @@ import androidx.lifecycle.ViewModel
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import io.github.rosemoe.sora.event.ContentChangeEvent
 import io.github.rosemoe.sora.langs.textmate.TextMateLanguage
+import io.github.rosemoe.sora.text.Content
 import io.github.rosemoe.sora.widget.CodeEditor
 import io.github.rosemoe.sora.widget.subscribeAlways
 import org.json.JSONObject
@@ -69,9 +70,10 @@ import xyz.nekobyte.nekobox.utils.Theme
  */
 class ConfigEditActivity : ThemedActivity() {
 
-    /** The text being edited and whether it changed, kept across a recreation in this process; never saved state. */
+    /** The document being edited and whether it changed, kept across a recreation in this process; never saved state. */
     class Draft : ViewModel() {
-        var text: String? = null
+        // The document itself, with its undo history; the configuration can hold passwords, so it is never parceled.
+        var content: Content? = null
         var dirty = false
     }
 
@@ -126,7 +128,6 @@ class ConfigEditActivity : ThemedActivity() {
     override fun onSaveInstanceState(outState: Bundle) {
         super.onSaveInstanceState(outState)
         outState.putString(DRAFT_STORE, DataStore.profileCacheStoreId)
-        editor?.let { draft.text = it.text.toString() }
     }
 
     @Composable
@@ -161,13 +162,20 @@ class ConfigEditActivity : ThemedActivity() {
         isWordwrap = false
         TextMateSetup.applyTheme(this, Theme.usingNightMode())
         setEditorLanguage(TextMateLanguage.create(TextMateSetup.SCOPE_JSON, true))
-        setText(
-            draft.text ?: if (useConfigStore) {
-                DataStore.configurationStore.getString(key)
-            } else {
-                DataStore.profileCacheStore.getString(key)
-            } ?: "",
-        )
+        // Rebuilt in this process, the editor goes on with the same document, so Undo still reaches what was typed before.
+        val kept = draft.content
+        if (kept != null) {
+            setText(kept, true, null)
+        } else {
+            setText(
+                if (useConfigStore) {
+                    DataStore.configurationStore.getString(key)
+                } else {
+                    DataStore.profileCacheStore.getString(key)
+                } ?: "",
+            )
+        }
+        draft.content = text
         subscribeAlways<ContentChangeEvent> {
             if (!dirty) {
                 dirty = true
@@ -186,20 +194,27 @@ class ConfigEditActivity : ThemedActivity() {
             Row(Modifier.weight(1f).horizontalScroll(rememberScrollState())) {
                 for (char in "{},:_\"".map(Char::toString)) {
                     Box(
-                        Modifier.size(36.dp, 48.dp).clickable(role = Role.Button) { editor?.insertText(char, char.length) }.semantics { contentDescription = char },
+                        Modifier.size(48.dp).clickable(role = Role.Button) { editor?.insertText(char, char.length) }.semantics { contentDescription = char },
                         contentAlignment = Alignment.Center,
                     ) { Text(char, color = on, fontSize = 16.sp, fontFamily = FontFamily.Monospace) }
                 }
             }
             Tool(R.drawable.ic_undo, R.string.undo) { editor?.takeIf { it.canUndo() }?.undo() }
             Tool(R.drawable.ic_redo, R.string.redo) { editor?.takeIf { it.canRedo() }?.redo() }
-            Tool(R.drawable.ic_format_align_left, R.string.format) { formatText()?.let { editor?.setText(it) } }
+            Tool(R.drawable.ic_format_align_left, R.string.format) {
+                formatText()?.let { formatted ->
+                    editor?.let {
+                        it.setText(formatted)
+                        draft.content = it.text
+                    }
+                }
+            }
         }
     }
 
     @Composable
     private fun Tool(icon: Int, description: Int, onClick: () -> Unit) {
-        Box(Modifier.size(36.dp, 48.dp).clickable(role = Role.Button) { runCatching(onClick) }, contentAlignment = Alignment.Center) {
+        Box(Modifier.size(48.dp).clickable(role = Role.Button) { runCatching(onClick) }, contentAlignment = Alignment.Center) {
             Icon(painterResource(icon), stringResource(description), Modifier.size(24.dp), MaterialTheme.colorScheme.onPrimary)
         }
     }

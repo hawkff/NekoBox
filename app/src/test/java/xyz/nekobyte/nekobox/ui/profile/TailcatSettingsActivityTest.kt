@@ -191,7 +191,8 @@ class TailcatSettingsActivityTest {
         runBlocking(Dispatchers.IO) { ProfileManager.updateBean(mac.id, revoked) }
         controller.get().edit("name", "Mac 2")
         save()
-        await("the editor to open again") { controller.get().isFinishing }
+        awaitSnackbar(app.getString(R.string.tailcat_changed_meanwhile))
+        assertFalse(controller.get().isFinishing)
         val bean = tailcatProfiles().single().requireBean() as TailcatBean
         assertEquals(listOf("test.ssh"), bean.apps)
         assertEquals("Mac", bean.name)

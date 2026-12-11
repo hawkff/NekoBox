@@ -22,25 +22,25 @@ class AmneziaWGSettingsActivity : ProfileEditorActivity<AmneziaWGBean>(R.xml.amn
         textField("privateKey", AmneziaWGBean::privateKey, secret = true),
         textField("peerPublicKey", AmneziaWGBean::peerPublicKey),
         textField("peerPreSharedKey", AmneziaWGBean::peerPreSharedKey, secret = true),
-        numberField("mtu", AmneziaWGBean::mtu, FieldKind.DIGITS),
+        numberField("mtu", AmneziaWGBean::mtu, FieldKind.UNSIGNED),
         textField("reserved", AmneziaWGBean::reserved),
-        textField("allowedIPs", AmneziaWGBean::allowedIPs),
-        numberField("persistentKeepalive", AmneziaWGBean::persistentKeepalive, FieldKind.DIGITS),
+        textField("allowedIPs", AmneziaWGBean::allowedIPs, lines = 2),
+        numberField("persistentKeepalive", AmneziaWGBean::persistentKeepalive, FieldKind.UNSIGNED),
         // The other peers' text holds their pre-shared keys.
         textField("extraPeers", AmneziaWGBean::extraPeers, secret = true, lines = 3),
-        numberField("serverPeerPosition", AmneziaWGBean::serverPeerPosition, FieldKind.DIGITS),
+        numberField("serverPeerPosition", AmneziaWGBean::serverPeerPosition, FieldKind.UNSIGNED),
         numberField("dnsMode", AmneziaWGBean::dnsMode),
         textField("importedDnsServers", AmneziaWGBean::importedDnsServers),
         textField("importedDnsDomains", AmneziaWGBean::importedDnsDomains),
-        textField("customDnsServers", AmneziaWGBean::customDnsServers),
-        textField("customDnsDomains", AmneziaWGBean::customDnsDomains),
-        numberField("jc", AmneziaWGBean::jc, FieldKind.DIGITS),
-        numberField("jmin", AmneziaWGBean::jmin, FieldKind.DIGITS),
-        numberField("jmax", AmneziaWGBean::jmax, FieldKind.DIGITS),
-        numberField("s1", AmneziaWGBean::s1, FieldKind.DIGITS),
-        numberField("s2", AmneziaWGBean::s2, FieldKind.DIGITS),
-        numberField("s3", AmneziaWGBean::s3, FieldKind.DIGITS),
-        numberField("s4", AmneziaWGBean::s4, FieldKind.DIGITS),
+        textField("customDnsServers", AmneziaWGBean::customDnsServers, lines = 2),
+        textField("customDnsDomains", AmneziaWGBean::customDnsDomains, lines = 2),
+        numberField("jc", AmneziaWGBean::jc, FieldKind.UNSIGNED),
+        numberField("jmin", AmneziaWGBean::jmin, FieldKind.UNSIGNED),
+        numberField("jmax", AmneziaWGBean::jmax, FieldKind.UNSIGNED),
+        numberField("s1", AmneziaWGBean::s1, FieldKind.UNSIGNED),
+        numberField("s2", AmneziaWGBean::s2, FieldKind.UNSIGNED),
+        numberField("s3", AmneziaWGBean::s3, FieldKind.UNSIGNED),
+        numberField("s4", AmneziaWGBean::s4, FieldKind.UNSIGNED),
         textField("h1", AmneziaWGBean::h1),
         textField("h2", AmneziaWGBean::h2),
         textField("h3", AmneziaWGBean::h3),
@@ -64,7 +64,7 @@ class AmneziaWGSettingsActivity : ProfileEditorActivity<AmneziaWGBean>(R.xml.amn
     override val customRows = setOf(WireGuardStatusLoader.STATUS)
 
     @Composable
-    override fun CustomRow(item: SettingItem, values: Map<String, String>) = status.StatusRow(item, editingId)
+    override fun CustomRow(item: SettingItem, values: Map<String, String>) = status.StatusRow(item, editingId, enabled = !saveRunning)
 
     override fun problem(key: String, values: Map<String, String>) = wireGuardProblem(key, values)
 

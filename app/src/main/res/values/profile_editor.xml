@@ -11,4 +11,5 @@
     <string name="chain_hop_replace">Replace</string>
     <string name="chain_hop_remove">Remove from the chain</string>
     <string name="chain_hops">Hops</string>
+    <string name="tailscale_amnezia_wg_unreadable">These AmneziaWG settings do not read as the JSON tailscale awg get prints</string>
 </resources>

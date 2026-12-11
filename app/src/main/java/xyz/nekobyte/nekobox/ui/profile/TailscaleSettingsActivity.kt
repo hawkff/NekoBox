@@ -75,7 +75,8 @@ class TailscaleSettingsActivity :
         textField("authKey", TailscaleBean::authKey, secret = true),
         textField("controlUrl", TailscaleBean::controlUrl),
         textField("hostname", TailscaleBean::hostname),
-        textField("amneziaWG", TailscaleBean::amneziaWG),
+        // Its JSON can carry a header protection key.
+        textField("amneziaWG", TailscaleBean::amneziaWG, secret = true, lines = 3),
         textField(EXIT_NODE, TailscaleBean::exitNode),
         switchField("exitNodeAllowLanAccess", TailscaleBean::exitNodeAllowLanAccess),
         switchField("acceptRoutes", TailscaleBean::acceptRoutes),
@@ -90,7 +91,8 @@ class TailscaleSettingsActivity :
     override val customRows = setOf("tailscaleStatus", "resetIdentity", "exitNodePicker")
 
     override fun problem(key: String, values: Map<String, String>) = if (key == "amneziaWG") {
-        runCatching { TailscaleAmneziaWG.parse(values[key].orEmpty()) }.exceptionOrNull()?.let { getString(R.string.tailscale_amnezia_wg_invalid, it.readableMessage) }
+        // The parser's message can quote the input, a secret: the error says only that it does not read.
+        runCatching { TailscaleAmneziaWG.parse(values[key].orEmpty()) }.exceptionOrNull()?.let { getString(R.string.tailscale_amnezia_wg_unreadable) }
     } else {
         null
     }
@@ -193,6 +195,8 @@ class TailscaleSettingsActivity :
                 runCatching { ProfileDatabase.proxyDao.getById(editingId) }.getOrNull()
             } ?: return@launch
             val old = baseline ?: return@launch
+            // An exit edited here keeps the baseline it was edited from: a save then refuses a change made meanwhile.
+            if (edited(EXIT_NODE)) return@launch
             val refreshed = old.refreshed(current.uuid, current.tailscaleBean?.exitNode.orEmpty())
             if (old == refreshed) return@launch
             baseline = refreshed
@@ -205,11 +209,19 @@ class TailscaleSettingsActivity :
     override suspend fun updateStored(kind: String, values: Map<String, String>, original: Map<String, String>, fields: List<ProfileField<TailscaleBean>>): String? = saveMutex.withLock {
         try {
             val (node, expected) = onMainDispatcher { checkNotNull(editor.target) to checkNotNull(baseline) }
-            val stored = withContext(Dispatchers.IO) { checkNotNull(ProfileDatabase.proxyDao.getById(editingId)).requireBean() as TailscaleBean }
-            val proposed = stored.clone().apply { for (field in fields) values[field.key]?.let { field.write(this, it) } }
             val exitEdited = values[EXIT_NODE] != original[EXIT_NODE]
+            // Only what the form changed goes over the node as stored now, in the leased save's transaction; a setting
+            // changed both here and there to different values refuses the save.
+            val changed = fields.filter { !it.same(values[it.key], original[it.key]) }
             val saved = withContext(Dispatchers.IO) {
-                ProfileManager.saveTailscaleNode(node, expected.exit, proposed, exitEdited)
+                ProfileManager.saveTailscaleNode(node, expected.exit, exitEdited) { current ->
+                    val there = fields.associate { it.key to it.read(current) }
+                    if (changed.any { !it.same(there[it.key], original[it.key]) && !it.same(there[it.key], values[it.key]) }) {
+                        null
+                    } else {
+                        current.clone().apply { for (field in changed) field.write(this, values.getValue(field.key)) }
+                    }
+                }
             }
             if (editingId == DataStore.selectedProxy) NekoBox.stopService()
             ProfileManager.postUpdate(saved)
@@ -251,13 +263,13 @@ class TailscaleSettingsActivity :
         val stored = editingId != 0L
         val modifier = Modifier.padding(top = 8.dp).testTag(key.orEmpty())
         when (key) {
-            "tailscaleStatus" -> EditorRow(item.title, item.summary.orEmpty(), ::openStatus, modifier)
+            "tailscaleStatus" -> EditorRow(item.title, item.summary.orEmpty(), ::openStatus.takeUnless { saveRunning }, modifier)
 
             // The node identity lives under the profile id, so a profile that has not been saved yet has nothing to reset;
             // while a reset or a deletion is under way, it is not offered.
-            "resetIdentity" -> if (stored) EditorRow(item.title, item.summary.orEmpty(), ::askToResetIdentity.takeUnless { busy }, modifier)
+            "resetIdentity" -> if (stored) EditorRow(item.title, item.summary.orEmpty(), ::askToResetIdentity.takeUnless { busy || saveRunning }, modifier)
 
-            "exitNodePicker" -> EditorRow(item.title, item.summary.orEmpty(), ::pickExitNode, modifier)
+            "exitNodePicker" -> EditorRow(item.title, item.summary.orEmpty(), ::pickExitNode.takeUnless { saveRunning }, modifier)
         }
     }
 

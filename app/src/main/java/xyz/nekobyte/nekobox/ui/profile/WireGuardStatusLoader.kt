@@ -51,8 +51,8 @@ internal class WireGuardStatusLoader(private val activity: AppCompatActivity) :
 
     /** The form's status row, [item], for the stored profile [profileId] only (0 for a new one). */
     @Composable
-    fun StatusRow(item: SettingItem, profileId: Long) {
-        if (profileId != 0L) EditorRow(item.title, item.summary.orEmpty(), { show(profileId) }, Modifier.padding(top = 8.dp).testTag(STATUS))
+    fun StatusRow(item: SettingItem, profileId: Long, enabled: Boolean) {
+        if (profileId != 0L) EditorRow(item.title, item.summary.orEmpty(), { show(profileId) }.takeIf { enabled }, Modifier.padding(top = 8.dp).testTag(STATUS))
     }
 
     private fun show(profileId: Long) {

@@ -379,6 +379,9 @@ object ProfileManager {
      */
     fun saveTailscaleNode(target: TailscaleTarget, expectedExit: String, proposed: TailscaleBean, exitEdited: Boolean): ProxyEntity = acquireTailscaleState(listOf(target.id)).use { TailscaleProfileStore.saveEditor(target, expectedExit, proposed, exitEdited) }
 
+    /** As above, the bean made by [merge] from the node as stored now, under the lease and in the save's transaction. */
+    fun saveTailscaleNode(target: TailscaleTarget, expectedExit: String, exitEdited: Boolean, merge: (TailscaleBean) -> TailscaleBean?): ProxyEntity = acquireTailscaleState(listOf(target.id)).use { TailscaleProfileStore.saveEditor(target, expectedExit, exitEdited, merge) }
+
     /**
      * Deletes the Tailcat profile [id] while it is still in [groupId] and as [approved] (its settings' digest) was shown,
      * in one transaction: a restore or an edit meanwhile, which can put another profile under the id, is never deleted.
