@@ -269,7 +269,7 @@ private fun PartsTable(rows: List<Pair<String, String>>, modifier: Modifier = Mo
 
 private const val SOURCE = "https://github.com/hawkff/NekoBox"
 
-private fun appVersion() = "${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})"
+private fun appVersion() = "${NekoBox.appVersionNameForDisplay} (${BuildConfig.VERSION_CODE})"
 
 /** A new bug report with the form's version and device fields filled in. */
 fun bugReportLink(appVersion: String, androidVersion: String, device: String): String = newIssue("bug_report.yml")
