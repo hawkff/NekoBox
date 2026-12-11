@@ -1,5 +1,6 @@
 package xyz.nekobyte.nekobox.ui.profile
 
+import android.app.Activity
 import android.app.Application
 import android.content.ComponentName
 import android.content.Intent
@@ -40,6 +41,7 @@ import org.robolectric.Shadows.shadowOf
 import org.robolectric.android.controller.ActivityController
 import org.robolectric.annotation.Config
 import xyz.nekobyte.nekobox.R
+import xyz.nekobyte.nekobox.database.DataStore
 import xyz.nekobyte.nekobox.database.ProfileDatabase
 import xyz.nekobyte.nekobox.database.ProxyEntity
 import xyz.nekobyte.nekobox.database.ProxyGroup
@@ -592,6 +594,46 @@ class ProfileEditorsTest {
         save()
         awaitConflict(editor)
         assertArrayEquals(before, bytes(ssh))
+    }
+
+    // A profile stored the way the form would not make it (a Snell v2 with UDP, as an import can bring) keeps what this
+    // editor did not change: a save of its custom JSON alone, or of a rename, leaves version 2 and UDP as they are.
+    @Test
+    fun aStoredMismatchStaysWhenOtherSettingsAreSaved() {
+        fun imported() = store(
+            SnellBean().apply {
+                initializeDefaultValues()
+                name = "Imported"
+                version = 2
+                network = "udp"
+            },
+        )
+        val json = imported()
+        var editor = open(SnellSettingsActivity::class.java, json)
+        compose.onNode(hasContentDescription(app.getString(R.string.more_options)) and hasClickAction()).performClick()
+        compose.onNode(hasText(app.getString(R.string.custom_outbound_json)) and hasClickAction()).performClick()
+        var request: Int? = null
+        val deadline = System.currentTimeMillis() + 10_000
+        while (request == null) {
+            check(System.currentTimeMillis() < deadline) { "the code editor never opened" }
+            shadowOf(Looper.getMainLooper()).idle()
+            request = shadowOf(editor).nextStartedActivityForResult?.requestCode
+        }
+        DataStore.serverCustomOutbound = "{\"tag\":\"json-only\"}"
+        editor.activityResultRegistry.dispatchResult(request, Activity.RESULT_OK, Intent())
+        idle()
+        save()
+        await("the JSON save") { editor.isFinishing }
+        var stored = bean(json) as SnellBean
+        assertEquals(listOf("2", "udp", "{\"tag\":\"json-only\"}"), listOf(stored.version.toString(), stored.network, stored.customOutboundJson))
+
+        val renamed = imported()
+        editor = open(SnellSettingsActivity::class.java, renamed)
+        compose.onNode(nameField).performTextReplacement("Renamed")
+        save()
+        await("the rename") { editor.isFinishing }
+        stored = bean(renamed) as SnellBean
+        assertEquals(listOf("Renamed", "2", "udp"), listOf(stored.name, stored.version.toString(), stored.network))
     }
 
     // A new profile shows the schema's mKCP multiplier, 20, and is not changed by it: leaving asks nothing.

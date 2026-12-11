@@ -161,6 +161,16 @@ abstract class ProfileEditorActivity<B : AbstractBean>(@XmlRes private val schem
     /** [values] after an edit, with what depends on the edited field brought in line. */
     open fun adjust(values: Map<String, String>) = values
 
+    /**
+     * [changes] over [base], with what [adjust] changes because of them: a field it would change in [base] alone (a
+     * profile stored that way, such as an imported Snell v2 with UDP) keeps its value.
+     */
+    private fun adjusted(base: Map<String, String>, changes: Map<String, String>): Map<String, String> {
+        val alone = adjust(base)
+        val with = adjust(base + changes)
+        return (base + changes).mapValues { (key, value) -> if (key in changes || with[key] != alone[key]) with.getValue(key) else value }
+    }
+
     /** The keys of the categories that fold under More options; null folds every category after the first. */
     open val foldedCategories: Set<String>? get() = null
 
@@ -344,7 +354,7 @@ abstract class ProfileEditorActivity<B : AbstractBean>(@XmlRes private val schem
      */
     @Suppress("UNCHECKED_CAST")
     private fun stores(bean: B, base: Map<String, String>, local: Map<String, String>, fields: List<ProfileField<B>>): Map<String, String> {
-        val target = adjust(base + local)
+        val target = adjusted(base, local)
         for (field in fields) target[field.key]?.takeIf { it != base[field.key] && field.valid(it) }?.let { field.write(bean, it) }
         val stored = bean.clone() as B
         return fields.associate { it.key to it.read(stored) }
@@ -477,7 +487,7 @@ abstract class ProfileEditorActivity<B : AbstractBean>(@XmlRes private val schem
     /** Sets the draft's [key] to [value], as typed. */
     fun edit(key: String, value: String) {
         if (saving) return
-        draft = draft?.let { adjust(it + (key to value)) }
+        draft = draft?.let { adjusted(it, mapOf(key to value)) }
         notKept = notKept - key
     }
 
