@@ -50,6 +50,18 @@ internal object TailscaleProfileStore {
         },
     )
 
+    /**
+     * The editor's save into [target] of the bean [merge] makes from the node as stored now, inside the same transaction;
+     * [merge] returns null when the form and the row changed the same setting differently, and nothing is written.
+     */
+    fun saveEditor(target: TailscaleTarget, expectedExit: String, exitEdited: Boolean, merge: (TailscaleBean) -> TailscaleBean?): ProxyEntity = ProfileDatabase.instance.runInTransaction(
+        Callable {
+            check(target.matches(ProfileDatabase.proxyDao.getById(target.id))) { "tailscale:conflict" }
+            val proposed = merge(read(target.id).tailscaleBean!!) ?: error("tailscale:conflict")
+            saveEditor(target.id, target.marker, expectedExit, proposed, exitEdited)
+        },
+    )
+
     internal fun sameRuntime(a: TailscaleBean, b: TailscaleBean): Boolean = a.clone().apply {
         exitNode = ""
         name = ""

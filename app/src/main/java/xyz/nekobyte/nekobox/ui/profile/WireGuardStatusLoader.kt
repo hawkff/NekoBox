@@ -3,10 +3,14 @@ package xyz.nekobyte.nekobox.ui.profile
 import android.content.Context
 import android.text.format.DateUtils
 import androidx.appcompat.app.AppCompatActivity
+import androidx.compose.foundation.layout.padding
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.unit.dp
 import androidx.lifecycle.DefaultLifecycleObserver
 import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.lifecycleScope
-import androidx.preference.Preference
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -15,10 +19,11 @@ import xyz.nekobyte.nekobox.R
 import xyz.nekobyte.nekobox.aidl.INekoBoxService
 import xyz.nekobyte.nekobox.bg.BaseService
 import xyz.nekobyte.nekobox.bg.NekoBoxConnection
-import xyz.nekobyte.nekobox.database.DataStore
 import xyz.nekobyte.nekobox.database.ProfileDatabase
 import xyz.nekobyte.nekobox.fmt.wireguard.parseWireGuardServiceStatus
 import xyz.nekobyte.nekobox.ktx.byteCount
+import xyz.nekobyte.nekobox.ui.SettingItem
+import xyz.nekobyte.nekobox.ui.compose.EditorRow
 
 /** Shows the handshake state of the edited WireGuard or AmneziaWG profile while the service runs it. */
 internal class WireGuardStatusLoader(private val activity: AppCompatActivity) :
@@ -26,6 +31,11 @@ internal class WireGuardStatusLoader(private val activity: AppCompatActivity) :
     DefaultLifecycleObserver {
 
     private val connection = NekoBoxConnection(NekoBoxConnection.CONNECTION_ID_WIREGUARD_STATUS)
+
+    companion object {
+        /** The schema key of the status row. */
+        const val STATUS = "wireguardStatus"
+    }
 
     init {
         activity.lifecycle.addObserver(this)
@@ -39,20 +49,21 @@ internal class WireGuardStatusLoader(private val activity: AppCompatActivity) :
 
     override fun onServiceConnected(service: INekoBoxService) {}
 
-    fun bind(preference: Preference) {
-        val profileId = DataStore.editingId
-        preference.isVisible = profileId != 0L
-        preference.setOnPreferenceClickListener {
-            activity.lifecycleScope.launch {
-                val message = withContext(Dispatchers.IO) { describe(profileId) }
-                if (activity.isFinishing || activity.isDestroyed) return@launch
-                MaterialAlertDialogBuilder(activity)
-                    .setTitle(R.string.wireguard_status)
-                    .setMessage(message)
-                    .setPositiveButton(android.R.string.ok, null)
-                    .show()
-            }
-            true
+    /** The form's status row, [item], for the stored profile [profileId] only (0 for a new one). */
+    @Composable
+    fun StatusRow(item: SettingItem, profileId: Long, enabled: Boolean) {
+        if (profileId != 0L) EditorRow(item.title, item.summary.orEmpty(), { show(profileId) }.takeIf { enabled }, Modifier.padding(top = 8.dp).testTag(STATUS))
+    }
+
+    private fun show(profileId: Long) {
+        activity.lifecycleScope.launch {
+            val message = withContext(Dispatchers.IO) { describe(profileId) }
+            if (activity.isFinishing || activity.isDestroyed) return@launch
+            MaterialAlertDialogBuilder(activity)
+                .setTitle(R.string.wireguard_status)
+                .setMessage(message)
+                .setPositiveButton(android.R.string.ok, null)
+                .show()
         }
     }
 

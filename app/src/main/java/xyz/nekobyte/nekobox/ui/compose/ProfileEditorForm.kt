@@ -8,6 +8,7 @@ import android.os.Bundle
 import android.widget.Toast
 import androidx.activity.addCallback
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.activity.viewModels
 import androidx.annotation.XmlRes
 import androidx.appcompat.app.AlertDialog
 import androidx.compose.foundation.layout.Box
@@ -22,14 +23,18 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.core.content.pm.ShortcutInfoCompat
 import androidx.core.content.pm.ShortcutManagerCompat
 import androidx.core.graphics.drawable.IconCompat
+import androidx.lifecycle.ViewModel
 import androidx.lifecycle.lifecycleScope
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.DelicateCoroutinesApi
 import kotlinx.coroutines.Dispatchers
@@ -48,6 +53,7 @@ import xyz.nekobyte.nekobox.database.ProfileDatabase
 import xyz.nekobyte.nekobox.database.ProfileManager
 import xyz.nekobyte.nekobox.database.ProxyEntity
 import xyz.nekobyte.nekobox.database.ProxyGroup
+import xyz.nekobyte.nekobox.database.TailscaleTarget
 import xyz.nekobyte.nekobox.fmt.AbstractBean
 import xyz.nekobyte.nekobox.ktx.Logs
 import xyz.nekobyte.nekobox.ktx.applyDefaultValues
@@ -80,6 +86,9 @@ enum class FieldKind {
 
     /** Up to five digits, no sign; anything else typed is dropped. */
     DIGITS,
+
+    /** A whole number from 0, digits only, of any length an Int holds; anything else typed is dropped. */
+    UNSIGNED,
 }
 
 /**
@@ -94,16 +103,23 @@ class ProfileField<in B : AbstractBean>(
     val kind: FieldKind = FieldKind.TEXT,
     val secret: Boolean = false,
     val lines: Int = 1,
+    /** A secret that is never shown, not even on request. */
+    val concealed: Boolean = false,
 ) {
     fun valid(text: String) = when (kind) {
         FieldKind.TEXT -> true
         FieldKind.NUMBER -> text.isBlank() || text.trim().toIntOrNull() != null
         FieldKind.PORT -> text.trim().toIntOrNull() in 1..65535
         FieldKind.DIGITS -> text.isBlank() || text.trim().matches(Regex("\\d{1,5}"))
+        FieldKind.UNSIGNED -> text.isBlank() || (text.trim().all(Char::isDigit) && text.trim().toIntOrNull() != null)
     }
 
     /** [text] as typed, kept to what the field takes. */
-    fun typed(text: String) = if (kind == FieldKind.DIGITS) text.filter(Char::isDigit).take(5) else text
+    fun typed(text: String) = when (kind) {
+        FieldKind.DIGITS -> text.filter(Char::isDigit).take(5)
+        FieldKind.UNSIGNED -> text.filter(Char::isDigit)
+        else -> text
+    }
 
     /** Whether [a] and [b] store the same: a number typed with a leading zero is the number. */
     fun same(a: String?, b: String?): Boolean {
@@ -114,9 +130,10 @@ class ProfileField<in B : AbstractBean>(
     }
 }
 
-fun <B : AbstractBean> textField(key: String, property: KMutableProperty1<B, String?>, secret: Boolean = false, lines: Int = 1) = ProfileField<B>(key, { property.get(it).orEmpty() }, { bean, text -> property.set(bean, text) }, secret = secret, lines = lines)
+fun <B : AbstractBean> textField(key: String, property: KMutableProperty1<B, String?>, secret: Boolean = false, lines: Int = 1, concealed: Boolean = false) = ProfileField<B>(key, { property.get(it).orEmpty() }, { bean, text -> property.set(bean, text) }, secret = secret || concealed, lines = lines, concealed = concealed)
 
-fun <B : AbstractBean> numberField(key: String, property: KMutableProperty1<B, Int?>, kind: FieldKind = FieldKind.NUMBER) = ProfileField<B>(key, { property.get(it)?.toString().orEmpty() }, { bean, text -> property.set(bean, text.trim().toIntOrNull() ?: 0) }, kind)
+/** A number field; left empty, it stores [blank] (a field's default where the profile has one). */
+fun <B : AbstractBean> numberField(key: String, property: KMutableProperty1<B, Int?>, kind: FieldKind = FieldKind.NUMBER, blank: Int = 0) = ProfileField<B>(key, { property.get(it)?.toString().orEmpty() }, { bean, text -> property.set(bean, text.trim().toIntOrNull() ?: blank) }, kind)
 
 fun <B : AbstractBean> switchField(key: String, property: KMutableProperty1<B, Boolean?>) = ProfileField<B>(key, { (property.get(it) == true).toString() }, { bean, text -> property.set(bean, text.toBoolean()) })
 
@@ -172,7 +189,104 @@ abstract class ProfileEditorActivity<B : AbstractBean>(@XmlRes private val schem
     /** What kind of profile [bean] is, for this editor: a stored profile of another kind is not edited here. */
     open fun kindOf(bean: AbstractBean): String = bean.javaClass.name
 
-    private val editingId by lazy { intent.getLongExtra(ProfileSettingsActivity.EXTRA_PROFILE_ID, 0L) }
+    /** The bar's title. */
+    open val editorTitle: Int get() = R.string.profile_config
+
+    /** Whether the menu offers the profile's custom JSON and a shortcut that connects it. */
+    open val offersCustomJson: Boolean get() = true
+
+    /** What is wrong with the row [key] while the form holds [values], shown under it; null when nothing is. */
+    open fun problem(key: String, values: Map<String, String>): String? = null
+
+    /** What keeps [bean], the form's profile or the form merged into the stored one, from being saved; null for nothing. */
+    open fun beanProblem(bean: B): String? = null
+
+    /** The rows of the schema this editor draws itself ([CustomRow]), by key. */
+    open val customRows: Set<String> get() = emptySet()
+
+    /** Draws the row [item] of [customRows] while the form holds [values]. */
+    @Composable
+    internal open fun CustomRow(item: SettingItem, values: Map<String, String>) {}
+
+    /** What the form shows after the schema's rows. */
+    @Composable
+    open fun Footer(values: Map<String, String>) {}
+
+    /** The profile is read, [bean] stored or new; on the main thread, before its draft shows. */
+    open fun loaded(bean: B) {}
+
+    /**
+     * The profile was saved: [changed] when the save wrote something, [followUp] what the editor asked of that save
+     * ([save]); on the main thread, before the editor closes. Both come with the save, also to a screen rebuilt meanwhile.
+     */
+    open fun saved(changed: Boolean, followUp: String?) {}
+
+    /** The Tailscale node this editor loaded, as it was then; null for any other profile. Delete removes only it. */
+    open val tailscaleTarget: TailscaleTarget? get() = null
+
+    /** Deletes the profile once its removal is confirmed. */
+    open fun deleteConfirmed(target: ProfileSettingsActivity.ProfileIdArg) {
+        runOnDefaultDispatcher { ProfileManager.deleteProfile(target.groupId, target.profileId) }
+        finish()
+    }
+
+    /** Whether an action on the stored profile is under way, which then offers no Delete. */
+    protected var busy by mutableStateOf(false)
+
+    /** Whether the row [key] takes edits while the form holds [values]; one that does not still shows its value. */
+    open fun editable(key: String, values: Map<String, String>) = true
+
+    /** Whether a save is under way: rows and actions the editor draws take nothing meanwhile. */
+    val saveRunning get() = saving
+
+    /** Whether the draft's [key] differs from the profile as read. */
+    fun edited(key: String) = draft?.get(key) != original[key]
+
+    /**
+     * Runs [action] on this editor once its draft is loaded: at once when it is, else queued. The queue outlives a rebuild
+     * of the screen (in memory, never in the saved state) and is run in order, right as the draft shows: a child's answer,
+     * a refresh, Back and Save each act on the loaded draft, in the order they came. [action] gets the editor it runs on,
+     * which may be a rebuilt one.
+     */
+    @Suppress("UNCHECKED_CAST")
+    fun <A : ProfileEditorActivity<*>> A.afterLoad(action: A.() -> Unit) {
+        if (draft != null && holds == 0) return action()
+        pending.actions += { editor -> (editor as A).action() }
+    }
+
+    /**
+     * Runs [lookup] once the draft is loaded, and holds the queue ([afterLoad]) until it ends: what came meanwhile (a
+     * child's answer, Back, Save) then acts on the draft as the lookup left it. A rebuild cuts the lookup off; the rebuilt
+     * editor starts its own from [loaded].
+     */
+    fun <A : ProfileEditorActivity<*>> A.holdingQueue(lookup: suspend A.() -> Unit) = afterLoad {
+        holds++
+        lifecycleScope.launch {
+            try {
+                lookup()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Logs.w(e)
+            }
+            holds--
+            drain()
+        }
+    }
+
+    // What waits for the draft, in order; and the lookups that hold it back.
+    private val pending by viewModels<PendingActions>()
+    private var holds = 0
+
+    private fun drain() {
+        while (draft != null && holds == 0 && !isFinishing) {
+            val next = pending.actions.removeFirstOrNull() ?: return
+            next(this)
+        }
+    }
+
+    /** The stored profile being edited; 0 for a new one. */
+    protected val editingId by lazy { intent.getLongExtra(ProfileSettingsActivity.EXTRA_PROFILE_ID, 0L) }
     private val schema by lazy { readSettingsSchema(this, schemaFile) }
 
     // The group a new profile goes to; 0 for a first list of proxies, made on Save.
@@ -196,29 +310,6 @@ abstract class ProfileEditorActivity<B : AbstractBean>(@XmlRes private val schem
     // The saved state this screen was rebuilt from, until its draft is shown: rebuilt again before then, it passes it on.
     private var restoring: Bundle? = null
 
-    // Back, or the unsaved-changes dialog's Yes, asked for before the draft shows: it runs once it does.
-    private var whenReady: (() -> Unit)? = null
-
-    // A custom configuration edited before the draft showed.
-    private var pendingCustom: Pair<String, String>? = null
-
-    private fun ready(action: () -> Unit) {
-        whenReady = action
-        settle()
-    }
-
-    private fun settle() {
-        if (draft == null) return
-        pendingCustom?.let { (key, value) ->
-            pendingCustom = null
-            draft = draft!! + (key to value)
-            notKept = notKept - key
-        }
-        val action = whenReady ?: return
-        whenReady = null
-        action()
-    }
-
     // A change that was not kept counts as a change: leaving asks.
     private fun needSave() = draft.let { it != null && (it != original || notKept.isNotEmpty()) }
 
@@ -228,7 +319,7 @@ abstract class ProfileEditorActivity<B : AbstractBean>(@XmlRes private val schem
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         onBackPressedDispatcher.addCallback(this) {
-            ready {
+            afterLoad {
                 if (needSave()) UnsavedChangesDialogFragment().apply { key() }.showAllowingStateLoss(supportFragmentManager) else finish()
             }
         }
@@ -236,17 +327,17 @@ abstract class ProfileEditorActivity<B : AbstractBean>(@XmlRes private val schem
             NekoTheme {
                 val shown = draft
                 EditorForm(
-                    stringResource(R.string.profile_config),
+                    stringResource(editorTitle),
                     onBackPressedDispatcher::onBackPressed,
                     R.drawable.ic_close,
                     stringResource(R.string.close),
-                    shown?.let { remember(it) { AnnotatedString(sentence(it)) } },
+                    shown?.let { remember(it) { sentence(it)?.let(::AnnotatedString) } },
                     actions = { glass ->
                         if (shown != null) {
                             // A profile not saved yet has nothing to delete; closing discards it. While a save runs,
                             // nothing else acts on the profile.
-                            if (stored != null && !saving) BarButton(R.drawable.ic_delete, stringResource(R.string.delete), ::confirmDelete, glass = glass)
-                            BarButton(R.drawable.ic_check, stringResource(R.string.apply), { ready(::save) }, glass = glass)
+                            if (stored != null && !saving && !busy) BarButton(R.drawable.ic_delete, stringResource(R.string.delete), ::confirmDelete, glass = glass)
+                            BarButton(R.drawable.ic_check, stringResource(R.string.apply), { afterLoad { save() } }, glass = glass)
                             stored?.takeIf { !saving }?.let { StoredMenu(it, glass) }
                         }
                     },
@@ -281,7 +372,8 @@ abstract class ProfileEditorActivity<B : AbstractBean>(@XmlRes private val schem
                 Held(
                     restoredOriginal + coupled.associateWith { read.getValue(it) },
                     restoredDraft + coupled.associateWith { read.getValue(it) },
-                    (lost intersect (schema.mapNotNull { it.key } + customKeys).toSet()) + coupled,
+                    // Every bound field, also one no row shows (a Tailcat key pair), keeps its mark.
+                    (lost intersect boundFields.map { it.key }.toSet()) + coupled,
                 )
             }
             return
@@ -322,6 +414,7 @@ abstract class ProfileEditorActivity<B : AbstractBean>(@XmlRes private val schem
     // Reads the profile, or makes a new one, and shows the draft [start] makes of its values.
     @Suppress("UNCHECKED_CAST")
     private fun load(start: (Map<String, String>) -> Held) = lifecycleScope.launch {
+        loadGate?.invoke()
         val restored = restoring != null
         val entity = withContext(Dispatchers.IO) {
             if (editingId == 0L) {
@@ -374,8 +467,10 @@ abstract class ProfileEditorActivity<B : AbstractBean>(@XmlRes private val schem
         original = held.original
         notKept = held.notKept
         this@ProfileEditorActivity.stored = entity
+        loaded(bean)
+        if (isFinishing) return@launch
         draft = held.draft
-        settle()
+        drain()
     }
 
     private fun withSchemaDefaults(values: Map<String, String>) = values + schema.mapNotNull { item ->
@@ -423,10 +518,30 @@ abstract class ProfileEditorActivity<B : AbstractBean>(@XmlRes private val schem
         super.onDestroy()
     }
 
-    private fun edit(key: String, value: String) {
+    /** Whether the draft is on screen. */
+    val ready get() = draft != null
+
+    /** The stored profile as read; null for a new one or until read. */
+    protected val storedProfile get() = stored
+
+    /** Whether the profile Delete and the menu act on is read: at once for a new one. */
+    val profileRead get() = editingId == 0L || stored != null
+
+    /** The draft's value of [key]. */
+    fun value(key: String) = draft?.get(key)
+
+    /** Sets the draft's [key] to [value], as typed. */
+    fun edit(key: String, value: String) {
         if (saving) return
         draft = draft?.let { adjusted(it, mapOf(key to value)) }
         notKept = notKept - key
+    }
+
+    /** Takes [value] as [key]'s stored value; the draft follows unless it was changed here. */
+    protected fun refresh(key: String, value: String) {
+        val draft = draft ?: return
+        if (draft[key] == original[key]) this.draft = draft + (key to value)
+        original = original + (key to value)
     }
 
     // The keys of the fields under More options.
@@ -450,20 +565,28 @@ abstract class ProfileEditorActivity<B : AbstractBean>(@XmlRes private val schem
         return keys
     }
 
-    /** The sentence on top: the protocol, as the profile list names it, and the server. */
-    @Suppress("UNCHECKED_CAST")
-    private fun sentence(values: Map<String, String>): String {
-        val preview = (loaded ?: return "").clone() as B
-        for (field in boundFields) values[field.key]?.takeIf(field::valid)?.let { field.write(preview, it) }
+    /** The sentence on top: the protocol, as the profile list names it, and the server; null for none. */
+    open fun sentence(values: Map<String, String>): String? {
+        val preview = preview(values) ?: return null
         return getString(R.string.profile_editor_sentence, ProxyEntity().putBean(preview).displayType(), preview.displayAddress())
     }
 
-    private fun error(field: ProfileField<B>, value: String): String? = when {
-        field.key in notKept -> getString(R.string.profile_editor_not_kept)
-        field.valid(value) -> null
-        field.kind == FieldKind.PORT -> getString(R.string.profile_editor_port_invalid)
-        else -> getString(R.string.profile_editor_number_invalid)
+    /** The profile as read with what [values] hold that can be saved. */
+    @Suppress("UNCHECKED_CAST")
+    protected fun preview(values: Map<String, String>): B? {
+        val preview = (loaded ?: return null).clone() as B
+        for (field in boundFields) values[field.key]?.takeIf(field::valid)?.let { field.write(preview, it) }
+        return preview
     }
+
+    private fun error(field: ProfileField<B>, values: Map<String, String>): String? = when {
+        field.key in notKept -> getString(R.string.profile_editor_not_kept)
+        !field.valid(values[field.key].orEmpty()) -> getString(if (field.kind == FieldKind.PORT) R.string.profile_editor_port_invalid else R.string.profile_editor_number_invalid)
+        else -> problem(field.key, values)
+    }
+
+    /** The error under the row [key], drawn by the editor ([CustomRow]) or not, while the form holds [values]. */
+    protected fun errorOf(key: String, values: Map<String, String>): String? = boundFields.firstOrNull { it.key == key }?.let { error(it, values) }
 
     @Composable
     private fun Form(values: Map<String, String>) {
@@ -474,6 +597,7 @@ abstract class ProfileEditorActivity<B : AbstractBean>(@XmlRes private val schem
                 Rows(values) { it in folded }
             }
         }
+        Footer(values)
     }
 
     // The schema's rows whose key [takes] and that show, each category's title over the first of its rows that does.
@@ -488,8 +612,14 @@ abstract class ProfileEditorActivity<B : AbstractBean>(@XmlRes private val schem
                 continue
             }
             val rowKey = item.key?.takeIf(takes) ?: continue
-            val field = byKey[rowKey] ?: continue
             if (!shows(rowKey, values)) continue
+            if (rowKey in customRows) {
+                heading?.let { EditorSection(it) }
+                heading = null
+                key(rowKey) { CustomRow(item, values) }
+                continue
+            }
+            val field = byKey[rowKey] ?: continue
             heading?.let { EditorSection(it) }
             heading = null
             val title = label(rowKey, values) ?: item.title
@@ -498,7 +628,7 @@ abstract class ProfileEditorActivity<B : AbstractBean>(@XmlRes private val schem
             key(rowKey) {
                 when (item.kind) {
                     SettingKind.SWITCH -> {
-                        EditorSwitch(title, value.toBoolean(), { edit(rowKey, it.toString()) }, enabled = !saving)
+                        EditorSwitch(title, value.toBoolean(), { edit(rowKey, it.toString()) }, Modifier.testTag(rowKey), enabled = !saving && editable(rowKey, values))
                         item.summary?.let { EditorNote(it) }
                         NotKept(rowKey)
                     }
@@ -506,7 +636,7 @@ abstract class ProfileEditorActivity<B : AbstractBean>(@XmlRes private val schem
                     SettingKind.CHOICE -> {
                         val options = choices(rowKey, values) ?: item.entries.zip(item.values)
                         val checked = options.indexOfFirst { it.second == value }
-                        EditorRow(title, options.getOrNull(checked)?.first ?: value, { dialog = rowKey }.takeIf { !saving })
+                        EditorRow(title, options.getOrNull(checked)?.first ?: value, { dialog = rowKey }.takeIf { !saving }, Modifier.testTag(rowKey))
                         if (dialog == rowKey) {
                             ChoiceDialog(title, options.map { ChoiceRow(it.first) }, checked, { dialog = null }) { edit(rowKey, options[it].second) }
                         }
@@ -517,12 +647,16 @@ abstract class ProfileEditorActivity<B : AbstractBean>(@XmlRes private val schem
                         value,
                         { edit(rowKey, field.typed(it)) },
                         title,
-                        helper = item.dialogMessage,
-                        error = error(field, value),
+                        // Tagged by its schema key, for tests.
+                        Modifier.testTag(rowKey),
+                        helper = item.summary ?: item.dialogMessage,
+                        error = error(field, values),
                         lines = field.lines,
                         keyboardType = if (field.kind == FieldKind.TEXT) KeyboardType.Text else KeyboardType.Number,
-                        enabled = !saving,
+                        readOnly = !item.enabled,
+                        enabled = !saving && editable(rowKey, values),
                         secret = field.secret,
+                        revealable = !field.concealed,
                     )
                 }
             }
@@ -543,10 +677,10 @@ abstract class ProfileEditorActivity<B : AbstractBean>(@XmlRes private val schem
             BarButton(R.drawable.ic_more_vert, stringResource(R.string.more_options), { open = true }, glass = glass)
             DropdownMenu(open, { open = false }) {
                 listOfNotNull(
-                    (R.string.create_shortcut to { createShortcut(entity) }).takeIf { Build.VERSION.SDK_INT >= 26 },
+                    (R.string.create_shortcut to { createShortcut(entity) }).takeIf { offersCustomJson && Build.VERSION.SDK_INT >= 26 },
                     (R.string.move to { move(entity) }).takeIf { moveTargets.isNotEmpty() },
-                    R.string.custom_outbound_json to { editCustom(Key.SERVER_CUSTOM_OUTBOUND) },
-                    R.string.custom_config_json to { editCustom(Key.SERVER_CUSTOM) },
+                    (R.string.custom_outbound_json to { editCustom(Key.SERVER_CUSTOM_OUTBOUND) }).takeIf { offersCustomJson },
+                    (R.string.custom_config_json to { editCustom(Key.SERVER_CUSTOM) }).takeIf { offersCustomJson },
                 ).forEach { (text, action) ->
                     DropdownMenuItem({ Text(stringResource(text)) }, {
                         open = false
@@ -606,8 +740,11 @@ abstract class ProfileEditorActivity<B : AbstractBean>(@XmlRes private val schem
     }
 
     private fun customEdited(key: String) {
-        pendingCustom = key to (DataStore.profileCacheStore.getString(key) ?: return)
-        settle()
+        val value = DataStore.profileCacheStore.getString(key) ?: return
+        afterLoad {
+            draft = draft!! + (key to value)
+            notKept = notKept - key
+        }
     }
 
     // The bar menu's item that edits the custom configuration [key].
@@ -615,8 +752,8 @@ abstract class ProfileEditorActivity<B : AbstractBean>(@XmlRes private val schem
 
     private fun confirmDelete() {
         val entity = stored ?: return
-        ProfileSettingsActivity.DeleteConfirmationDialogFragment().apply {
-            arg(ProfileSettingsActivity.ProfileIdArg(entity.id, entity.groupId))
+        DeleteDialogFragment().apply {
+            arg(ProfileSettingsActivity.ProfileIdArg(entity.id, entity.groupId, tailscaleTarget))
             key()
         }.show(supportFragmentManager, null)
     }
@@ -625,27 +762,37 @@ abstract class ProfileEditorActivity<B : AbstractBean>(@XmlRes private val schem
     // configuration that was not kept says to set it again from the menu.
     private fun check(values: Map<String, String>): Boolean {
         val rendered = schema.mapNotNull(SettingItem::key)
-        val wrong = boundFields.filter { it.key in rendered && shows(it.key, values) && (it.key in notKept || !it.valid(values[it.key].orEmpty())) }
+        // A lost value of a field no row shows (a Tailcat key pair) is wrong too: its editor says so where it shows it.
+        val wrong = boundFields.filter { (it.key in rendered && shows(it.key, values) && error(it, values) != null) || (it.key !in rendered && it.key !in customKeys && it.key in notKept) }
         if (wrong.any { it.key in folded() }) more = true
         val custom = customKeys.filter { it in notKept }
         if (custom.isNotEmpty()) snackbar(getString(R.string.profile_editor_custom_not_kept, custom.joinToString { customTitle(it) })).show()
-        return wrong.isEmpty() && custom.isEmpty()
+        if (wrong.isEmpty() && custom.isEmpty()) preview(values)?.let(::beanProblem)?.let { problem -> snackbar(problem).show() } ?: return true
+        return false
     }
 
     // Set from the first Save until the screen closes or says what to fix, so that a second tap can't store it twice;
     // also on a screen rebuilt meanwhile. The form takes no edits meanwhile.
     private var saving by mutableStateOf(false)
 
+    /** What a save ended with: a refusal to show, or null; whether it wrote; and what the editor asked of it. */
+    private class SaveOutcome(val refusal: String?, val changed: Boolean, val followUp: String?)
+
+    /** Checks the form and stores it; [followUp], handed to [saved] when the save ends, belongs to this save only. */
     @OptIn(DelicateCoroutinesApi::class)
-    private fun save() {
+    internal fun save(followUp: String? = null) {
+        // Before the draft loads, or while a lookup holds it, the save waits its turn.
+        if (draft == null || holds > 0) return afterLoad { save(followUp) }
         val values = draft ?: return
         val bean = loaded ?: return
         if (saving || !check(values)) return
         val original = original
         val fields = boundFields
+        val changed = editingId == 0L || values != original
         // Not tied to the screen: a save that started finishes, as the screen closes.
         val write = GlobalScope.async(Dispatchers.Default) {
-            try {
+            saveGate?.invoke()
+            val refusal = try {
                 if (editingId == 0L) {
                     val group = targetGroup.takeIf { it > 0L }
                         ?: GroupManager.createGroup(ProxyGroup(name = intent.getStringExtra(ProfileSettingsActivity.EXTRA_NEW_PROXY_LIST), type = GroupType.PROXIES)).id
@@ -655,7 +802,7 @@ abstract class ProfileEditorActivity<B : AbstractBean>(@XmlRes private val schem
                     ProfileManager.createProfile(group, created)
                     null
                 } else if (values != original) {
-                    update(kindOf(bean), values, original, fields)
+                    updateStored(kindOf(bean), values, original, fields)
                 } else {
                     null
                 }
@@ -663,22 +810,33 @@ abstract class ProfileEditorActivity<B : AbstractBean>(@XmlRes private val schem
                 Logs.w(e)
                 e.readableMessage
             }
+            SaveOutcome(refusal, changed && refusal == null, followUp)
         }
         synchronized(saves) { saves[openKey] = write }
         follow(write)
     }
 
     // Closes when [write] has stored the profile, or shows its refusal.
-    private fun follow(write: Deferred<String?>) {
+    private fun follow(write: Deferred<SaveOutcome>) {
         saving = true
         lifecycleScope.launch {
-            val refusal = write.await()
+            val outcome = write.await()
             synchronized(saves) { saves.remove(openKey) }
-            if (refusal == null) return@launch finish()
+            val refusal = outcome.refusal
+            if (refusal == null) {
+                saved(outcome.changed, outcome.followUp)
+                return@launch finish()
+            }
             saving = false
             snackbar(refusal).show()
         }
     }
+
+    /**
+     * Writes the form over the stored profile; off the main thread. A refusal to show, or null. By default [update]; an
+     * editor with rules of its own for its profile writes it its own way.
+     */
+    protected open suspend fun updateStored(kind: String, values: Map<String, String>, original: Map<String, String>, fields: List<ProfileField<B>>): String? = update(kind, values, original, fields)
 
     /**
      * Writes what [values] changed from [original] over the profile as stored now, read and written in one transaction,
@@ -689,8 +847,9 @@ abstract class ProfileEditorActivity<B : AbstractBean>(@XmlRes private val schem
      * or null.
      */
     @Suppress("UNCHECKED_CAST")
-    private suspend fun update(kind: String, values: Map<String, String>, original: Map<String, String>, fields: List<ProfileField<B>>): String? {
+    protected suspend fun update(kind: String, values: Map<String, String>, original: Map<String, String>, fields: List<ProfileField<B>>): String? {
         var conflict = false
+        var invalid: String? = null
         val byKey = fields.associateBy { it.key }
         val local = fields.filter { !it.same(values[it.key], original[it.key]) && it.valid(values[it.key].orEmpty()) }.associate { it.key to values.getValue(it.key) }
         if (local.isEmpty()) return null
@@ -713,11 +872,15 @@ abstract class ProfileEditorActivity<B : AbstractBean>(@XmlRes private val schem
                     conflict = true
                     return@Callable null
                 }
+                // The merged profile must be one this editor saves.
+                invalid = beanProblem(now as B)
+                if (invalid != null) return@Callable null
                 ProfileDatabase.proxyDao.updateProxy(row.putBean(now))
                 row
             },
         )
         if (conflict) return getString(R.string.profile_editor_conflict)
+        invalid?.let { return it }
         // A profile deleted meanwhile has nothing to save to; the editor closes.
         written ?: return null
         if (written.id == DataStore.selectedProxy) NekoBox.stopService()
@@ -727,12 +890,20 @@ abstract class ProfileEditorActivity<B : AbstractBean>(@XmlRes private val schem
         return null
     }
 
+    class DeleteDialogFragment : AlertDialogFragment<ProfileSettingsActivity.ProfileIdArg, Empty>() {
+        override fun AlertDialog.Builder.prepare(listener: DialogInterface.OnClickListener) {
+            setTitle(R.string.delete_confirm_prompt)
+            setPositiveButton(R.string.yes) { _, _ -> (requireActivity() as ProfileEditorActivity<*>).deleteConfirmed(arg) }
+            setNegativeButton(R.string.no, null)
+        }
+    }
+
     class UnsavedChangesDialogFragment : AlertDialogFragment<Empty, Empty>() {
         override fun AlertDialog.Builder.prepare(listener: DialogInterface.OnClickListener) {
             setTitle(R.string.unsaved_changes_prompt)
             setPositiveButton(R.string.yes) { _, _ ->
                 val activity = requireActivity() as ProfileEditorActivity<*>
-                activity.ready(activity::save)
+                with(activity) { afterLoad { save() } }
             }
             setNegativeButton(R.string.no) { _, _ -> requireActivity().finish() }
             setNeutralButton(android.R.string.cancel, null)
@@ -755,7 +926,14 @@ abstract class ProfileEditorActivity<B : AbstractBean>(@XmlRes private val schem
         private val heldDrafts = HashMap<String, Held>()
 
         // Each open's save under way, until a screen of that open has seen it end.
-        private val saves = HashMap<String, Deferred<String?>>()
+        private val saves = HashMap<String, Deferred<SaveOutcome>>()
+
+        /** Tests: runs before a draft's profile is read, and before a save writes, to hold either back. */
+        @androidx.annotation.VisibleForTesting
+        internal var loadGate: (suspend () -> Unit)? = null
+
+        @androidx.annotation.VisibleForTesting
+        internal var saveGate: (suspend () -> Unit)? = null
 
         // The custom configurations, edited in the code editor from the bar's menu; they can hold credentials.
         private val customKeys = setOf(Key.SERVER_CUSTOM_OUTBOUND, Key.SERVER_CUSTOM)
@@ -764,4 +942,9 @@ abstract class ProfileEditorActivity<B : AbstractBean>(@XmlRes private val schem
             textField(Key.SERVER_CUSTOM, AbstractBean::customConfigJson, secret = true),
         )
     }
+}
+
+/** An editor's actions that wait for its draft ([ProfileEditorActivity.afterLoad]), kept across a rebuild of the screen. */
+class PendingActions : ViewModel() {
+    internal val actions = ArrayDeque<(ProfileEditorActivity<*>) -> Unit>()
 }

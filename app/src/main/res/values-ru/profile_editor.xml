@@ -8,4 +8,8 @@
     <string name="profile_editor_conflict">Профиль тем временем изменили в другом месте. Закройте его и откройте снова, чтобы изменить</string>
     <string name="profile_editor_custom_not_kept">%s: не сохранилось, пока приложение было закрыто. Задайте снова через меню</string>
     <string name="profile_editor_replaced">Профиль тем временем заменили другим</string>
+    <string name="chain_hop_replace">Заменить</string>
+    <string name="chain_hop_remove">Убрать из цепочки</string>
+    <string name="chain_hops">Звенья</string>
+    <string name="tailscale_amnezia_wg_unreadable">Эти настройки AmneziaWG не читаются как JSON, который выводит tailscale awg get</string>
 </resources>

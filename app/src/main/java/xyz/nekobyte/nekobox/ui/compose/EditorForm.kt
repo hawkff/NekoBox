@@ -114,7 +114,7 @@ fun EditorNote(text: String, modifier: Modifier = Modifier) {
  * A text field of the form, its [label] in its outline and [helper] under it, or in its place the [error] that keeps the
  * form from being saved. [readOnly], its text can still be selected and copied. [lines] above 1 gives a box that grows
  * with what is typed. [placeholder] shows while it is empty; [clearable], a button at its end empties it. A [secret] is
- * masked until its button at the end shows it.
+ * masked until its button at the end shows it; one not [revealable] has no such button.
  */
 @Composable
 fun EditorField(
@@ -133,6 +133,7 @@ fun EditorField(
     placeholder: String? = null,
     clearable: Boolean = false,
     secret: Boolean = false,
+    revealable: Boolean = true,
 ) {
     // Shown on this screen only: a rebuilt one starts masked.
     var shown by remember { mutableStateOf(false) }
@@ -145,7 +146,7 @@ fun EditorField(
         readOnly = readOnly,
         label = { Text(label) },
         placeholder = placeholder?.let { { Text(it) } },
-        trailingIcon = if (secret) {
+        trailingIcon = if (secret && revealable) {
             {
                 IconToggleButton(shown, { shown = it }) {
                     Icon(painterResource(if (shown) R.drawable.ic_visibility_off else R.drawable.ic_visibility), stringResource(MaterialR.string.password_toggle_content_description))
@@ -189,7 +190,7 @@ fun EditorRow(title: String, summary: String, onClick: (() -> Unit)?, modifier: 
             .padding(vertical = 8.dp),
     ) {
         Text(title, style = MaterialTheme.typography.titleMedium)
-        Text(summary, color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium)
+        if (summary.isNotEmpty()) Text(summary, color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium)
     }
 }
 

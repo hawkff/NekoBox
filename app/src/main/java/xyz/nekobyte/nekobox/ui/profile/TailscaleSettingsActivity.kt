@@ -3,17 +3,17 @@ package xyz.nekobyte.nekobox.ui.profile
 import android.content.Intent
 import android.os.Bundle
 import android.os.SystemClock
-import android.view.View
 import android.widget.Toast
 import androidx.activity.viewModels
+import androidx.compose.foundation.layout.padding
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.unit.dp
 import androidx.core.net.toUri
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
-import androidx.preference.EditTextPreference
-import androidx.preference.Preference
-import androidx.preference.PreferenceDataStore
-import androidx.preference.PreferenceFragmentCompat
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -48,33 +48,54 @@ import xyz.nekobyte.nekobox.fmt.tailscale.TailscaleAmneziaWG
 import xyz.nekobyte.nekobox.fmt.tailscale.TailscaleBean
 import xyz.nekobyte.nekobox.ktx.onMainDispatcher
 import xyz.nekobyte.nekobox.ktx.readableMessage
-import xyz.nekobyte.nekobox.ktx.runOnMainDispatcher
-import xyz.nekobyte.nekobox.proxy.PreferenceBinding
-import xyz.nekobyte.nekobox.proxy.PreferenceBindingManager
-import xyz.nekobyte.nekobox.proxy.Type
+import xyz.nekobyte.nekobox.ui.SettingItem
 import xyz.nekobyte.nekobox.ui.TailscaleLoginLink
 import xyz.nekobyte.nekobox.ui.TailscaleStatusActivity
+import xyz.nekobyte.nekobox.ui.compose.EditorRow
+import xyz.nekobyte.nekobox.ui.compose.ProfileEditorActivity
+import xyz.nekobyte.nekobox.ui.compose.ProfileField
+import xyz.nekobyte.nekobox.ui.compose.switchField
+import xyz.nekobyte.nekobox.ui.compose.textField
+import xyz.nekobyte.nekobox.ui.profile.ProfileSettingsActivity.ProfileIdArg
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
 
 private val LOGIN_URL = Regex("https?://\\S+")
 
+private const val EXIT_NODE = "exitNode"
+
 class TailscaleSettingsActivity :
-    ProfileSettingsActivity<TailscaleBean>(),
+    ProfileEditorActivity<TailscaleBean>(R.xml.tailscale_preferences),
     NekoBoxConnection.Callback {
 
-    override fun createEntity() = TailscaleBean()
+    override fun createBean() = TailscaleBean()
 
-    private val pbm = PreferenceBindingManager()
-    private val name = pbm.add(PreferenceBinding(Type.Text, "name"))
-    private val authKey = pbm.add(PreferenceBinding(Type.Text, "authKey"))
-    private val controlUrl = pbm.add(PreferenceBinding(Type.Text, "controlUrl"))
-    private val hostname = pbm.add(PreferenceBinding(Type.Text, "hostname"))
-    private val exitNode = pbm.add(PreferenceBinding(Type.Text, "exitNode"))
-    private val exitNodeAllowLanAccess = pbm.add(PreferenceBinding(Type.Bool, "exitNodeAllowLanAccess"))
-    private val acceptRoutes = pbm.add(PreferenceBinding(Type.Bool, "acceptRoutes"))
-    private val onlyTcp443 = pbm.add(PreferenceBinding(Type.Bool, "onlyTcp443"))
-    private val amneziaWG = pbm.add(PreferenceBinding(Type.Text, "amneziaWG"))
+    override fun fields(bean: TailscaleBean) = listOf(
+        textField("name", TailscaleBean::name),
+        textField("authKey", TailscaleBean::authKey, secret = true),
+        textField("controlUrl", TailscaleBean::controlUrl),
+        textField("hostname", TailscaleBean::hostname),
+        // Its JSON can carry a header protection key.
+        textField("amneziaWG", TailscaleBean::amneziaWG, secret = true, lines = 3),
+        textField(EXIT_NODE, TailscaleBean::exitNode),
+        switchField("exitNodeAllowLanAccess", TailscaleBean::exitNodeAllowLanAccess),
+        switchField("acceptRoutes", TailscaleBean::acceptRoutes),
+        switchField("onlyTcp443", TailscaleBean::onlyTcp443),
+    )
+
+    // The node's settings and its routing are both everyday ones.
+    override val foldedCategories = emptySet<String>()
+
+    override fun sentence(values: Map<String, String>): String? = null
+
+    override val customRows = setOf("tailscaleStatus", "resetIdentity", "exitNodePicker")
+
+    override fun problem(key: String, values: Map<String, String>) = if (key == "amneziaWG") {
+        // The parser's message can quote the input, a secret: the error says only that it does not read.
+        runCatching { TailscaleAmneziaWG.parse(values[key].orEmpty()) }.exceptionOrNull()?.let { getString(R.string.tailscale_amnezia_wg_unreadable) }
+    } else {
+        null
+    }
 
     // Peers come from the running service when it drives this profile (a node has one identity),
     // so the screen keeps a service connection like the share screen does.
@@ -89,15 +110,11 @@ class TailscaleSettingsActivity :
     private val editor by viewModels<TailscaleEditorViewModel>()
     override val tailscaleTarget get() = editor.target
 
-    override fun deleteTailscaleNode() = editor.deleteNode()
+    override fun deleteConfirmed(target: ProfileIdArg) = editor.deleteNode()
 
-    override val actionsBusy get() = editor.busy.value
-    private var refreshingExit = false
-    private var restoredEditorDirty = false
     private val saveMutex = Mutex()
 
     override fun onCreate(savedInstanceState: Bundle?) {
-        restoredEditorDirty = savedInstanceState?.getBoolean("tailscaleEditorDirty") == true
         savedInstanceState?.getString("tailscaleIdentity")?.let { identity ->
             baseline = TailscaleEditorBaseline(
                 identity,
@@ -129,10 +146,7 @@ class TailscaleSettingsActivity :
         // While a reset or a deletion is under way, neither is offered.
         lifecycleScope.launch {
             repeatOnLifecycle(Lifecycle.State.STARTED) {
-                editor.busy.collect { busy ->
-                    (supportFragmentManager.findFragmentById(R.id.settings) as? PreferenceFragmentCompat)?.findPreference<Preference>("resetIdentity")?.isEnabled = !busy
-                    invalidateOptionsMenu()
-                }
+                editor.busy.collect { busy = it }
             }
         }
         // A reset's outcome, shown by whichever editor is on screen when it comes, also one recreated meanwhile.
@@ -163,7 +177,6 @@ class TailscaleSettingsActivity :
     }
 
     override fun onSaveInstanceState(outState: Bundle) {
-        outState.putBoolean("tailscaleEditorDirty", DataStore.dirty)
         baseline?.let {
             outState.putString("tailscaleIdentity", it.identity)
             outState.putString("tailscaleExit", it.exit)
@@ -172,75 +185,64 @@ class TailscaleSettingsActivity :
         super.onSaveInstanceState(outState)
     }
 
+    // The node's exit node as stored now, while the form leaves it as it was: another change of it (the status screen's,
+    // the local API's) is not undone by a save of the rest.
     override fun onResume() {
         super.onResume()
-        val id = intent.getLongExtra(EXTRA_PROFILE_ID, 0L)
-        if (id == 0L || baseline == null) return
+        if (editingId == 0L) return
         lifecycleScope.launch {
             val current = withContext(Dispatchers.IO) {
-                runCatching { ProfileDatabase.proxyDao.getById(id) }.getOrNull()
+                runCatching { ProfileDatabase.proxyDao.getById(editingId) }.getOrNull()
             } ?: return@launch
-            val old = baseline ?: return@launch
-            val refreshed = old.refreshed(current.uuid, current.tailscaleBean?.exitNode.orEmpty())
-            if (old == refreshed) return@launch
-            baseline = refreshed
-            refreshingExit = true
-            try {
-                DataStore.profileCacheStore.putString(exitNode.cacheName, refreshed.exit)
-                (supportFragmentManager.findFragmentById(R.id.settings) as? PreferenceFragmentCompat)
-                    ?.findPreference<EditTextPreference>(exitNode.cacheName)?.text = refreshed.exit
-            } finally {
-                refreshingExit = false
-            }
+            // The shown exit and its baseline move together, on the loaded draft.
+            afterLoad { takeStoredExit(current.uuid, current.tailscaleBean?.exitNode.orEmpty()) }
         }
     }
 
-    override fun onPreferenceDataStoreChanged(store: PreferenceDataStore, key: String) {
-        if (key == exitNode.cacheName) {
-            if (refreshingExit) return
-            baseline = baseline?.copy(exitEdited = true)
-        }
-        super.onPreferenceDataStoreChanged(store, key)
+    // An exit edited here keeps the baseline it was edited from: a save then refuses a change made meanwhile.
+    private fun takeStoredExit(identity: String, exit: String) {
+        val old = baseline ?: return
+        if (edited(EXIT_NODE)) return
+        val refreshed = old.refreshed(identity, exit)
+        if (old == refreshed) return
+        baseline = refreshed
+        refresh(EXIT_NODE, refreshed.exit)
     }
 
-    override suspend fun saveAndExit() = saveMutex.withLock {
-        val id = intent.getLongExtra(EXTRA_PROFILE_ID, 0L)
-        if (id == 0L) {
-            super.saveAndExit()
-            return@withLock
-        }
+    // Into the node the draft was loaded from, under its lease: a node a core runs, also as a chain's hop, or another one
+    // put under its id meanwhile, is not saved. An exit node the form did not change is saved only as stored.
+    override suspend fun updateStored(kind: String, values: Map<String, String>, original: Map<String, String>, fields: List<ProfileField<TailscaleBean>>): String? = saveMutex.withLock {
         try {
-            val draft = withContext(Dispatchers.IO) {
-                (checkNotNull(proxyEntity).requireBean() as TailscaleBean).clone()
-            }
-            val (expected, proposed) = onMainDispatcher {
-                checkNotNull(baseline) to draft.apply { serialize() }
-            }
-            // Into the node the draft was loaded from, under its lease: a node a core runs, also as a chain's hop, or
-            // another one put under its id meanwhile, is not saved.
-            val node = checkNotNull(onMainDispatcher { editor.target })
+            val (node, expected) = onMainDispatcher { checkNotNull(editor.target) to checkNotNull(baseline) }
+            val exitEdited = values[EXIT_NODE] != original[EXIT_NODE]
+            // Only what the form changed goes over the node as stored now, in the leased save's transaction; a setting
+            // changed both here and there to different values refuses the save.
+            val changed = fields.filter { !it.same(values[it.key], original[it.key]) }
             val saved = withContext(Dispatchers.IO) {
-                ProfileManager.saveTailscaleNode(node, expected.exit, proposed, expected.exitEdited)
+                ProfileManager.saveTailscaleNode(node, expected.exit, exitEdited) { current ->
+                    val there = fields.associate { it.key to it.read(current) }
+                    if (changed.any { !it.same(there[it.key], original[it.key]) && !it.same(there[it.key], values[it.key]) }) {
+                        null
+                    } else {
+                        current.clone().apply { for (field in changed) field.write(this, values.getValue(field.key)) }
+                    }
+                }
             }
-            if (id == DataStore.selectedProxy) NekoBox.stopService()
+            if (editingId == DataStore.selectedProxy) NekoBox.stopService()
             ProfileManager.postUpdate(saved)
-            onMainDispatcher { finish() }
+            null
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            onMainDispatcher {
-                Toast.makeText(
-                    this@TailscaleSettingsActivity,
-                    if (e is LeaseBusyException) {
-                        R.string.tailscale_node_in_use
-                    } else if (e.message?.contains("tailscale:conflict") == true) {
-                        R.string.tailscale_editor_conflict
-                    } else {
-                        R.string.tailscale_editor_save_failed
-                    },
-                    Toast.LENGTH_LONG,
-                ).show()
-            }
+            getString(
+                if (e is LeaseBusyException) {
+                    R.string.tailscale_node_in_use
+                } else if (e.message?.contains("tailscale:conflict") == true) {
+                    R.string.tailscale_editor_conflict
+                } else {
+                    R.string.tailscale_editor_save_failed
+                },
+            )
         }
     }
 
@@ -253,68 +255,49 @@ class TailscaleSettingsActivity :
 
     override fun onServiceConnected(service: INekoBoxService) {}
 
-    override fun TailscaleBean.init() {
-        baseline = TailscaleEditorBaseline(proxyEntity?.uuid.orEmpty(), this.exitNode.orEmpty())
-        val loaded = proxyEntity?.let { TailscaleTarget(it.id, it.groupId, it.uuid) }
-        // The saved state is the main thread's.
-        runOnMainDispatcher { editor.target = loaded }
-        pbm.writeToCacheAll(this)
+    // After the end of the process, the node as first loaded, kept in the saved state, not the row as it is now.
+    override fun loaded(bean: TailscaleBean) {
+        val entity = storedProfile ?: return
+        if (baseline == null) baseline = TailscaleEditorBaseline(entity.uuid, bean.exitNode.orEmpty())
+        if (editor.target == null) editor.target = TailscaleTarget(entity.id, entity.groupId, entity.uuid)
     }
 
-    override fun TailscaleBean.serialize() {
-        pbm.fromCacheAll(this)
+    @Composable
+    override fun CustomRow(item: SettingItem, values: Map<String, String>) {
+        val key = item.key
+        val stored = editingId != 0L
+        val modifier = Modifier.padding(top = 8.dp).testTag(key.orEmpty())
+        when (key) {
+            "tailscaleStatus" -> EditorRow(item.title, item.summary.orEmpty(), ::openStatus.takeUnless { saveRunning }, modifier)
+
+            // The node identity lives under the profile id, so a profile that has not been saved yet has nothing to reset;
+            // while a reset or a deletion is under way, it is not offered.
+            "resetIdentity" -> if (stored) EditorRow(item.title, item.summary.orEmpty(), ::askToResetIdentity.takeUnless { busy || saveRunning }, modifier)
+
+            "exitNodePicker" -> EditorRow(item.title, item.summary.orEmpty(), ::pickExitNode.takeUnless { saveRunning }, modifier)
+        }
     }
 
-    override fun PreferenceFragmentCompat.viewCreated(view: View, savedInstanceState: Bundle?) {
-        // The base fragment resets dirty during view creation, after this callback.
-        if (restoredEditorDirty) view.post { DataStore.dirty = true }
+    private fun openStatus() {
+        val id = editingId
+        if (id == 0L) {
+            snackbar(R.string.tailscale_save_first).show()
+        } else {
+            startActivity(Intent(this, TailscaleStatusActivity::class.java).putExtra(TailscaleStatusActivity.EXTRA_PROFILE_ID, id))
+        }
     }
 
-    override fun PreferenceFragmentCompat.createPreferences(savedInstanceState: Bundle?, rootKey: String?) {
-        addPreferencesFromResource(R.xml.tailscale_preferences)
-        pbm.setPreferenceFragment(this)
-        findPreference<Preference>("tailscaleStatus")!!.setOnPreferenceClickListener {
-            val id = intent.getLongExtra(EXTRA_PROFILE_ID, 0L)
-            if (id == 0L) {
-                Toast.makeText(this@TailscaleSettingsActivity, R.string.tailscale_save_first, Toast.LENGTH_SHORT).show()
-            } else {
-                startActivity(
-                    Intent(this@TailscaleSettingsActivity, TailscaleStatusActivity::class.java)
-                        .putExtra(TailscaleStatusActivity.EXTRA_PROFILE_ID, id),
-                )
-            }
-            true
-        }
-
-        (authKey.preference as EditTextPreference).summaryProvider = PasswordSummaryProvider
-        amneziaWG.preference.setOnPreferenceChangeListener { _, value ->
-            runCatching { TailscaleAmneziaWG.parse(value as String) }.onFailure {
-                Toast.makeText(this@TailscaleSettingsActivity, getString(R.string.tailscale_amnezia_wg_invalid, it.readableMessage), Toast.LENGTH_LONG).show()
-            }.isSuccess
-        }
-        findPreference<Preference>("exitNodePicker")!!.setOnPreferenceClickListener {
-            pickExitNode()
-            true
-        }
-        findPreference<Preference>("resetIdentity")!!.apply {
-            // The node identity lives under the profile id, so a profile that has not
-            // been saved yet has nothing to reset.
-            isVisible = DataStore.editingId != 0L
-            isEnabled = !editor.busy.value
-            setOnPreferenceClickListener {
-                MaterialAlertDialogBuilder(requireContext())
-                    .setTitle(R.string.tailscale_reset_identity)
-                    .setMessage(R.string.tailscale_reset_identity_sum)
-                    .setPositiveButton(R.string.yes) { _, _ -> resetIdentity() }
-                    .setNegativeButton(R.string.no, null)
-                    .show()
-                true
-            }
-        }
+    private fun askToResetIdentity() {
+        MaterialAlertDialogBuilder(this)
+            .setTitle(R.string.tailscale_reset_identity)
+            .setMessage(R.string.tailscale_reset_identity_sum)
+            .setPositiveButton(R.string.yes) { _, _ -> resetIdentity() }
+            .setNegativeButton(R.string.no, null)
+            .show()
     }
 
     private fun pickExitNode() {
-        val profileId = DataStore.editingId
+        val profileId = editingId
         if (profileId == 0L) {
             Toast.makeText(this, R.string.tailscale_save_first, Toast.LENGTH_SHORT).show()
             return
@@ -432,7 +415,7 @@ class TailscaleSettingsActivity :
             .setTitle(R.string.tailscale_exit_node_pick)
             .setItems(labels.toTypedArray()) { _, index ->
                 try {
-                    (exitNode.preference as EditTextPreference).text = peers[index].exitNodeAddress()
+                    edit(EXIT_NODE, peers[index].exitNodeAddress())
                 } catch (e: IllegalStateException) {
                     Toast.makeText(this, e.readableMessage, Toast.LENGTH_LONG).show()
                 }

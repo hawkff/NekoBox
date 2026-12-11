@@ -8,4 +8,8 @@
     <string name="profile_editor_conflict">This profile was changed elsewhere meanwhile. Close it and open it again to edit it</string>
     <string name="profile_editor_custom_not_kept">%s was not kept while the app was closed. Set it again from the menu</string>
     <string name="profile_editor_replaced">This profile was replaced by another meanwhile</string>
+    <string name="chain_hop_replace">Replace</string>
+    <string name="chain_hop_remove">Remove from the chain</string>
+    <string name="chain_hops">Hops</string>
+    <string name="tailscale_amnezia_wg_unreadable">These AmneziaWG settings do not read as the JSON tailscale awg get prints</string>
 </resources>

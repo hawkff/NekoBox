@@ -871,7 +871,6 @@
     <string name="tailscale_only_tcp_443">Всегда через DERP</string>
     <string name="tailscale_amnezia_wg">AmneziaWG</string>
     <string name="tailscale_amnezia_wg_sum">Вставьте JSON, который выводит tailscale awg get на узле этого tailnet. Всем узлам, с которыми связывается этот узел, нужны те же настройки. Если пусто, используется обычный WireGuard.</string>
-    <string name="tailscale_amnezia_wg_invalid">Неверные настройки AmneziaWG: %s</string>
     <string name="tailscale_only_tcp_443_sum">Передавать весь трафик между узлами через ретранслятор по TCP 443 без UDP. Нужно для цепочки перед Tailscale, иначе прямые соединения с узлами уходят с этого устройства.</string>
     <string name="tailcat_not_selectable">Tailcat работает рядом с выбранным профилем. Его приложения подключаются к нему сами.</string>
     <string name="tailcat_needs_vpn">Tailcat нужен режим VPN: на локальном порту прокси приложения не различить.</string>

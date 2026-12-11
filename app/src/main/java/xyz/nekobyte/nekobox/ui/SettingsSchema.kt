@@ -52,6 +52,8 @@ internal data class SettingItem(
     val dependency: String? = null,
     val visible: Boolean = true,
     val selectable: Boolean = true,
+    /** False for a field that only shows its value. */
+    val enabled: Boolean = true,
     val dialogMessage: String? = null,
     /** The summary is the value, or the name of the picked entry. */
     val showsValue: Boolean = false,
@@ -102,6 +104,7 @@ private fun XmlResourceParser.item(context: Context): SettingItem {
         dependency = getAttributeValue(APP_NAMESPACE, "dependency"),
         visible = getAttributeBooleanValue(APP_NAMESPACE, "isPreferenceVisible", true),
         selectable = getAttributeBooleanValue(APP_NAMESPACE, "selectable", true),
+        enabled = getAttributeBooleanValue(APP_NAMESPACE, "enabled", true),
         dialogMessage = text(context, "dialogMessage"),
         showsValue = getAttributeBooleanValue(APP_NAMESPACE, "useSimpleSummaryProvider", false),
     )
