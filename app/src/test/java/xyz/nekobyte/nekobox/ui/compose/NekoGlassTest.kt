@@ -48,6 +48,13 @@ class NekoGlassTest {
         assertEquals(20.dp, glass.blur)
     }
 
+    // The band and the panes share one copy of the content: a quarter of its size when blurred, whole when not.
+    @Test
+    fun blurredGlassFrostsAQuarterSizedCopy() = assertEquals(0.25f, host(enabled = true, blur = "12")!!.frost!!.resolution)
+
+    @Test
+    fun glassWithoutBlurKeepsTheCopyWhole() = assertEquals(1f, host(enabled = true, blur = "0")!!.frost!!.resolution)
+
     @Test
     @Config(sdk = [31])
     fun android12DrawsFlatGlass() = assertFalse(host(enabled = true)!!.live)

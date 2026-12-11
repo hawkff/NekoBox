@@ -289,7 +289,8 @@ class MainActivity :
                 override fun onDrawerStateChanged(newState: Int) {
                     val out = newState != DrawerLayout.STATE_IDLE || binding.drawerLayout.isOpen
                     if (out) {
-                        if (stillBackdrop == null) stillBackdrop = shownBackdrop()?.also { it.still = true }
+                        // A Compose screen has no backdrop of its own: the screen holder's covers it, bars and all.
+                        if (stillBackdrop == null) stillBackdrop = (shownBackdrop() ?: binding.fragmentHolder.backdrop).also { it.still = true }
                     } else {
                         stillBackdrop?.still = false
                         stillBackdrop = null
