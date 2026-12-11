@@ -3,6 +3,7 @@ package xyz.nekobyte.nekobox.ui
 import android.annotation.SuppressLint
 import android.content.Context
 import android.content.Intent
+import android.os.Build
 import android.os.PowerManager
 import android.provider.Settings
 import android.view.View
@@ -59,6 +60,7 @@ import androidx.core.net.toUri
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import libcore.Libcore
+import xyz.nekobyte.nekobox.BuildConfig
 import xyz.nekobyte.nekobox.NekoBox
 import xyz.nekobyte.nekobox.R
 import xyz.nekobyte.nekobox.ktx.Logs
@@ -198,7 +200,14 @@ fun AboutScreen(
             }
             // The project's pages, one per line so they stay centered in any language: each opens the browser,
             // and says so to TalkBack.
-            for ((index, page) in listOf(R.string.github to SOURCE, R.string.about_releases to "$SOURCE/releases", R.string.license to "$SOURCE/blob/main/LICENSE").withIndex()) {
+            val pages = listOf(
+                R.string.github to SOURCE,
+                R.string.about_releases to "$SOURCE/releases",
+                R.string.about_report_bug to bugReportLink(appVersion(), "Android ${Build.VERSION.RELEASE} (API ${Build.VERSION.SDK_INT})", "${Build.MANUFACTURER} ${Build.MODEL} (${Build.DEVICE})"),
+                R.string.about_request_feature to featureRequestLink(appVersion()),
+                R.string.license to "$SOURCE/blob/main/LICENSE",
+            )
+            for ((index, page) in pages.withIndex()) {
                 val name = stringResource(page.first)
                 val description = stringResource(R.string.about_opens_browser, name)
                 TextButton(
@@ -259,6 +268,20 @@ private fun PartsTable(rows: List<Pair<String, String>>, modifier: Modifier = Mo
 }
 
 private const val SOURCE = "https://github.com/hawkff/NekoBox"
+
+private fun appVersion() = "${NekoBox.appVersionNameForDisplay} (${BuildConfig.VERSION_CODE})"
+
+/** A new bug report with the form's version and device fields filled in. */
+fun bugReportLink(appVersion: String, androidVersion: String, device: String): String = newIssue("bug_report.yml")
+    .appendQueryParameter("app-version", appVersion)
+    .appendQueryParameter("android-version", androidVersion)
+    .appendQueryParameter("device", device)
+    .build().toString()
+
+/** A new feature request with the form's app version filled in. */
+fun featureRequestLink(appVersion: String): String = newIssue("feature_request.yml").appendQueryParameter("app-version", appVersion).build().toString()
+
+private fun newIssue(template: String) = "$SOURCE/issues/new".toUri().buildUpon().appendQueryParameter("template", template)
 
 // Between a text button's icon and its label, as the View buttons have it.
 private val ICON_GAP = 4.dp

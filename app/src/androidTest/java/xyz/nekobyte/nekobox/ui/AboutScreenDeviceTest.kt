@@ -18,6 +18,7 @@ import androidx.compose.ui.test.assertHasClickAction
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasContentDescription
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.v2.createEmptyComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
@@ -104,6 +105,15 @@ class AboutScreenDeviceTest {
         // At the end of the page, the cat is in view.
         compose.onNodeWithTag(ABOUT_PAGE).performTouchInput { repeat(3) { swipeUp() } }
         compose.onNodeWithTag(ABOUT_CAT).assertIsDisplayed()
+    }
+
+    /** Not tapped: the links open the browser. AboutIssueLinksTest checks where they lead. */
+    @Test
+    fun theIssueRowsShowTheirLabelsAndOpenTheBrowser() = about {
+        for (row in listOf(R.string.about_report_bug, R.string.about_request_feature)) {
+            val label = context.getString(row)
+            compose.onNode(hasText(label) and hasContentDescription(context.getString(R.string.about_opens_browser, label))).assertHasClickAction()
+        }
     }
 
     @Test

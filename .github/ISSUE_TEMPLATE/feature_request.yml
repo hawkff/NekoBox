@@ -1,0 +1,40 @@
+name: Request a feature
+description: Suggest something new for NekoBox.
+labels: [enhancement]
+body:
+  - type: textarea
+    id: feature
+    attributes:
+      label: What you'd like
+    validations:
+      required: true
+
+  - type: textarea
+    id: use-case
+    attributes:
+      label: Why you need it
+      description: The problem it solves or how you'd use it.
+    validations:
+      required: true
+
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives
+      description: Other ways you tried or considered.
+
+  - type: input
+    id: app-version
+    attributes:
+      label: App version
+      placeholder: 2.0.8 (280)
+    validations:
+      required: true
+
+  - type: checkboxes
+    id: acknowledgements
+    attributes:
+      label: Acknowledgements
+      options:
+        - label: I searched the existing issues and this is not a duplicate.
+          required: true
