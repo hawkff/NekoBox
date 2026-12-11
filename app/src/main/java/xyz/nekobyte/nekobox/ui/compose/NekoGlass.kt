@@ -144,9 +144,9 @@ internal class GlassFrost(private val content: GraphicsLayer, private val frost:
 
     override fun DrawScope.drawBackdrop(density: Density, coordinates: LayoutCoordinates?, layerBlock: (GraphicsLayerScope.() -> Unit)?) {
         val glass = coordinates?.takeIf { it.isAttached } ?: return
-        val origin = origin ?: return
+        val content = origin ?: return
         // In the window: the glass of the shell and the content it shows are in compositions of their own.
-        val offset = glass.positionInWindow() - origin
+        val offset = glass.positionInWindow() - content
         translate(-offset.x, -offset.y) { scale(1 / resolution, 1 / resolution, Offset.Zero) { drawLayer(frost) } }
     }
 }
