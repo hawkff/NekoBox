@@ -43,7 +43,6 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.withResumed
-import androidx.preference.PreferenceDataStore
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.google.android.material.snackbar.Snackbar
 import kotlinx.coroutines.Dispatchers
@@ -74,6 +73,7 @@ import xyz.nekobyte.nekobox.database.ProxyGroup
 import xyz.nekobyte.nekobox.database.RoutingProfiles
 import xyz.nekobyte.nekobox.database.SubscriptionBean
 import xyz.nekobyte.nekobox.database.preference.OnPreferenceDataStoreChangeListener
+import xyz.nekobyte.nekobox.database.preference.RoomPreferenceDataStore
 import xyz.nekobyte.nekobox.databinding.LayoutDontShowAgainBinding
 import xyz.nekobyte.nekobox.databinding.LayoutMainBinding
 import xyz.nekobyte.nekobox.fmt.KryoConverters
@@ -1025,7 +1025,7 @@ class MainActivity :
         }
     }
 
-    override fun onPreferenceDataStoreChanged(store: PreferenceDataStore, key: String) {
+    override fun onPreferenceDataStoreChanged(store: RoomPreferenceDataStore, key: String) {
         if (key == Key.SERVICE_MODE) onBinderDied()
     }
 

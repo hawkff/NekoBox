@@ -52,7 +52,7 @@ class ConfigSettingActivity : ProfileEditorActivity<ConfigBean>(R.xml.config_pre
         val config = values[Key.SERVER_CONFIG].orEmpty()
         EditorRow(
             item.title,
-            if (config.isBlank()) stringResource(androidx.preference.R.string.not_set) else config.split('\n').size.let { pluralStringResource(R.plurals.config_lines, it, it) },
+            if (config.isBlank()) stringResource(R.string.not_set) else config.split('\n').size.let { pluralStringResource(R.plurals.config_lines, it, it) },
             ::openConfig.takeUnless { saveRunning },
             Modifier.padding(top = 8.dp).testTag(Key.SERVER_CONFIG),
         )

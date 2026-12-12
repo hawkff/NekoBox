@@ -545,6 +545,7 @@
     <string name="webdav_no_backups">В папке WebDAV нет резервных копий</string>
     <string name="webdav_pick_backup">Выберите резервную копию для восстановления</string>
     <string name="webdav_settings_changed">Настройки WebDAV изменены в другом месте; откройте их заново, чтобы изменить.</string>
+    <string name="webdav_settings_reload">Загрузить сохранённые настройки</string>
     <string name="global_mode">Глобальный режим</string>
     <string name="global_mode_summary">Пропускает ваши правила маршрутизации. Раздельное туннелирование, обход LAN и маршруты Tailscale, Tailcat и Nebula продолжают действовать.</string>
     <string name="backup_in_progress">Резервное копирование уже выполняется</string>
@@ -983,7 +984,6 @@
     <string name="auto_select">Автоматический выбор</string>
     <string name="auto_select_active">В этой группе включён автоматический выбор. Чтобы выбрать участника вручную, выключите его в настройках группы.</string>
     <string name="auto_select_sum">Направлять трафик через участника с наименьшей задержкой по проверке соединения и переключаться, если он перестаёт работать или восстанавливается более быстрый. Пока включено, ручной выбор в этой группе недоступен.</string>
-    <string name="webdav_test_wait">Подождите немного и повторите попытку</string>
     <string name="amneziawg_31">AmneziaWG 3.1</string>
     <string name="amneziawg_header_protection_key">Ключ защиты заголовков</string>
     <string name="amneziawg_content_padding">Дополнение содержимого</string>

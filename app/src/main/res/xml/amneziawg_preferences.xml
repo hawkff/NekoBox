@@ -39,7 +39,6 @@
             app:title="@string/wireguard_public_key"
             app:useSimpleSummaryProvider="true" />
         <EditTextPreference
-            app:dialogLayout="@layout/layout_password_dialog"
             app:icon="@drawable/ic_password"
             app:key="peerPreSharedKey"
             app:title="@string/wireguard_psk" />
@@ -180,7 +179,6 @@
 
     <PreferenceCategory app:title="@string/amneziawg_31">
         <EditTextPreference
-            app:dialogLayout="@layout/layout_password_dialog"
             app:key="headerProtectionKey"
             app:title="@string/amneziawg_header_protection_key" />
         <EditTextPreference

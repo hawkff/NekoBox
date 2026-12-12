@@ -96,7 +96,6 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.lifecycleScope
-import androidx.preference.PreferenceDataStore
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -115,6 +114,7 @@ import xyz.nekobyte.nekobox.database.ProxyGroup
 import xyz.nekobyte.nekobox.database.RoutingProfiles
 import xyz.nekobyte.nekobox.database.RuleEntity
 import xyz.nekobyte.nekobox.database.preference.OnPreferenceDataStoreChangeListener
+import xyz.nekobyte.nekobox.database.preference.RoomPreferenceDataStore
 import xyz.nekobyte.nekobox.fmt.RouteAnswer
 import xyz.nekobyte.nekobox.fmt.RouteDecision
 import xyz.nekobyte.nekobox.fmt.RouteVerdict
@@ -185,7 +185,7 @@ class RouteFragment : ComposeToolbarFragment() {
 
     // A setting the tester reads changed, on this screen, its options page or elsewhere: the answer is asked again.
     private val testerSettings = object : OnPreferenceDataStoreChangeListener {
-        override fun onPreferenceDataStoreChanged(store: PreferenceDataStore, key: String) {
+        override fun onPreferenceDataStoreChanged(store: RoomPreferenceDataStore, key: String) {
             if (key in RouteChecks.SETTING_KEYS) lifecycleScope.launch { test() }
         }
     }

@@ -56,6 +56,7 @@ import xyz.nekobyte.nekobox.database.ProfileManager
 import xyz.nekobyte.nekobox.database.ProxyEntity
 import xyz.nekobyte.nekobox.database.ProxyGroup
 import xyz.nekobyte.nekobox.database.preference.OnPreferenceDataStoreChangeListener
+import xyz.nekobyte.nekobox.database.preference.RoomPreferenceDataStore
 import xyz.nekobyte.nekobox.ktx.Logs
 import xyz.nekobyte.nekobox.ktx.getColorAttr
 import xyz.nekobyte.nekobox.utils.Theme
@@ -294,7 +295,7 @@ internal object ConnectWidgets : OnPreferenceDataStoreChangeListener {
     @VisibleForTesting
     internal var widgetIds: (Context) -> IntArray = { ids(it) }
 
-    override fun onPreferenceDataStoreChanged(store: androidx.preference.PreferenceDataStore, key: String) {
+    override fun onPreferenceDataStoreChanged(store: RoomPreferenceDataStore, key: String) {
         if (key in keys) refresh(NekoBox.application)
     }
 

@@ -340,7 +340,7 @@ class RouteSettingsActivity : ThemedActivity() {
             val lines = rule.config.lines().count { it.isNotBlank() }
             EditorRow(
                 stringResource(R.string.custom_config),
-                if (lines == 0) stringResource(androidx.preference.R.string.not_set) else pluralStringResource(R.plurals.config_lines, lines, lines),
+                if (lines == 0) stringResource(R.string.not_set) else pluralStringResource(R.plurals.config_lines, lines, lines),
                 if (!reading) {
                     ::openJsonEditor
                 } else if (rule.config.isNotBlank()) {
