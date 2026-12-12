@@ -16,7 +16,7 @@ import kotlin.math.min
 
 /** A wave from the orb along the window's edges. The overlay paints only the narrow bands, never a layer of the screen. */
 internal class OrbLight(context: Context) : View(context) {
-    private val band = 22f * resources.displayMetrics.density
+    private val band = 34f * resources.displayMetrics.density
     private val light = Paint()
     private var host: ViewGroupOverlay? = null
     private var pulse: ValueAnimator? = null
@@ -54,16 +54,16 @@ internal class OrbLight(context: Context) : View(context) {
             addUpdateListener {
                 val t = it.animatedFraction
                 if (connected) {
-                    val rise = min(1f, t / 0.45f)
+                    val rise = min(1f, t / 0.28f)
                     reach = from + (1f - from) * rise
-                    strength = (level + (1f - level) * rise) * min(1f, (1f - t) / 0.55f)
+                    strength = (level + (1f - level) * rise) * min(1f, (1f - t) / 0.65f)
                     if (t >= 1f) {
                         host?.remove(this@OrbLight)
                         host = null
                     }
                 } else {
-                    reach = 0.72f * t
-                    strength = min(1f, t * 4f) * (0.8f - 0.45f * t)
+                    reach = 0.9f * t
+                    strength = min(1f, t * 4f) * (0.85f - 0.35f * t)
                 }
                 invalidate()
             }
@@ -74,24 +74,26 @@ internal class OrbLight(context: Context) : View(context) {
     override fun onDraw(canvas: Canvas) {
         val w = width.toFloat()
         val h = height.toFloat()
-        light.alpha = (strength * 64).toInt()
+        // The glow travels inward as it climbs, reaching its full depth for the connection flash.
+        val depth = band * (0.25f + 0.75f * reach)
+        light.alpha = (strength * 164).toInt()
         // A soft ellipse at the foot spreads to the corners, then the two sides travel up to meet at the crown.
         canvas.withTranslation(w / 2f, h) {
-            withScale(w * (0.1f + 0.8f * reach), band) { drawRect(-1f, -1f, 1f, 0f, light) }
+            withScale(w * (0.1f + 0.8f * reach), depth) { drawRect(-1f, -1f, 1f, 0f, light) }
         }
         val up = ((reach - 0.2f) / 0.8f).coerceIn(0f, 1f)
         if (up == 0f) return
         light.alpha = (light.alpha * min(1f, up * 4f)).toInt()
         for (side in 0..1) {
-            canvas.withTranslation(side * w, h * (1f - 0.76f * up)) {
-                withScale(band, h * (0.18f + 0.51f * up)) { drawRect(-1f, -1f, 1f, 1f, light) }
+            canvas.withTranslation(side * w, h * (1f - 0.64f * up)) {
+                withScale(depth, h * (0.18f + 0.63f * up)) { drawRect(-1f, -1f, 1f, 1f, light) }
             }
         }
         if (up > 0.7f) {
-            light.alpha = (light.alpha * (up - 0.7f) * 2f).toInt()
+            light.alpha = (light.alpha * (up - 0.7f) * 2.5f).toInt()
             for (side in 0..1) {
                 canvas.withTranslation(side * w, 0f) {
-                    withScale(w * up * 0.8f, band) { drawRect(-1f, 0f, 1f, 1f, light) }
+                    withScale(w * up * 0.8f, depth) { drawRect(-1f, 0f, 1f, 1f, light) }
                 }
             }
         }
