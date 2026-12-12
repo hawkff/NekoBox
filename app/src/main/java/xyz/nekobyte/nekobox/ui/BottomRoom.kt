@@ -33,6 +33,7 @@ import androidx.compose.material3.rememberTooltipState
 import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -40,6 +41,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
@@ -285,11 +287,14 @@ internal fun BottomRoom(room: BottomRoomState, glass: GlassHost?, onConnect: () 
         label = "stats",
     )
     val orbScale by animateFloatAsState(if (room.orbShown) 1f else 0f, tween(if (room.orbShown) 200 else 150), label = "orb")
+    // Slid away whole, the bar is not drawn, and the button does not show it: off screen, its glass would still be
+    // rendered on every frame that moves the frost.
+    val statsAway by remember { derivedStateOf { slide >= barHeight } }
     val export = if (glass?.live == true) rememberGlassExport() else null
     Layout(
         {
-            StatsBar(room, glass, export, nav, cradle = orbScale, Modifier.onSizeChanged { barHeight = it.height })
-            Orb(room, glass, export, orbScale, onConnect)
+            StatsBar(room, glass, export, nav, cradle = orbScale, Modifier.onSizeChanged { barHeight = it.height }.drawWithContent { if (!statsAway) drawContent() })
+            Orb(room, glass, export.takeUnless { statsAway }, orbScale, onConnect)
         },
         modifier.fillMaxWidth(),
     ) { (bar, orb), constraints ->
@@ -418,6 +423,8 @@ private fun Orb(room: BottomRoomState, glass: GlassHost?, over: GlassExport?, sc
         Box(
             // The size the room gives the button, through the tooltip's own box.
             Modifier.fillMaxSize()
+                // Shrunk away, it is not drawn: its glass would still be rendered.
+                .drawWithContent { if (scale > 0f) drawContent() }
                 // Shown and hidden by growing from and shrinking to its middle.
                 .graphicsLayer {
                     scaleX = scale

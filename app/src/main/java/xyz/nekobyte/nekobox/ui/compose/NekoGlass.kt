@@ -9,6 +9,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.neverEqualPolicy
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
@@ -38,6 +39,10 @@ import androidx.compose.ui.graphics.rememberGraphicsLayer
 import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInWindow
+import androidx.compose.ui.node.DrawModifierNode
+import androidx.compose.ui.node.GlobalPositionAwareModifierNode
+import androidx.compose.ui.node.ModifierNodeElement
+import androidx.compose.ui.node.invalidateDraw
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.dimensionResource
@@ -152,7 +157,10 @@ internal class GlassFrost(private val content: GraphicsLayer, internal val frost
         val height = size.height
         val whole = whole()
         top = if (whole) height else frostTop(height, reach + margin)
-        bottom = if (whole) height else frostBottom(height, top, bottomFrom - (origin?.y ?: 0f) - margin)
+        // Not observed: a screen that only moves (scaling in) is not recorded again for it. It starts lower while it
+        // comes in, so the bottom part is taken from higher up then, never less than the glass needs.
+        val originY = Snapshot.withoutReadObservation { origin?.y } ?: 0f
+        bottom = if (whole) height else frostBottom(height, top, bottomFrom - originY - margin)
         val width = ceil(size.width * resolution).toInt()
         val copyHeight = ceil((if (bottom < height) height else top) * resolution).toInt()
         if (width <= 0 || copyHeight <= 0) return
@@ -343,7 +351,45 @@ fun Modifier.glassSheet(host: GlassHost, tint: Color): Modifier {
         drawRect(tint)
         rim()
     }
-    return drawPlainBackdrop(backdrop = frost, shape = { RectangleShape }, effects = {}, onDrawSurface = { drawRect(tint) }, onDrawFront = rim)
+    return this then GlassSheetElement(frost, tint, rim)
+}
+
+/**
+ * The sheet's frost drawn straight into the window: a rectangle without effects needs no offscreen layer of its own,
+ * which would be as big as the sheet and drawn again on every frame the sheet or the frost moves.
+ */
+private data class GlassSheetElement(val frost: GlassFrost, val tint: Color, val rim: DrawScope.() -> Unit) : ModifierNodeElement<GlassSheetNode>() {
+    override fun create() = GlassSheetNode(frost, tint, rim)
+
+    override fun update(node: GlassSheetNode) {
+        node.frost = frost
+        node.tint = tint
+        node.rim = rim
+        node.invalidateDraw()
+    }
+}
+
+private class GlassSheetNode(var frost: GlassFrost, var tint: Color, var rim: DrawScope.() -> Unit) :
+    Modifier.Node(),
+    DrawModifierNode,
+    GlobalPositionAwareModifierNode {
+    private var coordinates: LayoutCoordinates? = null
+
+    // The frost lies where the content is: the sheet draws it again as it slides.
+    override fun onGloballyPositioned(coordinates: LayoutCoordinates) {
+        this.coordinates = coordinates
+        invalidateDraw()
+    }
+
+    // All within the sheet's bounds, as its glass: a Back gesture stretches the sheet's items, not past its rim.
+    override fun ContentDrawScope.draw() {
+        clipRect {
+            with(frost) { drawBackdrop(this@draw, coordinates, null) }
+            drawRect(tint)
+            this@draw.drawContent()
+            rim()
+        }
+    }
 }
 
 /** A 1 px hairline along the pane's outline, just inside it or just outside. */

@@ -26,6 +26,9 @@ class OrbView(context: Context) : View(context) {
 
     init {
         importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO
+        // A layer of its own: the glass pane around it is drawn again whenever the content under it moves, and should
+        // not draw the ring's marks again each time.
+        setLayerType(LAYER_TYPE_HARDWARE, null)
     }
 
     fun show(state: BaseService.State, animate: Boolean) = orb.show(state, animate)
