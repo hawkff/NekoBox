@@ -10,11 +10,9 @@ import android.os.Build
 import android.os.Bundle
 import android.os.RemoteException
 import android.provider.Settings
-import android.view.FocusFinder
 import android.view.KeyEvent
 import android.view.LayoutInflater
 import android.view.View
-import android.view.ViewGroup
 import androidx.activity.viewModels
 import androidx.appcompat.app.AlertDialog
 import androidx.compose.foundation.layout.consumeWindowInsets
@@ -29,7 +27,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.AbstractComposeView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.app.ActivityCompat
@@ -40,12 +37,8 @@ import androidx.core.os.BundleCompat
 import androidx.core.os.bundleOf
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
-import androidx.core.view.doOnPreDraw
-import androidx.core.view.updatePadding
-import androidx.fragment.app.DialogFragment
 import androidx.fragment.app.Fragment
 import androidx.fragment.app.FragmentContainerView
-import androidx.fragment.app.FragmentManager
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.lifecycleScope
@@ -54,7 +47,6 @@ import androidx.preference.PreferenceDataStore
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.google.android.material.snackbar.Snackbar
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.Job
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
@@ -88,7 +80,6 @@ import xyz.nekobyte.nekobox.fmt.KryoConverters
 import xyz.nekobyte.nekobox.fmt.PluginEntry
 import xyz.nekobyte.nekobox.group.GroupInterfaceAdapter
 import xyz.nekobyte.nekobox.group.GroupUpdater
-import xyz.nekobyte.nekobox.ktx.FabContainer
 import xyz.nekobyte.nekobox.ktx.Logs
 import xyz.nekobyte.nekobox.ktx.alert
 import xyz.nekobyte.nekobox.ktx.isPreview
@@ -103,18 +94,15 @@ import xyz.nekobyte.nekobox.plugin.Plugins
 import xyz.nekobyte.nekobox.ui.compose.GlassHost
 import xyz.nekobyte.nekobox.ui.compose.NekoTheme
 import xyz.nekobyte.nekobox.utils.Util
-import xyz.nekobyte.nekobox.widget.glass.Glass
 import xyz.nekobyte.nekobox.widget.glass.WarmUp
 import java.lang.ref.WeakReference
 import java.util.Locale
-import java.util.WeakHashMap
 import kotlin.math.roundToInt
 
 class MainActivity :
     ThemedActivity(),
     NekoBoxConnection.Callback,
-    OnPreferenceDataStoreChangeListener,
-    FabContainer {
+    OnPreferenceDataStoreChangeListener {
 
     lateinit var binding: LayoutMainBinding
 
@@ -136,14 +124,12 @@ class MainActivity :
     /** The connect button and the stats bar, drawn by the shell (MainShell). */
     val bottomRoom = BottomRoomState(this)
 
-    // FabContainer: lets ktx layout managers drive the connect button without importing ui (cycle break). The button's
-    // place in the window is its anchor's.
-    override val fabView get() = binding.orbAnchor
-    override fun showFab() {
-        // Only where it belongs: a list that leaves the screen can still ask for it once its scroll settles.
+    /** Shows the connect button where it belongs: a list that leaves the screen can still ask for it once its scroll settles. */
+    fun showFab() {
         if (bottomBarOn(backStack.last())) bottomRoom.orbShown = true
     }
-    override fun hideFab() {
+
+    fun hideFab() {
         bottomRoom.orbShown = false
     }
 
@@ -642,7 +628,7 @@ class MainActivity :
     internal fun hostingOf(destination: Destination) = hostings[destination] ?: 0
 
     /** The fragment of each destination on show, while it shows; Compose state. */
-    private val shown = mutableStateMapOf<Destination, ToolbarFragment>()
+    private val shown = mutableStateMapOf<Destination, ComposeToolbarFragment>()
 
     /** [destination]'s fragment while it shows, else null; Compose state. */
     internal fun screenOf(destination: Destination) = shown[destination]
@@ -668,7 +654,7 @@ class MainActivity :
      * Shows [destination]'s fragment in its container: the one that stayed (kept alive, or restored with the activity),
      * else a new one with its saved state.
      */
-    internal fun attach(destination: Destination): ToolbarFragment {
+    internal fun attach(destination: Destination): ComposeToolbarFragment {
         val manager = supportFragmentManager
         // A restored screen that rebuilds its view (Home) does so first, so the view it ends with finds its container.
         manager.executePendingTransactions()
@@ -696,7 +682,7 @@ class MainActivity :
      * [destination] went off screen: a fragment that keeps alive stays, paused, with its view and its work, as a hidden
      * screen did; any other leaves, its saved state kept while the destination is in the back stack.
      */
-    internal fun detach(destination: Destination, fragment: ToolbarFragment) {
+    internal fun detach(destination: Destination, fragment: ComposeToolbarFragment) {
         if (shown[destination] === fragment) shown -= destination
         val manager = supportFragmentManager
         // The activity is going and has saved its screens: they come back with it.
@@ -711,17 +697,17 @@ class MainActivity :
     }
 
     /** [destination]'s fragment if it is added and was built with the settings it reads; one that was not leaves. */
-    private fun addedFragment(destination: Destination): ToolbarFragment? {
-        val fragment = supportFragmentManager.findFragmentByTag(destination.toString()) as? ToolbarFragment ?: return null
+    private fun addedFragment(destination: Destination): ComposeToolbarFragment? {
+        val fragment = supportFragmentManager.findFragmentByTag(destination.toString()) as? ComposeToolbarFragment ?: return null
         if (fragment.current()) return fragment
         supportFragmentManager.beginTransaction().remove(fragment).commitNowAllowingStateLoss()
         return null
     }
 
-    private fun addFragment(destination: Destination, maxLifecycle: Lifecycle.State): ToolbarFragment {
+    private fun addFragment(destination: Destination, maxLifecycle: Lifecycle.State): ComposeToolbarFragment {
         val fragment = destination.newFragment().apply {
             setInitialSavedState(savedScreens.remove(destination))
-            if (destination.parent != null) arguments = bundleOf(ToolbarFragment.PUSHED to true)
+            if (destination.parent != null) arguments = bundleOf(ComposeToolbarFragment.PUSHED to true)
         }
         supportFragmentManager.beginTransaction().setReorderingAllowed(true).add(containerOf(destination), fragment, destination.toString())
             .setMaxLifecycle(fragment, maxLifecycle).commitNowAllowingStateLoss()
@@ -737,10 +723,10 @@ class MainActivity :
         BundleCompat.getParcelableArrayList(state, SAVED_DESTINATIONS, Destination::class.java).orEmpty().zip(saved).toMap(savedScreens)
         // Saved in the middle of a switch, the screen going off had not left yet: the fragments come back as the stack
         // and the keep-alive rule have them, the screen on show and those that keep alive; one under the top keeps its state.
-        // Every ToolbarFragment of the activity's own manager is a destination's.
+        // Every ComposeToolbarFragment of the activity's own manager is a destination's.
         val manager = supportFragmentManager
         for (fragment in manager.fragments) {
-            if (fragment !is ToolbarFragment) continue
+            if (fragment !is ComposeToolbarFragment) continue
             val destination = backStack.find { it.toString() == fragment.tag }
             if (destination == backStack.last()) continue
             // One that keeps alive stays, paused as the others off screen are; the shell resumes it when it shows.
@@ -844,63 +830,6 @@ class MainActivity :
      * their end.
      */
     val applyBarReach = MutableStateFlow(0)
-
-    // The room each list has taken for the Apply bar, so it can give it back exactly.
-    private val applyBarRooms = WeakHashMap<View, Int>()
-
-    /** The room [list] keeps at its end for the Apply bar now. */
-    fun applyBarRoomOf(list: View) = applyBarRooms[list] ?: 0
-
-    init {
-        // Every list of the drawer's screens, whenever it is made (a group's page, a screen opened for the first time),
-        // keeps its end clear of the Apply bar itself.
-        supportFragmentManager.registerFragmentLifecycleCallbacks(
-            object : FragmentManager.FragmentLifecycleCallbacks() {
-                override fun onFragmentViewCreated(fm: FragmentManager, f: Fragment, v: View, savedInstanceState: Bundle?) {
-                    if (f is DialogFragment) return
-                    keepClearOfApplyBar(v)
-                    // A list that gets its layout manager after its view is made is found once it lays out.
-                    v.doOnPreDraw { keepClearOfApplyBar(v) }
-                }
-            },
-            true,
-        )
-    }
-
-    /** Each list in [root] takes the Apply bar's height when it attaches and on every change, while it stays attached. */
-    private fun keepClearOfApplyBar(root: View) {
-        for (list in Glass.verticalScrollers(root)) {
-            if (list in applyBarRooms) continue
-            applyBarRooms[list] = 0
-            (list as? ViewGroup)?.clipToPadding = false
-            var following: Job? = null
-            val follow = {
-                following?.cancel()
-                following = lifecycleScope.launch { applyBarReach.collect { fitToApplyBar(list) } }
-            }
-            list.addOnAttachStateChangeListener(
-                object : View.OnAttachStateChangeListener {
-                    override fun onViewAttachedToWindow(v: View) = follow()
-                    override fun onViewDetachedFromWindow(v: View) {
-                        following?.cancel()
-                    }
-                },
-            )
-            if (list.isAttachedToWindow) follow()
-        }
-    }
-
-    /**
-     * Gives [list] the room at its end the Apply bar needs now: only what its own room (for the connect button, the
-     * navigation bar) leaves short. Again whenever that own room changes, so nothing is counted twice.
-     */
-    fun fitToApplyBar(list: View) {
-        if (list !in applyBarRooms) return
-        val own = list.paddingBottom - applyBarRoomOf(list)
-        val room = maxOf(0, applyBarReach.value - own)
-        list.updatePadding(bottom = own + room)
-        applyBarRooms[list] = room
-    }
 
     // The last snackbar made, so it can move when the Apply bar shows or goes.
     private var lastSnackbar = WeakReference<Snackbar>(null)
@@ -1113,21 +1042,6 @@ class MainActivity :
         super.onStop()
     }
 
-    private fun home() = currentScreen() as? ConfigurationFragment
-
-    // Compose screens take the system's Back gesture only.
-    override fun canSwipeBack() = currentScreen() !is ComposeToolbarFragment &&
-        home().let { wideSwipeAllowed(drawerOpen, it?.searchOpen, it?.atFirstGroup == true) }
-
-    // On the first group nothing lies to the left, so a swipe from anywhere on the list opens the drawer.
-    override fun wideSwipeZone() = if (home()?.let { it.atFirstGroup && !it.searchOpen } == true) 1f else super.wideSwipeZone()
-
-    override fun onWideSwipe() {
-        val home = home() ?: return super.onWideSwipe()
-        // Home is the root: the swipe closes an open search, else opens the drawer.
-        if (!home.closeSearch()) openDrawer()
-    }
-
     override fun onDestroy() {
         super.onDestroy()
         GroupManager.userInterface = null
@@ -1136,24 +1050,6 @@ class MainActivity :
         // No callback tells a connection given up: its rows' states end here.
         TailcatRowStates.update(null)
     }
-
-    override fun dispatchKeyEvent(event: KeyEvent): Boolean {
-        // On a View screen, D-pad left with nothing to the left of the focus opens the drawer, as it did in the View
-        // window: the Compose window around the screen would otherwise take the key to move its own focus.
-        if (event.keyCode == KeyEvent.KEYCODE_DPAD_LEFT && event.action == KeyEvent.ACTION_DOWN && !drawerOpen) {
-            val screen = currentScreen()?.view as? ViewGroup
-            val focused = currentFocus
-            if (screen != null && screen !is AbstractComposeView && focused != null && focused.isDescendantOf(screen) &&
-                FocusFinder.getInstance().findNextFocus(screen, focused, View.FOCUS_LEFT) == null
-            ) {
-                openDrawer()
-                return true
-            }
-        }
-        return super.dispatchKeyEvent(event)
-    }
-
-    private fun View.isDescendantOf(ancestor: View): Boolean = generateSequence(parent) { it.parent }.any { it === ancestor }
 
     override fun onKeyDown(keyCode: Int, event: KeyEvent): Boolean {
         when (keyCode) {
@@ -1172,11 +1068,7 @@ class MainActivity :
             }
         }
 
-        if (super.onKeyDown(keyCode, event)) return true
-        if (drawerOpen) return false
-
-        val fragment = currentScreen()
-        return fragment != null && fragment.onKeyDown(keyCode, event)
+        return super.onKeyDown(keyCode, event)
     }
 }
 
@@ -1186,10 +1078,3 @@ private const val DRAWER_OPEN = "drawerOpen"
 private const val SAVED_DESTINATIONS = "savedDestinations"
 private const val SAVED_SCREENS = "savedScreens"
 private const val START_LINK_ANSWERED = "startLinkAnswered"
-
-/**
- * Whether the wide swipe may start: never over an open drawer. On Home ([searchOpen] not null) a
- * sideways swipe moves between the groups, so the wide swipe only closes an open search, or opens
- * the drawer from the [firstGroup], where nothing lies to the left.
- */
-internal fun wideSwipeAllowed(drawerOpen: Boolean, searchOpen: Boolean?, firstGroup: Boolean) = !drawerOpen && (searchOpen != false || firstGroup)

@@ -1,86 +1,79 @@
 package xyz.nekobyte.nekobox.ui
 
 import android.os.Build
-import android.os.Bundle
-import android.view.View
 import android.widget.Toast
-import androidx.core.view.ViewCompat
-import androidx.preference.Preference
-import androidx.preference.PreferenceFragmentCompat
-import androidx.preference.SwitchPreference
-import com.google.android.material.dialog.MaterialAlertDialogBuilder
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconToggleButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.password
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.unit.Dp
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import xyz.nekobyte.nekobox.R
 import xyz.nekobyte.nekobox.api.LocalApiAccess
 import xyz.nekobyte.nekobox.ktx.onMainDispatcher
 import xyz.nekobyte.nekobox.ktx.runOnDefaultDispatcher
-import xyz.nekobyte.nekobox.widget.ListListener
+import xyz.nekobyte.nekobox.ui.compose.ConfirmDialog
+import xyz.nekobyte.nekobox.ui.compose.NekoScaffold
+import xyz.nekobyte.nekobox.ui.compose.SettingRow
+import xyz.nekobyte.nekobox.ui.compose.SwitchRow
+import com.google.android.material.R as MaterialR
 
-/** Local API: the local API's switch, its token, and what other apps can see of it. */
-class LocalApiFragment : ToolbarFragment(R.layout.layout_config_settings) {
+/**
+ * Local API: the local API's switch, its token, and what other apps can see of it. Nothing here is a setting:
+ * LocalApiAccess keeps the API's own file, read again whenever the screen shows (the notification can turn it off).
+ */
+class LocalApiFragment : ComposeToolbarFragment() {
+    override val title = R.string.menu_api
 
-    override fun onViewCreated(view: View, savedInstanceState: Bundle?) {
-        super.onViewCreated(view, savedInstanceState)
-        toolbar.setTitle(R.string.menu_api)
-        ViewCompat.setOnApplyWindowInsetsListener(view, ListListener)
-        if (savedInstanceState == null) {
-            childFragmentManager.beginTransaction().replace(R.id.settings, LocalApiPreferences()).commit()
-        }
-    }
-}
+    // The API's file as last read, token included: in memory only, never in saved state.
+    private var current by mutableStateOf<LocalApiAccess.Config?>(null)
 
-class LocalApiPreferences : PreferenceFragmentCompat() {
-
-    private companion object {
-        val saving = Mutex()
-    }
-
-    private lateinit var enabled: SwitchPreference
-    private lateinit var copyToken: Preference
-    private lateinit var replaceToken: Preference
-
-    override fun onCreatePreferences(savedInstanceState: Bundle?, rootKey: String?) {
-        setPreferencesFromResource(R.xml.local_api_preferences, rootKey)
-        enabled = findPreference("localApiEnabled")!!
-        copyToken = findPreference("localApiCopyToken")!!
-        replaceToken = findPreference("localApiReplaceToken")!!
-        // Turning the API on gives it a new token and port; off keeps them until then.
-        enabled.setOnPreferenceChangeListener { _, on ->
-            save { current -> if (on == true) LocalApiAccess.fresh() else current?.copy(enabled = false) }
-            false
-        }
-        // The stored token, not the one shown: a script may have replaced it since.
-        copyToken.setOnPreferenceClickListener {
-            val app = requireContext().applicationContext
-            runOnDefaultDispatcher {
-                val current = runCatching { LocalApiAccess.read(app) }.getOrNull()?.takeIf { it.enabled }
-                onMainDispatcher {
-                    if (!isAdded || current == null) return@onMainDispatcher
-                    LocalApiAccess.copyToken(requireContext(), current.token)
-                    // From Android 13 the system confirms a copy itself.
-                    if (Build.VERSION.SDK_INT < 33) snackbar(R.string.local_api_token_copied).show()
-                }
-            }
-            true
-        }
-        replaceToken.setOnPreferenceClickListener {
-            MaterialAlertDialogBuilder(requireContext())
-                .setTitle(R.string.local_api_rotate)
-                .setMessage(R.string.local_api_rotate_warning)
-                .setNegativeButton(android.R.string.cancel, null)
-                .setPositiveButton(R.string.local_api_rotate) { _, _ ->
-                    save { current -> current?.copy(token = LocalApiAccess.token()) }
-                }
-                .show()
-            true
-        }
+    @Composable
+    override fun Screen(bottomRoom: Dp) = NekoScaffold(stringResource(title), ::openDrawer, bottomRoom) { padding ->
+        LocalApiScreen(
+            padding,
+            current?.takeIf { it.enabled },
+            // Turning the API on gives it a new token and port; off keeps them until then.
+            onEnabled = { on -> save { stored -> if (on) LocalApiAccess.fresh() else stored?.copy(enabled = false) } },
+            onCopyToken = ::copyToken,
+            onReplaceToken = { save { stored -> stored?.copy(token = LocalApiAccess.token()) } },
+        )
     }
 
-    // The notification can turn the API off while this screen is away.
     override fun onResume() {
         super.onResume()
         refresh()
+    }
+
+    // The stored token, not the one shown: a script may have replaced it since.
+    private fun copyToken() {
+        val app = requireContext().applicationContext
+        runOnDefaultDispatcher {
+            val stored = runCatching { LocalApiAccess.read(app) }.getOrNull()?.takeIf { it.enabled }
+            onMainDispatcher {
+                if (!isAdded || stored == null) return@onMainDispatcher
+                LocalApiAccess.copyToken(requireContext(), stored.token)
+                // From Android 13 the system confirms a copy itself.
+                if (Build.VERSION.SDK_INT < 33) snackbar(R.string.local_api_token_copied).show()
+            }
+        }
     }
 
     /** Saves what [change] makes of the stored settings, one change at a time, then shows the result. */
@@ -104,15 +97,58 @@ class LocalApiPreferences : PreferenceFragmentCompat() {
     private fun refresh() {
         val app = requireContext().applicationContext
         runOnDefaultDispatcher {
-            val current = runCatching { LocalApiAccess.read(app) }.getOrNull()
-            onMainDispatcher {
-                if (!isAdded) return@onMainDispatcher
-                val on = current?.takeIf { it.enabled }
-                enabled.isChecked = on != null
-                enabled.summary = on?.let { getString(R.string.local_api_listening, it.port) } ?: getString(R.string.local_api_summary)
-                copyToken.isVisible = on != null
-                replaceToken.isVisible = on != null
-            }
+            val stored = runCatching { LocalApiAccess.read(app) }.getOrNull()
+            onMainDispatcher { if (isAdded) current = stored }
         }
     }
+
+    private companion object {
+        val saving = Mutex()
+    }
 }
+
+/**
+ * The Local API screen: the switch, and while the API is on ([on]) its token, masked until shown, Copy token and
+ * Replace token, which asks first; then what other apps see of it.
+ */
+@Composable
+internal fun LocalApiScreen(padding: PaddingValues, on: LocalApiAccess.Config?, onEnabled: (Boolean) -> Unit, onCopyToken: () -> Unit, onReplaceToken: () -> Unit) {
+    var replacing by rememberSaveable { mutableStateOf(false) }
+    Column(Modifier.fillMaxSize().testTag(LOCAL_API_PAGE).verticalScroll(rememberScrollState()).padding(padding)) {
+        SwitchRow(
+            stringResource(R.string.local_api_title),
+            on?.let { stringResource(R.string.local_api_listening, it.port) } ?: stringResource(R.string.local_api_summary),
+            painterResource(R.drawable.ic_api),
+            on != null,
+            onEnabled,
+        )
+        if (on != null) {
+            // Shown on request only, and masked again for a new token or a rebuilt screen.
+            var shown by remember(on.token) { mutableStateOf(false) }
+            SettingRow(
+                stringResource(R.string.local_api_token),
+                if (shown) on.token else TOKEN_MASK,
+                painterResource(R.drawable.ic_vpn_key),
+                null,
+                Modifier.testTag(LOCAL_API_TOKEN).then(if (shown) Modifier else Modifier.semantics { password() }),
+            ) {
+                IconToggleButton(shown, { shown = it }) {
+                    Icon(painterResource(if (shown) R.drawable.ic_visibility_off else R.drawable.ic_visibility), stringResource(MaterialR.string.password_toggle_content_description))
+                }
+            }
+            SettingRow(stringResource(R.string.local_api_copy_token), stringResource(R.string.local_api_copy_token_summary), null, onCopyToken)
+            SettingRow(stringResource(R.string.local_api_rotate), stringResource(R.string.local_api_rotate_summary), painterResource(R.drawable.ic_refresh), { replacing = true })
+        }
+        SettingRow(stringResource(R.string.local_api_notes_title), stringResource(R.string.local_api_notes), painterResource(R.drawable.ic_info), null)
+    }
+    if (replacing) {
+        ConfirmDialog(stringResource(R.string.local_api_rotate), stringResource(R.string.local_api_rotate_warning), stringResource(R.string.local_api_rotate), { replacing = false }, onReplaceToken)
+    }
+}
+
+// The same length for every token, so the mask tells nothing about it.
+private val TOKEN_MASK = "•".repeat(16)
+
+/** Test tags of the Local API page and its token row. */
+const val LOCAL_API_PAGE = "local_api_page"
+const val LOCAL_API_TOKEN = "local_api_token"

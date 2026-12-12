@@ -375,7 +375,7 @@ class ProfileEditorsTest {
     // tap meanwhile stores nothing more.
     @Test
     fun aSaveUnderWayEndsInTheRebuiltEditor() {
-        val intent = Intent(RuntimeEnvironment.getApplication(), SocksSettingsActivity::class.java).putExtra(ProfileSettingsActivity.EXTRA_GROUP_ID, group)
+        val intent = Intent(RuntimeEnvironment.getApplication(), SocksSettingsActivity::class.java).putExtra(ProfileEditorActivity.EXTRA_GROUP_ID, group)
         val editor = Robolectric.buildActivity(SocksSettingsActivity::class.java, intent).setup().also { controller = it }
         compose.waitUntil(10_000) { compose.onAllNodes(hasTestTag(EDITOR_SENTENCE)).fetchSemanticsNodes().isNotEmpty() }
         compose.onNode(nameField).performTextReplacement("Held")
@@ -639,7 +639,7 @@ class ProfileEditorsTest {
     // A new profile shows the schema's mKCP multiplier, 20, and is not changed by it: leaving asks nothing.
     @Test
     fun aNewProfileShowsTheSchemaDefaultsUnchanged() {
-        val intent = Intent(RuntimeEnvironment.getApplication(), VMessSettingsActivity::class.java).putExtra(ProfileSettingsActivity.EXTRA_GROUP_ID, group)
+        val intent = Intent(RuntimeEnvironment.getApplication(), VMessSettingsActivity::class.java).putExtra(ProfileEditorActivity.EXTRA_GROUP_ID, group)
         val editor = Robolectric.buildActivity(VMessSettingsActivity::class.java, intent).setup().also { controller = it }.get()
         compose.waitUntil(10_000) { compose.onAllNodes(hasTestTag(EDITOR_SENTENCE)).fetchSemanticsNodes().isNotEmpty() }
         pick(R.string.network, "mKCP")
@@ -678,7 +678,7 @@ class ProfileEditorsTest {
     // A new profile goes to the group it was opened for, with what was typed.
     @Test
     fun aNewProfileIsStoredInItsGroup() {
-        val intent = Intent(RuntimeEnvironment.getApplication(), ShadowsocksSettingsActivity::class.java).putExtra(ProfileSettingsActivity.EXTRA_GROUP_ID, group)
+        val intent = Intent(RuntimeEnvironment.getApplication(), ShadowsocksSettingsActivity::class.java).putExtra(ProfileEditorActivity.EXTRA_GROUP_ID, group)
         val editor = Robolectric.buildActivity(ShadowsocksSettingsActivity::class.java, intent).setup().also { controller = it }.get()
         compose.waitUntil(10_000) { compose.onAllNodes(hasTestTag(EDITOR_SENTENCE)).fetchSemanticsNodes().isNotEmpty() }
         compose.onNode(nameField).performTextReplacement("New Shadowsocks")
@@ -695,7 +695,7 @@ class ProfileEditorsTest {
     // Trojan's password is under the user ID's row, named Password.
     @Test
     fun aNewTrojanProfileTakesItsPasswordFromThePasswordRow() {
-        val intent = Intent(RuntimeEnvironment.getApplication(), TrojanSettingsActivity::class.java).putExtra(ProfileSettingsActivity.EXTRA_GROUP_ID, group)
+        val intent = Intent(RuntimeEnvironment.getApplication(), TrojanSettingsActivity::class.java).putExtra(ProfileEditorActivity.EXTRA_GROUP_ID, group)
         val editor = Robolectric.buildActivity(TrojanSettingsActivity::class.java, intent).setup().also { controller = it }.get()
         compose.waitUntil(10_000) { compose.onAllNodes(hasTestTag(EDITOR_SENTENCE)).fetchSemanticsNodes().isNotEmpty() }
         compose.onNode(nameField).performTextReplacement("New Trojan")
@@ -732,7 +732,7 @@ class ProfileEditorsTest {
 
     private fun open(editor: Class<out ProfileEditorActivity<*>>, id: Long): ProfileEditorActivity<*> {
         close()
-        val intent = Intent(RuntimeEnvironment.getApplication(), editor).putExtra(ProfileSettingsActivity.EXTRA_PROFILE_ID, id)
+        val intent = Intent(RuntimeEnvironment.getApplication(), editor).putExtra(ProfileEditorActivity.EXTRA_PROFILE_ID, id)
         val opened = Robolectric.buildActivity(editor, intent).setup().also { controller = it }.get()
         compose.waitUntil(10_000) { compose.onAllNodes(hasTestTag(EDITOR_SENTENCE)).fetchSemanticsNodes().isNotEmpty() }
         return opened

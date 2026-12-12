@@ -61,8 +61,8 @@ import xyz.nekobyte.nekobox.ktx.app
 import xyz.nekobyte.nekobox.ktx.applyDefaultValues
 import xyz.nekobyte.nekobox.ui.compose.EDITOR_MORE
 import xyz.nekobyte.nekobox.ui.compose.EDITOR_SENTENCE
+import xyz.nekobyte.nekobox.ui.compose.ProfileEditorActivity
 import xyz.nekobyte.nekobox.ui.profile.NaiveSettingsActivity
-import xyz.nekobyte.nekobox.ui.profile.ProfileSettingsActivity
 import xyz.nekobyte.nekobox.ui.profile.SSHSettingsActivity
 import xyz.nekobyte.nekobox.ui.profile.ShadowsocksRSettingsActivity
 import xyz.nekobyte.nekobox.ui.profile.SnellSettingsActivity
@@ -298,7 +298,7 @@ class EditorProcessRestoreTest {
                 ),
             )
         }
-        val intent = Intent(RuntimeEnvironment.getApplication(), SocksSettingsActivity::class.java).putExtra(ProfileSettingsActivity.EXTRA_PROFILE_ID, id)
+        val intent = Intent(RuntimeEnvironment.getApplication(), SocksSettingsActivity::class.java).putExtra(ProfileEditorActivity.EXTRA_PROFILE_ID, id)
         val name = hasText(app.getString(R.string.profile_name)) and hasSetTextAction()
         val password = hasText(app.getString(R.string.password_opt)) and hasSetTextAction()
         val save = hasContentDescription(app.getString(R.string.apply)) and hasClickAction()
@@ -368,7 +368,7 @@ class EditorProcessRestoreTest {
                 ),
             )
         }
-        val intent = Intent(RuntimeEnvironment.getApplication(), SocksSettingsActivity::class.java).putExtra(ProfileSettingsActivity.EXTRA_PROFILE_ID, id)
+        val intent = Intent(RuntimeEnvironment.getApplication(), SocksSettingsActivity::class.java).putExtra(ProfileEditorActivity.EXTRA_PROFILE_ID, id)
         val password = hasText(app.getString(R.string.password_opt)) and hasSetTextAction()
         val first = Robolectric.buildActivity(SocksSettingsActivity::class.java, intent).setup()
         compose.waitUntil(10_000) { compose.onAllNodes(password).fetchSemanticsNodes().isNotEmpty() }
@@ -395,7 +395,7 @@ class EditorProcessRestoreTest {
         ProfileDatabase.proxyDao.addProxy(ProxyEntity(groupId = group).putBean(bean))
     }
 
-    private fun editorIntent(editor: Class<*>, id: Long) = Intent(RuntimeEnvironment.getApplication(), editor).putExtra(ProfileSettingsActivity.EXTRA_PROFILE_ID, id)
+    private fun editorIntent(editor: Class<*>, id: Long) = Intent(RuntimeEnvironment.getApplication(), editor).putExtra(ProfileEditorActivity.EXTRA_PROFILE_ID, id)
 
     private fun field(label: Int) = hasText(app.getString(label)) and hasSetTextAction()
 

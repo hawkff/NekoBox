@@ -138,10 +138,8 @@ class ShellDeviceTest {
         settingsRow(R.string.menu_api).performClick()
         settle()
         assertEquals(listOf(Home, Settings, LocalApi), stack(scenario))
-        scenario.onActivity {
-            val screen = it.currentScreen() as LocalApiFragment
-            assertEquals(context.getString(androidx.appcompat.R.string.abc_action_bar_up_description), screen.toolbar.navigationContentDescription)
-        }
+        assertTrue(onMain(scenario) { it.currentScreen() is LocalApiFragment })
+        compose.onNodeWithContentDescription(context.getString(androidx.appcompat.R.string.abc_action_bar_up_description)).assertExists()
         // The drawer marks the screen it is pushed on.
         scenario.onActivity { it.openDrawer() }
         settle()

@@ -3,11 +3,6 @@ package xyz.nekobyte.nekobox.ui
 import android.Manifest
 import android.os.Build
 import android.view.View
-import android.view.ViewGroup
-import android.widget.ScrollView
-import androidx.core.view.children
-import androidx.core.widget.NestedScrollView
-import androidx.recyclerview.widget.RecyclerView
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
@@ -20,9 +15,8 @@ import org.junit.runner.RunWith
 import xyz.nekobyte.nekobox.R
 import xyz.nekobyte.nekobox.bg.BaseService
 import xyz.nekobyte.nekobox.database.DataStore
-import xyz.nekobyte.nekobox.widget.glass.Glass
 
-/** With the connect button on every screen, each screen's lists can scroll their last row above it. */
+/** The connect button and the stats bar show where they belong: off Settings while the user wants them on Home only, back on Home while connected. */
 @RunWith(AndroidJUnit4::class)
 class BottomBarRoomDeviceTest {
     private val instrumentation = InstrumentationRegistry.getInstrumentation()
@@ -40,44 +34,6 @@ class BottomBarRoomDeviceTest {
     @After
     fun tearDown() {
         DataStore.showBottomBar = savedBottomBar
-    }
-
-    @Test
-    fun everyDrawerScreenScrollsItsLastRowAboveTheConnectButton() {
-        // The screens in Compose keep the room through NekoScaffold, which AboutScreenDeviceTest checks.
-        val screens = listOf(Destination.LocalApi)
-        ActivityScenario.launch(MainActivity::class.java).use { scenario ->
-            for (screen in screens) {
-                scenario.onActivity { it.show(screen) }
-                instrumentation.waitForIdleSync()
-                Thread.sleep(1500)
-                var scrollers = emptyList<View>()
-                scenario.onActivity { activity ->
-                    val name = screen.toString()
-                    val room = activity.resources.getDimensionPixelSize(R.dimen.bottom_bar_room)
-                    val fragment = activity.currentScreen()!!
-                    val pages = fragment.childFragmentManager.fragments.mapNotNull { it.view }
-                    scrollers = (listOf(fragment.requireView()) + pages).flatMap { Glass.verticalScrollers(it) }.distinct().filter { it.isShown }
-                    assertFalse(name, scrollers.isEmpty())
-                    for (scroller in scrollers) {
-                        assertTrue("$name: ${scroller.javaClass.simpleName}", scroller.paddingBottom >= room)
-                        scrollToEnd(scroller)
-                    }
-                }
-                instrumentation.waitForIdleSync()
-                Thread.sleep(500)
-                scenario.onActivity { activity ->
-                    val name = screen.toString()
-                    val button = activity.findViewById<View>(R.id.orb_anchor)
-                    assertTrue("$name: the connect button shows", button.isShown)
-                    val buttonTop = top(button)
-                    for (scroller in scrollers) {
-                        val last = lastRowBottom(scroller) ?: continue
-                        assertTrue("$name: ${scroller.javaClass.simpleName} ends at $last, under the button at $buttonTop", last <= buttonTop)
-                    }
-                }
-            }
-        }
     }
 
     @Test
@@ -119,27 +75,4 @@ class BottomBarRoomDeviceTest {
             }
         }
     }
-
-    private fun scrollToEnd(scroller: View) {
-        when (scroller) {
-            is RecyclerView -> scroller.adapter?.itemCount?.takeIf { it > 0 }?.let {
-                scroller.scrollToPosition(it - 1)
-                scroller.post { scroller.scrollBy(0, Int.MAX_VALUE / 2) }
-            }
-
-            is NestedScrollView -> scroller.fullScroll(View.FOCUS_DOWN)
-
-            // By position: a full scroll also gives a child the focus, and a scroll view scrolls back for a child
-            // taller than itself that takes it, as the log is.
-            is ScrollView -> scroller.scrollTo(0, scroller.getChildAt(0)?.height ?: 0)
-        }
-    }
-
-    /** Where the list's content ends on screen: its lowest row, or a scroll view's content. */
-    private fun lastRowBottom(scroller: View): Int? {
-        val rows = (scroller as? ViewGroup)?.children?.filter { it.isShown }?.toList().orEmpty()
-        return rows.maxOfOrNull { top(it) + it.height }
-    }
-
-    private fun top(view: View) = IntArray(2).also { view.getLocationInWindow(it) }[1]
 }

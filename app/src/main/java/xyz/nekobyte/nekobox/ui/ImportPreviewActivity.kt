@@ -300,9 +300,6 @@ class ImportPreviewActivity : ThemedActivity() {
         }
     }
 
-    // System Back only, as on the other Compose screens.
-    override fun canSwipeBack() = false
-
     override fun onDestroy() {
         super.onDestroy()
         // Closed, imported or ended by the app: the profiles no longer wait. Process death leaves them for the restore.

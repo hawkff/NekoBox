@@ -3,6 +3,7 @@
     <string name="local_api_title">Local API</string>
     <string name="local_api_summary">Scripts on this phone control NekoBox over HTTP</string>
     <string name="local_api_disable">Disable API</string>
+    <string name="local_api_token">Token</string>
     <string name="local_api_copy_token">Copy token</string>
     <string name="local_api_token_copied">API token copied</string>
     <string name="local_api_rotate">Replace token</string>

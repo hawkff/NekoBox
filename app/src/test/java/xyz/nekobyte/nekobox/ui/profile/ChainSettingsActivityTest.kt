@@ -27,6 +27,7 @@ import xyz.nekobyte.nekobox.fmt.ConfigBuilderTestEnv
 import xyz.nekobyte.nekobox.fmt.internal.ChainBean
 import xyz.nekobyte.nekobox.fmt.socks.SOCKSBean
 import xyz.nekobyte.nekobox.ui.ProfileSelectActivity
+import xyz.nekobyte.nekobox.ui.compose.ProfileEditorActivity
 
 /**
  * The chain editor's hops, a field of its draft: a fresh open is ready once its stored hops are read; a recreation keeps
@@ -78,7 +79,7 @@ class ChainSettingsActivityTest {
 
     private fun stored(id: Long) = ConfigBuilderTestEnv.io { ProfileDatabase.proxyDao.getById(id) }!!.requireBean() as ChainBean
 
-    private fun intent(id: Long) = Intent(RuntimeEnvironment.getApplication(), ChainSettingsActivity::class.java).putExtra(ProfileSettingsActivity.EXTRA_PROFILE_ID, id)
+    private fun intent(id: Long) = Intent(RuntimeEnvironment.getApplication(), ChainSettingsActivity::class.java).putExtra(ProfileEditorActivity.EXTRA_PROFILE_ID, id)
 
     // A fresh open, shown with [hops] hops.
     private fun open(id: Long, hops: Int) = Robolectric.buildActivity(ChainSettingsActivity::class.java, intent(id)).setup().also { opened ->

@@ -3,7 +3,7 @@
      Split tunneling shows on the Routing screen itself. -->
 <PreferenceScreen xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:app="http://schemas.android.com/apk/res-auto">
-    <xyz.nekobyte.nekobox.ui.TwoTargetSwitchPreference
+    <TwoTargetSwitchPreference
         app:icon="@drawable/ic_apps"
         app:key="proxyApps"
         app:summary="@string/split_tunneling_summary"
@@ -17,7 +17,7 @@
         app:key="bypassLanInCore"
         app:summary="@string/bypass_lan_in_core_summary"
         app:title="@string/bypass_lan_in_core" />
-    <xyz.nekobyte.nekobox.ui.ChoicePreference
+    <ChoicePreference
         app:defaultValue="1"
         app:entries="@array/traffic_sniffing_values"
         app:entrySummaries="@array/traffic_sniffing_summaries"
@@ -30,7 +30,7 @@
         app:key="resolveDestination"
         app:summary="@string/resolve_destination_summary"
         app:title="@string/resolve_destination" />
-    <xyz.nekobyte.nekobox.ui.ChoicePreference
+    <ChoicePreference
         app:defaultValue="0"
         app:entries="@array/ipv6_mode"
         app:entryValues="@array/int_array_4"
@@ -38,7 +38,7 @@
         app:key="ipv6Mode"
         app:title="@string/ipv6"
         app:useSimpleSummaryProvider="true" />
-    <xyz.nekobyte.nekobox.ui.ChoicePreference
+    <ChoicePreference
         app:defaultValue="0"
         app:entries="@array/rules_dat_provider"
         app:entrySummaries="@array/rules_provider_summaries"

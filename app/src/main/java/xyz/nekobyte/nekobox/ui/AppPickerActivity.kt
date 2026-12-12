@@ -86,9 +86,6 @@ class AppPickerActivity : ThemedActivity() {
         }
     }
 
-    // System Back only, as on the other Compose screens.
-    override fun canSwipeBack() = false
-
     override fun onKeyUp(keyCode: Int, event: KeyEvent?) = toggleOnMenuKey(keyCode, menu) || super.onKeyUp(keyCode, event)
 
     private fun answer(packages: String) = setResult(RESULT_OK, Intent().putExtra(EXTRA_PACKAGES, packages))

@@ -68,7 +68,7 @@ import xyz.nekobyte.nekobox.ktx.onMainDispatcher
 import xyz.nekobyte.nekobox.ktx.runOnDefaultDispatcher
 import xyz.nekobyte.nekobox.ui.compose.BarButton
 import xyz.nekobyte.nekobox.ui.compose.NekoScaffold
-import xyz.nekobyte.nekobox.ui.profile.ProfileSettingsActivity
+import xyz.nekobyte.nekobox.ui.compose.ProfileEditorActivity
 import xyz.nekobyte.nekobox.ui.profile.TailscaleSettingsActivity
 
 /**
@@ -101,7 +101,7 @@ class TailscaleFragment : ComposeToolbarFragment() {
             is TailscaleEvent.Status -> startActivity(Intent(requireContext(), TailscaleStatusActivity::class.java).putExtra(TailscaleStatusActivity.EXTRA_PROFILE_ID, event.card.id))
 
             is TailscaleEvent.Edit -> unlessRunning(event.card) {
-                startActivity(Intent(requireContext(), TailscaleSettingsActivity::class.java).putExtra(ProfileSettingsActivity.EXTRA_PROFILE_ID, it.id))
+                startActivity(Intent(requireContext(), TailscaleSettingsActivity::class.java).putExtra(ProfileEditorActivity.EXTRA_PROFILE_ID, it.id))
             }
 
             is TailscaleEvent.Remove -> unlessRunning(event.card) { card ->

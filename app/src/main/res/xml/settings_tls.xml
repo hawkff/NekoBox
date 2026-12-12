@@ -10,7 +10,7 @@
     <SwitchPreference
         app:key="allowInsecureOnRequest"
         app:title="@string/allow_insecure_on_request_sum" />
-    <xyz.nekobyte.nekobox.ui.ChoicePreference
+    <ChoicePreference
         app:defaultValue="1.2"
         app:entries="@array/app_tls_version"
         app:entryValues="@array/app_tls_version"

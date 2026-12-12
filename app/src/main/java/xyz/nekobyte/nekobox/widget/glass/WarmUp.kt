@@ -15,8 +15,8 @@ import xyz.nekobyte.nekobox.ktx.Logs
 
 /**
  * Loads the GPU programs a first frame needs on the render thread while the activity is still being built, so
- * that frame does not stop to load them one by one: fills, circles, rounded cards and their outlines, text, and
- * under liquid glass the frost's blur and the glass shader. Draws them once into a small offscreen buffer.
+ * that frame does not stop to load them one by one: fills, circles, rounded cards and their outlines, and text. Draws
+ * them once into a small offscreen buffer.
  */
 object WarmUp {
     private const val SIZE = 96
@@ -68,26 +68,6 @@ object WarmUp {
         val root = RenderNode("warm up").apply { setPosition(0, 0, SIZE, SIZE) }
         val frame = root.beginRecording()
         frame.drawRenderNode(scene)
-        if (Glass.enabled && Build.VERSION.SDK_INT >= 33) {
-            val (blur, glass) = liveGlassEffects(context.resources)
-            val frost = RenderNode("warm up frost").apply {
-                setPosition(0, 0, SIZE / 4, SIZE / 4)
-                setRenderEffect(blur) // null while In-app blur is off
-                val copy = beginRecording()
-                copy.scale(0.25f, 0.25f)
-                copy.drawRenderNode(scene)
-                endRecording()
-            }
-            val pane = RenderNode("warm up glass").apply {
-                setPosition(0, 0, SIZE, SIZE)
-                setRenderEffect(glass)
-                val upscaled = beginRecording()
-                upscaled.scale(4f, 4f)
-                upscaled.drawRenderNode(frost)
-                endRecording()
-            }
-            frame.drawRenderNode(pane)
-        }
         root.endRecording()
         renderer.setContentRoot(root)
         renderer.createRenderRequest().setFrameCommitCallback(context.mainExecutor) {

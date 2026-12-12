@@ -56,7 +56,7 @@ import xyz.nekobyte.nekobox.fmt.hysteria.HysteriaBean
 import xyz.nekobyte.nekobox.fmt.socks.SOCKSBean
 import xyz.nekobyte.nekobox.fmt.tailcat.TailcatBean
 import xyz.nekobyte.nekobox.ktx.applyDefaultValues
-import xyz.nekobyte.nekobox.ui.profile.ProfileSettingsActivity
+import xyz.nekobyte.nekobox.ui.compose.ProfileEditorActivity
 import xyz.nekobyte.nekobox.ui.profile.SocksSettingsActivity
 import java.util.UUID
 
@@ -665,7 +665,7 @@ class ProfileRowsDeviceTest {
     @Test
     fun anEditorsSave_keepsTheTrafficStoredWhileItWasOpen() {
         val opened = profile(names[0])
-        val edit = Intent(context, SocksSettingsActivity::class.java).putExtra(ProfileSettingsActivity.EXTRA_PROFILE_ID, opened.id)
+        val edit = Intent(context, SocksSettingsActivity::class.java).putExtra(ProfileEditorActivity.EXTRA_PROFILE_ID, opened.id)
         ActivityScenario.launch<SocksSettingsActivity>(edit).use {
             // The editor shows its fields once it has read its copy of the row.
             val address = hasText(context.getString(R.string.server_address)) and hasSetTextAction()
@@ -715,7 +715,7 @@ class ProfileRowsDeviceTest {
             compose.onNode(menu).assertDoesNotExist()
         }
         val stored = profile(names[0])
-        val edit = Intent(context, SocksSettingsActivity::class.java).putExtra(ProfileSettingsActivity.EXTRA_PROFILE_ID, stored.id)
+        val edit = Intent(context, SocksSettingsActivity::class.java).putExtra(ProfileEditorActivity.EXTRA_PROFILE_ID, stored.id)
         ActivityScenario.launch<SocksSettingsActivity>(edit).use { scenario ->
             // The actions on the stored profile show once it has been read, Move with the groups it can go to.
             fun awaitItsMenu() {

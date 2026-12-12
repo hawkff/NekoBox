@@ -11,7 +11,7 @@
         app:key="isOutboundOnly"
         app:title="@string/is_outbound_only" />
 
-    <xyz.nekobyte.nekobox.ui.EditConfigPreference
+    <EditConfigPreference
         app:icon="@drawable/ic_layers"
         app:key="serverConfig"
         app:title="@string/custom_config"

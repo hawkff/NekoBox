@@ -71,8 +71,6 @@ class RoutingProfilesActivity : ThemedActivity() {
     private var loading: Job? = null
     private var pendingExport: RoutingProfiles.Profile? = null
 
-    override fun canSwipeBack() = false
-
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContent {
