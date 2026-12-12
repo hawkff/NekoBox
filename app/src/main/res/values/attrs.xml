@@ -4,8 +4,7 @@
     <!-- The primary hue at a tone that passes 4.5:1 as text on the light surface.
          Text-like accents use it in day mode; night mode uses the bright primary. -->
     <attr name="colorPrimaryText" format="color" />
-    <!-- Accent for text-like uses, falling back to the text colors on neutral
-         palettes (Black): dialog buttons, checked chip text, swipe-refresh spinner. -->
+    <!-- Accent for text-like uses: dialog buttons, checked chip text, swipe-refresh spinner. -->
     <attr name="primaryOrTextPrimary" format="color" />
     <!-- A selected choice chip's text: the accent where it reads on the chip's tint, plain text where it does not. -->
     <attr name="chipCheckedTextColor" format="color" />
@@ -49,8 +48,8 @@
          variant tints toward its own primary. -->
     <attr name="cardElevatedSurfaceColor" format="color" />
     <!-- Background for the top app bar / toolbar and tab strips. Each theme sets
-         this to a CONCRETE @color (matching its colorPrimary for legacy themes,
-         or the dark canvas for full M3 dark themes). It must not be an attr
+         this to a CONCRETE @color (the dark canvas for full M3 dark themes, the
+         system surface tone for Dynamic). It must not be an attr
          reference: android:background resolves it as a drawable and does not
          follow attr-to-attr indirection (that crashed AppBarLayout inflation). -->
     <attr name="appBarBackgroundColor" format="color" />

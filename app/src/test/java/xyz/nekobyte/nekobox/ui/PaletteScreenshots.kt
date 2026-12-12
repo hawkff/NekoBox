@@ -32,7 +32,7 @@ import xyz.nekobyte.nekobox.ui.compose.NekoTheme
 import xyz.nekobyte.nekobox.utils.Theme
 
 /**
- * A drawer screen in the four palettes screenshots compare (Dark High Contrast, AMOLED, Pink by day, Nord with Material
+ * A drawer screen in the four palettes screenshots compare (Dark High Contrast, AMOLED, Dynamic by day, Nord with Material
  * You), at font scale 1.0 and 1.3, glass off, as src/test/screenshots/[name]-<palette>.png. `recordRoborazziOssDebug`
  * writes them; a plain test run only renders them.
  */
@@ -89,11 +89,11 @@ abstract class PaletteScreenshots(private val name: String, private val title: S
 
     @Test
     @Config(qualifiers = "w411dp-h891dp-notnight-xxhdpi")
-    fun pinkByDay() = shoot("pink-day", Theme.PINK)
+    fun dynamicByDay() = shoot("dynamic-day", Theme.DYNAMIC)
 
     @Test
     @Config(qualifiers = "w411dp-h891dp-notnight-xxhdpi", fontScale = 1.3f)
-    fun pinkByDayLargeText() = shoot("pink-day-font1.3", Theme.PINK)
+    fun dynamicByDayLargeText() = shoot("dynamic-day-font1.3", Theme.DYNAMIC)
 
     @Test
     fun nordWithMaterialYou() {

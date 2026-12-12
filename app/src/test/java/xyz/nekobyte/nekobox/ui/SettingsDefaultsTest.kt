@@ -63,6 +63,8 @@ class SettingsDefaultsTest {
             "domain_strategy_for_server",
             // A computed property (2080 + the user's index), not a stored proxy: aMissingPortShowsThePortTheAppUses.
             "mixedPort",
+            // Read through Theme.current, not a stored proxy: ThemeCurrentTest.
+            "appTheme",
         )
     }
 }

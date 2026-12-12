@@ -387,7 +387,7 @@ class SettingsScreenTest {
      */
     @Test
     fun aPickerWhoseRowTurnedOffSavesNothingAndDoesNotReopen() {
-        DataStore.appTheme = Theme.PINK
+        DataStore.appTheme = Theme.DYNAMIC
         DataStore.nightTheme = 2
         DataStore.nightThemeBeforeDracula = -1
         val follow = app.getString(R.string.follow_system)
@@ -408,7 +408,7 @@ class SettingsScreenTest {
         assertEquals(1, DataStore.nightTheme)
         assertEquals(2, DataStore.nightThemeBeforeDracula)
 
-        DataStore.appTheme = Theme.PINK
+        DataStore.appTheme = Theme.DYNAMIC
         DataStore.nightTheme = 2
         DataStore.nightThemeBeforeDracula = -1
         compose.waitForIdle()
@@ -440,7 +440,7 @@ class SettingsScreenTest {
     }
 
     @Test
-    fun theThemePickerSavesANamedThemeOrALegacyColor() {
+    fun theThemePickerSavesANamedTheme() {
         DataStore.appTheme = Theme.DARK_HIGH_CONTRAST
         settings(R.string.settings_appearance)
         inView(hasText(app.getString(R.string.theme)) and hasClickAction()).performClick()
@@ -448,12 +448,12 @@ class SettingsScreenTest {
         compose.waitForIdle()
         assertEquals(Theme.NORD, DataStore.appTheme)
         inView(hasText(app.getString(R.string.theme)) and hasClickAction()).performClick()
-        val legacy = hasText(app.getString(R.string.theme_classic_colors)) and hasClickAction()
-        compose.onNode(hasScrollAction() and hasAnyAncestor(isDialog())).performScrollToNode(legacy)
-        compose.onNode(legacy).performClick()
-        compose.onNode(hasContentDescription(app.getString(R.string.theme_classic_color_swatch, Theme.PINK))).performClick()
+        // The last row.
+        val dynamic = hasText(app.getString(R.string.theme_dynamic)) and hasClickAction()
+        compose.onNode(hasScrollAction() and hasAnyAncestor(isDialog())).performScrollToNode(dynamic)
+        compose.onNode(dynamic).performClick()
         compose.waitForIdle()
-        assertEquals(Theme.PINK, DataStore.appTheme)
+        assertEquals(Theme.DYNAMIC, DataStore.appTheme)
     }
 
     @Test

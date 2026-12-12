@@ -51,13 +51,14 @@ class ThemeMaterialYouTest {
     }
 
     @Test
-    fun legacyColorsLookLikeDynamicByDay() = legacyColorsLookLikeDynamic()
+    fun retiredColorsAreDynamicByDay() = retiredColorsAreDynamic()
 
     @Test
     @Config(qualifiers = "night")
-    fun legacyColorsLookLikeDynamicAtNight() = legacyColorsLookLikeDynamic()
+    fun retiredColorsAreDynamicAtNight() = retiredColorsAreDynamic()
 
-    private fun legacyColorsLookLikeDynamic() {
+    // Wallpaper colors included, with the switch off.
+    private fun retiredColorsAreDynamic() {
         val attrs = intArrayOf(
             R.attr.colorPrimary,
             R.attr.appBarBackgroundColor,
@@ -66,9 +67,8 @@ class ThemeMaterialYouTest {
             android.R.attr.textColorPrimary,
         )
         val dynamic = attrs.map { color(Theme.DYNAMIC, it) }
-        assertNotEquals(dynamic, attrs.map { color(Theme.RED, it) })
-        DataStore.materialYou = true
-        assertEquals(dynamic, attrs.map { color(Theme.RED, it) })
+        assertNotEquals(app.getColor(R.color.material_pink_500), dynamic[0])
+        for (theme in Theme.RETIRED_ACCENTS) assertEquals("theme $theme", dynamic, attrs.map { color(theme, it) })
     }
 
     // The Appearance page removes the switch on the same check; opening it here trips Room's multi-instance service.
@@ -78,7 +78,6 @@ class ThemeMaterialYouTest {
         DataStore.materialYou = true
         assertFalse(Theme.materialYou(Theme.NORD))
         assertFalse(Theme.materialYou(Theme.DYNAMIC))
-        assertEquals(app.getColor(R.color.material_red_500), color(Theme.RED, R.attr.colorPrimary))
         assertEquals(app.getColor(R.color.nord_primary), color(Theme.NORD, R.attr.colorPrimary))
         assertEquals(app.getColor(R.color.material_pink_500), color(Theme.DYNAMIC, R.attr.colorPrimary))
         assertEquals(app.getColor(R.color.material_pink_500), color(Theme.DYNAMIC, R.attr.appBarBackgroundColor))
@@ -96,6 +95,5 @@ class ThemeMaterialYouTest {
         assertEquals(app.getColor(R.color.material_pink_500), color(Theme.DYNAMIC, R.attr.colorPrimary))
         assertEquals(app.getColor(android.R.color.system_neutral1_10), color(Theme.DYNAMIC, R.attr.appBarBackgroundColor))
         assertEquals(app.getColor(R.color.nord_primary), color(Theme.NORD, R.attr.colorPrimary))
-        assertEquals(app.getColor(R.color.material_red_500), color(Theme.RED, R.attr.colorPrimary))
     }
 }

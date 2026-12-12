@@ -37,7 +37,7 @@ import java.io.File
 class ThemeSmokeTest {
     private val instrumentation = InstrumentationRegistry.getInstrumentation()
     private val app = instrumentation.targetContext
-    private val allThemes = Theme.RED..Theme.LAST
+    private val allThemes = Theme.DYNAMIC..Theme.LAST
 
     private fun configured(night: Boolean): Context {
         val config = Configuration(app.resources.configuration).apply {
@@ -230,10 +230,10 @@ class ThemeSmokeTest {
 
     /**
      * With the Material You switch on, AMOLED keeps its black canvas and bars and takes the wallpaper's dark accent,
-     * and a legacy palette shows the wallpaper's colors as Dynamic does.
+     * and a retired color id shows the wallpaper's colors as Dynamic does.
      */
     @Test
-    fun materialYouKeepsAmoledBlackAndGivesLegacyColorsTheWallpaper() {
+    fun materialYouKeepsAmoledBlackAndRetiredColorsShowTheWallpaper() {
         assumeTrue(DynamicColors.isDynamicColorAvailable())
         fun wallpaperPrimary(night: Boolean) = ContextThemeWrapper(configured(night), R.style.Theme_NekoBox).apply {
             theme.applyStyle(com.google.android.material.R.style.ThemeOverlay_Material3_DynamicColors_DayNight, true)
@@ -248,12 +248,11 @@ class ThemeSmokeTest {
             assertEquals(wallpaperPrimary(true), amoled.getColorAttr(R.attr.colorPrimary))
             assertNotEquals(app.getColor(R.color.amoled_primary), amoled.getColorAttr(R.attr.colorPrimary))
             for (night in listOf(false, true)) {
-                val red = themed(Theme.RED, night)
-                assertEquals(wallpaperPrimary(night), red.getColorAttr(R.attr.colorPrimary))
-                assertNotEquals(app.getColor(R.color.material_red_500), red.getColorAttr(R.attr.colorPrimary))
+                val retired = themed(Theme.RETIRED_ACCENTS.first, night)
+                assertEquals(wallpaperPrimary(night), retired.getColorAttr(R.attr.colorPrimary))
                 assertEquals(
                     themed(Theme.DYNAMIC, night).getColorAttr(R.attr.appBarBackgroundColor),
-                    red.getColorAttr(R.attr.appBarBackgroundColor),
+                    retired.getColorAttr(R.attr.appBarBackgroundColor),
                 )
             }
         } finally {
@@ -274,7 +273,7 @@ class ThemeSmokeTest {
             )
         }
         val out = File(app.getExternalFilesDir(null), "theme-shots").apply { mkdirs() }
-        val appsScreenThemes = setOf(Theme.PINK, Theme.YELLOW, Theme.DEEP_PURPLE, Theme.BLACK, Theme.NORD)
+        val appsScreenThemes = setOf(Theme.DYNAMIC, Theme.NORD)
         fun select(theme: Int, night: Int) {
             DataStore.appTheme = theme
             DataStore.nightTheme = night
