@@ -51,5 +51,26 @@ class SettingsPagesTest {
     @Config(sdk = [35], qualifiers = "ru")
     fun splitTunnelingFindsItsRowInRussian() {
         assertEquals(Key.PROXY_APPS, find("раздельное туннелирование", Locale.forLanguageTag("ru")).first())
+        assertEquals(ROUTING_RULES, find("маршрутизация", Locale.forLanguageTag("ru")).first())
+    }
+
+    // Split tunneling is found once, as its hub row: not again as a setting of Routing options, whose file holds it.
+    @Test
+    @Config(sdk = [35])
+    fun splitTunnelingIsFoundOnceAndRoutingBeforeItsOptions() {
+        val entries = readSettingsSearchEntries(RuntimeEnvironment.getApplication())
+        assertEquals(listOf(SettingsSearchEntry(Key.PROXY_APPS, "Split tunneling", null, "Split tunneling", "Which apps use the VPN?")), entries.filter { Key.PROXY_APPS in listOf(it.key, it.pageKey) })
+        assertEquals(listOf(ROUTING_RULES, ROUTING_OPTIONS), find("routing", Locale.ENGLISH).take(2))
+    }
+
+    // Which apps use the VPN, then where their traffic goes: both right after Connection.
+    @Test
+    @Config(sdk = [35])
+    fun splitTunnelingAndRoutingFollowConnectionOnTheHub() {
+        val keys = SettingsPages.hubRows(RuntimeEnvironment.getApplication()).map { it.key }
+        val connection = keys.indexOf("screen_connection")
+        assertEquals(listOf(Key.PROXY_APPS, ROUTING_RULES), keys.subList(connection + 1, connection + 3))
+        assertEquals(LOCAL_API, keys[keys.indexOf("screen_advanced") - 1])
+        assertFalse(ROUTING_OPTIONS in keys)
     }
 }

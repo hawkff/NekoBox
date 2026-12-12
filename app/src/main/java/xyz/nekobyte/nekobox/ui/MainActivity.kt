@@ -794,9 +794,9 @@ class MainActivity :
         }
     }
 
-    /** Routing, at [setting] (on its options page unless it is Split tunneling), or its options page for none. */
-    fun showRoutingSetting(setting: String?) {
-        (keptFragment(Destination.Routing) as RouteFragment).showSetting(setting)
+    /** Routing at its rules, or with [options] at its options page, there at [setting] when given. */
+    fun showRouting(options: Boolean, setting: String? = null) {
+        (keptFragment(Destination.Routing) as RouteFragment).showPage(options, setting)
         show(Destination.Routing)
     }
 

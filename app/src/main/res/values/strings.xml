@@ -188,6 +188,7 @@
     <string name="metered">Metered connection</string>
     <string name="metered_summary">Apps save data even on Wi-Fi, as they do on mobile data</string>
     <string name="menu_route">Routing</string>
+    <string name="routing_summary">Where does their traffic go?</string>
     <string name="route_add">Add rule</string>
     <string name="delete_route_prompt">Remove this rule?</string>
     <string name="route_proxy">Proxy</string>
@@ -223,7 +224,7 @@
     <string name="mux_brutal_up_mbps">Upload (Mbps)</string>
     <string name="mux_brutal_down_mbps">Download (Mbps)</string>
     <string name="split_tunneling">Split tunneling</string>
-    <string name="split_tunneling_summary">Choose which apps use the VPN. With no apps chosen, turning it on opens the app list.</string>
+    <string name="split_tunneling_summary">Which apps use the VPN?</string>
     <string name="split_tunneling_choose_apps">Choose apps</string>
     <string name="split_tunneling_off">Off</string>
     <plurals name="split_tunneling_only">
@@ -234,8 +235,12 @@
         <item quantity="one">%d app skips the VPN</item>
         <item quantity="other">%d apps skip the VPN</item>
     </plurals>
-    <string name="split_tunneling_only_chosen">Only chosen apps use the VPN</string>
-    <string name="split_tunneling_skip_chosen">Chosen apps skip the VPN</string>
+    <string name="split_tunneling_only_chosen">Only selected apps use the VPN</string>
+    <string name="split_tunneling_only_chosen_summary">Other apps connect without the VPN.</string>
+    <string name="split_tunneling_only_none">No apps selected: only NekoBox uses the VPN.</string>
+    <string name="split_tunneling_skip_chosen">Selected apps skip the VPN</string>
+    <string name="split_tunneling_skip_chosen_summary">Other apps use the VPN.</string>
+    <string name="split_tunneling_skip_none">No apps selected: no app is excluded from the VPN.</string>
     <string name="off">Off</string>
     <string name="search_apps">Search…</string>
     <string name="invert_selections">Invert selections</string>

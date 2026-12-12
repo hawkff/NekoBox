@@ -5,15 +5,21 @@ import android.content.Intent
 import android.os.Bundle
 import android.view.KeyEvent
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.text.TextAutoSize
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.SegmentedButton
-import androidx.compose.material3.SegmentedButtonDefaults
-import androidx.compose.material3.SingleChoiceSegmentedButtonRow
+import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
@@ -25,15 +31,19 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.em
+import androidx.compose.ui.unit.sp
 import xyz.nekobyte.nekobox.Key
 import xyz.nekobyte.nekobox.NekoBox
 import xyz.nekobyte.nekobox.R
@@ -53,9 +63,9 @@ import xyz.nekobyte.nekobox.utils.NGUtil
 import xyz.nekobyte.nekobox.utils.PackageCache
 
 /**
- * Split tunneling: the switch in the top bar turns it on or off, the mode says whether only the chosen apps use the VPN
- * or the chosen apps skip it, and the list chooses them (DataStore.proxyApps, bypass and individual). Each change is
- * saved at once; while the VPN runs it applies with Apply.
+ * Split tunneling: the switch in the top bar turns it on or off, the mode (two radio rows, each saying what it means)
+ * says whether only the chosen apps use the VPN or the chosen apps skip it, and the list chooses them
+ * (DataStore.proxyApps, bypass and individual). Each change is saved at once; while the VPN runs it applies with Apply.
  */
 class SplitTunnelingActivity : ThemedActivity() {
     companion object {
@@ -79,6 +89,7 @@ class SplitTunnelingActivity : ThemedActivity() {
         val store = DataStore.configurationStore
         val on by remember { store.flow(Key.PROXY_APPS) { DataStore.proxyApps } }.collectAsState(DataStore.proxyApps)
         val bypass by remember { store.flow(Key.BYPASS_MODE) { DataStore.bypass } }.collectAsState(DataStore.bypass)
+        val individual by remember { store.flow(Key.INDIVIDUAL) { DataStore.individual } }.collectAsState(DataStore.individual)
         LaunchedEffect(Unit) { store.flow(Key.INDIVIDUAL) { DataStore.individual }.collect(selection::show) }
         var autoSelecting by rememberSaveable { mutableStateOf(false) }
         val title = stringResource(R.string.split_tunneling)
@@ -88,6 +99,16 @@ class SplitTunnelingActivity : ThemedActivity() {
             bottomRoom = 0.dp,
             onUp = ::finish,
             liveGlass = false,
+            // Beside the switch a long title (Russian's) takes two lines and then shrinks, rather than being cut off.
+            titleContent = {
+                val style = MaterialTheme.typography.titleLarge
+                Text(
+                    title,
+                    style = style.copy(lineHeight = 1.2.em),
+                    maxLines = 2,
+                    autoSize = TextAutoSize.StepBased(minFontSize = 12.sp, maxFontSize = style.fontSize),
+                )
+            },
             actions = { glass ->
                 // In the bar's own colors: on a bar of the theme's primary color the default track would vanish.
                 val bar = LocalContentColor.current
@@ -129,15 +150,12 @@ class SplitTunnelingActivity : ThemedActivity() {
                     showSystemAtFirst = true,
                     contentPadding = PaddingValues(top = top + if (offered) barHeight else 0.dp, bottom = padding.calculateBottomPadding()),
                 ) {
+                    // Each mode says what it does with the apps left unselected, and the chosen one what no selection means.
                     item(key = "mode") {
-                        SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)) {
-                            listOf(false to R.string.split_tunneling_only_chosen, true to R.string.split_tunneling_skip_chosen).forEachIndexed { index, (skips, label) ->
-                                SegmentedButton(
-                                    bypass == skips,
-                                    { DataStore.bypass = skips },
-                                    SegmentedButtonDefaults.itemShape(index, 2),
-                                ) { Text(stringResource(label)) }
-                            }
+                        val none = individual.isBlank()
+                        Column(Modifier.fillMaxWidth().padding(vertical = 8.dp).selectableGroup()) {
+                            ModeRow(!bypass, R.string.split_tunneling_only_chosen, if (none && !bypass) R.string.split_tunneling_only_none else R.string.split_tunneling_only_chosen_summary) { DataStore.bypass = false }
+                            ModeRow(bypass, R.string.split_tunneling_skip_chosen, if (none && bypass) R.string.split_tunneling_skip_none else R.string.split_tunneling_skip_chosen_summary) { DataStore.bypass = true }
                         }
                     }
                 }
@@ -151,6 +169,22 @@ class SplitTunnelingActivity : ThemedActivity() {
         }
         if (autoSelecting) {
             ConfirmDialog(stringResource(R.string.confirm), stringResource(R.string.auto_select_proxy_apps_message), stringResource(R.string.yes), { autoSelecting = false }, ::autoSelect)
+        }
+    }
+
+    /** A mode of split tunneling: a radio row with its [label] and, under it, what it means. */
+    @Composable
+    private fun ModeRow(selected: Boolean, label: Int, meaning: Int, onSelect: () -> Unit) {
+        Row(
+            Modifier.fillMaxWidth().heightIn(min = 56.dp).selectable(selected, role = Role.RadioButton, onClick = onSelect).padding(horizontal = 16.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            RadioButton(selected, null)
+            Spacer(Modifier.width(16.dp))
+            Column(Modifier.weight(1f)) {
+                Text(stringResource(label), style = MaterialTheme.typography.bodyLarge)
+                Text(stringResource(meaning), color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium)
+            }
         }
     }
 
