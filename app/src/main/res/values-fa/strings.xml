@@ -105,7 +105,6 @@
     <string name="route_play_store">دستورالعمل برای فروشگاه Play %s</string>
     <string name="route_bypass_ip">دستورالعمل برای IPهای %s</string>
     <string name="route_reset">بازنشانی</string>
-    <string name="route_manage_assets">مدیریت جزئیات مسیریابی</string>
     <string name="route_assets">جزئیات</string>
     <string name="route_rules_provider">تأمین‌کننده جزئیات دستورالعمل‌ها</string>
     <string name="route_rules_official">رسمی</string>

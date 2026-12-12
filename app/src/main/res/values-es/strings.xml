@@ -102,7 +102,6 @@
     <string name="route_play_store">Regla de la Play Store para %s</string> 
     <string name="route_bypass_ip">Regla de IP para %s</string> 
     <string name="route_reset">Reiniciar</string>
-    <string name="route_manage_assets">Administrar activos de ruta</string>
     <string name="route_assets">Activos</string> 
     <string name="route_rules_provider">Proveedor de activos de reglas</string> 
     <string name="route_rules_official">Oficial</string> 

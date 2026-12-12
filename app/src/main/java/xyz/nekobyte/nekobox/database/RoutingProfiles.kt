@@ -66,6 +66,12 @@ object RoutingProfiles {
     ) {
         val ruleCount: Int get() = content.optJSONArray("rules")?.length() ?: 0
 
+        /**
+         * Whether switching to this profile restores its DNS, split tunneling and routing settings along with its rules:
+         * only the user's own that saved them (switchTo, applyLive); a subscription's and a rules-only one bring rules alone.
+         */
+        val restoresSettings: Boolean get() = source.isEmpty() && content.has("settings")
+
         fun toJson(): JSONObject = JSONObject().put("id", id).put("name", name).put("content", content).put("source", source)
 
         /** Export form: self-describing so a file can be told apart from other JSON. */

@@ -57,8 +57,9 @@ import xyz.nekobyte.nekobox.ui.compose.NekoTheme
 
 /**
  * Routing profiles: saved sets of rules, DNS and split tunneling settings, the user's own and those subscriptions
- * bring. A profile's menu switches to it, renames, exports or removes it; the bar saves the current setup as a profile
- * and imports one from the clipboard or a file.
+ * bring. Each row says what switching to it restores, rules only or the settings too, and whether a subscription brought
+ * it. A profile's menu switches to it (asking first when it restores settings), renames, exports or removes it; the bar
+ * saves the current setup as a profile and imports one from the clipboard or a file.
  */
 class RoutingProfilesActivity : ThemedActivity() {
     private companion object {
@@ -161,14 +162,18 @@ class RoutingProfilesActivity : ThemedActivity() {
     @Composable
     private fun ProfileRow(profile: RoutingProfiles.Profile, active: Boolean) {
         var open by remember { mutableStateOf(false) }
-        val rules = pluralStringResource(R.plurals.routing_profile_rules, profile.ruleCount, profile.ruleCount)
+        val summary = listOfNotNull(
+            pluralStringResource(R.plurals.routing_profile_rules, profile.ruleCount, profile.ruleCount),
+            stringResource(if (profile.restoresSettings) R.string.routing_profile_restores_all else R.string.routing_profile_restores_rules),
+            stringResource(R.string.routing_profile_from_subscription).takeIf { profile.source.isNotEmpty() },
+        ).joinToString(" · ")
         Row(
             Modifier.fillMaxWidth().heightIn(min = 64.dp).clickable { open = true }.padding(start = 16.dp, end = 4.dp).testTag(ROUTING_PROFILE),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Column(Modifier.weight(1f).padding(vertical = 8.dp)) {
                 Text(profile.name, style = MaterialTheme.typography.titleMedium)
-                Text(if (active) stringResource(R.string.routing_profile_active, rules) else rules, color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium)
+                Text(if (active) stringResource(R.string.routing_profile_active, summary) else summary, color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium)
             }
             Box {
                 IconButton({ open = true }) { Icon(painterResource(R.drawable.ic_more_vert), stringResource(R.string.more_options)) }
@@ -293,7 +298,18 @@ class RoutingProfilesActivity : ThemedActivity() {
             .show()
     }
 
+    // Settings the profile saved replace the current ones: that is asked first; rules alone switch at once.
     private fun switchTo(profile: RoutingProfiles.Profile) {
+        if (!profile.restoresSettings) return switchNow(profile)
+        MaterialAlertDialogBuilder(this)
+            .setTitle(R.string.routing_profile_switch)
+            .setMessage(getString(R.string.routing_profile_switch_settings_message, profile.name))
+            .setPositiveButton(R.string.routing_profile_switch) { _, _ -> switchNow(profile) }
+            .setNegativeButton(android.R.string.cancel, null)
+            .show()
+    }
+
+    private fun switchNow(profile: RoutingProfiles.Profile) {
         runOnDefaultDispatcher {
             RoutingProfiles.switchTo(profile.id)
             ServiceReload.changed()

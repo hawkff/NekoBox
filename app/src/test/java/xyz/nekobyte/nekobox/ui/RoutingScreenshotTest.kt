@@ -14,7 +14,7 @@ import xyz.nekobyte.nekobox.fmt.RouteVerdict
 
 /**
  * The Routing screen with a subscription's tab beside My rules, the tester's answer (the second of three rules catches
- * it, one is off) and Global mode off.
+ * it, one is off), with how the rules decide, Global mode off and the links to Routing profiles and options above.
  */
 class RoutingScreenshotTest : PaletteScreenshots("routing", "Routing") {
     @Composable
@@ -38,7 +38,7 @@ class RoutingScreenshotTest : PaletteScreenshots("routing", "Routing") {
         Column {
             RoutingTester(ui, "www.example.ru", null) {}
             RoutingRules(padding, ui, rememberLazyListState(), {}) {
-                TrafficCard(false, {})
+                RoutingTop(false, {}, {}, {})
             }
         }
     }

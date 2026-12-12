@@ -139,9 +139,9 @@ Proposed links appear in the group settings. The app starts using one after you 
 
 ## Routing
 
-Routing rules, on the Routing screen in Settings, control where traffic goes. A rule matches apps, domains, IP addresses, ports, TCP or UDP, the detected protocol, or a rule set in `.srs` or `.json` format. It sends matching traffic through the proxy or a profile you select, lets it bypass the proxy, or blocks it. For split tunneling by app, use the Split tunneling row in Settings, just above Routing. Its switch turns it on or off; tap the row to choose the apps. Only the apps you pick use the VPN, or, with Selected apps skip the VPN, every app except them. Route rules then split the VPN's traffic by app, domain or address, and Bypass LAN keeps local addresses out of the VPN.
+Routing rules, on the Routing screen in Settings, control where traffic goes. A rule matches apps, domains, IP addresses, ports, TCP or UDP, the detected protocol, or a rule set in `.srs` or `.json` format. Rules are checked from the top, and the first rule that is on and matches decides; anything no rule matches goes through the selected profile. A rule sends matching traffic through the proxy or a profile you select, sends it Direct (without the proxy, still inside the VPN), or blocks it. Check a site or app, under the bar, shows where your saved settings would send something; it does not watch live traffic. For split tunneling by app, use the Split tunneling row in Settings, just above Routing. Its switch turns it on or off; tap the row to choose the apps. Only the apps you pick use the VPN, or, with Selected apps skip the VPN, every app except them. Route rules then split the VPN's traffic by app, domain or address, and Bypass LAN keeps local addresses out of the VPN.
 
-Global mode, at the top of the Routing screen, skips your routing rules. Split tunneling, Bypass LAN and the routes to Tailscale, Tailcat and Nebula still apply. While the VPN runs, changes to either take effect when you tap Apply. Routing options, in the Routing screen's ⋮ menu, hold Bypass LAN, traffic sniffing, IPv6 and the rule set sources.
+Global mode, at the top of the Routing screen, skips your routing rules. Split tunneling, Bypass LAN and the routes to Tailscale, Tailcat and Nebula still apply. While the VPN runs, changes to either take effect when you tap Apply. Routing options, linked at the top of the Routing screen, group Bypass LAN under Local network, traffic sniffing, destination lookup and IPv6 under Address handling, and the rule set files and sources under Rule lists.
 
 A domain or app rule can also send matching DNS queries through the rule's proxy, so the lookups leave through the same exit as the traffic. You can give it a custom resolver. This setting, DNS through this proxy, is off by default. Those queries do not fall back to another resolver if the proxy fails.
 
@@ -149,7 +149,7 @@ A Proxy Chain profile connects through several profiles in order. Add exit proxy
 
 ### Routing profiles
 
-A routing profile saves your routing rules, DNS settings and split tunneling settings under one name. Manage them in Routing > Routing profiles. You can export a profile to a file, or to the clipboard as an `sn://routing/` link that carries the export JSON in Base64.
+A routing profile saves your routing rules, DNS settings and split tunneling settings under one name. Manage them in Routing > Routing profiles. Each profile says whether switching to it restores only its rules or also its DNS, split tunneling and routing options; the app asks before replacing your settings. You can export a profile to a file, or to the clipboard as an `sn://routing/` link that carries the export JSON in Base64.
 
 Opening a link, or importing one from the clipboard or a file, asks for confirmation and adds the profile without switching to it. An import replaces any profile with the same name. If you replace the active profile, its new rules and settings take effect at once.
 
