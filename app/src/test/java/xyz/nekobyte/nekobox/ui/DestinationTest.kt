@@ -36,12 +36,15 @@ class DestinationTest {
     @Test
     fun aDrawerDestinationSitsOnHomeAndAScreenInsidePushesOnItsParent() {
         assertEquals(listOf(Home), stackOf(Home))
-        for (top in listOf(Proxies, Groups, Routing, Tailscale, Tailcat, Nebula, Diagnostics, Backup, Settings, About)) {
+        for (top in listOf(Proxies, Groups, Tailscale, Tailcat, Nebula, Diagnostics, Backup, Settings, About)) {
             assertEquals(listOf(Home, top), stackOf(top))
         }
         assertEquals(listOf(Home, Diagnostics, Connections), stackOf(Connections))
         assertEquals(listOf(Home, Diagnostics, Logs), stackOf(Logs))
         assertEquals(listOf(Home, Settings, LocalApi), stackOf(LocalApi))
+        // Routing is a screen of Settings; the local API's routes keeps its name and opens it there.
+        assertEquals(listOf(Home, Settings, Routing), stackOf(Routing))
+        assertEquals(listOf(Home, Settings, Routing), stackOf(uiNavigateDestinations.getValue("routes")))
     }
 
     @Test

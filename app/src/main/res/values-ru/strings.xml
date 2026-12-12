@@ -258,6 +258,7 @@
 <string name="menu_group">Группы</string>
 <string name="menu_log">Журналы</string>
 <string name="menu_route">Маршрутизация</string>
+<string name="routing_summary">Куда идёт их трафик?</string>
 <string name="menu_tools">Инструменты</string>
 <string name="metered">Лимитное подключение</string>
 <string name="metered_summary">Приложения экономят трафик даже по Wi-Fi, как в мобильной сети</string>
@@ -313,7 +314,7 @@
 <string name="protocol_param">Параметры протокола</string>
 <string name="protocol_version">Версия протокола</string>
 <string name="split_tunneling">Раздельное туннелирование</string>
-<string name="split_tunneling_summary">Выберите, какие приложения используют VPN. Если приложения не выбраны, при включении откроется их список.</string>
+<string name="split_tunneling_summary">Какие приложения используют VPN?</string>
 <string name="split_tunneling_choose_apps">Выбрать приложения</string>
 <string name="split_tunneling_off">Выключено</string>
 <plurals name="split_tunneling_only">
@@ -329,7 +330,11 @@
     <item quantity="other">%d приложения в обход VPN</item>
 </plurals>
 <string name="split_tunneling_only_chosen">Только выбранные приложения через VPN</string>
+<string name="split_tunneling_only_chosen_summary">Остальные приложения подключаются без VPN.</string>
+<string name="split_tunneling_only_none">Приложения не выбраны: VPN использует только NekoBox.</string>
 <string name="split_tunneling_skip_chosen">Выбранные приложения в обход VPN</string>
+<string name="split_tunneling_skip_chosen_summary">Остальные приложения используют VPN.</string>
+<string name="split_tunneling_skip_none">Приложения не выбраны: ни одно приложение не исключено из VPN.</string>
 <string name="proxy_cat">Настройки сервера</string>
 <string name="proxy_chain">Прокси-цепочка</string>
 <string name="quick_toggle">Переключить</string>

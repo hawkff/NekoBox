@@ -203,7 +203,7 @@ internal class SettingsBehavior(private val fragment: Fragment) {
 
         Key.CHECK_UPDATES -> AppUpdates.checksReleases
 
-        // On the Routing screen above its options page.
+        // A row of its own on the Settings hub (SettingsPages.screenRows), not on Routing options.
         Key.PROXY_APPS -> false
 
         else -> item.visible
@@ -245,8 +245,9 @@ internal class SettingsBehavior(private val fragment: Fragment) {
         }
     }
 
+    /** [item]'s row; a two-target row's body runs [onOpen], by default opening the app list. */
     @Composable
-    fun Row(item: SettingItem, highlighted: Boolean) {
+    fun Row(item: SettingItem, highlighted: Boolean, onOpen: () -> Unit = ::openAppList) {
         if (item.kind == SettingKind.CATEGORY) return SectionHeader(item.title)
         val key = requireNotNull(item.key) { "Settings row without key: ${item.title}" }
         val icon = if (item.icon != 0) painterResource(item.icon) else null
@@ -271,7 +272,7 @@ internal class SettingsBehavior(private val fragment: Fragment) {
                 icon,
                 value as Boolean,
                 { change(item, it) },
-                ::openAppList,
+                onOpen,
                 stringResource(R.string.split_tunneling_choose_apps),
                 highlighted,
             )
@@ -341,15 +342,16 @@ internal class SettingsBehavior(private val fragment: Fragment) {
 
             Key.MTU -> return value as String
 
-            // Which apps use the VPN, counted.
+            // The row's question, then which apps use the VPN, counted.
             Key.PROXY_APPS -> {
                 val count = stored(Key.INDIVIDUAL) { DataStore.individual }.lines().count { it.isNotBlank() }
                 val bypass = stored(Key.BYPASS_MODE) { DataStore.bypass }
-                return when {
+                val state = when {
                     value != true -> stringResource(R.string.split_tunneling_off)
                     bypass -> pluralStringResource(R.plurals.split_tunneling_skip, count, count)
                     else -> pluralStringResource(R.plurals.split_tunneling_only, count, count)
                 }
+                return listOfNotNull(item.summary, state).joinToString("\n")
             }
 
             // The hosts list can be long: its entries are counted, comment lines left out.

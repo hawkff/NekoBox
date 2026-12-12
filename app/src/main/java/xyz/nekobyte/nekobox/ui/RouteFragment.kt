@@ -126,6 +126,7 @@ import xyz.nekobyte.nekobox.ui.compose.BarButton
 import xyz.nekobyte.nekobox.ui.compose.ConfirmDialog
 import xyz.nekobyte.nekobox.ui.compose.GlassHost
 import xyz.nekobyte.nekobox.ui.compose.HighlightCard
+import xyz.nekobyte.nekobox.ui.compose.LocalScreenUp
 import xyz.nekobyte.nekobox.ui.compose.NekoScaffold
 import xyz.nekobyte.nekobox.ui.compose.SwipeAway
 import xyz.nekobyte.nekobox.ui.compose.SwitchRow
@@ -135,7 +136,7 @@ import xyz.nekobyte.nekobox.ui.compose.rememberListReorder
 import xyz.nekobyte.nekobox.widget.UndoSnackbarManager
 
 /**
- * Routing: Global mode and Split tunneling on top, then the route rules in the order the core tries them, and under the
+ * Routing, a screen of Settings: Global mode on top, then the route rules in the order the core tries them, and under the
  * bar a tester that says where a site, an address or an app goes: the rules it passes fade, and the one that catches it
  * stands out. Once a subscription brings rules, tabs show them next to the user's own, read-only, and switch which set
  * is in use; the tester checks the set in use. A rule that can't be edited opens to read in full. ⋮ opens Routing
@@ -250,9 +251,9 @@ class RouteFragment : ComposeToolbarFragment() {
         super.onDestroy()
     }
 
-    /** Shows [setting]: Split tunneling on the screen itself, any other on the options page, flashing. */
-    fun showSetting(setting: String?) {
-        options = setting != Key.PROXY_APPS
+    /** Shows the rules, or with [options] the options page, there at [setting] flashing when given. */
+    fun showPage(options: Boolean, setting: String?) {
+        this.options = options
         highlight = setting
     }
 
@@ -263,7 +264,6 @@ class RouteFragment : ComposeToolbarFragment() {
         val rulesList = rememberLazyListState()
         list = rulesList
         scrolls = rememberCoroutineScope()
-        val splitItem = remember(context) { readSettingsSchema(context, SettingsPages.byKey.getValue(ROUTING_OPTIONS)).single { it.key == Key.PROXY_APPS } }
         val globalMode by remember { DataStore.configurationStore.flow(Key.GLOBAL_MODE) { DataStore.globalMode } }.collectAsState(DataStore.globalMode)
         var resetting by rememberSaveable { mutableStateOf(false) }
         val current = ui
@@ -271,7 +271,8 @@ class RouteFragment : ComposeToolbarFragment() {
             title = stringResource(if (options) R.string.routing_options else title),
             onOpenDrawer = ::openDrawer,
             bottomRoom = bottomRoom,
-            onUp = if (options) ({ options = false }) else null,
+            // Up from the rules goes to Settings, the screen Routing is pushed on.
+            onUp = if (options) ({ options = false }) else LocalScreenUp.current,
             actions = { glass -> if (!options) RouteMenu(current.editable, glass) { resetting = true } },
             pinned = if (options) null else ({ glass -> RoutingTester(current, probe, glass, ::onTesterEvent) }),
         ) { padding ->
@@ -289,19 +290,7 @@ class RouteFragment : ComposeToolbarFragment() {
                 if (page) {
                     behavior.Page(ROUTING_OPTIONS, highlight, padding) { highlight = null }
                 } else {
-                    var flashing by remember { mutableStateOf(false) }
-                    RoutingRules(padding, current, rulesList, ::onRulesEvent) {
-                        TrafficCard(globalMode, ::setGlobalMode) { behavior.Row(splitItem, flashing) }
-                    }
-                    // A search result for Split tunneling: the row is at the top, and flashes for a second.
-                    LaunchedEffect(highlight) {
-                        if (highlight != Key.PROXY_APPS) return@LaunchedEffect
-                        rulesList.scrollToItem(0)
-                        flashing = true
-                        delay(1000)
-                        flashing = false
-                        highlight = null
-                    }
+                    RoutingRules(padding, current, rulesList, ::onRulesEvent) { TrafficCard(globalMode, ::setGlobalMode) }
                 }
             }
             behavior.Dialog()
@@ -888,19 +877,16 @@ private fun Answer(tested: Tested, onEvent: (TesterEvent) -> Unit) {
     }
 }
 
-/** Global mode and, below it, [content] (Split tunneling): what decides where traffic goes before any rule. */
+/** Global mode, which decides where traffic goes before any rule. */
 @Composable
-fun TrafficCard(globalMode: Boolean, onGlobalMode: (Boolean) -> Unit, content: @Composable () -> Unit) {
+fun TrafficCard(globalMode: Boolean, onGlobalMode: (Boolean) -> Unit) {
     HighlightCard(Modifier.testTag(ROUTE_TRAFFIC)) {
-        Column {
-            SwitchRow(stringResource(R.string.global_mode), stringResource(R.string.global_mode_summary), painterResource(R.drawable.ic_public), globalMode, onGlobalMode)
-            content()
-        }
+        SwitchRow(stringResource(R.string.global_mode), stringResource(R.string.global_mode_summary), painterResource(R.drawable.ic_public), globalMode, onGlobalMode)
     }
 }
 
 /**
- * The rules list: [content] first (Global mode and Split tunneling), then for a set not in use or not the user's own a line
+ * The rules list: [content] first (Global mode), then for a set not in use or not the user's own a line
  * saying whose rules these are, the rules in order, and below them Add rule and where everything else goes.
  */
 @Composable

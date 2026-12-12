@@ -22,7 +22,6 @@ import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
-import androidx.compose.ui.test.isToggleable
 import androidx.compose.ui.test.junit4.v2.createEmptyComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
@@ -236,21 +235,15 @@ class RouteScreenDeviceTest {
     }
 
     @Test
-    fun globalModeAndSplitTunnelingLeadTheScreenAndTheTesterFollowsGlobalMode() {
+    fun globalModeLeadsTheScreenAndTheTesterFollowsIt() {
         DataStore.proxyApps = false
         routing {
             val top = compose.onNodeWithTag(ROUTE_TRAFFIC)
             // The truthful copy: the rules are skipped, the rest still applies.
             compose.onNode(hasText(context.getString(R.string.global_mode_summary)) and hasAnyAncestor(hasTestTag(ROUTE_TRAFFIC)), useUnmergedTree = true).assertExists()
             top.assertIsDisplayed()
-            split().assert(hasText(context.getString(R.string.split_tunneling_off)))
-            DataStore.bypass = false
-            DataStore.individual = "com.example.one\ncom.example.two\ncom.example.three"
-            DataStore.proxyApps = true
-            compose.waitUntil(5_000) { split().fetchSemanticsNode().text().contains(context.resources.getQuantityString(R.plurals.split_tunneling_only, 3, 3)) }
-            DataStore.bypass = true
-            compose.waitUntil(5_000) { split().fetchSemanticsNode().text().contains(context.resources.getQuantityString(R.plurals.split_tunneling_skip, 3, 3)) }
-            DataStore.proxyApps = false
+            // Split tunneling is a row of Settings, not of this screen.
+            compose.onNode(hasText(context.getString(R.string.split_tunneling)), useUnmergedTree = true).assertDoesNotExist()
 
             ask("www.example.org")
             assertEquals(context.getString(R.string.route_block), text(ROUTE_ANSWER_DESTINATION))
@@ -311,8 +304,8 @@ class RouteScreenDeviceTest {
         await("the drop") { order() == listOf(names[1], names[0], names[3], names[4]) }
     }
 
-    // The answer follows a setting the tester reads: here an app that split tunneling leaves out, with the switch on the
-    // screen turned off and on again. Split tunneling is the VPN's: in proxy only mode no app is left out.
+    // The answer follows a setting the tester reads: here an app that split tunneling leaves out, with split tunneling
+    // turned off and on again in Settings meanwhile. Split tunneling is the VPN's: in proxy only mode no app is left out.
     @Test
     fun theTesterAnswersAgainWhenSplitTunnelingChanges() {
         val mode = DataStore.serviceMode
@@ -325,9 +318,9 @@ class RouteScreenDeviceTest {
                 val outside = context.getString(R.string.route_answer_app_outside)
                 ask(context.packageName)
                 assertEquals(outside, text(ROUTE_ANSWER_BY))
-                splitSwitch().performClick()
+                DataStore.proxyApps = false
                 compose.waitUntil(10_000) { !DataStore.proxyApps && textOrNull(ROUTE_ANSWER_BY).let { it != null && it != outside } }
-                splitSwitch().performClick()
+                DataStore.proxyApps = true
                 compose.waitUntil(10_000) { DataStore.proxyApps && textOrNull(ROUTE_ANSWER_BY) == outside }
             }
         } finally {
@@ -335,6 +328,7 @@ class RouteScreenDeviceTest {
         }
     }
 
+    // Up and Back go options -> rules -> Settings -> Home; Settings' Routing row opens the rules, its search the options.
     @Test
     fun routingOptionsAreAPageOfRoutingAndTheSettingsSearchOpensThem() = routing { scenario ->
         val bypassLan = context.getString(R.string.route_opt_bypass_lan)
@@ -342,17 +336,31 @@ class RouteScreenDeviceTest {
         compose.onNodeWithText(context.getString(R.string.routing_options)).performClick()
         settle()
         compose.onNode(hasText(bypassLan) and hasAnyAncestor(hasTestTag(SETTINGS_LIST))).assertIsDisplayed()
-        // Split tunneling is on the screen itself, above the rules.
+        // Split tunneling is a row of Settings, not an option.
         compose.onNode(hasText(context.getString(R.string.split_tunneling)) and hasAnyAncestor(hasTestTag(SETTINGS_LIST))).assertDoesNotExist()
         scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }
         settle()
         compose.onNodeWithTag(ROUTE_TRAFFIC).assertIsDisplayed()
         scenario.onActivity { assertTrue(it.currentScreen() is RouteFragment) }
+        // The bar's button on the rules is Up, to Settings, not the drawer's.
+        up()
+        scenario.onActivity { assertEquals(listOf(Destination.Home, Destination.Settings), it.backStack.toList()) }
 
-        // Settings no longer lists Routing; its search finds the options and opens them here.
+        // The options are no row of their own; Routing's row opens the rules, even after the options were left open.
         assertFalse(SettingsPages.hub(context).any { it.key == ROUTING_OPTIONS })
-        scenario.onActivity { it.show(Destination.Settings) }
+        scenario.onActivity { it.showRouting(options = true) }
         settle()
+        compose.onNode(hasText(bypassLan) and hasAnyAncestor(hasTestTag(SETTINGS_LIST))).assertIsDisplayed()
+        scenario.onActivity { it.pop() }
+        settle()
+        compose.onNode(hasText(context.getString(R.string.menu_route)) and hasClickAction() and hasAnyAncestor(hasTestTag(SETTINGS_LIST))).performClick()
+        settle()
+        compose.onNodeWithTag(ROUTE_TRAFFIC).assertIsDisplayed()
+        scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }
+        settle()
+
+        // Settings' search finds the options and opens them on Routing.
+        scenario.onActivity { assertTrue(it.currentScreen() is SettingsFragment) }
         compose.onNodeWithContentDescription(context.getString(R.string.settings_search_hint)).performClick()
         compose.onNodeWithTag(SETTINGS_SEARCH).performTextInput(bypassLan)
         compose.waitForIdle()
@@ -361,6 +369,39 @@ class RouteScreenDeviceTest {
         compose.waitUntil(5_000) { compose.onAllNodes(flashing).fetchSemanticsNodes().isNotEmpty() }
         compose.onNode(flashing).assert(hasText(bypassLan)).assertIsDisplayed()
         scenario.onActivity { assertTrue(it.currentScreen() is RouteFragment) }
+        // Back: the options, then the rules, then Settings, then Home.
+        for (expected in listOf(listOf(Destination.Home, Destination.Settings, Destination.Routing), listOf(Destination.Home, Destination.Settings), listOf(Destination.Home))) {
+            scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }
+            settle()
+            scenario.onActivity { assertEquals(expected, it.backStack.toList()) }
+        }
+    }
+
+    private fun up() {
+        compose.onNode(hasContentDescription(context.getString(androidx.appcompat.R.string.abc_action_bar_up_description)) and (hasAnyAncestor(hasTestTag(APP_BAR)) or hasAnyAncestor(hasTestTag(GLASS_BAR)))).performClick()
+        settle()
+    }
+
+    // Recreated (a theme change, or the process back after it died), Routing comes back as it was under Settings: the
+    // options page open and the tester's text kept; Back then goes options -> rules -> Settings -> Home.
+    @Test
+    fun routingComesBackAsItWasAfterRecreation() = routing { scenario ->
+        ask("www.example.org")
+        scenario.onActivity { it.showRouting(options = true) }
+        settle()
+        scenario.recreate()
+        settle()
+        scenario.onActivity { assertEquals(listOf(Destination.Home, Destination.Settings, Destination.Routing), it.backStack.toList()) }
+        compose.onNode(hasText(context.getString(R.string.route_opt_bypass_lan)) and hasAnyAncestor(hasTestTag(SETTINGS_LIST))).assertIsDisplayed()
+        scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }
+        settle()
+        compose.onNodeWithTag(ROUTE_TRAFFIC).assertIsDisplayed()
+        compose.onNodeWithTag(ROUTE_PROBE).assert(hasText("www.example.org"))
+        for (expected in listOf(listOf(Destination.Home, Destination.Settings), listOf(Destination.Home))) {
+            scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }
+            settle()
+            scenario.onActivity { assertEquals(expected, it.backStack.toList()) }
+        }
     }
 
     @Test
@@ -368,7 +409,11 @@ class RouteScreenDeviceTest {
         settle()
         runBlocking { ApiUi.navigate("routes") }
         settle()
-        scenario.onActivity { assertTrue(it.currentScreen() is RouteFragment) }
+        scenario.onActivity {
+            assertTrue(it.currentScreen() is RouteFragment)
+            // The name stays; the screen is Settings' now.
+            assertEquals(listOf(Destination.Home, Destination.Settings, Destination.Routing), it.backStack.toList())
+        }
         compose.onNodeWithTag(ROUTE_TRAFFIC).assertIsDisplayed()
         assertEquals(RoutingProfilesActivity::class.java.name, started { runBlocking { ApiUi.navigate("routing") } }?.component?.className)
         assertEquals(AssetsActivity::class.java.name, started { runBlocking { ApiUi.navigate("assets") } }?.component?.className)
@@ -581,10 +626,6 @@ class RouteScreenDeviceTest {
         compose.onNode(hasText(context.getString(R.string.route_rules_use)) and hasClickAction()).performClick()
         settle()
     }
-
-    private fun splitSwitch() = compose.onNode(hasContentDescription(context.getString(R.string.split_tunneling)) and isToggleable() and hasAnyAncestor(hasTestTag(ROUTE_TRAFFIC)))
-
-    private fun split() = compose.onNode(hasText(context.getString(R.string.split_tunneling)) and hasClickAction() and hasAnyAncestor(hasTestTag(ROUTE_TRAFFIC)))
 
     private fun globalMode() = compose.onNode(hasText(context.getString(R.string.global_mode)) and hasAnyAncestor(hasTestTag(ROUTE_TRAFFIC)))
 

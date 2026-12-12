@@ -43,6 +43,7 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.LayoutDirection
 import kotlinx.coroutines.delay
+import xyz.nekobyte.nekobox.Key
 import xyz.nekobyte.nekobox.R
 import xyz.nekobyte.nekobox.database.DataStore
 import xyz.nekobyte.nekobox.ui.compose.BarButton
@@ -50,8 +51,9 @@ import xyz.nekobyte.nekobox.ui.compose.NekoScaffold
 import xyz.nekobyte.nekobox.ui.compose.SettingRow
 
 /**
- * Settings: the hub (global_preferences.xml), a page per hub row from its own file (SettingsPages), and the search over
- * every page. Back closes the search, then the page. A search result opens its page with the setting in view, flashing.
+ * Settings: the hub (global_preferences.xml, with the rows of Split tunneling, Routing and Local API), a page per hub row
+ * from its own file (SettingsPages), and the search over every page. Back closes the search, then the page. A search
+ * result opens its page with the setting in view, flashing.
  */
 class SettingsFragment : ComposeToolbarFragment() {
     override val title = R.string.settings
@@ -80,15 +82,7 @@ class SettingsFragment : ComposeToolbarFragment() {
     override fun Screen(bottomRoom: Dp) {
         val context = LocalContext.current
         val pages = remember(context) { SettingsPages.registered(context) }
-        val localApiTitle = stringResource(R.string.menu_api)
-        val localApiSummary = stringResource(R.string.settings_local_api_summary)
-        val hub = remember(context, localApiTitle, localApiSummary) {
-            // Local API is a screen of its own: its controls act at once, they are not stored settings with a page.
-            val localApi = SettingItem(SettingKind.PAGE, LOCAL_API, localApiTitle, localApiSummary, R.drawable.ic_api, null)
-            val rows = SettingsPages.hub(context)
-            val advanced = rows.indexOfFirst { it.key == ADVANCED }.takeIf { it >= 0 } ?: rows.size
-            rows.take(advanced) + localApi + rows.drop(advanced)
-        }
+        val hub = remember(context) { SettingsPages.hubRows(context) }
         // The open page by its hub row's key; null on the hub.
         var page by rememberSaveable { mutableStateOf<String?>(null) }
         // The setting a search result opened its page at, until it has flashed.
@@ -102,9 +96,17 @@ class SettingsFragment : ComposeToolbarFragment() {
         // An open search, even a blank one, closes first: a page has no search, and Back must close the page.
         fun open(pageKey: String, setting: String? = null) {
             query = null
-            // Routing options are a page of the Routing screen.
-            if (pageKey == ROUTING_OPTIONS) return (requireActivity() as MainActivity).showRoutingSetting(setting)
-            if (pageKey == LOCAL_API) return (requireActivity() as MainActivity).show(Destination.LocalApi)
+            when (pageKey) {
+                // Its row's body opens the app list, as its search result does; only its switch turns it on or off.
+                Key.PROXY_APPS -> return SplitTunnelingActivity.open(requireContext())
+
+                ROUTING_RULES -> return (requireActivity() as MainActivity).showRouting(options = false)
+
+                // Routing options are a page of the Routing screen.
+                ROUTING_OPTIONS -> return (requireActivity() as MainActivity).showRouting(options = true, setting)
+
+                LOCAL_API -> return (requireActivity() as MainActivity).show(Destination.LocalApi)
+            }
             highlight = setting
             page = pageKey
         }
@@ -148,7 +150,13 @@ class SettingsFragment : ComposeToolbarFragment() {
             ) { (target, text) ->
                 when (target) {
                     HUB -> SettingsList(hub, hubList, padding) { row ->
-                        SettingRow(row.title, row.summary, painterResource(row.icon), { open(row.key!!) })
+                        // Split tunneling's switch is on the hub; its body opens the app list as its search result does,
+                        // closing a search that is open.
+                        if (row.key == Key.PROXY_APPS) {
+                            behavior.Row(row, highlighted = false) { open(Key.PROXY_APPS) }
+                        } else {
+                            SettingRow(row.title, row.summary, painterResource(row.icon), { open(row.key!!) })
+                        }
                     }
 
                     RESULTS -> SearchResults(text, padding) { open(it.pageKey, it.key) }
@@ -211,7 +219,6 @@ class SettingsFragment : ComposeToolbarFragment() {
         const val HUB = "hub"
         const val RESULTS = "results"
         const val EDITING = "editing"
-        const val ADVANCED = "screen_advanced"
         const val ENTER = 220
         const val EXIT = 150
     }
@@ -219,6 +226,9 @@ class SettingsFragment : ComposeToolbarFragment() {
 
 /** The Settings row of Local API, a screen of its own: its controls act at once, they are not settings of a page. */
 internal const val LOCAL_API = "local_api"
+
+/** The Settings row of Routing, the main window's screen of the rules; its options are the page [ROUTING_OPTIONS]. */
+internal const val ROUTING_RULES = "routing_rules"
 
 /** Test tags: the list on show (hub, page or results) and the search field. */
 const val SETTINGS_LIST = "settings_list"

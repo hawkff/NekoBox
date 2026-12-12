@@ -207,7 +207,6 @@ private fun DrawerItems(shell: MainActivity, modifier: Modifier = Modifier) {
         DestinationItem(Destination.Home, R.string.menu_home, R.drawable.ic_home, R.drawable.ic_home_filled)
         DestinationItem(Destination.Proxies, R.string.menu_proxies, R.drawable.ic_vpn_lock)
         DestinationItem(Destination.Groups, R.string.menu_group, R.drawable.ic_lists)
-        DestinationItem(Destination.Routing, R.string.menu_route, R.drawable.ic_alt_route)
         Heading(R.string.drawer_networks)
         DestinationItem(Destination.Tailscale, R.string.tailscale, R.drawable.ic_router, R.drawable.ic_router_filled)
         DestinationItem(Destination.Tailcat, R.string.action_tailcat, R.drawable.ic_computer, R.drawable.ic_computer_filled)

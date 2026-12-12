@@ -140,10 +140,11 @@ class ShellDeviceTest {
         assertEquals(listOf(Home, Settings, LocalApi), stack(scenario))
         assertTrue(onMain(scenario) { it.currentScreen() is LocalApiFragment })
         compose.onNodeWithContentDescription(context.getString(androidx.appcompat.R.string.abc_action_bar_up_description)).assertExists()
-        // The drawer marks the screen it is pushed on.
+        // The drawer marks the screen it is pushed on; Routing is a screen of Settings, not of the drawer.
         scenario.onActivity { it.openDrawer() }
         settle()
         assertEquals(listOf(context.getString(R.string.settings)), compose.drawerItems().filter { it.selected }.map { it.label })
+        assertFalse(context.getString(R.string.menu_route) in compose.drawerItems().map { it.label })
         scenario.onActivity { it.closeDrawer() }
         settle()
 
@@ -210,7 +211,7 @@ class ShellDeviceTest {
 
     @Test
     fun theBackGesturesPreviewShowsTheScreenUnderneathWithoutResumingIt() = launch { scenario ->
-        scenario.onActivity { it.show(Destination.Routing) }
+        scenario.onActivity { it.show(Groups) }
         settle()
         // Home shows under the gesture, started only: what it starts on resuming waits for the Back itself.
         gesture(scenario)
@@ -219,7 +220,7 @@ class ShellDeviceTest {
         scenario.onActivity { it.onBackPressedDispatcher.dispatchOnBackCancelled() }
         settle()
         assertEquals(Lifecycle.State.STARTED, homeState(scenario))
-        assertEquals(listOf(Home, Destination.Routing), stack(scenario))
+        assertEquals(listOf(Home, Groups), stack(scenario))
         // Let go: Home is on top, and resumes.
         gesture(scenario)
         scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }
