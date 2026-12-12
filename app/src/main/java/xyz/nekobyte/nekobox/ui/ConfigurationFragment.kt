@@ -92,6 +92,8 @@ import androidx.compose.ui.unit.dp
 import androidx.core.net.toUri
 import androidx.core.view.isVisible
 import androidx.core.widget.doAfterTextChanged
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.withResumed
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
@@ -332,7 +334,7 @@ open class ConfigurationFragment @JvmOverloads constructor(
             // came from (a batch can span the group's page and Favorites).
             pages.values.forEach { it.reread() }
             // A search under way left it out too.
-            searchQuery?.takeIf { it.isNotBlank() }?.let(::searchAllGroups)
+            search.query?.takeIf { it.isNotBlank() }?.let(::searchAllGroups)
             sayHeld()
         }
 
@@ -370,8 +372,12 @@ open class ConfigurationFragment @JvmOverloads constructor(
     private var adding by mutableStateOf(false)
     private var updateBanner by mutableStateOf<String?>(null)
 
-    // Null while the search is closed.
-    private var searchQuery by mutableStateOf<String?>(null)
+    // A pasted query may be a share link. Keep it through recreation, never in the saved state.
+    class ProfileSearch : ViewModel() {
+        var query by mutableStateOf<String?>(null)
+    }
+
+    private val search by lazy { ViewModelProvider(this)[ProfileSearch::class.java] }
     private var searchResults by mutableStateOf<List<SearchResult>?>(null)
     private var searchJob: Job? = null
 
@@ -498,7 +504,7 @@ open class ConfigurationFragment @JvmOverloads constructor(
         followLayouts()
         // A check on another screen or in the background may have found a release meanwhile.
         showUpdateBanner()
-        searchQuery?.takeIf { it.isNotBlank() }?.let(::searchAllGroups)
+        search.query?.takeIf { it.isNotBlank() }?.let(::searchAllGroups)
     }
 
     override fun onDestroy() {
@@ -536,7 +542,7 @@ open class ConfigurationFragment @JvmOverloads constructor(
 
     @Composable
     override fun Screen(bottomRoom: Dp) {
-        val searching = searchQuery != null
+        val searching = search.query != null
         ScreenBackHandler(searching) { closeSearch() }
         val pager = rememberPagerState(tabs.indexOfFirst { it.id == openGroupId }.coerceAtLeast(0)) { tabs.size }
         LaunchedEffect(tabRequest) { tabRequest?.let { pager.scrollToPage(it.index) } }
@@ -552,7 +558,7 @@ open class ConfigurationFragment @JvmOverloads constructor(
             titleContent = { if (searching) SearchField() else ScreenTitle() },
             actions = { glass ->
                 if (!select) {
-                    if (!searching) BarButton(R.drawable.ic_search, stringResource(android.R.string.search_go), { searchQuery = "" }, glass = glass)
+                    if (!searching) BarButton(R.drawable.ic_search, stringResource(android.R.string.search_go), { search.query = "" }, glass = glass)
                     BarButton(R.drawable.ic_add, stringResource(R.string.add), { adding = true }, glass = glass)
                     HomeMenu(glass)
                 }
@@ -614,9 +620,9 @@ open class ConfigurationFragment @JvmOverloads constructor(
     private fun SearchField() {
         val focus = remember { FocusRequester() }
         TextField(
-            searchQuery.orEmpty(),
+            search.query.orEmpty(),
             {
-                searchQuery = it
+                search.query = it
                 searchAllGroups(it)
             },
             Modifier.fillMaxWidth().focusRequester(focus).testTag(HOME_SEARCH),
@@ -810,7 +816,7 @@ open class ConfigurationFragment @JvmOverloads constructor(
         val rebuild = rebuilds
         LaunchedEffect(rebuild) { if (rebuild > 0) page.rebuild() }
         if (page.loaded && page.rows.isEmpty()) {
-            val empty = if (select) stringResource(R.string.profile_list_empty) else stringResource(R.string.profile_list_empty) + "\n\n" + stringResource(R.string.profile_list_empty_hint)
+            val empty = if (select) stringResource(R.string.profile_list_empty) else stringResource(R.string.profile_list_empty) + "\n\n" + stringResource(R.string.profile_list_empty_hint, stringResource(R.string.add))
             return PageEmpty(empty, padding)
         }
         // The connect button comes back once the list stands still, however it was scrolled.
@@ -881,21 +887,21 @@ open class ConfigurationFragment @JvmOverloads constructor(
                     .map { SearchResult(it.id, it.displayName(), "${groups[it.groupId].orEmpty()} · ${it.displayType()}") }
                     .toList()
             }
-            if (searchQuery != null) searchResults = results
+            if (search.query != null) searchResults = results
         }
     }
 
     /** Whether the search field is open. */
-    val searchOpen get() = searchQuery != null
+    val searchOpen get() = search.query != null
 
     /** Whether the first group is on screen, with no group to its left. */
     val atFirstGroup get() = shownTab == 0
 
     /** Closes the search if it is open; false when it was not. */
     fun closeSearch(): Boolean {
-        if (searchQuery == null) return false
+        if (search.query == null) return false
         searchJob?.cancel()
-        searchQuery = null
+        search.query = null
         searchResults = null
         return true
     }

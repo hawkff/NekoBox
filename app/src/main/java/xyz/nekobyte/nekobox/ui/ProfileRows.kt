@@ -1,6 +1,8 @@
 package xyz.nekobyte.nekobox.ui
 
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
@@ -357,9 +359,8 @@ private fun ProfileCard(
             Row(Modifier.fillMaxWidth().heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f).padding(start = 12.dp, top = 8.dp, bottom = 8.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text(row.name, Modifier.weight(1f, fill = false), style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(row.name, Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         Star(row.favorite)
-                        Spacer(Modifier.weight(1f))
                         row.type?.let { Text(it, Modifier.padding(start = 8.dp), secondary, style = MaterialTheme.typography.labelMedium, maxLines = 1) }
                         Status(row, statusColor, onEvent)
                     }
@@ -413,8 +414,9 @@ private fun Modifier.slot(slot: Slot) = if (slot == Slot.RESERVED) alpha(0f).cle
 
 @Composable
 private fun Star(favorite: Boolean) {
-    if (!favorite) return
-    Icon(painterResource(R.drawable.ic_star_filled), stringResource(R.string.favorite_mark), Modifier.padding(start = 4.dp).size(16.dp).testTag(PROFILE_FAVORITE), MaterialTheme.colorScheme.primary)
+    AnimatedVisibility(favorite, enter = fadeIn(tween(ROW_FADE)), exit = ExitTransition.None) {
+        Icon(painterResource(R.drawable.ic_star_filled), stringResource(R.string.favorite_mark), Modifier.padding(start = 4.dp).size(16.dp).testTag(PROFILE_FAVORITE), MaterialTheme.colorScheme.primary)
+    }
 }
 
 // The traffic; with all-time totals, a long press tells them.
@@ -431,7 +433,7 @@ private fun Traffic(row: ProfileRow, modifier: Modifier, color: Color) {
 @Composable
 private fun Status(row: ProfileRow, color: Color, onEvent: (ProfileEvent) -> Unit) {
     if (row.status.isEmpty()) return
-    AnimatedContent(row.status, transitionSpec = { fadeIn(tween(STATUS_FADE)) togetherWith fadeOut(tween(0)) }, label = "status") { status ->
+    AnimatedContent(row.status, transitionSpec = { fadeIn(tween(ROW_FADE)) togetherWith fadeOut(tween(0)) }, label = "status") { status ->
         val open = if (row.statusOpens) {
             Modifier.heightIn(min = 48.dp).clickable { onEvent(ProfileEvent.Status(row.id)) }.padding(vertical = 14.dp)
         } else {
@@ -538,7 +540,7 @@ private fun attrColor(attr: Int): Color {
 
 private const val HEADER = "header"
 private const val CARD = "card"
-private const val STATUS_FADE = 150
+private const val ROW_FADE = 150
 
 /** Test tags of Home's lists. */
 const val PROFILE_LIST = "profile_list"

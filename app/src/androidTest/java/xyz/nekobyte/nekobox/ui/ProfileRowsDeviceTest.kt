@@ -167,6 +167,31 @@ class ProfileRowsDeviceTest {
         message == context.getString(R.string.action_export_msg)
     }
 
+    @Test
+    fun theCompactNameUsesTheSpaceUpToTheProtocol() {
+        ActivityScenario.launch(MainActivity::class.java).use {
+            awaitCard(names[0])
+            val name = compose.onNodeWithText(names[0], useUnmergedTree = true).fetchSemanticsNode()
+            val row = compose.onNode(card(names[0])).fetchSemanticsNode()
+            assertTrue(name.size.width > row.size.width / 2)
+        }
+    }
+
+    @Test
+    fun aRecreatedHomeKeepsItsSearchAndFindsTheSameProfile() {
+        ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+            awaitCard(names[0])
+            compose.onShownNode(hasContentDescription(context.getString(android.R.string.search_go))).performClick()
+            compose.onNodeWithTag(HOME_SEARCH).performTextInput(names[0])
+            val result = hasText(names[0]) and hasAnyAncestor(hasTestTag(HOME_SEARCH_RESULTS))
+            fun awaitResult() = compose.waitUntil(10_000) { compose.onAllNodes(result).fetchSemanticsNodes().isNotEmpty() }
+            awaitResult()
+            scenario.recreate()
+            awaitResult()
+            compose.onNode(hasTestTag(HOME_SEARCH) and hasText(names[0])).assertExists()
+        }
+    }
+
     // Two columns trade orders as one column does: a profile Home does not show (Tailcat) keeps its order, so no two
     // profiles end up with the same one.
     @Test
