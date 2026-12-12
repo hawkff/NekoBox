@@ -115,10 +115,11 @@ class BottomRoomState(private val activity: MainActivity) {
     var state by mutableStateOf(BaseService.State.Idle)
         private set
 
-    /** Whether the connect button shows. */
-    var orbShown by mutableStateOf(true)
+    // The activity's context is attached after the room is constructed.
+    internal val orbScroll by lazy { OrbScroll(activity) }
+    val orbShown get() = statsAllowed && !orbScroll.hidden
 
-    /** Whether scrolling may slide the stats bar away and back. */
+    /** Whether the destination shows the dock. A scroll can hide it but can never override that choice. */
     var statsAllowed by mutableStateOf(true)
 
     /** Whether the stats bar is slid away, or on its way. */
@@ -177,9 +178,11 @@ class BottomRoomState(private val activity: MainActivity) {
         }
     }
 
-    fun changeState(state: BaseService.State, animate: Boolean) {
+    fun changeState(state: BaseService.State, animate: Boolean, failure: String?) {
         this.state = state
-        orb?.show(state, animate)
+        orbScroll.reset()
+        orb?.showing = orbShown
+        orb?.show(state, animate, failure)
         fun whenStarted(what: () -> Unit) = activity.lifecycleScope.launch {
             delay(100L)
             activity.withStarted { what() }

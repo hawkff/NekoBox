@@ -633,7 +633,7 @@
     <string name="kcp_legacy">Старая контрольная сумма пакетов</string>
     <string name="kcp_legacy_sum">Для серверов на Xray-core до 26.2 без seed</string>
     <string name="profile_list_empty">В этой группе нет профилей</string>
-    <string name="profile_list_empty_hint">Нажмите «Добавить профиль» на панели инструментов, чтобы импортировать или создать профиль.</string>
+    <string name="profile_list_empty_hint">Нажмите «%1$s» на панели инструментов, чтобы импортировать или создать профиль.</string>
     <string name="action_add_exit_proxy">Добавить выходной прокси</string>
     <string name="exit_proxy_added">Выбрана цепочка %s</string>
     <string name="chain_no_hops">В цепочке %s нет звеньев</string>

@@ -15,6 +15,7 @@ import androidx.core.graphics.withRotation
 import androidx.core.graphics.withSave
 import androidx.core.graphics.withTranslation
 import xyz.nekobyte.nekobox.R
+import xyz.nekobyte.nekobox.ktx.AnimationScaleObserver
 import xyz.nekobyte.nekobox.ktx.EaseIn
 import xyz.nekobyte.nekobox.ktx.EaseOut
 import xyz.nekobyte.nekobox.ktx.animationsOn
@@ -86,6 +87,12 @@ class CheckCat @JvmOverloads constructor(context: Context, attrs: AttributeSet? 
     private var motion = context.animationsOn()
     private var time = 0f
 
+    private val animationScale = AnimationScaleObserver(context) {
+        motion = it
+        updateClock()
+        invalidate()
+    }
+
     // When the last hop began, on the clock's time; with animations off a tap only blinks.
     private var hopStart = Float.NaN
     private var blinking = false
@@ -116,10 +123,12 @@ class CheckCat @JvmOverloads constructor(context: Context, attrs: AttributeSet? 
 
     override fun onAttachedToWindow() {
         super.onAttachedToWindow()
+        animationScale.attach()
         updateClock()
     }
 
     override fun onDetachedFromWindow() {
+        animationScale.detach()
         stopClock()
         animate().cancel()
         super.onDetachedFromWindow()

@@ -13,6 +13,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
+import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasClickAction
@@ -22,6 +23,7 @@ import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.v2.createEmptyComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTouchInput
@@ -120,6 +122,15 @@ class GroupsScreenDeviceTest {
             ProfileDatabase.groupDao.deleteById(id)
         }
         DataStore.selectedGroup = savedGroup
+    }
+
+    @Test
+    fun theLastNewGroupChoiceCanBeScrolledIntoViewAfterRecreation() = groupsScreen { scenario ->
+        compose.onShownNode(hasContentDescription(context.getString(R.string.group_create))).performClick()
+        title(context.getString(R.string.group_new_title))
+        scenario.recreate()
+        title(context.getString(R.string.group_new_title))
+        compose.onNode(hasText(context.getString(R.string.group_new_empty))).performScrollTo().assertIsDisplayed()
     }
 
     @Test
