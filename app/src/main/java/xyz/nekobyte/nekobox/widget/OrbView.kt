@@ -58,6 +58,7 @@ class OrbView(context: Context) : View(context) {
         if (live) connectionFeedback(previous, state, failed)?.let { ViewCompat.performHapticFeedback(this, it) }
         when {
             !live || !motion || failed -> light?.clear()
+
             state == State.Connecting -> {
                 val window = rootView as? ViewGroup ?: return
                 val wave = light ?: OrbLight(context, orb.dark).also { light = it }
@@ -65,6 +66,7 @@ class OrbView(context: Context) : View(context) {
             }
 
             state == State.Connected -> light?.connected()
+
             else -> light?.clear()
         }
     }
