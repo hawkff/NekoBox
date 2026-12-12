@@ -477,6 +477,7 @@ open class ConfigurationFragment @JvmOverloads constructor(
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         if (savedInstanceState != null) {
+            if (savedInstanceState.getBoolean(NEW_GROUP_OPEN)) dialog = HomeDialog.NewGroup
             exitProxyBaseId = savedInstanceState.getLong(KEY_EXIT_PROXY_BASE, 0L)
             throughListId = savedInstanceState.getLong(KEY_THROUGH_LIST, 0L)
             exportingProfile = savedInstanceState.getLong(KEY_EXPORTING_PROFILE, 0L)
@@ -493,6 +494,7 @@ open class ConfigurationFragment @JvmOverloads constructor(
 
     override fun onSaveInstanceState(outState: Bundle) {
         super.onSaveInstanceState(outState)
+        outState.putBoolean(NEW_GROUP_OPEN, dialog == HomeDialog.NewGroup)
         outState.putLong(KEY_EXIT_PROXY_BASE, exitProxyBaseId)
         outState.putLong(KEY_THROUGH_LIST, throughListId)
         outState.putLong(KEY_EXPORTING_PROFILE, exportingProfile)
