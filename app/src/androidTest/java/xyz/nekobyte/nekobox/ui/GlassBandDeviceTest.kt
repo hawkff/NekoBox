@@ -113,11 +113,13 @@ class GlassBandDeviceTest {
         // No blur: the frost is the content itself, so where the pane bends it shows.
         Glass.setStyle(context.resources, "${Glass.DEFAULT_OPACITY}", "0")
         val density = context.resources.displayMetrics.density
-        val stripe = (2 * density).roundToInt()
+        // At least three pixels, so each stripe has pixels away from its edges.
+        val stripe = maxOf(3, (2 * density).roundToInt())
         var press by mutableFloatStateOf(0f)
+        var host: GlassHost? = null
         compose.setContent {
             CompositionLocalProvider(LocalContext provides context) {
-                val glass = rememberGlassHost()!!
+                val glass = rememberGlassHost()!!.also { host = it }
                 val band = remember(glass) { glass.withBandPanes() }
                 Box(Modifier.size(200.dp, 300.dp).testTag(ROOT)) {
                     // Upright stripes, whole pixels wide: the pane's rim bends them sideways.
@@ -147,9 +149,12 @@ class GlassBandDeviceTest {
             val centerX = 44 * density
             val y = (30 * density).toInt()
             fun stripeAt(x: Int) = (x / stripe) % 2
-            // How each stripe shows through the pane (its tint, and the press's light), read in its middle.
+            // How each stripe shows through the pane: under its tint, and the press's light (NekoGlass's PRESS_DARK and
+            // PRESS_LIGHT) while pressed.
+            val glass = host!!
+            val light = pressed * if (glass.dark) PRESS_DARK else PRESS_LIGHT
+            val shown = (0..1).map { s -> over(over(stripeColor(s), glass.tint, glass.tint.alpha), Color.White, light) }
             val inside = (centerX - radius + bezel + 2 * density).toInt()..(centerX + radius - bezel - 2 * density).toInt()
-            val shown = (0..1).map { s -> Color(shot.getPixel(inside.first { stripeAt(it) == s && stripeAt(it - 1) == s && stripeAt(it + 1) == s }, y)) }
 
             // Which stripe a pixel shows, when it shows one whole.
             fun shownStripe(x: Int): Int? {
@@ -193,5 +198,7 @@ class GlassBandDeviceTest {
         // NekoGlass's band tints over frosted content (LIVE_BAND_EDGE, LIVE_BAND_SOLID).
         const val LIVE_EDGE = 0.62f
         const val LIVE_SOLID = 0.40f
+        const val PRESS_DARK = 0x1F / 255f
+        const val PRESS_LIGHT = 0x47 / 255f
     }
 }
