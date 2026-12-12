@@ -6,11 +6,13 @@ import android.app.Activity
 import android.content.Intent
 import android.os.Build
 import android.os.Bundle
+import android.os.Parcel
 import android.os.SystemClock
 import android.view.KeyEvent
 import android.view.View
 import android.widget.TextView
 import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.test.click
 import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasContentDescription
@@ -29,9 +31,11 @@ import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipeUp
 import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.ViewModelProvider
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -182,13 +186,37 @@ class ProfileRowsDeviceTest {
         ActivityScenario.launch(MainActivity::class.java).use { scenario ->
             awaitCard(names[0])
             compose.onShownNode(hasContentDescription(context.getString(android.R.string.search_go))).performClick()
-            compose.onNodeWithTag(HOME_SEARCH).performTextInput(names[0])
+            val query = "alpha $run"
+            compose.onNodeWithTag(HOME_SEARCH).performTextInput(query)
             val result = hasText(names[0]) and hasAnyAncestor(hasTestTag(HOME_SEARCH_RESULTS))
             fun awaitResult() = compose.waitUntil(10_000) { compose.onAllNodes(result).fetchSemanticsNodes().isNotEmpty() }
             awaitResult()
+            val release = CompletableDeferred<Unit>()
+            scenario.onActivity { activity ->
+                val home = activity.currentScreen() as ConfigurationFragment
+                ViewModelProvider(home)[ConfigurationFragment.ProfileSearch::class.java].debounce = { release.await() }
+                val state = Bundle()
+                instrumentation.callActivityOnSaveInstanceState(activity, state)
+                val saved = Parcel.obtain().run {
+                    writeBundle(state)
+                    marshall().also { recycle() }
+                }
+                assertFalse(query in String(saved, Charsets.UTF_16LE) || query in String(saved, Charsets.UTF_8))
+            }
             scenario.recreate()
+            compose.onNode(hasTestTag(HOME_SEARCH) and hasText(query)).assertExists()
+            // Locate a real row behind the cover, then tap there while the search is still pending.
+            val behind = hasText(names[1]) and hasAnyAncestor(hasTestTag(PROFILE_ROW))
+            compose.waitUntil(10_000) { compose.onAllNodes(behind, useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty() }
+            val target = compose.onNode(behind, useUnmergedTree = true).fetchSemanticsNode().boundsInRoot.center
+            val loading = compose.onNodeWithTag(HOME_SEARCH_LOADING)
+            val origin = loading.fetchSemanticsNode().boundsInRoot.topLeft
+            compose.onNodeWithTag(PROFILE_ROW).assertDoesNotExist()
+            val selected = DataStore.selectedProxy
+            loading.performTouchInput { click(target - origin) }
+            release.complete(Unit)
             awaitResult()
-            compose.onNode(hasTestTag(HOME_SEARCH) and hasText(names[0])).assertExists()
+            assertEquals(selected, DataStore.selectedProxy)
         }
     }
 

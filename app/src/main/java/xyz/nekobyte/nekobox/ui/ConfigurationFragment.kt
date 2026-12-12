@@ -10,6 +10,7 @@ import android.provider.OpenableColumns
 import androidx.activity.result.component1
 import androidx.activity.result.component2
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.annotation.VisibleForTesting
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -38,6 +39,7 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Checkbox
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -371,6 +373,9 @@ open class ConfigurationFragment @JvmOverloads constructor(
     // A pasted query may be a share link. Keep it through recreation, never in the saved state.
     class ProfileSearch : ViewModel() {
         var query by mutableStateOf<String?>(null)
+
+        @VisibleForTesting
+        internal var debounce: suspend () -> Unit = { delay(150) }
     }
 
     private val search by lazy { ViewModelProvider(this)[ProfileSearch::class.java] }
@@ -565,8 +570,8 @@ open class ConfigurationFragment @JvmOverloads constructor(
             liveGlass = !select,
         ) { padding ->
             val results = searchResults
-            // Under search results the pages are out of reach: for touch, screen readers and keyboard focus.
-            val covered = searching && results != null
+            // A restored search must cover the grid even before the first results arrive.
+            val covered = !search.query.isNullOrBlank()
             val cover = if (covered) {
                 Modifier.clearAndSetSemantics {}.focusProperties { onEnter = { cancelFocusChange() } }.focusGroup()
             } else {
@@ -586,12 +591,18 @@ open class ConfigurationFragment @JvmOverloads constructor(
                 ) { index -> tabs.getOrNull(index)?.let { Page(it, padding) } }
             }
             // Search results cover the pages, which stay: a removal waiting for its Undo goes on waiting.
-            if (searching && results != null) {
+            if (covered) {
                 Box(
                     Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).pointerInput(Unit) {
                         awaitPointerEventScope { while (true) awaitPointerEvent() }
                     },
-                ) { SearchResults(results, padding) }
+                ) {
+                    if (results == null) {
+                        Box(Modifier.fillMaxSize().testTag(HOME_SEARCH_LOADING).padding(padding), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
+                    } else {
+                        SearchResults(results, padding)
+                    }
+                }
             }
             // A screen reader hears a profile selected by a tap, without a message that would take an Undo's place.
             Box(
@@ -837,13 +848,11 @@ open class ConfigurationFragment @JvmOverloads constructor(
     // Search covers every group; a result opens its group and scrolls to the profile.
     private fun searchAllGroups(query: String) {
         searchJob?.cancel()
+        searchResults = null
         val needle = query.trim().lowercase()
-        if (needle.isEmpty()) {
-            searchResults = null
-            return
-        }
+        if (needle.isEmpty()) return
         searchJob = lifecycleScope.launch {
-            delay(150)
+            search.debounce()
             // Rows waiting for their Undo are off the lists: search leaves them out too.
             val removing = pendingRemovals.toSet()
             val results = withContext(Dispatchers.IO) {
@@ -2471,6 +2480,7 @@ const val HOME_TABS = "home_tabs"
 const val HOME_TAB = "home_tab"
 const val HOME_GROUP_PICKER = "home_group_picker"
 const val HOME_SEARCH = "home_search"
+const val HOME_SEARCH_LOADING = "home_search_loading"
 const val HOME_SEARCH_RESULTS = "home_search_results"
 const val HOME_MENU = "home_menu"
 const val HOME_ADD_SHEET = "home_add_sheet"
