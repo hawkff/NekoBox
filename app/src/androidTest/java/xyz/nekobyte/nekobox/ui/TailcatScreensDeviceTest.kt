@@ -354,7 +354,7 @@ class TailcatScreensDeviceTest {
             instrumentation.runOnMainSync { AppCompatDelegate.setDefaultNightMode(Theme.getNightMode()) }
         }
         try {
-            for ((theme, name) in listOf(Theme.TEAL to "editor-light.png", Theme.DARK_HIGH_CONTRAST to "editor-dark.png")) {
+            for ((theme, name) in listOf(Theme.DYNAMIC to "editor-light.png", Theme.DARK_HIGH_CONTRAST to "editor-dark.png")) {
                 look(theme, night = 2)
                 ActivityScenario.launch<TailcatSettingsActivity>(intent).use { scenario ->
                     settle()
@@ -536,7 +536,7 @@ class TailcatScreensDeviceTest {
         }
         try {
             for ((name, theme, night, materialYou) in listOf(
-                Look("light", Theme.PINK, 2, false),
+                Look("light", Theme.DYNAMIC, 2, false),
                 Look("dark", Theme.DARK_HIGH_CONTRAST, 1, false),
                 Look("amoled", Theme.AMOLED, 1, false),
                 Look("nord-material-you", Theme.NORD, 1, true),

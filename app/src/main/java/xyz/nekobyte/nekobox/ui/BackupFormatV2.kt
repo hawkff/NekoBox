@@ -11,6 +11,7 @@ import xyz.nekobyte.nekobox.database.preference.KeyValuePair
 import xyz.nekobyte.nekobox.fmt.ArchivedBean
 import xyz.nekobyte.nekobox.fmt.KryoConverters
 import xyz.nekobyte.nekobox.fmt.tailcat.TailcatBean
+import xyz.nekobyte.nekobox.utils.Theme
 import java.util.Base64
 
 internal object BackupFormatV2 {
@@ -60,13 +61,21 @@ internal object BackupFormatV2 {
     fun decodeRules(array: JSONArray): List<RuleEntity> = array.mapObjects(::decodeRule)
 
     fun encodeSettings(settings: List<KeyValuePair>): JSONArray = JSONArray().apply {
-        settings.filterNot { it.key in DEVICE_ONLY }.forEach { put(encodeSetting(it)) }
+        settings.filterNot { it.key in DEVICE_ONLY }.map(::currentTheme).forEach { put(encodeSetting(it)) }
     }
 
     fun decodeSettings(array: JSONArray): List<KeyValuePair> = sanitizeSettings(array.mapObjects(::decodeSetting))
 
     fun sanitizeSettings(settings: List<KeyValuePair>) = settings.filterNot { it.key in DEVICE_ONLY }
         .onEach { it.validateValue() }
+        .map(::currentTheme)
+
+    // A retired theme goes out and comes in as the theme it applies now; every other row, and one that does not read, as it is.
+    private fun currentTheme(row: KeyValuePair): KeyValuePair {
+        if (row.key != Key.APP_THEME) return row
+        val stored = runCatching { row.long }.getOrNull() ?: return row
+        return KeyValuePair(Key.APP_THEME).put(Theme.current(stored).toLong())
+    }
 
     fun encodeProfile(profile: ProxyEntity): JSONObject = JSONObject().apply {
         put("id", profile.id)

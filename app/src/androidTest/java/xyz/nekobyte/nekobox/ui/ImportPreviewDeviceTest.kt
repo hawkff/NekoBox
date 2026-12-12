@@ -360,7 +360,7 @@ class ImportPreviewDeviceTest {
         }
         try {
             for ((name, theme, night, materialYou) in listOf(
-                Look("light", Theme.PINK, 2, false),
+                Look("light", Theme.DYNAMIC, 2, false),
                 Look("dark", Theme.DARK_HIGH_CONTRAST, 1, false),
                 Look("amoled", Theme.AMOLED, 1, false),
                 Look("nord-material-you", Theme.NORD, 1, true),
