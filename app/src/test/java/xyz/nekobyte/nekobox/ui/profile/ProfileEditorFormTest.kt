@@ -260,7 +260,7 @@ class ProfileEditorFormTest {
 
     private fun stored(id: Long) = ConfigBuilderTestEnv.io { ProfileDatabase.proxyDao.getById(id) }!!.requireBean()
 
-    private fun intent(editor: Class<*>, id: Long) = Intent(RuntimeEnvironment.getApplication(), editor).putExtra(ProfileSettingsActivity.EXTRA_PROFILE_ID, id)
+    private fun intent(editor: Class<*>, id: Long) = Intent(RuntimeEnvironment.getApplication(), editor).putExtra(ProfileEditorActivity.EXTRA_PROFILE_ID, id)
 
     @Suppress("UNCHECKED_CAST")
     private fun open(editor: Class<out ProfileEditorActivity<*>>, id: Long, state: Bundle? = null): ActivityController<ProfileEditorActivity<*>> {

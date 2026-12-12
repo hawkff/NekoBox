@@ -169,6 +169,7 @@ import xyz.nekobyte.nekobox.ui.compose.DialogButton
 import xyz.nekobyte.nekobox.ui.compose.GlassHost
 import xyz.nekobyte.nekobox.ui.compose.NekoDialog
 import xyz.nekobyte.nekobox.ui.compose.NekoScaffold
+import xyz.nekobyte.nekobox.ui.compose.ProfileEditorActivity
 import xyz.nekobyte.nekobox.ui.compose.TextDialog
 import xyz.nekobyte.nekobox.ui.compose.glassPane
 import xyz.nekobyte.nekobox.ui.profile.AmneziaWGSettingsActivity
@@ -178,7 +179,6 @@ import xyz.nekobyte.nekobox.ui.profile.HysteriaSettingsActivity
 import xyz.nekobyte.nekobox.ui.profile.JuicitySettingsActivity
 import xyz.nekobyte.nekobox.ui.profile.MieruSettingsActivity
 import xyz.nekobyte.nekobox.ui.profile.NaiveSettingsActivity
-import xyz.nekobyte.nekobox.ui.profile.ProfileSettingsActivity
 import xyz.nekobyte.nekobox.ui.profile.SSHSettingsActivity
 import xyz.nekobyte.nekobox.ui.profile.ShadowsocksRSettingsActivity
 import xyz.nekobyte.nekobox.ui.profile.ShadowsocksSettingsActivity
@@ -1749,9 +1749,9 @@ open class ConfigurationFragment @JvmOverloads constructor(
         if (proxies) {
             val open = tabGroupId()
             if (open > 0L) {
-                intent.putExtra(ProfileSettingsActivity.EXTRA_GROUP_ID, open)
+                intent.putExtra(ProfileEditorActivity.EXTRA_GROUP_ID, open)
             } else {
-                intent.putExtra(ProfileSettingsActivity.EXTRA_NEW_PROXY_LIST, getString(R.string.proxies_default_list))
+                intent.putExtra(ProfileEditorActivity.EXTRA_NEW_PROXY_LIST, getString(R.string.proxies_default_list))
             }
         }
         startActivity(intent)

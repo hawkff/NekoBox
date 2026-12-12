@@ -70,8 +70,6 @@ class StunActivity : ThemedActivity() {
     private var vpn by mutableStateOf(false)
     private var started by mutableStateOf(false)
 
-    override fun canSwipeBack() = false
-
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContent {

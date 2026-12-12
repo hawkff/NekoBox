@@ -635,7 +635,6 @@
     <string name="kcp_legacy_sum">Для серверов на Xray-core до 26.2 без seed</string>
     <string name="profile_list_empty">В этой группе нет профилей</string>
     <string name="profile_list_empty_hint">Нажмите «Добавить профиль» на панели инструментов, чтобы импортировать или создать профиль.</string>
-    <string name="profile_list_no_matches">Нет профилей, подходящих под запрос</string>
     <string name="action_add_exit_proxy">Добавить выходной прокси</string>
     <string name="exit_proxy_added">Выбрана цепочка %s</string>
     <string name="chain_no_hops">В цепочке %s нет звеньев</string>
@@ -803,12 +802,6 @@
     <string name="wireguard_persistent_keepalive_hint">0 выключает его.</string>
     <string name="wireguard_extra_peers">Дополнительные пиры</string>
     <string name="wireguard_extra_peers_hint">Разделы [Peer] в формате wg-quick с PublicKey и AllowedIPs, а также необязательными PresharedKey, Endpoint, PersistentKeepalive и Reserved.</string>
-    <plurals name="wireguard_extra_peers_count">
-        <item quantity="one">%d пир</item>
-        <item quantity="few">%d пира</item>
-        <item quantity="many">%d пиров</item>
-        <item quantity="other">%d пира</item>
-    </plurals>
     <string name="wireguard_server_peer_position">Дополнительных пиров перед пиром сервера</string>
     <string name="wireguard_server_peer_position_hint">Сколько дополнительных пиров стоит перед пиром сервера выше. Пиры сохраняют этот порядок, и если один префикс указан у нескольких пиров, он достаётся последнему из них.</string>
     <string name="wireguard_dns_mode">DNS для этого профиля</string>

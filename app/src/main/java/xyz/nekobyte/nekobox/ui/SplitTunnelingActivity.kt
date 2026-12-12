@@ -71,9 +71,6 @@ class SplitTunnelingActivity : ThemedActivity() {
         setComposeContent { NekoTheme { Screen() } }
     }
 
-    // System Back only, as on the other Compose screens.
-    override fun canSwipeBack() = false
-
     override fun onKeyUp(keyCode: Int, event: KeyEvent?) = toggleOnMenuKey(keyCode, menu) || super.onKeyUp(keyCode, event)
 
     @Composable

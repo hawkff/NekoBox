@@ -2,11 +2,8 @@ package xyz.nekobyte.nekobox.ui
 
 import android.Manifest
 import android.graphics.Bitmap
-import android.graphics.Color
 import android.os.Build
-import android.view.View
 import androidx.compose.ui.graphics.asAndroidBitmap
-import androidx.compose.ui.graphics.layer.GraphicsLayer
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.hasText
@@ -19,8 +16,6 @@ import androidx.compose.ui.test.swipeUp
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -34,11 +29,8 @@ import xyz.nekobyte.nekobox.R
 import xyz.nekobyte.nekobox.database.DataStore
 import xyz.nekobyte.nekobox.ui.compose.GLASS_BAR
 import xyz.nekobyte.nekobox.widget.glass.Glass
-import xyz.nekobyte.nekobox.widget.glass.GlassBackdropFrameLayout
-import xyz.nekobyte.nekobox.widget.glass.GlassDrawable
-import kotlin.math.abs
 
-/** With liquid glass on, every drawer screen scrolls beneath its floating bars, as Home does, at every glass style. */
+/** With liquid glass on, the drawer's screens scroll beneath the window's floating glass, and only the screen on show records it. */
 @RunWith(AndroidJUnit4::class)
 class GlassScreensDeviceTest {
     @get:Rule
@@ -69,30 +61,6 @@ class GlassScreensDeviceTest {
         DataStore.liquidGlass = savedGlass
         DataStore.glassOpacity = savedOpacity
         DataStore.glassBlur = savedBlur
-    }
-
-    @Test
-    fun everyDrawerScreenFloatsItsBarsAtEveryOpacity() {
-        DataStore.glassBlur = "${Glass.DEFAULT_BLUR_DP}"
-        val alphas = steps(R.array.glass_opacity_values).associate { opacity ->
-            DataStore.glassOpacity = opacity
-            opacity.toInt() to everyDrawerScreen("opacity $opacity")
-        }
-        // The bars' tint scales with the choice: half of the default at 25 %, double at 100 %.
-        val standard = alphas.getValue(Glass.DEFAULT_OPACITY)
-        for ((opacity, alpha) in alphas) {
-            val expected = standard * opacity / Glass.DEFAULT_OPACITY
-            assertTrue("opacity $opacity: alpha $alpha, expected about $expected", abs(alpha - expected) <= 2)
-        }
-    }
-
-    @Test
-    fun everyDrawerScreenFloatsItsBarsAtEveryBlur() {
-        DataStore.glassOpacity = "${Glass.DEFAULT_OPACITY}"
-        for (blur in steps(R.array.glass_blur_values)) {
-            DataStore.glassBlur = blur
-            everyDrawerScreen("blur $blur")
-        }
     }
 
     /**
@@ -172,80 +140,6 @@ class GlassScreensDeviceTest {
                 }
             }
         }
-    }
-
-    /**
-     * The drawer over a View screen (Local API) frosts its content without its bars, as over a Compose screen: with the
-     * blur off the frost is sharp, and where the screen's toolbar is, it holds only the canvas over the content's empty
-     * top.
-     */
-    @Test
-    fun theDrawerOverAViewScreenFrostsItsContentWithoutItsBars() {
-        if (!live) return
-        DataStore.glassBlur = "0"
-        ActivityScenario.launch(MainActivity::class.java).use { scenario ->
-            settle()
-            scenario.onActivity { it.show(Destination.LocalApi) }
-            settle()
-            scenario.onActivity { it.openDrawer() }
-            settle()
-            var toolbar = 0..0
-            lateinit var layer: GraphicsLayer
-            scenario.onActivity {
-                val frost = it.shellGlass!!.frost!!
-                layer = frost.frost
-                val screen = it.currentScreen()!!
-                val at = IntArray(2).also { place -> screen.toolbar.getLocationInWindow(place) }[1] - frost.origin!!.y.toInt()
-                toolbar = at until at + screen.toolbar.height
-            }
-            // Read back as a hardware bitmap: copied to read its pixels.
-            val copy = runBlocking(Dispatchers.Main) { layer.toImageBitmap() }.asAndroidBitmap().copy(Bitmap.Config.ARGB_8888, false)
-            val canvas = copy.getPixel(copy.width / 2, toolbar.first)
-            var differing = 0
-            for (y in toolbar) for (x in 0 until copy.width) if (copy.getPixel(x, y) != canvas) differing++
-            assertTrue("$differing of ${toolbar.count() * copy.width} pixels where the toolbar is differ from the canvas", differing < toolbar.count() * copy.width / 100)
-        }
-    }
-
-    /**
-     * Opens every View drawer screen and checks it; returns the bars' tint alpha. The screens in Compose have their own
-     * device tests and the test above.
-     */
-    private fun everyDrawerScreen(style: String): Int {
-        val screens = listOf(Destination.LocalApi)
-        var tintAlpha = -1
-        ActivityScenario.launch(MainActivity::class.java).use { scenario ->
-            for (screen in screens) {
-                scenario.onActivity { it.show(screen) }
-                settle()
-                scenario.onActivity { activity ->
-                    val name = "$style, $screen"
-                    val fragment = activity.currentScreen()!!
-                    val root = fragment.requireView()
-                    val bars = root.findViewById<View>(R.id.glass_bars)
-                    val content = root.findViewById<View>(R.id.glass_content)
-                    val glass = bars.background
-                    assertTrue(name, glass is GlassDrawable)
-                    val alpha = Color.alpha((glass as GlassDrawable).tintColor)
-                    if (tintAlpha == -1) tintAlpha = alpha
-                    assertEquals(name, tintAlpha, alpha)
-                    // The content fills the screen, from the top, beneath the bars.
-                    assertEquals(name, 0, content.top)
-                    val fade = activity.resources.getDimensionPixelSize(R.dimen.glass_edge_fade)
-                    assertEquals(name, bars.height - fade, fragment.glassInset)
-                    // Its lists start below the bars and scroll up beneath them.
-                    val pages = fragment.childFragmentManager.fragments.mapNotNull { it.view }
-                    val scrollers = (listOf(content) + pages).flatMap { Glass.verticalScrollers(it) }.distinct()
-                    assertFalse(name, scrollers.isEmpty())
-                    for (scroller in scrollers) {
-                        assertTrue("$name: ${scroller.javaClass.simpleName}", scroller.paddingTop >= fragment.glassInset)
-                        assertFalse("$name opens scrolled", scroller.canScrollVertically(-1))
-                    }
-                    if (live) assertNotNull("$name: live glass did not draw", (content as GlassBackdropFrameLayout).backdrop.frost)
-                }
-            }
-        }
-        return tintAlpha
     }
 
     private fun steps(values: Int) = resources.getStringArray(values).toList()

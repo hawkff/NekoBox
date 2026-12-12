@@ -261,7 +261,6 @@
     <string name="profile_empty">Please select a profile</string>
     <string name="profile_list_empty">No profiles in this group</string>
     <string name="profile_list_empty_hint">Tap “Add profile” in the toolbar to import or create one.</string>
-    <string name="profile_list_no_matches">No profiles match your search</string>
     <string name="connect">Connect</string>
     <string name="clipboard_empty">Clipboard is empty</string>
     <!-- menu category -->
@@ -615,10 +614,6 @@
     <string name="wireguard_persistent_keepalive_hint">0 turns it off.</string>
     <string name="wireguard_extra_peers">Additional peers</string>
     <string name="wireguard_extra_peers_hint">wg-quick [Peer] sections with PublicKey and AllowedIPs, plus optional PresharedKey, Endpoint, PersistentKeepalive and Reserved.</string>
-    <plurals name="wireguard_extra_peers_count">
-        <item quantity="one">%d peer</item>
-        <item quantity="other">%d peers</item>
-    </plurals>
     <string name="wireguard_server_peer_position">Additional peers before the server peer</string>
     <string name="wireguard_server_peer_position_hint">How many of the additional peers come before the server peer above. Peers keep this order, and when several peers list the same prefix, the last of them gets it.</string>
     <string name="wireguard_dns_mode">DNS for this profile</string>

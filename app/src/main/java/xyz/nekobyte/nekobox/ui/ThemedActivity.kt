@@ -4,19 +4,13 @@ import android.content.res.Configuration
 import android.graphics.Color
 import android.os.Build
 import android.os.Bundle
-import android.view.MotionEvent
-import android.view.View
-import android.view.ViewGroup
 import android.widget.TextView
 import androidx.annotation.StringRes
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.app.ActivityCompat
 import androidx.core.graphics.ColorUtils
 import androidx.core.graphics.drawable.toDrawable
-import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
-import androidx.core.view.WindowInsetsCompat
-import androidx.core.view.updatePadding
 import com.google.android.material.snackbar.Snackbar
 import xyz.nekobyte.nekobox.R
 import xyz.nekobyte.nekobox.ktx.getColorAttr
@@ -51,24 +45,6 @@ abstract class ThemedActivity : AppCompatActivity {
             insetController.isAppearanceLightStatusBars =
                 Color.alpha(behind) == 0xFF && ColorUtils.calculateContrast(Color.WHITE, behind) < 3.0
         }
-
-        // findViewById (not ViewBinding): ThemedActivity is a base class applied over arbitrary
-        // child-activity layouts. android.R.id.content is a framework id, and the app bars are
-        // resolved across whatever layout the subclass set - no single binding owns them.
-        ViewCompat.setOnApplyWindowInsetsListener(findViewById(android.R.id.content)) { content, insets ->
-            val bars = insets.getInsets(
-                WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout(),
-            )
-            // Every app bar: Home stays, hidden, under the other screens, so a window can hold more than one.
-            content.forEachWithId(R.id.appbar) { bar ->
-                if (bar.paddingTop == bars.top) return@forEachWithId
-                bar.updatePadding(top = bars.top)
-                // A screen of the main window sits in Compose, which can hand it the insets in the middle of a layout:
-                // the bar then keeps the height it had without the padding and cuts its toolbar off. It lays out again.
-                bar.post(bar::requestLayout)
-            }
-            insets
-        }
     }
 
     // AppCompat applies a night-mode change in place (these activities handle uiMode) by re-applying
@@ -80,43 +56,6 @@ abstract class ThemedActivity : AppCompatActivity {
 
     private fun applyTheme() {
         if (isDialog) Theme.applyDialog(this) else Theme.apply(this)
-    }
-
-    private val wideSwipe by lazy { WideSwipeBack(this) }
-
-    override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
-        Glass.onTouch(ev, window.decorView)
-        if (!isDialog && wideSwipe.onTouchEvent(ev)) return true
-        return super.dispatchTouchEvent(ev)
-    }
-
-    /** Whether a wide swipe from the left part of the screen may start now. */
-    open fun canSwipeBack() = true
-
-    /** The share of the window's width, from the left, where a wide swipe may start. */
-    open fun wideSwipeZone() = WideSwipeBack.START_ZONE
-
-    /** A wide swipe went through: Back, unless the screen has something better. */
-    open fun onWideSwipe() = onBackPressedDispatcher.onBackPressed()
-
-    /** Tells the views that were following [event]'s touch that it is taken. */
-    internal fun cancelTouch(event: MotionEvent) {
-        val cancel = MotionEvent.obtain(event).apply { action = MotionEvent.ACTION_CANCEL }
-        Glass.onTouch(cancel, window.decorView)
-        window.superDispatchTouchEvent(cancel)
-        cancel.recycle()
-    }
-
-    /** Calls [action] on this view and on each descendant whose id is [id]. */
-    private fun View.forEachWithId(id: Int, action: (View) -> Unit) {
-        if (this.id == id) action(this)
-        if (this is ViewGroup) for (i in 0 until childCount) getChildAt(i).forEachWithId(id, action)
-    }
-
-    override fun onContentChanged() {
-        super.onContentChanged()
-        // findViewById: the app bar comes from whichever layout the subclass set.
-        findViewById<View>(R.id.appbar)?.let(Glass::styleAppBar)
     }
 
     override fun onConfigurationChanged(newConfig: Configuration) {

@@ -2,7 +2,7 @@
 <!-- A Settings page, opened from its row (screen_appearance) in global_preferences.xml. -->
 <PreferenceScreen xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:app="http://schemas.android.com/apk/res-auto">
-    <xyz.nekobyte.nekobox.ui.ThemePickerPreference
+    <ThemePickerPreference
         android:title="@string/theme"
         app:icon="@drawable/ic_palette"
         app:key="appTheme" />
@@ -11,7 +11,7 @@
         app:key="materialYou"
         app:summary="@string/material_you_summary"
         app:title="@string/material_you" />
-    <xyz.nekobyte.nekobox.ui.ChoicePreference
+    <ChoicePreference
         app:defaultValue="0"
         app:entries="@array/night_mode"
         app:entryValues="@array/int_array_4"
@@ -23,7 +23,7 @@
         app:defaultValue="false"
         app:key="liquidGlass"
         app:title="@string/liquid_glass" />
-    <xyz.nekobyte.nekobox.ui.ChoicePreference
+    <ChoicePreference
         app:defaultValue="50"
         app:dependency="liquidGlass"
         app:entries="@array/glass_opacity_entries"
@@ -31,7 +31,7 @@
         app:key="glassOpacity"
         app:title="@string/glass_opacity"
         app:useSimpleSummaryProvider="true" />
-    <xyz.nekobyte.nekobox.ui.ChoicePreference
+    <ChoicePreference
         app:defaultValue="12"
         app:dependency="liquidGlass"
         app:entries="@array/glass_blur_entries"
@@ -39,7 +39,7 @@
         app:key="glassBlur"
         app:title="@string/glass_blur"
         app:useSimpleSummaryProvider="true" />
-    <xyz.nekobyte.nekobox.ui.LauncherIconPreference
+    <LauncherIconPreference
         app:key="launcherIcon"
         app:title="@string/launcher_icon" />
     <SwitchPreference
@@ -47,7 +47,7 @@
         app:key="widgetMaterialYou"
         app:summary="@string/widget_material_you_summary"
         app:title="@string/widget_material_you" />
-    <xyz.nekobyte.nekobox.ui.ChoicePreference
+    <ChoicePreference
         app:defaultValue=""
         app:entries="@array/language_entries"
         app:entryValues="@array/language_values"

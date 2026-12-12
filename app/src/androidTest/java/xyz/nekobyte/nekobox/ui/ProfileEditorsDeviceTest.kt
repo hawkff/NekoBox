@@ -52,7 +52,6 @@ import xyz.nekobyte.nekobox.ui.profile.AmneziaWGSettingsActivity
 import xyz.nekobyte.nekobox.ui.profile.ChainSettingsActivity
 import xyz.nekobyte.nekobox.ui.profile.ConfigEditActivity
 import xyz.nekobyte.nekobox.ui.profile.HysteriaSettingsActivity
-import xyz.nekobyte.nekobox.ui.profile.ProfileSettingsActivity
 import xyz.nekobyte.nekobox.ui.profile.TailscaleSettingsActivity
 import xyz.nekobyte.nekobox.ui.profile.TuicSettingsActivity
 import xyz.nekobyte.nekobox.ui.profile.WireGuardSettingsActivity
@@ -201,7 +200,7 @@ class ProfileEditorsDeviceTest {
         ),
     )
 
-    private fun intent(editor: Class<*>, id: Long) = Intent(context, editor).putExtra(ProfileSettingsActivity.EXTRA_PROFILE_ID, id)
+    private fun intent(editor: Class<*>, id: Long) = Intent(context, editor).putExtra(ProfileEditorActivity.EXTRA_PROFILE_ID, id)
 
     private fun <A : ProfileEditorActivity<*>> ready(scenario: ActivityScenario<A>) = await("the draft") {
         var ready = false

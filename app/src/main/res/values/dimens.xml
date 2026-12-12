@@ -1,13 +1,11 @@
 <resources>
     <dimen name="qrcode_size">264dp</dimen>
-    <dimen name="main_list_padding_bottom">88dp</dimen>
     <!-- Room a list keeps below its last row so the connect button and stats bar never cover it. -->
     <dimen name="bottom_bar_room">168dp</dimen>
 
     <dimen name="card_corner_radius">16dp</dimen>
     <dimen name="card_stroke_width">1dp</dimen>
     <dimen name="card_stroke_width_selected">2dp</dimen>
-    <dimen name="profile_card_corner_radius">10dp</dimen>
 
     <dimen name="input_corner_radius">12dp</dimen>
     <dimen name="popup_corner_radius">12dp</dimen>
@@ -24,11 +22,6 @@
     <dimen name="glass_refraction">9dp</dimen>
     <dimen name="glass_edge_fade">24dp</dimen>
     <dimen name="glass_window_blur">28dp</dimen>
-    <dimen name="glass_capsule_inset">12dp</dimen>
-    <!-- Mullvad's list: a city sits in under its country's name, past the flag, and a server's row starts under its city. -->
-    <dimen name="relay_level_indent">24dp</dimen>
-    <dimen name="relay_header_edge">12dp</dimen>
-    <dimen name="relay_row_indent">36dp</dimen>
     <!-- The connect widget: its corners (the system's from Android 12), its padding and its orb. -->
     <dimen name="widget_radius">16dp</dimen>
     <dimen name="widget_chip_radius">8dp</dimen>

@@ -16,7 +16,7 @@ sealed interface Destination : Parcelable {
     val containerId: Int
 
     /** This destination's screen, new. */
-    fun newFragment(): ToolbarFragment
+    fun newFragment(): ComposeToolbarFragment
 
     @Parcelize
     data object Home : Destination {

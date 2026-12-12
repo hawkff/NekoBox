@@ -3,6 +3,7 @@
     <string name="local_api_title">Локальный API</string>
     <string name="local_api_summary">Скрипты на этом телефоне управляют NekoBox по HTTP</string>
     <string name="local_api_disable">Выключить API</string>
+    <string name="local_api_token">Токен</string>
     <string name="local_api_copy_token">Скопировать токен</string>
     <string name="local_api_token_copied">Токен API скопирован</string>
     <string name="local_api_rotate">Заменить токен</string>

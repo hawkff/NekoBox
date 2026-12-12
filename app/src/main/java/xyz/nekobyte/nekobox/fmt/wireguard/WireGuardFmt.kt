@@ -171,9 +171,6 @@ internal fun wireGuardPeerSection(
     }
 }
 
-/** Number of `[Peer]` sections in the additional peers text. */
-internal fun extraPeerCount(extraPeers: String): Int = if (extraPeers.isBlank()) 0 else IniConfig.parse(extraPeers).getAll("Peer")?.size ?: 0
-
 /** The settings WireGuard and AmneziaWG profiles share. */
 internal class WireGuardSettings(
     val name: String,

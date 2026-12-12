@@ -80,8 +80,6 @@ class NetworkAutomationActivity : ThemedActivity() {
     // A refusal or a pause, explained under the rules until automation works again; read whenever the screen shows.
     private var status by mutableIntStateOf(R.string.network_automation_summary)
 
-    override fun canSwipeBack() = false
-
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         draft = savedInstanceState?.getString(DRAFT)?.let { Rule.fromJson(JSONObject(it)) }

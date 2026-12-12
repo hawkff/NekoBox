@@ -124,8 +124,6 @@ class ScannerActivity : ThemedActivity() {
         if (granted) startCamera() else finish()
     }
 
-    override fun canSwipeBack() = false
-
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         deferredSubscriptions = ViewModelProvider(this)[DeferredSubscriptions::class.java].links

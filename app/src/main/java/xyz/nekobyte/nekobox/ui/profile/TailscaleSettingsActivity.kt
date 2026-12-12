@@ -53,10 +53,10 @@ import xyz.nekobyte.nekobox.ui.TailscaleLoginLink
 import xyz.nekobyte.nekobox.ui.TailscaleStatusActivity
 import xyz.nekobyte.nekobox.ui.compose.EditorRow
 import xyz.nekobyte.nekobox.ui.compose.ProfileEditorActivity
+import xyz.nekobyte.nekobox.ui.compose.ProfileEditorActivity.ProfileIdArg
 import xyz.nekobyte.nekobox.ui.compose.ProfileField
 import xyz.nekobyte.nekobox.ui.compose.switchField
 import xyz.nekobyte.nekobox.ui.compose.textField
-import xyz.nekobyte.nekobox.ui.profile.ProfileSettingsActivity.ProfileIdArg
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
 

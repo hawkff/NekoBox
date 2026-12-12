@@ -130,8 +130,6 @@ class AssetsActivity : ThemedActivity() {
         },
     )
 
-    override fun canSwipeBack() = false
-
     // The pull to refresh is still marked experimental.
     @OptIn(ExperimentalMaterial3Api::class)
     override fun onCreate(savedInstanceState: Bundle?) {

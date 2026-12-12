@@ -16,13 +16,8 @@ import android.util.TypedValue
 import android.view.View
 import androidx.annotation.AttrRes
 import androidx.core.content.ContextCompat
-import androidx.core.view.isGone
-import androidx.core.view.isVisible
 import androidx.fragment.app.DialogFragment
 import androidx.fragment.app.FragmentManager
-import androidx.preference.Preference
-import androidx.recyclerview.widget.LinearSmoothScroller
-import androidx.recyclerview.widget.RecyclerView
 import xyz.nekobyte.nekobox.BuildConfig
 import xyz.nekobyte.nekobox.NekoBox
 import xyz.nekobyte.nekobox.utils.NGUtil
@@ -102,8 +97,6 @@ fun Context.listenForPackageChanges(onetime: Boolean = true, callback: () -> Uni
     )
 }
 
-fun Preference.remove() = parent!!.removePreference(this)
-
 /**
  * A slightly more performant variant of parseNumericAddress.
  *
@@ -136,37 +129,7 @@ fun String.urlSafe(): String = URLEncoder.encode(this, "UTF-8").replace("+", "%2
 
 fun String.unUrlSafe(): String = NGUtil.urlDecode(this)
 
-fun RecyclerView.scrollTo(index: Int, force: Boolean = false) {
-    if (force) {
-        post {
-            scrollToPosition(index)
-        }
-    }
-    postDelayed({
-        try {
-            layoutManager?.startSmoothScroll(object : LinearSmoothScroller(context) {
-                init {
-                    targetPosition = index
-                }
-
-                override fun getVerticalSnapPreference(): Int = SNAP_TO_START
-            })
-        } catch (ignored: IllegalArgumentException) {
-        }
-    }, 300L)
-}
-
 val app get() = NekoBox.application
-
-/** Fades this view in where [other] was, which fades out sooner and then goes. */
-fun View.crossFadeFrom(other: View) {
-    if (isVisible && other.isGone) return
-    alpha = 0F
-    visibility = View.VISIBLE
-    animate().alpha(1F).setDuration(210).setInterpolator(EaseOut).start()
-    // An end action runs once; a listener would stay on the view's animator and hide it after its next fade in.
-    other.animate().alpha(0F).setDuration(90).setInterpolator(EaseIn).withEndAction { other.visibility = View.GONE }.start()
-}
 
 /** The style a theme attribute such as textAppearanceTitleMedium points at, 0 when the theme sets none. */
 fun Context.resolveStyle(@AttrRes resId: Int): Int = TypedValue().also { theme.resolveAttribute(resId, it, true) }.resourceId

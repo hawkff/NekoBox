@@ -135,9 +135,6 @@ class RouteSettingsActivity : ThemedActivity() {
         changed()
     }
 
-    // The editor's own Back goes through the system's; the wide swipe does not compete with its fields and chips.
-    override fun canSwipeBack() = false
-
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         val editingId = intent.getLongExtra(EXTRA_ROUTE_ID, 0L)

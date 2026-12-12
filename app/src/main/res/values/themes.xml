@@ -53,13 +53,6 @@
         <item name="materialButtonStyle">@style/Widget.NekoBox.Button</item>
         <item name="colorButtonNormal">?colorAccent</item>
 
-        <!-- Chrome on the primary-colored app bar (white text); light primaries and the
-             surface-chrome palettes override. -->
-        <item name="tabTextColor">#99FFFFFF</item>
-        <item name="tabSelectedTextColor">@color/white</item>
-        <item name="tabIndicatorColor">@color/white</item>
-        <item name="tabRippleColor">@color/white</item>
-
         <!-- Palette defaults (Pink). Every palette-settable attr is defined here so a
              palette switch at runtime never keeps a value from the previous palette. -->
         <item name="colorPrimary">@color/material_pink_500</item>
@@ -139,10 +132,6 @@
     <style name="ThemeOverlay.NekoBox.Palette.LightPrimary" parent="">
         <item name="colorOnPrimary">@color/black</item>
         <item name="actionBarTheme">@style/ThemeOverlay.NekoBox.ActionBar.OnLightPrimary</item>
-        <item name="tabTextColor">#99000000</item>
-        <item name="tabSelectedTextColor">@color/black</item>
-        <item name="tabIndicatorColor">@color/black</item>
-        <item name="tabRippleColor">@color/black</item>
     </style>
     <!-- Legacy single-hue palettes (Material 2014 swatches). colorPrimaryText is the
          hue's darkest text-safe tone on the light surface where the 700 shade is not. -->
@@ -349,9 +338,6 @@
         <item name="android:statusBarColor">@color/dhc_background</item>
         <item name="android:navigationBarColor">@color/dhc_background</item>
         <item name="actionBarTheme">@style/ThemeOverlay.Material3.Dark.ActionBar</item>
-        <item name="tabTextColor">@color/dhc_on_surface_variant</item>
-        <item name="tabSelectedTextColor">@color/dhc_primary</item>
-        <item name="tabIndicatorColor">@color/dhc_primary</item>
         <item name="colorPrimaryContainer">@color/dhc_container</item>
         <item name="colorOnPrimaryContainer">@color/dhc_on_surface</item>
         <item name="colorSecondary">@color/dhc_primary</item>
@@ -415,9 +401,6 @@
              window would have no edge. -->
         <item name="dialogSurfaceColor">@color/amoled_surface_high</item>
         <item name="popupSurfaceColor">@color/amoled_surface_low</item>
-        <item name="tabTextColor">@color/amoled_on_surface_variant</item>
-        <item name="tabSelectedTextColor">@color/amoled_primary</item>
-        <item name="tabIndicatorColor">@color/amoled_primary</item>
         <item name="colorPrimaryContainer">@color/amoled_container</item>
         <item name="colorOnPrimaryContainer">@color/amoled_on_surface</item>
         <item name="colorSecondary">@color/amoled_accent</item>
@@ -466,9 +449,6 @@
         <item name="android:statusBarColor">@color/draculam3_background</item>
         <item name="android:navigationBarColor">@color/draculam3_background</item>
         <item name="actionBarTheme">@style/ThemeOverlay.Material3.Dark.ActionBar</item>
-        <item name="tabTextColor">@color/draculam3_on_surface_variant</item>
-        <item name="tabSelectedTextColor">@color/draculam3_primary</item>
-        <item name="tabIndicatorColor">@color/draculam3_primary</item>
         <item name="colorPrimaryContainer">@color/draculam3_container</item>
         <item name="colorOnPrimaryContainer">@color/draculam3_on_surface</item>
         <item name="colorSecondary">@color/draculam3_accent</item>
@@ -518,9 +498,6 @@
         <item name="android:statusBarColor">@color/nord_background</item>
         <item name="android:navigationBarColor">@color/nord_background</item>
         <item name="actionBarTheme">@style/ThemeOverlay.Material3.Dark.ActionBar</item>
-        <item name="tabTextColor">@color/nord_on_surface_variant</item>
-        <item name="tabSelectedTextColor">@color/nord_primary</item>
-        <item name="tabIndicatorColor">@color/nord_primary</item>
         <item name="colorPrimaryContainer">@color/nord_container</item>
         <item name="colorOnPrimaryContainer">@color/nord_on_surface</item>
         <item name="colorSecondary">@color/nord_accent</item>
@@ -570,9 +547,6 @@
         <item name="android:statusBarColor">@color/monokai_background</item>
         <item name="android:navigationBarColor">@color/monokai_background</item>
         <item name="actionBarTheme">@style/ThemeOverlay.Material3.Dark.ActionBar</item>
-        <item name="tabTextColor">@color/monokai_on_surface_variant</item>
-        <item name="tabSelectedTextColor">@color/monokai_primary</item>
-        <item name="tabIndicatorColor">@color/monokai_primary</item>
         <item name="colorPrimaryContainer">@color/monokai_container</item>
         <item name="colorOnPrimaryContainer">@color/monokai_on_surface</item>
         <item name="colorSecondary">@color/monokai_accent</item>
@@ -620,9 +594,6 @@
         <item name="android:statusBarColor">@color/ayu_background</item>
         <item name="android:navigationBarColor">@color/ayu_background</item>
         <item name="actionBarTheme">@style/ThemeOverlay.Material3.Dark.ActionBar</item>
-        <item name="tabTextColor">@color/ayu_on_surface_variant</item>
-        <item name="tabSelectedTextColor">@color/ayu_primary</item>
-        <item name="tabIndicatorColor">@color/ayu_primary</item>
         <item name="colorPrimaryContainer">@color/ayu_container</item>
         <item name="colorOnPrimaryContainer">@color/ayu_on_surface</item>
         <item name="colorSecondary">@color/ayu_accent</item>
@@ -671,9 +642,6 @@
         <item name="android:statusBarColor">@color/catppuccin_background</item>
         <item name="android:navigationBarColor">@color/catppuccin_background</item>
         <item name="actionBarTheme">@style/ThemeOverlay.Material3.Dark.ActionBar</item>
-        <item name="tabTextColor">@color/catppuccin_on_surface_variant</item>
-        <item name="tabSelectedTextColor">@color/catppuccin_primary</item>
-        <item name="tabIndicatorColor">@color/catppuccin_primary</item>
         <item name="colorPrimaryContainer">@color/catppuccin_container</item>
         <item name="colorOnPrimaryContainer">@color/catppuccin_on_surface</item>
         <item name="colorSecondary">@color/catppuccin_accent</item>
@@ -847,24 +815,14 @@
         <item name="shapeAppearanceOverlay">@style/ShapeAppearanceOverlay.NekoBox.Button</item>
     </style>
 
-    <style name="Widget.NekoBox.Button.Tonal" parent="Widget.Material3.Button.TonalButton">
-        <item name="shapeAppearanceOverlay">@style/ShapeAppearanceOverlay.NekoBox.Button</item>
-    </style>
-
-    <style name="Widget.NekoBox.Button.Outlined" parent="Widget.Material3.Button.OutlinedButton">
-        <item name="shapeAppearanceOverlay">@style/ShapeAppearanceOverlay.NekoBox.Button</item>
-    </style>
-
     <!-- Liquid glass (Settings > Appearance), applied after the palette. Controls float as glass
-         over the canvas (widget/glass) instead of sitting on a colored bar, so the bar's text,
-         icons and tabs take the canvas colors. Content, such as profile cards, stays solid. -->
+         over the canvas (ui/compose/NekoGlass.kt) instead of sitting on a colored bar, so the bar's
+         text and icons take the canvas colors. Content, such as profile cards, stays solid. -->
     <style name="ThemeOverlay.NekoBox.Glass" parent="">
         <!-- Clear system bars, so the glass and the content run under them. -->
         <item name="android:statusBarColor">@android:color/transparent</item>
         <item name="android:navigationBarColor">@android:color/transparent</item>
         <item name="actionBarTheme">@style/ThemeOverlay.NekoBox.ActionBar.Glass</item>
-        <item name="tabTextColor">?android:attr/textColorSecondary</item>
-        <item name="tabSelectedTextColor">?attr/primaryOrTextPrimary</item>
     </style>
 
     <style name="ThemeOverlay.NekoBox.ActionBar.Glass" parent="">
