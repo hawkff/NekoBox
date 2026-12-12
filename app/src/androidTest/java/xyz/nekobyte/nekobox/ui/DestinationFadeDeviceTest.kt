@@ -50,7 +50,7 @@ class DestinationFadeDeviceTest {
                     popTransitionSpec = { backward(initialState.key, targetState.key, false) },
                     predictivePopTransitionSpec = { backward(initialState.key, targetState.key, false) },
                 ) { destination ->
-                    NavEntry(destination) {
+                    NavEntry(destination, contentKey = destination) {
                         val out = rememberFadedOut().also { faded[destination] = it }
                         Box(Modifier.fillMaxSize().drawWithContent { if (!out.value) drawContent() }.background(COLORS.getValue(destination)))
                     }
