@@ -51,6 +51,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.lerp
 import androidx.compose.ui.unit.min
@@ -153,7 +154,7 @@ fun CheckButton(running: Boolean, label: String, @DrawableRes icon: Int, onClick
     BoxWithConstraints(modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
         val capsule = min(maxWidth * 0.75f, 400.dp)
         Box(
-            Modifier.size(lerp(capsule, HEIGHT, round), HEIGHT)
+            Modifier.width(lerp(capsule, HEIGHT, round)).heightIn(min = HEIGHT)
                 .graphicsLayer {
                     scaleX = squeeze
                     scaleY = squeeze
@@ -177,10 +178,10 @@ fun CheckButton(running: Boolean, label: String, @DrawableRes icon: Int, onClick
                 if (running && round == 1f) {
                     CircularProgressIndicator(Modifier.size(24.dp), LocalContentColor.current, 3.dp)
                 } else if (!running && round == 0f) {
-                    Row(Modifier.padding(start = 24.dp, end = 28.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Row(Modifier.padding(start = 24.dp, top = 8.dp, end = 28.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                         Icon(painterResource(icon), null, Modifier.size(18.dp))
                         Spacer(Modifier.width(10.dp))
-                        Text(label, style = MaterialTheme.typography.labelLarge.copy(fontSize = 16.sp), maxLines = 1)
+                        Text(label, style = MaterialTheme.typography.labelLarge.copy(fontSize = 16.sp), textAlign = TextAlign.Center)
                     }
                 }
             }

@@ -4,8 +4,10 @@ import androidx.activity.compose.setContent
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.requiredWidth
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
@@ -19,6 +21,9 @@ import androidx.compose.ui.test.junit4.v2.createEmptyComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performSemanticsAction
+import androidx.compose.ui.text.TextLayoutResult
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -74,6 +79,25 @@ class CheckButtonDeviceTest {
                 // Centered in its row, which is centered in the window.
                 assertEquals("$dp dp", compose.onRoot().fetchSemanticsNode().size.width / 2f, node.positionInRoot.x + node.size.width / 2f, 1.5f)
             }
+        }
+    }
+
+    @Test
+    fun aLongRetryLabelWrapsInsideTheCapsule() {
+        val retry = "Проверить снова"
+        ActivityScenario.launch(StunActivity::class.java).use { scenario ->
+            scenario.onActivity {
+                it.setContent {
+                    CompositionLocalProvider(LocalDensity provides Density(LocalDensity.current.density, fontScale = 2f)) {
+                        NekoTheme { Box(Modifier.requiredWidth(328.dp)) { CheckButton(false, retry, R.drawable.ic_nat, {}) } }
+                    }
+                }
+            }
+            val layouts = mutableListOf<TextLayoutResult>()
+            compose.onNode(hasText(retry), useUnmergedTree = true).performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(layouts) }
+            val text = layouts.single()
+            assertTrue(text.lineCount > 1 && !text.hasVisualOverflow)
+            assertTrue(button().fetchSemanticsNode().size.height >= text.size.height)
         }
     }
 

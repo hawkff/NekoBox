@@ -2,10 +2,14 @@ package xyz.nekobyte.nekobox.widget
 
 import android.animation.TimeAnimator
 import android.content.Context
+import android.database.ContentObserver
 import android.graphics.Canvas
 import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.RectF
+import android.os.Handler
+import android.os.Looper
+import android.provider.Settings
 import android.util.AttributeSet
 import android.view.HapticFeedbackConstants
 import android.view.View
@@ -86,6 +90,15 @@ class CheckCat @JvmOverloads constructor(context: Context, attrs: AttributeSet? 
     private var motion = context.animationsOn()
     private var time = 0f
 
+    // TimeAnimator keeps ticking when the system stops duration-based animations.
+    private val animationScale = object : ContentObserver(Handler(Looper.getMainLooper())) {
+        override fun onChange(selfChange: Boolean) {
+            motion = Settings.Global.getFloat(context.contentResolver, Settings.Global.ANIMATOR_DURATION_SCALE, 1f) != 0f
+            updateClock()
+            invalidate()
+        }
+    }
+
     // When the last hop began, on the clock's time; with animations off a tap only blinks.
     private var hopStart = Float.NaN
     private var blinking = false
@@ -116,10 +129,12 @@ class CheckCat @JvmOverloads constructor(context: Context, attrs: AttributeSet? 
 
     override fun onAttachedToWindow() {
         super.onAttachedToWindow()
+        context.contentResolver.registerContentObserver(Settings.Global.getUriFor(Settings.Global.ANIMATOR_DURATION_SCALE), false, animationScale)
         updateClock()
     }
 
     override fun onDetachedFromWindow() {
+        context.contentResolver.unregisterContentObserver(animationScale)
         stopClock()
         animate().cancel()
         super.onDetachedFromWindow()
