@@ -382,6 +382,28 @@ class RouteScreenDeviceTest {
         settle()
     }
 
+    // Recreated (a theme change, or the process back after it died), Routing comes back as it was under Settings: the
+    // options page open and the tester's text kept; Back then goes options -> rules -> Settings -> Home.
+    @Test
+    fun routingComesBackAsItWasAfterRecreation() = routing { scenario ->
+        ask("www.example.org")
+        scenario.onActivity { it.showRouting(options = true) }
+        settle()
+        scenario.recreate()
+        settle()
+        scenario.onActivity { assertEquals(listOf(Destination.Home, Destination.Settings, Destination.Routing), it.backStack.toList()) }
+        compose.onNode(hasText(context.getString(R.string.route_opt_bypass_lan)) and hasAnyAncestor(hasTestTag(SETTINGS_LIST))).assertIsDisplayed()
+        scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }
+        settle()
+        compose.onNodeWithTag(ROUTE_TRAFFIC).assertIsDisplayed()
+        compose.onNodeWithTag(ROUTE_PROBE).assert(hasText("www.example.org"))
+        for (expected in listOf(listOf(Destination.Home, Destination.Settings), listOf(Destination.Home))) {
+            scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }
+            settle()
+            scenario.onActivity { assertEquals(expected, it.backStack.toList()) }
+        }
+    }
+
     @Test
     fun theLocalApiOpensRoutingItsProfilesAndItsRuleSets() = ActivityScenario.launch(MainActivity::class.java).use { scenario ->
         settle()

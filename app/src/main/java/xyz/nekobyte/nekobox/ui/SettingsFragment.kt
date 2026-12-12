@@ -150,9 +150,10 @@ class SettingsFragment : ComposeToolbarFragment() {
             ) { (target, text) ->
                 when (target) {
                     HUB -> SettingsList(hub, hubList, padding) { row ->
-                        // Split tunneling's switch is on the hub; its body opens the app list.
+                        // Split tunneling's switch is on the hub; its body opens the app list as its search result does,
+                        // closing a search that is open.
                         if (row.key == Key.PROXY_APPS) {
-                            behavior.Row(row, highlighted = false)
+                            behavior.Row(row, highlighted = false) { open(Key.PROXY_APPS) }
                         } else {
                             SettingRow(row.title, row.summary, painterResource(row.icon), { open(row.key!!) })
                         }

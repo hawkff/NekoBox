@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.text.TextAutoSize
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.RadioButton
@@ -41,6 +42,8 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.em
+import androidx.compose.ui.unit.sp
 import xyz.nekobyte.nekobox.Key
 import xyz.nekobyte.nekobox.NekoBox
 import xyz.nekobyte.nekobox.R
@@ -96,6 +99,16 @@ class SplitTunnelingActivity : ThemedActivity() {
             bottomRoom = 0.dp,
             onUp = ::finish,
             liveGlass = false,
+            // Beside the switch a long title (Russian's) takes two lines and then shrinks, rather than being cut off.
+            titleContent = {
+                val style = MaterialTheme.typography.titleLarge
+                Text(
+                    title,
+                    style = style.copy(lineHeight = 1.2.em),
+                    maxLines = 2,
+                    autoSize = TextAutoSize.StepBased(minFontSize = 12.sp, maxFontSize = style.fontSize),
+                )
+            },
             actions = { glass ->
                 // In the bar's own colors: on a bar of the theme's primary color the default track would vanish.
                 val bar = LocalContentColor.current

@@ -297,28 +297,6 @@ class ShellDeviceTest {
         compose.onNodeWithContentDescription(context.getString(androidx.appcompat.R.string.abc_action_bar_up_description)).assertExists()
     }
 
-    // A window saved before Routing moved into Settings: its stack [Home, Routing], and its Routing screen built without
-    // the mark of a pushed screen, come back as Settings' screen, whose bar's button goes up to Settings.
-    @Test
-    fun aRoutingStackSavedBeforeItMovedIntoSettingsComesBackUnderSettings() = launch { scenario ->
-        scenario.onActivity { it.show(Destination.Routing) }
-        settle()
-        scenario.onActivity {
-            it.backStack.remove(Settings)
-            it.currentScreen()!!.arguments!!.remove(ComposeToolbarFragment.PUSHED)
-        }
-        settle()
-        assertEquals(listOf(Home, Destination.Routing), stack(scenario))
-        scenario.recreate()
-        settle()
-        assertEquals(listOf(Home, Settings, Destination.Routing), stack(scenario))
-        assertTrue(onMain(scenario) { (it.currentScreen() as RouteFragment).pushed })
-        compose.onNodeWithContentDescription(context.getString(androidx.appcompat.R.string.abc_action_bar_up_description)).performClick()
-        settle()
-        assertEquals(listOf(Home, Settings), stack(scenario))
-        assertTrue(onMain(scenario) { it.currentScreen() is SettingsFragment })
-    }
-
     @Test
     fun anImportLinkActsOnceColdOrWarm() {
         val subscription = "Shell test subscription $run"

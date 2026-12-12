@@ -696,13 +696,10 @@ class MainActivity :
         if (destination in backStack && state != null) savedScreens[destination] = state
     }
 
-    /**
-     * [destination]'s fragment if it is added and was built with the settings it reads and as pushed as the destination is
-     * now (Routing, restored from before it moved under Settings, was not); one that was not leaves.
-     */
+    /** [destination]'s fragment if it is added and was built with the settings it reads; one that was not leaves. */
     private fun addedFragment(destination: Destination): ComposeToolbarFragment? {
         val fragment = supportFragmentManager.findFragmentByTag(destination.toString()) as? ComposeToolbarFragment ?: return null
-        if (fragment.current() && fragment.pushed == (destination.parent != null)) return fragment
+        if (fragment.current()) return fragment
         supportFragmentManager.beginTransaction().remove(fragment).commitNowAllowingStateLoss()
         return null
     }
@@ -720,8 +717,7 @@ class MainActivity :
     private fun restoreScreens(state: Bundle) {
         BundleCompat.getParcelableArrayList(state, BACK_STACK, Destination::class.java)?.takeIf { it.isNotEmpty() }?.let {
             backStack.clear()
-            // A stack is always its top's parents (stackOf): one saved before a screen moved, as [Home, Routing], is rebuilt.
-            backStack.addAll(stackOf(it.last()))
+            backStack.addAll(it)
         }
         val saved = BundleCompat.getParcelableArrayList(state, SAVED_SCREENS, Fragment.SavedState::class.java).orEmpty()
         BundleCompat.getParcelableArrayList(state, SAVED_DESTINATIONS, Destination::class.java).orEmpty().zip(saved).toMap(savedScreens)

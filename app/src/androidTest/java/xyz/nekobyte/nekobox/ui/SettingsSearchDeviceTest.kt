@@ -5,6 +5,9 @@ import android.app.Activity
 import android.app.Instrumentation
 import android.content.Intent
 import android.os.Build
+import android.os.SystemClock
+import android.view.KeyEvent
+import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertIsDisplayed
@@ -25,6 +28,8 @@ import androidx.compose.ui.test.performTextReplacement
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import androidx.test.runner.lifecycle.ActivityLifecycleMonitorRegistry
+import androidx.test.runner.lifecycle.Stage
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Before
@@ -133,6 +138,38 @@ class SettingsSearchDeviceTest {
         compose.onAllNodes(inList(routing))[0].performClick()
         compose.waitUntil(10_000) { compose.onAllNodes(hasTestTag(ROUTE_TRAFFIC)).fetchSemanticsNodes().isNotEmpty() }
         scenario.onActivity { assertEquals(listOf(Destination.Home, Destination.Settings, Destination.Routing), it.backStack.toList()) }
+    }
+
+    // A blank search shows the hub: Split tunneling's row opens the app list and closes the search, as the other rows do,
+    // so Back from the list returns to Settings with the search closed, and the next Back goes Home.
+    @Test
+    fun splitTunnelingsRowClosesABlankSearch() = settings { scenario ->
+        val proxyApps = DataStore.proxyApps
+        openSearch()
+        search.assertIsDisplayed()
+        compose.onNode(hasText(context.getString(R.string.split_tunneling)) and hasClickAction() and SemanticsMatcher.keyNotDefined(SemanticsProperties.Role) and hasAnyAncestor(hasTestTag(SETTINGS_LIST))).performClick()
+        awaitResumed { it is SplitTunnelingActivity }
+        assertEquals(proxyApps, DataStore.proxyApps)
+        instrumentation.sendKeyDownUpSync(KeyEvent.KEYCODE_BACK)
+        awaitResumed { it is MainActivity }
+        compose.waitForIdle()
+        search.assertDoesNotExist()
+        scenario.onActivity { assertTrue(it.currentScreen() is SettingsFragment) }
+        scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }
+        compose.waitForIdle()
+        instrumentation.waitForIdleSync()
+        scenario.onActivity { assertEquals(listOf(Destination.Home), it.backStack.toList()) }
+    }
+
+    private fun awaitResumed(condition: (Activity) -> Boolean) {
+        val deadline = SystemClock.elapsedRealtime() + 10_000
+        while (SystemClock.elapsedRealtime() < deadline) {
+            var resumed: Activity? = null
+            instrumentation.runOnMainSync { resumed = ActivityLifecycleMonitorRegistry.getInstance().getActivitiesInStage(Stage.RESUMED).firstOrNull() }
+            if (resumed?.let(condition) == true) return
+            SystemClock.sleep(100)
+        }
+        throw AssertionError("the expected screen did not resume")
     }
 
     @Test

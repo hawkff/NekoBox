@@ -245,8 +245,9 @@ internal class SettingsBehavior(private val fragment: Fragment) {
         }
     }
 
+    /** [item]'s row; a two-target row's body runs [onOpen], by default opening the app list. */
     @Composable
-    fun Row(item: SettingItem, highlighted: Boolean) {
+    fun Row(item: SettingItem, highlighted: Boolean, onOpen: () -> Unit = ::openAppList) {
         if (item.kind == SettingKind.CATEGORY) return SectionHeader(item.title)
         val key = requireNotNull(item.key) { "Settings row without key: ${item.title}" }
         val icon = if (item.icon != 0) painterResource(item.icon) else null
@@ -271,7 +272,7 @@ internal class SettingsBehavior(private val fragment: Fragment) {
                 icon,
                 value as Boolean,
                 { change(item, it) },
-                ::openAppList,
+                onOpen,
                 stringResource(R.string.split_tunneling_choose_apps),
                 highlighted,
             )
