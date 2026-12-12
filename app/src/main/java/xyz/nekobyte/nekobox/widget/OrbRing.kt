@@ -7,9 +7,12 @@ import android.animation.TimeInterpolator
 import android.animation.ValueAnimator
 import android.graphics.Canvas
 import android.graphics.Paint
+import android.graphics.SweepGradient
 import android.view.View
 import android.view.animation.LinearInterpolator
 import androidx.core.graphics.ColorUtils
+import androidx.core.graphics.withRotation
+import androidx.core.graphics.withTranslation
 import xyz.nekobyte.nekobox.bg.BaseService
 import xyz.nekobyte.nekobox.ktx.EaseOut
 import xyz.nekobyte.nekobox.ktx.animationsOn
@@ -42,6 +45,14 @@ internal class OrbRing(private val view: View) {
     }
     private val fill = Paint(Paint.ANTI_ALIAS_FLAG)
     private val hole = BlackHole()
+    private val trail by lazy {
+        val blue = if (dark) BlackHole.BLUE_MID else BlackHole.BLUE_EDGE
+        val clear = ColorUtils.setAlphaComponent(blue, 0)
+        Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE
+            shader = SweepGradient(0f, 0f, intArrayOf(clear, clear, blue), floatArrayOf(0f, 0.6f, 1f))
+        }
+    }
 
     var offColor = 0
 
@@ -67,7 +78,8 @@ internal class OrbRing(private val view: View) {
     private var live = 1f
     private var calm: ValueAnimator? = null
     private var sinceDraw = 0L
-    private var state = BaseService.State.Idle
+    internal var state = BaseService.State.Idle
+        private set
     private var change: ValueAnimator? = null
     private var flare: ValueAnimator? = null
     private var clock: TimeAnimator? = null
@@ -250,6 +262,15 @@ internal class OrbRing(private val view: View) {
         if (live <= 0.001f || (levels[SPEED] <= 0.001f && levels[TWINKLE] <= 0.001f)) updateClock()
     }
 
+    // A comet traces the unlit rim as the disk spins up. The burst takes it over; a still widget never has one.
+    internal val trailAlpha: Float
+        get() = when {
+            clock == null -> 0f
+            state == BaseService.State.Connecting -> levels[SPEED]
+            burst in 0f..0.25f -> levels[SPEED] * (1f - 4f * burst)
+            else -> 0f
+        }
+
     fun draw(canvas: Canvas, cx: Float, cy: Float, radius: Float) {
         if (radius <= 0f) return
         val lit = levels[LIT]
@@ -264,6 +285,14 @@ internal class OrbRing(private val view: View) {
             drawMark(canvas, cx, cy, mark, radius, ColorUtils.setAlphaComponent(ColorUtils.blendARGB(offColor, ringColor, lit), (alpha * 255).toInt()))
         }
         hole.draw(canvas, cx, cy, radius, levels[HUE], spin, burst)
+        val tail = trailAlpha
+        if (tail > 0f) {
+            trail.strokeWidth = radius * 0.04f
+            trail.alpha = (tail * 235).toInt()
+            canvas.withTranslation(cx, cy) {
+                withRotation(spin) { drawCircle(0f, 0f, radius - trail.strokeWidth / 2, trail) }
+            }
+        }
         val rim = levels[RIM]
         if (rim > 0f) {
             stroke.strokeWidth = radius * RIM_WIDTH

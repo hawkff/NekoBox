@@ -793,7 +793,10 @@ class MainActivity :
             DataStore.serviceState.canStop -> NekoBox.stopService()
 
             // Without a profile the start would end at once, after the VPN permission dialog on a first run.
-            DataStore.selectedProxy == 0L -> snackbar(R.string.profile_empty).show()
+            DataStore.selectedProxy == 0L -> {
+                bottomRoom.orb?.reject()
+                snackbar(R.string.profile_empty).show()
+            }
 
             else -> connect.launch(null)
         }
@@ -819,7 +822,7 @@ class MainActivity :
         DataStore.serviceState = state
         refreshConfigurationProfileState()
 
-        bottomRoom.changeState(state, animate)
+        bottomRoom.changeState(state, animate, failed = msg != null)
         if (msg != null) snackbar(getString(R.string.vpn_error, msg)).show()
         if (state == BaseService.State.Connected) askForBackgroundUse()
     }
@@ -993,7 +996,10 @@ class MainActivity :
     fun startConnecting() = connect.launch(null)
 
     private val connect = registerForActivityResult(VpnRequestActivity.StartService()) {
-        if (it) snackbar(R.string.vpn_permission_denied).show()
+        if (it) {
+            bottomRoom.orb?.reject()
+            snackbar(R.string.vpn_permission_denied).show()
+        }
     }
 
     // may NOT called when app is in background
