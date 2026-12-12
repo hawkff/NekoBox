@@ -521,7 +521,7 @@ class ShellDeviceTest {
         val saved = listOf(DataStore.appTheme, DataStore.nightTheme)
         val savedGlass = DataStore.liquidGlass
         try {
-            for ((theme, night, glass) in listOf(Triple(Theme.PINK, 2, true), Triple(Theme.DARK_HIGH_CONTRAST, 1, false))) {
+            for ((theme, night, glass) in listOf(Triple(Theme.DYNAMIC, 2, true), Triple(Theme.DARK_HIGH_CONTRAST, 1, false))) {
                 launch { scenario ->
                     DataStore.appTheme = theme
                     DataStore.nightTheme = night
