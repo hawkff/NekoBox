@@ -35,12 +35,16 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
@@ -153,8 +157,16 @@ fun CheckButton(running: Boolean, label: String, @DrawableRes icon: Int, onClick
     val view = LocalView.current
     BoxWithConstraints(modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
         val capsule = min(maxWidth * 0.75f, 400.dp)
+        // The label leaves before the shrink starts. Keep its full height for the trip to the circle and back.
+        val density = LocalDensity.current
+        var capsuleHeight by remember { mutableStateOf(HEIGHT) }
+        val height = if (!running && round == 0f) {
+            Modifier.heightIn(min = HEIGHT).onSizeChanged { capsuleHeight = with(density) { it.height.toDp() } }
+        } else {
+            Modifier.height(lerp(capsuleHeight, HEIGHT, round))
+        }
         Box(
-            Modifier.width(lerp(capsule, HEIGHT, round)).heightIn(min = HEIGHT)
+            Modifier.width(lerp(capsule, HEIGHT, round)).then(height)
                 .graphicsLayer {
                     scaleX = squeeze
                     scaleY = squeeze

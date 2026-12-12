@@ -5,6 +5,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.requiredWidth
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
@@ -85,11 +86,12 @@ class CheckButtonDeviceTest {
     @Test
     fun aLongRetryLabelWrapsInsideTheCapsule() {
         val retry = "Проверить снова"
+        val running = mutableStateOf(false)
         ActivityScenario.launch(StunActivity::class.java).use { scenario ->
             scenario.onActivity {
                 it.setContent {
                     CompositionLocalProvider(LocalDensity provides Density(LocalDensity.current.density, fontScale = 2f)) {
-                        NekoTheme { Box(Modifier.requiredWidth(328.dp)) { CheckButton(false, retry, R.drawable.ic_nat, {}) } }
+                        NekoTheme { Box(Modifier.requiredWidth(328.dp)) { CheckButton(running.value, retry, R.drawable.ic_nat, { running.value = true }) } }
                     }
                 }
             }
@@ -97,7 +99,22 @@ class CheckButtonDeviceTest {
             compose.onNode(hasText(retry), useUnmergedTree = true).performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(layouts) }
             val text = layouts.single()
             assertTrue(text.lineCount > 1 && !text.hasVisualOverflow)
-            assertTrue(button().fetchSemanticsNode().size.height >= text.size.height)
+            val expanded = button().fetchSemanticsNode().size
+            val circle = 56f * context.resources.displayMetrics.density
+            assertTrue(expanded.height >= text.size.height && expanded.height > circle)
+            compose.mainClock.autoAdvance = false
+            try {
+                button().performClick()
+                compose.mainClock.advanceTimeBy(112)
+                val shrinking = button().fetchSemanticsNode().size
+                val progress = (expanded.width - shrinking.width) / (expanded.width - circle)
+                assertTrue(progress > 0f && progress < 1f)
+                assertEquals(expanded.height + (circle - expanded.height) * progress, shrinking.height.toFloat(), 1.5f)
+                compose.mainClock.advanceTimeBy(300)
+                assertEquals(circle, button().fetchSemanticsNode().size.height.toFloat(), 1.5f)
+            } finally {
+                compose.mainClock.autoAdvance = true
+            }
         }
     }
 
