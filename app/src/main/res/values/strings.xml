@@ -990,6 +990,7 @@
     <string name="webdav_no_backups">No backups in the WebDAV folder</string>
     <string name="webdav_pick_backup">Choose a backup to restore</string>
     <string name="webdav_settings_changed">WebDAV settings changed elsewhere; reopen to edit.</string>
+    <string name="webdav_settings_reload">Load the saved settings</string>
     <string name="global_mode">Global mode</string>
     <string name="global_mode_summary">Skips your routing rules. Split tunneling, LAN bypass and Tailscale, Tailcat and Nebula routes still apply.</string>
     <string name="mux_preference">Multiplex</string>

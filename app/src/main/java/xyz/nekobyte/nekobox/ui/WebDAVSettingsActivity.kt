@@ -32,6 +32,7 @@ import xyz.nekobyte.nekobox.ui.compose.BarButton
 import xyz.nekobyte.nekobox.ui.compose.DialogButton
 import xyz.nekobyte.nekobox.ui.compose.EditorField
 import xyz.nekobyte.nekobox.ui.compose.EditorForm
+import xyz.nekobyte.nekobox.ui.compose.EditorNote
 import xyz.nekobyte.nekobox.ui.compose.NekoDialog
 import xyz.nekobyte.nekobox.ui.compose.NekoTheme
 import java.security.MessageDigest
@@ -87,20 +88,45 @@ internal class WebDAVSettingsDraft(
     }
 }
 
-/** The WebDAV settings screen's draft, kept while the screen is rebuilt; the password stays in memory only. */
+/**
+ * The WebDAV settings screen's draft, kept while the screen is rebuilt; the password stays in memory only. [fingerprint]
+ * is a salted digest of the endpoint as stored when the editor opened, all four fields: Save and Test go ahead only while
+ * the stored endpoint still has it.
+ */
 internal class WebDAVSettingsModel : ViewModel() {
     var draft: WebDAVSettingsDraft? = null
+    var salt = ByteArray(0)
+    var fingerprint = ByteArray(0)
 
-    /** Fields changed before the app was closed that were not kept (the password, a server with a login, an oversized value): each asks to be entered again. */
+    /** Fields that were not kept when the app was closed (the password always): each asks to be entered again. */
     var notKept by mutableStateOf(emptySet<String>())
+
+    /** The stored endpoint is no longer the one the editor opened with: nothing is saved or tested until it is reloaded. */
+    var conflict by mutableStateOf(false)
     var saving by mutableStateOf(false)
 
     /** What a save ended with, for whichever screen shows then: null when it saved, else why it did not. */
     val saved = Channel<String?>(Channel.BUFFERED)
 
+    /** Edits [stored], the endpoint as stored now. */
+    fun open(stored: Map<String, String?>) {
+        draft = WebDAVSettingsDraft(opened = stored)
+        salt = ByteArray(16).also(SecureRandom()::nextBytes)
+        fingerprint = digest(salt, stored)
+        notKept = emptySet()
+        conflict = false
+    }
+
+    /** Whether the stored endpoint still is the one the editor opened with; if not, [conflict] says so from now on. */
+    fun stillOpened(): Boolean {
+        if (!digest(salt, DataStore.configurationStore.getStrings(WebDAVEndpoint.KEYS)).contentEquals(fingerprint)) conflict = true
+        return !conflict
+    }
+
     fun save() {
         val draft = draft ?: return
         if (saving) return
+        if (!stillOpened()) return
         saving = true
         viewModelScope.launch {
             val failure = try {
@@ -115,21 +141,32 @@ internal class WebDAVSettingsModel : ViewModel() {
             saved.send(failure)
         }
     }
+
+    companion object {
+        /** A salted digest of an endpoint's four fields, length-prefixed so that no two endpoints read the same. */
+        fun digest(salt: ByteArray, endpoint: Map<String, String?>): ByteArray = MessageDigest.getInstance("SHA-256").run {
+            update(salt)
+            for (key in WebDAVEndpoint.KEYS) {
+                val value = endpoint[key]
+                update(if (value == null) byteArrayOf(0) else byteArrayOf(1) + value.length.toString().toByteArray() + byteArrayOf(':'.code.toByte()) + value.toByteArray())
+            }
+            digest()
+        }
+    }
 }
 
 /**
  * The WebDAV server, login and backup folder in the house editor form. Nothing is stored until Save, which writes the
- * whole endpoint at once, or says it was changed elsewhere; leaving with changes asks first. Test connection checks the
- * endpoint as shown without saving it. The draft survives the screen being rebuilt, also in a new process, but for the
- * password, which is kept in memory only. In a new process the stored password is used again only while the stored
- * endpoint still is the one the draft was made from (a salted digest of its four fields in the saved state says so);
- * otherwise, and when the password had been changed, Test and Save wait for it to be entered again. A server address
- * with a login in it and oversized values stay out of the saved state too and ask to be entered again.
+ * whole endpoint at once; leaving with changes asks first. Test connection checks the endpoint as shown without saving
+ * it. Save and Test go ahead only while the stored endpoint is still the one the editor opened with (any of its four
+ * fields changed elsewhere stops them, and the screen offers to load the stored one). The draft survives the screen
+ * being rebuilt, also in a new process, but for the password, which is kept in memory only and asked for again in a new
+ * process; a server address with an @ in it and oversized values are not kept either and ask to be entered again.
  */
 class WebDAVSettingsActivity : ThemedActivity() {
 
     private val model: WebDAVSettingsModel by viewModels()
-    private lateinit var draft: WebDAVSettingsDraft
+    private val draft get() = model.draft!!
 
     // The endpoint as shown, read again after each edit.
     private var values by mutableStateOf<Map<String, String?>>(emptyMap())
@@ -140,7 +177,7 @@ class WebDAVSettingsActivity : ThemedActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        draft = model.draft ?: restore(savedInstanceState).also { model.draft = it }
+        if (model.draft == null) restore(savedInstanceState)
         values = draft.openedValues + draft.editedValues
         onBackPressedDispatcher.addCallback(this) { if (needSave()) asking = true else finish() }
         lifecycleScope.launch {
@@ -156,6 +193,10 @@ class WebDAVSettingsActivity : ThemedActivity() {
                     null,
                     actions = { glass -> BarButton(R.drawable.ic_check, stringResource(R.string.apply), ::save, glass = glass) },
                 ) {
+                    if (model.conflict) {
+                        EditorNote(stringResource(R.string.webdav_settings_changed), Modifier.padding(top = 12.dp))
+                        TextButton(::reload) { Text(stringResource(R.string.webdav_settings_reload)) }
+                    }
                     val notKept = stringResource(R.string.profile_editor_not_kept)
                     fun error(key: String) = if (key in model.notKept) notKept else null
                     EditorField(values[Key.WEBDAV_SERVER].orEmpty(), { edit(Key.WEBDAV_SERVER, it) }, stringResource(R.string.webdav_server), error = error(Key.WEBDAV_SERVER), keyboardType = KeyboardType.Uri)
@@ -196,13 +237,23 @@ class WebDAVSettingsActivity : ThemedActivity() {
         values = draft.openedValues + draft.editedValues
     }
 
-    private fun save() {
-        // A field that was not kept is entered again first; its field says so.
-        if (model.notKept.isEmpty()) model.save()
+    // The stored endpoint, as on opening the screen; the draft is dropped.
+    private fun reload() {
+        model.open(DataStore.configurationStore.getStrings(WebDAVEndpoint.KEYS))
+        values = draft.openedValues
     }
 
-    /** The endpoint Test connection checks: the one shown, or null while a field that was not kept waits to be entered. */
-    internal fun endpointToTest() = values.takeIf { model.notKept.isEmpty() }
+    private fun save() {
+        // A field that was not kept is entered again first; its field says so.
+        if (model.notKept.isNotEmpty()) return
+        if (model.stillOpened()) model.save() else snackbar(R.string.webdav_settings_changed).show()
+    }
+
+    /**
+     * The endpoint Test connection checks: the one shown, or null while a field that was not kept waits to be entered or
+     * the stored endpoint is no longer the one the editor opened with.
+     */
+    internal fun endpointToTest() = values.takeIf { model.notKept.isEmpty() && model.stillOpened() }
 
     // Exactly the endpoint the editor shows; nothing is saved. Leaving the screen cancels the requests.
     private fun test() {
@@ -223,60 +274,43 @@ class WebDAVSettingsActivity : ThemedActivity() {
         }
     }
 
-    // A new process: the stored endpoint, with its password, only if it still is the one the draft was made from.
-    private fun restore(state: Bundle?): WebDAVSettingsDraft {
+    // Opened anew, or in a new process: the edits kept, the password asked for again, the stored fields shown only while
+    // the stored endpoint still is the one the editor opened with.
+    private fun restore(state: Bundle?) {
         val stored = DataStore.configurationStore.getStrings(WebDAVEndpoint.KEYS)
-        val salt = state?.getByteArray(SALT) ?: return WebDAVSettingsDraft(opened = stored)
-        fun Bundle.read() = keySet().associateWith { getString(it) }
-        val unchanged = digest(salt, stored).contentEquals(state.getByteArray(DIGEST))
-        val lost = state.getStringArrayList(NOT_KEPT).orEmpty().toSet()
-        model.notKept = if (unchanged) lost else lost + Key.WEBDAV_PASSWORD
-        // Changed elsewhere: the draft shows what it was made from, without a password, and Save reports the conflict.
-        val opened = if (unchanged) stored else state.getBundle(OPENED)?.read().orEmpty() + (Key.WEBDAV_PASSWORD to null)
-        return WebDAVSettingsDraft(opened = opened, edits = state.getBundle(EDITED)?.read().orEmpty())
+        val salt = state?.getByteArray(SALT)
+        val fingerprint = state?.getByteArray(FINGERPRINT)
+        if (salt == null || fingerprint == null) return model.open(stored)
+        val unchanged = WebDAVSettingsModel.digest(salt, stored).contentEquals(fingerprint)
+        val edits = state.getBundle(EDITED)?.let { kept -> kept.keySet().associateWith { kept.getString(it) } }.orEmpty()
+        model.draft = WebDAVSettingsDraft(opened = if (unchanged) stored else WebDAVEndpoint.KEYS.associateWith { null }, edits = edits + (Key.WEBDAV_PASSWORD to ""))
+        model.salt = salt
+        model.fingerprint = fingerprint
+        model.notKept = state.getStringArrayList(NOT_KEPT).orEmpty().toSet() + Key.WEBDAV_PASSWORD
+        model.conflict = !unchanged
     }
 
     override fun onSaveInstanceState(outState: Bundle) {
         super.onSaveInstanceState(outState)
         val opened = draft.openedValues
-        val edits = draft.editedValues.filter { (key, value) -> value != opened[key] }
+        val edits = draft.editedValues.filter { (key, value) -> key != Key.WEBDAV_PASSWORD && value != opened[key] }
 
-        // The password, a server address with a login in it and oversized values are left out.
-        fun keeps(key: String, value: String?) = key != Key.WEBDAV_PASSWORD && value.orEmpty().length <= MAX_SAVED_CHARS && !(key == Key.WEBDAV_SERVER && hasLogin(value))
-        fun Map<String, String?>.kept() = Bundle().also { bundle -> for ((key, value) in this) if (keeps(key, value)) bundle.putString(key, value) }
-        val salt = ByteArray(16).also(SecureRandom()::nextBytes)
-        outState.putByteArray(SALT, salt)
-        outState.putByteArray(DIGEST, digest(salt, opened))
-        outState.putBundle(OPENED, opened.kept())
-        outState.putBundle(EDITED, edits.kept())
+        // A server address with an @ in it (it may hold a login) and oversized values are left out, to be entered again.
+        fun keeps(key: String, value: String?) = value.orEmpty().length <= MAX_SAVED_CHARS && !(key == Key.WEBDAV_SERVER && value.orEmpty().contains('@'))
+        outState.putByteArray(SALT, model.salt)
+        outState.putByteArray(FINGERPRINT, model.fingerprint)
+        outState.putBundle(EDITED, Bundle().also { bundle -> for ((key, value) in edits) if (keeps(key, value)) bundle.putString(key, value) })
         outState.putStringArrayList(NOT_KEPT, ArrayList(model.notKept + edits.filter { (key, value) -> !keeps(key, value) }.keys))
     }
 
     private companion object {
-        const val OPENED = "opened"
         const val EDITED = "edited"
         const val NOT_KEPT = "notKept"
         const val SALT = "endpointSalt"
-        const val DIGEST = "endpointDigest"
+        const val FINGERPRINT = "endpointFingerprint"
 
         // A value longer than this, about 64 KiB as the state's UTF-16, is not put in saved state.
         const val MAX_SAVED_CHARS = 32 * 1024
-
-        // A login in the server address (user:password@host), which WebDAVEndpoint refuses anyway.
-        private val LOGIN = Regex("^[^/?#]*//[^/?#]*@")
-
-        fun hasLogin(server: String?) = server != null && LOGIN.containsMatchIn(server)
-
-        /** A salted digest of the endpoint's four fields: whether the stored endpoint is the one a draft was made from. */
-        fun digest(salt: ByteArray, endpoint: Map<String, String?>): ByteArray = MessageDigest.getInstance("SHA-256").run {
-            update(salt)
-            for (key in WebDAVEndpoint.KEYS) {
-                val value = endpoint[key]
-                // Length-prefixed, null apart from empty: no two endpoints read the same.
-                update(if (value == null) byteArrayOf(0) else byteArrayOf(1) + value.length.toString().toByteArray() + byteArrayOf(':'.code.toByte()) + value.toByteArray())
-            }
-            digest()
-        }
 
         // The folder WebDAVEndpoint uses while none is set.
         const val DEFAULT_PATH = "NekoBox"
