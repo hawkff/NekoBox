@@ -10,6 +10,7 @@ import android.provider.OpenableColumns
 import androidx.activity.result.component1
 import androidx.activity.result.component2
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.annotation.VisibleForTesting
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -38,6 +39,7 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Checkbox
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -66,11 +68,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
-import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
-import androidx.compose.ui.input.nestedscroll.NestedScrollSource
-import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
@@ -92,6 +90,8 @@ import androidx.compose.ui.unit.dp
 import androidx.core.net.toUri
 import androidx.core.view.isVisible
 import androidx.core.widget.doAfterTextChanged
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.withResumed
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
@@ -332,7 +332,7 @@ open class ConfigurationFragment @JvmOverloads constructor(
             // came from (a batch can span the group's page and Favorites).
             pages.values.forEach { it.reread() }
             // A search under way left it out too.
-            searchQuery?.takeIf { it.isNotBlank() }?.let(::searchAllGroups)
+            search.query?.takeIf { it.isNotBlank() }?.let(::searchAllGroups)
             sayHeld()
         }
 
@@ -370,8 +370,15 @@ open class ConfigurationFragment @JvmOverloads constructor(
     private var adding by mutableStateOf(false)
     private var updateBanner by mutableStateOf<String?>(null)
 
-    // Null while the search is closed.
-    private var searchQuery by mutableStateOf<String?>(null)
+    // A pasted query may be a share link. Keep it through recreation, never in the saved state.
+    class ProfileSearch : ViewModel() {
+        var query by mutableStateOf<String?>(null)
+
+        @VisibleForTesting
+        internal var debounce: suspend () -> Unit = { delay(150) }
+    }
+
+    private val search by lazy { ViewModelProvider(this)[ProfileSearch::class.java] }
     private var searchResults by mutableStateOf<List<SearchResult>?>(null)
     private var searchJob: Job? = null
 
@@ -471,6 +478,7 @@ open class ConfigurationFragment @JvmOverloads constructor(
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         if (savedInstanceState != null) {
+            if (savedInstanceState.getBoolean(NEW_GROUP_OPEN)) dialog = HomeDialog.NewGroup
             exitProxyBaseId = savedInstanceState.getLong(KEY_EXIT_PROXY_BASE, 0L)
             throughListId = savedInstanceState.getLong(KEY_THROUGH_LIST, 0L)
             exportingProfile = savedInstanceState.getLong(KEY_EXPORTING_PROFILE, 0L)
@@ -487,6 +495,7 @@ open class ConfigurationFragment @JvmOverloads constructor(
 
     override fun onSaveInstanceState(outState: Bundle) {
         super.onSaveInstanceState(outState)
+        outState.putBoolean(NEW_GROUP_OPEN, dialog == HomeDialog.NewGroup)
         outState.putLong(KEY_EXIT_PROXY_BASE, exitProxyBaseId)
         outState.putLong(KEY_THROUGH_LIST, throughListId)
         outState.putLong(KEY_EXPORTING_PROFILE, exportingProfile)
@@ -498,7 +507,7 @@ open class ConfigurationFragment @JvmOverloads constructor(
         followLayouts()
         // A check on another screen or in the background may have found a release meanwhile.
         showUpdateBanner()
-        searchQuery?.takeIf { it.isNotBlank() }?.let(::searchAllGroups)
+        search.query?.takeIf { it.isNotBlank() }?.let(::searchAllGroups)
     }
 
     override fun onDestroy() {
@@ -536,7 +545,7 @@ open class ConfigurationFragment @JvmOverloads constructor(
 
     @Composable
     override fun Screen(bottomRoom: Dp) {
-        val searching = searchQuery != null
+        val searching = search.query != null
         ScreenBackHandler(searching) { closeSearch() }
         val pager = rememberPagerState(tabs.indexOfFirst { it.id == openGroupId }.coerceAtLeast(0)) { tabs.size }
         LaunchedEffect(tabRequest) { tabRequest?.let { pager.scrollToPage(it.index) } }
@@ -552,7 +561,7 @@ open class ConfigurationFragment @JvmOverloads constructor(
             titleContent = { if (searching) SearchField() else ScreenTitle() },
             actions = { glass ->
                 if (!select) {
-                    if (!searching) BarButton(R.drawable.ic_search, stringResource(android.R.string.search_go), { searchQuery = "" }, glass = glass)
+                    if (!searching) BarButton(R.drawable.ic_search, stringResource(android.R.string.search_go), { search.query = "" }, glass = glass)
                     BarButton(R.drawable.ic_add, stringResource(R.string.add), { adding = true }, glass = glass)
                     HomeMenu(glass)
                 }
@@ -561,8 +570,8 @@ open class ConfigurationFragment @JvmOverloads constructor(
             liveGlass = !select,
         ) { padding ->
             val results = searchResults
-            // Under search results the pages are out of reach: for touch, screen readers and keyboard focus.
-            val covered = searching && results != null
+            // A restored search must cover the grid even before the first results arrive.
+            val covered = !search.query.isNullOrBlank()
             val cover = if (covered) {
                 Modifier.clearAndSetSemantics {}.focusProperties { onEnter = { cancelFocusChange() } }.focusGroup()
             } else {
@@ -582,12 +591,18 @@ open class ConfigurationFragment @JvmOverloads constructor(
                 ) { index -> tabs.getOrNull(index)?.let { Page(it, padding) } }
             }
             // Search results cover the pages, which stay: a removal waiting for its Undo goes on waiting.
-            if (searching && results != null) {
+            if (covered) {
                 Box(
                     Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).pointerInput(Unit) {
                         awaitPointerEventScope { while (true) awaitPointerEvent() }
                     },
-                ) { SearchResults(results, padding) }
+                ) {
+                    if (results == null) {
+                        Box(Modifier.fillMaxSize().testTag(HOME_SEARCH_LOADING).padding(padding), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
+                    } else {
+                        SearchResults(results, padding)
+                    }
+                }
             }
             // A screen reader hears a profile selected by a tap, without a message that would take an Undo's place.
             Box(
@@ -614,9 +629,9 @@ open class ConfigurationFragment @JvmOverloads constructor(
     private fun SearchField() {
         val focus = remember { FocusRequester() }
         TextField(
-            searchQuery.orEmpty(),
+            search.query.orEmpty(),
             {
-                searchQuery = it
+                search.query = it
                 searchAllGroups(it)
             },
             Modifier.fillMaxWidth().focusRequester(focus).testTag(HOME_SEARCH),
@@ -810,40 +825,10 @@ open class ConfigurationFragment @JvmOverloads constructor(
         val rebuild = rebuilds
         LaunchedEffect(rebuild) { if (rebuild > 0) page.rebuild() }
         if (page.loaded && page.rows.isEmpty()) {
-            val empty = if (select) stringResource(R.string.profile_list_empty) else stringResource(R.string.profile_list_empty) + "\n\n" + stringResource(R.string.profile_list_empty_hint)
+            val empty = if (select) stringResource(R.string.profile_list_empty) else stringResource(R.string.profile_list_empty) + "\n\n" + stringResource(R.string.profile_list_empty_hint, stringResource(R.string.add))
             return PageEmpty(empty, padding)
         }
-        // The connect button comes back once the list stands still, however it was scrolled.
-        LaunchedEffect(grid) { snapshotFlow { grid.isScrollInProgress }.collect { if (!it) fabOnScroll.showIfSteady() } }
-        Box(Modifier.nestedScroll(fabOnScroll)) {
-            ProfileList(page, padding, grid, proxies, select, ::menuOf, ::onProfileEvent)
-        }
-    }
-
-    // The connect button hides while the list scrolls down, so it never covers the last card, and comes back on the way
-    // up or when the list settles; only in a steady state, so it does not fight its own animation while connecting.
-    private val fabOnScroll = FabOnScroll()
-
-    private inner class FabOnScroll : NestedScrollConnection {
-        // The shell's button, from the screen on show: a screen kept under another leaves it alone.
-        private fun shell() = (activity as? MainActivity)?.takeIf { !select && it.currentScreen() === this@ConfigurationFragment }
-            ?.takeIf { DataStore.serviceState.let { state -> state == BaseService.State.Stopped || state == BaseService.State.Connected } }
-
-        override fun onPostScroll(consumed: Offset, available: Offset, source: NestedScrollSource): Offset {
-            shell()?.let { shell ->
-                // While the Apply bar shows, the button stays: the bar stands on it, and the list's end keeps clear of both.
-                if (consumed.y < -4 && shell.applyBarReach.value == 0) {
-                    shell.hideFab()
-                } else if (consumed.y > 4) {
-                    shell.showFab()
-                }
-            }
-            return Offset.Zero
-        }
-
-        fun showIfSteady() {
-            shell()?.showFab()
-        }
+        ProfileList(page, padding, grid, proxies, select, ::menuOf, ::onProfileEvent)
     }
 
     // The active profile sits in another group, or Favorites is open: its group opens. Else the list shows it, or goes
@@ -863,13 +848,11 @@ open class ConfigurationFragment @JvmOverloads constructor(
     // Search covers every group; a result opens its group and scrolls to the profile.
     private fun searchAllGroups(query: String) {
         searchJob?.cancel()
+        searchResults = null
         val needle = query.trim().lowercase()
-        if (needle.isEmpty()) {
-            searchResults = null
-            return
-        }
+        if (needle.isEmpty()) return
         searchJob = lifecycleScope.launch {
-            delay(150)
+            search.debounce()
             // Rows waiting for their Undo are off the lists: search leaves them out too.
             val removing = pendingRemovals.toSet()
             val results = withContext(Dispatchers.IO) {
@@ -881,21 +864,21 @@ open class ConfigurationFragment @JvmOverloads constructor(
                     .map { SearchResult(it.id, it.displayName(), "${groups[it.groupId].orEmpty()} · ${it.displayType()}") }
                     .toList()
             }
-            if (searchQuery != null) searchResults = results
+            if (search.query != null) searchResults = results
         }
     }
 
     /** Whether the search field is open. */
-    val searchOpen get() = searchQuery != null
+    val searchOpen get() = search.query != null
 
     /** Whether the first group is on screen, with no group to its left. */
     val atFirstGroup get() = shownTab == 0
 
     /** Closes the search if it is open; false when it was not. */
     fun closeSearch(): Boolean {
-        if (searchQuery == null) return false
+        if (search.query == null) return false
         searchJob?.cancel()
-        searchQuery = null
+        search.query = null
         searchResults = null
         return true
     }
@@ -2497,6 +2480,7 @@ const val HOME_TABS = "home_tabs"
 const val HOME_TAB = "home_tab"
 const val HOME_GROUP_PICKER = "home_group_picker"
 const val HOME_SEARCH = "home_search"
+const val HOME_SEARCH_LOADING = "home_search_loading"
 const val HOME_SEARCH_RESULTS = "home_search_results"
 const val HOME_MENU = "home_menu"
 const val HOME_ADD_SHEET = "home_add_sheet"

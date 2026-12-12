@@ -492,8 +492,8 @@ class ShellDeviceTest {
                 scenario.onActivity { it.show(Settings) }
                 settle()
                 assertFalse(onMain(scenario) { it.bottomRoom.orbShown })
-                // Home's list, going, settles its scroll and asks for the button late: not over Settings.
-                scenario.onActivity { it.showFab() }
+                // Even a late scroll reset can't show the button over Settings.
+                scenario.onActivity { it.bottomRoom.orbScroll.reset() }
                 settle()
                 assertFalse("a late scroll showed the button over Settings", onMain(scenario) { it.bottomRoom.orbShown })
                 // It keeps its place, with no action and no focus.

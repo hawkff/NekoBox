@@ -7,6 +7,10 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
@@ -29,6 +33,8 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
@@ -82,6 +88,8 @@ import xyz.nekobyte.nekobox.database.ProxyEntity
 import xyz.nekobyte.nekobox.database.ProxyGroup
 import xyz.nekobyte.nekobox.fmt.toUniversalLink
 import xyz.nekobyte.nekobox.group.GroupUpdater
+import xyz.nekobyte.nekobox.ktx.EaseIn
+import xyz.nekobyte.nekobox.ktx.EaseOut
 import xyz.nekobyte.nekobox.ktx.Logs
 import xyz.nekobyte.nekobox.ktx.app
 import xyz.nekobyte.nekobox.ktx.launchCustomTab
@@ -149,6 +157,7 @@ class GroupFragment : ComposeToolbarFragment() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        if (savedInstanceState?.getBoolean(NEW_GROUP_OPEN) == true) dialog = GroupsDialog.NewGroup
         exportingGroup = savedInstanceState?.getLong(KEY_EXPORTING_GROUP) ?: 0L
         exportingTailcat = savedInstanceState?.getByteArray(KEY_EXPORTING_TAILCAT)
         GroupManager.addListener(groups)
@@ -158,6 +167,7 @@ class GroupFragment : ComposeToolbarFragment() {
 
     override fun onSaveInstanceState(outState: Bundle) {
         super.onSaveInstanceState(outState)
+        outState.putBoolean(NEW_GROUP_OPEN, dialog == GroupsDialog.NewGroup)
         outState.putLong(KEY_EXPORTING_GROUP, exportingGroup)
         outState.putByteArray(KEY_EXPORTING_TAILCAT, exportingTailcat)
     }
@@ -539,20 +549,24 @@ private fun newGroupChoices(context: Context): List<Pair<String, () -> Unit>> = 
     context.getString(R.string.group_new_empty) to { context.startActivity(Intent(context, GroupSettingsActivity::class.java)) },
 )
 
+internal const val NEW_GROUP_OPEN = "newGroupOpen"
+
 /** One button, three ways to start a group, on Groups and Home. */
 @Composable
 internal fun NewGroupDialog(close: () -> Unit) {
     val context = LocalContext.current
     NekoDialog(close, stringResource(R.string.group_new_title), { DialogButton(stringResource(android.R.string.cancel), onClick = close) }) {
-        for ((label, start) in remember(context) { newGroupChoices(context) }) {
-            Text(
-                label,
-                Modifier.fillMaxWidth().heightIn(min = 48.dp).clickable {
-                    close()
-                    start()
-                }.padding(horizontal = 24.dp, vertical = 12.dp),
-                style = MaterialTheme.typography.bodyLarge,
-            )
+        Column(Modifier.verticalScroll(rememberScrollState())) {
+            for ((label, start) in remember(context) { newGroupChoices(context) }) {
+                Text(
+                    label,
+                    Modifier.fillMaxWidth().heightIn(min = 48.dp).clickable {
+                        close()
+                        start()
+                    }.padding(horizontal = 24.dp, vertical = 12.dp),
+                    style = MaterialTheme.typography.bodyLarge,
+                )
+            }
         }
     }
 }
@@ -880,7 +894,7 @@ private fun GroupCard(index: Int, row: GroupRow, ui: GroupsUi, modifier: Modifie
                         }
                     }
                 }
-                AnimatedVisibility(open) { Details(row, used, meterColor, traffic, facts, announce, onEvent) }
+                AnimatedVisibility(open, enter = DETAILS_IN, exit = DETAILS_OUT) { Details(row, used, meterColor, traffic, facts, announce, onEvent) }
             }
         }
     }
@@ -980,7 +994,11 @@ private fun Meter(fraction: Float, color: Color, modifier: Modifier) {
 }
 
 private const val GROUP = "group"
-private const val FILL = 400
+private const val FILL = 200
+
+// Keep the facts against the header while the actions below them come into view.
+private val DETAILS_IN = expandVertically(tween(250) { EaseOut.getInterpolation(it) }, Alignment.Top) + fadeIn(tween(FILL, 50) { EaseOut.getInterpolation(it) })
+private val DETAILS_OUT = shrinkVertically(tween(250) { EaseIn.getInterpolation(it) }, Alignment.Top) + fadeOut(tween(100) { EaseIn.getInterpolation(it) })
 
 /** Test tags of the Groups screen. */
 const val GROUP_LIST = "group_list"
