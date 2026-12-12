@@ -17,13 +17,18 @@ import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.RoundRect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.BlurEffect
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.ClipOp
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.GraphicsLayerScope
 import androidx.compose.ui.graphics.Outline
+import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.TileMode
 import androidx.compose.ui.graphics.asComposeRenderEffect
@@ -31,6 +36,7 @@ import androidx.compose.ui.graphics.drawOutline
 import androidx.compose.ui.graphics.drawscope.ContentDrawScope
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.graphics.drawscope.translate
@@ -39,7 +45,6 @@ import androidx.compose.ui.graphics.layer.GraphicsLayer
 import androidx.compose.ui.graphics.layer.drawLayer
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.rememberGraphicsLayer
-import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInWindow
@@ -260,10 +265,10 @@ fun Modifier.glassContent(host: GlassHost?, reach: Dp): Modifier {
  * band is one layer that also draws the frost of the panes inside it whose host is [host] ([GlassHost.withBandPanes]).
  */
 fun Modifier.glassBand(host: GlassHost, solid: Dp, bottom: Boolean = false): Modifier {
+    // From the band's screen edge: the top for a top band, the bottom for one at the bottom ([bottom]).
+    fun gradient(vararg stops: Pair<Float, Color>) = if (bottom) Brush.verticalGradient(*stops.map { (at, color) -> 1f - at to color }.reversed().toTypedArray()) else Brush.verticalGradient(*stops)
     val frost = host.frost
     if (frost == null || Build.VERSION.SDK_INT < 33) {
-        // From the band's screen edge: the top for a top band, the bottom for one at the bottom ([bottom]).
-        fun gradient(vararg stops: Pair<Float, Color>) = if (bottom) Brush.verticalGradient(*stops.map { (at, color) -> 1f - at to color }.reversed().toTypedArray()) else Brush.verticalGradient(*stops)
         return drawBehind {
             val end = solid.toPx() / size.height
             drawRect(gradient(0f to host.canvas.copy(alpha = SHARP_BAND_EDGE), end to host.canvas.copy(alpha = SHARP_BAND_SOLID), 1f to Color.Transparent))
@@ -271,7 +276,11 @@ fun Modifier.glassBand(host: GlassHost, solid: Dp, bottom: Boolean = false): Mod
     }
     // The canvas over the frosted content: denser at the screen edge, denser still without blur.
     val (edge, inner) = if (host.blur > 0.dp) LIVE_BAND_EDGE to LIVE_BAND_SOLID else SHARP_BAND_EDGE to SHARP_BAND_SOLID
-    return this then GlassBandElement(frost, host.band, host.canvas, edge, inner, solid, bottom, host.bezel, host.refraction)
+    val tint: DrawScope.(Float) -> Unit = { solidPx ->
+        val end = solidPx / size.height
+        drawRect(gradient(0f to host.canvas.copy(alpha = edge), end to host.canvas.copy(alpha = inner), 1f to host.canvas.copy(alpha = inner)))
+    }
+    return this then GlassBandElement(frost, host.band, tint, solid, bottom, host.bezel, host.refraction)
 }
 
 /**
@@ -291,9 +300,9 @@ internal class GlassBandPanes {
 private data class GlassBandElement(
     val frost: GlassFrost,
     val panes: GlassBandPanes?,
-    val canvas: Color,
-    val edge: Float,
-    val inner: Float,
+    // The canvas over the frost, drawn as paint, not by the shader: the system's dark override for light themes
+    // ("Make more apps dark") recolors paint but not a shader's own colors.
+    val tint: DrawScope.(solid: Float) -> Unit,
     val solid: Dp,
     val bottom: Boolean,
     val bezel: Dp,
@@ -305,9 +314,10 @@ private data class GlassBandElement(
 }
 
 /**
- * Draws the band and its panes' frost through one offscreen layer and [GLASS_BAND_SHADER]: the frost under the canvas
- * fading out (what an offscreen layer masked with a gradient drew before), and within each pane the frost bent at its
- * rim. The panes draw their tint, what they hold and their rim themselves, over it.
+ * Draws the band and its panes' frost through one offscreen layer and [GLASS_BAND_SHADER]: the layer holds the frost,
+ * and the canvas over it outside the panes; the shader fades that out (what an offscreen layer masked with a gradient
+ * drew before) and, within each pane, bends the frost at its rim. The panes draw their tint, what they hold and their
+ * rim themselves, over it.
  */
 @RequiresApi(33)
 private class GlassBandNode(private var band: GlassBandElement) :
@@ -320,6 +330,13 @@ private class GlassBandNode(private var band: GlassBandElement) :
     private val boxes = FloatArray(4 * MAX_BAND_PANES)
     private val radii = FloatArray(4 * MAX_BAND_PANES)
     private val lenses = FloatArray(2 * MAX_BAND_PANES)
+
+    // The panes' outlines as swelled, which the canvas stays out of.
+    private val outlines = Path()
+
+    // Everything the shader's uniforms were last set from: a frame that changes none of it keeps the layer's effect.
+    private val uniforms = FloatArray(UNIFORMS)
+    private val lastUniforms = FloatArray(UNIFORMS)
 
     fun update(band: GlassBandElement) {
         if (band.panes != this.band.panes) {
@@ -351,18 +368,27 @@ private class GlassBandNode(private var band: GlassBandElement) :
         val layer = layer
         val at = coordinates?.takeIf { it.isAttached }
         if (layer != null && at != null && size.width >= 1f && size.height >= 1f) {
-            shader.setFloatUniform("size", size.width, size.height)
-            shader.setFloatUniform("solid", band.solid.toPx())
-            shader.setFloatUniform("fromBottom", if (band.bottom) 1f else 0f)
-            shader.setColorUniform("canvas", band.canvas.copy(alpha = 1f).toArgb())
-            shader.setFloatUniform("edgeTint", band.edge)
-            shader.setFloatUniform("innerTint", band.inner)
-            shader.setIntUniform("paneCount", placePanes(at))
-            shader.setFloatUniform("paneBox", boxes)
-            shader.setFloatUniform("paneRadii", radii)
-            shader.setFloatUniform("paneLens", lenses)
-            layer.renderEffect = RenderEffect.createRuntimeShaderEffect(shader, "content").asComposeRenderEffect()
-            layer.record { with(band.frost) { drawBackdrop(this@record, at, null) } }
+            val count = placePanes(at)
+            val solid = band.solid.toPx()
+            floatArrayOf(size.width, size.height, solid, if (band.bottom) 1f else 0f, count.toFloat()).copyInto(uniforms)
+            boxes.copyInto(uniforms, PANES_AT)
+            radii.copyInto(uniforms, PANES_AT + boxes.size)
+            lenses.copyInto(uniforms, PANES_AT + boxes.size + radii.size)
+            if (layer.renderEffect == null || !uniforms.contentEquals(lastUniforms)) {
+                uniforms.copyInto(lastUniforms)
+                shader.setFloatUniform("size", size.width, size.height)
+                shader.setFloatUniform("solid", solid)
+                shader.setFloatUniform("fromBottom", if (band.bottom) 1f else 0f)
+                shader.setIntUniform("paneCount", count)
+                shader.setFloatUniform("paneBox", boxes)
+                shader.setFloatUniform("paneRadii", radii)
+                shader.setFloatUniform("paneLens", lenses)
+                layer.renderEffect = RenderEffect.createRuntimeShaderEffect(shader, "content").asComposeRenderEffect()
+            }
+            layer.record {
+                with(band.frost) { drawBackdrop(this@record, at, null) }
+                clipPath(outlines, ClipOp.Difference) { band.tint(this, solid) }
+            }
             drawLayer(layer)
         }
         drawContent()
@@ -370,6 +396,7 @@ private class GlassBandNode(private var band: GlassBandElement) :
 
     /** Puts the panes' boxes, corners and lens, as each has swelled, in the uniforms' arrays; returns how many there are. */
     private fun DrawScope.placePanes(at: LayoutCoordinates): Int {
+        outlines.rewind()
         var count = 0
         for (pane in band.panes?.panes.orEmpty()) {
             // shortcut: panes past MAX_BAND_PANES show the band under their tint, unbent; raise it if a bar ever holds more.
@@ -390,6 +417,16 @@ private class GlassBandNode(private var band: GlassBandElement) :
             for (corner in 0..3) radii[4 * count + corner] = corners[corner] * swell
             lenses[2 * count] = band.bezel.toPx() * swell
             lenses[2 * count + 1] = -band.refraction.toPx() * swell
+            val grown = Rect(box.center.x - boxes[4 * count + 2], box.center.y - boxes[4 * count + 3], box.center.x + boxes[4 * count + 2], box.center.y + boxes[4 * count + 3])
+            outlines.addRoundRect(
+                RoundRect(
+                    grown,
+                    CornerRadius(radii[4 * count]),
+                    CornerRadius(radii[4 * count + 1]),
+                    CornerRadius(radii[4 * count + 2]),
+                    CornerRadius(radii[4 * count + 3]),
+                ),
+            )
             count++
         }
         return count
@@ -596,22 +633,23 @@ private const val SHARP_BAND_SOLID = 0xD6 / 255f
 // The most panes one band bends; GLASS_BAND_SHADER's arrays hold this many.
 private const val MAX_BAND_PANES = 8
 
+// GlassBandNode's uniform record: 5 single values, then the panes' boxes, corners and lenses.
+private const val PANES_AT = 5
+private const val UNIFORMS = PANES_AT + 10 * MAX_BAND_PANES
+
 /**
- * A band and the panes inside it, over [content], the frost under the band. Outside the panes: the frost under the
- * canvas at the band's tint, faded out past [solid] (from the band's screen edge, the bottom when [fromBottom]), the
- * pixels the band's gradient over the frost and its gradient mask (DstIn) made in a layer of their own. Within a pane:
- * the frost bent at its rim. The pane math is Kyant backdrop 2.0.2's lens (internal/Shaders.kt,
- * RoundedRectRefractionShaderString, Apache-2.0): its rounded-rectangle distance, gradient and circle map, without the
- * depth effect; its pane layers' clip to the shape is the coverage at the rim here.
+ * A band and the panes inside it, over [content]: the frost, and outside the panes the canvas over it. Outside the
+ * panes [content] fades out past [solid] (from the band's screen edge, the bottom when [fromBottom]), as the band's
+ * gradient mask (DstIn) did in a layer of its own. Within a pane: the frost bent at its rim. No color of its own, so
+ * the system's dark override recolors the band as it does the rest. The pane math is Kyant backdrop 2.0.2's lens
+ * (internal/Shaders.kt, RoundedRectRefractionShaderString, Apache-2.0): its rounded-rectangle distance, gradient and
+ * circle map, without the depth effect; its pane layers' clip to the shape is the coverage at the rim here.
  */
 private const val GLASS_BAND_SHADER = """
 uniform shader content;
 uniform float2 size;
 uniform float solid;
 uniform float fromBottom;
-layout(color) uniform half4 canvas;
-uniform float edgeTint;
-uniform float innerTint;
 uniform int paneCount;
 uniform float4 paneBox[8];
 uniform float4 paneRadii[8];
@@ -645,9 +683,8 @@ float circleMap(float x) {
 
 half4 band(float2 coord) {
     float y = fromBottom > 0.5 ? size.y - coord.y : coord.y;
-    float tint = y < solid ? mix(edgeTint, innerTint, y / solid) : innerTint;
     float fade = y < solid ? 1.0 : clamp(1.0 - (y - solid) / max(size.y - solid, 1.0), 0.0, 1.0);
-    return half4((float4(canvas) * tint + float4(content.eval(coord)) * (1.0 - tint)) * fade);
+    return content.eval(coord) * half(fade);
 }
 
 half4 main(float2 coord) {
@@ -655,6 +692,9 @@ half4 main(float2 coord) {
         if (i >= paneCount) break;
         float2 halfSize = paneBox[i].zw;
         float2 centered = coord - paneBox[i].xy;
+        // Most of the band is outside every pane's box: that costs two compares a pane, not its distance field.
+        float2 outside = abs(centered) - halfSize;
+        if (max(outside.x, outside.y) >= 0.5) continue;
         float radius = radiusAt(centered, paneRadii[i]);
         float sd = sdRoundedRect(centered, halfSize, radius);
         if (sd >= 0.5) continue;
