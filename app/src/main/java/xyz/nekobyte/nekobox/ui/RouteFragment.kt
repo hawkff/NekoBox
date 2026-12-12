@@ -162,7 +162,8 @@ class RouteFragment : ComposeToolbarFragment() {
     private var loading: Job? = null
     private var showMatchWhenAnswered = false
 
-    // The name of the user's profile whose settings going back to My rules would restore, while that is asked.
+    // The name of the user's profile whose settings going back to My rules would restore, while that is asked; the question
+    // comes back with a recreated screen.
     private var restoringOwn by mutableStateOf<String?>(null)
 
     // The options page is open; a setting a search result asked for, until it has flashed.
@@ -229,6 +230,7 @@ class RouteFragment : ComposeToolbarFragment() {
         if (savedInstanceState != null) {
             probe = savedInstanceState.getString(PROBE).orEmpty()
             options = savedInstanceState.getBoolean(OPTIONS)
+            restoringOwn = savedInstanceState.getString(RESTORING_OWN)
             savedInstanceState.getString(EDITING)?.let(behavior::reopen)
         }
         // Rules load as soon as the screen is built: a screen built ahead of its first visit shows them without waiting.
@@ -239,6 +241,7 @@ class RouteFragment : ComposeToolbarFragment() {
         super.onSaveInstanceState(outState)
         outState.putString(PROBE, probe)
         outState.putBoolean(OPTIONS, options)
+        outState.putString(RESTORING_OWN, restoringOwn)
         outState.putString(EDITING, behavior.editing)
     }
 
@@ -591,6 +594,7 @@ class RouteFragment : ComposeToolbarFragment() {
     private companion object {
         const val PROBE = "probe"
         const val OPTIONS = "options"
+        const val RESTORING_OWN = "restoringOwn"
         const val EDITING = "editing"
         const val TYPING = 250L
         const val ENTER = 220

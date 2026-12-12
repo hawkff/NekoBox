@@ -22,6 +22,7 @@ import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.isDialog
 import androidx.compose.ui.test.junit4.v2.createEmptyComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
@@ -204,6 +205,106 @@ class RouteScreenDeviceTest {
         } finally {
             runBlocking {
                 if (RoutingProfiles.activeId == provider.id) RoutingProfiles.switchToOwn()
+                GroupManager.deleteGroup(group.id)
+                RoutingProfiles.list().filter { it.id !in before }.forEach { RoutingProfiles.delete(it.id) }
+            }
+        }
+    }
+
+    // Switching to a profile that saved settings, from Routing profiles, asks first: nothing changes while asked or after
+    // Cancel; Switch brings back its rules, DNS, split tunneling and routing options.
+    @Test
+    fun switchingToAProfileThatRestoresSettingsAsksFirst() = withSavedSetupInUseOfASubscription { saved, provider, original ->
+        val changed = profileSettings()
+        ActivityScenario.launch(RoutingProfilesActivity::class.java).use {
+            compose.waitUntil(10_000) { compose.onAllNodes(hasTestTag(ROUTING_PROFILE)).fetchSemanticsNodes().isNotEmpty() }
+            val row = hasTestTag(ROUTING_PROFILE) and hasText(saved.name)
+            compose.onNodeWithTag(ROUTING_PROFILES_LIST).performScrollToNode(row)
+            // The row says so before any tap.
+            compose.onNode(row).assert(hasText(context.getString(R.string.routing_profile_restores_all), substring = true))
+            fun askToSwitch() {
+                compose.onNode(row).performClick()
+                compose.onNodeWithText(context.getString(R.string.routing_profile_switch)).performClick()
+                await("the question") { instrumentation.uiAutomation.rootInActiveWindow?.findAccessibilityNodeInfosByViewId("android:id/button2")?.isNotEmpty() == true }
+            }
+            askToSwitch()
+            assertSubscriptionInUse(provider, changed)
+            clickDialogButton("android:id/button2")
+            settle()
+            assertSubscriptionInUse(provider, changed)
+            askToSwitch()
+            clickDialogButton("android:id/button1")
+            await("the switch", 10_000) { RoutingProfiles.activeId == saved.id }
+            assertEquals(original, profileSettings())
+            assertTrue(ProfileDatabase.rulesDao.allRules().any { it.name == names[0] })
+        }
+    }
+
+    // Back to My rules from a subscription's, when My rules are a profile that saved settings: asked first, also after the
+    // screen is recreated with the question open; Cancel changes nothing, and the answer brings everything back.
+    @Test
+    fun goingBackToMyRulesThatRestoreSettingsAsksFirst() = withSavedSetupInUseOfASubscription { saved, provider, original ->
+        val changed = profileSettings()
+        val question = hasText(context.getString(R.string.route_rules_mine_restore_message, saved.name))
+        fun askToGoBack() {
+            tab(context.getString(R.string.route_rules_mine)).performClick()
+            settle()
+            compose.onNode(hasText(context.getString(R.string.route_rules_use)) and hasClickAction() and hasAnyAncestor(hasTestTag(ROUTE_NOTICE))).performClick()
+            compose.waitUntil(5_000) { compose.onAllNodes(question).fetchSemanticsNodes().isNotEmpty() }
+        }
+        routing { scenario ->
+            askToGoBack()
+            assertSubscriptionInUse(provider, changed)
+            scenario.recreate()
+            settle()
+            compose.onNode(question).assertIsDisplayed()
+            assertSubscriptionInUse(provider, changed)
+            compose.onNode(hasText(context.getString(android.R.string.cancel)) and hasClickAction() and hasAnyAncestor(isDialog())).performClick()
+            settle()
+            compose.onNode(question).assertDoesNotExist()
+            assertSubscriptionInUse(provider, changed)
+            askToGoBack()
+            compose.onNode(hasText(context.getString(R.string.route_rules_use)) and hasClickAction() and hasAnyAncestor(isDialog())).performClick()
+            await("the switch", 10_000) { RoutingProfiles.activeId == saved.id }
+            assertEquals(original, profileSettings())
+            assertTrue(ProfileDatabase.rulesDao.allRules().any { it.name == names[0] })
+        }
+    }
+
+    // What a routing profile's settings cover, one of each kind: DNS, split tunneling and a routing option.
+    private fun profileSettings(): List<Any> = listOf(DataStore.remoteDns, DataStore.proxyApps, DataStore.bypassLan)
+
+    private fun assertSubscriptionInUse(provider: RoutingProfiles.Profile, settings: List<Any>) {
+        assertEquals(provider.id, RoutingProfiles.activeId)
+        assertEquals(settings, profileSettings())
+        assertEquals(listOf(names[5]), ProfileDatabase.rulesDao.allRules().map { it.name })
+    }
+
+    /**
+     * The rules and settings as they are, saved as a profile of the user's; then a subscription's rules put in use and
+     * every kind of profile setting changed. [block] gets the saved profile, the subscription's and the settings as saved.
+     */
+    private fun withSavedSetupInUseOfASubscription(block: (RoutingProfiles.Profile, RoutingProfiles.Profile, List<Any>) -> Unit) {
+        val before = RoutingProfiles.list().map { it.id }.toSet()
+        val original = profileSettings()
+        val group = runBlocking { GroupManager.createGroup(ProxyGroup(name = "Route test provider $run")) }
+        val rules = JSONArray().put(BackupFormatV2.encodeRule(RuleEntity(name = names[5], enabled = true, domains = "domain:example.net", outbound = -2)))
+        val (saved, provider) = runBlocking {
+            RoutingProfiles.saveLiveAs("Route test saved $run") to
+                RoutingProfiles.store(RoutingProfiles.Profile(0L, "Route test provider $run", JSONObject().put("rules", rules), RoutingProfiles.subscriptionSource(group.id)))
+        }
+        try {
+            runBlocking { RoutingProfiles.switchTo(provider.id) }
+            DataStore.remoteDns = "https://changed-$run.example/dns-query"
+            DataStore.proxyApps = !DataStore.proxyApps
+            DataStore.bypassLan = !DataStore.bypassLan
+            block(saved, provider, original)
+        } finally {
+            runBlocking {
+                if (RoutingProfiles.activeId == provider.id) RoutingProfiles.switchTo(saved.id)
+                DataStore.remoteDns = original[0] as String
+                DataStore.proxyApps = original[1] as Boolean
+                DataStore.bypassLan = original[2] as Boolean
                 GroupManager.deleteGroup(group.id)
                 RoutingProfiles.list().filter { it.id !in before }.forEach { RoutingProfiles.delete(it.id) }
             }
