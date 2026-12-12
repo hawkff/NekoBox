@@ -112,7 +112,7 @@ class SettingsScreenTest {
         controller = Robolectric.buildActivity(FragmentActivity::class.java).setup()
         val screen = RouteFragment()
         activity.supportFragmentManager.beginTransaction().add(android.R.id.content, screen).commitNow()
-        if (options) screen.showSetting(null)
+        if (options) screen.showPage(options = true, setting = null)
         compose.waitForIdle()
     }
 
@@ -125,6 +125,9 @@ class SettingsScreenTest {
     private fun row(title: Int) = compose.onNode(hasText(app.getString(title)) and hasClickAction())
 
     private fun switch(title: Int) = compose.onNode(SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Switch) and (hasText(app.getString(title)) or hasContentDescription(app.getString(title))))
+
+    // Split tunneling's row body, not its switch.
+    private fun splitBody() = compose.onNode(hasText(app.getString(R.string.split_tunneling)) and hasClickAction() and SemanticsMatcher.keyNotDefined(SemanticsProperties.Role))
 
     private fun startedAppList() = shadowOf(activity).nextStartedActivity?.component?.className == SplitTunnelingActivity::class.java.name
 
@@ -143,7 +146,7 @@ class SettingsScreenTest {
         }
     }
 
-    /** Routing options show every routing setting but Split tunneling, which is on the Routing screen above them. */
+    /** Routing options show every routing setting but Split tunneling, which is a row of its own on the Settings hub. */
     @Test
     fun routingOptionsShowTheirRowsButSplitTunneling() {
         routing(options = true)
@@ -153,13 +156,39 @@ class SettingsScreenTest {
         compose.onNode(hasText(app.getString(R.string.split_tunneling))).assertDoesNotExist()
     }
 
+    /** The Routing screen keeps Global mode and leaves Split tunneling to Settings. */
+    @Test
+    fun routingShowsGlobalModeButNotSplitTunneling() {
+        routing()
+        compose.onNode(hasTestTag(ROUTE_TRAFFIC)).assertExists()
+        compose.onNode(hasText(app.getString(R.string.global_mode))).assertExists()
+        compose.onNode(hasText(app.getString(R.string.split_tunneling))).assertDoesNotExist()
+    }
+
+    /** On the Settings hub: the row asks its question and says Off or the mode and count. */
+    @Test
+    fun splitTunnelingsHubRowSaysWhichAppsUseTheVpn() {
+        DataStore.proxyApps = false
+        DataStore.bypass = false
+        DataStore.individual = "com.example.browser\ncom.example.mail"
+        settings()
+        val summary = app.getString(R.string.split_tunneling_summary)
+        splitBody().assert(hasText(summary + "\n" + app.getString(R.string.split_tunneling_off)))
+        DataStore.proxyApps = true
+        compose.waitForIdle()
+        splitBody().assert(hasText(summary + "\n" + app.resources.getQuantityString(R.plurals.split_tunneling_only, 2, 2)))
+        DataStore.bypass = true
+        compose.waitForIdle()
+        splitBody().assert(hasText(summary + "\n" + app.resources.getQuantityString(R.plurals.split_tunneling_skip, 2, 2)))
+    }
+
     @Test
     fun splitTunnelingsBodyOpensTheAppListAndItsSwitchOnlyToggles() {
         DataStore.proxyApps = false
         DataStore.individual = ""
-        routing()
+        settings()
         // The body opens the list and leaves the setting alone.
-        compose.onNode(hasText(app.getString(R.string.split_tunneling)) and hasClickAction() and SemanticsMatcher.keyNotDefined(SemanticsProperties.Role)).performClick()
+        splitBody().performClick()
         assertTrue(startedAppList())
         assertFalse(DataStore.proxyApps)
         // On with no app chosen opens the list to pick some; off opens nothing.

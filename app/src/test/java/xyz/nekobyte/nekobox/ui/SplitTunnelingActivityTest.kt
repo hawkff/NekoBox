@@ -49,8 +49,9 @@ import xyz.nekobyte.nekobox.ui.compose.APP_ROW
  * individual as package names one a line; the copied list is the mode line and the names. While the VPN runs, a change
  * offers Apply.
  */
+// A phone's height: the mode's two rows and the search come before the apps, which a list composes only in view.
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [35], application = Application::class)
+@Config(sdk = [35], application = Application::class, qualifiers = "w411dp-h891dp")
 class SplitTunnelingActivityTest {
     @get:Rule
     val compose = createEmptyComposeRule()
@@ -142,6 +143,23 @@ class SplitTunnelingActivityTest {
         assertEquals("com.example.mail", DataStore.individual)
         // The VPN is off: nothing to apply.
         assertFalse(ServiceReload.pending.value)
+    }
+
+    // Each mode says what it does with the other apps; the chosen one with no app selected says what that means instead.
+    @Test
+    fun eachModeSaysWhatItMeansAndWhatNoSelectionMeans() {
+        DataStore.bypass = false
+        DataStore.individual = ""
+        open()
+        compose.onNodeWithText(app.getString(R.string.split_tunneling_only_none)).assertExists()
+        compose.onNodeWithText(app.getString(R.string.split_tunneling_skip_chosen_summary)).assertExists()
+        compose.onNodeWithText(app.getString(R.string.split_tunneling_skip_chosen)).performClick()
+        compose.onNodeWithText(app.getString(R.string.split_tunneling_only_chosen_summary)).assertExists()
+        compose.onNodeWithText(app.getString(R.string.split_tunneling_skip_none)).assertExists()
+        DataStore.individual = "com.example.browser"
+        compose.waitForIdle()
+        compose.onNodeWithText(app.getString(R.string.split_tunneling_skip_chosen_summary)).assertExists()
+        compose.onNodeWithText(app.getString(R.string.split_tunneling_skip_none)).assertDoesNotExist()
     }
 
     // The local API changes the list and the mode while the screen shows: the screen shows them, Copy copies them, and a

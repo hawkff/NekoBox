@@ -203,7 +203,7 @@ internal class SettingsBehavior(private val fragment: Fragment) {
 
         Key.CHECK_UPDATES -> AppUpdates.checksReleases
 
-        // On the Routing screen above its options page.
+        // A row of its own on the Settings hub (SettingsPages.screenRows), not on Routing options.
         Key.PROXY_APPS -> false
 
         else -> item.visible
@@ -341,15 +341,16 @@ internal class SettingsBehavior(private val fragment: Fragment) {
 
             Key.MTU -> return value as String
 
-            // Which apps use the VPN, counted.
+            // The row's question, then which apps use the VPN, counted.
             Key.PROXY_APPS -> {
                 val count = stored(Key.INDIVIDUAL) { DataStore.individual }.lines().count { it.isNotBlank() }
                 val bypass = stored(Key.BYPASS_MODE) { DataStore.bypass }
-                return when {
+                val state = when {
                     value != true -> stringResource(R.string.split_tunneling_off)
                     bypass -> pluralStringResource(R.plurals.split_tunneling_skip, count, count)
                     else -> pluralStringResource(R.plurals.split_tunneling_only, count, count)
                 }
+                return listOfNotNull(item.summary, state).joinToString("\n")
             }
 
             // The hosts list can be long: its entries are counted, comment lines left out.

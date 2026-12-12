@@ -49,8 +49,8 @@ import java.io.File
 import java.util.UUID
 
 /**
- * The Apply contract on the Routing screen, with the VPN running: Global mode and Split tunneling changed on the screen
- * are saved at once, but the running VPN keeps its config and its apps until Apply; after Apply it runs anew with the
+ * The Apply contract with the VPN running: Global mode changed on the Routing screen and Split tunneling on the Settings
+ * hub are saved at once, but the running VPN keeps its config and its apps until Apply; after Apply it runs anew with the
  * change. What the service builds is read from what it logs (cache/neko.log, read through the core): the size of each
  * config, where a rule with many sites makes Global mode's config, which skips the rules, clearly smaller; and the apps
  * each new tunnel leaves out.
@@ -138,7 +138,7 @@ class RouteApplyDeviceTest {
     }
 
     @Test
-    fun globalModeReachesTheRunningVpnOnlyOnApply() = routingOnRunningVpn { scenario ->
+    fun globalModeReachesTheRunningVpnOnlyOnApply() = onRunningVpn(Destination.Routing, ROUTE_TRAFFIC) { scenario ->
         val withRules = configs().last()
         val globalMode = compose.onNode(hasText(context.getString(R.string.global_mode)) and hasAnyAncestor(hasTestTag(ROUTE_TRAFFIC)))
         tapAndApply(scenario, globalMode, on = true) { DataStore.globalMode }
@@ -151,9 +151,10 @@ class RouteApplyDeviceTest {
     }
 
     @Test
-    fun splitTunnelingReachesTheRunningVpnOnlyOnApply() = routingOnRunningVpn { scenario ->
+    fun splitTunnelingReachesTheRunningVpnOnlyOnApply() = onRunningVpn(Destination.Settings, SETTINGS_LIST) { scenario ->
         val start = leftOuts().size
-        val split = compose.onNode(hasContentDescription(context.getString(R.string.split_tunneling)) and isToggleable() and hasAnyAncestor(hasTestTag(ROUTE_TRAFFIC)))
+        // Its switch on the Settings hub.
+        val split = compose.onNode(hasContentDescription(context.getString(R.string.split_tunneling)) and isToggleable() and hasAnyAncestor(hasTestTag(SETTINGS_LIST)))
         tapAndApply(scenario, split, on = true) { DataStore.proxyApps }
         await("the new tunnel to leave the app out", 30_000) { leftOuts().drop(start).any { leftOut in it } }
 
@@ -164,8 +165,8 @@ class RouteApplyDeviceTest {
         assertEquals(before, leftOuts().size)
     }
 
-    // The VPN running with logs on, and the Routing screen showing.
-    private fun routingOnRunningVpn(block: (ActivityScenario<MainActivity>) -> Unit) {
+    // The VPN running with logs on, and [destination] showing, its [content] tag on screen.
+    private fun onRunningVpn(destination: Destination, content: String, block: (ActivityScenario<MainActivity>) -> Unit) {
         stopServiceProcess()
         NekoBox.startService(byUser = false)
         await("VPN connected", 60_000, { "VPN ${vpnConnected()}, log:\n${neko().takeLast(2000)}" }) { vpnConnected() && configs().isNotEmpty() }
@@ -173,11 +174,11 @@ class RouteApplyDeviceTest {
             await("the screen sees the VPN", 20_000) { DataStore.serviceState.connected }
             // The screen is built ahead, hidden: it shows once the transaction has run.
             scenario.onActivity {
-                it.show(Destination.Routing)
+                it.show(destination)
                 it.supportFragmentManager.executePendingTransactions()
             }
-            compose.waitUntil(10_000) { compose.onAllNodes(hasTestTag(ROUTE_TRAFFIC)).fetchSemanticsNodes().isNotEmpty() }
-            compose.onNodeWithTag(ROUTE_TRAFFIC).assertIsDisplayed()
+            compose.waitUntil(10_000) { compose.onAllNodes(hasTestTag(content)).fetchSemanticsNodes().isNotEmpty() }
+            compose.onNodeWithTag(content).assertIsDisplayed()
             block(scenario)
         }
     }

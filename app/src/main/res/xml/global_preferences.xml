@@ -2,7 +2,8 @@
 <!--
   The settings hub: one row per page. A row opens its page's own file (SettingsPages). A row with
   isPreferenceVisible="false" keeps its page registered (search, local API) but off the hub. Keep
-  screen keys stable; SettingsFragment restores the open page from them.
+  screen keys stable; SettingsFragment restores the open page from them. Split tunneling, Routing
+  and Local API rows open screens of their own (SettingsPages.screenRows).
 -->
 <PreferenceScreen xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:app="http://schemas.android.com/apk/res-auto">

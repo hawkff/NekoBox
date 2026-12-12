@@ -140,10 +140,11 @@ class ShellDeviceTest {
         assertEquals(listOf(Home, Settings, LocalApi), stack(scenario))
         assertTrue(onMain(scenario) { it.currentScreen() is LocalApiFragment })
         compose.onNodeWithContentDescription(context.getString(androidx.appcompat.R.string.abc_action_bar_up_description)).assertExists()
-        // The drawer marks the screen it is pushed on.
+        // The drawer marks the screen it is pushed on; Routing is a screen of Settings, not of the drawer.
         scenario.onActivity { it.openDrawer() }
         settle()
         assertEquals(listOf(context.getString(R.string.settings)), compose.drawerItems().filter { it.selected }.map { it.label })
+        assertFalse(context.getString(R.string.menu_route) in compose.drawerItems().map { it.label })
         scenario.onActivity { it.closeDrawer() }
         settle()
 
@@ -210,7 +211,7 @@ class ShellDeviceTest {
 
     @Test
     fun theBackGesturesPreviewShowsTheScreenUnderneathWithoutResumingIt() = launch { scenario ->
-        scenario.onActivity { it.show(Destination.Routing) }
+        scenario.onActivity { it.show(Groups) }
         settle()
         // Home shows under the gesture, started only: what it starts on resuming waits for the Back itself.
         gesture(scenario)
@@ -219,7 +220,7 @@ class ShellDeviceTest {
         scenario.onActivity { it.onBackPressedDispatcher.dispatchOnBackCancelled() }
         settle()
         assertEquals(Lifecycle.State.STARTED, homeState(scenario))
-        assertEquals(listOf(Home, Destination.Routing), stack(scenario))
+        assertEquals(listOf(Home, Groups), stack(scenario))
         // Let go: Home is on top, and resumes.
         gesture(scenario)
         scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }
@@ -294,6 +295,28 @@ class ShellDeviceTest {
         // The page is open again, its title in the bar with the way back to the hub.
         compose.onNode(hasText(context.getString(R.string.settings_appearance)) and !hasAnyAncestor(hasTestTag(SETTINGS_LIST))).assertExists()
         compose.onNodeWithContentDescription(context.getString(androidx.appcompat.R.string.abc_action_bar_up_description)).assertExists()
+    }
+
+    // A window saved before Routing moved into Settings: its stack [Home, Routing], and its Routing screen built without
+    // the mark of a pushed screen, come back as Settings' screen, whose bar's button goes up to Settings.
+    @Test
+    fun aRoutingStackSavedBeforeItMovedIntoSettingsComesBackUnderSettings() = launch { scenario ->
+        scenario.onActivity { it.show(Destination.Routing) }
+        settle()
+        scenario.onActivity {
+            it.backStack.remove(Settings)
+            it.currentScreen()!!.arguments!!.remove(ComposeToolbarFragment.PUSHED)
+        }
+        settle()
+        assertEquals(listOf(Home, Destination.Routing), stack(scenario))
+        scenario.recreate()
+        settle()
+        assertEquals(listOf(Home, Settings, Destination.Routing), stack(scenario))
+        assertTrue(onMain(scenario) { (it.currentScreen() as RouteFragment).pushed })
+        compose.onNodeWithContentDescription(context.getString(androidx.appcompat.R.string.abc_action_bar_up_description)).performClick()
+        settle()
+        assertEquals(listOf(Home, Settings), stack(scenario))
+        assertTrue(onMain(scenario) { it.currentScreen() is SettingsFragment })
     }
 
     @Test

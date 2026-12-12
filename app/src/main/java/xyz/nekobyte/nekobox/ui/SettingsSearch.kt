@@ -1,7 +1,6 @@
 package xyz.nekobyte.nekobox.ui
 
 import android.content.Context
-import xyz.nekobyte.nekobox.R
 import java.text.Normalizer
 import java.util.Locale
 
@@ -44,19 +43,20 @@ internal fun matchSettings(entries: List<SettingsSearchEntry>, query: String, lo
 }
 
 /**
- * The hub rows, Local API among them, then each page's settings, named as the Settings files name them in the app's
- * language. Every registered page is searched, on the hub or not. Settings this device lacks are left out, as their pages
- * leave them out. Local API is a screen of its own, found by its row only.
+ * The hub rows, Split tunneling, Routing and Local API among them, then each page's settings, named as the Settings files
+ * name them in the app's language. Every registered page is searched, on the hub or not. Settings this device lacks are
+ * left out, as their pages leave them out. The rows that open a screen of their own are found by their rows only, Split
+ * tunneling too, though its file is Routing options'.
  */
 internal fun readSettingsSearchEntries(context: Context): List<SettingsSearchEntry> {
     val pages = SettingsPages.registered(context)
-    val unavailable = SettingsPages.unavailableKeys()
-    val localApi = context.getString(R.string.menu_api)
-    return pages.map { SettingsSearchEntry(it.key!!, it.title, null, it.title, it.summary) } +
-        SettingsSearchEntry(LOCAL_API, localApi, null, localApi, context.getString(R.string.settings_local_api_summary)) +
+    val leftOut = SettingsPages.unavailableKeys() + SettingsPages.screenRows(context).map { it.key }
+    // The hub's rows in its order, so Routing comes before its options, then the pages off the hub.
+    val rows = SettingsPages.hubRows(context) + pages.filterNot { it.visible }
+    return rows.map { SettingsSearchEntry(it.key!!, it.title, null, it.title, it.summary) } +
         pages.flatMap { page ->
             // Only keyed rows: a result scrolls to its key. Categories have none; their settings match by their own titles.
-            readSettingsSchema(context, SettingsPages.byKey.getValue(page.key!!)).filter { it.key != null && it.title.isNotEmpty() && it.key !in unavailable }.map {
+            readSettingsSchema(context, SettingsPages.byKey.getValue(page.key!!)).filter { it.key != null && it.title.isNotEmpty() && it.key !in leftOut }.map {
                 SettingsSearchEntry(page.key, page.title, it.key, it.title, it.summary)
             }
         }

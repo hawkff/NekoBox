@@ -1,6 +1,9 @@
 package xyz.nekobyte.nekobox.ui
 
 import android.Manifest
+import android.app.Activity
+import android.app.Instrumentation
+import android.content.Intent
 import android.os.Build
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assert
@@ -29,6 +32,7 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import xyz.nekobyte.nekobox.R
+import xyz.nekobyte.nekobox.database.DataStore
 import xyz.nekobyte.nekobox.ui.compose.Highlighted
 
 /**
@@ -97,9 +101,43 @@ class SettingsSearchDeviceTest {
         assertEquals(listOf(Destination.Home, Destination.Settings, Destination.LocalApi), stack)
     }
 
+    // Split tunneling is found as its row, which opens the app list and leaves the setting as it was; Routing as its row,
+    // which opens the rules on Settings.
+    @Test
+    fun theSearchFindsSplitTunnelingAndRoutingAndOpensTheirScreens() = settings { scenario ->
+        val proxyApps = DataStore.proxyApps
+        openSearch()
+        val split = context.getString(R.string.split_tunneling)
+        search.performTextInput(split)
+        var opened: Intent? = null
+        val monitor = object : Instrumentation.ActivityMonitor() {
+            override fun onStartActivity(started: Intent): Instrumentation.ActivityResult? {
+                if (started.component?.packageName == context.packageName) opened = started
+                return Instrumentation.ActivityResult(Activity.RESULT_CANCELED, null)
+            }
+        }
+        instrumentation.addMonitor(monitor)
+        try {
+            compose.onAllNodes(inList(split))[0].performClick()
+            compose.waitForIdle()
+            instrumentation.waitForIdleSync()
+        } finally {
+            instrumentation.removeMonitor(monitor)
+        }
+        assertEquals(SplitTunnelingActivity::class.java.name, opened?.component?.className)
+        assertEquals(proxyApps, DataStore.proxyApps)
+
+        openSearch()
+        val routing = context.getString(R.string.menu_route)
+        search.performTextInput(routing)
+        compose.onAllNodes(inList(routing))[0].performClick()
+        compose.waitUntil(10_000) { compose.onAllNodes(hasTestTag(ROUTE_TRAFFIC)).fetchSemanticsNodes().isNotEmpty() }
+        scenario.onActivity { assertEquals(listOf(Destination.Home, Destination.Settings, Destination.Routing), it.backStack.toList()) }
+    }
+
     @Test
     fun clearingTheSearchKeepsTheHubInPlaceAndAPageOpenedWhileItIsOpenTakesOneBack() = settings { scenario ->
-        val hub = SettingsPages.hub(context)
+        val hub = SettingsPages.hubRows(context)
         val last = hub.last().title
         compose.onNodeWithTag(SETTINGS_LIST).performScrollToIndex(hub.lastIndex)
         compose.waitForIdle()
