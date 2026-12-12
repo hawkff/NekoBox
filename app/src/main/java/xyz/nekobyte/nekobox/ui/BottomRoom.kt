@@ -168,12 +168,9 @@ class BottomRoomState(private val activity: MainActivity) {
         statsHidden = true
     }
 
-    /** Compose's sign: below zero towards the end. Only the stats bar follows overscroll. */
-    fun onScroll(consumed: Float, available: Float) {
-        if (!statsAllowed) return
-        orbScroll.onScroll(consumed, state, activity.applyBarReach.value > 0)
-        if (!hideOnScroll) return
-        val dy = consumed + available
+    /** A scroll of [dy] beneath the room, in Compose's sign (below 0 towards the end): away, or back. */
+    fun onScroll(dy: Float) {
+        if (!hideOnScroll || !statsAllowed) return
         if (dy < 0) {
             hideStats()
         } else if (dy > 0) {

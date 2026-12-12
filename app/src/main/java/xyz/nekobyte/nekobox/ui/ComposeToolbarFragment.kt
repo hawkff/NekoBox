@@ -4,6 +4,7 @@ import android.os.Bundle
 import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.consumeWindowInsets
@@ -15,6 +16,11 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
+import androidx.compose.ui.input.nestedscroll.NestedScrollSource
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.ComposeView
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.ViewCompositionStrategy
@@ -53,7 +59,22 @@ abstract class ComposeToolbarFragment : Fragment() {
         val bottomBar = showsBottomBar
         builtWithBottomBar = bottomBar
         // While Home's Apply bar shows, the screen ends above it too.
-        val applyBar = (activity as? MainActivity)?.applyBarReach ?: MutableStateFlow(0)
+        val shell = activity as? MainActivity
+        val applyBar = shell?.applyBarReach ?: MutableStateFlow(0)
+        // Observe what the list actually moved here: the View bridge to the shell loses the consumed distance.
+        val scrolls = if (shell == null || !bottomBar) {
+            null
+        } else {
+            object : NestedScrollConnection {
+                override fun onPostScroll(consumed: Offset, available: Offset, source: NestedScrollSource): Offset {
+                    if (consumed.y != 0f && shell.currentScreen() === this@ComposeToolbarFragment) {
+                        val room = shell.bottomRoom
+                        room.orbScroll.onScroll(consumed.y, room.state, applyBar.value > 0)
+                    }
+                    return Offset.Zero
+                }
+            }
+        }
         setContent {
             NekoTheme {
                 // The scaffold keeps the navigation bar clear, and the room on top of it.
@@ -61,7 +82,13 @@ abstract class ComposeToolbarFragment : Fragment() {
                 val applyBarRoom = with(LocalDensity.current) { applyBar.collectAsState().value.toDp() } - nav
                 val bottomRoom = maxOf(if (bottomBar) dimensionResource(R.dimen.bottom_bar_room) else 0.dp, applyBarRoom)
                 val up = if (pushed) ({ (requireActivity() as MainActivity).pop() }) else null
-                CompositionLocalProvider(LocalScreenUp provides up) { Screen(bottomRoom) }
+                CompositionLocalProvider(LocalScreenUp provides up) {
+                    if (scrolls == null) {
+                        Screen(bottomRoom)
+                    } else {
+                        Box(Modifier.nestedScroll(scrolls), propagateMinConstraints = true) { Screen(bottomRoom) }
+                    }
+                }
             }
         }
     }

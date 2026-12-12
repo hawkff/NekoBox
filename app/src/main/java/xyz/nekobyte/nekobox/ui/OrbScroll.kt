@@ -45,7 +45,7 @@ internal class OrbScroll(context: Context) : AccessibilityManager.TouchExplorati
         if (!steady || applying || accessibility.isTouchExplorationEnabled) return reset()
         if (dy == 0f) return
         // Down the page takes two slops, back toward the top only one. Ignore tiny changes in the other direction.
-        distance = if (dy < 0f && !hidden || dy > 0f && hidden) distance + abs(dy) else 0f
+        distance = if ((dy < 0f && !hidden) || (dy > 0f && hidden)) distance + abs(dy) else 0f
         val threshold = if (hidden) slop else 2 * slop
         if (distance >= threshold) {
             hidden = !hidden
