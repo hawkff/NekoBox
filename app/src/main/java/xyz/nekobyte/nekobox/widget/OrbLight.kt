@@ -15,19 +15,17 @@ import androidx.core.graphics.withTranslation
 import kotlin.math.min
 
 /** A wave from the orb along the window's edges. The overlay paints only the narrow bands, never a layer of the screen. */
-internal class OrbLight(context: Context, dark: Boolean) : View(context) {
+internal class OrbLight(context: Context) : View(context) {
     private val band = 22f * resources.displayMetrics.density
-    private val edgeColor = if (dark) BlackHole.BLUE_MID else BlackHole.BLUE_EDGE
-    private val light = Paint().apply {
-        shader = RadialGradient(0f, 0f, 1f, edgeColor, ColorUtils.setAlphaComponent(edgeColor, 0), Shader.TileMode.CLAMP)
-    }
+    private val light = Paint()
     private var host: ViewGroupOverlay? = null
     private var pulse: ValueAnimator? = null
     private var reach = 0f
     private var strength = 0f
 
-    fun start(window: ViewGroup) {
+    fun start(window: ViewGroup, color: Int) {
         clear()
+        light.shader = RadialGradient(0f, 0f, 1f, color, ColorUtils.setAlphaComponent(color, 0), Shader.TileMode.CLAMP)
         layout(0, 0, window.width, window.height)
         host = window.overlay.also { it.add(this) }
         play(connected = false)

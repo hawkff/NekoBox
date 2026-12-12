@@ -45,12 +45,12 @@ internal class OrbRing(private val view: View) {
     }
     private val fill = Paint(Paint.ANTI_ALIAS_FLAG)
     private val hole = BlackHole()
+    internal val ringColor get() = if (dark) BlackHole.BLUE_MID else BlackHole.BLUE_EDGE
     private val trail by lazy {
-        val blue = if (dark) BlackHole.BLUE_MID else BlackHole.BLUE_EDGE
-        val clear = ColorUtils.setAlphaComponent(blue, 0)
+        val clear = ColorUtils.setAlphaComponent(ringColor, 0)
         Paint(Paint.ANTI_ALIAS_FLAG).apply {
             style = Paint.Style.STROKE
-            shader = SweepGradient(0f, 0f, intArrayOf(clear, clear, blue), floatArrayOf(0f, 0.6f, 1f))
+            shader = SweepGradient(0f, 0f, intArrayOf(clear, clear, ringColor), floatArrayOf(0f, 0.6f, 1f))
         }
     }
 
@@ -275,7 +275,6 @@ internal class OrbRing(private val view: View) {
         if (radius <= 0f) return
         val lit = levels[LIT]
         val twinkle = levels[TWINKLE]
-        val ringColor = if (dark) BlackHole.BLUE_MID else BlackHole.BLUE_EDGE
         // The burst lights the ring up for a moment.
         val flash = if (burst in 0f..0.45f) 1 - burst / 0.45f else 0f
         for (mark in marks) {

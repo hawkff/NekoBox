@@ -61,8 +61,8 @@ class OrbView(context: Context) : View(context) {
 
             state == State.Connecting -> {
                 val window = rootView as? ViewGroup ?: return
-                val wave = light ?: OrbLight(context, orb.dark).also { light = it }
-                wave.start(window)
+                val wave = light ?: OrbLight(context).also { light = it }
+                wave.start(window, orb.ringColor)
             }
 
             state == State.Connected -> light?.connected()
