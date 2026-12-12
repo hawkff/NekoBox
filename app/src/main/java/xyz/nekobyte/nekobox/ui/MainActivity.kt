@@ -124,15 +124,6 @@ class MainActivity :
     /** The connect button and the stats bar, drawn by the shell (MainShell). */
     val bottomRoom = BottomRoomState(this)
 
-    /** Shows the connect button where it belongs: a list that leaves the screen can still ask for it once its scroll settles. */
-    fun showFab() {
-        if (bottomBarOn(backStack.last())) bottomRoom.orbShown = true
-    }
-
-    fun hideFab() {
-        bottomRoom.orbShown = false
-    }
-
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         // The render thread loads the first frame's GPU programs while the screen is being built.
@@ -770,20 +761,14 @@ class MainActivity :
     /** The fragment of [destination], a screen that keeps alive: the one added, else one built now, paused off screen. */
     private fun keptFragment(destination: Destination) = addedFragment(destination) ?: addFragment(destination, Lifecycle.State.STARTED)
 
-    /** Whether the connect button and the stats bar show over [destination]: Home's, and every screen's when the user wants them. */
-    private fun bottomBarOn(destination: Destination) = destination == Destination.Home || destination == Destination.Proxies || DataStore.showBottomBar
-
-    /** The connect button and the stats bar show on Home, and on every screen while the user wants them there. */
+    /** A scroll on the previous screen never decides whether the button shows on the next one. */
     private fun fitBottomBar(destination: Destination) {
-        if (destination == Destination.Home || destination == Destination.Proxies) {
-            bottomRoom.statsAllowed = true
-            // Another screen may have slid the bar away; while connected it belongs on Home.
-            if (DataStore.serviceState.connected) bottomRoom.showStats()
-            bottomRoom.orbShown = true
-        } else if (!DataStore.showBottomBar) {
-            bottomRoom.statsAllowed = false
+        bottomRoom.statsAllowed = destination == Destination.Home || destination == Destination.Proxies || DataStore.showBottomBar
+        bottomRoom.orbScroll.reset()
+        if (!bottomRoom.statsAllowed) {
             bottomRoom.hideStats()
-            bottomRoom.orbShown = false
+        } else if (DataStore.serviceState.connected) {
+            bottomRoom.showStats()
         }
     }
 
@@ -858,6 +843,7 @@ class MainActivity :
         // place only at a layout its anchor listener hears.
         lifecycleScope.launch {
             applyBarReach.collect {
+                if (it > 0) bottomRoom.orbScroll.reset()
                 lastSnackbar.get()?.takeIf { it.isShownOrQueued }?.let {
                     anchor(it)
                     it.isAnchorViewLayoutListenerEnabled = true
@@ -1049,6 +1035,7 @@ class MainActivity :
     }
 
     override fun onDestroy() {
+        bottomRoom.orbScroll.dispose()
         super.onDestroy()
         GroupManager.userInterface = null
         DataStore.configurationStore.unregisterChangeListener(this)

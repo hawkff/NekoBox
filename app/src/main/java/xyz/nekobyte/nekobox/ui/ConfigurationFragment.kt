@@ -66,11 +66,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
-import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
-import androidx.compose.ui.input.nestedscroll.NestedScrollSource
-import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
@@ -821,37 +817,7 @@ open class ConfigurationFragment @JvmOverloads constructor(
             val empty = if (select) stringResource(R.string.profile_list_empty) else stringResource(R.string.profile_list_empty) + "\n\n" + stringResource(R.string.profile_list_empty_hint, stringResource(R.string.add))
             return PageEmpty(empty, padding)
         }
-        // The connect button comes back once the list stands still, however it was scrolled.
-        LaunchedEffect(grid) { snapshotFlow { grid.isScrollInProgress }.collect { if (!it) fabOnScroll.showIfSteady() } }
-        Box(Modifier.nestedScroll(fabOnScroll)) {
-            ProfileList(page, padding, grid, proxies, select, ::menuOf, ::onProfileEvent)
-        }
-    }
-
-    // The connect button hides while the list scrolls down, so it never covers the last card, and comes back on the way
-    // up or when the list settles; only in a steady state, so it does not fight its own animation while connecting.
-    private val fabOnScroll = FabOnScroll()
-
-    private inner class FabOnScroll : NestedScrollConnection {
-        // The shell's button, from the screen on show: a screen kept under another leaves it alone.
-        private fun shell() = (activity as? MainActivity)?.takeIf { !select && it.currentScreen() === this@ConfigurationFragment }
-            ?.takeIf { DataStore.serviceState.let { state -> state == BaseService.State.Stopped || state == BaseService.State.Connected } }
-
-        override fun onPostScroll(consumed: Offset, available: Offset, source: NestedScrollSource): Offset {
-            shell()?.let { shell ->
-                // While the Apply bar shows, the button stays: the bar stands on it, and the list's end keeps clear of both.
-                if (consumed.y < -4 && shell.applyBarReach.value == 0) {
-                    shell.hideFab()
-                } else if (consumed.y > 4) {
-                    shell.showFab()
-                }
-            }
-            return Offset.Zero
-        }
-
-        fun showIfSteady() {
-            shell()?.showFab()
-        }
+        ProfileList(page, padding, grid, proxies, select, ::menuOf, ::onProfileEvent)
     }
 
     // The active profile sits in another group, or Favorites is open: its group opens. Else the list shows it, or goes

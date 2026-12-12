@@ -153,12 +153,12 @@ internal fun MainShell(shell: MainActivity, content: @Composable () -> Unit) {
         // swipe and the keys, and a swipe closes it.
         gesturesEnabled = drawer.isOpen,
     ) {
-        // Scrolls in the screens slide the stats bar away and back.
+        // The orb and the stats bar follow every destination's scroll.
         val room = shell.bottomRoom
         val scrolls = remember(room) {
             object : NestedScrollConnection {
                 override fun onPostScroll(consumed: Offset, available: Offset, source: NestedScrollSource): Offset {
-                    room.onScroll(consumed.y + available.y)
+                    room.onScroll(consumed.y, available.y)
                     return Offset.Zero
                 }
             }
