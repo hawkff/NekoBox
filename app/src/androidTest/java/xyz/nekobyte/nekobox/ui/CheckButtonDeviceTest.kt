@@ -119,6 +119,40 @@ class CheckButtonDeviceTest {
     }
 
     @Test
+    fun aShortLabelGrowsBackToTheWrappedRetryHeight() {
+        val checking = "Проверка…"
+        val retry = "Проверить снова"
+        val label = mutableStateOf("Проверить")
+        ActivityScenario.launch(StunActivity::class.java).use { scenario ->
+            scenario.onActivity {
+                it.setContent {
+                    CompositionLocalProvider(LocalDensity provides Density(LocalDensity.current.density, fontScale = 2f)) {
+                        NekoTheme { Box(Modifier.requiredWidth(360.dp)) { CheckButton(label.value == checking, label.value, R.drawable.ic_nat, { label.value = checking }) } }
+                    }
+                }
+            }
+            val initial = button().fetchSemanticsNode().size
+            button().performClick()
+            compose.waitForIdle()
+            val circle = button().assert(hasContentDescription(checking)).fetchSemanticsNode().size
+            compose.mainClock.autoAdvance = false
+            try {
+                compose.runOnIdle { label.value = retry }
+                compose.mainClock.advanceTimeBy(128)
+                val growing = button().assert(hasContentDescription(retry)).fetchSemanticsNode().size
+                compose.mainClock.advanceTimeBy(300)
+                val expanded = button().assert(hasText(retry)).fetchSemanticsNode().size
+                assertTrue(expanded.height > initial.height)
+                val progress = (growing.width - circle.width).toFloat() / (expanded.width - circle.width)
+                assertTrue(progress > 0f && progress < 1f)
+                assertEquals(circle.height + (expanded.height - circle.height) * progress, growing.height.toFloat(), 1.5f)
+            } finally {
+                compose.mainClock.autoAdvance = true
+            }
+        }
+    }
+
+    @Test
     fun theCapsuleDrawsInWhileTheCheckRunsAndGrowsBack() {
         val release = CountDownLatch(1)
         NatTest.stun = {

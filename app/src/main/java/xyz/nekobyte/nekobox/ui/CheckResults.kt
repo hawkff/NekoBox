@@ -43,6 +43,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
@@ -51,6 +52,7 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
@@ -157,16 +159,11 @@ fun CheckButton(running: Boolean, label: String, @DrawableRes icon: Int, onClick
     val view = LocalView.current
     BoxWithConstraints(modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
         val capsule = min(maxWidth * 0.75f, 400.dp)
-        // The label leaves before the shrink starts. Keep its full height for the trip to the circle and back.
+        // Only the shrink needs the old label's height: the retry label may wrap differently.
         val density = LocalDensity.current
         var capsuleHeight by remember { mutableStateOf(HEIGHT) }
-        val height = if (!running && round == 0f) {
-            Modifier.heightIn(min = HEIGHT).onSizeChanged { capsuleHeight = with(density) { it.height.toDp() } }
-        } else {
-            Modifier.height(lerp(capsuleHeight, HEIGHT, round))
-        }
         Box(
-            Modifier.width(lerp(capsule, HEIGHT, round)).then(height)
+            Modifier.width(lerp(capsule, HEIGHT, round)).heightIn(min = if (running) lerp(capsuleHeight, HEIGHT, round) else HEIGHT)
                 .graphicsLayer {
                     scaleX = squeeze
                     scaleY = squeeze
@@ -189,8 +186,21 @@ fun CheckButton(running: Boolean, label: String, @DrawableRes icon: Int, onClick
                 // The ring once the capsule is round, the label once it is a capsule again.
                 if (running && round == 1f) {
                     CircularProgressIndicator(Modifier.size(24.dp), LocalContentColor.current, 3.dp)
-                } else if (!running && round == 0f) {
-                    Row(Modifier.padding(start = 24.dp, top = 8.dp, end = 28.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                } else if (!running) {
+                    // Measure the incoming row at its final width, but don't place it until the capsule is open.
+                    val reveal = if (round == 0f) {
+                        Modifier
+                    } else {
+                        Modifier.clearAndSetSemantics {}.layout { measurable, constraints ->
+                            val row = measurable.measure(constraints.copy(maxWidth = capsule.roundToPx()))
+                            layout(constraints.maxWidth, lerp(row.height.toDp(), HEIGHT, round).roundToPx()) {}
+                        }
+                    }
+                    Row(
+                        reveal.heightIn(min = HEIGHT).onSizeChanged { capsuleHeight = with(density) { it.height.toDp() } }
+                            .padding(start = 24.dp, top = 8.dp, end = 28.dp, bottom = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
                         Icon(painterResource(icon), null, Modifier.size(18.dp))
                         Spacer(Modifier.width(10.dp))
                         Text(label, style = MaterialTheme.typography.labelLarge.copy(fontSize = 16.sp), textAlign = TextAlign.Center)
