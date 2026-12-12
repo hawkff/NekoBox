@@ -195,7 +195,10 @@ class ImportPreviewDeviceTest {
         val subscriptionName = "queued-subscription-$mark"
         fun send(link: String) = context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(link), context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
         fun previews() = onMain { Stage.values().filter { it != Stage.DESTROYED }.flatMap { ActivityLifecycleMonitorRegistry.getInstance().getActivitiesInStage(it) }.filterIsInstance<ImportPreviewActivity>().distinct() }
-        fun awaitRow(name: String) = compose.waitUntil(20_000) { compose.onAllNodes(hasTestTag(IMPORT_ROW) and hasText(name)).fetchSemanticsNodes().isNotEmpty() }
+        fun awaitRow(name: String, after: Activity? = null) {
+            await("the preview of $name") { resumed().let { it is ImportPreviewActivity && it !== after } }
+            compose.waitUntil(20_000) { compose.onAllNodes(hasTestTag(IMPORT_ROW) and hasText(name)).fetchSemanticsNodes(atLeastOneRootRequired = false).isNotEmpty() }
+        }
         ActivityScenario.launch(MainActivity::class.java).use { scenario ->
             settle()
             send("sn://subscription?url=${Uri.encode("https://sub.example.invalid/$mark")}&name=${Uri.encode(subscriptionName)}")
@@ -205,14 +208,14 @@ class ImportPreviewDeviceTest {
             settle()
             assertTrue(previews().isEmpty())
             answer(cancel = true)
-            awaitPreview()
             awaitRow("first-$mark")
             settle()
             assertEquals(1, previews().size)
             assertTrue(compose.onAllNodes(hasTestTag(IMPORT_ROW) and hasText("second-$mark")).fetchSemanticsNodes().isEmpty())
             // Closed, the first preview lets the second open.
+            val first = resumed()
             instrumentation.sendKeyDownUpSync(KeyEvent.KEYCODE_BACK)
-            awaitRow("second-$mark")
+            awaitRow("second-$mark", after = first)
             // The first one, closed, ends; only the second stays.
             await("one preview") { previews().size == 1 }
             compose.onNodeWithTag(IMPORT_CONFIRM).performClick()

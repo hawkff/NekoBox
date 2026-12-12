@@ -4,8 +4,10 @@ import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
 import android.view.View
+import androidx.core.view.HapticFeedbackConstantsCompat
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -61,15 +63,42 @@ class OrbRingTest {
     }
 
     @Test
-    fun aStillOrbStartsNoAnimation_andStoppingShowsTheDiskHalfwayBack() {
-        // A connected orb shown still does not sparkle: no animator may start off the main thread.
-        orb.still(State.Connected)
-        shows(1f, 1f, 1f, 1f, 0.15f)
-        assertEquals(-1f, orb.burst, 0f)
-        orb.still(State.Stopping)
-        shows(0.5f, 0.15f, 0f, 0f, 0f)
-        orb.still(State.Stopped)
-        shows(0f, 0f, 0f, 0f, 0f)
+    fun theWidgetKeepsItsStillRingInEveryState() {
+        // A widget can draw off the main thread: no animator may start here.
+        for (state in State.entries) {
+            orb.still(state)
+            when (state) {
+                State.Connecting -> shows(1f, 0.35f, 0f, 0f, 1f)
+                State.Connected -> shows(1f, 1f, 1f, 1f, 0.15f)
+                State.Stopping -> shows(0.5f, 0.15f, 0f, 0f, 0f)
+                else -> shows(0f, 0f, 0f, 0f, 0f)
+            }
+            assertEquals(0f, orb.trailAlpha, 0f)
+            assertEquals(-1f, orb.burst, 0f)
+        }
+    }
+
+    @Test
+    fun feedbackDistinguishesARealFailureFromStoppingOrBinding() {
+        val feedback = ConnectionFeedback()
+        assertEquals(HapticFeedbackConstantsCompat.CLOCK_TICK, feedback.onState(State.Stopped, State.Connecting))
+        assertEquals(HapticFeedbackConstantsCompat.CONFIRM, feedback.onState(State.Connecting, State.Connected))
+        assertEquals(HapticFeedbackConstantsCompat.REJECT, feedback.onState(State.Stopping, State.Stopped, "failed"))
+        assertEquals(HapticFeedbackConstantsCompat.REJECT, feedback.onState(State.Stopping, State.Connecting, "blocked"))
+        assertNull(feedback.onState(State.Connecting, State.Connecting))
+        assertNull(feedback.onState(State.Stopping, State.Stopped))
+        assertNull(feedback.onState(State.Idle, State.Connected))
+    }
+
+    @Test
+    fun consecutiveReportsOfTheSameFailureRejectOnlyOnce() {
+        val feedback = ConnectionFeedback()
+        val reject = HapticFeedbackConstantsCompat.REJECT
+        assertEquals(reject, feedback.onState(State.Stopping, State.Stopped, "failed"))
+        assertNull(feedback.onState(State.Stopped, State.Stopped, "failed"))
+        assertEquals(reject, feedback.onState(State.Stopped, State.Stopped, "different"))
+        assertNull(feedback.onState(State.Stopped, State.Stopped))
+        assertEquals(reject, feedback.onState(State.Stopped, State.Stopped, "different"))
     }
 
     @Test
