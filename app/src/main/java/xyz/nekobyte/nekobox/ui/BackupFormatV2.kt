@@ -11,6 +11,7 @@ import xyz.nekobyte.nekobox.database.preference.KeyValuePair
 import xyz.nekobyte.nekobox.fmt.ArchivedBean
 import xyz.nekobyte.nekobox.fmt.KryoConverters
 import xyz.nekobyte.nekobox.fmt.tailcat.TailcatBean
+import xyz.nekobyte.nekobox.utils.Theme
 import java.util.Base64
 
 internal object BackupFormatV2 {
@@ -67,6 +68,8 @@ internal object BackupFormatV2 {
 
     fun sanitizeSettings(settings: List<KeyValuePair>) = settings.filterNot { it.key in DEVICE_ONLY }
         .onEach { it.validateValue() }
+        // A retired theme comes in as the theme it applies now.
+        .onEach { row -> if (row.key == Key.APP_THEME) row.long?.let { row.put(Theme.current(it.toInt()).toLong()) } }
 
     fun encodeProfile(profile: ProxyEntity): JSONObject = JSONObject().apply {
         put("id", profile.id)

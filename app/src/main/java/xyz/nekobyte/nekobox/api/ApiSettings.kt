@@ -124,6 +124,9 @@ internal class ApiSettings(private val context: Context, private val serviceStat
             when {
                 settings.getValue(key).type == "boolean" -> store.putBoolean(key, changes.getBoolean(key))
 
+                // A retired id is stored as the theme it applies.
+                key == Key.APP_THEME -> store.putInt(key, Theme.current(changes.getInt(key)))
+
                 settings.getValue(key).type == "integer" -> store.putInt(key, changes.getInt(key))
 
                 // Not between the Split tunneling screen's read and write of the list.

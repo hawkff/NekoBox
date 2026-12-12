@@ -478,6 +478,12 @@ class AppApiTest {
         error("invalid_parameters", "settings.set", params("values" to params(Key.APP_THEME to Theme.LAST + 1)))
         assertTrue(objectResult("settings.set", params("values" to params(Key.APP_THEME to Theme.AMOLED))).getBoolean("restartRequired"))
         assertEquals(Theme.AMOLED, DataStore.appTheme)
+        // A retired id is taken and stored as the theme it applies.
+        objectResult("settings.set", params("values" to params(Key.APP_THEME to Theme.RETIRED_ACCENTS.first)))
+        assertEquals(Theme.DYNAMIC, objectResult("settings.get").getInt(Key.APP_THEME))
+        assertEquals(Theme.DYNAMIC, DataStore.configurationStore.getInt(Key.APP_THEME))
+        objectResult("settings.set", params("values" to params(Key.APP_THEME to Theme.RETIRED_DRACULA)))
+        assertEquals(Theme.DRACULA_M3, objectResult("settings.get").getInt(Key.APP_THEME))
         assertTrue(objectResult("settings.set", params("values" to params(Key.MATERIAL_YOU to true))).getBoolean("restartRequired"))
         // The glass style takes only what its pickers offer.
         error("invalid_parameters", "settings.set", params("values" to params(Key.GLASS_OPACITY to "33")))

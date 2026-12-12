@@ -19,7 +19,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
@@ -32,14 +31,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.colorResource
-import androidx.compose.ui.res.integerArrayResource
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.KeyboardType
-import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import xyz.nekobyte.nekobox.R
 import xyz.nekobyte.nekobox.database.DataStore
@@ -47,26 +40,16 @@ import xyz.nekobyte.nekobox.ui.compose.DialogButton
 import xyz.nekobyte.nekobox.ui.compose.NekoDialog
 import xyz.nekobyte.nekobox.utils.Theme
 
-/**
- * The theme picker of Settings: the named themes, each by its swatch, then the legacy single colors, which open as a
- * grid. [onPick] gets the theme id picked.
- */
+/** The theme picker of Settings: the named themes, each by its swatch. [onPick] gets the theme id picked. */
 @Composable
 internal fun ThemeDialog(title: String, onDismiss: () -> Unit, onPick: (Int) -> Unit) {
-    var classic by rememberSaveable { mutableStateOf(false) }
-    if (classic) return ClassicColorsDialog(onDismiss, onPick)
     NekoDialog(onDismiss, title, { DialogButton(stringResource(android.R.string.cancel), onClick = onDismiss) }) {
         LazyColumn {
             items(Theme.MODERN_THEMES) { info ->
                 ThemeRow(stringResource(info.nameRes), {
                     onDismiss()
                     onPick(info.id)
-                }) { Swatch(colorResource(info.previewColor), info.ringColor.takeIf { it != 0 }?.let { colorResource(it) }, 28.dp) }
-            }
-            item {
-                ThemeRow(stringResource(R.string.theme_classic_colors), { classic = true }) {
-                    Icon(painterResource(R.drawable.ic_palette), null, Modifier.size(28.dp), MaterialTheme.colorScheme.onSurface)
-                }
+                }) { Swatch(colorResource(info.previewColor), info.ringColor.takeIf { it != 0 }?.let { colorResource(it) }) }
             }
         }
     }
@@ -90,35 +73,8 @@ private fun ThemeRow(name: String, onClick: () -> Unit, content: @Composable () 
  * its canvas with a thin [ring] in its accent.
  */
 @Composable
-private fun Swatch(color: Color, ring: Color?, size: Dp) {
-    Box(Modifier.size(size).background(color, CircleShape).then(if (ring != null) Modifier.border(2.dp, ring, CircleShape) else Modifier))
-}
-
-/** The legacy single-color themes, four to a row; those offered by name above, and the old Dracula id, are left out. */
-@Composable
-private fun ClassicColorsDialog(onDismiss: () -> Unit, onPick: (Int) -> Unit) {
-    val named = Theme.MODERN_THEMES.map { it.id }.toSet()
-    // Swatch i is theme id i + 1 (Theme.kt).
-    val themes = integerArrayResource(R.array.material_colors).withIndex().map { (index, color) -> index + 1 to color }
-        .filter { (id, _) -> id != Theme.DRACULA && id !in named }
-    NekoDialog(onDismiss, stringResource(R.string.theme_classic_colors), { DialogButton(stringResource(android.R.string.cancel), onClick = onDismiss) }) {
-        Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
-            for (row in themes.chunked(4)) {
-                Row {
-                    for ((id, color) in row) {
-                        val name = stringResource(R.string.theme_classic_color_swatch, id)
-                        Box(
-                            Modifier.size(64.dp).semantics { contentDescription = name }.clickable(role = Role.Button) {
-                                onDismiss()
-                                onPick(id)
-                            },
-                            contentAlignment = Alignment.Center,
-                        ) { Swatch(Color(color), null, 48.dp) }
-                    }
-                }
-            }
-        }
-    }
+private fun Swatch(color: Color, ring: Color?) {
+    Box(Modifier.size(28.dp).background(color, CircleShape).then(if (ring != null) Modifier.border(2.dp, ring, CircleShape) else Modifier))
 }
 
 /** The connection test: its URL, how many profiles it tests at once and how long it waits for each. */

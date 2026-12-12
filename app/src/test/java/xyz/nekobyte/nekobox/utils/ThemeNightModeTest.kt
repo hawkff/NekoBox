@@ -14,7 +14,9 @@ class ThemeNightModeTest {
                 assertEquals("theme $theme, setting $setting", AppCompatDelegate.MODE_NIGHT_YES, Theme.nightMode(theme, setting))
             }
         }
-        assertEquals(AppCompatDelegate.MODE_NIGHT_NO, Theme.nightMode(Theme.BLUE, 2))
+        assertEquals(AppCompatDelegate.MODE_NIGHT_NO, Theme.nightMode(Theme.DYNAMIC, 2))
+        // A retired color reads as Dynamic, so the night setting still decides.
+        assertEquals(AppCompatDelegate.MODE_NIGHT_NO, Theme.nightMode(Theme.RETIRED_ACCENTS.first, 2))
         assertEquals(AppCompatDelegate.MODE_NIGHT_FOLLOW_SYSTEM, Theme.nightMode(Theme.DYNAMIC, 0))
     }
 
@@ -22,7 +24,8 @@ class ThemeNightModeTest {
     fun anUnsetThemeIsTheDarkOnlyDefault() {
         assertTrue(Theme.darkOnly(0))
         assertTrue(Theme.darkOnly(Theme.DARK_HIGH_CONTRAST))
-        assertFalse(Theme.darkOnly(Theme.BLUE))
+        assertFalse(Theme.darkOnly(Theme.RETIRED_ACCENTS.last))
+        assertTrue(Theme.darkOnly(Theme.RETIRED_DRACULA))
         assertFalse(Theme.darkOnly(Theme.DYNAMIC))
         assertTrue(Theme.darkOnly(Theme.AMOLED))
         // An id from a newer app reads as the default.

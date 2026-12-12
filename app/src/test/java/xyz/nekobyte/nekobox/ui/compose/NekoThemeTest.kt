@@ -49,24 +49,24 @@ class NekoThemeTest {
     }
 
     @Test
-    fun everyPaletteByDay() = (0..Theme.LAST).forEach(::assertMatches)
+    fun everyPaletteByDay() = (Theme.DYNAMIC..Theme.LAST).forEach(::assertMatches)
 
     @Test
     @Config(qualifiers = "night")
-    fun everyPaletteAtNight() = (0..Theme.LAST).forEach(::assertMatches)
+    fun everyPaletteAtNight() = (Theme.DYNAMIC..Theme.LAST).forEach(::assertMatches)
 
     @Test
     @Config(qualifiers = "night")
     fun everyPaletteWithMaterialYou() {
         DataStore.materialYou = true
-        (0..Theme.LAST).forEach(::assertMatches)
+        (Theme.DYNAMIC..Theme.LAST).forEach(::assertMatches)
     }
 
     @Test
     @Config(sdk = [30])
     fun everyPaletteWithoutDynamicColor() {
         DataStore.materialYou = true
-        (0..Theme.LAST).forEach(::assertMatches)
+        (Theme.DYNAMIC..Theme.LAST).forEach(::assertMatches)
     }
 
     @Test

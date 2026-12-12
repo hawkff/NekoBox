@@ -20,6 +20,7 @@ import xyz.nekobyte.nekobox.fmt.ArchivedBean
 import xyz.nekobyte.nekobox.fmt.KryoConverters
 import xyz.nekobyte.nekobox.fmt.socks.SOCKSBean
 import xyz.nekobyte.nekobox.fmt.trojan.TrojanBean
+import xyz.nekobyte.nekobox.utils.Theme
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35], application = android.app.Application::class)
@@ -334,6 +335,23 @@ class BackupFormatV2Test {
         assertEquals(
             listOf("ordinary"),
             BackupFormatV2.decodeSettings(craftedV2).map { it.key },
+        )
+    }
+
+    @Test
+    @Suppress("DEPRECATION")
+    fun settingsImport_takesARetiredThemeAsTheThemeItApplies() {
+        // A v1 backup holds the theme as an int, a v2 one as a long; another key with the same value stays.
+        val imported = listOf(
+            KeyValuePair(Key.APP_THEME).put(Theme.RETIRED_ACCENTS.last),
+            KeyValuePair(Key.APP_THEME).put(Theme.RETIRED_DRACULA.toLong()),
+            KeyValuePair(Key.APP_THEME).put(Theme.NORD.toLong()),
+            KeyValuePair("ordinary").put(Theme.RETIRED_ACCENTS.last.toLong()),
+        )
+
+        assertEquals(
+            listOf(Theme.DYNAMIC, Theme.DRACULA_M3, Theme.NORD, Theme.RETIRED_ACCENTS.last).map(Int::toLong),
+            BackupFormatV2.sanitizeSettings(imported).map { it.long },
         )
     }
 }

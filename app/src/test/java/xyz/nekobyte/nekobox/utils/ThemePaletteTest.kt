@@ -31,18 +31,6 @@ class ThemePaletteTest {
 
     @Test
     @Config(qualifiers = "night")
-    fun blackFabIconsStandOutAtNight() {
-        assertTrue(fabContrast(Theme.BLACK) >= 4.5)
-    }
-
-    @Test
-    @Config(qualifiers = "notnight")
-    fun blackFabIconsStandOutByDay() {
-        assertTrue(fabContrast(Theme.BLACK) >= 4.5)
-    }
-
-    @Test
-    @Config(qualifiers = "night")
     fun amoledCanvasIsPureBlack() {
         val context = themed(Theme.AMOLED)
         for (attr in intArrayOf(android.R.attr.windowBackground, android.R.attr.colorBackground, com.google.android.material.R.attr.colorSurface, R.attr.appBarBackgroundColor)) {

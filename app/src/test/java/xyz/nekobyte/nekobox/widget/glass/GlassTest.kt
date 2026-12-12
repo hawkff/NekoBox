@@ -79,7 +79,7 @@ class GlassTest {
             assertEquals((0.24f * 0.5f * 255).toInt(), alpha(amoled, 25))
             assertEquals((0.24f * 1.5f * 255).toInt(), alpha(amoled, 75))
             assertEquals((0.24f * 2 * 255).toInt(), alpha(amoled, 100))
-            assertTrue(alpha(R.style.ThemeOverlay_NekoBox_Palette_Pink, 100) < 0xFF)
+            assertTrue(alpha(R.style.ThemeOverlay_NekoBox_Palette_Dynamic, 100) < 0xFF)
         } finally {
             Glass.setStyle(activity.resources, "${Glass.DEFAULT_OPACITY}", "${Glass.DEFAULT_BLUR_DP}")
         }

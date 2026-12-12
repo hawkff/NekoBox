@@ -29,6 +29,7 @@ import xyz.nekobyte.nekobox.ktx.long
 import xyz.nekobyte.nekobox.ktx.parsePort
 import xyz.nekobyte.nekobox.ktx.string
 import xyz.nekobyte.nekobox.ktx.stringToInt
+import xyz.nekobyte.nekobox.utils.Theme
 import xyz.nekobyte.nekobox.widget.glass.Glass
 
 // Default exclusion patterns for the system HTTP proxy (appendHttpProxy).
@@ -340,7 +341,10 @@ object DataStore : OnPreferenceDataStoreChangeListener {
 
     //
 
-    var appTheme by configurationStore.int(Key.APP_THEME)
+    // As the theme it applies: a retired id reads, and is written, as its successor.
+    var appTheme: Int
+        get() = Theme.current(configurationStore.getInt(Key.APP_THEME, 0))
+        set(value) = configurationStore.putInt(Key.APP_THEME, Theme.current(value))
     var nightTheme by configurationStore.stringToInt(Key.NIGHT_THEME)
     var liquidGlass by configurationStore.boolean(Key.LIQUID_GLASS)
 

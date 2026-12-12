@@ -606,8 +606,6 @@
     <string name="theme_monokai">Monokai</string>
     <string name="theme_ayu">Ayu</string>
     <string name="theme_catppuccin">Catppuccin</string>
-    <string name="theme_classic_colors">Старые цвета…</string>
-    <string name="theme_classic_color_swatch">Цветовая тема %1$d</string>
     <string name="require_proxy_in_vpn">Локальный прокси в режиме VPN</string>
     <string name="require_proxy_in_vpn_sum">Порт SOCKS/HTTP остаётся открытым в режиме VPN. Другие приложения на этом устройстве могут им пользоваться.</string>
     <string name="proxy_mode_inbound_auth">Авторизация локального прокси в режиме прокси</string>
@@ -1301,7 +1299,7 @@
     <string name="widget_chip_connect">Подключиться к %s</string>
     <string name="widget_chip_selected">%s, выбран</string>
     <string name="material_you">Цвета Material You</string>
-    <string name="material_you_summary">Акценты берутся из обоев. Старые цвета выглядят как «Динамическая».</string>
+    <string name="material_you_summary">Акценты берутся из обоев.</string>
     <string name="material_you_dynamic">Динамическая тема всегда берёт цвета из обоев</string>
     <string name="widget_material_you">Цвета Material You для виджетов</string>
     <string name="widget_material_you_summary">Виджеты берут цвета из обоев</string>

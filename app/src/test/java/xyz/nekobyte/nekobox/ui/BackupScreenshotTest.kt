@@ -86,11 +86,11 @@ class BackupScreenshotTest {
 
     @Test
     @Config(qualifiers = "w411dp-h891dp-notnight-xxhdpi")
-    fun pinkByDay() = shoot("pink-day", Theme.PINK)
+    fun dynamicByDay() = shoot("dynamic-day", Theme.DYNAMIC)
 
     @Test
     @Config(qualifiers = "w411dp-h891dp-notnight-xxhdpi", fontScale = 1.3f)
-    fun pinkByDayLargeText() = shoot("pink-day-font1.3", Theme.PINK)
+    fun dynamicByDayLargeText() = shoot("dynamic-day-font1.3", Theme.DYNAMIC)
 
     @Test
     fun nordWithMaterialYou() {
