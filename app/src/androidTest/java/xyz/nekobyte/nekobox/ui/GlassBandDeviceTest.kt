@@ -12,8 +12,14 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.platform.LocalContext
@@ -38,11 +44,13 @@ import xyz.nekobyte.nekobox.ui.compose.glassPane
 import xyz.nekobyte.nekobox.ui.compose.rememberGlassHost
 import xyz.nekobyte.nekobox.widget.glass.Glass
 import kotlin.math.abs
+import kotlin.math.roundToInt
 
 /**
  * Live glass's band (glassBand) and the panes in it, drawn through the band's one layer, over content of one color: the
  * band shows the frost under the canvas, fading from the screen edge's tint to the solid part's and then out past it,
  * as the band's own layer masked with a gradient drew it; a pane in the band shows the frost under its own tint alone.
+ * Over stripes, a pane in the band shows them bent at its rim and straight in its middle, at rest and pressed.
  */
 @RunWith(AndroidJUnit4::class)
 class GlassBandDeviceTest {
@@ -98,6 +106,71 @@ class GlassBandDeviceTest {
         assertNear("the pane", over(CONTENT, glass.tint, glass.tint.alpha), shot, (44 * density).toInt(), (30 * density).toInt())
     }
 
+    @Test
+    fun aPaneInTheBandBendsTheContentAtItsRimAtRestAndPressed() {
+        assumeTrue("live glass runs from Android 13", Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU)
+        Glass.enabled = true
+        // No blur: the frost is the content itself, so where the pane bends it shows.
+        Glass.setStyle(context.resources, "${Glass.DEFAULT_OPACITY}", "0")
+        val density = context.resources.displayMetrics.density
+        val stripe = (2 * density).roundToInt()
+        var press by mutableFloatStateOf(0f)
+        compose.setContent {
+            CompositionLocalProvider(LocalContext provides context) {
+                val glass = rememberGlassHost()!!
+                val band = remember(glass) { glass.withBandPanes() }
+                Box(Modifier.size(200.dp, 300.dp).testTag(ROOT)) {
+                    // Upright stripes, whole pixels wide: the pane's rim bends them sideways.
+                    Box(
+                        Modifier.fillMaxSize().glassContent(glass, reach = 100.dp).drawBehind {
+                            var x = 0
+                            while (x < size.width) {
+                                drawRect(stripeColor(x / stripe), Offset(x.toFloat(), 0f), Size(stripe.toFloat(), size.height))
+                                x += stripe
+                            }
+                        },
+                    )
+                    Box(Modifier.fillMaxWidth().height(100.dp).glassBand(band, solid = 60.dp)) {
+                        Box(Modifier.offset(20.dp, 6.dp).size(48.dp).glassPane(band, CircleShape) { press })
+                    }
+                }
+            }
+        }
+        for (pressed in listOf(0f, 1f)) {
+            press = pressed
+            compose.waitForIdle()
+            val shot = compose.onNodeWithTag(ROOT).captureToImage().asAndroidBitmap()
+            // Swelled as pressed: its radius and bezel (glass_bezel, 14 dp) grow by a tenth.
+            val swell = 1f + 0.1f * pressed
+            val radius = 24 * density * swell
+            val bezel = 14 * density * swell
+            val centerX = 44 * density
+            val y = (30 * density).toInt()
+            fun stripeAt(x: Int) = (x / stripe) % 2
+            // How each stripe shows through the pane (its tint, and the press's light), read in its middle.
+            val inside = (centerX - radius + bezel + 2 * density).toInt()..(centerX + radius - bezel - 2 * density).toInt()
+            val shown = (0..1).map { s -> Color(shot.getPixel(inside.first { stripeAt(it) == s && stripeAt(it - 1) == s && stripeAt(it + 1) == s }, y)) }
+
+            // Which stripe a pixel shows, when it shows one whole.
+            fun shownStripe(x: Int): Int? {
+                val actual = Color(shot.getPixel(x, y))
+                return (0..1).firstOrNull { s -> distance(actual, shown[s]) * 255 <= 12f }
+            }
+            val middle = inside.mapNotNull { x -> shownStripe(x)?.let { it == stripeAt(x) } }
+            assertTrue("pressed $pressed: too few readable pixels in the middle", middle.size >= 10)
+            assertTrue("pressed $pressed: the pane's middle is bent", middle.all { it })
+            // The bezel's outer part, clear of the rim's hairline: the content comes from further in.
+            val rim = (2 * density).toInt()..(9 * density).toInt()
+            val xs = rim.map { (centerX - radius + it).toInt() } + rim.map { (centerX + radius - it).toInt() }
+            val bent = xs.count { x -> shownStripe(x).let { it != null && it != stripeAt(x) } }
+            assertTrue("pressed $pressed: the rim shows the stripes unbent ($bent of ${xs.size} moved)", bent >= 4)
+        }
+    }
+
+    private fun stripeColor(index: Int) = if (index % 2 == 0) STRIPE_A else STRIPE_B
+
+    private fun distance(a: Color, b: Color) = maxOf(abs(a.red - b.red), abs(a.green - b.green), abs(a.blue - b.blue))
+
     // [color] at [alpha] over [under], both opaque.
     private fun over(under: Color, color: Color, alpha: Float) = Color(
         under.red + (color.red - under.red) * alpha,
@@ -114,6 +187,8 @@ class GlassBandDeviceTest {
     private companion object {
         const val ROOT = "glass_band_root"
         val CONTENT = Color(0xFF3366CC)
+        val STRIPE_A = Color(0xFF202020)
+        val STRIPE_B = Color(0xFFF0E000)
 
         // NekoGlass's band tints over frosted content (LIVE_BAND_EDGE, LIVE_BAND_SOLID).
         const val LIVE_EDGE = 0.62f
