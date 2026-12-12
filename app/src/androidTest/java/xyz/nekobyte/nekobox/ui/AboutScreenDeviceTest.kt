@@ -140,14 +140,6 @@ class AboutScreenDeviceTest {
         scenario.onActivity { assertTrue("Back goes Home", it.currentScreen() is ConfigurationFragment) }
     }
 
-    // The orb waits for a pause in scrolling before growing back; Compose can be idle during that pause.
-    private fun awaitOrb() {
-        compose.waitUntil(2_000) {
-            val orb = compose.onNodeWithTag(ORB, useUnmergedTree = true).fetchSemanticsNode()
-            orb.size.height > 0 && orb.boundsInWindow.height >= orb.size.height - 1f
-        }
-    }
-
     @Test
     fun thePageEndsAboveTheConnectButton() {
         DataStore.showBottomBar = true
@@ -155,7 +147,7 @@ class AboutScreenDeviceTest {
             compose.onNodeWithTag(ABOUT_PAGE).performTouchInput { repeat(3) { swipeUp() } }
             compose.waitForIdle()
             instrumentation.waitForIdleSync()
-            awaitOrb()
+            compose.awaitOrb()
             compose.onNodeWithTag(ABOUT_CAT).assertIsDisplayed()
             val cat = compose.onNodeWithTag(ABOUT_CAT).fetchSemanticsNode().boundsInWindow
             scenario.onActivity {
@@ -238,7 +230,7 @@ class AboutScreenDeviceTest {
                 // Faked, the connected state does not let the bar hide on scroll: it stays while the page goes to its end.
                 compose.onNodeWithTag(ABOUT_PAGE).performTouchInput { repeat(3) { swipeUp() } }
                 compose.waitForIdle()
-                awaitOrb()
+                compose.awaitOrb()
                 compose.onNodeWithTag(ABOUT_CAT).assertIsDisplayed()
                 val cat = compose.onNodeWithTag(ABOUT_CAT).fetchSemanticsNode().boundsInWindow
                 scenario.onActivity { assertTrue("the stats bar shows", !it.bottomRoom.statsHidden && it.bottomRoom.statsSlide == 0f) }
@@ -280,7 +272,7 @@ class AboutScreenDeviceTest {
                         compose.onNodeWithTag(ABOUT_PAGE).performTouchInput { swipeUp() }
                         compose.waitForIdle()
                         instrumentation.waitForIdleSync()
-                        awaitOrb()
+                        compose.awaitOrb()
                         // The page moved up beneath the floating bar, which stays.
                         val after = compose.onNodeWithText(name).fetchSemanticsNode().boundsInWindow
                         assertTrue("the title moved from ${before.top} to ${after.top}, under the bar ending at ${bar.bottom}", after.top < before.top && after.top < bar.bottom)
