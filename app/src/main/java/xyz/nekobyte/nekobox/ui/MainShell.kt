@@ -42,6 +42,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.State
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
@@ -258,9 +259,26 @@ internal fun Destinations(shell: MainActivity) {
     )
 }
 
-private fun forward(from: Any, to: Any, rtl: Boolean) = if ((to as Destination).parent == from) slide(rtl, back = false) else fadeThrough()
+/**
+ * Whether the screen of this NavDisplay entry is on its way out and its fade has brought it to nothing: the fade's
+ * alpha as the transition animates it, also when a second Back hands an unfinished fade on.
+ */
+@Composable
+internal fun rememberFadedOut(): State<Boolean> {
+    val visibility = LocalNavAnimatedContentScope.current.transition
+    return remember(visibility) {
+        derivedStateOf {
+            // shortcut: found by Compose's label for its built-in fade; were it renamed, the screen just draws on as before.
+            visibility.targetState == EnterExitState.PostExit && visibility.animations.any { it.label == BUILT_IN_FADE && it.value == 0f }
+        }
+    }
+}
 
-private fun backward(from: Any, to: Any, rtl: Boolean) = if ((from as Destination).parent == to) slide(rtl, back = true) else fadeThrough()
+private const val BUILT_IN_FADE = "Built-in alpha"
+
+internal fun forward(from: Any, to: Any, rtl: Boolean) = if ((to as Destination).parent == from) slide(rtl, back = false) else fadeThrough()
+
+internal fun backward(from: Any, to: Any, rtl: Boolean) = if ((from as Destination).parent == to) slide(rtl, back = true) else fadeThrough()
 
 // The last screen goes quickly, then the next one fades in, settling from slightly small.
 private fun fadeThrough(): ContentTransform = (
@@ -288,8 +306,7 @@ private fun DestinationFragment(shell: MainActivity, destination: Destination) {
     val copy = remember(screen?.view, container) { screen?.view?.findViewById<GlassBackdropFrameLayout>(R.id.glass_content)?.let { contentOnly(it, container) } }
     // On its way out, faded out before the next screen is in: not drawn from then on, where its glass would still be
     // rendered on every frame the next one moves the frost. Back, or a Back gesture let go of, brings it back drawn.
-    val visibility = LocalNavAnimatedContentScope.current.transition
-    val faded = remember(visibility) { derivedStateOf { visibility.targetState == EnterExitState.PostExit && visibility.playTimeNanos >= visibility.totalDurationNanos } }
+    val faded = rememberFadedOut()
     CompositionLocalProvider(LocalGlassHost provides glass) {
         AndroidView(
             { context ->

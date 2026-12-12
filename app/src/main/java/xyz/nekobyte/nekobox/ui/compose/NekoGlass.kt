@@ -381,11 +381,14 @@ private class GlassSheetNode(var frost: GlassFrost, var tint: Color, var rim: Dr
         invalidateDraw()
     }
 
+    // All within the sheet's bounds, as its glass: a Back gesture stretches the sheet's items, not past its rim.
     override fun ContentDrawScope.draw() {
-        clipRect { with(frost) { drawBackdrop(this@draw, coordinates, null) } }
-        drawRect(tint)
-        drawContent()
-        rim()
+        clipRect {
+            with(frost) { drawBackdrop(this@draw, coordinates, null) }
+            drawRect(tint)
+            this@draw.drawContent()
+            rim()
+        }
     }
 }
 
