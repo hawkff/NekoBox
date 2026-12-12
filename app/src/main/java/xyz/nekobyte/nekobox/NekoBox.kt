@@ -104,6 +104,7 @@ class NekoBox :
                     if (DataStore.configurationStore.getBoolean(Key.KILL_SWITCH) == null) {
                         DataStore.killSwitch = ProfileDatabase.groupDao.allGroups().isEmpty()
                     }
+                    Theme.migrateStoredTheme()
                 } catch (t: Throwable) {
                     primeError[0] = t
                 }

@@ -96,7 +96,10 @@ internal class ApiSettings(private val context: Context, private val serviceStat
                     key,
                     when (setting.type) {
                         "boolean" -> store.getBoolean(key, setting.default as Boolean)
-                        "integer" -> store.getInt(key, setting.default as Int)
+
+                        // The theme it applies: unset, a retired or an unknown id read as their theme.
+                        "integer" -> if (key == Key.APP_THEME) DataStore.appTheme else store.getInt(key, setting.default as Int)
+
                         else -> store.getString(key, setting.default as String)
                     },
                 )
@@ -123,6 +126,9 @@ internal class ApiSettings(private val context: Context, private val serviceStat
             if (key == Key.GROUP_LAYOUT_MODE) return@forEach withContext(DataStore.layoutChanges) { DataStore.setTabsLayout(changes.getString(key).toInt()) }
             when {
                 settings.getValue(key).type == "boolean" -> store.putBoolean(key, changes.getBoolean(key))
+
+                // A retired id is stored as the theme it applies.
+                key == Key.APP_THEME -> store.putInt(key, Theme.current(changes.getInt(key)))
 
                 settings.getValue(key).type == "integer" -> store.putInt(key, changes.getInt(key))
 

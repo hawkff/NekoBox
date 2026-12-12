@@ -325,9 +325,9 @@ class ProfileEditorsDeviceTest {
     }
 
     private companion object {
-        // Light is Pink by day; dark is Dark High Contrast; then AMOLED, and Nord with Material You.
+        // Light is Dynamic by day; dark is Dark High Contrast; then AMOLED, and Nord with Material You.
         val PALETTES = listOf(
-            Quad("light", Theme.PINK, 2, false),
+            Quad("light", Theme.DYNAMIC, 2, false),
             Quad("dark", Theme.DARK_HIGH_CONTRAST, 1, false),
             Quad("amoled", Theme.AMOLED, 1, false),
             Quad("nord-material-you", Theme.NORD, 1, true),

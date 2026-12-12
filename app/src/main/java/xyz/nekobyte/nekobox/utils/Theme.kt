@@ -7,36 +7,21 @@ import android.content.res.Resources
 import android.os.Build
 import androidx.appcompat.app.AppCompatDelegate
 import com.google.android.material.color.DynamicColors
+import xyz.nekobyte.nekobox.Key
 import xyz.nekobyte.nekobox.R
 import xyz.nekobyte.nekobox.database.DataStore
+import xyz.nekobyte.nekobox.database.preference.KeyValuePair
+import xyz.nekobyte.nekobox.database.preference.PublicDatabase
 import xyz.nekobyte.nekobox.ktx.app
 import xyz.nekobyte.nekobox.widget.glass.Glass
 
 object Theme {
 
-    const val RED = 1
-    const val PINK_SSR = 2
-    const val PINK = 3
-    const val PURPLE = 4
-    const val DEEP_PURPLE = 5
-    const val INDIGO = 6
-    const val BLUE = 7
-    const val LIGHT_BLUE = 8
-    const val CYAN = 9
-    const val TEAL = 10
-    const val GREEN = 11
-    const val LIGHT_GREEN = 12
-    const val LIME = 13
-    const val YELLOW = 14
-    const val AMBER = 15
-    const val ORANGE = 16
-    const val DEEP_ORANGE = 17
-    const val BROWN = 18
-    const val GRAY = 19
-    const val BLUE_GREY = 20
-    const val BLACK = 21
-    const val VERDANT_MINT = 22
-    const val DRACULA = 23
+    /** Ids 1..22 named the single-accent palettes, retired: [current] reads them as [DYNAMIC]. */
+    val RETIRED_ACCENTS = 1..22
+
+    /** The first Dracula id, which [current] reads as [DRACULA_M3]. */
+    const val RETIRED_DRACULA = 23
     const val DYNAMIC = 24
     const val DARK_HIGH_CONTRAST = 25
     const val DRACULA_M3 = 26
@@ -46,17 +31,15 @@ object Theme {
     const val CATPPUCCIN = 30
     const val AMOLED = 31
 
-    /** The highest theme id; the local API and [darkOnly] accept ids up to it. */
+    /** The highest theme id; the local API accepts ids up to it. */
     const val LAST = AMOLED
 
     /**
      * Themes that only make sense in dark mode: selecting one forces night mode
      * on so its dark canvas (values-night) takes effect, and the prior night
-     * setting is restored on exit (see SettingsBehavior.pickTheme). Dracula was
-     * the first such theme; the modern M3 themes are dark-only too.
+     * setting is restored on exit (see SettingsBehavior.pickTheme).
      */
     val DARK_ONLY_THEMES = setOf(
-        DRACULA,
         DARK_HIGH_CONTRAST,
         DRACULA_M3,
         NORD,
@@ -69,7 +52,39 @@ object Theme {
     private fun defaultTheme() = DARK_HIGH_CONTRAST
 
     /** A fresh install has no theme set and gets the default, which is dark-only. */
-    fun darkOnly(theme: Int = DataStore.appTheme) = (if (theme in RED..LAST) theme else defaultTheme()) in DARK_ONLY_THEMES
+    fun darkOnly(theme: Int = DataStore.appTheme) = current(theme) in DARK_ONLY_THEMES
+
+    /** The theme a stored [theme] id applies: a retired id its successor, an unknown one (0 is unset) the default. */
+    fun current(theme: Int): Int = when (theme) {
+        in RETIRED_ACCENTS -> DYNAMIC
+        RETIRED_DRACULA -> DRACULA_M3
+        in DYNAMIC..LAST -> theme
+        else -> defaultTheme()
+    }
+
+    /** A stored id is a long: one outside Int's range is unknown, not the id its low 32 bits name. */
+    fun current(stored: Long): Int = if (stored.toInt().toLong() == stored) current(stored.toInt()) else defaultTheme()
+
+    /**
+     * Stores a retired id once as the theme it applies, so Settings, backups and the local API name that theme. The main
+     * and background processes both run it at start: the row is rewritten only while it still holds the [read] value,
+     * so a theme either process picked meanwhile stays.
+     */
+    fun migrateStoredTheme(read: KeyValuePair? = PublicDatabase.kvPairDao[Key.APP_THEME]) {
+        val row = read ?: return
+        // A row that does not read is left as it is.
+        val stored = runCatching { row.long }.getOrNull() ?: return
+        val theme = KeyValuePair(Key.APP_THEME).put(current(stored).toLong())
+        if (theme.long == stored) return
+        // In a Room transaction, so the other process's settings cache learns of the change.
+        PublicDatabase.instance.runInTransaction {
+            PublicDatabase.instance.openHelper.writableDatabase.execSQL(
+                "UPDATE `KeyValuePair` SET `valueType` = ?, `value` = ? WHERE `key` = ? AND `valueType` = ? AND `value` = ?",
+                arrayOf<Any>(theme.valueType, theme.value, Key.APP_THEME, row.valueType, row.value),
+            )
+        }
+        DataStore.configurationStore.refreshBlocking()
+    }
 
     /**
      * Metadata for a theme shown in the modern named picker.
@@ -90,9 +105,7 @@ object Theme {
     )
 
     /**
-     * Modern, full-fledged M3 themes presented by name in the picker dialog.
-     * The legacy single-accent palettes stay behind the "Legacy colors…" grid.
-     * Order here is the display order in the dialog.
+     * The themes presented by name in the picker dialog, in display order.
      */
     val MODERN_THEMES: List<ThemeInfo> = listOf(
         ThemeInfo(
@@ -144,84 +157,30 @@ object Theme {
     fun applyDialog(context: Context) = apply(context, dialog = true)
 
     /** Wallpaper colors are on: the Material You switch or the Dynamic theme, where the system has them. */
-    fun materialYou(theme: Int = DataStore.appTheme) = DynamicColors.isDynamicColorAvailable() && (theme == DYNAMIC || DataStore.materialYou)
+    fun materialYou(theme: Int = DataStore.appTheme) = DynamicColors.isDynamicColorAvailable() && (current(theme) == DYNAMIC || DataStore.materialYou)
 
     /**
      * The palette, then the wallpaper's colors over it with [materialYou]. A dark-only theme has its own canvas and
-     * keeps it, text and status colors included, taking only the wallpaper's accents; a single-hue palette is only an
-     * accent, so it becomes Dynamic.
+     * keeps it, text and status colors included, taking only the wallpaper's accents.
      */
     fun applyColors(t: Resources.Theme, theme: Int, materialYou: Boolean) {
         val ownCanvas = darkOnly(theme)
-        t.applyStyle(palette(if (materialYou && !ownCanvas) DYNAMIC else theme), true)
+        t.applyStyle(palette(theme), true)
         if (materialYou) {
             val wallpaper = com.google.android.material.R.style.ThemeOverlay_Material3_DynamicColors_DayNight
             t.applyStyle(if (ownCanvas) R.style.ThemeOverlay_NekoBox_DynamicAccents else wallpaper, true)
         }
     }
 
-    fun palette(theme: Int): Int = when (theme) {
-        RED -> R.style.ThemeOverlay_NekoBox_Palette_Red
-
-        PINK -> R.style.ThemeOverlay_NekoBox_Palette_Pink
-
-        PINK_SSR -> R.style.ThemeOverlay_NekoBox_Palette_Pink_SSR
-
-        PURPLE -> R.style.ThemeOverlay_NekoBox_Palette_Purple
-
-        DEEP_PURPLE -> R.style.ThemeOverlay_NekoBox_Palette_DeepPurple
-
-        INDIGO -> R.style.ThemeOverlay_NekoBox_Palette_Indigo
-
-        BLUE -> R.style.ThemeOverlay_NekoBox_Palette_Blue
-
-        LIGHT_BLUE -> R.style.ThemeOverlay_NekoBox_Palette_LightBlue
-
-        CYAN -> R.style.ThemeOverlay_NekoBox_Palette_Cyan
-
-        TEAL -> R.style.ThemeOverlay_NekoBox_Palette_Teal
-
-        GREEN -> R.style.ThemeOverlay_NekoBox_Palette_Green
-
-        LIGHT_GREEN -> R.style.ThemeOverlay_NekoBox_Palette_LightGreen
-
-        LIME -> R.style.ThemeOverlay_NekoBox_Palette_Lime
-
-        YELLOW -> R.style.ThemeOverlay_NekoBox_Palette_Yellow
-
-        AMBER -> R.style.ThemeOverlay_NekoBox_Palette_Amber
-
-        ORANGE -> R.style.ThemeOverlay_NekoBox_Palette_Orange
-
-        DEEP_ORANGE -> R.style.ThemeOverlay_NekoBox_Palette_DeepOrange
-
-        BROWN -> R.style.ThemeOverlay_NekoBox_Palette_Brown
-
-        GRAY -> R.style.ThemeOverlay_NekoBox_Palette_Gray
-
-        BLUE_GREY -> R.style.ThemeOverlay_NekoBox_Palette_BlueGrey
-
-        BLACK -> R.style.ThemeOverlay_NekoBox_Palette_Black
-
-        VERDANT_MINT -> R.style.ThemeOverlay_NekoBox_Palette_VerdantMint
-
-        // The legacy Dracula id keeps working; it applies the same official palette.
-        DRACULA, DRACULA_M3 -> R.style.ThemeOverlay_NekoBox_Palette_DraculaM3
-
+    fun palette(theme: Int): Int = when (current(theme)) {
+        DRACULA_M3 -> R.style.ThemeOverlay_NekoBox_Palette_DraculaM3
         DARK_HIGH_CONTRAST -> R.style.ThemeOverlay_NekoBox_Palette_DarkHighContrast
-
         NORD -> R.style.ThemeOverlay_NekoBox_Palette_Nord
-
         MONOKAI -> R.style.ThemeOverlay_NekoBox_Palette_Monokai
-
         AYU -> R.style.ThemeOverlay_NekoBox_Palette_Ayu
-
         CATPPUCCIN -> R.style.ThemeOverlay_NekoBox_Palette_Catppuccin
-
         AMOLED -> R.style.ThemeOverlay_NekoBox_Palette_Amoled
-
         DYNAMIC -> R.style.ThemeOverlay_NekoBox_Palette_Dynamic
-
         else -> palette(defaultTheme())
     }
 
