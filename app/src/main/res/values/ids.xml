@@ -1,7 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <!-- MainShell's frost of a View screen looks for its content under this id; no screen has it any more. -->
-    <item name="glass_content" type="id" />
     <!-- The view that holds each main-window destination's fragment (ui/Destination). -->
     <item name="destination_home" type="id" />
     <item name="destination_proxies" type="id" />

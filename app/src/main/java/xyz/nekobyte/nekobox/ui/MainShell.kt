@@ -1,8 +1,6 @@
 package xyz.nekobyte.nekobox.ui
 
 import android.content.Intent
-import android.os.Build
-import android.view.View
 import android.widget.FrameLayout
 import androidx.activity.compose.BackHandler
 import androidx.annotation.DrawableRes
@@ -51,9 +49,6 @@ import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.RectangleShape
-import androidx.compose.ui.graphics.drawscope.DrawScope
-import androidx.compose.ui.graphics.drawscope.translate
-import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
@@ -83,11 +78,9 @@ import kotlinx.coroutines.flow.receiveAsFlow
 import xyz.nekobyte.nekobox.R
 import xyz.nekobyte.nekobox.ktx.getColorAttr
 import xyz.nekobyte.nekobox.ui.compose.LocalGlassHost
-import xyz.nekobyte.nekobox.ui.compose.glassContent
 import xyz.nekobyte.nekobox.ui.compose.glassSheet
 import xyz.nekobyte.nekobox.ui.compose.rememberGlassHost
 import xyz.nekobyte.nekobox.widget.glass.Glass
-import xyz.nekobyte.nekobox.widget.glass.GlassBackdropFrameLayout
 
 /** What Back does, the first that applies: close the drawer, undo the screen's own state, pop the back stack, leave. */
 enum class BackStep { DRAWER, SCREEN, POP, LEAVE }
@@ -295,14 +288,9 @@ private fun slide(rtl: Boolean, back: Boolean): ContentTransform {
 @Composable
 private fun DestinationFragment(shell: MainActivity, destination: Destination) {
     val container = remember(shell, destination) { shell.containerOf(destination) }
-    // The screen records the window's glass while it shows: a Compose screen beneath its bars (NekoScaffold), a View
-    // screen here, whole (its bars are View glass of its own).
+    // The screen records the window's glass beneath its bars (NekoScaffold) while it shows.
     val shellGlass = LocalGlassHost.current
     val glass = remember(shellGlass, destination) { shellGlass?.recordedBy(destination) }
-    val screen = shell.screenOf(destination)
-    val recordsHere = screen != null && screen !is ComposeToolbarFragment
-    // The frost copies a View screen's content without its bars, as a Compose screen's (NekoScaffold) is.
-    val copy = remember(screen?.view, container) { screen?.view?.findViewById<GlassBackdropFrameLayout>(R.id.glass_content)?.let { contentOnly(it, container) } }
     // On its way out, faded out before the next screen is in: not drawn from then on, where its glass would still be
     // rendered on every frame the next one moves the frost. Back, or a Back gesture let go of, brings it back drawn.
     val faded = rememberFadedOut()
@@ -314,7 +302,7 @@ private fun DestinationFragment(shell: MainActivity, destination: Destination) {
                     addView(container)
                 }
             },
-            Modifier.fillMaxSize().drawWithContent { if (!faded.value) drawContent() }.then(if (recordsHere) Modifier.glassContent(glass, 0.dp, copy) else Modifier),
+            Modifier.fillMaxSize().drawWithContent { if (!faded.value) drawContent() },
             onRelease = { it.removeAllViews() },
         )
     }
@@ -326,24 +314,6 @@ private fun DestinationFragment(shell: MainActivity, destination: Destination) {
     // Previewed under the top by the Back gesture it is only started; it resumes once it is on top.
     val onTop = shell.backStack.last() == destination
     LaunchedEffect(onTop) { if (onTop) shell.resumeOnTop(destination) }
-}
-
-/**
- * Draws [content]'s last recording (its GlassBackdrop) where it lies in [container], the destination's view: what a View
- * screen shows beneath its bars. Nothing before it has drawn once.
- */
-private fun contentOnly(content: GlassBackdropFrameLayout, container: View): DrawScope.() -> Unit {
-    val at = IntArray(2)
-    val origin = IntArray(2)
-    return {
-        if (Build.VERSION.SDK_INT >= 33) {
-            content.backdrop.node?.let { node ->
-                content.getLocationInWindow(at)
-                container.getLocationInWindow(origin)
-                translate((at[0] - origin[0]).toFloat(), (at[1] - origin[1]).toFloat()) { drawContext.canvas.nativeCanvas.drawRenderNode(node) }
-            }
-        }
-    }
 }
 
 private const val FADE_THROUGH_OUT = 60

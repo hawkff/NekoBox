@@ -116,14 +116,16 @@ fun NekoScaffold(
     val statusBar = top.asPaddingValues().calculateTopPadding()
     val fade = dimensionResource(R.dimen.glass_edge_fade)
     val solid = statusBar + barHeight + if (pinned != null) pinnedHeight else 0.dp
+    // The bar's panes and the pinned ones lie in the band, which draws their frost with its own.
+    val band = remember(glass) { glass.withBandPanes() }
     Box(Modifier.fillMaxSize()) {
         Box(scrolling.fillMaxSize().glassContent(glass, reach = solid + fade)) { content(PaddingValues(top = solid, bottom = bottom)) }
-        Box(Modifier.fillMaxWidth().height(solid + fade).glassBand(glass, solid = solid).testTag(GLASS_BAR)) {
+        Box(Modifier.fillMaxWidth().height(solid + fade).glassBand(band, solid = solid).testTag(GLASS_BAR)) {
             // Unbounded, so the pinned part is measured whole and the band grows to it.
             Column(Modifier.wrapContentHeight(Alignment.Top, unbounded = true).padding(top = statusBar)) {
                 // Floating, the bar keeps its button's pane off the screen edge.
-                TopBar(title, onOpenDrawer, onUp, upIcon, upDescription, titleContent, actions, colors, glass, Modifier.height(barHeight).padding(horizontal = 8.dp))
-                if (pinned != null) Box(Modifier.onSizeChanged { pinnedHeight = with(density) { it.height.toDp() } }) { pinned(glass) }
+                TopBar(title, onOpenDrawer, onUp, upIcon, upDescription, titleContent, actions, colors, band, Modifier.height(barHeight).padding(horizontal = 8.dp))
+                if (pinned != null) Box(Modifier.onSizeChanged { pinnedHeight = with(density) { it.height.toDp() } }) { pinned(band) }
             }
         }
     }
@@ -163,7 +165,7 @@ private fun TopBar(
 fun BarButton(icon: Int, description: String, onClick: () -> Unit, color: Color = LocalContentColor.current, glass: GlassHost? = null) {
     val interaction = remember { MutableInteractionSource() }
     val pressed by interaction.collectIsPressedAsState()
-    // In: a quick swell that overshoots like a drop; out: an easy settle, as the View glass presses.
+    // In: a quick swell that overshoots like a drop; out: an easy settle.
     val press by animateFloatAsState(
         if (pressed) 1f else 0f,
         if (pressed) tween(240, easing = { OVERSHOOT.getInterpolation(it) }) else tween(360, easing = { DECELERATE.getInterpolation(it) }),

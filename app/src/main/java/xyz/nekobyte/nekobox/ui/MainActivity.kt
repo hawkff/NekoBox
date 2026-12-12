@@ -621,9 +621,6 @@ class MainActivity :
     /** The fragment of each destination on show, while it shows; Compose state. */
     private val shown = mutableStateMapOf<Destination, ComposeToolbarFragment>()
 
-    /** [destination]'s fragment while it shows, else null; Compose state. */
-    internal fun screenOf(destination: Destination) = shown[destination]
-
     /** The screen on show: the fragment of the back stack's last destination. */
     fun currentScreen() = shown[backStack.last()]
 
