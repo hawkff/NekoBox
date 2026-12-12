@@ -80,13 +80,25 @@ class OrbRingTest {
 
     @Test
     fun feedbackDistinguishesARealFailureFromStoppingOrBinding() {
-        assertEquals(HapticFeedbackConstantsCompat.CLOCK_TICK, connectionFeedback(State.Stopped, State.Connecting, false))
-        assertEquals(HapticFeedbackConstantsCompat.CONFIRM, connectionFeedback(State.Connecting, State.Connected, false))
-        assertEquals(HapticFeedbackConstantsCompat.REJECT, connectionFeedback(State.Stopping, State.Stopped, true))
-        assertEquals(HapticFeedbackConstantsCompat.REJECT, connectionFeedback(State.Stopping, State.Connecting, true))
-        assertNull(connectionFeedback(State.Connecting, State.Connecting, false))
-        assertNull(connectionFeedback(State.Stopping, State.Stopped, false))
-        assertNull(connectionFeedback(State.Idle, State.Connected, false))
+        val feedback = ConnectionFeedback()
+        assertEquals(HapticFeedbackConstantsCompat.CLOCK_TICK, feedback.onState(State.Stopped, State.Connecting))
+        assertEquals(HapticFeedbackConstantsCompat.CONFIRM, feedback.onState(State.Connecting, State.Connected))
+        assertEquals(HapticFeedbackConstantsCompat.REJECT, feedback.onState(State.Stopping, State.Stopped, "failed"))
+        assertEquals(HapticFeedbackConstantsCompat.REJECT, feedback.onState(State.Stopping, State.Connecting, "blocked"))
+        assertNull(feedback.onState(State.Connecting, State.Connecting))
+        assertNull(feedback.onState(State.Stopping, State.Stopped))
+        assertNull(feedback.onState(State.Idle, State.Connected))
+    }
+
+    @Test
+    fun consecutiveReportsOfTheSameFailureRejectOnlyOnce() {
+        val feedback = ConnectionFeedback()
+        val reject = HapticFeedbackConstantsCompat.REJECT
+        assertEquals(reject, feedback.onState(State.Stopping, State.Stopped, "failed"))
+        assertNull(feedback.onState(State.Stopped, State.Stopped, "failed"))
+        assertEquals(reject, feedback.onState(State.Stopped, State.Stopped, "different"))
+        assertNull(feedback.onState(State.Stopped, State.Stopped))
+        assertEquals(reject, feedback.onState(State.Stopped, State.Stopped, "different"))
     }
 
     @Test

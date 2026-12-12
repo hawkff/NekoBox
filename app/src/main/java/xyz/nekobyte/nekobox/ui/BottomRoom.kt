@@ -178,11 +178,11 @@ class BottomRoomState(private val activity: MainActivity) {
         }
     }
 
-    fun changeState(state: BaseService.State, animate: Boolean, failed: Boolean) {
+    fun changeState(state: BaseService.State, animate: Boolean, failure: String?) {
         this.state = state
         orbScroll.reset()
         orb?.showing = orbShown
-        orb?.show(state, animate, failed)
+        orb?.show(state, animate, failure)
         fun whenStarted(what: () -> Unit) = activity.lifecycleScope.launch {
             delay(100L)
             activity.withStarted { what() }

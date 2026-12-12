@@ -807,7 +807,7 @@ class MainActivity :
         DataStore.serviceState = state
         refreshConfigurationProfileState()
 
-        bottomRoom.changeState(state, animate, failed = msg != null)
+        bottomRoom.changeState(state, animate, msg)
         if (msg != null) snackbar(getString(R.string.vpn_error, msg)).show()
         if (state == BaseService.State.Connected) askForBackgroundUse()
     }

@@ -22,6 +22,7 @@ class OrbView(context: Context) : View(context) {
         dark = ColorUtils.calculateLuminance(context.getColorAttr(android.R.attr.textColorPrimary)) > 0.5
     }
 
+    private val feedback = ConnectionFeedback()
     private var light: OrbLight? = null
     private var motion = context.animationsOn()
     private val animationScale = AnimationScaleObserver(context) {
@@ -50,14 +51,14 @@ class OrbView(context: Context) : View(context) {
         if (visible) ViewCompat.performHapticFeedback(this, HapticFeedbackConstantsCompat.REJECT)
     }
 
-    fun show(state: State, animate: Boolean, failed: Boolean = false) {
-        val previous = orb.state
-        if (animate && previous == state && !failed) return
+    fun show(state: State, animate: Boolean, failure: String? = null) {
+        val haptic = feedback.onState(orb.state, state, failure)
+        if (animate && orb.state == state && haptic == null) return
         val live = animate && visible
         orb.show(state, live && motion)
-        if (live) connectionFeedback(previous, state, failed)?.let { ViewCompat.performHapticFeedback(this, it) }
+        if (live && haptic != null) ViewCompat.performHapticFeedback(this, haptic)
         when {
-            !live || !motion || failed -> light?.clear()
+            !live || !motion || failure != null -> light?.clear()
 
             state == State.Connecting -> {
                 val window = rootView as? ViewGroup ?: return
@@ -106,10 +107,18 @@ class OrbView(context: Context) : View(context) {
 }
 
 // A normal stop and a failed start both pass through Stopping. Only the service's reported error is a rejection.
-internal fun connectionFeedback(previous: State, state: State, failed: Boolean): Int? = when {
-    failed -> HapticFeedbackConstantsCompat.REJECT
-    previous == state -> null
-    state == State.Connecting -> HapticFeedbackConstantsCompat.CLOCK_TICK
-    state == State.Connected && previous == State.Connecting -> HapticFeedbackConstantsCompat.CONFIRM
-    else -> null
+internal class ConnectionFeedback {
+    private var lastFailure: String? = null
+
+    fun onState(previous: State, state: State, failure: String? = null): Int? {
+        val repeated = failure == lastFailure
+        lastFailure = failure
+        return when {
+            previous == state && (failure == null || repeated) -> null
+            failure != null -> HapticFeedbackConstantsCompat.REJECT
+            state == State.Connecting -> HapticFeedbackConstantsCompat.CLOCK_TICK
+            state == State.Connected && previous == State.Connecting -> HapticFeedbackConstantsCompat.CONFIRM
+            else -> null
+        }
+    }
 }
