@@ -24,12 +24,10 @@
             app:title="@string/username_opt"
             app:useSimpleSummaryProvider="true" />
         <EditTextPreference
-            app:dialogLayout="@layout/layout_password_dialog"
             app:icon="@drawable/ic_password"
             app:key="password"
             app:title="@string/password_opt" />
         <EditTextPreference
-            app:dialogLayout="@layout/layout_password_dialog"
             app:icon="@drawable/ic_person"
             app:key="uuid"
             app:title="@string/uuid" />
@@ -92,7 +90,6 @@
             app:title="@string/kcp_cwnd_multiplier"
             app:useSimpleSummaryProvider="true" />
         <EditTextPreference
-            app:dialogLayout="@layout/layout_password_dialog"
             app:icon="@drawable/ic_format_align_left"
             app:key="mKcpSeed"
             app:title="@string/kcp_seed"

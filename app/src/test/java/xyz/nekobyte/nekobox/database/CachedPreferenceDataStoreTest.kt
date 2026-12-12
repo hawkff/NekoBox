@@ -1,6 +1,5 @@
 package xyz.nekobyte.nekobox.database
 
-import androidx.preference.PreferenceDataStore
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
@@ -107,7 +106,7 @@ class CachedPreferenceDataStoreTest {
 
         val fired = ArrayList<String>()
         store.registerChangeListener(object : OnPreferenceDataStoreChangeListener {
-            override fun onPreferenceDataStoreChanged(store: PreferenceDataStore, key: String) {
+            override fun onPreferenceDataStoreChanged(store: RoomPreferenceDataStore, key: String) {
                 fired += key
             }
         })
@@ -343,7 +342,7 @@ class CachedPreferenceDataStoreTest {
         val changed = ArrayList<String>()
         store.registerChangeListener(
             object : OnPreferenceDataStoreChangeListener {
-                override fun onPreferenceDataStoreChanged(store: PreferenceDataStore, key: String) {
+                override fun onPreferenceDataStoreChanged(store: RoomPreferenceDataStore, key: String) {
                     changed += key
                 }
             },

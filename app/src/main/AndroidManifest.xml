@@ -388,7 +388,8 @@
             android:name=".ui.WebDAVSettingsActivity"
             android:label="@string/webdav_settings"
             android:configChanges="uiMode"
-            android:theme="@style/Theme.NekoBox" />
+            android:theme="@style/Theme.NekoBox"
+            android:windowSoftInputMode="adjustResize" />
 
         <!-- Not systemExempted: Android 14 and later allow that type only with the VPN permission,
              which a local proxy does not need. -->

@@ -3,7 +3,6 @@ package xyz.nekobyte.nekobox.database
 import android.os.Binder
 import android.os.Build
 import androidx.annotation.VisibleForTesting
-import androidx.preference.PreferenceDataStore
 import kotlinx.coroutines.DelicateCoroutinesApi
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.GlobalScope
@@ -600,6 +599,6 @@ object DataStore : OnPreferenceDataStoreChangeListener {
 
     var globalMode by configurationStore.boolean(Key.GLOBAL_MODE)
 
-    override fun onPreferenceDataStoreChanged(store: PreferenceDataStore, key: String) {
+    override fun onPreferenceDataStoreChanged(store: RoomPreferenceDataStore, key: String) {
     }
 }

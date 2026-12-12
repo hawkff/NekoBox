@@ -2,7 +2,6 @@ package xyz.nekobyte.nekobox.api
 
 import android.content.Context
 import android.os.SystemClock
-import androidx.preference.PreferenceDataStore
 import kotlinx.coroutines.*
 import org.json.JSONObject
 import xyz.nekobyte.nekobox.Key
@@ -13,6 +12,7 @@ import xyz.nekobyte.nekobox.bg.TailscaleSessionController
 import xyz.nekobyte.nekobox.database.DataStore
 import xyz.nekobyte.nekobox.database.ProxyEntity
 import xyz.nekobyte.nekobox.database.preference.OnPreferenceDataStoreChangeListener
+import xyz.nekobyte.nekobox.database.preference.RoomPreferenceDataStore
 import xyz.nekobyte.nekobox.utils.JavaUtil
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
@@ -62,7 +62,7 @@ internal class ApiRuntime(private val context: Context) :
         connect()
     }
 
-    override fun onPreferenceDataStoreChanged(store: PreferenceDataStore, key: String) {
+    override fun onPreferenceDataStoreChanged(store: RoomPreferenceDataStore, key: String) {
         if (key == Key.SERVICE_MODE) refreshServiceMode()
     }
 

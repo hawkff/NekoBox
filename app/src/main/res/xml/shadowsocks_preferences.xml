@@ -25,7 +25,6 @@
             app:title="@string/enc_method"
             app:useSimpleSummaryProvider="true" />
         <EditTextPreference
-            app:dialogLayout="@layout/layout_password_dialog"
             app:icon="@drawable/ic_password"
             app:key="password"
             app:title="@string/password" />

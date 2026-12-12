@@ -12,7 +12,6 @@
             app:title="@string/tailscale_status_title"
             app:summary="@string/tailscale_status_entry" />
         <EditTextPreference
-            app:dialogLayout="@layout/layout_password_dialog"
             app:icon="@drawable/ic_vpn_key"
             app:key="authKey"
             app:summary="@string/tailscale_auth_key_sum"

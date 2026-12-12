@@ -58,6 +58,23 @@
     <attr name="dialogSurfaceColor" format="color" />
     <attr name="popupSurfaceColor" format="color" />
 
-    <!-- A ChoicePreference row of the settings files (res/xml): one line per entry, shown under its name in the picker. -->
-    <attr name="entrySummaries" format="reference" />
+    <!-- The rows of the settings files (res/xml), which SettingsSchema, the settings search and the local API read.
+         title and icon come from AppCompat. -->
+    <declare-styleable name="SettingRow">
+        <attr name="key" format="string" />
+        <attr name="summary" format="string" />
+        <attr name="defaultValue" format="string|boolean|integer|float|reference" />
+        <!-- The switch that has to be on for the row to be enabled. -->
+        <attr name="dependency" format="string" />
+        <attr name="dialogMessage" format="string" />
+        <attr name="enabled" format="boolean" />
+        <attr name="entries" format="reference" />
+        <attr name="entryValues" format="reference" />
+        <!-- A ChoicePreference row: one line per entry, shown under its name in the picker. -->
+        <attr name="entrySummaries" format="reference" />
+        <attr name="isPreferenceVisible" format="boolean" />
+        <attr name="selectable" format="boolean" />
+        <!-- The summary shows the value, or the name of the picked entry. -->
+        <attr name="useSimpleSummaryProvider" format="boolean" />
+    </declare-styleable>
 </resources>

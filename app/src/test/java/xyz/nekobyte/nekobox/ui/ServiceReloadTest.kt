@@ -1,6 +1,5 @@
 package xyz.nekobyte.nekobox.ui
 
-import androidx.preference.PreferenceDataStore
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
@@ -29,6 +28,7 @@ import xyz.nekobyte.nekobox.database.RoutingProfiles
 import xyz.nekobyte.nekobox.database.RuleEntity
 import xyz.nekobyte.nekobox.database.preference.KeyValuePair
 import xyz.nekobyte.nekobox.database.preference.OnPreferenceDataStoreChangeListener
+import xyz.nekobyte.nekobox.database.preference.RoomPreferenceDataStore
 import xyz.nekobyte.nekobox.fmt.ConfigBuilderTestEnv
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
@@ -76,7 +76,7 @@ class ServiceReloadTest {
             // The reloads sent when the switch wrote split tunneling.
             val reloadsAtSettings = AtomicInteger(-1)
             val settingsWritten = object : OnPreferenceDataStoreChangeListener {
-                override fun onPreferenceDataStoreChanged(store: PreferenceDataStore, key: String) {
+                override fun onPreferenceDataStoreChanged(store: RoomPreferenceDataStore, key: String) {
                     if (key == Key.PROXY_APPS) reloadsAtSettings.compareAndSet(-1, reloads)
                 }
             }
@@ -125,7 +125,7 @@ class ServiceReloadTest {
             val goOn = CountDownLatch(1)
             // Holds the switch right after it writes split tunneling, before its rules.
             val slowSwitch = object : OnPreferenceDataStoreChangeListener {
-                override fun onPreferenceDataStoreChanged(store: PreferenceDataStore, key: String) {
+                override fun onPreferenceDataStoreChanged(store: RoomPreferenceDataStore, key: String) {
                     if (key != Key.PROXY_APPS || settingsIn.count == 0L) return
                     settingsIn.countDown()
                     goOn.await(10, TimeUnit.SECONDS)
