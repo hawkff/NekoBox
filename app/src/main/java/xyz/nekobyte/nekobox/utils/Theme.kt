@@ -10,6 +10,8 @@ import com.google.android.material.color.DynamicColors
 import xyz.nekobyte.nekobox.Key
 import xyz.nekobyte.nekobox.R
 import xyz.nekobyte.nekobox.database.DataStore
+import xyz.nekobyte.nekobox.database.preference.KeyValuePair
+import xyz.nekobyte.nekobox.database.preference.PublicDatabase
 import xyz.nekobyte.nekobox.ktx.app
 import xyz.nekobyte.nekobox.widget.glass.Glass
 
@@ -60,10 +62,28 @@ object Theme {
         else -> defaultTheme()
     }
 
-    /** Stores a retired id once as the theme it applies, so Settings, backups and the local API name that theme. */
-    fun migrateStoredTheme() {
-        val stored = DataStore.configurationStore.getInt(Key.APP_THEME) ?: return
-        if (current(stored) != stored) DataStore.appTheme = stored
+    /** A stored id is a long: one outside Int's range is unknown, not the id its low 32 bits name. */
+    fun current(stored: Long): Int = if (stored.toInt().toLong() == stored) current(stored.toInt()) else defaultTheme()
+
+    /**
+     * Stores a retired id once as the theme it applies, so Settings, backups and the local API name that theme. The main
+     * and background processes both run it at start: the row is rewritten only while it still holds the [read] value,
+     * so a theme either process picked meanwhile stays.
+     */
+    fun migrateStoredTheme(read: KeyValuePair? = PublicDatabase.kvPairDao[Key.APP_THEME]) {
+        val row = read ?: return
+        // A row that does not read is left as it is.
+        val stored = runCatching { row.long }.getOrNull() ?: return
+        val theme = KeyValuePair(Key.APP_THEME).put(current(stored).toLong())
+        if (theme.long == stored) return
+        // In a Room transaction, so the other process's settings cache learns of the change.
+        PublicDatabase.instance.runInTransaction {
+            PublicDatabase.instance.openHelper.writableDatabase.execSQL(
+                "UPDATE `KeyValuePair` SET `valueType` = ?, `value` = ? WHERE `key` = ? AND `valueType` = ? AND `value` = ?",
+                arrayOf<Any>(theme.valueType, theme.value, Key.APP_THEME, row.valueType, row.value),
+            )
+        }
+        DataStore.configurationStore.refreshBlocking()
     }
 
     /**

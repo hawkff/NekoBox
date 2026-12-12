@@ -343,7 +343,7 @@ object DataStore : OnPreferenceDataStoreChangeListener {
 
     // As the theme it applies: a retired id reads, and is written, as its successor.
     var appTheme: Int
-        get() = Theme.current(configurationStore.getInt(Key.APP_THEME, 0))
+        get() = Theme.current(configurationStore.getLong(Key.APP_THEME, 0L))
         set(value) = configurationStore.putInt(Key.APP_THEME, Theme.current(value))
     var nightTheme by configurationStore.stringToInt(Key.NIGHT_THEME)
     var liquidGlass by configurationStore.boolean(Key.LIQUID_GLASS)

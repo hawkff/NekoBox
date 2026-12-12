@@ -21,6 +21,8 @@ import xyz.nekobyte.nekobox.fmt.KryoConverters
 import xyz.nekobyte.nekobox.fmt.socks.SOCKSBean
 import xyz.nekobyte.nekobox.fmt.trojan.TrojanBean
 import xyz.nekobyte.nekobox.utils.Theme
+import java.nio.ByteBuffer
+import java.util.Base64
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35], application = android.app.Application::class)
@@ -346,12 +348,27 @@ class BackupFormatV2Test {
             KeyValuePair(Key.APP_THEME).put(Theme.RETIRED_ACCENTS.last),
             KeyValuePair(Key.APP_THEME).put(Theme.RETIRED_DRACULA.toLong()),
             KeyValuePair(Key.APP_THEME).put(Theme.NORD.toLong()),
+            // Its low 32 bits name Nord; outside Int's range it is unknown, so the default.
+            KeyValuePair(Key.APP_THEME).put((1L shl 32) + Theme.NORD),
             KeyValuePair("ordinary").put(Theme.RETIRED_ACCENTS.last.toLong()),
         )
 
         assertEquals(
-            listOf(Theme.DYNAMIC, Theme.DRACULA_M3, Theme.NORD, Theme.RETIRED_ACCENTS.last).map(Int::toLong),
+            listOf(Theme.DYNAMIC, Theme.DRACULA_M3, Theme.NORD, Theme.DARK_HIGH_CONTRAST, Theme.RETIRED_ACCENTS.last).map(Int::toLong),
             BackupFormatV2.sanitizeSettings(imported).map { it.long },
         )
+    }
+
+    @Test
+    fun settingsExport_writesARetiredThemeAsTheThemeItApplies() {
+        val stored = listOf(KeyValuePair(Key.APP_THEME).put(Theme.RETIRED_ACCENTS.first.toLong()), KeyValuePair("ordinary").put(Theme.RETIRED_ACCENTS.first.toLong()))
+
+        val encoded = BackupFormatV2.encodeSettings(stored)
+
+        // Read without the decoder, which maps the theme too.
+        val raw = (0 until encoded.length()).map { encoded.getJSONObject(it) }.associate { it.getString("key") to ByteBuffer.wrap(Base64.getUrlDecoder().decode(it.getString("value"))).long }
+        assertEquals(mapOf(Key.APP_THEME to Theme.DYNAMIC.toLong(), "ordinary" to Theme.RETIRED_ACCENTS.first.toLong()), raw)
+        // The rows given stay as they were.
+        assertEquals(Theme.RETIRED_ACCENTS.first.toLong(), stored[0].long)
     }
 }

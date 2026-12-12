@@ -1,6 +1,8 @@
 package xyz.nekobyte.nekobox.utils
 
 import android.app.Application
+import kotlinx.coroutines.runBlocking
+import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -11,8 +13,8 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import xyz.nekobyte.nekobox.Key
 import xyz.nekobyte.nekobox.database.DataStore
-import xyz.nekobyte.nekobox.database.preference.OnPreferenceDataStoreChangeListener
-import xyz.nekobyte.nekobox.database.preference.RoomPreferenceDataStore
+import xyz.nekobyte.nekobox.database.preference.KeyValuePair
+import xyz.nekobyte.nekobox.database.preference.PublicDatabase
 import xyz.nekobyte.nekobox.fmt.ConfigBuilderTestEnv
 
 @RunWith(RobolectricTestRunner::class)
@@ -42,36 +44,63 @@ class ThemeCurrentTest {
     }
 
     @Test
+    fun aStoredIdOutsideIntsRangeIsUnknownNotTheIdItsLowBitsName() {
+        // Its low 32 bits are 27, Nord.
+        val wide = (1L shl 32) + Theme.NORD
+        assertEquals(Theme.DARK_HIGH_CONTRAST, Theme.current(wide))
+        assertEquals(Theme.DRACULA_M3, Theme.current(Theme.RETIRED_DRACULA.toLong()))
+        store.putLong(Key.APP_THEME, wide)
+        assertEquals(Theme.DARK_HIGH_CONTRAST, DataStore.appTheme)
+    }
+
+    @Test
     fun aStoredRetiredThemeIsRewrittenOnceAndTheOtherLookSettingsStay() {
         store.putInt(Key.APP_THEME, Theme.RETIRED_ACCENTS.first)
         DataStore.nightTheme = 2
         DataStore.nightThemeBeforeDracula = 0
         DataStore.materialYou = true
-        val changes = mutableListOf<String>()
-        val listener = object : OnPreferenceDataStoreChangeListener {
-            override fun onPreferenceDataStoreChanged(store: RoomPreferenceDataStore, key: String) {
-                changes += key
-            }
-        }
-        store.registerChangeListener(listener)
-        try {
-            Theme.migrateStoredTheme()
-            Theme.migrateStoredTheme()
-        } finally {
-            store.unregisterChangeListener(listener)
-        }
-
-        assertEquals(listOf(Key.APP_THEME), changes)
+        migrate()
+        assertEquals(Theme.DYNAMIC.toLong(), row()?.long)
         assertEquals(Theme.DYNAMIC, store.getInt(Key.APP_THEME))
+        // Already current: the row stays as it is.
+        val before = row()!!.value
+        migrate()
+        assertArrayEquals(before, row()!!.value)
         assertEquals(2, DataStore.nightTheme)
         assertEquals(0, DataStore.nightThemeBeforeDracula)
         assertTrue(DataStore.materialYou)
     }
 
     @Test
+    fun aThemeTheOtherProcessStoredSinceTheReadStays() {
+        store.putInt(Key.APP_THEME, Theme.RETIRED_ACCENTS.first)
+        val read = ConfigBuilderTestEnv.io {
+            runBlocking { store.awaitWrites() }
+            PublicDatabase.kvPairDao[Key.APP_THEME]
+        }
+        // Written after the read, as the other process may.
+        ConfigBuilderTestEnv.io { PublicDatabase.kvPairDao.put(KeyValuePair(Key.APP_THEME).put(Theme.AMOLED.toLong())) }
+        ConfigBuilderTestEnv.io { Theme.migrateStoredTheme(read) }
+        assertEquals(Theme.AMOLED.toLong(), row()?.long)
+        assertEquals(Theme.AMOLED, DataStore.appTheme)
+    }
+
+    @Test
     fun anUnsetThemeStaysUnset() {
         store.remove(Key.APP_THEME)
-        Theme.migrateStoredTheme()
+        migrate()
+        assertNull(row())
         assertNull(store.getInt(Key.APP_THEME))
+    }
+
+    // As at start, off the main thread, after the writes made so far.
+    private fun migrate() = ConfigBuilderTestEnv.io {
+        runBlocking { store.awaitWrites() }
+        Theme.migrateStoredTheme()
+    }
+
+    private fun row() = ConfigBuilderTestEnv.io {
+        runBlocking { store.awaitWrites() }
+        PublicDatabase.kvPairDao[Key.APP_THEME]
     }
 }

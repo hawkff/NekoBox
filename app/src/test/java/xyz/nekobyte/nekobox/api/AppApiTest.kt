@@ -484,6 +484,13 @@ class AppApiTest {
         assertEquals(Theme.DYNAMIC, DataStore.configurationStore.getInt(Key.APP_THEME))
         objectResult("settings.set", params("values" to params(Key.APP_THEME to Theme.RETIRED_DRACULA)))
         assertEquals(Theme.DRACULA_M3, objectResult("settings.get").getInt(Key.APP_THEME))
+        // A stored id is read as the theme it applies: retired, unset (the default) or outside Int's range.
+        for ((stored, theme) in listOf(1L to Theme.DYNAMIC, 23L to Theme.DRACULA_M3, (1L shl 32) + Theme.NORD to Theme.DARK_HIGH_CONTRAST)) {
+            DataStore.configurationStore.putLong(Key.APP_THEME, stored)
+            assertEquals("stored $stored", theme, objectResult("settings.get").getInt(Key.APP_THEME))
+        }
+        DataStore.configurationStore.remove(Key.APP_THEME)
+        assertEquals(Theme.DARK_HIGH_CONTRAST, objectResult("settings.get").getInt(Key.APP_THEME))
         assertTrue(objectResult("settings.set", params("values" to params(Key.MATERIAL_YOU to true))).getBoolean("restartRequired"))
         // The glass style takes only what its pickers offer.
         error("invalid_parameters", "settings.set", params("values" to params(Key.GLASS_OPACITY to "33")))

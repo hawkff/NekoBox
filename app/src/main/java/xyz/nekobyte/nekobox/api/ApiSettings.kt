@@ -96,7 +96,10 @@ internal class ApiSettings(private val context: Context, private val serviceStat
                     key,
                     when (setting.type) {
                         "boolean" -> store.getBoolean(key, setting.default as Boolean)
-                        "integer" -> store.getInt(key, setting.default as Int)
+
+                        // The theme it applies: unset, a retired or an unknown id read as their theme.
+                        "integer" -> if (key == Key.APP_THEME) DataStore.appTheme else store.getInt(key, setting.default as Int)
+
                         else -> store.getString(key, setting.default as String)
                     },
                 )

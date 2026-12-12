@@ -32,6 +32,8 @@ import xyz.nekobyte.nekobox.ktx.Logs
 import xyz.nekobyte.nekobox.ktx.applyDefaultValues
 import xyz.nekobyte.nekobox.utils.Theme
 import java.io.Closeable
+import java.nio.ByteBuffer
+import java.util.Base64
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import kotlin.concurrent.thread
@@ -181,10 +183,12 @@ class BackupTransactionTest {
 
     @Test
     fun aBackupWithARetiredThemeRestoresAsDynamicAndKeepsItsNightSetting() {
-        val content = JSONObject().put("version", BackupFormatV2.VERSION).put(
-            "settings",
-            BackupFormatV2.encodeSettings(listOf(KeyValuePair(Key.APP_THEME).put(Theme.RETIRED_ACCENTS.first.toLong()), KeyValuePair(Key.NIGHT_THEME).put("2"))),
-        )
+        // Written by hand, as an older app wrote it: the encoder maps the theme already.
+        fun row(key: String, type: Int, bytes: ByteArray) = JSONObject().put("key", key).put("valueType", type).put("value", Base64.getUrlEncoder().withoutPadding().encodeToString(bytes))
+        val settings = JSONArray()
+            .put(row(Key.APP_THEME, KeyValuePair.TYPE_LONG, ByteBuffer.allocate(8).putLong(Theme.RETIRED_ACCENTS.first.toLong()).array()))
+            .put(row(Key.NIGHT_THEME, KeyValuePair.TYPE_STRING, "2".toByteArray()))
+        val content = JSONObject().put("version", BackupFormatV2.VERSION).put("settings", settings)
         ConfigBuilderTestEnv.io { runBlocking { BackupRecovery(NekoBox.application).restore(content, BackupSections(profiles = false, rules = false, settings = true)) } }
 
         assertEquals(Theme.DYNAMIC.toLong(), ConfigBuilderTestEnv.io { PublicDatabase.kvPairDao[Key.APP_THEME]?.long })
