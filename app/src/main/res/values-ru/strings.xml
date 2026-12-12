@@ -183,7 +183,7 @@
 <string name="extra_headers">Дополнительные заголовки</string>
 <string name="fakedns_message">Имена разрешает прокси. После отключения приложениям может понадобиться перезапуск.</string>
 <string name="file_manager_missing">На вашем устройстве отсутствует стандартный селектор файлов Android, установите его, например Material Files.</string>
-<string name="follow_system">Использовать системную тему</string>
+<string name="follow_system">Как в системе</string>
 <string name="force_resolve">Принудительно разрешать доменные имена</string>
 <string name="force_resolve_sum">При обновлении преобразовать все доменные имена в IP-адреса. Хост и SNI будут добавлены автоматически, если это возможно</string>
 <string name="forward_success">Прокси запустился.</string>
