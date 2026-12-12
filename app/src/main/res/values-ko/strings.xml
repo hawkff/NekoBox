@@ -105,7 +105,6 @@
     <string name="route_play_store">%s의 Play 스토어 규칙</string>
     <string name="route_bypass_ip">%s의 IP 규칙</string>
     <string name="route_reset">재설정</string>
-    <string name="route_manage_assets">라우팅 자산 관리</string>
     <string name="route_assets">자산</string>
     <string name="route_rules_provider">규칙 자산 공급자</string>
     <string name="route_rules_official">공식</string>

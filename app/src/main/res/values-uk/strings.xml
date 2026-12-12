@@ -104,7 +104,6 @@
     <string name="route_play_store">Правило Play Store для %s</string>
     <string name="route_bypass_ip">Правило IP для %s</string>
     <string name="route_reset">Скинути</string>
-    <string name="route_manage_assets">Керування ресурсами маршрутів</string>
     <string name="route_assets">Ресурси</string>
     <string name="route_rules_provider">Постачальник ресурсів правил</string>
     <string name="route_rules_official">Офіційний</string>

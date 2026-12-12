@@ -22,12 +22,14 @@ import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.isDialog
 import androidx.compose.ui.test.junit4.v2.createEmptyComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performScrollToIndex
 import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTextReplacement
@@ -136,7 +138,8 @@ class RouteScreenDeviceTest {
         assertEquals(context.getString(R.string.route_bypass), text(ROUTE_ANSWER_DESTINATION))
         // Without a port both earlier rules might catch an address first: one line counts them, the rows say how.
         ask("203.0.113.7")
-        assertEquals(context.resources.getQuantityString(R.plurals.route_answer_doubts, 2, 2), text(ROUTE_ANSWER_NOTES))
+        // That line leads; the last says it is a preview of the saved settings.
+        assertEquals(context.resources.getQuantityString(R.plurals.route_answer_doubts, 2, 2) + "\n" + context.getString(R.string.route_answer_preview), text(ROUTE_ANSWER_NOTES))
 
         // An off rule says Off, and is heard as off.
         ask("")
@@ -147,10 +150,12 @@ class RouteScreenDeviceTest {
         // Not a site or an address: an app, by the name the launcher shows.
         val label = context.packageManager.getApplicationLabel(context.applicationInfo).toString()
         ask(label)
-        assertTrue(text(ROUTE_ANSWER_NOTES).startsWith(context.getString(R.string.route_test_app, label)))
+        // After the line about earlier rules that might catch it first, when there are any.
+        assertTrue(text(ROUTE_ANSWER_NOTES).contains(context.getString(R.string.route_test_app, label)))
         // A package name reads like a site, but an installed app's means the app.
         ask(context.packageName)
-        assertTrue(text(ROUTE_ANSWER_NOTES).startsWith(context.getString(R.string.route_test_app, label)))
+        // After the line about earlier rules that might catch it first, when there are any.
+        assertTrue(text(ROUTE_ANSWER_NOTES).contains(context.getString(R.string.route_test_app, label)))
     }
 
     @Test
@@ -200,6 +205,106 @@ class RouteScreenDeviceTest {
         } finally {
             runBlocking {
                 if (RoutingProfiles.activeId == provider.id) RoutingProfiles.switchToOwn()
+                GroupManager.deleteGroup(group.id)
+                RoutingProfiles.list().filter { it.id !in before }.forEach { RoutingProfiles.delete(it.id) }
+            }
+        }
+    }
+
+    // Switching to a profile that saved settings, from Routing profiles, asks first: nothing changes while asked or after
+    // Cancel; Switch brings back its rules, DNS, split tunneling and routing options.
+    @Test
+    fun switchingToAProfileThatRestoresSettingsAsksFirst() = withSavedSetupInUseOfASubscription { saved, provider, original ->
+        val changed = profileSettings()
+        ActivityScenario.launch(RoutingProfilesActivity::class.java).use {
+            compose.waitUntil(10_000) { compose.onAllNodes(hasTestTag(ROUTING_PROFILE)).fetchSemanticsNodes().isNotEmpty() }
+            val row = hasTestTag(ROUTING_PROFILE) and hasText(saved.name)
+            compose.onNodeWithTag(ROUTING_PROFILES_LIST).performScrollToNode(row)
+            // The row says so before any tap.
+            compose.onNode(row).assert(hasText(context.getString(R.string.routing_profile_restores_all), substring = true))
+            fun askToSwitch() {
+                compose.onNode(row).performClick()
+                compose.onNodeWithText(context.getString(R.string.routing_profile_switch)).performClick()
+                await("the question") { instrumentation.uiAutomation.rootInActiveWindow?.findAccessibilityNodeInfosByViewId("android:id/button2")?.isNotEmpty() == true }
+            }
+            askToSwitch()
+            assertSubscriptionInUse(provider, changed)
+            clickDialogButton("android:id/button2")
+            settle()
+            assertSubscriptionInUse(provider, changed)
+            askToSwitch()
+            clickDialogButton("android:id/button1")
+            await("the switch", 10_000) { RoutingProfiles.activeId == saved.id }
+            assertEquals(original, profileSettings())
+            assertTrue(ProfileDatabase.rulesDao.allRules().any { it.name == names[0] })
+        }
+    }
+
+    // Back to My rules from a subscription's, when My rules are a profile that saved settings: asked first, also after the
+    // screen is recreated with the question open; Cancel changes nothing, and the answer brings everything back.
+    @Test
+    fun goingBackToMyRulesThatRestoreSettingsAsksFirst() = withSavedSetupInUseOfASubscription { saved, provider, original ->
+        val changed = profileSettings()
+        val question = hasText(context.getString(R.string.route_rules_mine_restore_message, saved.name))
+        fun askToGoBack() {
+            tab(context.getString(R.string.route_rules_mine)).performClick()
+            settle()
+            compose.onNode(hasText(context.getString(R.string.route_rules_use)) and hasClickAction() and hasAnyAncestor(hasTestTag(ROUTE_NOTICE))).performClick()
+            compose.waitUntil(5_000) { compose.onAllNodes(question).fetchSemanticsNodes().isNotEmpty() }
+        }
+        routing { scenario ->
+            askToGoBack()
+            assertSubscriptionInUse(provider, changed)
+            scenario.recreate()
+            settle()
+            compose.onNode(question).assertIsDisplayed()
+            assertSubscriptionInUse(provider, changed)
+            compose.onNode(hasText(context.getString(android.R.string.cancel)) and hasClickAction() and hasAnyAncestor(isDialog())).performClick()
+            settle()
+            compose.onNode(question).assertDoesNotExist()
+            assertSubscriptionInUse(provider, changed)
+            askToGoBack()
+            compose.onNode(hasText(context.getString(R.string.route_rules_use)) and hasClickAction() and hasAnyAncestor(isDialog())).performClick()
+            await("the switch", 10_000) { RoutingProfiles.activeId == saved.id }
+            assertEquals(original, profileSettings())
+            assertTrue(ProfileDatabase.rulesDao.allRules().any { it.name == names[0] })
+        }
+    }
+
+    // What a routing profile's settings cover, one of each kind: DNS, split tunneling and a routing option.
+    private fun profileSettings(): List<Any> = listOf(DataStore.remoteDns, DataStore.proxyApps, DataStore.bypassLan)
+
+    private fun assertSubscriptionInUse(provider: RoutingProfiles.Profile, settings: List<Any>) {
+        assertEquals(provider.id, RoutingProfiles.activeId)
+        assertEquals(settings, profileSettings())
+        assertEquals(listOf(names[5]), ProfileDatabase.rulesDao.allRules().map { it.name })
+    }
+
+    /**
+     * The rules and settings as they are, saved as a profile of the user's; then a subscription's rules put in use and
+     * every kind of profile setting changed. [block] gets the saved profile, the subscription's and the settings as saved.
+     */
+    private fun withSavedSetupInUseOfASubscription(block: (RoutingProfiles.Profile, RoutingProfiles.Profile, List<Any>) -> Unit) {
+        val before = RoutingProfiles.list().map { it.id }.toSet()
+        val original = profileSettings()
+        val group = runBlocking { GroupManager.createGroup(ProxyGroup(name = "Route test provider $run")) }
+        val rules = JSONArray().put(BackupFormatV2.encodeRule(RuleEntity(name = names[5], enabled = true, domains = "domain:example.net", outbound = -2)))
+        val (saved, provider) = runBlocking {
+            RoutingProfiles.saveLiveAs("Route test saved $run") to
+                RoutingProfiles.store(RoutingProfiles.Profile(0L, "Route test provider $run", JSONObject().put("rules", rules), RoutingProfiles.subscriptionSource(group.id)))
+        }
+        try {
+            runBlocking { RoutingProfiles.switchTo(provider.id) }
+            DataStore.remoteDns = "https://changed-$run.example/dns-query"
+            DataStore.proxyApps = !DataStore.proxyApps
+            DataStore.bypassLan = !DataStore.bypassLan
+            block(saved, provider, original)
+        } finally {
+            runBlocking {
+                if (RoutingProfiles.activeId == provider.id) RoutingProfiles.switchTo(saved.id)
+                DataStore.remoteDns = original[0] as String
+                DataStore.proxyApps = original[1] as Boolean
+                DataStore.bypassLan = original[2] as Boolean
                 GroupManager.deleteGroup(group.id)
                 RoutingProfiles.list().filter { it.id !in before }.forEach { RoutingProfiles.delete(it.id) }
             }
@@ -291,7 +396,8 @@ class RouteScreenDeviceTest {
     @Test
     fun aRuleDroppedRightAfterPassingItsNeighborStaysThere() = routing {
         fun order() = ProfileDatabase.rulesDao.allRules().map { it.name }.filter { it in names }
-        compose.onNodeWithTag(ROUTE_LIST).performScrollToNode(ruleMatcher(names[0]))
+        // The rule at the top of the list's view, its neighbor well clear of the bottom edge, where a held rule scrolls it.
+        compose.onNodeWithTag(ROUTE_LIST).performScrollToIndex(2 + ProfileDatabase.rulesDao.allRules().indexOfFirst { it.name == names[0] })
         settle()
         val by = rule(names[1]).fetchSemanticsNode().boundsInRoot.center.y - rule(names[0]).fetchSemanticsNode().boundsInRoot.center.y
         rule(names[0]).performTouchInput {
@@ -332,8 +438,8 @@ class RouteScreenDeviceTest {
     @Test
     fun routingOptionsAreAPageOfRoutingAndTheSettingsSearchOpensThem() = routing { scenario ->
         val bypassLan = context.getString(R.string.route_opt_bypass_lan)
-        compose.onNode(hasContentDescription(context.getString(R.string.more_options)) and (hasAnyAncestor(hasTestTag(APP_BAR)) or hasAnyAncestor(hasTestTag(GLASS_BAR)))).performClick()
-        compose.onNodeWithText(context.getString(R.string.routing_options)).performClick()
+        // A labeled link above the rules, as Routing profiles is.
+        compose.onNode(hasText(context.getString(R.string.routing_options)) and hasClickAction() and hasAnyAncestor(hasTestTag(ROUTE_LINKS))).performClick()
         settle()
         compose.onNode(hasText(bypassLan) and hasAnyAncestor(hasTestTag(SETTINGS_LIST))).assertIsDisplayed()
         // Split tunneling is a row of Settings, not an option.
@@ -404,6 +510,17 @@ class RouteScreenDeviceTest {
         }
     }
 
+    // The top says how the rules decide and links Routing profiles and Routing options by name; Add rule is in the bar.
+    @Test
+    fun theScreenSaysHowRulesDecideAndLinksItsProfiles() = routing {
+        compose.onNodeWithTag(ROUTE_LIST).performScrollToIndex(0)
+        compose.onNode(hasText(context.getString(R.string.route_intro)), useUnmergedTree = true).assertIsDisplayed()
+        val bar = hasAnyAncestor(hasTestTag(APP_BAR)) or hasAnyAncestor(hasTestTag(GLASS_BAR))
+        assertEquals(RouteSettingsActivity::class.java.name, started { compose.onNode(hasContentDescription(context.getString(R.string.route_add)) and bar).performClick() }?.component?.className)
+        val profiles = hasText(context.getString(R.string.routing_profiles)) and hasClickAction() and hasAnyAncestor(hasTestTag(ROUTE_LINKS))
+        assertEquals(RoutingProfilesActivity::class.java.name, started { compose.onNode(profiles).performClick() }?.component?.className)
+    }
+
     @Test
     fun theLocalApiOpensRoutingItsProfilesAndItsRuleSets() = ActivityScenario.launch(MainActivity::class.java).use { scenario ->
         settle()
@@ -435,7 +552,7 @@ class RouteScreenDeviceTest {
             settle()
             assertEquals(context.getString(R.string.route_editor_sentence, "example.net", context.getString(R.string.route_block)), text(EDITOR_SENTENCE))
             assertEquals(context.getString(R.string.route_editor_try_catches), text(ROUTE_EDITOR_TRY_RESULT))
-            compose.onNodeWithContentDescription(context.getString(R.string.apply)).performClick()
+            compose.onNodeWithContentDescription(context.getString(R.string.route_editor_save)).performClick()
             settle()
         }
         val made = ProfileDatabase.rulesDao.allRules().single { it.name == names[2] }
@@ -466,7 +583,7 @@ class RouteScreenDeviceTest {
                 assertTrue(text(EDITOR_SENTENCE).endsWith(context.getString(R.string.route_block)))
                 // Every app by name, as there is no list to open.
                 compose.onNodeWithTag(ROUTE_EDITOR_APPS).assert(hasText(label)).assert(SemanticsMatcher.keyNotDefined(SemanticsActions.OnClick))
-                compose.onNodeWithContentDescription(context.getString(R.string.apply)).assertDoesNotExist()
+                compose.onNodeWithContentDescription(context.getString(R.string.route_editor_save)).assertDoesNotExist()
                 compose.onNodeWithTag(ROUTE_EDITOR_TRY).performTextReplacement("www.example.net")
                 settle()
                 // Try it checks the rule shown: it catches the site for its app only.
@@ -539,11 +656,13 @@ class RouteScreenDeviceTest {
                 compose.waitUntil(10_000) { compose.onAllNodes(hasTestTag(ROUTING_PROFILE)).fetchSemanticsNodes().isNotEmpty() }
                 val row = hasTestTag(ROUTING_PROFILE) and hasText(name)
                 compose.onNodeWithTag(ROUTING_PROFILES_LIST).performScrollToNode(row)
-                compose.onNode(row).assert(hasText(context.resources.getQuantityString(R.plurals.routing_profile_rules, 1, 1))).performClick()
+                // It says what a switch brings: its one rule, and only rules (it saved no settings).
+                val summary = context.resources.getQuantityString(R.plurals.routing_profile_rules, 1, 1) + " · " + context.getString(R.string.routing_profile_restores_rules)
+                compose.onNode(row).assert(hasText(summary)).performClick()
                 compose.onNodeWithText(context.getString(R.string.routing_profile_switch)).performClick()
                 settle()
                 assertEquals(profile.id, RoutingProfiles.activeId)
-                compose.onNode(row).assert(hasText(context.getString(R.string.routing_profile_active, context.resources.getQuantityString(R.plurals.routing_profile_rules, 1, 1))))
+                compose.onNode(row).assert(hasText(context.getString(R.string.routing_profile_active, summary)))
             }
         } finally {
             runBlocking {

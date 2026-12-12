@@ -236,7 +236,6 @@
     <string name="route_not_asset">Varlık dosyası değil: .db beklendi ama %s</string>
     <string name="route_rules_provider">Rota Varlıkları Sağlayıcısı</string>
     <string name="route_assets">Varlıklar</string>
-    <string name="route_manage_assets">Rota Varlıklarını Yönet</string>
     <string name="alpn">Uygulama Katmanı Protokol Aşımı</string>
     <string name="grpc_service_name">gRPC ServisAdı</string>
     <string name="hysteria_obfs">Şaşırtmaca Parolası</string>

@@ -166,7 +166,7 @@ class RouteSettingsActivityTailcatTest {
 
     // Save in the bar, once the rule has loaded.
     private fun save() {
-        val apply = hasContentDescription(app.getString(R.string.apply))
+        val apply = hasContentDescription(app.getString(R.string.route_editor_save))
         compose.waitUntil(10_000) { compose.onAllNodes(apply).fetchSemanticsNodes().isNotEmpty() }
         compose.onNode(apply).performClick()
     }

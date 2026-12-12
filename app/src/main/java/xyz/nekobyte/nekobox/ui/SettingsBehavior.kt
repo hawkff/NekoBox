@@ -439,6 +439,8 @@ internal class SettingsBehavior(private val fragment: Fragment) {
         when (item.key) {
             Key.NETWORK_AUTOMATION_RULES -> fragment.startActivity(Intent(context, NetworkAutomationActivity::class.java))
 
+            Key.RULE_SETS -> fragment.startActivity(Intent(context, AssetsActivity::class.java))
+
             Key.PROTECTION_ALWAYS_ON, Key.PROTECTION_LOCKDOWN -> openSystemSettings(Settings.ACTION_VPN_SETTINGS)
 
             Key.PROTECTION_BATTERY -> openSystemSettings(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)

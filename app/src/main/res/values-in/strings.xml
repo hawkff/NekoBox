@@ -89,7 +89,6 @@
     <string name="service_proxy">Layanan Proksi</string>
     <string name="service_vpn">Layanan VPN</string>
     <string name="search_apps">Cari…</string>
-    <string name="route_manage_assets">Atur rute aset</string>
     <string name="route_assets">Aset</string>
     <string name="enable_mux">Aktifkan Multiplexer</string>
     <string name="traffic_sniffing">Aktifkan Traffic Sniffing</string>

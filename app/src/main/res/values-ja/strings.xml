@@ -111,7 +111,6 @@
     <string name="route_play_store">%s の Play ストアルール</string>
     <string name="route_bypass_ip">%s の IP ルール</string>
     <string name="route_reset">リセット</string>
-    <string name="route_manage_assets">ルートアセットを管理</string>
     <string name="route_assets">アセット</string>
     <string name="route_rules_provider">ルールアセットプロバイダー</string>
     <string name="route_rules_official">公式</string>

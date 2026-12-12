@@ -5,6 +5,7 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import xyz.nekobyte.nekobox.R
 import xyz.nekobyte.nekobox.database.RuleEntity
 
 /** The Routing screen's rows change by rule id, and a read of the table begun before a change does not replace it. */
@@ -105,5 +106,14 @@ class RoutingUiTest {
         assertEquals(equal.ids(), equal.rows.sortedBy { it.rule.userOrder }.map { it.rule.id })
         assertNull(equal.moved(2, 2))
         assertNull(RoutingUi(listed = 7L, used = 7L, rows = equal.rows, loaded = true).moved(2, 1))
+    }
+
+    // Under the rules: a line when there are none, another when all are off (the defaults start off), none while one is on.
+    @Test
+    fun theLineUnderTheRulesTellsNoneFromNoneOn() {
+        assertNull(RoutingUi().emptyNote)
+        assertEquals(R.string.route_empty, mine().emptyNote)
+        assertEquals(R.string.route_none_enabled, mine().changed(listOf(row(1, enabled = false), row(2, enabled = false))).emptyNote)
+        assertNull(mine().changed(listOf(row(1, enabled = false), row(2))).emptyNote)
     }
 }

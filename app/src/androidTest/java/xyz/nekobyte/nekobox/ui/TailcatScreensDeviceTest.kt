@@ -322,7 +322,7 @@ class TailcatScreensDeviceTest {
             settle()
             val refusal = context.getString(R.string.tailcat_rule_apps_outside, label(settings), "Mac")
             await("the note") { compose.onAllNodes(hasTestTag(ROUTE_EDITOR_TAILCAT_NOTE) and hasText(refusal)).fetchSemanticsNodes().isNotEmpty() }
-            compose.onNodeWithContentDescription(context.getString(R.string.apply)).performClick()
+            compose.onNodeWithContentDescription(context.getString(R.string.route_editor_save)).performClick()
             settle()
             val add = context.getString(R.string.tailcat_add_to_apps, "Mac")
             // The dialog has the refusal and the way to add the app; the form's own note says it too.

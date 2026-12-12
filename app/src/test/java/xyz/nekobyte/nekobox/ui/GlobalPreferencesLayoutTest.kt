@@ -97,7 +97,7 @@ class GlobalPreferencesLayoutTest {
             "httpProxyBypass", "ipv6Mode", "isAutoConnect", "killSwitch", "launcherIcon", "liquidGlass", "logBufSize", "logLevel", "materialYou", "meteredNetwork", "mixedPort", "mtu",
             "networkAutomation", "networkAutomationRules", "networkChangeResetConnections", "nightTheme", "profileTrafficStatistics", "protectionAlwaysOn",
             "protectionBattery", "protectionLockdown", "protectionNotes", "proxyApps", "proxyModeInboundAuth", "remoteDns", "requireProxyInVPN", "resetSettings", "resolveDestination",
-            "rulesGeoipUrl", "rulesGeositeUrl", "rulesProvider", "rulesUpdateInterval", "serviceMode",
+            "ruleSets", "rulesGeoipUrl", "rulesGeositeUrl", "rulesProvider", "rulesUpdateInterval", "serviceMode",
             "showBottomBar", "showDirectSpeed", "showGroupInNotification", "speedInterval",
             "trafficSniffing", "trustUserCertificates", "tunImplementation", "wakeResetConnections", "webrtcLeakProtection", "widgetMaterialYou",
         )

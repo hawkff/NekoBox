@@ -23,6 +23,7 @@ import androidx.compose.foundation.gestures.rememberDraggableState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -43,6 +44,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AssistChip
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilledTonalButton
@@ -136,11 +138,12 @@ import xyz.nekobyte.nekobox.ui.compose.rememberListReorder
 import xyz.nekobyte.nekobox.widget.UndoSnackbarManager
 
 /**
- * Routing, a screen of Settings: Global mode on top, then the route rules in the order the core tries them, and under the
- * bar a tester that says where a site, an address or an app goes: the rules it passes fade, and the one that catches it
- * stands out. Once a subscription brings rules, tabs show them next to the user's own, read-only, and switch which set
- * is in use; the tester checks the set in use. A rule that can't be edited opens to read in full. ⋮ opens Routing
- * profiles, Rule sets and Routing options, a page of this screen with the routing settings, and restores the default rules.
+ * Routing, a screen of Settings: how the rules decide, Global mode, and links to Routing profiles and Routing options (a
+ * page of this screen with the routing settings) on top, then the route rules in the order the core tries them, and
+ * under the bar a tester that says where a site, an address or an app goes by the saved settings: the rules it passes
+ * fade, and the one that catches it stands out. Once a subscription brings rules, tabs show them next to the user's own,
+ * read-only, and switch which set is in use; the tester checks the set in use. A rule that can't be edited opens to read
+ * in full. While My rules are in use the bar adds a rule, and ⋮ restores the default rules.
  */
 class RouteFragment : ComposeToolbarFragment() {
     override val title = R.string.menu_route
@@ -158,6 +161,10 @@ class RouteFragment : ComposeToolbarFragment() {
     private var testing: Job? = null
     private var loading: Job? = null
     private var showMatchWhenAnswered = false
+
+    // The name of the user's profile whose settings going back to My rules would restore, while that is asked; the question
+    // comes back with a recreated screen.
+    private var restoringOwn by mutableStateOf<String?>(null)
 
     // The options page is open; a setting a search result asked for, until it has flashed.
     private var options by mutableStateOf(false)
@@ -223,6 +230,7 @@ class RouteFragment : ComposeToolbarFragment() {
         if (savedInstanceState != null) {
             probe = savedInstanceState.getString(PROBE).orEmpty()
             options = savedInstanceState.getBoolean(OPTIONS)
+            restoringOwn = savedInstanceState.getString(RESTORING_OWN)
             savedInstanceState.getString(EDITING)?.let(behavior::reopen)
         }
         // Rules load as soon as the screen is built: a screen built ahead of its first visit shows them without waiting.
@@ -233,6 +241,7 @@ class RouteFragment : ComposeToolbarFragment() {
         super.onSaveInstanceState(outState)
         outState.putString(PROBE, probe)
         outState.putBoolean(OPTIONS, options)
+        outState.putString(RESTORING_OWN, restoringOwn)
         outState.putString(EDITING, behavior.editing)
     }
 
@@ -273,7 +282,13 @@ class RouteFragment : ComposeToolbarFragment() {
             bottomRoom = bottomRoom,
             // Up from the rules goes to Settings, the screen Routing is pushed on.
             onUp = if (options) ({ options = false }) else LocalScreenUp.current,
-            actions = { glass -> if (!options) RouteMenu(current.editable, glass) { resetting = true } },
+            // Add rule stays in reach however long the list; only My rules in use change.
+            actions = { glass ->
+                if (!options && current.editable) {
+                    BarButton(R.drawable.ic_add_road, stringResource(R.string.route_add), { onRulesEvent(RulesEvent.Add) }, glass = glass)
+                    RouteMenu(glass) { resetting = true }
+                }
+            },
             pinned = if (options) null else ({ glass -> RoutingTester(current, probe, glass, ::onTesterEvent) }),
         ) { padding ->
             val rtl = LocalLayoutDirection.current == LayoutDirection.Rtl
@@ -290,35 +305,31 @@ class RouteFragment : ComposeToolbarFragment() {
                 if (page) {
                     behavior.Page(ROUTING_OPTIONS, highlight, padding) { highlight = null }
                 } else {
-                    RoutingRules(padding, current, rulesList, ::onRulesEvent) { TrafficCard(globalMode, ::setGlobalMode) }
+                    RoutingRules(padding, current, rulesList, ::onRulesEvent) {
+                        RoutingTop(globalMode, ::setGlobalMode, { startActivity(Intent(requireContext(), RoutingProfilesActivity::class.java)) }) { options = true }
+                    }
                 }
             }
             behavior.Dialog()
             if (resetting) {
                 ConfirmDialog(stringResource(R.string.route_reset), stringResource(R.string.route_reset_message), stringResource(R.string.route_reset), { resetting = false }, ::resetRules)
             }
+            restoringOwn?.let { name ->
+                ConfirmDialog(stringResource(R.string.route_rules_use), stringResource(R.string.route_rules_mine_restore_message, name), stringResource(R.string.route_rules_use), { restoringOwn = null }) { useSet(0L) }
+            }
         }
     }
 
     @Composable
-    private fun RouteMenu(editable: Boolean, glass: GlassHost?, onReset: () -> Unit) {
+    private fun RouteMenu(glass: GlassHost?, onReset: () -> Unit) {
         var open by remember { mutableStateOf(false) }
         Box {
             BarButton(R.drawable.ic_more_vert, stringResource(R.string.more_options), { open = true }, glass = glass)
             DropdownMenu(open, { open = false }) {
-                val entries = listOfNotNull(
-                    R.string.routing_profiles to { startActivity(Intent(requireContext(), RoutingProfilesActivity::class.java)) },
-                    R.string.route_manage_assets to { startActivity(Intent(requireContext(), AssetsActivity::class.java)) },
-                    R.string.routing_options to { options = true },
-                    // Only My rules in use can change.
-                    (R.string.route_reset to onReset).takeIf { editable },
-                )
-                for ((text, action) in entries) {
-                    DropdownMenuItem({ Text(stringResource(text)) }, {
-                        open = false
-                        action()
-                    })
-                }
+                DropdownMenuItem({ Text(stringResource(R.string.route_reset)) }, {
+                    open = false
+                    onReset()
+                })
             }
         }
     }
@@ -380,15 +391,25 @@ class RouteFragment : ComposeToolbarFragment() {
 
             RulesEvent.Add -> startActivity(Intent(requireContext(), RouteSettingsActivity::class.java))
 
-            // The table is replaced before the switch records which set is in use, so the list reads both again after it.
+            // A subscription's rules come alone; back to My rules, a profile of the user's that saved settings restores them
+            // too, which is asked first.
             RulesEvent.UseSet -> {
                 val id = ui.listed ?: return
-                // The screen's writes, a removal committed on the way to this tab too, come before the switch saves the rules.
-                write {
-                    if (id == 0L) RoutingProfiles.switchToOwn() else RoutingProfiles.switchTo(id)
-                    onMainDispatcher { reload() }
+                if (id != 0L) return useSet(id)
+                lifecycleScope.launch {
+                    val own = withContext(Dispatchers.Default) { RoutingProfiles.ownProfile() }
+                    if (own?.restoresSettings == true) restoringOwn = own.name else useSet(0L)
                 }
             }
+        }
+    }
+
+    // The table is replaced before the switch records which set is in use, so the list reads both again after it.
+    private fun useSet(id: Long) {
+        // The screen's writes, a removal committed on the way to this tab too, come before the switch saves the rules.
+        write {
+            if (id == 0L) RoutingProfiles.switchToOwn() else RoutingProfiles.switchTo(id)
+            onMainDispatcher { reload() }
         }
     }
 
@@ -573,6 +594,7 @@ class RouteFragment : ComposeToolbarFragment() {
     private companion object {
         const val PROBE = "probe"
         const val OPTIONS = "options"
+        const val RESTORING_OWN = "restoringOwn"
         const val EDITING = "editing"
         const val TYPING = 250L
         const val ENTER = 220
@@ -621,6 +643,17 @@ data class RoutingUi(
 ) {
     val live get() = listed == used
     val editable get() = live && used == 0L
+
+    /**
+     * The line under the rules when none decides anything: there are none, or all are off (the default rules start off),
+     * so everything goes where the fallback card says; null while there are rules on, or before the first read.
+     */
+    val emptyNote: Int? get() = when {
+        !loaded -> null
+        rows.isEmpty() -> R.string.route_empty
+        rows.none { it.rule.enabled } -> R.string.route_none_enabled
+        else -> null
+    }
 
     /**
      * Where the rule [id] is, while it shows and can change; null otherwise. Only one set can change, My rules in use, so
@@ -728,12 +761,14 @@ internal fun ask(context: Context, text: String, rows: List<RuleRow>): Tested {
     val tailcat = (answer.decision as? RouteDecision.Rule)?.let { decision ->
         decision.tailcat?.let { RuleWords.tailcat(context, it, app ?: RuleWords.apps(context, rules[decision.index].packages), rows[decision.index].title) }
     }
+    // Uncertainty first: the answer holds only if the earlier rules marked on their rows don't catch it.
     val notes = listOfNotNull(
+        doubts.takeIf { it > 0 }?.let { context.resources.getQuantityString(R.plurals.route_answer_doubts, it, it) },
         app?.let { context.getString(R.string.route_test_app, it) },
         tailcat,
         answer.server?.let { RuleWords.tailcat(context, it, app.orEmpty(), "") },
         udp,
-        doubts.takeIf { it > 0 }?.let { context.resources.getQuantityString(R.plurals.route_answer_doubts, it, it) },
+        context.getString(R.string.route_answer_preview),
     )
     val verdicts = answer.verdicts.map { verdict ->
         when (verdict) {
@@ -877,6 +912,23 @@ private fun Answer(tested: Tested, onEvent: (TesterEvent) -> Unit) {
     }
 }
 
+/**
+ * Above the rules, kept short so the rules show on the first screen even with large text: how they decide (the first one
+ * on that matches, else the selected profile), Global mode, and the links to Routing profiles and Routing options.
+ */
+@Composable
+fun RoutingTop(globalMode: Boolean, onGlobalMode: (Boolean) -> Unit, onProfiles: () -> Unit, onOptions: () -> Unit) {
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text(stringResource(R.string.route_intro), Modifier.padding(horizontal = 12.dp, vertical = 4.dp).testTag(ROUTE_INTRO), style = MaterialTheme.typography.bodyMedium)
+        TrafficCard(globalMode, onGlobalMode)
+        FlowRow(Modifier.fillMaxWidth().padding(horizontal = 4.dp).testTag(ROUTE_LINKS), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            for ((label, icon, open) in listOf(Triple(R.string.routing_profiles, R.drawable.ic_layers, onProfiles), Triple(R.string.routing_options, R.drawable.ic_tune, onOptions))) {
+                AssistChip(open, { Text(stringResource(label)) }, leadingIcon = { Icon(painterResource(icon), null, Modifier.size(18.dp)) })
+            }
+        }
+    }
+}
+
 /** Global mode, which decides where traffic goes before any rule. */
 @Composable
 fun TrafficCard(globalMode: Boolean, onGlobalMode: (Boolean) -> Unit) {
@@ -886,7 +938,7 @@ fun TrafficCard(globalMode: Boolean, onGlobalMode: (Boolean) -> Unit) {
 }
 
 /**
- * The rules list: [content] first (Global mode), then for a set not in use or not the user's own a line
+ * The rules list: [content] first (RoutingTop), then for a set not in use or not the user's own a line
  * saying whose rules these are, the rules in order, and below them Add rule and where everything else goes.
  */
 @Composable
@@ -1051,10 +1103,13 @@ private fun RuleCard(index: Int, row: RuleRow, ui: RoutingUi, modifier: Modifier
                 Row(Modifier.padding(start = 44.dp).alpha(alpha).clearAndSetSemantics {}, verticalAlignment = Alignment.CenterVertically) {
                     Text(row.summary, Modifier.weight(1f), secondary, style = MaterialTheme.typography.bodyMedium, maxLines = 3, overflow = TextOverflow.Ellipsis)
                     Spacer(Modifier.width(8.dp))
-                    // An off rule stays readable; its label turns gray and says so, so the colored labels are the rules at work.
+                    // An off rule still says where it would send traffic, in gray beside Off, so the colored labels are the
+                    // rules at work.
                     if (row.rule.enabled) {
                         DestinationLabel(row.destination, Color(row.color), pop = matched, after = delay)
                     } else {
+                        DestinationLabel(row.destination, secondary)
+                        Spacer(Modifier.width(4.dp))
                         DestinationLabel(off, secondary)
                     }
                 }
@@ -1071,7 +1126,10 @@ private fun RuleCard(index: Int, row: RuleRow, ui: RoutingUi, modifier: Modifier
     }
 }
 
-/** Below the rules: a line when there are none, Add rule, and where traffic that no rule catches ends up. */
+/**
+ * Below the rules: a line when there are none or none is on, Add rule, where traffic that no rule catches ends up, and
+ * what Direct means.
+ */
 @Composable
 private fun RulesEnd(ui: RoutingUi, onEvent: (RulesEvent) -> Unit) {
     val decision = ui.tested?.answer?.decision
@@ -1079,8 +1137,8 @@ private fun RulesEnd(ui: RoutingUi, onEvent: (RulesEvent) -> Unit) {
     val catches = stringResource(R.string.route_verdict_catches)
     val delay = (ui.rows.size - (ui.tested?.firstVisible ?: 0)).coerceIn(0, MAX_STAGGER) * STAGGER
     Column {
-        if (ui.loaded && ui.rows.isEmpty()) {
-            Text(stringResource(R.string.route_empty), Modifier.padding(start = 12.dp, top = 12.dp, end = 12.dp), MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium)
+        ui.emptyNote?.let {
+            Text(stringResource(it), Modifier.padding(start = 12.dp, top = 12.dp, end = 12.dp).testTag(ROUTE_NONE), MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium)
         }
         if (ui.editable) {
             TextButton({ onEvent(RulesEvent.Add) }, Modifier.padding(vertical = 4.dp)) {
@@ -1101,6 +1159,7 @@ private fun RulesEnd(ui: RoutingUi, onEvent: (RulesEvent) -> Unit) {
                 DestinationLabel(RuleWords.outbound(context, 0L), Color(RuleWords.outboundColor(context, 0L)))
             }
         }
+        Text(stringResource(R.string.route_direct_note), Modifier.padding(start = 12.dp, top = 8.dp, end = 12.dp), MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
     }
 }
 
@@ -1127,7 +1186,7 @@ private fun DestinationLabel(text: String, color: Color, modifier: Modifier = Mo
     }
 }
 
-// Items above the rules: the traffic card and the notice.
+// Items above the rules: the top (RoutingTop) and the notice.
 private const val HEAD = 2
 private const val RULE = "rule"
 
@@ -1147,6 +1206,9 @@ const val ROUTE_ANSWER_DESTINATION = "route_answer_destination"
 const val ROUTE_ANSWER_BY = "route_answer_by"
 const val ROUTE_ANSWER_NOTES = "route_answer_notes"
 const val ROUTE_TRAFFIC = "route_traffic"
+const val ROUTE_INTRO = "route_intro"
+const val ROUTE_LINKS = "route_links"
+const val ROUTE_NONE = "route_none"
 const val ROUTE_NOTICE = "route_notice"
 const val ROUTE_NOTICE_TEXT = "route_notice_text"
 const val ROUTE_SERVER_NOTE = "route_server_note"

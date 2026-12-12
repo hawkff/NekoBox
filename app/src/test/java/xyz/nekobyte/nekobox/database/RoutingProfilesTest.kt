@@ -33,6 +33,24 @@ class RoutingProfilesTest {
         DataStore.configurationStore.remove(Key.ROUTING_PROFILE_OWN)
     }
 
+    // What a profile's row and its switch say it restores is what the switch does: a saved setup brings its settings back,
+    // a subscription's and the rules-only My rules bring rules alone.
+    @Test
+    fun restoresSettingsSaysWhatASwitchBringsBack() = offMain {
+        DataStore.remoteDns = "https://saved.example/dns-query"
+        val saved = RoutingProfiles.saveLiveAs("Saved")
+        assertTrue(saved.restoresSettings)
+        val theirs = JSONArray().put(BackupFormatV2.encodeRule(RuleEntity(name = "theirs", domains = "theirs.example", outbound = -2)))
+        val provider = RoutingProfiles.store(RoutingProfiles.Profile(0L, "Provider", JSONObject().put("rules", theirs), RoutingProfiles.subscriptionSource(7L)))
+        assertFalse(provider.restoresSettings)
+        assertFalse(RoutingProfiles.Profile(0L, "Rules", JSONObject().put("rules", JSONArray())).restoresSettings)
+
+        RoutingProfiles.switchTo(provider.id)
+        DataStore.remoteDns = "https://changed.example/dns-query"
+        RoutingProfiles.switchTo(saved.id)
+        assertEquals("https://saved.example/dns-query", DataStore.remoteDns)
+    }
+
     @Test
     fun switchingAwayFromRulesNoProfileHoldsKeepsThemAsMyRules() = offMain {
         DataStore.remoteDns = "https://mine.example/dns-query"

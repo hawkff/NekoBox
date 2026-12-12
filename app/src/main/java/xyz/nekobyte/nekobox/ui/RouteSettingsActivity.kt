@@ -159,7 +159,7 @@ class RouteSettingsActivity : ThemedActivity() {
                         // A rule shown to read has nothing to save or delete; one not saved yet has nothing to delete.
                         if (!reading && draft != null) {
                             if (editingId != 0L) BarButton(R.drawable.ic_delete, stringResource(R.string.delete), ::confirmDelete, glass = glass)
-                            BarButton(R.drawable.ic_check, stringResource(R.string.apply), { save() }, glass = glass)
+                            BarButton(R.drawable.ic_check, stringResource(R.string.route_editor_save), { save() }, glass = glass)
                         }
                     },
                 ) { draft?.let { Form(it) } }
@@ -242,30 +242,26 @@ class RouteSettingsActivity : ThemedActivity() {
         original = stored
         draft = edited
         // What few rules need stays folded unless the rule uses it.
-        more = edited.protocol.isNotBlank() || edited.source.isNotBlank() || edited.sourcePort.isNotBlank() ||
-            edited.dnsThroughOutbound || edited.dnsServer.isNotBlank() || edited.config.isNotBlank()
+        more = edited.ruleset.isNotBlank() || edited.network.isNotBlank() || edited.port.isNotBlank() || edited.protocol.isNotBlank() ||
+            edited.source.isNotBlank() || edited.sourcePort.isNotBlank() || edited.dnsThroughOutbound || edited.dnsServer.isNotBlank() || edited.config.isNotBlank()
         showOutbound()
         showApps()
         changed()
     }
 
-    // The form: where the rule sends traffic, what it catches, when, the rarely needed rest folded, and a try field.
+    // The form: what the rule catches (sites, addresses and apps), where it sends that, an optional name, the rarely
+    // needed rest folded, and a field that tests this rule alone.
     @Composable
     private fun Form(rule: RuleEntity) {
         EditorNote(stringResource(R.string.route_editor_order), Modifier.padding(top = 4.dp))
-        // The field keeps what is typed; the draft takes it trimmed.
-        var name by rememberSaveable { mutableStateOf(rule.name) }
-        EditorField(
-            name,
-            {
-                name = it
-                edit { copy(name = it.trim()) }
-            },
-            stringResource(R.string.route_editor_name),
-            helper = stringResource(R.string.route_editor_name_help),
-            capitalization = KeyboardCapitalization.Sentences,
-            readOnly = reading,
-        )
+
+        EditorSection(stringResource(R.string.route_editor_sites_and_apps))
+        EditorNote(stringResource(R.string.route_editor_sites_and_apps_note))
+        EditorField(rule.domains, { edit { copy(domains = it) } }, stringResource(R.string.route_editor_sites), helper = stringResource(R.string.route_editor_sites_help), lines = 2, readOnly = reading)
+        ListChips(SITE_LISTS, rule.domains) { edit { copy(domains = it) } }
+        EditorField(rule.ip, { edit { copy(ip = it) } }, stringResource(R.string.route_editor_addresses), helper = stringResource(R.string.route_editor_addresses_help), lines = 2, readOnly = reading)
+        ListChips(ADDRESS_LISTS, rule.ip) { edit { copy(ip = it) } }
+        EditorRow(stringResource(R.string.route_editor_apps), appsSummary, ::openAppList.takeUnless { reading }, Modifier.padding(top = 8.dp).testTag(ROUTE_EDITOR_APPS))
 
         EditorSection(stringResource(R.string.route_editor_goes_to))
         val outbounds = listOf(0L, -1L, -2L)
@@ -286,28 +282,33 @@ class RouteSettingsActivity : ThemedActivity() {
             )
         }
 
-        EditorSection(stringResource(R.string.route_editor_catches))
-        EditorNote(stringResource(R.string.route_editor_catches_note))
-        EditorField(rule.domains, { edit { copy(domains = it) } }, stringResource(R.string.route_editor_sites), helper = stringResource(R.string.route_editor_sites_help), lines = 2, readOnly = reading)
-        ListChips(SITE_LISTS, rule.domains) { edit { copy(domains = it) } }
-        EditorField(rule.ip, { edit { copy(ip = it) } }, stringResource(R.string.route_editor_addresses), helper = stringResource(R.string.route_editor_addresses_help), lines = 2, readOnly = reading)
-        ListChips(ADDRESS_LISTS, rule.ip) { edit { copy(ip = it) } }
-        EditorField(rule.ruleset, { edit { copy(ruleset = it) } }, stringResource(R.string.route_editor_downloaded), helper = stringResource(R.string.route_editor_downloaded_help), multiline = true, keyboardType = KeyboardType.Uri, readOnly = reading)
-
-        EditorSection(stringResource(R.string.route_editor_only_when))
-        EditorNote(stringResource(R.string.route_editor_only_when_note))
-        EditorRow(stringResource(R.string.route_editor_apps), appsSummary, ::openAppList.takeUnless { reading }, Modifier.padding(top = 8.dp).testTag(ROUTE_EDITOR_APPS))
-        Text(stringResource(R.string.route_editor_network), Modifier.padding(top = 8.dp), style = MaterialTheme.typography.titleMedium)
-        val networks = listOf("", "tcp", "udp")
-        EditorChips(
-            listOf(stringResource(R.string.route_editor_any), "TCP", "UDP"),
-            { networks[it] == rule.network || (it == 0 && rule.network !in networks) },
-            { index -> edit { copy(network = networks[index]) } },
-            enabled = !reading,
+        // The field keeps what is typed; the draft takes it trimmed.
+        var name by rememberSaveable { mutableStateOf(rule.name) }
+        EditorField(
+            name,
+            {
+                name = it
+                edit { copy(name = it.trim()) }
+            },
+            stringResource(R.string.route_editor_name),
+            Modifier.padding(top = 8.dp),
+            helper = stringResource(R.string.route_editor_name_help),
+            capitalization = KeyboardCapitalization.Sentences,
+            readOnly = reading,
         )
-        EditorField(rule.port, { edit { copy(port = it) } }, stringResource(R.string.route_editor_ports), helper = stringResource(R.string.route_editor_ports_help), multiline = true, readOnly = reading)
 
         MoreOptions(more, { more = it }, stringResource(R.string.route_editor_more), stringResource(R.string.route_editor_fewer)) {
+            EditorNote(stringResource(R.string.route_editor_more_note))
+            EditorField(rule.ruleset, { edit { copy(ruleset = it) } }, stringResource(R.string.route_editor_downloaded), helper = stringResource(R.string.route_editor_downloaded_help), multiline = true, keyboardType = KeyboardType.Uri, readOnly = reading)
+            Text(stringResource(R.string.route_editor_network), Modifier.padding(top = 8.dp), style = MaterialTheme.typography.titleMedium)
+            val networks = listOf("", "tcp", "udp")
+            EditorChips(
+                listOf(stringResource(R.string.route_editor_any), "TCP", "UDP"),
+                { networks[it] == rule.network || (it == 0 && rule.network !in networks) },
+                { index -> edit { copy(network = networks[index]) } },
+                enabled = !reading,
+            )
+            EditorField(rule.port, { edit { copy(port = it) } }, stringResource(R.string.route_editor_ports), helper = stringResource(R.string.route_editor_ports_help), multiline = true, readOnly = reading)
             EditorField(rule.protocol, { edit { copy(protocol = it) } }, stringResource(R.string.route_editor_protocols), helper = stringResource(R.string.route_editor_protocols_help), readOnly = reading)
             EditorField(rule.source, { edit { copy(source = it) } }, stringResource(R.string.route_editor_source), helper = stringResource(R.string.route_editor_source_help), multiline = true, readOnly = reading)
             EditorField(rule.sourcePort, { edit { copy(sourcePort = it) } }, stringResource(R.string.route_editor_source_ports), multiline = true, readOnly = reading)

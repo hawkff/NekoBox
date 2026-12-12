@@ -6,7 +6,7 @@ import android.app.Instrumentation
 import android.content.Intent
 import android.os.Build
 import android.os.SystemClock
-import android.view.KeyEvent
+import androidx.activity.ComponentActivity
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assert
@@ -150,7 +150,8 @@ class SettingsSearchDeviceTest {
         compose.onNode(hasText(context.getString(R.string.split_tunneling)) and hasClickAction() and SemanticsMatcher.keyNotDefined(SemanticsProperties.Role) and hasAnyAncestor(hasTestTag(SETTINGS_LIST))).performClick()
         awaitResumed { it is SplitTunnelingActivity }
         assertEquals(proxyApps, DataStore.proxyApps)
-        instrumentation.sendKeyDownUpSync(KeyEvent.KEYCODE_BACK)
+        // Back on the list itself: a key event could go to the keyboard the search left open instead.
+        instrumentation.runOnMainSync { (ActivityLifecycleMonitorRegistry.getInstance().getActivitiesInStage(Stage.RESUMED).single() as ComponentActivity).onBackPressedDispatcher.onBackPressed() }
         awaitResumed { it is MainActivity }
         compose.waitForIdle()
         search.assertDoesNotExist()

@@ -119,6 +119,7 @@ object Key {
     const val ROUTING_PROFILE_OWN = "routingProfileOwn"
     const val NETWORK_AUTOMATION = "networkAutomation"
     const val NETWORK_AUTOMATION_RULES = "networkAutomationRules"
+    const val RULE_SETS = "ruleSets"
     const val NETWORK_AUTOMATION_PAUSED = "networkAutomationPaused"
     const val NETWORK_AUTOMATION_BLOCKED = "networkAutomationBlocked"
     const val CONNECTION_DIAGNOSTICS = "connectionDiagnostics"
