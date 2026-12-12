@@ -100,6 +100,7 @@ class GlassScreensDeviceTest {
                         assertTrue("blur $blur: the page did not scroll ($before, $after)", after == null || after < before)
                         compose.onNodeWithTag(GLASS_BAR).assertIsDisplayed()
                         if (live) {
+                            compose.awaitOrb()
                             scenario.onActivity {
                                 val frost = it.shellGlass?.frost
                                 assertNotNull("blur $blur: live glass did not draw", frost)
