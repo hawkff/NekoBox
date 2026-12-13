@@ -163,6 +163,20 @@ class DnsHistoryTest {
     }
 
     @Test
+    fun truncatedCountersDoNotBlockDeletionOrReenablingHistory() {
+        ui.locked {
+            create(24)
+            temporary.root.resolve("counts").writeBytes(ByteArray(3))
+            assertEquals(DnsHistoryCounts(), counts())
+            purge()
+            create(6)
+            assertEquals(6, epoch()?.hours)
+            publish(DnsHistoryCounts(total = 5))
+            assertEquals(5L, counts().total)
+        }
+    }
+
+    @Test
     fun historyEvictsOldPagesAtCapacity() {
         val now = System.currentTimeMillis()
         ui.locked {

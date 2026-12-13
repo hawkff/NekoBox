@@ -6,6 +6,7 @@ import java.io.ByteArrayOutputStream
 import java.io.DataInputStream
 import java.io.DataOutputStream
 import java.io.File
+import java.io.IOException
 import java.io.RandomAccessFile
 import java.security.SecureRandom
 import java.util.UUID
@@ -67,11 +68,15 @@ internal class DnsHistoryStore(private val directory: File, private val keys: Au
         }
     }
 
-    fun counts(): DnsHistoryCounts = if (!totals.isFile) {
-        DnsHistoryCounts()
-    } else {
-        DataInputStream(totals.inputStream()).use {
-            DnsHistoryCounts(it.readLong(), it.readLong(), it.readLong(), it.readBoolean(), it.readLong())
+    fun counts(): DnsHistoryCounts {
+        if (!totals.isFile) return DnsHistoryCounts()
+        return try {
+            DataInputStream(totals.inputStream()).use {
+                DnsHistoryCounts(it.readLong(), it.readLong(), it.readLong(), it.readBoolean(), it.readLong())
+            }
+        } catch (_: IOException) {
+            // A damaged counter file must not prevent clearing or restarting encrypted history.
+            DnsHistoryCounts()
         }
     }
 
