@@ -285,6 +285,152 @@ func TestDNSAliasUsesAnswerType(t *testing.T) {
 	}
 }
 
+func TestTrustedDNSRewrites(t *testing.T) {
+	dir := t.TempDir()
+	input, snapshot := filepath.Join(dir, "source"), filepath.Join(dir, "compiled")
+	rules := `||changed.example^$dnsrewrite=192.0.2.42
+||mapped.example^$dnsrewrite=bad.example
+||missing.example^$dnsrewrite=NXDOMAIN
+||local^$dnsrewrite=192.0.2.42
+||blocked.example^$dnsrewrite=192.0.2.42
+||allowed.example^$dnsrewrite=192.0.2.42
+||hosts.example^$dnsrewrite=192.0.2.42`
+	if err := os.WriteFile(input, []byte(rules), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := CompileDnsList(input, snapshot); err != nil {
+		t.Fatal(err)
+	}
+	ctx := adapter.WithContext(context.Background(), &adapter.InboundContext{InboundType: "tun"})
+	for _, trusted := range []bool{false, true} {
+		policy := fmt.Sprintf(`{"sources":[{"id":"one","path":%q,"rewrites":%t}],"allow":["allowed.example"],"deny":["blocked.example","bad.example"],"cname":true,"history":true,"hosts":["hosts.example"]}`, snapshot, trusted)
+		filter, err := newDNSFilter(policy)
+		if err != nil {
+			t.Fatal(err)
+		}
+		calls := 0
+		router := &filteredDNSRouter{filter: filter, DNSRouter: fallbackTestRouter{exchange: func(req *dns.Msg, _ adapter.DNSQueryOptions) (*dns.Msg, error) {
+			calls++
+			return new(dns.Msg).SetReply(req), nil
+		}}}
+		for _, async := range []bool{false, true} {
+			for _, tc := range []struct {
+				host           string
+				qtype          uint16
+				upstream       bool
+				answers, rcode int
+			}{
+				{"changed.example", dns.TypeA, !trusted, 0, 0},
+				{"changed.example", dns.TypeHTTPS, true, 0, 0},
+				{"changed.example", dns.TypeAAAA, true, 0, 0},
+				{"blocked.example", dns.TypeA, false, 0, 0},
+				{"allowed.example", dns.TypeA, true, 0, 0},
+				{"hosts.example", dns.TypeA, true, 0, 0},
+				{"mapped.example", dns.TypeA, !trusted, 0, 0},
+				{"missing.example", dns.TypeA, !trusted, 0, 0},
+			} {
+				if trusted && tc.host == "changed.example" && tc.qtype == dns.TypeA {
+					tc.answers = 1
+				}
+				if trusted && tc.host == "missing.example" {
+					tc.rcode = dns.RcodeNameError
+				}
+				before := calls
+				msg := new(dns.Msg).SetQuestion(dns.Fqdn(tc.host), tc.qtype)
+				msg.AuthenticatedData = true
+				completed := 0
+				finish := func(answer *dns.Msg, err error) {
+					completed++
+					if err != nil || answer == nil || answer.Id != msg.Id || !answer.Response || len(answer.Answer) != tc.answers || answer.Rcode != tc.rcode ||
+						(!tc.upstream && answer.AuthenticatedData) || (calls != before) != tc.upstream {
+						t.Fatalf("trust=%t async=%t %+v: %v, %v", trusted, async, tc, answer, err)
+					}
+				}
+				if async {
+					router.ExchangeAsync(ctx, msg, adapter.DNSQueryOptions{}, finish)
+				} else {
+					finish(router.Exchange(ctx, msg, adapter.DNSQueryOptions{}))
+				}
+				if completed != 1 {
+					t.Fatal("missing or repeated callback")
+				}
+			}
+		}
+		inspection, err := InspectDnsFilter(policy, "changed.example", -1, "A")
+		if err != nil || strings.Contains(inspection, `"rewritten":true`) != trusted || strings.Contains(inspection, "192.0.2.42") {
+			t.Fatal(inspection, err)
+		}
+		activity := (&BoxInstance{dnsFilter: filter}).DrainDnsActivity()
+		if strings.Contains(activity, "192.0.2.42") || strings.Contains(activity, `"rewritten":true`) != trusted {
+			t.Fatal("wrong activity metadata")
+		}
+	}
+}
+
+func TestDNSRewriteAliasResolvesOnce(t *testing.T) {
+	list, _ := compileDNSListFixture(t, `||web.test^$dnsrewrite=target.test
+||inline.test^$dnsrewrite=address.test
+||address.test^$dnsrewrite=192.0.2.3
+||loop.test^$dnsrewrite=loop.test
+||api.test^$dnsrewrite=internal.local`)
+	list.id = "fixture"
+	list.rewriteEnabled = true
+	f, err := newDNSFilter(`{"deny":["blocked.test"],"cname":true}`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.lists = []dnsList{list}
+	f.rewrites = true
+	ctx := adapter.WithContext(context.Background(), &adapter.InboundContext{InboundType: "tun"})
+	calls := 0
+	var cached *dns.Msg
+	r := filteredDNSRouter{filter: f, DNSRouter: fallbackTestRouter{exchange: func(req *dns.Msg, _ adapter.DNSQueryOptions) (*dns.Msg, error) {
+		calls++
+		if req.Question[0].Name != "target.test." {
+			t.Fatal("unexpected upstream query", req.Question)
+		}
+		cached = new(dns.Msg).SetReply(req)
+		cached.AuthenticatedData = true
+		cached.Answer = []dns.RR{&dns.A{Hdr: dns.RR_Header{Name: "target.test.", Rrtype: dns.TypeA, Class: dns.ClassINET}, A: []byte{192, 0, 2, 4}}}
+		return cached, nil
+	}}}
+	for _, async := range []bool{false, true} {
+		message := new(dns.Msg).SetQuestion("web.test.", dns.TypeA)
+		before := calls
+		check := func(answer *dns.Msg, err error) {
+			if err != nil || len(answer.Answer) != 2 || answer.Question[0].Name != "web.test." || message.Question[0].Name != "web.test." ||
+				answer.Id != message.Id || answer.AuthenticatedData || calls != before+1 || !cached.AuthenticatedData || len(cached.Answer) != 1 {
+				t.Fatalf("bad redirect response: %v %v", answer, err)
+			}
+		}
+		if async {
+			r.ExchangeAsync(ctx, message, adapter.DNSQueryOptions{}, check)
+		} else {
+			check(r.Exchange(ctx, message, adapter.DNSQueryOptions{}))
+		}
+	}
+	for name, want := range map[string]int{"inline.test.": dns.RcodeSuccess, "loop.test.": dns.RcodeServerFailure, "api.test.": dns.RcodeServerFailure} {
+		answer, err := r.Exchange(ctx, new(dns.Msg).SetQuestion(name, dns.TypeA), adapter.DNSQueryOptions{})
+		if err != nil || answer.Rcode != want || want == dns.RcodeSuccess && len(answer.Answer) != 2 {
+			t.Fatalf("%s: %v %v", name, answer, err)
+		}
+	}
+	for _, class := range []uint16{dns.ClassCHAOS, dns.ClassANY} {
+		msg := new(dns.Msg).SetQuestion("blocked.test.", dns.TypeA)
+		msg.Question[0].Qclass = class
+		if reply, err := r.Exchange(ctx, msg, adapter.DNSQueryOptions{}); err != nil || len(reply.Answer) != 0 {
+			t.Fatal("non-IN bypassed block")
+		}
+		msg.Question[0].Name = "inline.test."
+		if q := r.prepare(ctx, msg, adapter.DNSQueryOptions{}); q.local != nil || q.Rewritten {
+			t.Fatal("rewrote non-IN class")
+		}
+	}
+	if calls != 2 {
+		t.Fatal("wrong number of upstream exchanges", calls)
+	}
+}
+
 func TestStandaloneResolverFailure(t *testing.T) {
 	f, err := newDNSFilter(`{"standalone":true}`)
 	if err != nil {

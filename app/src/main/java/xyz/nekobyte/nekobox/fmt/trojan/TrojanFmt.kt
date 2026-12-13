@@ -7,12 +7,11 @@ import xyz.nekobyte.nekobox.fmt.v2ray.requireSupportedLinkOptions
 fun parseTrojan(server: String): TrojanBean {
     requireSupportedLinkOptions(server)
     val link = server.replace("trojan://", "https://").toHttpUrlOrNull()
-        ?: error("invalid trojan link $server")
+        ?: error("invalid trojan link")
 
     return TrojanBean().apply {
         parseDuckSoft(link)
         link.queryParameter("allowInsecure")
             ?.apply { if (this == "1" || this == "true") allowInsecure = true }
-        link.queryParameter("peer")?.apply { if (this.isNotBlank()) sni = this }
     }
 }

@@ -36,6 +36,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import xyz.nekobyte.nekobox.R
 import xyz.nekobyte.nekobox.database.DataStore
+import xyz.nekobyte.nekobox.dns.DnsEchRole
 import xyz.nekobyte.nekobox.dns.DnsEndpoint
 import xyz.nekobyte.nekobox.dns.DnsPreset
 import xyz.nekobyte.nekobox.dns.DnsPresetGroup
@@ -114,7 +115,7 @@ internal fun DnsResolverPicker(row: SettingItem, presets: List<DnsPreset>, onDis
     val standalone = current.bootstrap != null
     val secondary = row.key == DnsSettings.SECONDARY
     var editing by rememberSaveable { mutableStateOf(false) }
-    var query by rememberSaveable { mutableStateOf("") }
+    var query by remember { mutableStateOf("") }
     var pending by remember { mutableStateOf<DnsPreset?>(null) }
     val primary = if (secondary) DnsSettings.endpoint else null
     fun saveSecondary(endpoint: DnsEndpoint?) {
@@ -146,9 +147,10 @@ internal fun DnsResolverPicker(row: SettingItem, presets: List<DnsPreset>, onDis
     if (choice != null) {
         val endpoint = choice.endpoint
         val details = if (standalone) stringResource(R.string.dns_screen_connect_ip, endpoint.bootstrap) else stringResource(R.string.dns_screen_first_only)
+        val warning = echChangeWarning(row, current, endpoint.url, endpoint.bootstrap)
         ConfirmDialog(
             stringResource(R.string.dns_screen_use_provider, choice.name),
-            "${row.title} · ${row.summary}\n\n${choice.summary}\n${endpoint.url}\n$details\n\n${stringResource(R.string.dns_screen_hosted)}",
+            "${row.title} · ${row.summary}\n\n${choice.summary}\n${endpoint.url}\n$details\n\n${stringResource(R.string.dns_screen_hosted)}$warning",
             stringResource(R.string.dns_screen_use),
             { pending = null },
         ) {
@@ -244,10 +246,22 @@ internal fun DnsResolverPicker(row: SettingItem, presets: List<DnsPreset>, onDis
 }
 
 @Composable
+private fun echChangeWarning(row: SettingItem, current: ResolverValue, url: String?, bootstrap: String): String {
+    if (url == current.first && (current.bootstrap == null || bootstrap == current.bootstrap)) return ""
+    val role = DnsEchRole.entries.firstOrNull { it.resolverKey == row.key } ?: return ""
+    val store = DataStore.configurationStore
+    return when {
+        role == DnsEchRole.SECONDARY && store.getString(DnsEchRole.PRIMARY.key) != null -> "\n\n" + stringResource(R.string.dns_ech_fallback)
+        store.getString(role.key) != null -> "\n\n" + stringResource(R.string.dns_ech_change)
+        else -> ""
+    }
+}
+
+@Composable
 private fun CustomResolver(row: SettingItem, current: ResolverValue, onDismiss: () -> Unit, onSave: (String, String) -> Unit) {
     val standalone = current.bootstrap != null
-    var text by rememberSaveable { mutableStateOf(current.text) }
-    var bootstrap by rememberSaveable { mutableStateOf(current.bootstrap.orEmpty()) }
+    var text by remember { mutableStateOf(current.text) }
+    var bootstrap by remember { mutableStateOf(current.bootstrap.orEmpty()) }
     val invalidLine = remember(text) { if (standalone) null else invalidResolverLine(text) }
     val candidate = DnsEndpoint(text.trim(), bootstrap.trim())
     val duplicate = row.key == DnsSettings.SECONDARY && candidate == DnsSettings.endpoint
@@ -291,7 +305,8 @@ private fun CustomResolver(row: SettingItem, current: ResolverValue, onDismiss: 
                     Text(stringResource(if (duplicate) R.string.dns_secondary_duplicate else R.string.dns_screen_invalid_endpoint), color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodyMedium)
                 }
             }
-            Text(stringResource(R.string.dns_screen_hosted), Modifier.padding(top = 12.dp), style = MaterialTheme.typography.bodyMedium)
+            val warning = echChangeWarning(row, current, firstResolver(text), bootstrap.trim())
+            Text(stringResource(R.string.dns_screen_hosted) + warning, Modifier.padding(top = 12.dp), style = MaterialTheme.typography.bodyMedium)
         }
     }
 }

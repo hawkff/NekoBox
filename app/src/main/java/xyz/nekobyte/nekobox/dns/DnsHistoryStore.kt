@@ -25,6 +25,7 @@ internal class DnsHistoryEntry(
     val alias: String,
     val packages: String,
     val rule: String = "",
+    val rewritten: Boolean = false,
 )
 
 internal data class DnsHistoryCounts(
@@ -168,12 +169,16 @@ internal class DnsHistoryStore(private val directory: File, private val keys: Au
         cipher.updateAAD(number.toString().toByteArray())
         val input = DataInputStream(ByteArrayInputStream(cipher.doFinal(data, 12, data.size - 12)))
         return with(input) {
-            // Older pages start with the row count. A version marker adds the matched rule.
+            // The first format has just the row count, the second also records matched rules.
             val header = readInt()
-            val size = if (header == WITH_RULE) readInt() else header
+            val detailed = header == WITH_RULE || header == WITH_REWRITE
+            val size = if (detailed) readInt() else header
             require(size in 1..PAGE_SIZE)
             List(size) {
-                DnsHistoryEntry(readLong(), readUTF(), readUTF(), readInt(), readBoolean(), readUTF(), readUTF(), readUTF(), if (header == WITH_RULE) readUTF() else "")
+                DnsHistoryEntry(
+                    readLong(), readUTF(), readUTF(), readInt(), readBoolean(), readUTF(), readUTF(), readUTF(),
+                    if (detailed) readUTF() else "", header == WITH_REWRITE && readBoolean(),
+                )
             }
         }
     }
@@ -181,7 +186,7 @@ internal class DnsHistoryStore(private val directory: File, private val keys: Au
     private fun write(number: Long, key: SecretKeySpec, entries: List<DnsHistoryEntry>) {
         val bytes = ByteArrayOutputStream()
         with(DataOutputStream(bytes)) {
-            writeInt(WITH_RULE)
+            writeInt(WITH_REWRITE)
             writeInt(entries.size)
             for (entry in entries) {
                 writeLong(entry.time)
@@ -193,6 +198,7 @@ internal class DnsHistoryStore(private val directory: File, private val keys: Au
                 writeUTF(entry.alias)
                 writeUTF(entry.packages)
                 writeUTF(entry.rule)
+                writeBoolean(entry.rewritten)
             }
         }
         val cipher = Cipher.getInstance("AES/GCM/NoPadding")
@@ -258,6 +264,7 @@ internal class DnsHistoryStore(private val directory: File, private val keys: Au
     private companion object {
         const val ALIAS = "dns_history_v1"
         const val WITH_RULE = -2
+        const val WITH_REWRITE = -3
         const val PAGE_SIZE = 100
         const val LIMIT = 5000
         const val HOUR_MS = 3_600_000L

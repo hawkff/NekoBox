@@ -186,6 +186,8 @@ class SingBoxOptions {
     }
 
     class DNSServerOptions : SingBoxOption() {
+        @JvmField var tls: OutboundTLSOptions? = null
+
         @JvmField var type: String? = null
 
         @JvmField var tag: String? = null
@@ -469,6 +471,8 @@ class SingBoxOptions {
     }
 
     class OutboundECHOptions : SingBoxOption() {
+        @JvmField var query_server_name: String? = null
+
         @JvmField var enabled: Boolean? = null
 
         @JvmField var config: List<String>? = null

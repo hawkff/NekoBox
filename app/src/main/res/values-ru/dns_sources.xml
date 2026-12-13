@@ -23,6 +23,16 @@
     <string name="dns_sources_update_error">Не удалось обновить. Проверьте подключение и повторите попытку.</string>
     <string name="dns_sources_last_success">Последнее успешное обновление</string>
     <string name="dns_sources_success_date">Последнее успешное обновление: %1$s</string>
+    <string name="dns_sources_advanced_syntax">NekoBox поддерживает часть правил AdGuard DNS, в том числе регулярные выражения и $denyallow. Чтобы использовать $dnsrewrite, разрешите замену ответов DNS в сведениях о сохранённом списке. Для каждого нового списка она отключена.</string>
+    <string name="dns_sources_rewrite_count">Правила замены ответов DNS: %1$d</string>
+    <string name="dns_sources_rewrites_allowed">Замена ответов DNS разрешена</string>
+    <string name="dns_sources_allow_rewrites">Разрешить замену ответов DNS</string>
+    <string name="dns_sources_rewrite_update">Сначала обновите список, чтобы разрешить замену ответов DNS.</string>
+    <string name="dns_sources_rewrite_reimport">Чтобы разрешить замену ответов DNS, импортируйте файл заново как отдельный список.</string>
+    <string name="dns_sources_rewrite_confirm">Разрешить замену ответов DNS?</string>
+    <string name="dns_sources_rewrite_file">Правила из импортированного файла «%1$s» могут заменять ответы DNS и перенаправлять подключения на другие серверы. Разрешайте это, только если доверяете файлу.</string>
+    <string name="dns_sources_rewrite_online">Правила списка «%1$s», загруженные с %2$s, могут заменять ответы DNS и перенаправлять подключения на другие серверы. Разрешение действует и для будущих обновлений от этого издателя. Разрешайте это, только если доверяете издателю.</string>
+
     <string name="dns_sources_ignored">Почему пропущены правила</string>
     <string name="dns_sources_reason_exception">Неподдерживаемые исключения: %1$d. Некоторые разрешённые сайты могут быть заблокированы.</string>
     <string name="dns_sources_reason_syntax">Неподдерживаемый синтаксис: %1$d</string>

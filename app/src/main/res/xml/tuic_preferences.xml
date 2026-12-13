@@ -72,4 +72,19 @@
             app:title="@string/allow_insecure" />
     </PreferenceCategory>
 
+    <PreferenceCategory
+        app:key="serverECHCategory"
+        app:title="@string/ech_settings">
+        <SwitchPreference
+            app:icon="@drawable/ic_security"
+            app:key="enableECH"
+            app:summary="@string/ech_extra_summary"
+            app:title="@string/enable_ech" />
+        <EditTextPreference
+            app:dialogMessage="@string/ech_extra_hint"
+            app:icon="@drawable/ic_nfc"
+            app:key="echConfig"
+            app:title="@string/ech_config" />
+    </PreferenceCategory>
+
 </PreferenceScreen>

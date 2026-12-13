@@ -5,8 +5,8 @@ import java.text.Normalizer
 import java.util.Locale
 
 /**
- * What the Settings search finds: a hub row ([key] null), or the setting [key] on the page of the hub row [pageKey].
- * [page] is that page's name.
+ * What the Settings search finds: a screen ([key] null), or the setting [key] on the screen [pageKey].
+ * [page] is that screen's name.
  */
 internal data class SettingsSearchEntry(
     val pageKey: String,
@@ -54,7 +54,7 @@ internal fun readSettingsSearchEntries(
     hub: List<SettingItem> = SettingsPages.hubRows(context, pages.filter { it.visible }),
 ): List<SettingsSearchEntry> {
     val leftOut = SettingsPages.unavailableKeys() + hub.mapNotNull { it.key }
-    // Include Routing in search even though it opens from the drawer.
+    // Routing and DNS open from the drawer, not the hub.
     val rows = hub + pages.filterNot { it.visible }
     return rows.map { SettingsSearchEntry(it.key!!, it.title, null, it.title, it.summary) } +
         pages.flatMap { page ->

@@ -1,0 +1,8 @@
+<resources>
+    <string name="ech_extra_summary">Encrypts the server name in the TLS handshake. If the server cannot use ECH, the connection fails.</string>
+    <string name="ech_extra_hint">Leave blank to look up ECH in DNS, or paste the server config in base64 or ECH CONFIGS PEM format.</string>
+    <string name="ech_extra_name">Enter a domain name in SNI or use a domain as the server address.</string>
+    <string name="ech_extra_reality">ECH and Reality cannot be used together. Clear the Reality key and short ID or turn off ECH.</string>
+    <string name="ech_extra_sni">ECH needs SNI. Turn off “Disable SNI” or turn off ECH.</string>
+    <string name="ech_extra_tuic_version">ECH requires TUIC 5. Turn off ECH for this profile.</string>
+</resources>

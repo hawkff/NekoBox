@@ -36,6 +36,7 @@
 
     <PreferenceScreen
         app:icon="@drawable/ic_dns"
+        app:isPreferenceVisible="false"
         app:key="screen_dns"
         app:summary="@string/settings_dns_summary"
         app:title="@string/cag_dns" />

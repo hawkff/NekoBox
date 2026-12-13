@@ -34,6 +34,7 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.testTag
@@ -42,7 +43,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.LayoutDirection
-import kotlinx.coroutines.delay
+import androidx.lifecycle.withResumed
 import xyz.nekobyte.nekobox.Key
 import xyz.nekobyte.nekobox.R
 import xyz.nekobyte.nekobox.database.DataStore
@@ -85,17 +86,31 @@ class SettingsFragment : ComposeToolbarFragment() {
         val hub = remember(context) { SettingsPages.hubRows(context, pages.filter { it.visible }) }
         val searchEntries = remember(context) { lazy { readSettingsSearchEntries(context, pages, hub) } }
         // The open page by its hub row's key; null on the hub.
-        var page by rememberSaveable { mutableStateOf<String?>(null) }
+        var savedPage by rememberSaveable { mutableStateOf<String?>(null) }
         // The setting a search result opened its page at, until it has flashed.
         var highlight by rememberSaveable { mutableStateOf<String?>(null) }
         // Null while the search is closed; blank, the hub shows under it.
         var query by rememberSaveable { mutableStateOf<String?>(null) }
         // Kept while a page or the results show, so the hub comes back where it was.
         val hubList = rememberLazyListState()
+        // Older versions saved DNS as a Settings page. Keep a restored editor with its draft on this fragment.
+        val page = savedPage.takeUnless { it == DNS_PAGE }
+        if (savedPage == DNS_PAGE) {
+            LaunchedEffect(Unit) {
+                savedPage = null
+                if (behavior.editing == null) (activity as? MainActivity)?.openDnsSettings(highlight)
+                highlight = null
+            }
+        }
         ScreenBackHandler(query != null) { query = null }
-        ScreenBackHandler(page != null) { page = null }
-        // An open search, even a blank one, closes first: a page has no search, and Back must close the page.
+        ScreenBackHandler(page != null) { savedPage = null }
+        val focus = LocalFocusManager.current
         fun open(pageKey: String, setting: String? = null) {
+            if (pageKey == DNS_PAGE) {
+                focus.clearFocus()
+                return (requireActivity() as MainActivity).openDnsSettings(setting)
+            }
+            // A page has no search, and Back must close the page.
             query = null
             when (pageKey) {
                 // Its row's body opens the app list, as its search result does; only its switch turns it on or off.
@@ -106,13 +121,13 @@ class SettingsFragment : ComposeToolbarFragment() {
                 LOCAL_API -> return (requireActivity() as MainActivity).show(Destination.LocalApi)
             }
             highlight = setting
-            page = pageKey
+            savedPage = pageKey
         }
         NekoScaffold(
             title = pages.firstOrNull { it.key == page }?.title ?: stringResource(title),
             onOpenDrawer = ::openDrawer,
             bottomRoom = bottomRoom,
-            onUp = page?.let { { page = null } },
+            onUp = page?.let { { savedPage = null } },
             titleContent = if (query != null) ({ SearchField(query.orEmpty()) { query = it } }) else null,
             actions = { glass ->
                 // The search covers every page, so it is on the hub alone.
@@ -158,8 +173,6 @@ class SettingsFragment : ComposeToolbarFragment() {
                     }
 
                     RESULTS -> SearchResults(text, searchEntries.value, padding) { open(it.pageKey, it.key) }
-
-                    DNS_PAGE -> behavior.DnsPage(padding, highlight) { highlight = null }
 
                     else -> behavior.Page(target, highlight, padding, onHighlighted = { highlight = null })
                 }
@@ -210,7 +223,8 @@ class SettingsFragment : ComposeToolbarFragment() {
                 }
             },
         )
-        LaunchedEffect(Unit) { focus.requestFocus() }
+        // A predictive Back preview under DNS must not bring up the keyboard.
+        LaunchedEffect(Unit) { viewLifecycleOwner.withResumed { focus.requestFocus() } }
     }
 
     private companion object {

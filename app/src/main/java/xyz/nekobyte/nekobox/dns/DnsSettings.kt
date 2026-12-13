@@ -31,7 +31,7 @@ internal object DnsSettings {
     const val DNS_ONLY_CONSENT = "dnsOnlyConsent"
 
     // Includes local file references, private list URLs and approvals which must not transfer on restore.
-    val deviceOnly = setOf(MODE, ENDPOINT, SECONDARY, APP_RULES, ENABLED, CNAME, ALLOW, DENY, APPS, HISTORY, SOURCES, BUILTIN, DNS_ONLY_CONSENT)
+    val deviceOnly = setOf(MODE, ENDPOINT, SECONDARY, APP_RULES, ENABLED, CNAME, ALLOW, DENY, APPS, HISTORY, SOURCES, BUILTIN, DNS_ONLY_CONSENT) + DnsResolverEch.keys
 
     private val store get() = DataStore.configurationStore
     val mode get() = store.getString(MODE)?.let { saved -> DnsMode.entries.firstOrNull { it.name == saved } } ?: DnsMode.PROFILE
@@ -146,7 +146,7 @@ internal object DnsSettings {
                 continue
             }
             if (!file.name.endsWith(source.digest)) degraded?.invoke()
-            lists.put(JSONObject().put("id", source.id).put("path", file.absolutePath))
+            lists.put(JSONObject().put("id", source.id).put("path", file.absolutePath).put("rewrites", source.rewrites))
         }
         fun lines(value: String) = JSONArray(value.lines().map { it.trim() }.filter { it.isNotBlank() })
         val personal = rulesFor(null)

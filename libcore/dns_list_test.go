@@ -188,4 +188,17 @@ func TestDNSListSnapshotValidation(t *testing.T) {
 	if _, err := read("NBD1", typed+"\x01\x00\x01"); err == nil {
 		t.Fatal("accepted extended record in legacy snapshot")
 	}
+	if list, err := read("NBD2", typed+"\x01\x00\x01"); err != nil || list.match("a.test") != dnsBlock {
+		t.Fatal("legacy typed snapshot", err)
+	}
+	for _, payload := range []string{
+		"\x06\x11a.test", "\x00", "\x00/[/", "\x00/abc/\n", "\x00/abc/\x00", "\x00/abc/\r",
+		"\x00/abc/\n/abc/", "\x00/abc/$badfilter", "\x00/abc/$client=~home", "\x00/abc/$script",
+		"\x00||a.test^$dnsrewrite=NOERROR;A;::1", "\x00/abc{1000}/", "\x00/abc/\n192.0.2.1 a.test",
+		"\x00" + strings.Repeat("x", dnsExtendedBytes),
+	} {
+		if _, err := read("NBD3", payload); err == nil {
+			t.Fatalf("accepted invalid advanced payload of length %d", len(payload))
+		}
+	}
 }

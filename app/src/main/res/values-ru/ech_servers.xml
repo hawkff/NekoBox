@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="dns_ech_title">ECH для DNS-серверов</string>
+    <string name="dns_ech_summary">Выкл. Скрывает имя DNS-сервера при установке TLS-соединения.</string>
+    <string name="dns_ech_hint">Encrypted Client Hello (ECH) скрывает имя DNS-сервера, но не его IP-адрес. Укажите IP-адрес и конфигурацию ECH от провайдера. Если ECH не сработает, NekoBox не будет подключаться к этому серверу без ECH. В каждом списке используется только первый сервер.</string>
+    <string name="dns_ech_required">Требуется ECH: %1$s</string>
+    <string name="dns_ech_unsupported">Сначала выберите сервер DoH или DoT с доменным именем.</string>
+    <string name="dns_ech_config">Конфигурация ECH</string>
+    <string name="dns_ech_format">Вставьте строку Base64 или блок PEM «ECH CONFIGS» от провайдера.</string>
+    <string name="dns_ech_disable">Отключить ECH</string>
+    <string name="dns_ech_rebind">%1$s: сохранённая конфигурация ECH не подходит. Перед подключением обновите или отключите ECH для этого сервера в разделе DNS.</string>
+    <string name="dns_ech_change">После смены сервера подключения через него будут недоступны, пока вы не обновите или не отключите ECH в разделе DNS.</string>
+    <string name="dns_ech_fallback">Если для автономного DNS требуется ECH, настройте ECH и для резервного DNS или отключите резервный DNS.</string>
+    <string name="dns_ech_save_failed">Не удалось сохранить ECH. Откройте редактор заново и проверьте выбранный сервер.</string>
+</resources>

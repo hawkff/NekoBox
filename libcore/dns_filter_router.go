@@ -43,6 +43,8 @@ type dnsFilterQuery struct {
 	domain   string
 	uid      int32
 	history  uint64
+	local    *dns.Msg
+	target   string
 	dnsDecision
 }
 
@@ -80,7 +82,24 @@ func (r *filteredDNSRouter) prepare(ctx context.Context, message *dns.Msg, optio
 		}
 	}
 	// Retain values, not the request's mutable header and question slice.
-	return dnsFilterQuery{message.MsgHdr, question, name, uid, r.filter.activity.history.Load(), r.filter.decide(name, question.Qtype, uid)}
+	q := dnsFilterQuery{header: message.MsgHdr, question: question, domain: name, uid: uid, history: r.filter.activity.history.Load()}
+	if question.Qclass == dns.ClassINET {
+		q.dnsDecision, q.local, q.target = r.filter.resolve(name, question.Qtype, uid)
+	} else {
+		q.dnsDecision = r.filter.decide(name, question.Qtype, uid)
+	}
+	return q
+}
+
+func (q *dnsFilterQuery) upstream(message *dns.Msg) *dns.Msg {
+	if q.Blocked || q.local != nil && q.target == "" {
+		return nil
+	}
+	if q.target != "" {
+		message = message.Copy()
+		message.Question[0].Name = dns.Fqdn(q.target)
+	}
+	return message
 }
 
 func (r *filteredDNSRouter) Exchange(ctx context.Context, message *dns.Msg, options adapter.DNSQueryOptions) (*dns.Msg, error) {
@@ -88,7 +107,8 @@ func (r *filteredDNSRouter) Exchange(ctx context.Context, message *dns.Msg, opti
 	if q.domain == "" {
 		return r.DNSRouter.Exchange(ctx, message, options)
 	}
-	if q.Blocked || ctx.Err() != nil {
+	message = q.upstream(message)
+	if message == nil || ctx.Err() != nil {
 		return r.finish(ctx, q, nil, nil)
 	}
 	retry, secondary := r.fallbackQuery(ctx, message, &options)
@@ -106,7 +126,8 @@ func (r *filteredDNSRouter) ExchangeAsync(ctx context.Context, message *dns.Msg,
 		r.DNSRouter.ExchangeAsync(ctx, message, options, callback)
 		return
 	}
-	if q.Blocked || ctx.Err() != nil {
+	message = q.upstream(message)
+	if message == nil || ctx.Err() != nil {
 		callback(r.finish(ctx, q, nil, nil))
 		return
 	}
@@ -139,15 +160,40 @@ func (r *filteredDNSRouter) finish(ctx context.Context, q dnsFilterQuery, respon
 			Answer:   []dns.RR{&dns.TXT{Hdr: dns.RR_Header{Name: q.question.Name, Rrtype: dns.TypeTXT, Class: dns.ClassINET}, Txt: []string{"nekobox-filter/1"}}},
 		}, nil
 	}
+	if q.target != "" {
+		if err == nil && response != nil {
+			// A stub resolver needs the target's records in the same response.
+			// Never change an upstream packet in the shared cache.
+			response = response.Copy()
+			response.Question = []dns.Question{q.question}
+			response.Id = q.header.Id
+			response.AuthenticatedData = false
+			response.Authoritative = false
+			response.Answer = append(q.local.Answer, response.Answer...)
+		}
+	} else if q.local != nil {
+		// The history gets the rule identity only. Never log the replacement records.
+		r.filter.activity.record(q, "")
+		q.local.Id = q.header.Id
+		q.local.Response = true
+		q.local.RecursionDesired = q.header.RecursionDesired
+		q.local.RecursionAvailable = true
+		q.local.CheckingDisabled = q.header.CheckingDisabled
+		q.local.Question = []dns.Question{q.question}
+		return q.local, nil
+	}
 	var alias string
 	var overflow bool
-	if err == nil && response != nil && r.filter.cname && q.Source == "" && !r.filter.protected(q.domain, q.question.Qtype) {
+	if err == nil && response != nil && r.filter.cname && (q.Source == "" || q.Rewritten) && !r.filter.protected(q.domain, q.question.Qtype) {
 		alias, overflow = r.filter.checkAliases(&q, response.Answer)
+		if q.target != "" {
+			alias = ""
+		}
 	}
 	// Never hand an encrypted resolver failure to the system resolver.
 	failed := !q.Blocked && (err != nil || overflow || response == nil || response.Rcode == dns.RcodeServerFailure) && !R.IsRejected(err)
 	if failed {
-		q.Source, q.Rule = "resolver_error", ""
+		q.dnsDecision = dnsDecision{Source: "resolver_error"}
 	}
 	r.filter.activity.record(q, alias)
 	if !q.Blocked && !overflow && !(r.filter.standalone && failed) {

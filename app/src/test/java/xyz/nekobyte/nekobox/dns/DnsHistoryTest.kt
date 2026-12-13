@@ -80,6 +80,19 @@ class DnsHistoryTest {
     }
 
     @Test
+    fun rewritesKeepTheirDecisionWithoutSavingReplacementData() {
+        ui.locked { create(1) }
+        poll()
+        queue = """{"time":${System.currentTimeMillis()},"domain":"private.example","type":"A","uid":-1,"blocked":false,"rewritten":true,"source":"list-one","rule":"*.private-rule.example"}"""
+        poll()
+        val entry = rows().single()
+        assertTrue(entry.rewritten)
+        assertFalse(entry.blocked)
+        assertEquals("list-one", entry.source)
+        assertNoPlaintext()
+    }
+
+    @Test
     fun clearBetweenDrainsAndRapidOffOnDiscardTheOldNativeQueue() {
         ui.locked { create(24) }
         poll()

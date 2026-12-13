@@ -56,8 +56,11 @@
     <string name="dns_filter_failure_title">Не удалось изменить список</string>
     <string name="dns_filter_list_failure">Проверьте файл или HTTPS-адрес и повторите попытку.</string>
     <string name="dns_filter_pick">Выбрать файл</string>
-    <string name="dns_filter_syntax">Используйте домены, записи hosts или правила вида ||ad*.example.org^$dnstype=A|AAAA. Поддерживаются @@, $important и $badfilter. В сведениях о списке пропущенные правила сгруппированы по категориям.</string>
+    <string name="dns_filter_syntax">Используйте домены, записи hosts, шаблоны DNS или регулярные выражения. Поддерживаются @@, $dnstype, $important, $badfilter и $denyallow. Разрешить $dnsrewrite можно в сведениях о сохранённом списке.</string>
     <string name="dns_filter_name">Название списка</string>
     <string name="dns_filter_url">HTTPS-адрес</string>
     <string name="dns_filter_invalid_url">Укажите HTTPS-адрес без логина и фрагмента.</string>
+    <string name="dns_filter_rewritten">Замена ответа · %1$s</string>
+    <string name="dns_filter_rewrite_failed">Неверная замена ответа · %1$s</string>
+    <string name="dns_history_rewritten">Ответ заменён</string>
 </resources>

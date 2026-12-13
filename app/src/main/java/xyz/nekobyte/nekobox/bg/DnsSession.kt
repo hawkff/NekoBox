@@ -13,6 +13,7 @@ import xyz.nekobyte.nekobox.R
 import xyz.nekobyte.nekobox.database.DataStore
 import xyz.nekobyte.nekobox.dns.DnsHistory
 import xyz.nekobyte.nekobox.dns.DnsMode
+import xyz.nekobyte.nekobox.dns.DnsResolverEch
 import xyz.nekobyte.nekobox.dns.DnsSettings
 import xyz.nekobyte.nekobox.dns.DnsSources
 import xyz.nekobyte.nekobox.dns.validStandaloneEndpoint
@@ -103,7 +104,7 @@ internal class DnsSession {
     suspend fun prepareLocal() = withContext(Dispatchers.IO) {
         val primary = checkNotNull(DnsSettings.endpoint)
         val secondary = DnsSettings.secondary?.takeUnless { it == primary }
-        val config = StandaloneDnsConfig.build(mode, primary, secondary)
+        val config = StandaloneDnsConfig.build(mode, primary, secondary, DnsResolverEch.localConfigs())
         localBox = checkNotNull(filteredBox(config, secondary != null))
     }
 

@@ -30,36 +30,46 @@ import xyz.nekobyte.nekobox.ui.compose.SectionHeader
 import xyz.nekobyte.nekobox.ui.dns.DnsFilterControls
 import xyz.nekobyte.nekobox.ui.dns.DnsHistoryControls
 import xyz.nekobyte.nekobox.ui.dns.DnsModeControls
+import xyz.nekobyte.nekobox.ui.dns.DnsResolverEchControls
 import xyz.nekobyte.nekobox.ui.dns.DnsResolverPicker
 import xyz.nekobyte.nekobox.ui.dns.DnsResolverRow
 import xyz.nekobyte.nekobox.ui.dns.DnsSecondaryResolver
+import xyz.nekobyte.nekobox.ui.dns.SiteEchCheck
 
 internal const val DNS_PAGE = "screen_dns"
+internal const val RESOLVER_ECH = "resolverEch"
+internal const val SITE_ECH = "siteEch"
 
 class DnsFragment : ComposeToolbarFragment() {
     override val title = R.string.cag_dns
     private val behavior = SettingsBehavior(this)
+    internal var highlight by mutableStateOf<String?>(null)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        highlight = savedInstanceState?.getString(HIGHLIGHT)
         savedInstanceState?.getString(EDITING)?.let(behavior::reopen)
     }
 
     override fun onSaveInstanceState(outState: Bundle) {
         super.onSaveInstanceState(outState)
         outState.putString(EDITING, behavior.editing)
+        outState.putString(HIGHLIGHT, highlight)
     }
 
     @Composable
     override fun Screen(bottomRoom: Dp) {
-        NekoScaffold(stringResource(title), ::openDrawer, bottomRoom) { padding ->
-            behavior.DnsPage(padding)
+        val shell = activity as? MainActivity
+        val fromSettings = shell?.backStack?.getOrNull(1) == Destination.Settings && shell.backStack.last() == Destination.Dns
+        NekoScaffold(stringResource(title), ::openDrawer, bottomRoom, onUp = if (fromSettings) ({ shell?.pop() }) else null) { padding ->
+            behavior.DnsPage(padding, highlight) { highlight = null }
             behavior.Dialog()
         }
     }
 
     private companion object {
         const val EDITING = "editing"
+        const val HIGHLIGHT = "highlight"
     }
 }
 
@@ -71,14 +81,15 @@ internal fun dnsPageRows(context: Context): List<SettingItem> {
         section(DnsSettings.MODE, R.string.dns_screen_mode, R.string.dns_screen_mode_options),
         section(DnsSettings.ENDPOINT, R.string.dns_screen_standalone, R.string.dns_screen_standalone_hint),
     ) + resolvers + listOf(
+        section(RESOLVER_ECH, R.string.dns_ech_title, R.string.dns_ech_hint),
+        section(SITE_ECH, R.string.site_ech_title, R.string.site_ech_summary),
         section(DnsSettings.ENABLED, R.string.dns_screen_filter, R.string.dns_screen_filter_options),
         section(DnsSettings.HISTORY, R.string.dns_screen_history, R.string.dns_screen_history_options),
     ) + advanced
 }
 
-/** Both entry points show the same page. Inside Settings, Up returns to the hub at its previous position. */
 @Composable
-internal fun SettingsBehavior.DnsPage(padding: PaddingValues, highlight: String? = null, onHighlighted: () -> Unit = {}) {
+private fun SettingsBehavior.DnsPage(padding: PaddingValues, highlight: String?, onHighlighted: () -> Unit) {
     val context = LocalContext.current
     val rows = remember(context) { dnsPageRows(context) }
     val presets = remember(context) { dnsPresets(context) }
@@ -98,6 +109,10 @@ internal fun SettingsBehavior.DnsPage(padding: PaddingValues, highlight: String?
                     DnsResolverRow(row, presets, highlight == row.key) { picker = row.key }
                     if (row.key == DnsSettings.ENDPOINT) DnsSecondaryResolver(presets)
                 }
+
+                RESOLVER_ECH -> DnsResolverEchControls(highlight == row.key)
+
+                SITE_ECH -> SiteEchCheck(highlight == row.key)
 
                 else -> Row(row, highlighted = highlight != null && highlight == row.key)
             }

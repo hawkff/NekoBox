@@ -123,6 +123,73 @@ class DnsSourcesTest {
     }
 
     @Test
+    fun legacyListsRequireFreshCompilationBeforeGrantingRewrites() = runBlocking {
+        install()
+        val store = DataStore.configurationStore
+        val metadata = JSONArray(store.getString(DnsSettings.SOURCES)!!)
+        val row = metadata.getJSONObject(0)
+        row.put("compiler", 2).remove("rewrites")
+        store.putString(DnsSettings.SOURCES, metadata.toString())
+        assertFalse(source.rewrites)
+        assertFalse(source.supportsRewrites)
+        assertTrue(runCatching { DnsSources.setRewrites(source, true) }.isFailure)
+        assertTrue(runCatching { install(source.id) { _, _, _, _, _ -> DnsDownload(true, null, null) } }.isFailure)
+        assertFalse(source.rewrites)
+        assertEquals("first", DnsSources.file(source).readText())
+        install(source.id) { _, file, etag, modified, _ ->
+            assertNull(etag)
+            assertNull(modified)
+            file.writeText("first")
+            DnsDownload(false, null, null)
+        }
+        assertTrue(source.supportsRewrites)
+        assertNull(source.rewriteCount)
+        assertFalse(source.rewrites)
+        DnsSources.setRewrites(source, true)
+        assertTrue(source.rewrites)
+    }
+
+    @Test
+    fun fileRewritesRequireACurrentCopyButRevocationWorksEvenIfMissing() = runBlocking {
+        install()
+        val store = DataStore.configurationStore
+        val metadata = JSONArray(store.getString(DnsSettings.SOURCES)!!)
+        val row = metadata.getJSONObject(0)
+        row.put("url", "").put("compiler", 2).put("rewrites", true)
+        store.putString(DnsSettings.SOURCES, metadata.toString())
+        assertFalse(source.rewrites)
+        assertTrue(runCatching { DnsSources.setRewrites(source, true) }.isFailure)
+        row.put("compiler", 3).put("rewrites", "true")
+        store.putString(DnsSettings.SOURCES, metadata.toString())
+        assertFalse(source.rewrites)
+        DnsSources.setRewrites(source, true)
+        assertTrue(source.rewrites)
+        assertTrue(DnsSources.file(source).delete())
+        DnsSources.setRewrites(source, false)
+        assertFalse(source.rewrites)
+        assertTrue(runCatching { DnsSources.setRewrites(source, true) }.isFailure)
+    }
+
+    @Test
+    fun rewriteConfirmationIsBoundToOneSavedCopy() = runBlocking {
+        install()
+        val shown = source
+        install(shown.id, "second")
+        assertTrue(runCatching { DnsSources.setRewrites(shown, true) }.isFailure)
+        assertFalse(source.rewrites)
+        DnsSources.setRewrites(source, true)
+        val allowed = source
+        install(content = "second")
+        val copy = DnsSources.read().single { it.id != shown.id }
+        assertFalse(copy.rewrites)
+        assertTrue(DnsSources.read().single { it.id == shown.id }.rewrites)
+        DnsSources.remove(copy.id)
+        DnsSources.remove(allowed.id)
+        install(content = "second")
+        assertFalse(source.rewrites)
+    }
+
+    @Test
     fun invalidUpdatesPreserveMetadataAndOfflineContent() {
         runBlocking { install() }
         val first = source
@@ -194,7 +261,7 @@ class DnsSourcesTest {
                     assertTrue(verified)
                     compiled++
                     File(input).copyTo(File(output))
-                    """{"accepted":3,"ignored":4,"reasons":{"exception":1,"modifier":3,"syntax":0,"length":-1,"private.example":9}}"""
+                    """{"accepted":3,"ignored":4,"rewrites":1,"reasons":{"exception":1,"modifier":3,"syntax":0,"length":-1,"private.example":9}}"""
                 },
             )
         }
@@ -204,6 +271,9 @@ class DnsSourcesTest {
         update(null, content, signature)
         val id = source.id
         assertEquals(pin, source.verifiedKey)
+        assertEquals(1, source.rewriteCount)
+        assertFalse(source.rewrites)
+        runBlocking { DnsSources.setRewrites(source, true) }
         assertEquals(mapOf("exception" to 1, "modifier" to 3), source.reasons)
         assertFalse(DataStore.configurationStore.getString(DnsSettings.SOURCES)!!.contains("private.example"))
         runBlocking {
@@ -214,6 +284,8 @@ class DnsSourcesTest {
             }
         }
         val checked = source
+        assertTrue(checked.rewrites)
+        assertEquals(1, checked.rewriteCount)
         for (bad in listOf(null, ByteArray(63), ByteArray(65), ByteArray(64))) {
             val error = assertThrows(IOException::class.java) { update(id, "unverified", bad) }
             assertFalse(error.toString().contains("private"))
@@ -234,6 +306,7 @@ class DnsSourcesTest {
         assertEquals(2, compiled)
         assertNull(source.failure)
         assertEquals(pin, source.verifiedKey)
+        assertTrue(source.rewrites)
         DnsSources.file(source).writeText("damaged")
         assertEquals(content, DnsSources.file(source).readText())
         assertEquals(2, File(app.noBackupFilesDir, "dns-lists").listFiles()!!.size)
@@ -266,6 +339,9 @@ class DnsSourcesTest {
             file.writeText("stale")
             DnsDownload(false, null, null)
         }
+        runBlocking { DnsSources.setRewrites(source, true) }
+        assertThrows(IOException::class.java) { runBlocking { race { DnsSources.setRewrites(source, false) } } }
+        assertFalse(source.rewrites)
         assertThrows(IOException::class.java) { runBlocking { race { DnsSources.setEnabled(id, false) } } }
         assertFalse(source.enabled)
         assertEquals("first", DnsSources.file(id).readText())
@@ -282,6 +358,8 @@ class DnsSourcesTest {
         val revision = DnsSources.revision(listOf(saved))
         assertEquals(revision, DnsSources.revision(listOf(saved.copy(updatedAt = saved.updatedAt + 1))))
         assertFalse(revision == DnsSources.revision(listOf(saved.copy(digest = "another"))))
+        assertFalse(revision == DnsSources.revision(listOf(saved.copy(rewrites = true))))
+        assertEquals(revision, DnsSources.revision(listOf(saved.copy(rewriteCount = 1))))
         assertEquals("", DnsSources.revision(listOf(saved.copy(enabled = false))))
     }
 

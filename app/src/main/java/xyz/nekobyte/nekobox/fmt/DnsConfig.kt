@@ -5,7 +5,10 @@ import xyz.nekobyte.nekobox.R
 import xyz.nekobyte.nekobox.SingBoxOptions
 import xyz.nekobyte.nekobox.SingBoxOptions.*
 import xyz.nekobyte.nekobox.checkEmpty
+import xyz.nekobyte.nekobox.database.DataStore
 import xyz.nekobyte.nekobox.database.RuleEntity
+import xyz.nekobyte.nekobox.dns.DnsEchRole
+import xyz.nekobyte.nekobox.dns.DnsResolverEch
 import xyz.nekobyte.nekobox.ktx.app
 import xyz.nekobyte.nekobox.ktx.isIpAddress
 import xyz.nekobyte.nekobox.ktx.unwrapIPV6Host
@@ -57,6 +60,31 @@ internal fun dnsServer(address: String, tag: String, resolver: String, detour: S
         if (isHttps) path = (url.encodedPath.takeUnless { it == "/" } ?: "/dns-query") + (url.encodedQuery?.let { "?$it" } ?: "")
         if (!url.host.isIpAddress()) domain_resolver = dnsResolver(resolver, null)
         this.detour = detour
+    }
+}
+
+// Only the selected profile defaults and rules inheriting Remote DNS use these bindings.
+internal fun profileDnsServer(address: String, tag: String, resolver: String, detour: String? = null): DNSServerOptions {
+    val role = when (tag) {
+        "dns-direct" -> DnsEchRole.DIRECT
+        "dns-remote" -> DnsEchRole.REMOTE
+        else -> error("Not a profile DNS default")
+    }
+    return dnsServer(address, tag, resolver, detour).also { it.applyDnsEch(role, address) }
+}
+
+internal fun DNSServerOptions.applyRemoteDnsEch(address: String) = applyDnsEch(DnsEchRole.REMOTE, address)
+
+private fun DNSServerOptions.applyDnsEch(role: DnsEchRole, address: String) {
+    val binding = DnsResolverEch.binding(role, address, DataStore.configurationStore.getString(role.key)) ?: return
+    require(server == binding.name && (type == "https" || type == "tls"))
+    // DoH derives Host from server_name, including the original non-default port. Never resolve the dial address.
+    server = binding.bootstrap
+    domain_resolver = null
+    tls = OutboundTLSOptions().apply {
+        enabled = true
+        server_name = binding.name
+        ech = outboundEch(binding.config)
     }
 }
 

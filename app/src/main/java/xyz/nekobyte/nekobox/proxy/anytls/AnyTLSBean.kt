@@ -6,6 +6,7 @@ import com.esotericsoftware.kryo.io.ByteBufferOutput
 import xyz.nekobyte.nekobox.fmt.AbstractBean
 import xyz.nekobyte.nekobox.fmt.KryoConverters
 import xyz.nekobyte.nekobox.fmt.Serializable
+import xyz.nekobyte.nekobox.fmt.canonicalEchConfig
 
 class AnyTLSBean : AbstractBean() {
     @JvmField
@@ -27,6 +28,9 @@ class AnyTLSBean : AbstractBean() {
     var allowInsecure: Boolean? = null
 
     @JvmField
+    var enableECH: Boolean? = null
+
+    @JvmField
     var echConfig: String? = null
 
     @JvmField
@@ -43,13 +47,18 @@ class AnyTLSBean : AbstractBean() {
         certificates = certificates ?: ""
         utlsFingerprint = utlsFingerprint ?: ""
         allowInsecure = allowInsecure ?: false
+        enableECH = enableECH ?: !echConfig.isNullOrBlank()
         echConfig = echConfig ?: ""
         realityPubKey = realityPubKey ?: ""
         realityShortId = realityShortId ?: ""
     }
 
     override fun serialize(output: ByteBufferOutput) {
-        output.writeInt(1)
+        // Versions 0 and 1 inferred ECH from the config. Only automatic or paused ECH needs a switch.
+        val inferredEch = !echConfig.isNullOrBlank()
+        val enabled = enableECH ?: inferredEch
+        val version = if (enabled == inferredEch) 1 else 2
+        output.writeInt(version)
         super.serialize(output)
         output.writeString(password)
         output.writeString(sni)
@@ -60,6 +69,7 @@ class AnyTLSBean : AbstractBean() {
         output.writeString(echConfig)
         output.writeString(realityPubKey)
         output.writeString(realityShortId)
+        if (version >= 2) output.writeBoolean(enabled)
     }
 
     override fun deserialize(input: ByteBufferInput) {
@@ -79,6 +89,15 @@ class AnyTLSBean : AbstractBean() {
             realityPubKey = ""
             realityShortId = ""
         }
+        enableECH = if (version >= 2) input.readBoolean() else !echConfig.isNullOrBlank()
+    }
+
+    override fun forSharing(): AnyTLSBean {
+        if (enableECH == true) {
+            requireEchCompatible()
+            if (!echConfig.isNullOrBlank()) canonicalEchConfig(echConfig)
+        }
+        return this
     }
 
     override fun clone(): AnyTLSBean = KryoConverters.deserialize(AnyTLSBean(), KryoConverters.serialize(this))

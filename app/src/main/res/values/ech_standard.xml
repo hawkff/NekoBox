@@ -1,0 +1,10 @@
+<resources>
+    <string name="standard_ech_summary">Encrypt the proxy server name in the TLS handshake. If ECH is unavailable, the connection fails.</string>
+    <string name="standard_ech_hint">Leave blank for automatic DNS lookup or paste the server’s base64 or PEM config. For Xray links, NekoBox uses the configured DNS resolver, never the URL in the link. A name before + overrides the lookup name.</string>
+    <string name="standard_ech_tls">Select TLS or turn off ECH.</string>
+    <string name="standard_ech_reality">ECH cannot be used with Reality. Remove the Reality public key or turn off ECH.</string>
+    <string name="standard_ech_sni">ECH needs SNI. Use a domain name for the server or enter one in the SNI field.</string>
+    <string name="standard_ech_url_invalid">Use an HTTPS URL or a domain followed by + and an HTTPS URL.</string>
+    <string name="standard_ech_quic_utls">Clear the uTLS fingerprint to use ECH with QUIC or HTTP/3.</string>
+    <string name="standard_ech_download">To use ECH, remove the separate download settings from XHTTP.</string>
+</resources>

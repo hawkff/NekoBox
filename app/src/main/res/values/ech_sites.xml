@@ -1,0 +1,20 @@
+<resources>
+    <string name="site_ech_title">Check a site for ECH</string>
+    <string name="site_ech_summary">See whether a site advertises Encrypted Client Hello in DNS.</string>
+    <string name="site_ech_lookup">Check sends the name and any aliases to your VPN’s DNS resolver. It does not open the site.</string>
+    <string name="site_ech_host">Hostname (example.com)</string>
+    <string name="site_ech_limits">DNS cannot confirm that a connection used ECH. Both the app or browser and the server must support it. DNS only mode and filtering cannot force apps to use ECH.</string>
+    <string name="site_ech_connect">Connect to the NekoBox VPN to check a site.</string>
+    <string name="site_ech_pending">Apply your changes before checking.</string>
+    <string name="site_ech_custom">This profile uses a custom configuration. Switch to a profile with built-in DNS routing to check a site.</string>
+    <string name="site_ech_invalid">Enter a public hostname without a scheme, port or path.</string>
+    <string name="site_ech_https">The HTTPS record advertised ECH. DNS TTL: %1$d s.</string>
+    <string name="site_ech_svcb">Only the SVCB record advertised ECH, not the HTTPS record. DNS TTL: %1$d s.</string>
+    <string name="site_ech_absent">Neither the HTTPS nor the SVCB reply advertised ECH.</string>
+    <string name="site_ech_empty">Empty DNS reply. A filter may have blocked the request.</string>
+    <string name="site_ech_blocked">The DNS resolver blocked or refused the request.</string>
+    <string name="site_ech_disabled">The DNS record marked the service as unavailable.</string>
+    <string name="site_ech_missing">The resolver could not find this name. Check the spelling and your DNS rules.</string>
+    <string name="site_ech_malformed">The ECH configuration in DNS was invalid or unsupported.</string>
+    <string name="site_ech_failed">Could not get a usable DNS reply. Check your connection and try again.</string>
+</resources>

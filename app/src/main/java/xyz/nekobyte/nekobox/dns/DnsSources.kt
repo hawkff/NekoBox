@@ -30,7 +30,7 @@ internal enum class DnsSnapshot { CURRENT, PREVIOUS, MISSING }
 
 internal enum class DnsUpdateFailure { SIGNATURE, DEPLETED, UPDATE, FETCH }
 
-private const val COMPILER_VERSION = 2
+private const val COMPILER_VERSION = 3
 
 internal data class DnsSource(
     val id: String,
@@ -49,7 +49,11 @@ internal data class DnsSource(
     val failure: DnsUpdateFailure? = null,
     val reasons: Map<String, Int> = emptyMap(),
     val compiler: Int = 0,
+    val rewriteCount: Int? = null,
+    val rewrites: Boolean = false,
 ) {
+    val supportsRewrites get() = compiler >= COMPILER_VERSION
+
     override fun toString() = "DnsSource($id)"
 }
 
@@ -97,6 +101,7 @@ private fun decode(raw: String?): List<DnsSource> {
         val json = array.getJSONObject(index)
         val id = json.getString("id")
         require(UUID.fromString(id).toString() == id && ids.add(id))
+        val compiler = json.optInt("compiler")
         DnsSource(
             id, json.getString("name"), json.getString("url"), json.getBoolean("enabled"),
             json.getInt("accepted"), json.getInt("ignored"), json.getLong("updatedAt"),
@@ -107,7 +112,9 @@ private fun decode(raw: String?): List<DnsSource> {
             if (json.has("verifiedKey")) json.getString("verifiedKey").also { require(validDnsPublicKey(it)) } else null,
             DnsUpdateFailure.entries.firstOrNull { it.name == json.optString("failure") },
             json.ignoredReasons(),
-            json.optInt("compiler"),
+            compiler,
+            rewriteCount = json.optInt("rewriteCount", -1).takeIf { it >= 0 },
+            rewrites = compiler >= COMPILER_VERSION && json.opt("rewrites") == true,
         )
     }
 }
@@ -122,6 +129,7 @@ private fun encode(sources: List<DnsSource>): String {
                 .put("bytes", s.bytes).put("digest", s.digest).put("previous", s.previous)
                 .put("etag", s.etag).put("lastModified", s.lastModified)
                 .put("verifiedKey", s.verifiedKey).put("failure", s.failure?.name).put("compiler", s.compiler)
+                .put("rewriteCount", s.rewriteCount).put("rewrites", s.rewrites)
                 .put("reasons", if (s.reasons.isEmpty()) null else JSONObject(s.reasons)),
         )
     }
@@ -167,7 +175,7 @@ internal object DnsSources {
     fun policySources(raw: String? = store.getString(DnsSettings.SOURCES)) = decode(raw)
 
     // A successful 304 changes the timestamp, not the policy the service loaded.
-    fun revision(sources: List<DnsSource>) = sources.filter { it.enabled }.joinToString("|") { "${it.id}:${it.digest}" }
+    fun revision(sources: List<DnsSource>) = sources.filter { it.enabled }.joinToString("|") { "${it.id}:${it.digest}:${it.rewrites}" }
 
     fun read(): List<DnsSource> = try {
         policySources()
@@ -333,6 +341,7 @@ internal object DnsSources {
                     failure = null,
                     reasons = result.ignoredReasons(),
                     compiler = COMPILER_VERSION,
+                    rewriteCount = result.optInt("rewrites", -1).takeIf { it >= 0 },
                 )
                 if (changed) {
                     RandomAccessFile(output, "rw").use { it.fd.sync() }
@@ -375,6 +384,12 @@ internal object DnsSources {
             if (enabled) check(file(id).isFile)
             commit(source, source.copy(enabled = enabled), true)
         }
+    }
+
+    // Compare the exact source shown for confirmation, even if an update finished while the dialog was open.
+    suspend fun setRewrites(source: DnsSource, allow: Boolean) = edit {
+        if (allow) check(source.supportsRewrites && source.valid(source.digest))
+        commit(source, source.copy(rewrites = allow), source.enabled)
     }
 
     suspend fun remove(id: String) = edit {

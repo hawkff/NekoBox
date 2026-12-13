@@ -2,8 +2,8 @@ package xyz.nekobyte.nekobox.ui.profile
 
 import xyz.nekobyte.nekobox.Key
 import xyz.nekobyte.nekobox.R
+import xyz.nekobyte.nekobox.fmt.canonicalEchConfig
 import xyz.nekobyte.nekobox.fmt.hysteria.HysteriaBean
-import xyz.nekobyte.nekobox.fmt.hysteria.canonicalHysteria2ECHConfig
 import xyz.nekobyte.nekobox.ui.compose.FieldKind
 import xyz.nekobyte.nekobox.ui.compose.ProfileEditorActivity
 import xyz.nekobyte.nekobox.ui.compose.numberField
@@ -46,7 +46,7 @@ class HysteriaSettingsActivity : ProfileEditorActivity<HysteriaBean>(R.xml.hyste
     }
 
     override fun problem(key: String, values: Map<String, String>) = if (key == Key.SERVER_HY2_ECH_CONFIG) {
-        runCatching { canonicalHysteria2ECHConfig(values[key].orEmpty()) }.exceptionOrNull()?.let { it.message ?: getString(R.string.hysteria2_ech_config_invalid) }
+        runCatching { canonicalEchConfig(values[key]) }.exceptionOrNull()?.let { getString(R.string.hysteria2_ech_config_invalid) }
     } else {
         null
     }

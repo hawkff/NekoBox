@@ -141,6 +141,15 @@ func parseDNSListLine(line string) ([]dnsListRecord, string) {
 		rank += dnsImportantBlock - dnsBlock
 	}
 	record.exact = rank
+	// A DNS name has no path after it. The separator followed by an end anchor
+	// is common in published exceptions, both for a suffix and for an exact name.
+	if strings.HasSuffix(text, "^|") && strings.HasPrefix(text, "|") {
+		if strings.HasPrefix(text, "||") {
+			text = strings.TrimSuffix(text, "|")
+		} else {
+			text = strings.TrimSuffix(text, "^|") + "|"
+		}
+	}
 	switch {
 	case strings.HasPrefix(text, "||") && strings.HasSuffix(text, "^"):
 		text, record.children, record.anchored = text[2:len(text)-1], rank, true
