@@ -23,6 +23,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.retain.retain
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -260,8 +261,9 @@ private fun echChangeWarning(row: SettingItem, current: ResolverValue, url: Stri
 @Composable
 private fun CustomResolver(row: SettingItem, current: ResolverValue, onDismiss: () -> Unit, onSave: (String, String) -> Unit) {
     val standalone = current.bootstrap != null
-    var text by remember { mutableStateOf(current.text) }
-    var bootstrap by remember { mutableStateOf(current.bootstrap.orEmpty()) }
+    // Resolver URLs can contain tokens. Keep edits across rotation without putting them in saved state.
+    var text by retain { mutableStateOf(current.text) }
+    var bootstrap by retain { mutableStateOf(current.bootstrap.orEmpty()) }
     val invalidLine = remember(text) { if (standalone) null else invalidResolverLine(text) }
     val candidate = DnsEndpoint(text.trim(), bootstrap.trim())
     val duplicate = row.key == DnsSettings.SECONDARY && candidate == DnsSettings.endpoint

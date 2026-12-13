@@ -333,7 +333,7 @@ func (f *dnsFilter) resolve(name string, qtype uint16, uid int32) (dnsDecision, 
 				return decision, local, ""
 			}
 			alias, isAlias := answers[0].(*dns.CNAME)
-			if !isAlias || qtype == dns.TypeCNAME || qtype == dns.TypeANY {
+			if !isAlias {
 				return decision, local, ""
 			}
 			target = dnsFilterName(alias.Target)
@@ -347,6 +347,8 @@ func (f *dnsFilter) resolve(name string, qtype uint16, uid int32) (dnsDecision, 
 			}
 			if next := f.decide(target, qtype, uid); next.Blocked {
 				return next, nil, ""
+			} else if qtype == dns.TypeCNAME || qtype == dns.TypeANY {
+				return decision, local, ""
 			} else if next.Source != "" {
 				return decision, local, target
 			}

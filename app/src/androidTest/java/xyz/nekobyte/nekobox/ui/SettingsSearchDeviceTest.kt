@@ -40,6 +40,7 @@ import org.junit.runner.RunWith
 import xyz.nekobyte.nekobox.R
 import xyz.nekobyte.nekobox.api.ApiUi
 import xyz.nekobyte.nekobox.database.DataStore
+import xyz.nekobyte.nekobox.dns.DnsSettings
 import xyz.nekobyte.nekobox.ui.compose.Highlighted
 
 /**
@@ -152,6 +153,22 @@ class SettingsSearchDeviceTest {
         compose.waitForIdle()
         search.assert(hasText(dns)).assertIsDisplayed()
         scenario.onActivity { assertEquals(listOf(Destination.Home, Destination.Settings), it.backStack.toList()) }
+    }
+
+    @Test
+    fun customResolverDraftSurvivesRotationWithoutSaving() = settings { scenario ->
+        val before = DnsSettings.endpoint
+        scenario.onActivity { it.show(Destination.Dns) }
+        compose.onNodeWithTag("dns_resolver_${DnsSettings.ENDPOINT}").performClick()
+        compose.onNodeWithTag("dns_resolver_custom").performClick()
+        val address = "https://resolver.example/dns-query"
+        val bootstrap = "192.0.2.12"
+        compose.onNodeWithTag("dns_resolver_address").performTextReplacement(address)
+        compose.onNodeWithTag("dns_resolver_bootstrap").performTextReplacement(bootstrap)
+        scenario.recreate()
+        compose.onNodeWithTag("dns_resolver_address").assert(hasText(address))
+        compose.onNodeWithTag("dns_resolver_bootstrap").assert(hasText(bootstrap))
+        assertEquals(before, DnsSettings.endpoint)
     }
 
     @Test

@@ -11,11 +11,13 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
@@ -61,7 +63,7 @@ class DnsFragment : ComposeToolbarFragment() {
     override fun Screen(bottomRoom: Dp) {
         val shell = activity as? MainActivity
         val fromSettings = shell?.backStack?.getOrNull(1) == Destination.Settings && shell.backStack.last() == Destination.Dns
-        NekoScaffold(stringResource(title), ::openDrawer, bottomRoom, onUp = if (fromSettings) ({ shell?.pop() }) else null) { padding ->
+        NekoScaffold(stringResource(title), ::openDrawer, bottomRoom, onUp = if (fromSettings) ({ shell.pop() }) else null) { padding ->
             behavior.DnsPage(padding, highlight) { highlight = null }
             behavior.Dialog()
         }
@@ -94,6 +96,8 @@ private fun SettingsBehavior.DnsPage(padding: PaddingValues, highlight: String?,
     val rows = remember(context) { dnsPageRows(context) }
     val presets = remember(context) { dnsPresets(context) }
     val list = rememberLazyListState()
+    // Asynchronous history counts can push a search target below the viewport.
+    var historyHeight by remember { mutableIntStateOf(0) }
     var picker by rememberSaveable { mutableStateOf<String?>(null) }
     LazyColumn(Modifier.fillMaxSize().testTag(SETTINGS_LIST), list, padding) {
         items(rows, key = { it.key ?: it.title }) { row ->
@@ -102,7 +106,7 @@ private fun SettingsBehavior.DnsPage(padding: PaddingValues, highlight: String?,
 
                 DnsSettings.ENABLED -> Column(Modifier.testTag("dns_screen_filter")) { DnsFilterControls(highlight == row.key) }
 
-                DnsSettings.HISTORY -> Column(Modifier.testTag("dns_screen_history")) { DnsHistoryControls(highlight == row.key) }
+                DnsSettings.HISTORY -> Column(Modifier.testTag("dns_screen_history").onSizeChanged { historyHeight = it.height }) { DnsHistoryControls(highlight == row.key) }
 
                 DnsSettings.ENDPOINT, Key.REMOTE_DNS, Key.DIRECT_DNS -> {
                     if (row.key == DnsSettings.ENDPOINT) SectionHeader(stringResource(R.string.dns_screen_resolvers))
@@ -118,7 +122,7 @@ private fun SettingsBehavior.DnsPage(padding: PaddingValues, highlight: String?,
             }
         }
     }
-    LaunchedEffect(highlight) {
+    LaunchedEffect(highlight, historyHeight) {
         if (highlight == null) return@LaunchedEffect
         val index = rows.indexOfFirst { it.key == highlight }
         if (index >= 0) list.scrollToItem(index)

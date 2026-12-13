@@ -327,6 +327,8 @@ func TestTrustedDNSRewrites(t *testing.T) {
 				{"allowed.example", dns.TypeA, true, 0, 0},
 				{"hosts.example", dns.TypeA, true, 0, 0},
 				{"mapped.example", dns.TypeA, !trusted, 0, 0},
+				{"mapped.example", dns.TypeCNAME, !trusted, 0, 0},
+				{"mapped.example", dns.TypeANY, !trusted, 0, 0},
 				{"missing.example", dns.TypeA, !trusted, 0, 0},
 			} {
 				if trusted && tc.host == "changed.example" && tc.qtype == dns.TypeA {
@@ -407,6 +409,12 @@ func TestDNSRewriteAliasResolvesOnce(t *testing.T) {
 			r.ExchangeAsync(ctx, message, adapter.DNSQueryOptions{}, check)
 		} else {
 			check(r.Exchange(ctx, message, adapter.DNSQueryOptions{}))
+		}
+	}
+	for _, qtype := range []uint16{dns.TypeCNAME, dns.TypeANY} {
+		answer, err := r.Exchange(ctx, new(dns.Msg).SetQuestion("web.test.", qtype), adapter.DNSQueryOptions{})
+		if err != nil || len(answer.Answer) != 1 || answer.Answer[0].Header().Rrtype != dns.TypeCNAME {
+			t.Fatalf("expected alias only: %v %v", answer, err)
 		}
 	}
 	for name, want := range map[string]int{"inline.test.": dns.RcodeSuccess, "loop.test.": dns.RcodeServerFailure, "api.test.": dns.RcodeServerFailure} {

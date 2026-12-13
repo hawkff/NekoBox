@@ -255,7 +255,10 @@ class DnsFilterDeviceTest {
                 val address = udp(StandaloneDnsConfig.SERVER4)
                 assertEquals(1, address[7].toInt())
                 assertEquals(48, address.last().toInt())
-                await("VPN DNS") { dnsCoveragePath().network != null }
+                await("VPN DNS") {
+                    val network = dnsCoveragePath().network ?: return@await false
+                    runBlocking { checkDnsCoverage(binder, network) }
+                }
                 val outcome = runBlocking { checkSiteEch(host, binder) }
                 assertEquals(R.string.site_ech_https, outcome.message)
                 scenario.onActivity { it.connectOrStop() }

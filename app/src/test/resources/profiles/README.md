@@ -14,5 +14,10 @@ Later storage versions extend these files by hand rather than by capture:
 - `VMessBean-standard-v13-certificate-checks` (Xray's pcs and vcn per profile) was written the same way: `VMessBean-standard-v12-fragment` at version 13, with the fragmentation flag followed by the pin string (64 ASCII characters, so Kryo's UTF-8 form after the flagged length varint `c1 01`) and the name string, before the name of the profile. The cases and constructors of the four `StandardV2RayBean` classes gained `pinnedPeerCertSha256` and `verifyPeerCertByName` at their defaults; profiles without checks keep their previous layout.
 - `TailcatBean-defaults` and `TailcatBean-v0` (version 0, the first Tailcat layout) were written the same way: version, address, device private key, derived public key, relay list URL, exit node flag, exit DNS, the app count as an int and one string per package name, then the common name and custom JSON fields. TailcatBean writes no server address or port. Address and keys are fictional; the address is long enough for the flagged length varint `df 01`.
 - `SubscriptionBean`'s initialized default for `sendDeviceId` in `constructors.json` is `true`: new subscriptions send the device ID. No stored bytes changed; subscriptions keep their stored value, and those saved before version 5 still decode as `false`.
+- `AnyTLSBean-v2-auto-ech` and `TuicBean-v3-auto-ech` use the default blobs
+  with automatic ECH on. Before the common trailer, AnyTLS adds the switch
+  (`01`), and TUIC adds the switch and an empty configuration (`01 81`).
+  Older AnyTLS profiles infer the switch from the configuration. Older TUIC
+  profiles default to off. Their stored and canonical bytes did not change.
 
 Tests must consume these bytes, not generate replacements from the implementation under test. A changed fixture requires an explicit storage-format migration review.
