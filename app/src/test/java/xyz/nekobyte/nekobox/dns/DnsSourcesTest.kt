@@ -2,6 +2,7 @@ package xyz.nekobyte.nekobox.dns
 
 import android.app.Application
 import android.net.Network
+import android.net.NetworkCapabilities
 import androidx.work.Configuration
 import androidx.work.WorkManager
 import kotlinx.coroutines.CancellationException
@@ -16,7 +17,9 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
+import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
+import org.robolectric.shadows.ShadowNetworkCapabilities
 import xyz.nekobyte.nekobox.Key
 import xyz.nekobyte.nekobox.database.DataStore
 import xyz.nekobyte.nekobox.fmt.ConfigBuilderTestEnv
@@ -127,6 +130,22 @@ class DnsSourcesTest {
         assertTrue(DnsSources.read().isEmpty())
         assertFalse(DnsSources.file(id).exists())
         assertTrue(File(app.noBackupFilesDir, "dns-lists").listFiles()!!.isEmpty())
+    }
+
+    @Test
+    fun aVpnMarkedUnmeteredCannotOverrideMobileData() {
+        val vpn = ShadowNetworkCapabilities.newInstance()
+        shadowOf(vpn).addTransportType(NetworkCapabilities.TRANSPORT_VPN)
+        shadowOf(vpn).removeCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN)
+        shadowOf(vpn).addCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED)
+        val underlying = ShadowNetworkCapabilities.newInstance()
+        shadowOf(underlying).addTransportType(NetworkCapabilities.TRANSPORT_CELLULAR)
+        shadowOf(underlying).addCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN)
+        assertFalse(permitsListUpdate(vpn, null))
+        assertFalse(permitsListUpdate(vpn, vpn))
+        assertFalse(permitsListUpdate(vpn, underlying))
+        shadowOf(underlying).addCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED)
+        assertTrue(permitsListUpdate(vpn, underlying))
     }
 
     @Test

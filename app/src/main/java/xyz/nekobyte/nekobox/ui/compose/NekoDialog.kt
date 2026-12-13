@@ -58,7 +58,6 @@ import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.em
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogWindowProvider
 import xyz.nekobyte.nekobox.R
@@ -83,6 +82,7 @@ fun NekoDialog(
         val view = LocalView.current
         SideEffect {
             val window = (view.parent as? DialogWindowProvider)?.window ?: return@SideEffect
+            window.addFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND)
             window.setDimAmount(style.dim)
             if (style.blurRadius > 0 && Build.VERSION.SDK_INT >= 31) {
                 window.addFlags(WindowManager.LayoutParams.FLAG_BLUR_BEHIND)
@@ -141,7 +141,7 @@ fun ChoiceDialog(title: String?, rows: List<ChoiceRow>, checked: Int, onDismiss:
                     Column(Modifier.weight(1f)) {
                         Text(row.name, style = MaterialTheme.typography.bodyLarge)
                         row.summary?.let {
-                            Text(it, color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodyLarge.copy(fontSize = 0.875.em))
+                            Text(it, color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium)
                         }
                     }
                     row.icon?.let { Image(it, null, Modifier.size(48.dp)) }

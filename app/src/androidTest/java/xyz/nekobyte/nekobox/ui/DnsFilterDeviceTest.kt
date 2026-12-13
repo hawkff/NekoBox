@@ -38,12 +38,15 @@ import java.net.DatagramSocket
 import java.net.InetAddress
 import java.net.InetSocketAddress
 import java.net.Socket
+import java.net.URL
+import javax.net.ssl.HttpsURLConnection
 
-/** Run on a disposable emulator with no profile. The unreachable upstream cannot answer these requests. */
+/** Offline by default. Pass -e dnsOnline true on a disposable emulator to exercise DNS over HTTPS and direct traffic. */
 @RunWith(AndroidJUnit4::class)
 class DnsFilterDeviceTest {
     private val instrumentation = InstrumentationRegistry.getInstrumentation()
     private val context = instrumentation.targetContext
+    private val online = InstrumentationRegistry.getArguments().getString("dnsOnline") == "true"
     private val query = byteArrayOf(0x12, 0x34, 1, 0, 0, 1, 0, 0, 0, 0, 0, 0, 7) +
         "blocked".toByteArray() + byteArrayOf(7) + "example".toByteArray() + byteArrayOf(0, 0, 1, 0, 1)
 
@@ -57,10 +60,10 @@ class DnsFilterDeviceTest {
         }
     }
 
-    private fun udp(server: String) = DatagramSocket().use { socket ->
-        socket.soTimeout = 4000
+    private fun udp(server: String, request: ByteArray = query) = DatagramSocket().use { socket ->
+        socket.soTimeout = if (online) 15_000 else 4000
         socket.connect(InetAddress.getByName(server), 53)
-        socket.send(DatagramPacket(query, query.size))
+        socket.send(DatagramPacket(request, request.size))
         val packet = DatagramPacket(ByteArray(1024), 1024)
         socket.receive(packet)
         packet.data.copyOf(packet.length)
@@ -76,6 +79,23 @@ class DnsFilterDeviceTest {
         }
         val input = DataInputStream(socket.getInputStream())
         ByteArray(input.readUnsignedShort()).also { input.readFully(it) }
+    }
+
+    private fun checkOnline(mode: DnsMode) {
+        val allowed = query.copyOf(13) + "example".toByteArray() + byteArrayOf(3) + "org".toByteArray() + byteArrayOf(0, 0, 1, 0, 1)
+        val reply = udp(StandaloneDnsConfig.SERVER4, allowed)
+        assertEquals(0, reply[3].toInt() and 15)
+        assertTrue(reply[7].toInt() > 0)
+        if (mode == DnsMode.FULL_LOCAL) {
+            val connection = URL("https://example.org/").openConnection() as HttpsURLConnection
+            try {
+                connection.connectTimeout = 15_000
+                connection.readTimeout = 15_000
+                assertEquals(200, connection.responseCode)
+            } finally {
+                connection.disconnect()
+            }
+        }
     }
 
     private fun assertBlocked(reply: ByteArray) {
@@ -187,7 +207,11 @@ class DnsFilterDeviceTest {
             DataStore.askForBackgroundUse = false
             DataStore.killSwitch = true
             DataStore.serviceMode = Key.MODE_VPN
-            DnsSettings.endpoint = DnsEndpoint("https://resolver.example/dns-query", "192.0.2.20")
+            DnsSettings.endpoint = if (online) {
+                DnsEndpoint("https://dns.quad9.net/dns-query", "9.9.9.9")
+            } else {
+                DnsEndpoint("https://resolver.example/dns-query", "192.0.2.20")
+            }
             DnsSettings.deny = "blocked.example"
             ActivityScenario.launch(MainActivity::class.java).use { scenario ->
                 await("service binding") { DataStore.serviceState == BaseService.State.Stopped }
@@ -207,6 +231,7 @@ class DnsFilterDeviceTest {
                     assertBlocked(udp(StandaloneDnsConfig.SERVER4))
                     assertBlocked(tcp(StandaloneDnsConfig.SERVER4))
                     assertBlocked(udp(StandaloneDnsConfig.SERVER6))
+                    if (online) checkOnline(mode)
                     await("local decisions") { runBlocking { DnsHistory.snapshot(false, false).counts.blocked >= 3 } }
                     assertTrue(runBlocking { DnsHistory.snapshot(true, false).entries.isEmpty() })
                     if (mode == DnsMode.DNS_ONLY) {

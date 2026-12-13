@@ -376,7 +376,7 @@ class NekoBox :
             Intent(Action.CLEAR_TRAFFIC).setPackage(application.packageName).putExtra(Action.EXTRA_GROUP_ID, groupId),
         )
 
-        var underlyingNetwork: Network? = null
+        @Volatile var underlyingNetwork: Network? = null
 
         var appVersionNameForDisplay = {
             var n = BuildConfig.VERSION_NAME

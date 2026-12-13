@@ -3,6 +3,7 @@ package xyz.nekobyte.nekobox.ui.dns
 import android.net.ConnectivityManager
 import android.net.VpnService
 import android.os.Build
+import androidx.activity.compose.LocalActivity
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -20,7 +21,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
@@ -47,7 +47,7 @@ private fun lockdown() = if (Build.VERSION.SDK_INT >= 29) runCatching { VpnServi
 
 @Composable
 internal fun DnsModeControls(chooseResolver: () -> Unit) {
-    val main = LocalContext.current as? MainActivity
+    val main = LocalActivity.current as? MainActivity
     val store = DataStore.configurationStore
     val mode by remember { store.flow(DnsSettings.MODE) { DnsSettings.mode } }.collectAsState(DnsSettings.mode)
     val endpoint by remember { store.flow(DnsSettings.ENDPOINT) { DnsSettings.endpoint } }.collectAsState(DnsSettings.endpoint)

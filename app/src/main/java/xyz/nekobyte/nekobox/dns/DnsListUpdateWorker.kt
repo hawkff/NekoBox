@@ -21,6 +21,12 @@ import xyz.nekobyte.nekobox.ktx.app
 import java.io.IOException
 import java.util.concurrent.TimeUnit
 
+// A VPN can advertise itself as unmetered even over a metered cellular network.
+internal fun permitsListUpdate(vpn: NetworkCapabilities?, underlying: NetworkCapabilities?) = vpn?.hasTransport(NetworkCapabilities.TRANSPORT_VPN) == true &&
+    vpn.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED) &&
+    underlying?.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN) == true &&
+    underlying.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED)
+
 // A cold worker has no cached service state. Ask the running VPN without starting one, then pin this fetch to it.
 internal suspend fun scheduledDnsNetwork(): Network? {
     if (DataStore.serviceMode != Key.MODE_VPN) return null
@@ -31,16 +37,12 @@ internal suspend fun scheduledDnsNetwork(): Network? {
     }
     val connectivity = NekoBox.connectivity
     val vpn = connectivity.activeNetwork ?: return null
-    val capabilities = connectivity.getNetworkCapabilities(vpn) ?: return null
-    if (!capabilities.hasTransport(NetworkCapabilities.TRANSPORT_VPN) ||
-        !capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED)
-    ) {
-        return null
-    }
+    val underlying = NekoBox.underlyingNetwork ?: return null
+    if (!permitsListUpdate(connectivity.getNetworkCapabilities(vpn), connectivity.getNetworkCapabilities(underlying))) return null
     val service = NekoBoxConnection.startedServices().firstOrNull { it.className == VpnService::class.java.name } ?: return null
     val connected = NekoBoxConnection.ask(app, service) { !it.revoked && it.state == BaseService.State.Connected.ordinal }
     if (connected != true || !NetworkAutomation.ownVpnCarriesThisApp()) return null
-    return vpn.takeIf { it == connectivity.activeNetwork }
+    return vpn.takeIf { it == connectivity.activeNetwork && underlying == NekoBox.underlyingNetwork }
 }
 
 internal class DnsListUpdateWorker(context: Context, params: WorkerParameters) : CoroutineWorker(context, params) {
