@@ -3,4 +3,31 @@
     <string name="dns_sources_limit">Можно добавить до 12 списков DNS: до 24 МиБ на загрузку или импорт и до 48 МиБ суммарно, включая отключённые списки.</string>
     <string name="dns_sources_depleted">Список пуст или потерял больше половины правил. Изменения не применены.</string>
     <string name="dns_sources_failed">Не удалось прочитать, проверить или сохранить список DNS. Проверьте источник и свободное место.</string>
+
+    <string name="dns_sources_require_signature">Требовать подпись Ed25519</string>
+    <string name="dns_sources_pin_hint">Получите 32-байтный открытый ключ из надёжного источника. NekoBox добавит .sig к исходному пути, сохранив параметры запроса (list.txt → list.txt.sig). Файл должен содержать 64 байта подписи исходного списка без перекодирования.</string>
+    <string name="dns_sources_key">Открытый ключ (Base64)</string>
+    <string name="dns_sources_bad_key">Введите 32-байтный открытый ключ Ed25519 в стандартной кодировке Base64 со знаком = в конце.</string>
+    <string name="dns_sources_signature_failed">Не удалось получить или проверить подпись. Проверьте открытый ключ и файл .sig. Список не применён.</string>
+    <string name="dns_sources_pin_value">Ключ Ed25519 последней успешной проверки: %1$s</string>
+    <string name="dns_sources_pinned">Ключ Ed25519 закреплён</string>
+    <string name="dns_sources_local">Файл без проверки подписи</string>
+    <string name="dns_sources_https_only">HTTPS без проверки подписи</string>
+    <string name="dns_sources_status">%1$s · %2$s</string>
+    <string name="dns_sources_checking">Проверка копии…</string>
+    <string name="dns_sources_current">Текущая копия</string>
+    <string name="dns_sources_last_good">Последняя исправная копия</string>
+    <string name="dns_sources_previous">Доступна только предыдущая копия</string>
+    <string name="dns_sources_missing">Нет исправной копии</string>
+    <string name="dns_sources_signature_error">Не удалось обновить: подпись отсутствует или неверна.</string>
+    <string name="dns_sources_update_error">Не удалось обновить. Проверьте подключение и повторите попытку.</string>
+    <string name="dns_sources_last_success">Последнее успешное обновление</string>
+    <string name="dns_sources_success_date">Последнее успешное обновление: %1$s</string>
+    <string name="dns_sources_ignored">Почему пропущены правила</string>
+    <string name="dns_sources_reason_exception">Неподдерживаемые исключения: %1$d. Некоторые разрешённые сайты могут быть заблокированы.</string>
+    <string name="dns_sources_reason_syntax">Неподдерживаемый синтаксис: %1$d</string>
+    <string name="dns_sources_reason_modifier">Неподдерживаемые модификаторы: %1$d</string>
+    <string name="dns_sources_reason_length">Слишком длинные строки: %1$d</string>
+    <string name="dns_sources_reason_disabled">Отключённые правила: %1$d</string>
+    <string name="dns_sources_reason_pattern">Неподдерживаемые шаблоны: %1$d</string>
 </resources>

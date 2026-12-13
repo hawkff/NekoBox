@@ -1,0 +1,35 @@
+<resources>
+    <string name="dns_coverage_title">DNS coverage</string>
+    <string name="dns_coverage_summary">Check whether Android sends DNS to the filter and see which apps can bypass it.</string>
+    <string name="dns_coverage_stopped">Disconnected. Connect with filtering on to run the check.</string>
+    <string name="dns_coverage_unknown">Cannot verify the running filter. Reconnect and try again.</string>
+    <string name="dns_coverage_off">VPN connected. The DNS filter is not running.</string>
+    <string name="dns_coverage_running">VPN connected. The DNS filter is running.</string>
+    <string name="dns_coverage_custom">This profile uses a full custom configuration. It controls DNS instead of the built-in filter.</string>
+    <string name="dns_coverage_old">Checking the system DNS path requires Android 10 or later.</string>
+    <string name="dns_coverage_unavailable">Check unavailable. Android must use the local VPN resolver without Private DNS.</string>
+    <string name="dns_coverage_scope">Ask Android to look up a random .invalid name from NekoBox. This checks only this app’s DNS path, not blocking rules or other apps.</string>
+    <string name="dns_coverage_captured">The filter answered this app’s test request.</string>
+    <string name="dns_coverage_missed">No verified reply from the filter. The request may have failed or bypassed it. Try again after reconnecting.</string>
+    <string name="dns_coverage_private_unsupported">This Android version has no system Private DNS.</string>
+    <string name="dns_coverage_private_inactive">Android reports no active Private DNS on this network.</string>
+    <string name="dns_coverage_private_unknown">Private DNS status is unknown. Encrypted requests may bypass the filter.</string>
+    <string name="dns_coverage_bypass">Apps using their own encrypted DNS or a proxy, including the system HTTP proxy, can skip local DNS. DNS cannot block direct IP connections or separate ads from content on the same host.</string>
+    <string name="dns_coverage_saved">Saved settings</string>
+    <string name="dns_coverage_alias">CNAME checks are on for aliases in real DNS answers. No extra lookups.</string>
+    <string name="dns_coverage_no_alias">Alias checks (CNAME) are off. Only requested names are checked.</string>
+    <string name="dns_coverage_real">Use real DNS answers</string>
+    <string name="dns_coverage_confirm">Turn off FakeDNS?</string>
+    <string name="dns_coverage_warning">Profiles will request real addresses instead of giving apps synthetic ones. This can change domain routing and which names reach your resolver. To filter aliases, also keep Check aliases (CNAME) on. Takes effect on Apply or the next connection.</string>
+    <string name="dns_coverage_disable">Turn off</string>
+    <string name="dns_coverage_only">DNS only ignores profile app lists. Only system DNS goes through the tunnel. Other traffic goes directly to the network.</string>
+    <string name="dns_coverage_full">Full local mode ignores profile app lists. It intercepts DNS on port 53. Other traffic goes directly to the network.</string>
+    <string name="dns_coverage_no_split">Split tunneling is off. No apps are excluded by this setting.</string>
+    <string name="dns_coverage_excluded">These apps bypass the VPN and its DNS filter:</string>
+    <string name="dns_coverage_included">Apps outside the VPN bypass its DNS filter. Only NekoBox and these apps use the VPN:</string>
+    <string name="dns_resolver_check">Encrypted resolvers</string>
+    <string name="dns_resolver_check_hint">Ask one running resolver for the DNS root servers. This skips the cache and does not retry with another provider.</string>
+    <string name="dns_resolver_test">Test %1$s</string>
+    <string name="dns_resolver_ok">%1$s returned an encrypted answer.</string>
+    <string name="dns_resolver_failure">%1$s did not return the expected answer. Check the address, bootstrap IP and network.</string>
+</resources>

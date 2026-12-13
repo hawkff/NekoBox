@@ -3,7 +3,7 @@
     <string name="dns_screen_mode">Режим DNS</string>
     <string name="dns_screen_mode_options">Профиль, только DNS или полный локальный туннель</string>
     <string name="dns_screen_filter">Фильтрация DNS</string>
-    <string name="dns_screen_filter_options">Блокировка рекламы, списки, правила и исключения для приложений</string>
+    <string name="dns_screen_filter_options">Блокировка рекламы, списки, личные правила, приложения, CNAME и проверка фильтрации</string>
     <string name="dns_screen_history">Статистика и история DNS</string>
     <string name="dns_screen_history_options">Счётчики запросов и локальный журнал</string>
     <string name="dns_screen_resolvers">Серверы DNS</string>

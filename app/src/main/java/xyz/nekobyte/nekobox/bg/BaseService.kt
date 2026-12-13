@@ -480,6 +480,14 @@ class BaseService {
         }
 
         override fun getDnsListRevision() = data?.dns?.listRevision
+        override fun getDnsListDegraded() = data?.dns?.degraded == true
+
+        override fun checkEncryptedResolver(secondary: Boolean): Boolean {
+            val session = data ?: return false
+            val box = session.dns.localBox ?: return false
+            if (session.revoked || session.state != State.Connected) return false
+            return box.checkEncryptedResolver(secondary) && session.dns.localBox === box && session.state == State.Connected && !session.revoked
+        }
 
         override fun selectDnsMode(expected: String, target: String, allowUnprotected: Boolean): Boolean {
             if (Looper.getMainLooper().isCurrentThread) return false

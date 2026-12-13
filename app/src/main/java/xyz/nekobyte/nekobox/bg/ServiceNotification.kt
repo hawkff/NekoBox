@@ -162,7 +162,11 @@ class ServiceNotification(
     suspend fun postDnsConnected(title: String) {
         useBuilder {
             it.setContentTitle(title)
-            if (service.data.dns.local) dnsText = app.getString(R.string.dns_service_direct)
+            dnsText = when {
+                service.data.dns.degraded -> app.getString(R.string.dns_list_degraded)
+                service.data.dns.local -> app.getString(R.string.dns_service_direct)
+                else -> null
+            }
             applyText(it)
         }
         update()

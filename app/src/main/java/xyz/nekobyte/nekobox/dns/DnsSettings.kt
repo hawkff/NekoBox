@@ -1,5 +1,8 @@
 package xyz.nekobyte.nekobox.dns
 
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
 import xyz.nekobyte.nekobox.Key
@@ -15,6 +18,8 @@ internal enum class DnsMode { PROFILE, DNS_ONLY, FULL_LOCAL }
 internal object DnsSettings {
     const val MODE = "dnsFilterMode"
     const val ENDPOINT = "dnsLocalEndpoint"
+    const val SECONDARY = "dnsLocalSecondary"
+    const val APP_RULES = "dnsFilterAppRules"
     const val ENABLED = "dnsFilterEnabled"
     const val CNAME = "dnsFilterCname"
     const val ALLOW = "dnsFilterAllow"
@@ -26,7 +31,7 @@ internal object DnsSettings {
     const val DNS_ONLY_CONSENT = "dnsOnlyConsent"
 
     // Includes local file references, private list URLs and approvals which must not transfer on restore.
-    val deviceOnly = setOf(MODE, ENDPOINT, ENABLED, CNAME, ALLOW, DENY, APPS, HISTORY, SOURCES, BUILTIN, DNS_ONLY_CONSENT)
+    val deviceOnly = setOf(MODE, ENDPOINT, SECONDARY, APP_RULES, ENABLED, CNAME, ALLOW, DENY, APPS, HISTORY, SOURCES, BUILTIN, DNS_ONLY_CONSENT)
 
     private val store get() = DataStore.configurationStore
     val mode get() = store.getString(MODE)?.let { saved -> DnsMode.entries.firstOrNull { it.name == saved } } ?: DnsMode.PROFILE
@@ -37,7 +42,7 @@ internal object DnsSettings {
     // The exception is attached to one mode. Never change the VPN kill switch to run DNS only.
     suspend fun selectMode(target: DnsMode, allowUnprotected: Boolean) {
         val consent = target.name.takeIf { target == DnsMode.DNS_ONLY && allowUnprotected }
-        val expected = store.getStrings(listOf(MODE, ENDPOINT, Key.SERVICE_MODE))
+        val expected = store.getStrings(listOf(MODE, ENDPOINT, SECONDARY, Key.SERVICE_MODE))
         check(target == DnsMode.PROFILE || (expected[Key.SERVICE_MODE] ?: Key.MODE_VPN) == Key.MODE_VPN)
         check(store.putStringsIf(expected, mapOf(MODE to target.name, DNS_ONLY_CONSENT to consent)))
     }
@@ -48,14 +53,58 @@ internal object DnsSettings {
         return store.putStringsIf(expected, mapOf(Key.SERVICE_MODE to target))
     }
 
+    private fun resolver(key: String) = store.getString(key)?.let { raw ->
+        runCatching { JSONObject(raw).let { DnsEndpoint(it.getString("url"), it.getString("bootstrap")) } }.getOrNull()
+    }
+
+    private fun DnsEndpoint.encode(): String {
+        require(validStandaloneEndpoint(this))
+        return JSONObject().put("url", url).put("bootstrap", bootstrap).toString()
+    }
+
     var endpoint: DnsEndpoint?
-        get() = store.getString(ENDPOINT)?.let { raw ->
-            runCatching { JSONObject(raw).let { DnsEndpoint(it.getString("url"), it.getString("bootstrap")) } }.getOrNull()
-        }
+        get() = resolver(ENDPOINT)
         set(value) {
-            require(value == null || validStandaloneEndpoint(value))
-            store.putString(ENDPOINT, value?.let { JSONObject().put("url", it.url).put("bootstrap", it.bootstrap).toString() })
+            val raw = value?.encode()
+            if (value == null || value == secondary) {
+                store.putStrings(mapOf(ENDPOINT to raw, SECONDARY to null))
+            } else {
+                store.putString(ENDPOINT, raw)
+            }
         }
+
+    var secondary: DnsEndpoint?
+        get() = resolver(SECONDARY)
+        set(value) {
+            require(value == null || value != endpoint)
+            store.putString(SECONDARY, value?.encode())
+        }
+
+    fun appRules() = decodeAppRules(store.getString(APP_RULES))
+
+    fun rulesFor(packageName: String?): DnsRulePair {
+        if (packageName != null) return appRules()[packageName] ?: DnsRulePair()
+        val values = store.getStrings(listOf(ALLOW, DENY))
+        return DnsRulePair(values[ALLOW].orEmpty(), values[DENY].orEmpty())
+    }
+
+    // Save both tabs or neither. Don't overwrite a newer draft from another window.
+    suspend fun saveRules(packageName: String?, expected: DnsRulePair, rules: DnsRulePair) = withContext(NonCancellable + Dispatchers.IO) {
+        val before = store.getStrings(listOf(ALLOW, DENY, APP_RULES))
+        val values = if (packageName == null) {
+            if (expected != DnsRulePair(before[ALLOW].orEmpty(), before[DENY].orEmpty())) return@withContext false
+            mapOf(ALLOW to rules.allow, DENY to rules.deny)
+        } else {
+            require(PackageCache.isPackageName(packageName))
+            val pairs = decodeAppRules(before[APP_RULES]).toMutableMap()
+            if (expected != (pairs[packageName] ?: DnsRulePair())) return@withContext false
+            if (rules == DnsRulePair()) pairs.remove(packageName) else pairs[packageName] = rules
+            mapOf(APP_RULES to encodeAppRules(pairs))
+        }
+        // Leave headroom for JSON expansion, hosts and the native policy's two MiB limit.
+        require((before + values).values.sumOf { it?.length ?: 0 } <= 512 * 1024)
+        store.putStringsIf(before, values).also { if (it) changed() }
+    }
 
     var enabled by store.boolean(ENABLED)
     var cname by store.boolean(CNAME) { true }
@@ -68,30 +117,45 @@ internal object DnsSettings {
     fun changed() = ServiceReload.changed()
 
     // Called off the main thread. Resolve package names at runtime, never grant a persisted UID.
-    fun policyJson(sources: List<DnsSource>? = null): String {
+    fun policyJson(
+        sources: List<DnsSource>? = null,
+        fallback: Boolean = false,
+        degraded: (() -> Unit)? = null,
+    ): String {
         val standalone = local
         if (!standalone && (!enabled || DataStore.serviceMode != Key.MODE_VPN)) return ""
         val names = apps.lines().filter { it.isNotBlank() }.toSet()
         val exemptions = JSONObject()
+        val pairs = appRules()
+        if (names.isNotEmpty() || pairs.isNotEmpty()) PackageCache.awaitLoadSync()
+        val packages = PackageCache.uidMap
         if (names.isNotEmpty()) {
-            PackageCache.awaitLoadSync()
-            val packages = PackageCache.uidMap
             for ((uid, shared) in packages) {
                 if (uid >= 10_000 && shared.any { it in names }) exemptions.put(uid.toString(), JSONArray(shared))
             }
         }
+        val baseline = builtin
         val lists = JSONArray()
         for (source in sources ?: DnsSources.policySources()) {
             if (!source.enabled) continue
             val file = DnsSources.file(source)
-            check(file.isFile) { "DNS filter list unavailable" }
+            if (!file.isFile) {
+                // Use the built-in baseline only if it was explicitly left enabled.
+                check(baseline && degraded != null) { "DNS filter list unavailable" }
+                degraded()
+                continue
+            }
+            if (!file.name.endsWith(source.digest)) degraded?.invoke()
             lists.put(JSONObject().put("id", source.id).put("path", file.absolutePath))
         }
         fun lines(value: String) = JSONArray(value.lines().map { it.trim() }.filter { it.isNotBlank() })
-        return JSONObject().put("builtin", builtin).put("cname", cname).put("standalone", standalone)
+        val personal = rulesFor(null)
+        return JSONObject().put("builtin", baseline).put("cname", cname).put("standalone", standalone)
+            .put("fallback", standalone && fallback)
+            .put("appRules", dnsAppPolicies(pairs, packages))
             // Only the collector can start recording, after checking the matching encrypted store.
             .put("history", false)
-            .put("allow", lines(allow)).put("deny", lines(deny)).put("sources", lists)
+            .put("allow", lines(personal.allow)).put("deny", lines(personal.deny)).put("sources", lists)
             .put("exemptApps", exemptions)
             .put("hosts", if (standalone) JSONArray() else JSONArray(parseDnsHosts(DataStore.dnsHosts).keys))
             .toString()

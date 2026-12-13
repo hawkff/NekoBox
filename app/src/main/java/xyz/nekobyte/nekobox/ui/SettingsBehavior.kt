@@ -634,6 +634,7 @@ internal class SettingsBehavior(private val fragment: Fragment) {
     private fun sanitizeDns(value: String) = value.lines().joinToString("\n") { line -> line.filterNot { it.isISOControl() }.trim() }
 
     private fun save(key: String, value: Any) {
+        if (key == Key.KILL_SWITCH && value == false) store.remove(DnsSettings.DNS_ONLY_CONSENT)
         if (value is Boolean) store.putBoolean(key, value) else store.putString(key, value as String)
         when (key) {
             Key.NIGHT_THEME -> {

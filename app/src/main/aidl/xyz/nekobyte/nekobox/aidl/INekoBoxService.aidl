@@ -70,4 +70,6 @@ interface INekoBoxService {
   boolean selectDnsMode(String expected, String target, boolean allowUnprotected);
   // Only list identifiers and digests, null when no filtering policy is running.
   @nullable String getDnsListRevision();
+  boolean getDnsListDegraded();
+  boolean checkEncryptedResolver(boolean secondary);
 }

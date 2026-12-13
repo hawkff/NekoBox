@@ -42,6 +42,7 @@ import xyz.nekobyte.nekobox.dns.DnsPresetGroup
 import xyz.nekobyte.nekobox.dns.DnsSettings
 import xyz.nekobyte.nekobox.dns.validStandaloneEndpoint
 import xyz.nekobyte.nekobox.ui.SettingItem
+import xyz.nekobyte.nekobox.ui.SettingKind
 import xyz.nekobyte.nekobox.ui.compose.ConfirmDialog
 import xyz.nekobyte.nekobox.ui.compose.DialogButton
 import xyz.nekobyte.nekobox.ui.compose.NekoDialog
@@ -56,9 +57,27 @@ private data class ResolverValue(val text: String, val bootstrap: String? = null
 }
 
 private fun SettingItem.resolverValue(): ResolverValue {
-    if (key != DnsSettings.ENDPOINT) return ResolverValue(settingValue(this) as String)
-    val endpoint = DnsSettings.endpoint
+    val endpoint = when (key) {
+        DnsSettings.ENDPOINT -> DnsSettings.endpoint
+        DnsSettings.SECONDARY -> DnsSettings.secondary
+        else -> return ResolverValue(settingValue(this) as String)
+    }
     return ResolverValue(endpoint?.url.orEmpty(), endpoint?.bootstrap.orEmpty())
+}
+
+@Composable
+internal fun DnsSecondaryResolver(presets: List<DnsPreset>) {
+    val row = SettingItem(
+        SettingKind.ACTION,
+        DnsSettings.SECONDARY,
+        stringResource(R.string.dns_secondary),
+        stringResource(R.string.dns_secondary_hint),
+        R.drawable.ic_lock,
+        null,
+    )
+    var choosing by rememberSaveable { mutableStateOf(false) }
+    DnsResolverRow(row, presets, highlighted = false) { choosing = true }
+    if (choosing) DnsResolverPicker(row, presets, onDismiss = { choosing = false })
 }
 
 @Composable
@@ -66,15 +85,17 @@ internal fun DnsResolverRow(row: SettingItem, presets: List<DnsPreset>, highligh
     val changes = remember(row) { DataStore.configurationStore.flow(requireNotNull(row.key)) { row.resolverValue() } }
     val current by changes.collectAsState(remember(row) { row.resolverValue() })
     val address = current.first
+    val secondary = row.key == DnsSettings.SECONDARY
     val summary = when (address) {
-        null -> stringResource(R.string.dns_screen_choose)
+        null -> stringResource(if (secondary) R.string.off else R.string.dns_screen_choose)
 
         "local" -> stringResource(R.string.dns_screen_system)
 
         else -> {
-            val name = presets.firstOrNull(current::matches)?.name ?: address.substringAfter("://").substringBefore('/').substringBefore('?').substringAfterLast('@')
+            val authority = address.substringAfter("://").substringBefore('/').substringBefore('?').substringAfterLast('@')
+            val name = presets.firstOrNull(current::matches)?.name
             val protocol = address.substringBefore("://", "UDP").uppercase()
-            "$name · $protocol"
+            if (secondary && name != null) "$name · $protocol\n$authority" else "${name ?: authority} · $protocol"
         }
     }
     SettingRow(
@@ -88,22 +109,36 @@ internal fun DnsResolverRow(row: SettingItem, presets: List<DnsPreset>, highligh
 }
 
 @Composable
-internal fun DnsResolverPicker(row: SettingItem, presets: List<DnsPreset>, onDismiss: () -> Unit, saveProfile: (String) -> Unit) {
-    val standalone = row.key == DnsSettings.ENDPOINT
+internal fun DnsResolverPicker(row: SettingItem, presets: List<DnsPreset>, onDismiss: () -> Unit, saveProfile: ((String) -> Unit)? = null) {
     val current = remember(row) { row.resolverValue() }
+    val standalone = current.bootstrap != null
+    val secondary = row.key == DnsSettings.SECONDARY
     var editing by rememberSaveable { mutableStateOf(false) }
     var query by rememberSaveable { mutableStateOf("") }
     var pending by remember { mutableStateOf<DnsPreset?>(null) }
+    val primary = if (secondary) DnsSettings.endpoint else null
+    fun saveSecondary(endpoint: DnsEndpoint?) {
+        if (endpoint != null && endpoint == DnsSettings.endpoint) {
+            pending = null
+            return
+        }
+        if (endpoint != DnsSettings.secondary) {
+            DnsSettings.secondary = endpoint
+            if (DnsSettings.local) DnsSettings.changed()
+        }
+        onDismiss()
+    }
     fun save(text: String, bootstrap: String) {
         if (standalone) {
             val endpoint = DnsEndpoint(text.trim(), bootstrap.trim())
             if (!validStandaloneEndpoint(endpoint)) return
+            if (secondary) return saveSecondary(endpoint)
             if (endpoint != DnsSettings.endpoint) {
                 DnsSettings.endpoint = endpoint
                 DnsSettings.changed()
             }
         } else {
-            saveProfile(text)
+            requireNotNull(saveProfile)(text)
         }
         onDismiss()
     }
@@ -132,11 +167,11 @@ internal fun DnsResolverPicker(row: SettingItem, presets: List<DnsPreset>, onDis
         DnsPresetGroup.CONTROL_D to stringResource(R.string.dns_screen_control_d),
         DnsPresetGroup.COMMUNITY to stringResource(R.string.dns_screen_community),
     )
-    val matches = remember(presets, query, locale) {
+    val matches = remember(presets, query, locale, primary) {
         val words = normalizeForSearch(query, locale).trim().split(Regex("\\s+"))
         presets.filter { preset ->
             val text = normalizeForSearch("${groups[preset.group]} ${preset.name} ${preset.summary} ${preset.endpoint.url} ${preset.endpoint.bootstrap}", locale)
-            words.all { it in text }
+            preset.endpoint != primary && words.all { it in text }
         }.groupBy { it.group }
     }
     NekoDialog(onDismiss, row.title, { DialogButton(stringResource(android.R.string.cancel), onClick = onDismiss) }) {
@@ -161,6 +196,17 @@ internal fun DnsResolverPicker(row: SettingItem, presets: List<DnsPreset>, onDis
         )
         key(query) {
             LazyColumn(Modifier.testTag("dns_resolver_choices")) {
+                if (secondary && current.first != null && query.isBlank()) {
+                    item {
+                        SettingRow(
+                            stringResource(R.string.dns_secondary_disable),
+                            null,
+                            painterResource(R.drawable.ic_close),
+                            { saveSecondary(null) },
+                            Modifier.testTag("dns_secondary_disable"),
+                        )
+                    }
+                }
                 if (query.isBlank() || matches.isEmpty()) {
                     item {
                         SettingRow(
@@ -203,7 +249,9 @@ private fun CustomResolver(row: SettingItem, current: ResolverValue, onDismiss: 
     var text by rememberSaveable { mutableStateOf(current.text) }
     var bootstrap by rememberSaveable { mutableStateOf(current.bootstrap.orEmpty()) }
     val invalidLine = remember(text) { if (standalone) null else invalidResolverLine(text) }
-    val valid = if (standalone) validStandaloneEndpoint(DnsEndpoint(text.trim(), bootstrap.trim())) else invalidLine == null
+    val candidate = DnsEndpoint(text.trim(), bootstrap.trim())
+    val duplicate = row.key == DnsSettings.SECONDARY && candidate == DnsSettings.endpoint
+    val valid = if (standalone) !duplicate && validStandaloneEndpoint(candidate) else invalidLine == null
     NekoDialog(onDismiss, row.title, {
         DialogButton(stringResource(android.R.string.cancel), onClick = onDismiss)
         DialogButton(stringResource(android.R.string.ok), valid) { onSave(text, bootstrap) }
@@ -240,7 +288,7 @@ private fun CustomResolver(row: SettingItem, current: ResolverValue, onDismiss: 
                     supportingText = { Text(stringResource(R.string.dns_screen_bootstrap_hint)) },
                 )
                 if (!valid && text.isNotBlank() && bootstrap.isNotBlank()) {
-                    Text(stringResource(R.string.dns_screen_invalid_endpoint), color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodyMedium)
+                    Text(stringResource(if (duplicate) R.string.dns_secondary_duplicate else R.string.dns_screen_invalid_endpoint), color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodyMedium)
                 }
             }
             Text(stringResource(R.string.dns_screen_hosted), Modifier.padding(top = 12.dp), style = MaterialTheme.typography.bodyMedium)

@@ -160,16 +160,51 @@ a file or download a list while connected. Online lists check for updates
 daily on unmetered connections while the VPN is running. Local exceptions
 cannot undo blocks at the resolver or in Routing.
 
-Personal rules match one name (`example.org`) or its subdomains
-(`*.example.org`). Imported lists also accept hosts entries and a subset of
-AdGuard syntax: `||example.org^` matches the domain and its subdomains,
-`@@` makes an exception and `$important` raises priority. Unsupported rules
-are skipped. **Check a domain** previews saved rules without a network request.
+**Secondary DNS** is optional in local modes. If the primary resolver is
+unreachable, NekoBox can retry once with the encrypted resolver you chose.
+That provider sees the retried name. A block, an empty successful answer or
+a name that doesn't exist does not trigger a retry.
 
-App exemptions require Android to identify the app. Unknown callers use the
-global filter. Private DNS, encrypted DNS inside apps, HTTP proxy requests
-and direct IP connections can bypass filtering. FakeDNS answers have no real
-aliases to check.
+Open **Personal rules** to edit the Allow and Block tabs. Save writes both
+tabs together. Use one name per line: `example.org` matches only that name,
+and `*.example.org` matches its subdomains. **Per-app rules** take priority
+over these rules. An exempt app skips the filter entirely. Android apps
+sharing a UID share their rules. If the same name is both allowed and
+blocked for that UID, the block wins. Unidentified queries use global rules.
+
+**Check a domain** previews a name, record type and app without a lookup.
+**DNS coverage** checks the running filter with a random local test name.
+That result applies to NekoBox, not every app. Private DNS, in-app encrypted
+DNS, HTTP proxy requests and direct IP connections can bypass filtering.
+FakeDNS answers have no real aliases to check. DNS coverage lets you switch
+to real answers after confirming the change.
+
+### Importing DNS lists
+
+In addition to plain names and hosts entries, text lists support a subset
+of AdGuard DNS syntax:
+
+- `||example.org^` covers the name and its subdomains. `|example.org|`
+  matches just that name. `||ad*.example.org^` also matches `ads.example.org`.
+- `@@` makes an exception. `$important` raises priority.
+- `$dnstype=A|AAAA` limits a rule to address queries. `$dnstype=~TXT`
+  excludes TXT. CNAME checks use the alias record type.
+- `||example.org^$badfilter` disables the matching `||example.org^` rule
+  in that list, regardless of order.
+
+Unsupported conditions are skipped, not turned into unconditional rules.
+Open a list's details to see skipped counts and reasons. A skipped exception
+can cause an unwanted block.
+
+For a signed HTTPS list, enable **Require an Ed25519 signature** and paste
+the publisher's 32-byte public key in Base64 from a trusted source. For
+`list.txt`, NekoBox downloads `list.txt.sig` with the same query string.
+The signature must be 64 raw bytes over the exact downloaded list. Updates
+that fail verification leave the previous copy in place. HTTPS alone does
+not verify a publisher signature. A valid signature proves who signed the
+bytes, not how recently they were published.
+
+### DNS activity
 
 Query history is off by default. If you enable it, NekoBox encrypts up to
 5,000 entries on this device for 1, 6 or 24 hours. Turn it off to delete

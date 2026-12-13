@@ -30,10 +30,14 @@ import xyz.nekobyte.nekobox.R
 import xyz.nekobyte.nekobox.dns.DnsSettings
 import xyz.nekobyte.nekobox.dns.DnsSource
 import xyz.nekobyte.nekobox.fmt.parseHostsDomain
+import xyz.nekobyte.nekobox.ui.compose.ChoiceDialog
+import xyz.nekobyte.nekobox.ui.compose.ChoiceRow
 import xyz.nekobyte.nekobox.ui.compose.DialogButton
 import xyz.nekobyte.nekobox.ui.compose.EditorField
 import xyz.nekobyte.nekobox.ui.compose.EditorNote
 import xyz.nekobyte.nekobox.ui.compose.NekoDialog
+import xyz.nekobyte.nekobox.ui.compose.SettingRow
+import xyz.nekobyte.nekobox.utils.PackageCache
 
 internal fun dnsFilterDomain(value: String): String? {
     val name = value.trim()
@@ -65,55 +69,21 @@ internal fun parseDnsFilterRules(text: String): DnsFilterRules {
 }
 
 @Composable
-internal fun DnsFilterRuleEditor(allow: String, deny: String, dismiss: () -> Unit) {
-    var allowed by remember { mutableStateOf(allow) }
-    var blocked by remember { mutableStateOf(deny) }
-    val allowRules = remember(allowed) { parseDnsFilterRules(allowed) }
-    val denyRules = remember(blocked) { parseDnsFilterRules(blocked) }
-    val conflict = allowRules.conflict(denyRules)
-    val valid = allowRules.invalidLine == null && denyRules.invalidLine == null && conflict == null
-    NekoDialog(dismiss, stringResource(R.string.dns_filter_rules), {
-        DialogButton(stringResource(android.R.string.cancel), onClick = dismiss)
-        DialogButton(stringResource(R.string.dns_filter_save), valid && (allow != allowed || deny != blocked)) {
-            if (allow != allowed) DnsSettings.allow = allowRules.names.joinToString("\n")
-            if (deny != blocked) DnsSettings.deny = denyRules.names.joinToString("\n")
-            DnsSettings.changed()
-            dismiss()
-        }
-    }) {
-        Column(Modifier.verticalScroll(rememberScrollState()).padding(horizontal = 24.dp)) {
-            EditorNote(stringResource(R.string.dns_filter_rule_hint))
-            EditorField(
-                allowed,
-                { allowed = it },
-                stringResource(R.string.dns_filter_allow),
-                lines = 3,
-                error = allowRules.invalidLine?.let { stringResource(R.string.dns_filter_invalid_line, it) },
-            )
-            EditorField(
-                blocked,
-                { blocked = it },
-                stringResource(R.string.dns_filter_deny),
-                lines = 3,
-                error = denyRules.invalidLine?.let { stringResource(R.string.dns_filter_invalid_line, it) }
-                    ?: conflict?.let { stringResource(R.string.dns_filter_conflict, it) },
-            )
-        }
-    }
-}
-
-@Composable
 internal fun dnsSourceName(source: String) = stringResource(
     when (source) {
         "builtin" -> R.string.dns_filter_builtin
         "allow" -> R.string.dns_filter_allow
         "deny" -> R.string.dns_filter_deny
         "app" -> R.string.dns_filter_exempt
+        "app_allow" -> R.string.dns_app_allow
+        "app_deny" -> R.string.dns_app_deny
+        "reserved" -> R.string.dns_reserved
         else -> R.string.dns_filter_policy
     },
 )
 
-private data class Decision(val blocked: Boolean, val source: String)
+private class Decision(val blocked: Boolean, val source: String, val rule: String)
+private val recordTypes = listOf("A", "AAAA", "HTTPS", "SVCB", "CNAME", "TXT", "MX", "SRV", "NS", "PTR", "ANY")
 
 @Composable
 internal fun DnsFilterCheck(sources: List<DnsSource>, dismiss: () -> Unit) {
@@ -123,6 +93,25 @@ internal fun DnsFilterCheck(sources: List<DnsSource>, dismiss: () -> Unit) {
     var busy by remember { mutableStateOf(false) }
     var failed by remember { mutableStateOf(false) }
     var result by remember { mutableStateOf<Decision?>(null) }
+    var type by remember { mutableStateOf("A") }
+    var owner by remember { mutableStateOf<String?>(null) }
+    var pickingType by remember { mutableStateOf(false) }
+    var pickingApp by remember { mutableStateOf(false) }
+    if (pickingType) {
+        ChoiceDialog(stringResource(R.string.dns_record_type), recordTypes.map { ChoiceRow(it) }, recordTypes.indexOf(type), { pickingType = false }) {
+            type = recordTypes[it]
+            result = null
+            failed = false
+        }
+    }
+    if (pickingApp) {
+        DnsAppPicker(runCatching { DnsSettings.appRules() }.getOrDefault(emptyMap()), { pickingApp = false }, preview = true) {
+            owner = it
+            result = null
+            failed = false
+            pickingApp = false
+        }
+    }
     NekoDialog(dismiss, stringResource(R.string.dns_filter_check), {
         DialogButton(stringResource(R.string.close), onClick = dismiss)
         DialogButton(stringResource(R.string.connection_check_start), !busy && domain != null) {
@@ -135,8 +124,9 @@ internal fun DnsFilterCheck(sources: List<DnsSource>, dismiss: () -> Unit) {
                     result = withContext(Dispatchers.IO) {
                         val policy = DnsSettings.policyJson()
                         check(policy.isNotEmpty())
-                        val answer = JSONObject(Libcore.checkDnsFilter(policy, domain, -1))
-                        Decision(answer.getBoolean("blocked"), answer.optString("source"))
+                        val uid = owner?.let { checkNotNull(PackageCache[it]) } ?: -1
+                        val answer = JSONObject(Libcore.inspectDnsFilter(policy, domain, uid, type))
+                        Decision(answer.getBoolean("blocked"), answer.optString("source"), answer.optString("rule"))
                     }
                 } catch (_: Exception) {
                     ensureActive()
@@ -162,6 +152,8 @@ internal fun DnsFilterCheck(sources: List<DnsSource>, dismiss: () -> Unit) {
                 placeholder = "example.org",
                 error = if (input.isNotBlank() && domain == null) stringResource(R.string.dns_filter_invalid_domain) else null,
             )
+            SettingRow(stringResource(R.string.dns_record_type), type, null, { pickingType = true }, enabled = !busy)
+            SettingRow(stringResource(R.string.dns_check_app), owner ?: stringResource(R.string.dns_global), null, { pickingApp = true }, enabled = !busy)
             val decision = result
             val status = when {
                 busy -> stringResource(R.string.check_running)
@@ -170,7 +162,8 @@ internal fun DnsFilterCheck(sources: List<DnsSource>, dismiss: () -> Unit) {
 
                 decision != null -> {
                     val source = sources.firstOrNull { it.id == decision.source }?.name ?: dnsSourceName(decision.source)
-                    stringResource(if (decision.blocked) R.string.dns_filter_blocked else R.string.dns_filter_not_blocked, source)
+                    val summary = stringResource(if (decision.blocked) R.string.dns_filter_blocked else R.string.dns_filter_not_blocked, source)
+                    if (decision.rule.isEmpty()) summary else "$summary\n${stringResource(R.string.dns_matched_rule, decision.rule)}"
                 }
 
                 else -> null

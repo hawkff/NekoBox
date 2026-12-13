@@ -3,4 +3,31 @@
     <string name="dns_sources_limit">Use up to 12 DNS lists, 24 MiB per download or import and 48 MiB total, including disabled lists.</string>
     <string name="dns_sources_depleted">The list is empty or lost more than half its rules. It was not applied.</string>
     <string name="dns_sources_failed">Could not read, validate, or save the DNS list. Check the source and available storage.</string>
+
+    <string name="dns_sources_require_signature">Require an Ed25519 signature</string>
+    <string name="dns_sources_pin_hint">Get the 32-byte public key from a trusted source. NekoBox adds .sig to the original path and keeps the query (list.txt → list.txt.sig). The file must contain the 64 raw signature bytes for the exact list download.</string>
+    <string name="dns_sources_key">Public key (Base64)</string>
+    <string name="dns_sources_bad_key">Enter the 32-byte Ed25519 public key in standard Base64, including the final =.</string>
+    <string name="dns_sources_signature_failed">Could not get or verify the signature. Check the public key and .sig file. The list was not applied.</string>
+    <string name="dns_sources_pin_value">Last verified with Ed25519 key: %1$s</string>
+    <string name="dns_sources_pinned">Ed25519 pinned</string>
+    <string name="dns_sources_local">File, no signature check</string>
+    <string name="dns_sources_https_only">HTTPS only, no signature check</string>
+    <string name="dns_sources_status">%1$s · %2$s</string>
+    <string name="dns_sources_checking">Checking copy…</string>
+    <string name="dns_sources_current">Current copy</string>
+    <string name="dns_sources_last_good">Last good copy</string>
+    <string name="dns_sources_previous">Only the previous copy is usable</string>
+    <string name="dns_sources_missing">No usable copy</string>
+    <string name="dns_sources_signature_error">Update failed: signature missing or invalid.</string>
+    <string name="dns_sources_update_error">Update failed. Check the connection and try again.</string>
+    <string name="dns_sources_last_success">Last successful update</string>
+    <string name="dns_sources_success_date">Last success: %1$s</string>
+    <string name="dns_sources_ignored">Why rules were ignored</string>
+    <string name="dns_sources_reason_exception">Unsupported exceptions: %1$d. Some allowed sites may be blocked.</string>
+    <string name="dns_sources_reason_syntax">Unsupported syntax: %1$d</string>
+    <string name="dns_sources_reason_modifier">Unsupported modifiers: %1$d</string>
+    <string name="dns_sources_reason_length">Lines too long: %1$d</string>
+    <string name="dns_sources_reason_disabled">Disabled rules: %1$d</string>
+    <string name="dns_sources_reason_pattern">Unsupported patterns: %1$d</string>
 </resources>

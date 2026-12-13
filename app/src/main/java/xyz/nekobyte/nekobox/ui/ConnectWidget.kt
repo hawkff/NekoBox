@@ -125,11 +125,11 @@ internal object ConnectWidgets : OnPreferenceDataStoreChangeListener {
      * What the running [service] answers: its state, the profile it runs (-1 none yet) and its latest speed. A null
      * [state]: the service was started but did not answer in time, which says nothing about whether it still runs.
      */
-    internal class ServiceAnswer(val service: ComponentName, val state: BaseService.State?, val runningProfileId: Long, val speed: SpeedDisplayData?)
+    internal class ServiceAnswer(val service: ComponentName, val state: BaseService.State?, val runningProfileId: Long, val speed: SpeedDisplayData?, val filtered: Boolean = false)
 
     /** Asks [service], started, without starting it; null when it does not answer in time. */
     suspend fun ask(app: Context, service: ComponentName) = NekoBoxConnection.ask(app, service) {
-        ServiceAnswer(service, BaseService.State.entries.getOrNull(it.state) ?: BaseService.State.Idle, it.runningProfileId, it.latestSpeed)
+        ServiceAnswer(service, BaseService.State.entries.getOrNull(it.state) ?: BaseService.State.Idle, it.runningProfileId, it.latestSpeed, it.dnsListRevision != null)
     }
 
     /**
@@ -508,7 +508,7 @@ internal object ConnectWidgets : OnPreferenceDataStoreChangeListener {
         val asked = askService(app)
         val answer = if (asked != null && asked.state == null) {
             retryUnanswered(app)
-            lastAnswer?.takeIf { it.service == asked.service }?.let { ServiceAnswer(it.service, it.state, it.runningProfileId, null) }
+            lastAnswer?.takeIf { it.service == asked.service }?.let { ServiceAnswer(it.service, it.state, it.runningProfileId, null, it.filtered) }
                 ?: ServiceAnswer(asked.service, BaseService.State.Connecting, -1L, null)
         } else {
             answered()
@@ -533,6 +533,7 @@ internal object ConnectWidgets : OnPreferenceDataStoreChangeListener {
         val name = when {
             mode != DnsMode.PROFILE -> mode.localTitle()
             selected == null -> app.getString(R.string.widget_no_profile)
+            state.connected && answer?.filtered == true -> app.getString(R.string.dns_service_profile, selected.displayName())
             else -> selected.displayName()
         }
         // Pins of deleted profiles stay until the lists reload: every candidate is looked up before the chips are counted.

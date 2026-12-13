@@ -62,6 +62,9 @@ internal class DnsSession {
     @Volatile var listRevision: String? = null
         private set
     val filtered get() = listRevision != null
+
+    @Volatile var degraded = false
+        private set
     private var history: Closeable? = null
 
     fun title(profile: String): String = when {
@@ -71,16 +74,18 @@ internal class DnsSession {
     }
 
     // Keep policy details out of service errors, which are also logged for profile starts.
-    suspend fun filteredBox(config: String): BoxInstance? {
+    suspend fun filteredBox(config: String, fallback: Boolean = false): BoxInstance? {
         if (!local && !DnsSettings.enabled) return null
         val store = DataStore.configurationStore
         for (attempt in 0..1) {
             val raw = store.getString(DnsSettings.SOURCES)
             try {
                 val sources = DnsSources.policySources(raw)
-                val policy = withContext(Dispatchers.IO) { DnsSettings.policyJson(sources) }
+                var limited = false
+                val policy = withContext(Dispatchers.IO) { DnsSettings.policyJson(sources, fallback) { limited = true } }
                 check(mode == DnsSettings.mode && policy.isNotBlank())
                 val box = Libcore.newFilteredSingBoxInstance(config, LocalResolverImpl, policy)
+                degraded = limited
                 listRevision = DnsSources.revision(sources)
                 return box
             } catch (e: CancellationException) {
@@ -96,8 +101,10 @@ internal class DnsSession {
     }
 
     suspend fun prepareLocal() = withContext(Dispatchers.IO) {
-        val config = StandaloneDnsConfig.build(mode, checkNotNull(DnsSettings.endpoint))
-        localBox = checkNotNull(filteredBox(config))
+        val primary = checkNotNull(DnsSettings.endpoint)
+        val secondary = DnsSettings.secondary?.takeUnless { it == primary }
+        val config = StandaloneDnsConfig.build(mode, primary, secondary)
+        localBox = checkNotNull(filteredBox(config, secondary != null))
     }
 
     fun started(box: BoxInstance) {
@@ -113,6 +120,7 @@ internal class DnsSession {
         val box = localBox
         localBox = null
         listRevision = null
+        degraded = false
         box?.close()
     }
 }

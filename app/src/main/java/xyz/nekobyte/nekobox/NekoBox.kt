@@ -33,6 +33,7 @@ import xyz.nekobyte.nekobox.database.DataStore
 import xyz.nekobyte.nekobox.database.GroupManager
 import xyz.nekobyte.nekobox.database.ProfileDatabase
 import xyz.nekobyte.nekobox.database.ProfileManager
+import xyz.nekobyte.nekobox.dns.DnsHistory
 import xyz.nekobyte.nekobox.dns.DnsMode
 import xyz.nekobyte.nekobox.dns.DnsSettings
 import xyz.nekobyte.nekobox.dns.DnsSources
@@ -159,6 +160,7 @@ class NekoBox :
                 WorkManager.getInstance(this@NekoBox)
                 AppUpdates.schedule(this@NekoBox)
                 DnsSources.schedule()
+                if (DnsSettings.history) runCatching { DnsHistory.snapshot(inspect = false, prune = true) }
                 AutoBackupWorker.observe(this@NekoBox)
                 // The setting changes in this process, from Settings or the local API.
                 DataStore.configurationStore.registerChangeListener(AppUpdates)

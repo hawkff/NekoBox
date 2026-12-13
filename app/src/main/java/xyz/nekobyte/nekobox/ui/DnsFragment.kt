@@ -32,6 +32,7 @@ import xyz.nekobyte.nekobox.ui.dns.DnsHistoryControls
 import xyz.nekobyte.nekobox.ui.dns.DnsModeControls
 import xyz.nekobyte.nekobox.ui.dns.DnsResolverPicker
 import xyz.nekobyte.nekobox.ui.dns.DnsResolverRow
+import xyz.nekobyte.nekobox.ui.dns.DnsSecondaryResolver
 
 internal const val DNS_PAGE = "screen_dns"
 
@@ -95,6 +96,7 @@ internal fun SettingsBehavior.DnsPage(padding: PaddingValues, highlight: String?
                 DnsSettings.ENDPOINT, Key.REMOTE_DNS, Key.DIRECT_DNS -> {
                     if (row.key == DnsSettings.ENDPOINT) SectionHeader(stringResource(R.string.dns_screen_resolvers))
                     DnsResolverRow(row, presets, highlight == row.key) { picker = row.key }
+                    if (row.key == DnsSettings.ENDPOINT) DnsSecondaryResolver(presets)
                 }
 
                 else -> Row(row, highlighted = highlight != null && highlight == row.key)

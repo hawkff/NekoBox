@@ -23,6 +23,15 @@ class DnsFilterListsTest {
     }
 
     @Test
+    fun pinnedCopiesRemainCustomAndDoNotImplyACommunityKey() {
+        val url = "https://lists.example/list?key=private"
+        val custom = DnsSource("one", "Custom", url, true, 10, 0, 1000L, verifiedKey = "A".repeat(43) + "=")
+        val option = dnsFilterCatalog(listOf("Community" to url), listOf(custom)).single()
+        assertNull(option.saved)
+        assertFalse(option.toString().contains("private"))
+    }
+
+    @Test
     fun requiresHttpsWithoutCredentialsOrFragment() {
         assertTrue(validDnsFilterUrl("https://lists.example:8443/path?variant=base"))
         for (invalid in listOf(

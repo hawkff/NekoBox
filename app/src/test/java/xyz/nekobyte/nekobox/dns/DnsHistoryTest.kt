@@ -60,7 +60,7 @@ class DnsHistoryTest {
 
     private fun enqueue(name: String) {
         check(recording)
-        queue = """{"time":${System.currentTimeMillis()},"domain":"$name","type":"A","uid":-1,"blocked":true,"source":"list-one","alias":"alias.example"}"""
+        queue = """{"time":${System.currentTimeMillis()},"domain":"$name","type":"A","uid":-1,"blocked":true,"source":"list-one","alias":"alias.example","rule":"*.private-rule.example"}"""
     }
 
     private fun poll(consent: Boolean = true) = service.locked { collector.poll(this) { consent } }
@@ -87,6 +87,7 @@ class DnsHistoryTest {
         poll()
         assertEquals("private.example", rows().single().domain)
         assertEquals("alias.example", rows().single().alias)
+        assertEquals("*.private-rule.example", rows().single().rule)
         assertNoPlaintext()
         repeat(2) {
             enqueue("stale.example")
@@ -198,6 +199,7 @@ class DnsHistoryTest {
             assertFalse(data.contains("private.example"))
             assertFalse(data.contains("alias.example"))
             assertFalse(data.contains("list-one"))
+            assertFalse(data.contains("private-rule.example"))
         }
     }
 }

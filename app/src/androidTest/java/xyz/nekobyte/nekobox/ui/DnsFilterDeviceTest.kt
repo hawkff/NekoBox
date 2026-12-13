@@ -27,7 +27,10 @@ import xyz.nekobyte.nekobox.database.ProxyGroup
 import xyz.nekobyte.nekobox.dns.DnsEndpoint
 import xyz.nekobyte.nekobox.dns.DnsHistory
 import xyz.nekobyte.nekobox.dns.DnsMode
+import xyz.nekobyte.nekobox.dns.DnsRulePair
 import xyz.nekobyte.nekobox.dns.DnsSettings
+import xyz.nekobyte.nekobox.dns.checkDnsCoverage
+import xyz.nekobyte.nekobox.dns.dnsCoveragePath
 import xyz.nekobyte.nekobox.fmt.StandaloneDnsConfig
 import xyz.nekobyte.nekobox.fmt.socks.SOCKSBean
 import xyz.nekobyte.nekobox.utils.Telemetry
@@ -118,6 +121,7 @@ class DnsFilterDeviceTest {
         val current = DataStore.currentProfile
         val fake = DataStore.enableFakeDns
         val exemptions = DnsSettings.apps
+        assumeTrue(DnsSettings.appRules().isEmpty())
         val group = runBlocking(Dispatchers.IO) { GroupManager.createGroup(ProxyGroup(name = "DNS capture")).id }
         try {
             shell("appops set ${context.packageName} ACTIVATE_VPN allow")
@@ -150,7 +154,7 @@ class DnsFilterDeviceTest {
                 await("encrypted decision") {
                     assertBlocked(tcp(VpnService.PRIVATE_VLAN4_ROUTER))
                     SystemClock.sleep(500)
-                    runBlocking { DnsHistory.snapshot(true, true).entries.any { it.domain == "blocked.example" && it.blocked } }
+                    runBlocking { DnsHistory.snapshot(true, true).entries.any { it.domain == "blocked.example" && it.blocked && it.rule == "blocked.example" } }
                 }
                 runBlocking {
                     DnsHistory.setRetention(1)
@@ -160,6 +164,15 @@ class DnsFilterDeviceTest {
                 }
                 scenario.onActivity { it.connectOrStop() }
                 await("profile stop") { DataStore.serviceState == BaseService.State.Stopped }
+
+                val grant = DnsRulePair(allow = "blocked.example")
+                runBlocking { assertTrue(DnsSettings.saveRules(context.packageName, DnsRulePair(), grant)) }
+                scenario.onActivity { it.connectOrStop() }
+                await("app rule") { DataStore.serviceState.connected }
+                assertEquals(1, tcp(VpnService.PRIVATE_VLAN4_ROUTER)[7].toInt())
+                scenario.onActivity { it.connectOrStop() }
+                await("app rule stopped") { DataStore.serviceState == BaseService.State.Stopped }
+                runBlocking { assertTrue(DnsSettings.saveRules(context.packageName, grant, DnsRulePair())) }
 
                 // The same app now gets the profile's FakeDNS answer instead of a local block.
                 DnsSettings.apps = context.packageName
@@ -180,6 +193,7 @@ class DnsFilterDeviceTest {
                 DataStore.currentProfile = current
                 DataStore.enableFakeDns = fake
                 DnsSettings.apps = exemptions
+                DnsSettings.saveRules(context.packageName, DnsSettings.rulesFor(context.packageName), DnsRulePair())
                 DataStore.selectedProxy = 0L
                 DataStore.serviceMode = mode
                 DataStore.askForBackgroundUse = ask
@@ -198,6 +212,7 @@ class DnsFilterDeviceTest {
         assumeTrue(Build.MODEL.startsWith("sdk_gphone") && Build.VERSION.SDK_INT >= 29)
         assumeTrue(DataStore.selectedProxy == 0L && DnsSettings.mode == DnsMode.PROFILE && !DnsSettings.history && DnsSettings.deny.isEmpty())
         val previous = DnsSettings.endpoint
+        assumeTrue(DnsSettings.secondary == null)
         val ask = DataStore.askForBackgroundUse
         val kill = DataStore.killSwitch
         val serviceMode = DataStore.serviceMode
@@ -231,7 +246,13 @@ class DnsFilterDeviceTest {
                     assertBlocked(udp(StandaloneDnsConfig.SERVER4))
                     assertBlocked(tcp(StandaloneDnsConfig.SERVER4))
                     assertBlocked(udp(StandaloneDnsConfig.SERVER6))
-                    if (online) checkOnline(mode)
+                    if (online) {
+                        checkOnline(mode)
+                        assertTrue(binder.checkEncryptedResolver(false))
+                        assertFalse(binder.checkEncryptedResolver(true))
+                        val network = checkNotNull(dnsCoveragePath().network) { "Run the emulator with Private DNS off" }
+                        assertTrue("Android TXT probe did not reach the $mode filter", runBlocking { checkDnsCoverage(binder, network) })
+                    }
                     await("local decisions") { runBlocking { DnsHistory.snapshot(false, false).counts.blocked >= 3 } }
                     assertTrue(runBlocking { DnsHistory.snapshot(true, false).entries.isEmpty() })
                     if (mode == DnsMode.DNS_ONLY) {
@@ -247,11 +268,26 @@ class DnsFilterDeviceTest {
                     scenario.onActivity { it.connectOrStop() }
                     await("$mode stop") { DataStore.serviceState == BaseService.State.Stopped }
                 }
+                if (online) {
+                    // A refused local TLS connection forces the second encrypted transport.
+                    val working = DnsSettings.endpoint
+                    DnsSettings.endpoint = DnsEndpoint("tls://resolver.example:9", "127.0.0.1")
+                    DnsSettings.secondary = working
+                    runBlocking { DataStore.configurationStore.awaitWrites() }
+                    scenario.onActivity { it.connectOrStop() }
+                    await("encrypted backup") { DataStore.serviceState.connected }
+                    assertFalse(binder.checkEncryptedResolver(false))
+                    assertTrue(binder.checkEncryptedResolver(true))
+                    checkOnline(DnsMode.FULL_LOCAL)
+                    scenario.onActivity { it.connectOrStop() }
+                    await("encrypted backup stopped") { DataStore.serviceState == BaseService.State.Stopped }
+                }
             }
         } finally {
             NekoBox.stopService()
             runBlocking { DnsSettings.selectMode(DnsMode.PROFILE, false) }
             DnsSettings.deny = ""
+            DnsSettings.secondary = null
             DnsSettings.endpoint = previous
             DataStore.serviceMode = serviceMode
             DataStore.askForBackgroundUse = ask

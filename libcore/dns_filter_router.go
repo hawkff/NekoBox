@@ -2,6 +2,7 @@ package libcore
 
 import (
 	"context"
+	"regexp"
 	"slices"
 
 	"github.com/miekg/dns"
@@ -18,7 +19,8 @@ type dnsFilterRegistry struct {
 
 func (r *dnsFilterRegistry) Register(serviceType, value any) any {
 	if serviceType == (*adapter.DNSRouter)(nil) {
-		value = &filteredDNSRouter{value.(adapter.DNSRouter), r.filter}
+		manager, _ := r.Get((*adapter.DNSTransportManager)(nil)).(adapter.DNSTransportManager)
+		value = &filteredDNSRouter{DNSRouter: value.(adapter.DNSRouter), filter: r.filter, manager: manager}
 	}
 	return r.Registry.Register(serviceType, value)
 }
@@ -29,8 +31,11 @@ func (r *dnsFilterRegistry) Clone() service.Registry {
 
 type filteredDNSRouter struct {
 	adapter.DNSRouter
-	filter *dnsFilter
+	filter  *dnsFilter
+	manager adapter.DNSTransportManager
 }
+
+var dnsCoverageName = regexp.MustCompile(`^[a-f0-9]{32}\.probe\.nekobox\.invalid$`)
 
 type dnsFilterQuery struct {
 	header   dns.MsgHdr
@@ -55,12 +60,20 @@ func (r *filteredDNSRouter) prepare(ctx context.Context, message *dns.Msg, optio
 	if name == "" {
 		return dnsFilterQuery{}
 	}
+	if question.Qtype == dns.TypeTXT && question.Qclass == dns.ClassINET && dnsCoverageName.MatchString(name) {
+		// Short-circuit the normal exchange. The diagnostic never enters a cache, counter, or log.
+		return dnsFilterQuery{header: message.MsgHdr, question: question, domain: name, dnsDecision: dnsDecision{Blocked: true, Source: "probe"}}
+	}
 	uid := int32(-1)
 	if owner := metadata.ProcessInfo; owner != nil {
 		uid = dnsAppUID(owner.UserId)
 		// Android may recycle a UID after uninstall. Require a package from
 		// the original shared UID, or apply the ordinary rules.
-		if packages := r.filter.exempt[uid]; len(packages) > 0 && !slices.ContainsFunc(owner.AndroidPackageNames, func(name string) bool {
+		packages := r.filter.exempt[uid]
+		if len(packages) == 0 {
+			packages = r.filter.appPackages[uid]
+		}
+		if len(packages) > 0 && !slices.ContainsFunc(owner.AndroidPackageNames, func(name string) bool {
 			return name != "" && slices.Contains(packages, name)
 		}) {
 			uid = -1
@@ -78,7 +91,12 @@ func (r *filteredDNSRouter) Exchange(ctx context.Context, message *dns.Msg, opti
 	if q.Blocked || ctx.Err() != nil {
 		return r.finish(ctx, q, nil, nil)
 	}
+	retry, secondary := r.fallbackQuery(ctx, message, &options)
 	response, err := r.DNSRouter.Exchange(ctx, message, options)
+	if retry != nil && retryDNSFailure(ctx, response, err) {
+		options.Transport = secondary
+		response, err = r.DNSRouter.Exchange(ctx, retry, options)
+	}
 	return r.finish(ctx, q, response, err)
 }
 
@@ -92,8 +110,21 @@ func (r *filteredDNSRouter) ExchangeAsync(ctx context.Context, message *dns.Msg,
 		callback(r.finish(ctx, q, nil, nil))
 		return
 	}
-	r.DNSRouter.ExchangeAsync(ctx, message, options, func(response *dns.Msg, err error) {
+	finish := func(response *dns.Msg, err error) {
 		callback(r.finish(ctx, q, response, err))
+	}
+	retry, secondary := r.fallbackQuery(ctx, message, &options)
+	if retry == nil {
+		r.DNSRouter.ExchangeAsync(ctx, message, options, finish)
+		return
+	}
+	r.DNSRouter.ExchangeAsync(ctx, message, options, func(response *dns.Msg, err error) {
+		if retryDNSFailure(ctx, response, err) {
+			options.Transport = secondary
+			r.DNSRouter.ExchangeAsync(ctx, retry, options, finish)
+			return
+		}
+		finish(response, err)
 	})
 }
 
@@ -101,15 +132,22 @@ func (r *filteredDNSRouter) finish(ctx context.Context, q dnsFilterQuery, respon
 	if ctx.Err() != nil {
 		return nil, ctx.Err()
 	}
+	if q.Source == "probe" {
+		return &dns.Msg{
+			MsgHdr:   dns.MsgHdr{Id: q.header.Id, Response: true, RecursionDesired: q.header.RecursionDesired, RecursionAvailable: true},
+			Question: []dns.Question{q.question},
+			Answer:   []dns.RR{&dns.TXT{Hdr: dns.RR_Header{Name: q.question.Name, Rrtype: dns.TypeTXT, Class: dns.ClassINET}, Txt: []string{"nekobox-filter/1"}}},
+		}, nil
+	}
 	var alias string
 	var overflow bool
 	if err == nil && response != nil && r.filter.cname && q.Source == "" && !r.filter.protected(q.domain, q.question.Qtype) {
 		alias, overflow = r.filter.checkAliases(&q, response.Answer)
 	}
-	// Standalone has no secondary resolver. Report failure promptly instead of waiting for a client retry.
+	// Never hand an encrypted resolver failure to the system resolver.
 	failed := !q.Blocked && (err != nil || overflow || response == nil || response.Rcode == dns.RcodeServerFailure) && !R.IsRejected(err)
 	if failed {
-		q.Source = "resolver_error"
+		q.Source, q.Rule = "resolver_error", ""
 	}
 	r.filter.activity.record(q, alias)
 	if !q.Blocked && !overflow && !(r.filter.standalone && failed) {
@@ -147,7 +185,7 @@ func (f *dnsFilter) checkAliases(q *dnsFilterQuery, answers []dns.RR) (blockedAl
 			if count == len(chain) {
 				return "", true
 			}
-			if decision := f.decide(target, q.question.Qtype, q.uid); decision.Blocked {
+			if decision := f.decide(target, dns.TypeCNAME, q.uid); decision.Blocked {
 				q.dnsDecision = decision
 				return target, false
 			}

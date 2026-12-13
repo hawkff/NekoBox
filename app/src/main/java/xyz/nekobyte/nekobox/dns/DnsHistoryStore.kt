@@ -24,6 +24,7 @@ internal class DnsHistoryEntry(
     val source: String,
     val alias: String,
     val packages: String,
+    val rule: String = "",
 )
 
 internal data class DnsHistoryCounts(
@@ -167,15 +168,20 @@ internal class DnsHistoryStore(private val directory: File, private val keys: Au
         cipher.updateAAD(number.toString().toByteArray())
         val input = DataInputStream(ByteArrayInputStream(cipher.doFinal(data, 12, data.size - 12)))
         return with(input) {
-            val size = readInt()
+            // Older pages start with the row count. A version marker adds the matched rule.
+            val header = readInt()
+            val size = if (header == WITH_RULE) readInt() else header
             require(size in 1..PAGE_SIZE)
-            List(size) { DnsHistoryEntry(readLong(), readUTF(), readUTF(), readInt(), readBoolean(), readUTF(), readUTF(), readUTF()) }
+            List(size) {
+                DnsHistoryEntry(readLong(), readUTF(), readUTF(), readInt(), readBoolean(), readUTF(), readUTF(), readUTF(), if (header == WITH_RULE) readUTF() else "")
+            }
         }
     }
 
     private fun write(number: Long, key: SecretKeySpec, entries: List<DnsHistoryEntry>) {
         val bytes = ByteArrayOutputStream()
         with(DataOutputStream(bytes)) {
+            writeInt(WITH_RULE)
             writeInt(entries.size)
             for (entry in entries) {
                 writeLong(entry.time)
@@ -186,6 +192,7 @@ internal class DnsHistoryStore(private val directory: File, private val keys: Au
                 writeUTF(entry.source)
                 writeUTF(entry.alias)
                 writeUTF(entry.packages)
+                writeUTF(entry.rule)
             }
         }
         val cipher = Cipher.getInstance("AES/GCM/NoPadding")
@@ -250,6 +257,7 @@ internal class DnsHistoryStore(private val directory: File, private val keys: Au
 
     private companion object {
         const val ALIAS = "dns_history_v1"
+        const val WITH_RULE = -2
         const val PAGE_SIZE = 100
         const val LIMIT = 5000
         const val HOUR_MS = 3_600_000L
