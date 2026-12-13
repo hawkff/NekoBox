@@ -230,6 +230,8 @@ class DnsFilterDeviceTest {
             DataStore.serviceMode = Key.MODE_VPN
             DnsSettings.endpoint = DnsEndpoint("https://resolver.example/dns-query", "192.0.2.20")
             runBlocking(Dispatchers.IO) {
+                // First-run routing rules would mark Apply pending and disable the site check mid-query.
+                ProfileManager.getRules()
                 DnsSettings.selectMode(DnsMode.FULL_LOCAL, false)
                 DnsSources.install(
                     name = "Synthetic DNS",
@@ -260,6 +262,7 @@ class DnsFilterDeviceTest {
                     val network = dnsCoveragePath().network ?: return@await false
                     runBlocking { checkDnsCoverage(binder, network) }
                 }
+                assertFalse(ServiceReload.pending.value)
                 val outcome = runBlocking { checkSiteEch(host, binder) }
                 assertEquals(R.string.site_ech_https, outcome.message)
                 scenario.onActivity { it.connectOrStop() }
