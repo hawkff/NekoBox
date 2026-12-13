@@ -94,6 +94,36 @@ class SettingsSearchDeviceTest {
     }
 
     @Test
+    fun theLanShortcutOpensRoutingAndReturnsToConnection() = settings { scenario ->
+        val before = DataStore.bypassLan to DataStore.bypassLanInCore
+        val title = context.getString(R.string.route_opt_bypass_lan)
+        val shortcut = inList(title) and hasText(context.getString(R.string.connection_lan_shortcut))
+        compose.onNode(inList(context.getString(R.string.settings_connection))).performClick()
+        repeat(2) { visit ->
+            compose.onNode(shortcut).assertIsDisplayed().performClick()
+            val flashing = SemanticsMatcher.expectValue(Highlighted, true)
+            compose.waitUntil(5_000) { compose.onAllNodes(flashing).fetchSemanticsNodes().isNotEmpty() }
+            compose.onNode(flashing).assert(hasText(title)).assertIsDisplayed()
+            scenario.onActivity { assertEquals(listOf(Destination.Home, Destination.Settings, Destination.Routing), it.backStack.toList()) }
+            if (visit == 0) {
+                scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }
+            } else {
+                scenario.recreate()
+                compose.onNodeWithContentDescription(context.getString(androidx.appcompat.R.string.abc_action_bar_up_description)).performClick()
+            }
+            compose.waitForIdle()
+            compose.onNode(shortcut).assertIsDisplayed()
+            scenario.onActivity { assertEquals(listOf(Destination.Home, Destination.Settings), it.backStack.toList()) }
+        }
+        // The drawer opens the top, even though the shortcut left the list scrolled to Local network.
+        scenario.onActivity { it.showRouting(options = true) }
+        compose.waitForIdle()
+        compose.onNodeWithTag(ROUTE_TRAFFIC).assertIsDisplayed()
+        scenario.onActivity { assertEquals(listOf(Destination.Home, Destination.Routing), it.backStack.toList()) }
+        assertEquals(before, DataStore.bypassLan to DataStore.bypassLanInCore)
+    }
+
+    @Test
     fun theSearchFindsLocalApiAndOpensItsScreen() = settings { scenario ->
         openSearch()
         val title = context.getString(R.string.menu_api)

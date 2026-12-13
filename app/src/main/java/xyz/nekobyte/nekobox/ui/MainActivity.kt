@@ -569,7 +569,7 @@ class MainActivity :
         if (backStack.last() == destination) {
             // One built with settings changed since (the local API can change them under it) is built anew.
             if (currentScreen()?.current() == false) hostings[destination] = hostingOf(destination) + 1
-            return
+            if (backStack == stackOf(destination)) return
         }
         Snapshot.withMutableSnapshot {
             backStack.clear()
@@ -789,6 +789,13 @@ class MainActivity :
         for (destination in listOf(Destination.Home, Destination.Proxies)) {
             (supportFragmentManager.findFragmentByTag(destination.toString()) as? ConfigurationFragment)?.refreshProfileState()
         }
+    }
+
+    /** The Connection shortcut keeps its page underneath Routing, unlike the drawer and search. */
+    internal fun openLanSettings() {
+        if (backStack.last() != Destination.Settings) return
+        (keptFragment(Destination.Routing) as RouteFragment).showPage(options = true, setting = Key.BYPASS_LAN)
+        backStack.add(Destination.Routing)
     }
 
     /** Routing at its rules, or with [options] at its options page, there at [setting] when given. */

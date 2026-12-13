@@ -55,6 +55,7 @@ import xyz.nekobyte.nekobox.ktx.Logs
 import xyz.nekobyte.nekobox.ktx.app
 import xyz.nekobyte.nekobox.ktx.onMainDispatcher
 import xyz.nekobyte.nekobox.ktx.runOnDefaultDispatcher
+import xyz.nekobyte.nekobox.remoteRuleSetUpdateInterval
 import xyz.nekobyte.nekobox.ui.compose.ChoiceDialog
 import xyz.nekobyte.nekobox.ui.compose.ChoiceRow
 import xyz.nekobyte.nekobox.ui.compose.ConfirmDialog
@@ -233,12 +234,31 @@ internal class SettingsBehavior(private val fragment: Fragment) {
         // Keyed, so a row that shows above meanwhile (the simulated-location removal) leaves the flashing one in view.
         LazyColumn(Modifier.fillMaxSize().testTag(SETTINGS_LIST), list, padding) {
             if (content != null) item { content() }
-            items(shown, { it.key ?: "category ${it.title}" }) { Row(it, it.key != null && it.key == flashing) }
+            items(shown, { it.key ?: "category ${it.title}" }) {
+                Row(it, it.key != null && it.key == flashing)
+                // A link, not a second switch or a duplicate search result.
+                if (it.key == Key.SERVICE_MODE) {
+                    SettingRow(
+                        stringResource(R.string.route_opt_bypass_lan),
+                        stringResource(R.string.connection_lan_shortcut),
+                        painterResource(R.drawable.ic_alt_route),
+                        { (fragment.requireActivity() as MainActivity).openLanSettings() },
+                    )
+                }
+            }
         }
         LaunchedEffect(highlight) {
+            flashing = null
+            if (highlight == null) return@LaunchedEffect
+            if (highlight == key) {
+                list.scrollToItem(0)
+                onHighlighted()
+                return@LaunchedEffect
+            }
             val index = shown.indexOfFirst { it.key == highlight }
-            if (highlight == null || index < 0) return@LaunchedEffect
-            list.scrollToItem(if (content == null) index else index + 1)
+            if (index < 0) return@LaunchedEffect
+            val first = if (shown.getOrNull(index - 1)?.kind == SettingKind.CATEGORY) index - 1 else index
+            list.scrollToItem(if (content == null) first else first + 1)
             flashing = highlight
             delay(1000)
             flashing = null
@@ -332,14 +352,20 @@ internal class SettingsBehavior(private val fragment: Fragment) {
 
             Key.MATERIAL_YOU -> if (appTheme() == Theme.DYNAMIC) return stringResource(R.string.material_you_dynamic)
 
-            // The choice's name alone does not say what it changes, so the summary does.
-            Key.TRAFFIC_SNIFFING -> return stringResource(
-                when ((value as String).toIntOrNull()) {
-                    TrafficSniffing.OFF -> R.string.traffic_sniffing_off_sum
-                    TrafficSniffing.CONNECT_BY_NAME -> R.string.traffic_sniffing_connect_sum
-                    else -> R.string.traffic_sniffing_routing_sum
-                },
-            )
+            Key.BYPASS_LAN -> if (!vpnMode()) {
+                return stringResource(if (stored(Key.GLOBAL_MODE) { DataStore.globalMode }) R.string.lan_proxy_global else R.string.lan_proxy_only)
+            }
+
+            Key.BYPASS_LAN_IN_CORE -> if (stored(Key.GLOBAL_MODE) { DataStore.globalMode }) {
+                return stringResource(R.string.lan_fallback_global)
+            }
+
+            Key.TRAFFIC_SNIFFING -> {
+                val index = item.values.indexOf(value).takeIf { it >= 0 } ?: TrafficSniffing.ROUTING
+                return listOfNotNull(item.entries.getOrNull(index), item.entrySummaries?.getOrNull(index)).joinToString("\n")
+            }
+
+            Key.RULES_UPDATE_INTERVAL -> return remoteRuleSetUpdateInterval(value as String) ?: stringResource(R.string.ruleset_update_daily)
 
             Key.MTU -> return value as String
 

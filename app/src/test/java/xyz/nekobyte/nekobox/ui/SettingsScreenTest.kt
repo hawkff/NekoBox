@@ -165,6 +165,36 @@ class SettingsScreenTest {
         compose.onNode(hasText(app.getString(R.string.split_tunneling))).assertDoesNotExist()
     }
 
+    @Test
+    fun lanSummariesFollowServiceModeAndGlobalModeWithoutChangingEitherBypass() {
+        DataStore.serviceMode = Key.MODE_VPN
+        DataStore.globalMode = false
+        DataStore.bypassLan = false
+        DataStore.bypassLanInCore = true
+        routing(options = true)
+        inView(hasText(app.getString(R.string.bypass_lan_summary))).assertExists()
+        DataStore.serviceMode = Key.MODE_PROXY
+        inView(hasText(app.getString(R.string.lan_proxy_only))).assertExists()
+        DataStore.globalMode = true
+        inView(hasText(app.getString(R.string.lan_proxy_global))).assertExists()
+        inView(hasText(app.getString(R.string.lan_fallback_global))).assertExists()
+        DataStore.globalMode = false
+        inView(hasText(app.getString(R.string.bypass_lan_in_core_summary))).assertExists()
+        assertFalse(DataStore.bypassLan)
+        assertTrue(DataStore.bypassLanInCore)
+    }
+
+    @Test
+    fun remoteListIntervalShowsTheEffectiveDuration() {
+        DataStore.rulesUpdateInterval = "0"
+        routing(options = true)
+        inView(hasText(app.getString(R.string.ruleset_update_daily))).assertExists()
+        DataStore.rulesUpdateInterval = "8"
+        inView(hasText("8h")).assertExists()
+        DataStore.rulesUpdateInterval = "30m"
+        inView(hasText("30m")).assertExists()
+    }
+
     /** On the Settings hub: the row asks its question and says Off or the mode and count. */
     @Test
     fun splitTunnelingsHubRowSaysWhichAppsUseTheVpn() {

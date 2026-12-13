@@ -200,7 +200,8 @@ private fun Modifier.swipeOpenDrawer(shell: MainActivity, direction: LayoutDirec
 /** The drawer's items in their sections, the screen on show (or the one it is pushed on) selected. */
 @Composable
 private fun DrawerItems(shell: MainActivity, modifier: Modifier = Modifier) {
-    val selected = shell.backStack.getOrElse(1) { Destination.Home }
+    val top = shell.backStack.last()
+    val selected = top.parent ?: top
     val context = LocalContext.current
     // As the View drawer: the checked item in the palette's accent over a 16 % fill of it, the others in the text color.
     val accent = remember(context) { Color(context.getColorAttr(R.attr.navSelectedColor)) }

@@ -82,7 +82,8 @@ class SettingsFragment : ComposeToolbarFragment() {
     override fun Screen(bottomRoom: Dp) {
         val context = LocalContext.current
         val pages = remember(context) { SettingsPages.registered(context) }
-        val hub = remember(context) { SettingsPages.hubRows(context) }
+        val hub = remember(context) { SettingsPages.hubRows(context, pages.filter { it.visible }) }
+        val searchEntries = remember(context) { lazy { readSettingsSearchEntries(context, pages, hub) } }
         // The open page by its hub row's key; null on the hub.
         var page by rememberSaveable { mutableStateOf<String?>(null) }
         // The setting a search result opened its page at, until it has flashed.
@@ -156,7 +157,7 @@ class SettingsFragment : ComposeToolbarFragment() {
                         }
                     }
 
-                    RESULTS -> SearchResults(text, padding) { open(it.pageKey, it.key) }
+                    RESULTS -> SearchResults(text, searchEntries.value, padding) { open(it.pageKey, it.key) }
 
                     else -> behavior.Page(target, highlight, padding, onHighlighted = { highlight = null })
                 }
@@ -166,9 +167,7 @@ class SettingsFragment : ComposeToolbarFragment() {
     }
 
     @Composable
-    private fun SearchResults(query: String, padding: PaddingValues, onOpen: (SettingsSearchEntry) -> Unit) {
-        val context = LocalContext.current
-        val entries = remember(context) { readSettingsSearchEntries(context) }
+    private fun SearchResults(query: String, entries: List<SettingsSearchEntry>, padding: PaddingValues, onOpen: (SettingsSearchEntry) -> Unit) {
         val locale = LocalConfiguration.current.locales[0]
         val results = remember(query, locale) { matchSettings(entries, query, locale) }
         if (results.isEmpty()) {

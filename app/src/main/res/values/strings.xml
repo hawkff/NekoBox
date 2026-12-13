@@ -93,7 +93,15 @@
     <string name="settings_appearance">Appearance</string>
     <string name="settings_appearance_summary">Theme, night mode, language, interface behavior</string>
     <string name="settings_connection">Connection</string>
-    <string name="settings_connection_summary">Auto-connect, service mode, TUN, MTU, reconnect behavior</string>
+    <string name="settings_connection_summary">Service mode, auto-connect, TUN and MTU</string>
+    <string name="connection_lan_shortcut">Open local network settings in Routing</string>
+    <string name="connection_automatic">Automatic connections</string>
+    <string name="connection_stability">Connection stability</string>
+    <string name="connection_interface">VPN interface</string>
+    <string name="lan_proxy_only">For VPN mode. In proxy mode, use the direct LAN fallback below.</string>
+    <string name="lan_proxy_global">In proxy mode, Global mode uses this switch to send local traffic directly.</string>
+    <string name="lan_fallback_global">Global mode skips this fallback. Use Bypass LAN instead.</string>
+    <string name="ruleset_update_daily">Once a day (default)</string>
     <string name="settings_protection">Leak protection</string>
     <string name="settings_protection_summary">Kill switch, WebRTC, always-on VPN, battery, GPS spoofing</string>
     <string name="routing_options_summary">Rules, LAN bypass, traffic sniffing and IPv6 options</string>
@@ -200,11 +208,11 @@
     <string name="route_bypass_ip">IP rule for %s</string>
     <string name="route_reset">Restore default rules</string>
     <string name="route_assets">Rule sets</string>
-    <string name="route_assets_summary">Site and address list files and their updates</string>
+    <string name="route_assets_summary">Site and address lists stored on this device</string>
     <string name="route_options_local">Local network</string>
     <string name="route_options_addresses">Address handling</string>
     <string name="route_options_lists">Rule lists</string>
-    <string name="route_rules_provider">Rule set provider</string>
+    <string name="route_rules_provider">Site and IP list provider</string>
     <string name="route_rules_official">Official</string>
     <string name="route_asset_status">Local version: %s</string>
     <string name="route_asset_no_update">No update</string>
@@ -251,8 +259,8 @@
     <string name="invert_selections">Invert selections</string>
     <string name="clear_selections">Clear selections</string>
     <string name="show_system_apps">Show system apps</string>
-    <string name="auto_connect">Auto-connect</string>
-    <string name="auto_connect_summary">Reconnect after a reboot or app update if it was on</string>
+    <string name="auto_connect">Auto-connect after restart</string>
+    <string name="auto_connect_summary">Resume an active connection after a reboot or app update</string>
     <!-- notification category -->
     <string name="service_vpn">VPN service</string>
     <string name="service_proxy">Proxy service</string>
@@ -784,7 +792,7 @@
 
     <string name="tun_implementation">TUN implementation</string>
     <string name="resolve_destination">Resolve destination</string>
-    <string name="resolve_destination_summary">Look up domains before routing, following the IPv6 setting. Not with FakeDNS</string>
+    <string name="resolve_destination_summary">Look up domain addresses before routing so IP rules can match.</string>
     <string name="naive_insecure_concurrency">Insecure concurrency</string>
     <string name="naive_insecure_concurrency_summary">Use N concurrent tunnel connections to be more
         robust under bad network conditions. More connections make the tunneling easier to detect
@@ -919,7 +927,7 @@
     <string name="log_level">Log level</string>
     <string name="log_empty">Nothing logged yet. Pick a log level in the settings to record one.</string>
     <string name="xtls_flow">Flow (VLESS sub-protocol)</string>
-    <string name="bypass_lan_in_core">Bypass LAN in core</string>
+    <string name="bypass_lan_in_core">Direct LAN fallback</string>
     <string name="need_restart">Restart APP to apply changes</string>
     <string name="use_selector">Use selector</string>
     <!-- leak protection page -->
@@ -1008,8 +1016,8 @@
     <string name="global_mode_summary">Skips your routing rules. Split tunneling, LAN bypass and Tailscale, Tailcat and Nebula routes still apply.</string>
     <string name="mux_preference">Multiplex</string>
     <string name="padding">Padding</string>
-    <string name="network_change_reset_connections">Reset connections on network change</string>
-    <string name="wake_reset_connections">Reset connections when the device wakes</string>
+    <string name="network_change_reset_connections">Reset connections when switching networks</string>
+    <string name="wake_reset_connections">Reset connections after sleep</string>
     <string name="backup_in_progress">Backup is already in progress</string>
     <string name="restore_in_progress">Restore is already in progress</string>
     <string name="restore_cancelled">Restore operation canceled</string>
@@ -1029,8 +1037,8 @@
     <string name="restore_copies_summary">Before each restore, all profiles, rules and settings are copied here, on this device only. Each restore attempt adds a copy, unless nothing changed since the last one; after a restore that succeeds, only the newest three are kept. A copy restores like a backup file.</string>
     <string name="restore_copy_made">Copy made %s</string>
     <string name="restore_partial">The restore did not finish: %1$s. Some sections may already be replaced; the copy made %2$s, before it, is under Copies made before a restore.</string>
-    <string name="ruleset_update_interval">Rule set update interval</string>
-    <string name="ruleset_update_interval_summary">How often remote rule sets update, for example 1h or 30m; a bare number is hours. 0 keeps the default of once a day.</string>
+    <string name="ruleset_update_interval">Remote list update interval</string>
+    <string name="ruleset_update_interval_summary">For remote lists, enter a duration such as 30m or 1h. A number alone means hours. Enter 0 for daily updates.</string>
     <string name="ruleset_prefix_error">Ruleset format error: must start with rsip: or rssite:</string>
     <string name="clear_cache">Clear cache</string>
     <string name="clear_cache_summary">Delete cached files. This can fix odd behavior.</string>
@@ -1330,8 +1338,8 @@
     <string name="mtu_9000_summary">Fewer, larger packets. Can be faster; a few apps may break</string>
     <string name="mtu_custom_summary">Your own value</string>
     <string name="number_range">From %1$d to %2$d</string>
-    <string name="bypass_lan_summary">Local network addresses skip the VPN</string>
-    <string name="bypass_lan_in_core_summary">The core sends local addresses out directly. Works in proxy mode too</string>
+    <string name="bypass_lan_summary">Let Android reach local devices outside the VPN, before routing rules apply.</string>
+    <string name="bypass_lan_in_core_summary">Send local traffic directly if no rule matches. Works in VPN and proxy modes.</string>
     <string name="global_allow_insecure_summary">Skip certificate checks for every profile. Unsafe.</string>
     <string name="trust_user_certificates">Trust certificates installed in Android Settings</string>
     <string name="trust_user_certificates_summary">For subscriptions, rule set downloads and update checks. Proxy connections and Tailscale follow the core\'s own rules. Certificate authorities installed in Android Settings can read these connections.</string>

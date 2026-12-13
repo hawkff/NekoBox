@@ -153,7 +153,7 @@ class RouteFragment : ComposeToolbarFragment() {
     // comes back with a recreated screen.
     private var restoringOwn by mutableStateOf<String?>(null)
 
-    // The options page is open; a setting a search result asked for, until it has flashed.
+    // The page key opens the top even if the last visit jumped to a specific setting.
     private var options by mutableStateOf(true)
     internal override val canSwipeOpenDrawer get() = options
     private var highlight by mutableStateOf<String?>(null)
@@ -251,7 +251,7 @@ class RouteFragment : ComposeToolbarFragment() {
     /** Shows the rules, or with [options] the options page, there at [setting] flashing when given. */
     fun showPage(options: Boolean, setting: String?) {
         this.options = options
-        highlight = setting
+        highlight = if (options) setting ?: ROUTING_OPTIONS else null
     }
 
     @Composable
@@ -262,10 +262,13 @@ class RouteFragment : ComposeToolbarFragment() {
         val globalMode by remember { DataStore.configurationStore.flow(Key.GLOBAL_MODE) { DataStore.globalMode } }.collectAsState(DataStore.globalMode)
         var resetting by rememberSaveable { mutableStateOf(false) }
         val current = ui
+        val shell = activity as? MainActivity
+        val fromConnection = shell?.backStack?.getOrNull(1) == Destination.Settings && shell.backStack.last() == Destination.Routing
         NekoScaffold(
             title = stringResource(title),
             onOpenDrawer = ::openDrawer,
             bottomRoom = bottomRoom,
+            onUp = if (fromConnection) ({ shell?.pop() }) else null,
             // Add rule stays in reach however long the list; only My rules in use change.
             actions = { glass ->
                 if (!options && current.editable) {
