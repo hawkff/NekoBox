@@ -4,15 +4,9 @@ import android.content.Context
 import android.content.Intent
 import android.os.Bundle
 import androidx.annotation.ColorInt
-import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.slideInHorizontally
-import androidx.compose.animation.slideOutHorizontally
-import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -23,7 +17,6 @@ import androidx.compose.foundation.gestures.rememberDraggableState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -44,7 +37,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.AssistChip
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilledTonalButton
@@ -78,7 +70,6 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
@@ -95,7 +86,6 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
-import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.lifecycleScope
 import kotlinx.coroutines.CoroutineScope
@@ -128,8 +118,8 @@ import xyz.nekobyte.nekobox.ui.compose.BarButton
 import xyz.nekobyte.nekobox.ui.compose.ConfirmDialog
 import xyz.nekobyte.nekobox.ui.compose.GlassHost
 import xyz.nekobyte.nekobox.ui.compose.HighlightCard
-import xyz.nekobyte.nekobox.ui.compose.LocalScreenUp
 import xyz.nekobyte.nekobox.ui.compose.NekoScaffold
+import xyz.nekobyte.nekobox.ui.compose.SettingRow
 import xyz.nekobyte.nekobox.ui.compose.SwipeAway
 import xyz.nekobyte.nekobox.ui.compose.SwitchRow
 import xyz.nekobyte.nekobox.ui.compose.glassPane
@@ -138,12 +128,9 @@ import xyz.nekobyte.nekobox.ui.compose.rememberListReorder
 import xyz.nekobyte.nekobox.widget.UndoSnackbarManager
 
 /**
- * Routing, a screen of Settings: how the rules decide, Global mode, and links to Routing profiles and Routing options (a
- * page of this screen with the routing settings) on top, then the route rules in the order the core tries them, and
- * under the bar a tester that says where a site, an address or an app goes by the saved settings: the rules it passes
- * fade, and the one that catches it stands out. Once a subscription brings rules, tabs show them next to the user's own,
- * read-only, and switch which set is in use; the tester checks the set in use. A rule that can't be edited opens to read
- * in full. While My rules are in use the bar adds a rule, and ⋮ restores the default rules.
+ * Routing opens on settings. The other tabs show My rules and any subscriptions' rules.
+ * The tester checks the active set and highlights the first rule that matches.
+ * Only My rules in use can change. Subscription rules stay read-only even when active.
  */
 class RouteFragment : ComposeToolbarFragment() {
     override val title = R.string.menu_route
@@ -167,7 +154,7 @@ class RouteFragment : ComposeToolbarFragment() {
     private var restoringOwn by mutableStateOf<String?>(null)
 
     // The options page is open; a setting a search result asked for, until it has flashed.
-    private var options by mutableStateOf(false)
+    private var options by mutableStateOf(true)
     private var highlight by mutableStateOf<String?>(null)
 
     // The rules list on screen and its composition's scope, to bring the deciding rule into view.
@@ -268,8 +255,6 @@ class RouteFragment : ComposeToolbarFragment() {
 
     @Composable
     override fun Screen(bottomRoom: Dp) {
-        ScreenBackHandler(options) { options = false }
-        val context = LocalContext.current
         val rulesList = rememberLazyListState()
         list = rulesList
         scrolls = rememberCoroutineScope()
@@ -277,11 +262,9 @@ class RouteFragment : ComposeToolbarFragment() {
         var resetting by rememberSaveable { mutableStateOf(false) }
         val current = ui
         NekoScaffold(
-            title = stringResource(if (options) R.string.routing_options else title),
+            title = stringResource(title),
             onOpenDrawer = ::openDrawer,
             bottomRoom = bottomRoom,
-            // Up from the rules goes to Settings, the screen Routing is pushed on.
-            onUp = if (options) ({ options = false }) else LocalScreenUp.current,
             // Add rule stays in reach however long the list; only My rules in use change.
             actions = { glass ->
                 if (!options && current.editable) {
@@ -289,25 +272,29 @@ class RouteFragment : ComposeToolbarFragment() {
                     RouteMenu(glass) { resetting = true }
                 }
             },
-            pinned = if (options) null else ({ glass -> RoutingTester(current, probe, glass, ::onTesterEvent) }),
-        ) { padding ->
-            val rtl = LocalLayoutDirection.current == LayoutDirection.Rtl
-            AnimatedContent(
-                options,
-                transitionSpec = {
-                    // The page slides in from the end and back out to it, as Settings pages do.
-                    val direction = (if (rtl) -1 else 1) * if (targetState) 1 else -1
-                    (slideInHorizontally(tween(ENTER)) { direction * it / 8 } + fadeIn(tween(ENTER))) togetherWith
-                        (slideOutHorizontally(tween(EXIT)) { -direction * it / 8 } + fadeOut(tween(EXIT)))
-                },
-                label = "routing",
-            ) { page ->
-                if (page) {
-                    behavior.Page(ROUTING_OPTIONS, highlight, padding) { highlight = null }
-                } else {
-                    RoutingRules(padding, current, rulesList, ::onRulesEvent) {
-                        RoutingTop(globalMode, ::setGlobalMode, { startActivity(Intent(requireContext(), RoutingProfilesActivity::class.java)) }) { options = true }
+            pinned = { glass ->
+                Column {
+                    RoutingTabs(current, options, glass) { set ->
+                        showPage(options = set == null, setting = null)
+                        if (set != null) onTesterEvent(TesterEvent.PickSet(set.id))
                     }
+                    if (!options) RoutingTester(current, probe, glass, ::onTesterEvent)
+                }
+            },
+        ) { padding ->
+            if (options) {
+                behavior.Page(ROUTING_OPTIONS, highlight, padding, onHighlighted = { highlight = null }) {
+                    SwitchRow(stringResource(R.string.global_mode), stringResource(R.string.global_mode_summary), painterResource(R.drawable.ic_public), globalMode, ::setGlobalMode, Modifier.testTag(ROUTE_TRAFFIC))
+                    SettingRow(
+                        stringResource(R.string.routing_profiles),
+                        stringResource(R.string.routing_profiles_summary),
+                        painterResource(R.drawable.ic_layers),
+                        { startActivity(Intent(requireContext(), RoutingProfilesActivity::class.java)) },
+                    )
+                }
+            } else {
+                RoutingRules(padding, current, rulesList, ::onRulesEvent) {
+                    RoutingTop(globalMode, ::setGlobalMode)
                 }
             }
             behavior.Dialog()
@@ -597,8 +584,6 @@ class RouteFragment : ComposeToolbarFragment() {
         const val RESTORING_OWN = "restoringOwn"
         const val EDITING = "editing"
         const val TYPING = 250L
-        const val ENTER = 220
-        const val EXIT = 150
     }
 }
 
@@ -809,28 +794,29 @@ private fun destination(context: Context, decision: RouteDecision, rows: List<Ru
     }
 }
 
-/**
- * Under the bar, riding with it while the rules scroll so the answer stays in view: the tabs once a subscription brings
- * rules, the field, and the answer, which brings its rule into view on a tap.
- */
+/** A single tab strip: settings, My rules and each subscription. Selecting a tab never activates a rule set. */
+@Composable
+fun RoutingTabs(ui: RoutingUi, options: Boolean, glass: GlassHost?, onSelect: (RuleSet?) -> Unit) {
+    val selected = if (options) 0 else ui.sets.indexOfFirst { it.id == ui.listed } + 1
+    val pane = if (glass != null) Modifier.padding(horizontal = 8.dp, vertical = 4.dp).glassPane(glass, CircleShape) { 0f } else Modifier
+    PrimaryScrollableTabRow(
+        selected,
+        pane.testTag(ROUTE_TABS),
+        containerColor = Color.Transparent,
+        edgePadding = 16.dp,
+        divider = {},
+    ) {
+        Tab(selected == 0, { onSelect(null) }, text = { Text(stringResource(R.string.settings)) }, unselectedContentColor = MaterialTheme.colorScheme.onSurfaceVariant)
+        ui.sets.forEachIndexed { index, set ->
+            Tab(index + 1 == selected, { onSelect(set) }, text = { Text(set.name, maxLines = 1, overflow = TextOverflow.Ellipsis) }, unselectedContentColor = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+    }
+}
+
+/** The tester stays above the list so a tap on the answer can bring the matching rule into view. */
 @Composable
 fun RoutingTester(ui: RoutingUi, probe: String, glass: GlassHost?, onEvent: (TesterEvent) -> Unit) {
     Column(Modifier.fillMaxWidth()) {
-        if (ui.sets.size > 1) {
-            val selected = ui.sets.indexOfFirst { it.id == ui.listed }.coerceAtLeast(0)
-            val pane = if (glass != null) Modifier.padding(horizontal = 8.dp, vertical = 4.dp).glassPane(glass, CircleShape) { 0f } else Modifier
-            PrimaryScrollableTabRow(
-                selected,
-                pane.testTag(ROUTE_TABS),
-                containerColor = Color.Transparent,
-                edgePadding = 16.dp,
-                divider = {},
-            ) {
-                ui.sets.forEachIndexed { index, set ->
-                    Tab(index == selected, { onEvent(TesterEvent.PickSet(set.id)) }, text = { Text(set.name, maxLines = 1, overflow = TextOverflow.Ellipsis) })
-                }
-            }
-        }
         if (!ui.live) return@Column
         val keyboard = LocalSoftwareKeyboardController.current
         val field = Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp)
@@ -912,20 +898,11 @@ private fun Answer(tested: Tested, onEvent: (TesterEvent) -> Unit) {
     }
 }
 
-/**
- * Above the rules, kept short so the rules show on the first screen even with large text: how they decide (the first one
- * on that matches, else the selected profile), Global mode, and the links to Routing profiles and Routing options.
- */
 @Composable
-fun RoutingTop(globalMode: Boolean, onGlobalMode: (Boolean) -> Unit, onProfiles: () -> Unit, onOptions: () -> Unit) {
+fun RoutingTop(globalMode: Boolean, onGlobalMode: (Boolean) -> Unit) {
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Text(stringResource(R.string.route_intro), Modifier.padding(horizontal = 12.dp, vertical = 4.dp).testTag(ROUTE_INTRO), style = MaterialTheme.typography.bodyMedium)
         TrafficCard(globalMode, onGlobalMode)
-        FlowRow(Modifier.fillMaxWidth().padding(horizontal = 4.dp).testTag(ROUTE_LINKS), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            for ((label, icon, open) in listOf(Triple(R.string.routing_profiles, R.drawable.ic_layers, onProfiles), Triple(R.string.routing_options, R.drawable.ic_tune, onOptions))) {
-                AssistChip(open, { Text(stringResource(label)) }, leadingIcon = { Icon(painterResource(icon), null, Modifier.size(18.dp)) })
-            }
-        }
     }
 }
 
@@ -1207,7 +1184,6 @@ const val ROUTE_ANSWER_BY = "route_answer_by"
 const val ROUTE_ANSWER_NOTES = "route_answer_notes"
 const val ROUTE_TRAFFIC = "route_traffic"
 const val ROUTE_INTRO = "route_intro"
-const val ROUTE_LINKS = "route_links"
 const val ROUTE_NONE = "route_none"
 const val ROUTE_NOTICE = "route_notice"
 const val ROUTE_NOTICE_TEXT = "route_notice_text"

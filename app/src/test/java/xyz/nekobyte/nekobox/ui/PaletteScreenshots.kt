@@ -47,6 +47,8 @@ abstract class PaletteScreenshots(private val name: String, private val title: S
     @Composable
     abstract fun Content(padding: PaddingValues)
 
+    protected open fun awaitContent() = Unit
+
     @Before
     fun setup() {
         val app = RuntimeEnvironment.getApplication()
@@ -69,6 +71,7 @@ abstract class PaletteScreenshots(private val name: String, private val title: S
                     }
                 }
             }
+            awaitContent()
             compose.onRoot().captureRoboImage("src/test/screenshots/$name-$palette.png")
         }
     }

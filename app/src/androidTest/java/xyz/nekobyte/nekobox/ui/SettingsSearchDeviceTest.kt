@@ -107,7 +107,7 @@ class SettingsSearchDeviceTest {
     }
 
     // Split tunneling is found as its row, which opens the app list and leaves the setting as it was; Routing as its row,
-    // which opens the rules on Settings.
+    // which opens the drawer destination.
     @Test
     fun theSearchFindsSplitTunnelingAndRoutingAndOpensTheirScreens() = settings { scenario ->
         val proxyApps = DataStore.proxyApps
@@ -137,7 +137,7 @@ class SettingsSearchDeviceTest {
         search.performTextInput(routing)
         compose.onAllNodes(inList(routing))[0].performClick()
         compose.waitUntil(10_000) { compose.onAllNodes(hasTestTag(ROUTE_TRAFFIC)).fetchSemanticsNodes().isNotEmpty() }
-        scenario.onActivity { assertEquals(listOf(Destination.Home, Destination.Settings, Destination.Routing), it.backStack.toList()) }
+        scenario.onActivity { assertEquals(listOf(Destination.Home, Destination.Routing), it.backStack.toList()) }
     }
 
     // A blank search shows the hub: Split tunneling's row opens the app list and closes the search, as the other rows do,

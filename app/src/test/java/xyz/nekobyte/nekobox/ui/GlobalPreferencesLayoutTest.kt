@@ -62,8 +62,8 @@ class GlobalPreferencesLayoutTest {
         val registered = SettingsPages.registered(context)
         assertEquals(SettingsPages.byKey.keys.toList(), registered.map { it.key })
         assertEquals(registered.filter { it.visible }, SettingsPages.hub(context))
-        // Every page, and the rows of Split tunneling, Routing and Local API, which open their own screens.
-        assertEquals(SettingsPages.byKey.keys + Key.PROXY_APPS + ROUTING_RULES + LOCAL_API, readSettingsSearchEntries(context).map { it.pageKey }.toSet())
+        // Every page, and the rows of Split tunneling and Local API, which open their own screens.
+        assertEquals(SettingsPages.byKey.keys + Key.PROXY_APPS + LOCAL_API, readSettingsSearchEntries(context).map { it.pageKey }.toSet())
     }
 
     /** Calls [element] for every start tag of [file], with its depth: 1 for the root. */

@@ -154,7 +154,7 @@ class SplitTunnelingDeviceTest {
             settle()
             runBlocking { ApiUi.navigate("apps") }
             await("the Split tunneling screen") { resumed() is SplitTunnelingActivity }
-            awaitNode(rows)
+            awaitNode(search)
             compose.onNode(hasText(context.getString(R.string.split_tunneling)) and hasAnyAncestor(hasTestTag(GLASS_BAR) or hasTestTag(APP_BAR))).assertExists()
             assertFalse(DataStore.proxyApps)
             assertEquals("com.example.absent", DataStore.individual)
@@ -170,15 +170,28 @@ class SplitTunnelingDeviceTest {
         val apps = listed()
         val system = apps.map { it.first }.filter(::isSystem).minBy { it.packageName }
         ActivityScenario.launch(SplitTunnelingActivity::class.java).use {
-            awaitNode(rows)
-            // System apps show on Split tunneling from the start; hidden, one is found only with the switch.
-            compose.onNodeWithText(context.getString(R.string.show_system_apps)).performClick()
+            awaitNode(search)
+            // System apps start hidden. The switch changes only the list, never the selection.
             compose.onNode(search).performTextReplacement(system.packageName)
             awaitNode(hasText(context.getString(R.string.app_list_system_hidden), substring = true))
             shoot("search-system-hidden.png")
-            compose.onNodeWithText(context.getString(R.string.show_system_apps)).performClick()
-            awaitNode(row(system))
-            compose.onNode(row(system)).assertIsDisplayed()
+            // The keyboard can leave only the first result visible. Several packages can match "android".
+            val list = compose.onNode(hasTestTag(APP_LIST))
+            val filter = hasText(context.getString(R.string.show_system_apps))
+            list.performScrollToNode(filter)
+            compose.onNode(filter).performClick()
+            list.performScrollToNode(row(system))
+            compose.onNode(row(system)).assertIsDisplayed().performClick()
+            val saved = DataStore.individual
+            assertTrue(system.packageName in lines(saved))
+            list.performScrollToNode(filter)
+            compose.onNode(filter).performClick()
+            compose.onNode(row(system)).assertDoesNotExist()
+            assertEquals(saved, DataStore.individual)
+            compose.onNode(filter).performClick()
+            list.performScrollToNode(row(system))
+            compose.onNode(row(system)).assert(chosen).performClick()
+            list.performScrollToNode(search)
             compose.onNode(search).performTextReplacement("")
 
             menu(R.string.invert_selections)
@@ -264,7 +277,8 @@ class SplitTunnelingDeviceTest {
 
     // Split tunneling's search, the app's row and the switch on.
     private fun chooseAndTurnOn(picked: ApplicationInfo) {
-        awaitNode(rows)
+        awaitNode(search)
+        if (isSystem(picked)) compose.onNodeWithText(context.getString(R.string.show_system_apps)).performClick()
         compose.onNode(search).performTextReplacement(picked.packageName)
         awaitNode(row(picked))
         compose.onNode(row(picked)).performClick()
@@ -359,7 +373,7 @@ class SplitTunnelingDeviceTest {
                 awaitNode(homeApply)
                 shoot("home-bar.png")
 
-                home.onActivity { it.show(Destination.Routing) }
+                home.onActivity { it.showRouting(options = false) }
                 settle()
                 val screen = resumed() as MainActivity
                 swipeAway(names[0])
@@ -408,7 +422,7 @@ class SplitTunnelingDeviceTest {
                 await("the service's state") { DataStore.serviceState != BaseService.State.Idle }
                 NekoBox.startService()
                 await("the VPN for every app", 60_000) { DataStore.serviceState == BaseService.State.Connected && covers(other.uid) == true }
-                home.onActivity { it.show(Destination.Routing) }
+                home.onActivity { it.showRouting(options = false) }
                 settle()
                 val screen = resumed() as MainActivity
                 assertTrue("Apply offered before any change", compose.onAllNodes(homeApply).fetchSemanticsNodes().isEmpty())
@@ -469,7 +483,7 @@ class SplitTunnelingDeviceTest {
 
                 home.recreate()
                 awaitNode(homeApply)
-                home.onActivity { it.show(Destination.Routing) }
+                home.onActivity { it.showRouting(options = false) }
                 // Finding Everything else can leave it behind Apply. Scroll through the Direct note to the end padding.
                 awaitNode(hasTestTag(ROUTE_RULE))
                 val list = compose.onNodeWithTag(ROUTE_LIST)
@@ -623,7 +637,7 @@ class SplitTunnelingDeviceTest {
                 for (glass in listOf(false, true)) {
                     look(theme, night, materialYou, glass)
                     ActivityScenario.launch(SplitTunnelingActivity::class.java).use {
-                        awaitNode(rows)
+                        awaitNode(search)
                         shoot("screen-$name-glass-${if (glass) "on" else "off"}.png")
                         if (name == "dark" && !glass) {
                             compose.onNode(hasContentDescription(context.getString(R.string.more_options)) and hasAnyAncestor(hasTestTag(GLASS_BAR) or hasTestTag(APP_BAR))).performClick()

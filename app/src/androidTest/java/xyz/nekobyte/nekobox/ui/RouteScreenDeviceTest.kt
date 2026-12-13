@@ -70,8 +70,8 @@ import java.util.UUID
 
 /**
  * The Routing screen says where traffic goes with the core's own matching, and says it again when a setting it reads
- * changes; Global mode and Split tunneling lead it, a rule dragged to an end carries the list along, a screen reader
- * moves and removes rules through actions, its options are a page of it that the Settings search opens,
+ * changes. Dragging a rule to the edge scrolls the list. A screen reader can move or remove rules.
+ * The drawer and Settings search open the settings tab,
  * and the local API opens it, its routing profiles and its rule sets. The editor makes the rule it shows and asks
  * before dropping changes; Routing profiles switch, and Rule sets remove an imported file.
  */
@@ -434,39 +434,25 @@ class RouteScreenDeviceTest {
         }
     }
 
-    // Up and Back go options -> rules -> Settings -> Home; Settings' Routing row opens the rules, its search the options.
     @Test
-    fun routingOptionsAreAPageOfRoutingAndTheSettingsSearchOpensThem() = routing { scenario ->
+    fun theDrawerOpensRoutingSettingsAndSearchJumpsToTheMatchingOption() = routing { scenario ->
         val bypassLan = context.getString(R.string.route_opt_bypass_lan)
-        // A labeled link above the rules, as Routing profiles is.
-        compose.onNode(hasText(context.getString(R.string.routing_options)) and hasClickAction() and hasAnyAncestor(hasTestTag(ROUTE_LINKS))).performClick()
+        compose.onNodeWithContentDescription(context.getString(R.string.open_menu)).performClick()
         settle()
+        val routing = context.getString(R.string.menu_route)
+        assertTrue(compose.drawerItems().single { it.label == routing }.selected)
+        compose.onNode(hasText(routing) and hasAnyAncestor(hasTestTag(DRAWER))).performClick()
+        settle()
+        tab(context.getString(R.string.settings)).assert(SemanticsMatcher.expectValue(SemanticsProperties.Selected, true))
         compose.onNode(hasText(bypassLan) and hasAnyAncestor(hasTestTag(SETTINGS_LIST))).assertIsDisplayed()
-        // Split tunneling is a row of Settings, not an option.
-        compose.onNode(hasText(context.getString(R.string.split_tunneling)) and hasAnyAncestor(hasTestTag(SETTINGS_LIST))).assertDoesNotExist()
         scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }
         settle()
-        compose.onNodeWithTag(ROUTE_TRAFFIC).assertIsDisplayed()
-        scenario.onActivity { assertTrue(it.currentScreen() is RouteFragment) }
-        // The bar's button on the rules is Up, to Settings, not the drawer's.
-        up()
-        scenario.onActivity { assertEquals(listOf(Destination.Home, Destination.Settings), it.backStack.toList()) }
-
-        // The options are no row of their own; Routing's row opens the rules, even after the options were left open.
-        assertFalse(SettingsPages.hub(context).any { it.key == ROUTING_OPTIONS })
-        scenario.onActivity { it.showRouting(options = true) }
+        scenario.onActivity {
+            assertEquals(listOf(Destination.Home), it.backStack.toList())
+            it.show(Destination.Settings)
+        }
         settle()
-        compose.onNode(hasText(bypassLan) and hasAnyAncestor(hasTestTag(SETTINGS_LIST))).assertIsDisplayed()
-        scenario.onActivity { it.pop() }
-        settle()
-        compose.onNode(hasText(context.getString(R.string.menu_route)) and hasClickAction() and hasAnyAncestor(hasTestTag(SETTINGS_LIST))).performClick()
-        settle()
-        compose.onNodeWithTag(ROUTE_TRAFFIC).assertIsDisplayed()
-        scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }
-        settle()
-
-        // Settings' search finds the options and opens them on Routing.
-        scenario.onActivity { assertTrue(it.currentScreen() is SettingsFragment) }
+        assertFalse(SettingsPages.hubRows(context).any { it.title == routing })
         compose.onNodeWithContentDescription(context.getString(R.string.settings_search_hint)).performClick()
         compose.onNodeWithTag(SETTINGS_SEARCH).performTextInput(bypassLan)
         compose.waitForIdle()
@@ -475,21 +461,12 @@ class RouteScreenDeviceTest {
         compose.waitUntil(5_000) { compose.onAllNodes(flashing).fetchSemanticsNodes().isNotEmpty() }
         compose.onNode(flashing).assert(hasText(bypassLan)).assertIsDisplayed()
         scenario.onActivity { assertTrue(it.currentScreen() is RouteFragment) }
-        // Back: the options, then the rules, then Settings, then Home.
-        for (expected in listOf(listOf(Destination.Home, Destination.Settings, Destination.Routing), listOf(Destination.Home, Destination.Settings), listOf(Destination.Home))) {
-            scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }
-            settle()
-            scenario.onActivity { assertEquals(expected, it.backStack.toList()) }
-        }
-    }
-
-    private fun up() {
-        compose.onNode(hasContentDescription(context.getString(androidx.appcompat.R.string.abc_action_bar_up_description)) and (hasAnyAncestor(hasTestTag(APP_BAR)) or hasAnyAncestor(hasTestTag(GLASS_BAR)))).performClick()
+        scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }
         settle()
+        scenario.onActivity { assertEquals(listOf(Destination.Home), it.backStack.toList()) }
     }
 
-    // Recreated (a theme change, or the process back after it died), Routing comes back as it was under Settings: the
-    // options page open and the tester's text kept; Back then goes options -> rules -> Settings -> Home.
+    // The settings tab and the tester's text both survive recreation.
     @Test
     fun routingComesBackAsItWasAfterRecreation() = routing { scenario ->
         ask("www.example.org")
@@ -497,27 +474,24 @@ class RouteScreenDeviceTest {
         settle()
         scenario.recreate()
         settle()
-        scenario.onActivity { assertEquals(listOf(Destination.Home, Destination.Settings, Destination.Routing), it.backStack.toList()) }
+        scenario.onActivity { assertEquals(listOf(Destination.Home, Destination.Routing), it.backStack.toList()) }
         compose.onNode(hasText(context.getString(R.string.route_opt_bypass_lan)) and hasAnyAncestor(hasTestTag(SETTINGS_LIST))).assertIsDisplayed()
+        tab(context.getString(R.string.route_rules_mine)).performClick()
+        settle()
+        compose.onNodeWithTag(ROUTE_PROBE).assert(hasText("www.example.org"))
         scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }
         settle()
-        compose.onNodeWithTag(ROUTE_TRAFFIC).assertIsDisplayed()
-        compose.onNodeWithTag(ROUTE_PROBE).assert(hasText("www.example.org"))
-        for (expected in listOf(listOf(Destination.Home, Destination.Settings), listOf(Destination.Home))) {
-            scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }
-            settle()
-            scenario.onActivity { assertEquals(expected, it.backStack.toList()) }
-        }
+        scenario.onActivity { assertEquals(listOf(Destination.Home), it.backStack.toList()) }
     }
 
-    // The top says how the rules decide and links Routing profiles and Routing options by name; Add rule is in the bar.
     @Test
     fun theScreenSaysHowRulesDecideAndLinksItsProfiles() = routing {
         compose.onNodeWithTag(ROUTE_LIST).performScrollToIndex(0)
         compose.onNode(hasText(context.getString(R.string.route_intro)), useUnmergedTree = true).assertIsDisplayed()
         val bar = hasAnyAncestor(hasTestTag(APP_BAR)) or hasAnyAncestor(hasTestTag(GLASS_BAR))
         assertEquals(RouteSettingsActivity::class.java.name, started { compose.onNode(hasContentDescription(context.getString(R.string.route_add)) and bar).performClick() }?.component?.className)
-        val profiles = hasText(context.getString(R.string.routing_profiles)) and hasClickAction() and hasAnyAncestor(hasTestTag(ROUTE_LINKS))
+        tab(context.getString(R.string.settings)).performClick()
+        val profiles = hasText(context.getString(R.string.routing_profiles)) and hasClickAction() and hasAnyAncestor(hasTestTag(SETTINGS_LIST))
         assertEquals(RoutingProfilesActivity::class.java.name, started { compose.onNode(profiles).performClick() }?.component?.className)
     }
 
@@ -528,10 +502,9 @@ class RouteScreenDeviceTest {
         settle()
         scenario.onActivity {
             assertTrue(it.currentScreen() is RouteFragment)
-            // The name stays; the screen is Settings' now.
-            assertEquals(listOf(Destination.Home, Destination.Settings, Destination.Routing), it.backStack.toList())
+            assertEquals(listOf(Destination.Home, Destination.Routing), it.backStack.toList())
         }
-        compose.onNodeWithTag(ROUTE_TRAFFIC).assertIsDisplayed()
+        compose.onNodeWithTag(ROUTE_PROBE).assertIsDisplayed()
         assertEquals(RoutingProfilesActivity::class.java.name, started { runBlocking { ApiUi.navigate("routing") } }?.component?.className)
         assertEquals(AssetsActivity::class.java.name, started { runBlocking { ApiUi.navigate("assets") } }?.component?.className)
     }
@@ -549,7 +522,7 @@ class RouteScreenDeviceTest {
             field(R.string.route_editor_name).performTextReplacement(names[2])
             compose.onNode(hasText(context.getString(R.string.route_block)) and hasClickAction() and hasAnyAncestor(hasTestTag(EDITOR_FORM))).performScrollTo().performClick()
             compose.onNodeWithTag(ROUTE_EDITOR_TRY).performTextReplacement("www.example.net")
-            settle()
+            compose.waitUntil(10_000) { textOrNull(ROUTE_EDITOR_TRY_RESULT) != null }
             assertEquals(context.getString(R.string.route_editor_sentence, "example.net", context.getString(R.string.route_block)), text(EDITOR_SENTENCE))
             assertEquals(context.getString(R.string.route_editor_try_catches), text(ROUTE_EDITOR_TRY_RESULT))
             compose.onNodeWithContentDescription(context.getString(R.string.route_editor_save)).performClick()
@@ -706,7 +679,7 @@ class RouteScreenDeviceTest {
     private fun routing(block: (ActivityScenario<MainActivity>) -> Unit) = ActivityScenario.launch(MainActivity::class.java).use { scenario ->
         // The screen is built ahead, hidden: it shows once the transaction has run.
         scenario.onActivity {
-            it.show(Destination.Routing)
+            it.showRouting(options = false)
             it.supportFragmentManager.executePendingTransactions()
         }
         // Loaded: the tests' rules are there (Everything else shows before the rules are read).

@@ -6,7 +6,6 @@ import android.graphics.Color
 import android.graphics.LinearGradient
 import android.graphics.Matrix
 import android.graphics.Paint
-import android.graphics.Path
 import android.graphics.RadialGradient
 import android.graphics.Shader
 import androidx.core.graphics.withClip
@@ -36,45 +35,48 @@ internal class BlackHole {
     private val streaks = arrayOfNulls<Bitmap>(2)
     private val halos = arrayOfNulls<Shader>(2)
     private var flashShader: Shader? = null
-    private var jetShader: Shader? = null
     private val bitmapPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
     private val stroke = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE }
     private val fill = Paint(Paint.ANTI_ALIAS_FLAG)
     private val horizon = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.BLACK }
     private val matrix = Matrix()
 
-    // A jet pointing up from the origin: unit length, unit width at its base.
-    private val jet = Path().apply {
-        moveTo(-0.5f, 0f)
-        quadTo(-0.12f, -0.55f, 0f, -1f)
-        quadTo(0.12f, -0.55f, 0.5f, 0f)
-        close()
-    }
-
-    fun draw(canvas: Canvas, cx: Float, cy: Float, radius: Float, hue: Float, spin: Float, burst: Float) {
+    fun draw(canvas: Canvas, cx: Float, cy: Float, radius: Float, hue: Float, spin: Float, inversion: Float, burst: Float) {
         if (radius <= 0f) return
         if (made != radius) make(radius)
         canvas.withTranslation(cx, cy) {
             rotate(TILT)
-            // The far half of the disk, the halo the horizon bends its light into, the horizon, then the near half.
-            withClip(-radius, -radius, radius, 0f) { disk(this, hue, spin) }
+            // The disk tips face-on and folds through the center. Scale the textures, not their cache key.
+            val fold = if (burst < 0f) sin(inversion * Math.PI).toFloat() else 0f
+            val span = 1f - 0.72f * fold + 0.18f * inversion
+            val depth = span * (ASPECT + (1f - ASPECT) * fold)
+            val turn = spin + 280f * inversion
+            withClip(-radius, -radius, radius, 0f) { disk(this, hue, turn, span, depth) }
             for (i in 0..1) {
                 val share = if (i == 0) 1 - hue else hue
                 if (share < 0.01f) continue
                 stroke.shader = halos[i]
                 stroke.strokeWidth = radius * HALO_WIDTH
                 stroke.alpha = (share * 255).toInt()
-                drawCircle(0f, 0f, radius * HALO, stroke)
+                drawCircle(0f, 0f, radius * HALO * (1f - inversion), stroke)
             }
             stroke.shader = null
-            drawCircle(0f, 0f, radius * HORIZON, horizon)
-            withClip(-radius, 0f, radius, radius) { disk(this, hue, spin) }
-            if (burst in 0f..1f) jets(this, radius, burst)
+            drawCircle(0f, 0f, radius * HORIZON * (1f - inversion), horizon)
+            withClip(-radius, 0f, radius, radius) { disk(this, hue, turn, span, depth) }
+            if (inversion > 0f) {
+                val core = radius * inversion * inversion
+                fill.shader = flashShader
+                fill.alpha = (255 * inversion).toInt()
+                withScale(core, core) { drawCircle(0f, 0f, 1f, fill) }
+                fill.shader = null
+                fill.color = Color.WHITE
+                drawCircle(0f, 0f, core * HORIZON, fill)
+            }
         }
         if (burst in 0f..1f) rings(canvas, cx, cy, radius, burst)
     }
 
-    private fun disk(canvas: Canvas, hue: Float, spin: Float) {
+    private fun disk(canvas: Canvas, hue: Float, spin: Float, span: Float, depth: Float) {
         for (i in 0..1) {
             val share = if (i == 0) 1 - hue else hue
             if (share < 0.01f) continue
@@ -84,32 +86,13 @@ internal class BlackHole {
             val turning = streaks[i] ?: texture(i, still = false).also { streaks[i] = it }
             val half = bitmap.width / 2f
             matrix.setTranslate(-half, -half)
-            matrix.postScale(1f, ASPECT)
+            matrix.postScale(span, depth)
             canvas.drawBitmap(bitmap, matrix, bitmapPaint)
             matrix.setTranslate(-half, -half)
             matrix.postRotate(spin)
-            matrix.postScale(1f, ASPECT)
+            matrix.postScale(span, depth)
             canvas.drawBitmap(turning, matrix, bitmapPaint)
         }
-    }
-
-    // Jets along the poles: out fast, a moment held, then gone.
-    private fun jets(canvas: Canvas, radius: Float, burst: Float) {
-        val out = if (burst < 0.2f) 1 - (1 - burst / 0.2f).pow(3) else 1f
-        val fade = if (burst < 0.4f) 1f else max(0f, 1 - (burst - 0.4f) / 0.5f)
-        if (fade <= 0f) return
-        val length = radius * (0.2f + 0.68f * out)
-        fill.shader = jetShader
-        for (direction in floatArrayOf(1f, -1f)) {
-            canvas.withScale(1f, direction) {
-                // A wide faint sheath, then the bright core.
-                fill.alpha = (0.28f * fade * 255).toInt()
-                withScale(radius * 0.24f, length) { drawPath(jet, fill) }
-                fill.alpha = (fade * 255).toInt()
-                withScale(radius * 0.07f, length) { drawPath(jet, fill) }
-            }
-        }
-        fill.shader = null
     }
 
     // The X-ray front running out to the rim, a fainter echo behind it, and the flash at the core.
@@ -155,7 +138,6 @@ internal class BlackHole {
             )
         }
         flashShader = RadialGradient(0f, 0f, 1f, intArrayOf(Color.WHITE, withAlpha(if (dark) XRAY else BLUE_MID, 0.5f), Color.TRANSPARENT), floatArrayOf(0f, 0.35f, 1f), Shader.TileMode.CLAMP)
-        jetShader = LinearGradient(0f, 0f, 0f, -1f, intArrayOf(if (dark) JET else BLUE_EDGE, withAlpha(if (dark) XRAY else BLUE_MID, 0.6f), Color.TRANSPARENT), floatArrayOf(0f, 0.45f, 1f), Shader.TileMode.CLAMP)
     }
 
     /**
@@ -220,7 +202,6 @@ internal class BlackHole {
         val BLUE_EDGE = BLUE[0]
         val BLUE_MID = BLUE[1]
         private val XRAY = Color.rgb(210, 236, 255)
-        private val JET = Color.rgb(235, 248, 255)
 
         private const val HORIZON = 6.5f / 36
         private const val HALO = 8.6f / 36
@@ -230,6 +211,6 @@ internal class BlackHole {
         private const val ASPECT = 0.3f
 
         // The disk leans a little, as one seen from just above its plane would.
-        private const val TILT = -9f
+        const val TILT = -9f
     }
 }

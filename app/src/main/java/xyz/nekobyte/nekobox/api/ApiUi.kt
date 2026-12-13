@@ -41,7 +41,7 @@ internal object ApiUi {
         requireApi(destination != null || target != null, "Unknown screen")
         if (destination != null) {
             activity.startActivity(Intent(activity, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_REORDER_TO_FRONT))
-            activity.show(destination)
+            if (destination == Destination.Routing) activity.showRouting(options = false) else activity.show(destination)
         } else {
             activity.startActivity(Intent(activity, target))
         }

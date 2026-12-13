@@ -4,6 +4,7 @@ import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
 import android.view.View
+import android.widget.FrameLayout
 import androidx.core.view.HapticFeedbackConstantsCompat
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
@@ -16,9 +17,6 @@ import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
 import xyz.nekobyte.nekobox.bg.BaseService.State
 
-// What each state shows, and what a change under way does when the orb hides or its connection ends. The tests never
-// step frames: the animations themselves, the turning disk and the twinkle run on the device, and the emulator records
-// them.
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35], application = android.app.Application::class)
 class OrbRingTest {
@@ -54,11 +52,54 @@ class OrbRingTest {
     }
 
     @Test
-    fun aBurstEndsWithItsConnection() {
+    fun theDiskInvertsBeforeTheJetsAndScreenFireTogether() {
+        var screen = -1f
+        val ring = OrbRing(View(RuntimeEnvironment.getApplication())) { screen = it }
+        ring.show(State.Connecting, animate = true)
+        assertEquals(-1f, screen, 0f)
+        ring.show(State.Connected, animate = true)
+        val canvas = Canvas(Bitmap.createBitmap(216, 216, Bitmap.Config.ARGB_8888))
+        for (frame in listOf(0.2f, 0.39f, 0.4f, 0.55f, 0.85f)) {
+            ring.quasarFrame(frame)
+            ring.draw(canvas, 108f, 108f, 108f)
+            assertEquals(ring.burst, screen, 0f)
+            if (frame < 0.4f) {
+                assertTrue(ring.inversion > 0f)
+                assertEquals(-1f, screen, 0f)
+            } else {
+                assertTrue(screen >= 0f)
+            }
+            if (frame == 0.4f) assertEquals(1f, ring.inversion, 0f)
+        }
+        assertEquals(0f, ring.inversion, 0f)
+        ring.show(State.Stopping, animate = true)
+        assertEquals(-1f, screen, 0f)
+    }
+
+    @Test
+    fun theJetsFollowAWindowResizeDuringTheSameBurst() {
+        val window = FrameLayout(RuntimeEnvironment.getApplication())
+        val button = OrbView(window.context)
+        val light = OrbLight(window.context)
+        window.addView(button)
+        window.layout(0, 0, 360, 800)
+        light.show(button, Color.BLUE, 0.1f)
+        assertEquals(360, light.width)
+        assertEquals(800, light.height)
+        window.layout(0, 0, 800, 360)
+        light.show(button, Color.BLUE, 0.3f)
+        assertEquals(800, light.width)
+        assertEquals(360, light.height)
+        light.clear()
+    }
+
+    @Test
+    fun leavingDuringInversionCancelsTheBurst() {
         orb.show(State.Connecting, animate = true)
         orb.show(State.Connected, animate = true)
-        assertTrue(orb.burst >= 0f)
-        orb.show(State.Stopping, animate = true)
+        orb.quasarFrame(0.3f)
+        orb.pause()
+        assertEquals(0f, orb.inversion, 0f)
         assertEquals(-1f, orb.burst, 0f)
     }
 

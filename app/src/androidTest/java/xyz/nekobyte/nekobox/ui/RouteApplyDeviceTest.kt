@@ -38,6 +38,7 @@ import org.junit.runner.RunWith
 import xyz.nekobyte.nekobox.Key
 import xyz.nekobyte.nekobox.NekoBox
 import xyz.nekobyte.nekobox.R
+import xyz.nekobyte.nekobox.bg.BaseService
 import xyz.nekobyte.nekobox.database.DataStore
 import xyz.nekobyte.nekobox.database.GroupManager
 import xyz.nekobyte.nekobox.database.ProfileManager
@@ -72,6 +73,7 @@ class RouteApplyDeviceTest {
     private var savedGlobalMode = false
     private var savedLogLevel = 0
     private var savedAsk = true
+    private var savedBottomBar = false
     private var savedProxyApps = false
     private var savedBypass = true
     private var savedIndividual = ""
@@ -88,6 +90,7 @@ class RouteApplyDeviceTest {
         savedGlobalMode = DataStore.globalMode
         savedLogLevel = DataStore.logLevel
         savedAsk = DataStore.askForBackgroundUse
+        savedBottomBar = DataStore.showBottomBar
         savedProxyApps = DataStore.proxyApps
         savedBypass = DataStore.bypass
         savedIndividual = DataStore.individual
@@ -129,6 +132,7 @@ class RouteApplyDeviceTest {
             DataStore.globalMode = savedGlobalMode
             DataStore.logLevel = savedLogLevel
             DataStore.askForBackgroundUse = savedAsk
+            DataStore.showBottomBar = savedBottomBar
             DataStore.proxyApps = savedProxyApps
             DataStore.bypass = savedBypass
             DataStore.individual = savedIndividual
@@ -137,10 +141,51 @@ class RouteApplyDeviceTest {
         shell("appops set ${context.packageName} ACTIVATE_VPN default")
     }
 
+    // Real window taps, not semantics clicks: the drawn orb must win over the list and the stats bar.
+    @Test
+    fun theVisibleOrbConnectsAndStopsAcrossItsDiameter() {
+        DataStore.showBottomBar = false
+        ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+            fun tap(offset: Float) {
+                compose.awaitOrb()
+                val position = IntArray(2)
+                scenario.onActivity {
+                    val orb = requireNotNull(it.bottomRoom.orb)
+                    orb.getLocationOnScreen(position)
+                    position[0] += (orb.width * (0.5f + offset)).toInt()
+                    position[1] += orb.height / 2
+                }
+                shell("input tap ${position[0]} ${position[1]}")
+            }
+            await("ready to connect", 20_000) { DataStore.serviceState == BaseService.State.Stopped }
+            fun awaitOrbVisibility(expected: Boolean) = await("orb visible = $expected", 10_000) {
+                var visible = false
+                scenario.onActivity { visible = it.bottomRoom.orbVisible }
+                visible == expected
+            }
+
+            fun roundTrip() {
+                scenario.onActivity { it.show(Destination.Routing) }
+                awaitOrbVisibility(false)
+                scenario.onActivity { it.pop() }
+                awaitOrbVisibility(true)
+            }
+
+            roundTrip()
+            for (offset in listOf(0f, -0.3f, 0.3f)) {
+                tap(offset)
+                await("connected at $offset", 30_000) { DataStore.serviceState.connected && vpnConnected() }
+                if (offset == 0f) roundTrip()
+                tap(offset)
+                await("stopped at $offset", 30_000) { DataStore.serviceState == BaseService.State.Stopped && !vpnConnected() }
+            }
+        }
+    }
+
     @Test
     fun globalModeReachesTheRunningVpnOnlyOnApply() = onRunningVpn(Destination.Routing, ROUTE_TRAFFIC) { scenario ->
         val withRules = configs().last()
-        val globalMode = compose.onNode(hasText(context.getString(R.string.global_mode)) and hasAnyAncestor(hasTestTag(ROUTE_TRAFFIC)))
+        val globalMode = compose.onNode(hasTestTag(ROUTE_TRAFFIC) and hasText(context.getString(R.string.global_mode)) and isToggleable())
         tapAndApply(scenario, globalMode, on = true) { DataStore.globalMode }
         val withoutRules = configs().last()
         assertTrue("Global mode's config $withoutRules is not smaller than $withRules", withoutRules < withRules - 1000)

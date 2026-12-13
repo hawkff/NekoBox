@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -31,7 +32,6 @@ import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
@@ -102,6 +102,13 @@ internal class AppSelection(private val read: () -> String, private val lock: An
 
     fun isChosen(app: ListedApp) = app.uid in chosenUids
 
+    // Count each checked app, including UID siblings of an imported name, plus saved names not installed here.
+    val selectedCount by derivedStateOf {
+        val names = text.lineSequence().filter { it.isNotBlank() }.toMutableSet()
+        for (app in apps.orEmpty()) if (isChosen(app)) names.add(app.packageName)
+        names.size
+    }
+
     /** The list as stored now, for Copy. */
     fun stored() = read()
 
@@ -170,24 +177,23 @@ internal suspend fun loadListedApps(pm: PackageManager, appsOnly: Boolean): List
 
 /**
  * The installed apps with a check box each, after [header]: a search over names, package names and UIDs, and Show
- * system apps ([showSystemAtFirst] on the first visit). Says why it shows none: the apps cannot be read, or none matches.
+ * system apps. Hiding system apps filters the view only, never the saved list.
  */
 @Composable
 internal fun AppPicker(
     selection: AppSelection,
     appsOnly: Boolean,
-    showSystemAtFirst: Boolean,
     contentPadding: PaddingValues,
     header: LazyListScope.() -> Unit = {},
 ) {
     val context = LocalContext.current
     LaunchedEffect(selection) { if (selection.apps == null) selection.loaded(loadListedApps(context.packageManager, appsOnly)) }
     var query by rememberSaveable { mutableStateOf("") }
-    var showSystem by rememberSaveable { mutableStateOf(showSystemAtFirst) }
+    var showSystem by rememberSaveable { mutableStateOf(false) }
     val apps = selection.apps
     val shown = remember(apps, query, showSystem) { apps?.let { filterApps(it, query, showSystem) } }
     val icons = remember { LruCache<String, ImageBitmap>(ICONS_KEPT) }
-    LazyColumn(Modifier.fillMaxSize().testTag(APP_LIST), contentPadding = contentPadding) {
+    LazyColumn(Modifier.fillMaxSize().imePadding().testTag(APP_LIST), contentPadding = contentPadding) {
         header()
         item(key = "search") {
             OutlinedTextField(
@@ -201,7 +207,14 @@ internal fun AppPicker(
             )
         }
         item(key = "system") {
-            FilterChip(showSystem, { showSystem = !showSystem }, { Text(stringResource(R.string.show_system_apps)) }, Modifier.padding(horizontal = 16.dp, vertical = 4.dp))
+            val selected = remember(apps, selection.text) { apps.orEmpty().count { it.sys && selection.isChosen(it) } }
+            SwitchRow(
+                stringResource(R.string.show_system_apps),
+                if (!showSystem && selected > 0) stringResource(R.string.system_apps_hidden_selected, selected) else null,
+                painterResource(R.drawable.ic_apps),
+                showSystem,
+                { showSystem = it },
+            )
         }
         when {
             apps == null -> item(key = "loading") {
@@ -220,7 +233,7 @@ internal fun AppPicker(
                 val reason = if (query.isEmpty()) stringResource(R.string.app_list_empty) else stringResource(R.string.app_list_no_match, query)
                 // The hint helps only when showing system apps would bring one up.
                 val systemWouldMatch = !showSystem && filterApps(apps, query, includeSystem = true).any { it.sys }
-                Placeholder(if (systemWouldMatch) reason + "\n" + stringResource(R.string.app_list_system_hidden) else reason)
+                Placeholder(if (systemWouldMatch) stringResource(R.string.app_list_system_hidden) else reason)
             }
 
             else -> items(shown, key = { it.packageName }) { app -> AppRow(app, selection.isChosen(app), icons) { selection.toggle(app) } }
@@ -302,7 +315,7 @@ private fun AppIcon(app: ListedApp, icons: LruCache<String, ImageBitmap>) {
     val icon by produceState(icons.get(app.packageName), app.packageName) {
         if (value == null) value = withContext(Dispatchers.IO) { app.info.loadIcon(context.packageManager).toBitmap(px, px).asImageBitmap() }.also { icons.put(app.packageName, it) }
     }
-    Box(Modifier.size(ICON)) { icon?.let { Image(it, null, Modifier.fillMaxSize()) } }
+    Box(Modifier.size(ICON)) { icon?.let { Image(it, null, Modifier.fillMaxSize().testTag(APP_ICON)) } }
 }
 
 private const val SYSTEM_PACKAGE = "android"
@@ -312,3 +325,4 @@ private const val ICONS_KEPT = 96
 /** Test tags of the app list and of its rows. */
 const val APP_LIST = "app_list"
 const val APP_ROW = "app_row"
+const val APP_ICON = "app_icon"

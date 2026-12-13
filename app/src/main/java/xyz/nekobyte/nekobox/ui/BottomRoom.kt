@@ -416,35 +416,35 @@ private fun Orb(room: BottomRoomState, glass: GlassHost?, over: GlassExport?, sc
     }
     val action = if (shown) {
         Modifier
-            .clickable(interaction, ripple(), enabled = enabled, role = Role.Button, onClick = onConnect)
+            .clickable(interaction, ripple(bounded = false, radius = ORB_SIZE / 2), enabled = enabled, role = Role.Button, onClick = onConnect)
             .pointerHoverIcon(if (enabled) PointerIcon.Hand else PointerIcon.Default)
             .semantics { contentDescription = description }
     } else {
         Modifier.clearAndSetSemantics {}
     }
     Tooltip(description, enabled = shown) {
-        Box(
-            // The size the room gives the button, through the tooltip's own box.
-            Modifier.fillMaxSize()
-                // Shrunk away, it is not drawn: its glass would still be rendered.
-                .drawWithContent { if (scale > 0f) drawContent() }
-                // Shown and hidden by growing from and shrinking to its middle.
-                .graphicsLayer {
-                    scaleX = scale
-                    scaleY = scale
-                    alpha = scale
-                }
-                .then(plate)
-                .clip(CircleShape)
-                .testTag(ORB)
-                .then(action),
-        ) {
-            AndroidView(
-                { OrbView(it).also { orb -> orb.show(room.state, false) }.also { room.orb = it } },
-                Modifier.matchParentSize(),
-                update = { it.showing = room.orbShown },
-                onRelease = { if (room.orb === it) room.orb = null },
-            )
+        Box(Modifier.fillMaxSize()) {
+            // Only the artwork shrinks to zero. A zero-scale layer can't map touches back to the button.
+            Box(
+                Modifier.matchParentSize()
+                    .drawWithContent { if (scale > 0f) drawContent() }
+                    .graphicsLayer {
+                        scaleX = scale
+                        scaleY = scale
+                        alpha = scale
+                    }
+                    .then(plate)
+                    .clip(CircleShape),
+            ) {
+                AndroidView(
+                    { OrbView(it).also { orb -> orb.show(room.state, false) }.also { room.orb = it } },
+                    Modifier.matchParentSize(),
+                    update = { it.showing = room.orbShown },
+                    onRelease = { if (room.orb === it) room.orb = null },
+                )
+            }
+            // The full 72 dp target sits above AndroidView, outside the drawing layers and their clips.
+            Box(Modifier.matchParentSize().testTag(ORB).then(action))
         }
     }
 }

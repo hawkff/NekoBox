@@ -43,7 +43,7 @@ internal fun matchSettings(entries: List<SettingsSearchEntry>, query: String, lo
 }
 
 /**
- * The hub rows, Split tunneling, Routing and Local API among them, then each page's settings, named as the Settings files
+ * The hub rows, including Split tunneling and Local API, then each page's settings, named as the Settings files
  * name them in the app's language. Every registered page is searched, on the hub or not. Settings this device lacks are
  * left out, as their pages leave them out. The rows that open a screen of their own are found by their rows only, Split
  * tunneling too, though its file is Routing options'.
@@ -51,7 +51,7 @@ internal fun matchSettings(entries: List<SettingsSearchEntry>, query: String, lo
 internal fun readSettingsSearchEntries(context: Context): List<SettingsSearchEntry> {
     val pages = SettingsPages.registered(context)
     val leftOut = SettingsPages.unavailableKeys() + SettingsPages.screenRows(context).map { it.key }
-    // The hub's rows in its order, so Routing comes before its options, then the pages off the hub.
+    // Include Routing in search even though it opens from the drawer.
     val rows = SettingsPages.hubRows(context) + pages.filterNot { it.visible }
     return rows.map { SettingsSearchEntry(it.key!!, it.title, null, it.title, it.summary) } +
         pages.flatMap { page ->
