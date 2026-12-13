@@ -29,5 +29,5 @@
     <string name="dns_sources_reason_modifier">Неподдерживаемые модификаторы: %1$d</string>
     <string name="dns_sources_reason_length">Слишком длинные строки: %1$d</string>
     <string name="dns_sources_reason_disabled">Отключённые правила: %1$d</string>
-    <string name="dns_sources_reason_pattern">Неподдерживаемые шаблоны: %1$d</string>
+    <string name="dns_sources_reason_pattern">Неподдерживаемые шаблоны или превышен лимит правил: %1$d</string>
 </resources>

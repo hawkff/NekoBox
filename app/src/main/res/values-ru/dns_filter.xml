@@ -28,7 +28,7 @@
     <string name="dns_filter_conflict">Домен %1$s также разрешён. Оставьте его только в одном поле.</string>
     <string name="dns_filter_check">Проверить домен</string>
     <string name="dns_filter_check_hint">Проверка сохранённых правил без DNS-запроса.</string>
-    <string name="dns_filter_check_scope">Проверка сохранённых правил без DNS-запроса. Для проверки псевдонима укажите его имя и выберите CNAME.</string>
+    <string name="dns_filter_check_scope">Проверка сохранённых правил без DNS-запроса. Вариант CNAME проверяет целевое имя, но не показывает, проверяет ли фильтр псевдонимы сейчас.</string>
     <string name="dns_filter_domain">Домен</string>
     <string name="dns_filter_invalid_domain">Введите имя без звёздочки, URL и порта.</string>
     <string name="dns_filter_check_failure">Не удалось проверить имя. Убедитесь, что фильтрация включена и списки доступны.</string>
@@ -56,7 +56,7 @@
     <string name="dns_filter_failure_title">Не удалось изменить список</string>
     <string name="dns_filter_list_failure">Проверьте файл или HTTPS-адрес и повторите попытку.</string>
     <string name="dns_filter_pick">Выбрать файл</string>
-    <string name="dns_filter_syntax">Используйте домены, записи hosts или правила вида ||ad*.example.org^$dnstype=A|AAAA. Поддерживаются @@, $important и $badfilter. Причины пропуска видны в сведениях о списке.</string>
+    <string name="dns_filter_syntax">Используйте домены, записи hosts или правила вида ||ad*.example.org^$dnstype=A|AAAA. Поддерживаются @@, $important и $badfilter. В сведениях о списке пропущенные правила сгруппированы по категориям.</string>
     <string name="dns_filter_name">Название списка</string>
     <string name="dns_filter_url">HTTPS-адрес</string>
     <string name="dns_filter_invalid_url">Укажите HTTPS-адрес без логина и фрагмента.</string>

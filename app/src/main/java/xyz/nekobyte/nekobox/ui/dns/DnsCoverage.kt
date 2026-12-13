@@ -261,13 +261,12 @@ private fun CoverageCheck(state: BaseService.State, vpn: Boolean, coverage: Cove
 private fun ResolverCheck(service: INekoBoxService, network: Network?) {
     val scope = rememberCoroutineScope()
     var checking by remember(service, network) { mutableStateOf(false) }
-    var result by remember(service, network) { mutableStateOf<String?>(null) }
+    var result by remember(service, network) { mutableStateOf<Pair<Int, Int>?>(null) }
     val secondary by remember { DataStore.configurationStore.flow(DnsSettings.SECONDARY) { DnsSettings.secondary } }.collectAsState(DnsSettings.secondary)
-    val context = androidx.compose.ui.platform.LocalContext.current
     Heading(R.string.dns_resolver_check)
     Note(R.string.dns_resolver_check_hint)
     for (backup in if (secondary == null) listOf(false) else listOf(false, true)) {
-        val label = stringResource(if (backup) R.string.dns_secondary else R.string.dns_screen_standalone)
+        val label = if (backup) R.string.dns_secondary else R.string.dns_screen_standalone
         TextButton(
             {
                 checking = true
@@ -275,16 +274,16 @@ private fun ResolverCheck(service: INekoBoxService, network: Network?) {
                 scope.launch {
                     try {
                         val ok = withContext(Dispatchers.IO) { runCatching { service.checkEncryptedResolver(backup) }.getOrDefault(false) }
-                        result = context.getString(if (ok) R.string.dns_resolver_ok else R.string.dns_resolver_failure, label)
+                        result = (if (ok) R.string.dns_resolver_ok else R.string.dns_resolver_failure) to label
                     } finally {
                         checking = false
                     }
                 }
             },
             enabled = !checking,
-        ) { Text(stringResource(R.string.dns_resolver_test, label)) }
+        ) { Text(stringResource(R.string.dns_resolver_test, stringResource(label))) }
     }
-    val message = if (checking) stringResource(R.string.check_running) else result
+    val message = if (checking) stringResource(R.string.check_running) else result?.let { (status, label) -> stringResource(status, stringResource(label)) }
     if (message != null) Text(message, Modifier.semantics { liveRegion = LiveRegionMode.Polite }, style = MaterialTheme.typography.bodyMedium)
 }
 

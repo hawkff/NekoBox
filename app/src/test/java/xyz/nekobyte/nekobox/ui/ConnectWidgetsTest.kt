@@ -174,6 +174,17 @@ class ConnectWidgetsTest {
     }
 
     @Test
+    fun filteredConnectionKeepsTheProfileNameOnTheNarrowestTextWidget() {
+        val id = place()
+        val sizes = arrayListOf(SizeF(WIDGET_LINES_MIN_WIDTH, 94f))
+        AppWidgetManager.getInstance(context).updateAppWidgetOptions(id, Bundle().apply { putParcelableArrayList(AppWidgetManager.OPTION_APPWIDGET_SIZES, sizes) })
+        ConnectWidgets.askService = { ServiceAnswer(service, State.Connected, -1L, null, filtered = true) }
+        runBlocking { ConnectWidgets.refresh(context).join() }
+        assertEquals("Tokyo 004", text(id, R.id.widget_profile))
+        assertEquals("VPN + DNS", text(id, R.id.widget_state))
+    }
+
+    @Test
     fun aServiceWhoseProcessEndsUnseenIsShownOff() {
         val id = place()
         val bound = mutableListOf<ComponentName?>()

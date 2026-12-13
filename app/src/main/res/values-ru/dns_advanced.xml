@@ -5,7 +5,7 @@
     <string name="dns_app_rules">Правила приложений</string>
     <string name="dns_app_rules_hint">Приложений с правилами: %1$d. Эти правила важнее личных правил и списков. Для приложений в исключениях фильтрация отключена.</string>
     <string name="dns_app_uid_hint">Приложения с одним UID используют общие правила. Для одного и того же имени приоритет у запрета. Для запросов без известного UID действуют общие правила.</string>
-    <string name="dns_app_unavailable">Не установлено · Изменить правила</string>
+    <string name="dns_app_unavailable">Недоступно · Изменить правила</string>
     <string name="dns_app_allow">Разрешено правилом приложения</string>
     <string name="dns_app_deny">Заблокировано правилом приложения</string>
     <string name="dns_reserved">Локальное имя или запись hosts</string>

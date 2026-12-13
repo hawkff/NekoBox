@@ -1125,7 +1125,7 @@ class BaseService {
                     data.stopGate.holdTun = false
                     data.retryDelayMs = KILL_SWITCH_RETRY_INITIAL_MS
                     data.changeState(State.Connected)
-                    if (data.dns.filtered) data.notification?.postDnsConnected(data.binder.profileName)
+                    if (data.dns.filtered) data.notification?.postNotificationTitle(data.binder.profileName)
                     // Even with spoofing off, a simulated location a killed process left behind brings up
                     // the notice that asks to remove it in the app.
                     if (proxy != null) (data.locationSpoofing ?: LocationSpoofing(this@Interface).also { data.locationSpoofing = it }).start(proxy)

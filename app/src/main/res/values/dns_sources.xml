@@ -29,5 +29,5 @@
     <string name="dns_sources_reason_modifier">Unsupported modifiers: %1$d</string>
     <string name="dns_sources_reason_length">Lines too long: %1$d</string>
     <string name="dns_sources_reason_disabled">Disabled rules: %1$d</string>
-    <string name="dns_sources_reason_pattern">Unsupported patterns: %1$d</string>
+    <string name="dns_sources_reason_pattern">Unsupported patterns or rules over the limit: %1$d</string>
 </resources>
