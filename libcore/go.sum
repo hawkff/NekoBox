@@ -229,8 +229,8 @@ github.com/nyaakuza/sing-vmess v0.2.8-mod.5 h1:RkWoAbL8F2bmrNEZXq5gkQE+UYyV2tkbR
 github.com/nyaakuza/sing-vmess v0.2.8-mod.5/go.mod h1:P11scgTxMxVVQ8dlM27yNm3Cro40mD0+gHbnqrNGDuY=
 github.com/nyaakuza/tailscale v1.102.1-sing-box-1.14-mod.5.0.20261028194817-175451e9604b h1:CGe8CQkl3PvmPVolZ58RYp7/qEUdVP04q0cCDn03Ao0=
 github.com/nyaakuza/tailscale v1.102.1-sing-box-1.14-mod.5.0.20261028194817-175451e9604b/go.mod h1:WLUSOPmTcf7VN9gLCe01qUSIvD+/cKC177neENyZPkI=
-github.com/nyaakuza/wireguard-go v0.0.8-0.20261213003138-1486081e77c8 h1:LrCCgdkjACBhYoS41B9fBxHlLF+cX88Q8TbQxnRyjxo=
-github.com/nyaakuza/wireguard-go v0.0.8-0.20261213003138-1486081e77c8/go.mod h1:er10sELpmzLXq7S7Pbc1Zsbyapcr+/gxNAHKTo6fzVA=
+github.com/nyaakuza/wireguard-go v0.0.8-0.20261213042248-6a2aa32fbef7 h1:lM87N2gqBdSRZJNigNgorFj5SvdCWMs/W8PYbL1Wov8=
+github.com/nyaakuza/wireguard-go v0.0.8-0.20261213042248-6a2aa32fbef7/go.mod h1:er10sELpmzLXq7S7Pbc1Zsbyapcr+/gxNAHKTo6fzVA=
 github.com/oschwald/maxminddb-golang v1.13.1 h1:G3wwjdN9JmIK2o/ermkHM+98oX5fS+k5MbwsmL4MRQE=
 github.com/oschwald/maxminddb-golang v1.13.1/go.mod h1:K4pgV9N/GcK694KSTmVSDTODk4IsCNThNdTmnaBZ/F8=
 github.com/pires/go-proxyproto v0.8.1 h1:9KEixbdJfhrbtjpz/ZwCdWDD2Xem0NZ38qMYaASJgp0=
