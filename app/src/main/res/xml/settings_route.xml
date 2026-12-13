@@ -71,8 +71,8 @@
         <EditTextPreference
             app:defaultValue="0"
             app:icon="@drawable/ic_shutter_speed"
+            app:dialogMessage="@string/ruleset_update_interval_summary"
             app:key="rulesUpdateInterval"
-            app:summary="@string/ruleset_update_interval_summary"
             app:title="@string/ruleset_update_interval" />
     </PreferenceCategory>
 </PreferenceScreen>

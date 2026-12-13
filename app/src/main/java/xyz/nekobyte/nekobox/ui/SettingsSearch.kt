@@ -48,11 +48,14 @@ internal fun matchSettings(entries: List<SettingsSearchEntry>, query: String, lo
  * left out, as their pages leave them out. The rows that open a screen of their own are found by their rows only, Split
  * tunneling too, though its file is Routing options'.
  */
-internal fun readSettingsSearchEntries(context: Context): List<SettingsSearchEntry> {
-    val pages = SettingsPages.registered(context)
-    val leftOut = SettingsPages.unavailableKeys() + SettingsPages.screenRows(context).map { it.key }
+internal fun readSettingsSearchEntries(
+    context: Context,
+    pages: List<SettingItem> = SettingsPages.registered(context),
+    hub: List<SettingItem> = SettingsPages.hubRows(context, pages.filter { it.visible }),
+): List<SettingsSearchEntry> {
+    val leftOut = SettingsPages.unavailableKeys() + hub.mapNotNull { it.key }
     // Include Routing in search even though it opens from the drawer.
-    val rows = SettingsPages.hubRows(context) + pages.filterNot { it.visible }
+    val rows = hub + pages.filterNot { it.visible }
     return rows.map { SettingsSearchEntry(it.key!!, it.title, null, it.title, it.summary) } +
         pages.flatMap { page ->
             // Only keyed rows: a result scrolls to its key. Categories have none; their settings match by their own titles.

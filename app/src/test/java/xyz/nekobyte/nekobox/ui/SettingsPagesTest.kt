@@ -45,6 +45,7 @@ class SettingsPagesTest {
     fun splitTunnelingFindsItsRowFirstAndRoutingOptionsTheirPage() {
         assertEquals(Key.PROXY_APPS, find("split tunneling", Locale.ENGLISH).first())
         assertEquals(ROUTING_OPTIONS, find("routing options", Locale.ENGLISH).first())
+        assertEquals(Key.BYPASS_LAN, find("bypass lan", Locale.ENGLISH).first())
     }
 
     @Test
