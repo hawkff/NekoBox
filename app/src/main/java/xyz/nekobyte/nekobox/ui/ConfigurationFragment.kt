@@ -874,6 +874,8 @@ open class ConfigurationFragment @JvmOverloads constructor(
     /** Whether the first group is on screen, with no group to its left. */
     val atFirstGroup get() = shownTab == 0
 
+    internal override val canSwipeOpenDrawer get() = !select && !searchOpen && (tabs.isEmpty() || atFirstGroup)
+
     /** Closes the search if it is open; false when it was not. */
     fun closeSearch(): Boolean {
         if (search.query == null) return false

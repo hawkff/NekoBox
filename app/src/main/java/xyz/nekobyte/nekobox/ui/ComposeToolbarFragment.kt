@@ -96,6 +96,9 @@ abstract class ComposeToolbarFragment : Fragment() {
     /** Whether the shell pushed this screen on another (Destination.parent): its bar's button goes back up. */
     val pushed get() = arguments?.getBoolean(PUSHED) == true
 
+    /** A swipe toward the end opens the drawer unless the screen has an earlier tab to show. */
+    internal open val canSwipeOpenDrawer get() = true
+
     /** Whether this screen stays, hidden and paused, while another shows, so coming back to it is instant. */
     open val keepsAlive get() = false
 

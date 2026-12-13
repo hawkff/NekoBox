@@ -16,6 +16,8 @@ import androidx.compose.animation.scaleIn
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
@@ -52,6 +54,8 @@ import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.rememberNestedScrollInteropConnection
@@ -81,6 +85,7 @@ import xyz.nekobyte.nekobox.ui.compose.LocalGlassHost
 import xyz.nekobyte.nekobox.ui.compose.glassSheet
 import xyz.nekobyte.nekobox.ui.compose.rememberGlassHost
 import xyz.nekobyte.nekobox.widget.glass.Glass
+import kotlin.math.abs
 
 /** What Back does, the first that applies: close the drawer, undo the screen's own state, pop the back stack, leave. */
 enum class BackStep { DRAWER, SCREEN, POP, LEAVE }
@@ -142,8 +147,7 @@ internal fun MainShell(shell: MainActivity, content: @Composable () -> Unit) {
             }
         },
         drawerState = drawer,
-        // Sideways swipes over the screens stay theirs (group pages, rows): the drawer opens by its button, Home's wide
-        // swipe and the keys, and a swipe closes it.
+        // Material handles closing. Opening must share horizontal drags with the pager and removable rows.
         gesturesEnabled = drawer.isOpen,
     ) {
         // Scrolls in the screens slide the stats bar away and back.
@@ -156,9 +160,39 @@ internal fun MainShell(shell: MainActivity, content: @Composable () -> Unit) {
                 }
             }
         }
-        Box(Modifier.fillMaxSize()) {
+        Box(Modifier.fillMaxSize().swipeOpenDrawer(shell, LocalLayoutDirection.current)) {
             Box(Modifier.fillMaxSize().nestedScroll(scrolls)) { CompositionLocalProvider(LocalGlassHost provides glass, content = content) }
             BottomRoom(room, glass, shell::connectOrStop, Modifier.align(Alignment.BottomCenter))
+        }
+    }
+}
+
+// Claim an opening swipe before the pager stretches. Decide at down so reaching the first page
+// during a swipe never also opens the drawer.
+private fun Modifier.swipeOpenDrawer(shell: MainActivity, direction: LayoutDirection) = pointerInput(shell, direction) {
+    val sign = if (direction == LayoutDirection.Rtl) -1f else 1f
+    awaitEachGesture {
+        val down = awaitFirstDown(pass = PointerEventPass.Initial)
+        val screen = shell.currentScreen() ?: return@awaitEachGesture
+        if (!screen.canSwipeOpenDrawer || !shell.drawerState.isClosed || shell.drawerState.isAnimationRunning) return@awaitEachGesture
+        val distance = minOf(64.dp.toPx(), size.width * 0.2f)
+        var dragging = false
+        while (true) {
+            val change = awaitPointerEvent(PointerEventPass.Initial).changes.singleOrNull() ?: return@awaitEachGesture
+            if (change.id != down.id || change.isConsumed) return@awaitEachGesture
+            val delta = change.position - down.position
+            val dx = delta.x * sign
+            if (!dragging) {
+                if (!change.pressed || change.uptimeMillis - down.uptimeMillis >= viewConfiguration.longPressTimeoutMillis) return@awaitEachGesture
+                if (delta.getDistance() <= viewConfiguration.touchSlop) continue
+                if (dx <= abs(delta.y)) return@awaitEachGesture
+                dragging = true
+            }
+            change.consume()
+            if (!change.pressed) {
+                if (dx >= distance && dx > abs(delta.y) && shell.currentScreen() === screen && screen.canSwipeOpenDrawer) shell.openDrawer()
+                break
+            }
         }
     }
 }
