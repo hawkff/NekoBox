@@ -688,6 +688,9 @@ half4 band(float2 coord) {
 }
 
 half4 main(float2 coord) {
+    // Sampling the layer inside the pane loop can streak the whole screen on SwiftShader.
+    float2 at = coord;
+    float cover = 0.0;
     for (int i = 0; i < 8; i++) {
         if (i >= paneCount) break;
         float2 halfSize = paneBox[i].zw;
@@ -699,16 +702,16 @@ half4 main(float2 coord) {
         float sd = sdRoundedRect(centered, halfSize, radius);
         if (sd >= 0.5) continue;
         float height = paneLens[i].x;
-        float2 at = coord;
         if (-sd < height) {
             float d = circleMap(1.0 + min(sd, 0.0) / height) * paneLens[i].y;
             float gradRadius = min(radius * 1.5, min(halfSize.x, halfSize.y));
             at = coord + d * normalize(gradSdRoundedRect(centered, halfSize, gradRadius));
         }
-        half4 bent = content.eval(at);
-        float cover = clamp(0.5 - sd, 0.0, 1.0);
-        return cover < 1.0 ? mix(band(coord), bent, half(cover)) : bent;
+        cover = clamp(0.5 - sd, 0.0, 1.0);
+        break;
     }
-    return band(coord);
+    if (cover <= 0.0) return band(coord);
+    half4 bent = content.eval(at);
+    return cover < 1.0 ? mix(band(coord), bent, half(cover)) : bent;
 }
 """
