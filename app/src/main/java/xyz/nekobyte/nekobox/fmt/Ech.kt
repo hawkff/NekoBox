@@ -29,6 +29,9 @@ private const val ECH_CONFIGS_END = "-----END ECH CONFIGS-----"
 private const val ECH_CONFIG_VERSION = 0xFE0D
 private const val MAX_ECH_CONFIG_BASE64_LENGTH = 87_384
 
+// Decode form spaces only in the PEM armor. Plus signs in the payload are Base64.
+internal fun echLinkValue(raw: String) = if (raw.startsWith("-----BEGIN+ECH+CONFIGS-----")) raw.replace("+ECH+CONFIGS-----", " ECH CONFIGS-----") else raw
+
 /** Share links use standard base64; sing-box expects an ECH CONFIGS PEM block. */
 internal fun canonicalEchConfig(config: String?): String {
     val trimmed = requireNotNull(config) {
@@ -36,11 +39,12 @@ internal fun canonicalEchConfig(config: String?): String {
     }.trim()
     require(trimmed.isNotEmpty()) { "ECH config is required when ECH is enabled" }
 
-    val payload = if (trimmed.startsWith(ECH_CONFIGS_BEGIN)) {
-        require(trimmed.endsWith(ECH_CONFIGS_END)) {
+    val normalized = echLinkValue(trimmed)
+    val payload = if (normalized.startsWith(ECH_CONFIGS_BEGIN)) {
+        require(normalized.endsWith(ECH_CONFIGS_END)) {
             "Invalid ECH config: incomplete ECH CONFIGS PEM block"
         }
-        trimmed.removePrefix(ECH_CONFIGS_BEGIN).removeSuffix(ECH_CONFIGS_END)
+        normalized.removePrefix(ECH_CONFIGS_BEGIN).removeSuffix(ECH_CONFIGS_END)
     } else {
         require(!trimmed.contains("-----BEGIN") && !trimmed.contains("-----END")) {
             "Invalid ECH config: expected base64 or an ECH CONFIGS PEM block"

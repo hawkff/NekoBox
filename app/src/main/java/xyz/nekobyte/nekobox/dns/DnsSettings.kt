@@ -53,7 +53,7 @@ internal object DnsSettings {
         return store.putStringsIf(expected, mapOf(Key.SERVICE_MODE to target))
     }
 
-    private fun resolver(key: String) = store.getString(key)?.let { raw ->
+    fun decodeEndpoint(value: String?) = value?.let { raw ->
         runCatching { JSONObject(raw).let { DnsEndpoint(it.getString("url"), it.getString("bootstrap")) } }.getOrNull()
     }
 
@@ -63,7 +63,7 @@ internal object DnsSettings {
     }
 
     var endpoint: DnsEndpoint?
-        get() = resolver(ENDPOINT)
+        get() = decodeEndpoint(store.getString(ENDPOINT))
         set(value) {
             val raw = value?.encode()
             if (value == null || value == secondary) {
@@ -74,7 +74,7 @@ internal object DnsSettings {
         }
 
     var secondary: DnsEndpoint?
-        get() = resolver(SECONDARY)
+        get() = decodeEndpoint(store.getString(SECONDARY))
         set(value) {
             require(value == null || value != endpoint)
             store.putString(SECONDARY, value?.encode())

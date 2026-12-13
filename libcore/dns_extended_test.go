@@ -54,6 +54,17 @@ func TestDNSExtendedMatch(t *testing.T) {
 	}
 }
 
+func TestDNSEscapedSlash(t *testing.T) {
+	const pattern = `/^ads\.test$|a\/b/`
+	list, _ := compileDNSListFixture(t, pattern+"$dnstype=A")
+	if rank, matched := list.matchQuery("ads.test", dns.TypeA); rank != dnsBlock || matched != pattern {
+		t.Fatal(rank, matched)
+	}
+	if rank, _ := list.matchQuery("ads.test", dns.TypeAAAA); rank != 0 {
+		t.Fatal("lost type restriction")
+	}
+}
+
 func TestDNSPublisherEndAnchorsAndPartialNames(t *testing.T) {
 	list, counts := compileDNSListFixture(t, `||provider.test^
 @@||mail.provider.test^|
@@ -191,6 +202,35 @@ func TestDNSRewriteRecords(t *testing.T) {
 		if _, code, answers, ok := list.rewriteQuery(name, dns.TypeAAAA); !ok || code != want || len(answers) != 0 {
 			t.Fatal(name, code, answers, ok)
 		}
+	}
+}
+
+func TestDNSServiceRewrites(t *testing.T) {
+	list, counts := compileDNSListFixture(t, `||disabled.test^$dnsrewrite=NOERROR;HTTPS;0 .
+||records.test^$dnsrewrite=NOERROR;HTTPS;1 . alpn=h2 port=443 ech=AQIDBA==
+@@||skip.records.test^$dnsrewrite=NOERROR;HTTPS;1 . ech=AQIDBA== port=443 alpn=h2
+||records.test^$dnsrewrite=NOERROR;SVCB;1 . key65400=a=b,important
+||invalid.test^$dnsrewrite=NOERROR;HTTPS;0 . alpn=h2`)
+	if !strings.Contains(counts, `"accepted":4,"ignored":1`) {
+		t.Fatal(counts)
+	}
+	list.rewriteEnabled = true
+	for _, tc := range []struct {
+		name string
+		typ  uint16
+		want string
+	}{
+		{"disabled.test", dns.TypeHTTPS, "0 ."},
+		{"records.test", dns.TypeHTTPS, "AQIDBA=="},
+		{"records.test", dns.TypeSVCB, "a=b"},
+	} {
+		_, _, answers, ok := list.rewriteQuery(tc.name, tc.typ)
+		if !ok || len(answers) != 1 || !strings.Contains(answers[0].String(), tc.want) {
+			t.Fatal(tc, answers)
+		}
+	}
+	if _, _, _, ok := list.rewriteQuery("skip.records.test", dns.TypeHTTPS); ok {
+		t.Fatal("missed reordered exception")
 	}
 }
 

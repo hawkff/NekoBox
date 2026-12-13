@@ -43,14 +43,11 @@ import xyz.nekobyte.nekobox.ui.compose.NekoDialog
 import xyz.nekobyte.nekobox.ui.compose.SettingRow
 
 private class EchSelection(val role: DnsEchRole, val saved: Map<String, String?>) {
-    private val endpoint = when (role) {
-        DnsEchRole.PRIMARY -> DnsSettings.endpoint
-        DnsEchRole.SECONDARY -> DnsSettings.secondary
-        else -> null
-    }
+    private val resolver = saved[role.resolverKey]
+    private val endpoint = if (role.local) DnsSettings.decodeEndpoint(resolver) else null
     val url = when (role) {
-        DnsEchRole.REMOTE -> firstResolver(DataStore.remoteDns)
-        DnsEchRole.DIRECT -> firstResolver(DataStore.directDns)
+        DnsEchRole.REMOTE -> firstResolver(resolver ?: DataStore.DEFAULT_REMOTE_DNS)
+        DnsEchRole.DIRECT -> firstResolver(resolver ?: DataStore.DEFAULT_DIRECT_DNS)
         else -> endpoint?.url
     }.orEmpty()
     val name = DnsResolverEch.serverName(url)

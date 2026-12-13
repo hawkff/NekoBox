@@ -58,6 +58,7 @@ func TestSiteEchReachableBindings(t *testing.T) {
 		`end.example.com. 40 IN HTTPS 2 . ech=AAE=`,
 		`end.example.com. 40 IN HTTPS 1 . ech=AQIDBA==`,
 		`example.com. 10 IN CNAME hop.example.com.`,
+		`hop.example.com. 20 IN HTTPS 1 . ech=YWJj`,
 		`hop.example.com. 20 IN HTTPS 0 end.example.com.`,
 	)
 	got := siteEchReply(t, r, msg)

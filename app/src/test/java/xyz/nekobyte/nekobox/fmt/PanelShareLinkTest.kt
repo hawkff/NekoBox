@@ -201,6 +201,7 @@ class PanelShareLinkTest {
             val settings = JSONObject().put("address", "192.0.2.1").put("port", 443).put("id", UUID).put("password", "pw")
             val tls = JSONObject().put("echConfigList", value).put("serverName", "inner.example")
             val stream = JSONObject().put("security", "tls").put("tlsSettings", tls)
+                .put("realitySettings", JSONObject().put("echConfigList", "inactive"))
             val outbound = JSONObject().put("protocol", protocol).put("settings", settings).put("streamSettings", stream)
             val bean = XrayOutbound.parse(outbound, "node", emptyList(), ImportReport()).applyDefaultValues() as StandardV2RayBean
             val copy = parseProxies(ProxyEntity().putBean(bean).toStdLink()).single() as StandardV2RayBean

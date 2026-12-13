@@ -184,6 +184,10 @@ class DnsSourcesTest {
         assertFalse(copy.rewrites)
         assertTrue(DnsSources.read().single { it.id == shown.id }.rewrites)
         DnsSources.remove(copy.id)
+        install(allowed.id, "refreshed")
+        val refreshed = source
+        DnsSources.setRewrites(allowed, false)
+        assertEquals(refreshed.copy(rewrites = false), source)
         DnsSources.remove(allowed.id)
         install(content = "second")
         assertFalse(source.rewrites)

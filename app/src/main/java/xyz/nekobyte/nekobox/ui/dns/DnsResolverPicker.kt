@@ -116,7 +116,7 @@ internal fun DnsResolverPicker(row: SettingItem, presets: List<DnsPreset>, onDis
     val standalone = current.bootstrap != null
     val secondary = row.key == DnsSettings.SECONDARY
     var editing by rememberSaveable { mutableStateOf(false) }
-    var query by remember { mutableStateOf("") }
+    var query by retain { mutableStateOf("") }
     var pending by remember { mutableStateOf<DnsPreset?>(null) }
     val primary = if (secondary) DnsSettings.endpoint else null
     fun saveSecondary(endpoint: DnsEndpoint?) {

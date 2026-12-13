@@ -217,7 +217,8 @@ class DnsFilterDeviceTest {
     fun onlyTrustedSourcesCanSupplyAnswersAndAdvertiseEch() {
         assumeTrue(Build.MODEL.startsWith("sdk_gphone") && Build.VERSION.SDK_INT >= 29)
         assumeTrue(DataStore.selectedProxy == 0L && DnsSettings.mode == DnsMode.PROFILE && !DnsSettings.enabled && !DnsSettings.history)
-        assumeTrue(DnsSettings.endpoint == null && DnsSources.read().isEmpty())
+        assumeTrue(DnsSettings.endpoint == null && DnsSettings.secondary == null && DnsSources.read().isEmpty())
+        assumeTrue(DnsSettings.allow.isBlank() && DnsSettings.deny.isBlank() && DnsSettings.apps.isBlank() && DnsSettings.appRules().isEmpty())
         val ask = DataStore.askForBackgroundUse
         val mode = DataStore.serviceMode
         val config = "AEb+DQBCAAAgACAHo3y8FCCTyLdV3BsQ6Gy0JjdK0WqoU+0L38CyuG0cfAAMAAEAAQABAAIAAQADAAtleGFtcGxlLmNvbQAA"

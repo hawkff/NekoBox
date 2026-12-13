@@ -26,6 +26,7 @@ type dnsExtended struct {
 
 type dnsExtendedLine struct {
 	text     string
+	matcher  string
 	response *dnsRewriteResponse
 }
 
@@ -84,10 +85,26 @@ func dnsRegexpCost(re *syntax.Regexp) int {
 	return cost
 }
 
+func dnsRegexEnd(body string) int {
+	for i := 0; i < len(body); i++ {
+		switch body[i] {
+		case '\\':
+			i++
+		case '/':
+			return i
+		}
+	}
+	return -1
+}
+
 func dnsExtendedPattern(text string) (pattern, options string, cost int) {
 	if body, regex := strings.CutPrefix(text, "/"); regex {
-		body, tail, found := strings.Cut(body, "/")
-		if !found || body == "" || len(body) > dnsRegexpLimit || strings.Contains(body, `\p`) || strings.Contains(body, `\P`) {
+		end := dnsRegexEnd(body)
+		if end <= 0 || end > dnsRegexpLimit {
+			return "", "", 0
+		}
+		body, tail := body[:end], body[end+1:]
+		if strings.Contains(body, `\p`) || strings.Contains(body, `\P`) {
 			return "", "", 0
 		}
 		if tail != "" {
@@ -95,6 +112,7 @@ func dnsExtendedPattern(text string) (pattern, options string, cost int) {
 			if strings.HasSuffix(tail, "/") {
 				return "", "", 0
 			}
+			var found bool
 			options, found = strings.CutPrefix(tail, "$")
 			if !found || options == "" {
 				return "", "", 0
@@ -224,12 +242,13 @@ func (b *dnsExtendedBuilder) add(line string) (reason string, err error) {
 	if len(text) > dnsExtendedLineBytes {
 		return "length", nil
 	}
-	r, parseErr := rules.NewRule(text, 1)
+	matcher := strings.TrimSuffix(text, suffix) + dnsMatcherSuffix(suffix)
+	r, parseErr := rules.NewRule(matcher, 1)
 	nr, ok := r.(*rules.NetworkRule)
-	if parseErr != nil || !ok || nr.Text() != text || !nr.IsHostLevelNetworkRule() || nr.IsRegexRule() != (cost > 0) {
+	if parseErr != nil || !ok || nr.Text() != matcher || !nr.IsHostLevelNetworkRule() || nr.IsRegexRule() != (cost > 0) {
 		return "modifier", nil
 	}
-	entry := dnsExtendedLine{text: text}
+	entry := dnsExtendedLine{text: text, matcher: matcher}
 	if nr.DNSRewrite != nil {
 		entry.response = dnsRewriteFromRule(nr.DNSRewrite, suffix)
 		if entry.response == nil {
@@ -311,7 +330,7 @@ func readDNSExtended(data []byte, remaining int) (extended *dnsExtended, err err
 	extended = &dnsExtended{}
 	var normal, rewrites []string
 	for _, entry := range b.lines {
-		text := entry.text
+		text := entry.matcher
 		// Disable urlfilter's heuristic literal shortcut for regexes: a
 		// literal from one branch of an alternation need not occur in another.
 		if strings.HasPrefix(text, "/") || strings.HasPrefix(text, "@@/") {
@@ -355,8 +374,10 @@ func dnsExtendedEngine(lines []string) (*urlfilter.DNSEngine, error) {
 func dnsMatchedPattern(rule *rules.NetworkRule) string {
 	text := strings.TrimPrefix(rule.Text(), "@@")
 	if body, regex := strings.CutPrefix(text, "/(?i)"); regex {
-		pattern, _, _ := strings.Cut(body, "/")
-		return "/" + pattern + "/"
+		if end := dnsRegexEnd(body); end >= 0 {
+			return "/" + body[:end+1]
+		}
+		return ""
 	}
 	pattern, _, _ := strings.Cut(text, "$")
 	return pattern

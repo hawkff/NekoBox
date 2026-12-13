@@ -215,22 +215,34 @@ internal object DnsSources {
         }
     }
 
-    private suspend fun commit(old: DnsSource?, next: DnsSource?, apply: Boolean) {
+    private suspend fun commit(old: DnsSource?, next: DnsSource?, apply: Boolean, revoke: Boolean = false) {
         currentCoroutineContext().ensureActive()
         withContext(NonCancellable) {
             val source = old ?: requireNotNull(next)
+            var reload = apply
             val saved = store.updateStringDurable(DnsSettings.SOURCES) { raw ->
                 val sources = decode(raw).toMutableList()
-                if (sources.firstOrNull { it.id == source.id } != old) return@updateStringDurable null
+                val index = sources.indexOfFirst { it.id == source.id }
+                val current = sources.getOrNull(index)
                 when {
+                    // Revocation applies to this source even if a refresh replaced its snapshot.
+                    revoke && current != null -> {
+                        reload = current.enabled && current.rewrites
+                        sources[index] = current.copy(rewrites = false)
+                    }
+
+                    current != old -> return@updateStringDurable null
+
                     next == null -> sources.remove(source)
+
                     old == null -> sources.add(next)
-                    else -> sources[sources.indexOf(old)] = next
+
+                    else -> sources[index] = next
                 }
                 encode(sources)
             }
             check(saved)
-            if (apply && DataStore.serviceMode == Key.MODE_VPN && (DnsSettings.local || DnsSettings.enabled)) DnsSettings.changed()
+            if (reload && DataStore.serviceMode == Key.MODE_VPN && (DnsSettings.local || DnsSettings.enabled)) DnsSettings.changed()
             if (old?.enabled != next?.enabled && source.url.isNotEmpty()) schedule()
         }
     }
@@ -389,7 +401,7 @@ internal object DnsSources {
     // Compare the exact source shown for confirmation, even if an update finished while the dialog was open.
     suspend fun setRewrites(source: DnsSource, allow: Boolean) = edit {
         if (allow) check(source.supportsRewrites && source.valid(source.digest))
-        commit(source, source.copy(rewrites = allow), source.enabled)
+        commit(source, source.copy(rewrites = allow), source.enabled, revoke = !allow)
     }
 
     suspend fun remove(id: String) = edit {

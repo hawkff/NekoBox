@@ -57,13 +57,15 @@ internal object XrayOutbound {
         }
         return parseProtocol(outbound, settings, stream, name).also { bean ->
             if (outbound.optString("protocol") != "hysteria") {
-                val tls = stream.optJSONObject("tlsSettings")
-                fun ech(settings: JSONObject?) = settings?.takeUnless { it.isNull("echConfigList") }?.optString("echConfigList")?.takeIf { it.isNotEmpty() }
-                val realityEch = ech(stream.optJSONObject("realitySettings"))
-                val value = realityEch ?: ech(tls)
-                if (value != null) {
+                val security = security(stream)
+                val active = when (security) {
+                    "tls" -> stream.optJSONObject("tlsSettings")
+                    "reality" -> stream.optJSONObject("realitySettings")
+                    else -> null
+                }
+                if (active != null && !active.isNull("echConfigList") && active.optString("echConfigList").isNotEmpty()) {
                     if (bean !is StandardV2RayBean) refuse("unsupported ECH")
-                    bean.applyEchParam(value, realityEch != null || security(stream) == "reality") { tls?.optString(it) }
+                    bean.applyEchParam(active.optString("echConfigList"), security == "reality") { active.optString(it) }
                 }
             }
             if (freedom?.optJSONObject("fragment") != null || stream !== streamSettings) {

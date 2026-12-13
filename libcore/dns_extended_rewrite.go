@@ -1,6 +1,7 @@
 package libcore
 
 import (
+	"encoding/base64"
 	"net/netip"
 	"slices"
 	"strings"
@@ -17,6 +18,30 @@ type dnsRewriteResponse struct {
 	key   string
 	rcode int
 	order int
+}
+
+// urlfilter splits service parameters on every '='. Encode values only in
+// its matcher; the snapshot and wire parser always use the original data.
+func dnsMatcherSuffix(suffix string) string {
+	prefix, value, found := strings.Cut(suffix, "dnsrewrite=")
+	if !found {
+		return suffix
+	}
+	value, rest, _ := strings.Cut(strings.ReplaceAll(value, `\,`, "\x00"), ",")
+	parts := strings.SplitN(value, ";", 3)
+	if len(parts) != 3 || !(strings.EqualFold(parts[1], "HTTPS") || strings.EqualFold(parts[1], "SVCB")) {
+		return suffix
+	}
+	fields := strings.Split(parts[2], " ")
+	for i := 2; i < len(fields); i++ {
+		if key, val, ok := strings.Cut(fields[i], "="); ok {
+			fields[i] = key + "=" + base64.RawURLEncoding.EncodeToString([]byte(val))
+		}
+	}
+	if rest != "" {
+		rest = "," + rest
+	}
+	return prefix + "dnsrewrite=" + parts[0] + ";" + parts[1] + ";" + strings.Join(fields, " ") + rest
 }
 
 func dnsRewriteFromRule(r *rules.DNSRewrite, suffix string) *dnsRewriteResponse {
@@ -72,7 +97,7 @@ func dnsRewriteFromRule(r *rules.DNSRewrite, suffix string) *dnsRewriteResponse 
 			// Validate parameter syntax with the wire library too. urlfilter
 			// accepts arbitrary keys and collapses duplicate parameters.
 			if strings.ContainsAny(data, ";()") || strings.Count(data, " ") != 1+len(v.Params) ||
-				v.Priority == 0 && (v.Target == "." || len(v.Params) != 0) {
+				v.Priority == 0 && len(v.Params) != 0 {
 				return nil
 			}
 			var err error
@@ -80,9 +105,21 @@ func dnsRewriteFromRule(r *rules.DNSRewrite, suffix string) *dnsRewriteResponse 
 			if err != nil || rr == nil {
 				return nil
 			}
-			if _, err := dns.PackRR(rr, make([]byte, 2*dnsExtendedLineBytes), 0, nil, false); err != nil {
+			switch record := rr.(type) {
+			case *dns.HTTPS:
+				record.Target = dns.CanonicalName(record.Target)
+			case *dns.SVCB:
+				record.Target = dns.CanonicalName(record.Target)
+			default:
 				return nil
 			}
+			// Packing orders service parameters by key, independent of presentation.
+			wire := make([]byte, 2*dnsExtendedLineBytes)
+			n, err := dns.PackRR(rr, wire, 0, nil, false)
+			if err != nil {
+				return nil
+			}
+			return &dnsRewriteResponse{rr: rr, key: string(wire[:n])}
 		}
 	}
 	if rr == nil {

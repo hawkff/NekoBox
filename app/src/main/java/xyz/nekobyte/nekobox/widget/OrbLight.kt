@@ -97,8 +97,10 @@ internal class OrbLight(context: Context) : View(context) {
 
         // First spill under the button, then around the corners. The moving center follows the stats bar.
         light.alpha = intensity.toInt()
-        canvas.withTranslation(cx, floorY) {
-            val spread = width * (0.12f + 0.6f * min(1f, front / 0.4f))
+        val spill = smooth(front / 0.4f)
+        val rim = min(cy + radius, floorY)
+        canvas.withTranslation(cx, rim + (floorY - rim) * spill) {
+            val spread = width * (0.12f + 0.6f * spill)
             withScale(spread, depth) { drawRect(-1f, -1f, 1f, 1f, light) }
         }
         val rise = smooth((front - 0.25f) / 0.3f)

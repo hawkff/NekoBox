@@ -29,6 +29,7 @@ import xyz.nekobyte.nekobox.proxy.anytls.buildSingBoxOutboundAnyTLSBean
 import xyz.nekobyte.nekobox.proxy.anytls.parseAnytls
 import xyz.nekobyte.nekobox.proxy.anytls.toUri
 import xyz.nekobyte.nekobox.ui.profile.TuicSettingsActivity
+import java.net.URLEncoder
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35], application = Application::class)
@@ -40,6 +41,9 @@ class AnyTlsTuicEchTest {
     @Test
     fun inlineConfigKeepsRawAndEscapedPlusAndBuildsPem() {
         val pem = listOf("-----BEGIN ECH CONFIGS-----", config, "-----END ECH CONFIGS-----")
+        val form = URLEncoder.encode(pem.joinToString("\n"), "UTF-8")
+        assertEquals(config, parseAnytls("$anyTls&ech=$form").echConfig)
+        assertEquals(config, parseTuic("$tuic&ech=$form").echConfig)
         val a = parseAnytls("$anyTls&ech=$config#node").applyDefaultValues()
         val t = parseTuic("$tuic&ech=$config#node").applyDefaultValues()
         assertEquals(config, a.echConfig)

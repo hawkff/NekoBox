@@ -13,6 +13,7 @@ import xyz.nekobyte.nekobox.SingBoxOptions.*
 import xyz.nekobyte.nekobox.database.DataStore
 import xyz.nekobyte.nekobox.fmt.AbstractBean
 import xyz.nekobyte.nekobox.fmt.canonicalEchConfig
+import xyz.nekobyte.nekobox.fmt.echLinkValue
 import xyz.nekobyte.nekobox.fmt.http.HttpBean
 import xyz.nekobyte.nekobox.fmt.outboundEch
 import xyz.nekobyte.nekobox.fmt.trojan.TrojanBean
@@ -70,9 +71,7 @@ internal fun StandardV2RayBean.applyStandardEch(url: HttpUrl) {
     } catch (_: IllegalArgumentException) {
         null
     } ?: refuseEch(R.string.ech_config_invalid)
-    // Only the PEM armor uses form-encoded spaces. A + in the payload is a base64 character.
-    val value = if (raw.startsWith("-----BEGIN+ECH+CONFIGS-----")) raw.replace("+ECH+CONFIGS-----", " ECH CONFIGS-----") else raw
-    applyEchParam(value, "reality" in url.queryParameterValues("security")) { key ->
+    applyEchParam(echLinkValue(raw), "reality" in url.queryParameterValues("security")) { key ->
         url.queryParameterValues(key).joinToString()
     }
 }

@@ -93,7 +93,7 @@ func (r *SiteEchResult) Answer(packet []byte, rcode int32) *SiteEchResult {
 	next := &SiteEchResult{qtype: r.qtype, names: slices.Clone(r.names), Ttl: r.Ttl}
 	for {
 		var alias string
-		var service bool
+		var service, cname bool
 		var configs []string
 		for _, rr := range msg.Answer {
 			h := rr.Header()
@@ -111,7 +111,7 @@ func (r *SiteEchResult) Answer(packet []byte, rcode int32) *SiteEchResult {
 				if alias != "" {
 					return failed
 				}
-				alias = v.Target
+				alias, cname = v.Target, true
 				continue
 			case *dns.HTTPS:
 				binding = &v.SVCB
@@ -140,7 +140,8 @@ func (r *SiteEchResult) Answer(packet []byte, rcode int32) *SiteEchResult {
 		}
 		if alias != "" {
 			name = siteEchName(alias)
-			if service || name == "" || len(next.names) >= 6 || slices.Contains(next.names, name) {
+			// AliasMode takes precedence over ServiceMode; a CNAME cannot coexist with either.
+			if cname && service || name == "" || len(next.names) >= 6 || slices.Contains(next.names, name) {
 				return failed
 			}
 			next.names = append(next.names, name)
