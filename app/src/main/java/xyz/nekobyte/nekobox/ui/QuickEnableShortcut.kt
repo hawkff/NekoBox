@@ -31,6 +31,8 @@ import xyz.nekobyte.nekobox.R
 import xyz.nekobyte.nekobox.aidl.INekoBoxService
 import xyz.nekobyte.nekobox.bg.BaseService
 import xyz.nekobyte.nekobox.bg.NekoBoxConnection
+import xyz.nekobyte.nekobox.bg.NetworkAutomation
+import xyz.nekobyte.nekobox.dns.DnsSettings
 
 class QuickEnableShortcut :
     Activity(),
@@ -51,7 +53,11 @@ class QuickEnableShortcut :
     override fun onServiceConnected(service: INekoBoxService) {
         val state = BaseService.State.values()[service.state]
         if (state == BaseService.State.Stopped) {
-            NekoBox.startService()
+            when {
+                !DnsSettings.local -> NekoBox.startService()
+                NetworkAutomation.unattendedStartBlocked() == null -> NekoBox.startLocalService(DnsSettings.mode)
+                else -> android.widget.Toast.makeText(this, R.string.dns_service_invalid, android.widget.Toast.LENGTH_LONG).show()
+            }
         }
         finish()
     }

@@ -10,10 +10,14 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import xyz.nekobyte.nekobox.Key
 import xyz.nekobyte.nekobox.NekoBox
+import xyz.nekobyte.nekobox.bg.BaseService
 import xyz.nekobyte.nekobox.bg.NekoBoxConnection
+import xyz.nekobyte.nekobox.bg.NetworkAutomation
 import xyz.nekobyte.nekobox.database.DataStore
 import xyz.nekobyte.nekobox.database.ProfileDatabase
 import xyz.nekobyte.nekobox.database.ProfileManager
+import xyz.nekobyte.nekobox.dns.DnsMode
+import xyz.nekobyte.nekobox.dns.DnsSettings
 
 /**
  * Carries out a tap on the connect widget, without a window of its own: the orb connects or disconnects, a chip
@@ -33,13 +37,21 @@ class ConnectWidgetActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         val chipId = intent.getLongExtra(EXTRA_PROFILE, -1L)
         val drawn = widgetDrawnState(intent.action)
+        val mode = if (intent.data?.scheme == "dns") DnsMode.entries.singleOrNull { it.name == intent.data?.schemeSpecificPart } else DnsMode.PROFILE
         lifecycleScope.launch {
             val action = withContext(Dispatchers.Default) {
                 val tap = tapState(NekoBoxConnection.startedServices()) { ConnectWidgets.ask(applicationContext, it) }
                 val state = tap.state
-                if (widgetTapStale(drawn, state)) {
+                if (mode != DnsSettings.mode || widgetTapStale(drawn, state)) {
                     ConnectWidgets.refresh(applicationContext).join()
                     return@withContext WidgetAction.REDRAW
+                }
+                if (mode != DnsMode.PROFILE) {
+                    return@withContext when {
+                        state?.canStop == true -> WidgetAction.STOP
+                        state == BaseService.State.Stopped && NetworkAutomation.unattendedStartBlocked() == null -> WidgetAction.START
+                        else -> WidgetAction.OPEN_APP
+                    }
                 }
                 // The id comes from an intent: it acts only once it names a profile in the database this version can
                 // connect with as the selected profile. A chip drawn before its profile was archived or deleted opens the
@@ -70,7 +82,7 @@ class ConnectWidgetActivity : ComponentActivity() {
             }
             when (action) {
                 WidgetAction.STOP -> NekoBox.stopService()
-                WidgetAction.START, WidgetAction.SELECT_AND_START -> start()
+                WidgetAction.START, WidgetAction.SELECT_AND_START -> if (mode == DnsMode.PROFILE) start() else mode?.let(NekoBox::startLocalService)
                 WidgetAction.SWITCH -> NekoBox.reloadService(chipId)
                 WidgetAction.OPEN_APP -> startActivity(Intent(this@ConnectWidgetActivity, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
                 WidgetAction.SELECT, WidgetAction.REDRAW, WidgetAction.NONE -> Unit

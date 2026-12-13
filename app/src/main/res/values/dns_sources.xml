@@ -1,0 +1,6 @@
+<resources>
+    <string name="dns_sources_https">Enter an HTTPS list URL without a username, password, or fragment.</string>
+    <string name="dns_sources_limit">Use up to 12 DNS lists, 24 MiB per download or import and 48 MiB total, including disabled lists.</string>
+    <string name="dns_sources_depleted">The list is empty or lost more than half its rules. It was not applied.</string>
+    <string name="dns_sources_failed">Could not read, validate, or save the DNS list. Check the source and available storage.</string>
+</resources>

@@ -23,6 +23,7 @@ import xyz.nekobyte.nekobox.ktx.Logs
 import xyz.nekobyte.nekobox.ktx.app
 import xyz.nekobyte.nekobox.ktx.runOnDefaultDispatcher
 import xyz.nekobyte.nekobox.ktx.runOnMainDispatcher
+import xyz.nekobyte.nekobox.proxy.config.ConfigBean
 import xyz.nekobyte.nekobox.utils.PackageCache
 import java.io.Closeable
 
@@ -99,6 +100,13 @@ class ProxyInstance(profile: ProxyEntity, var service: BaseService.Interface? = 
         } else {
             packageEvents.close()
         }
+    }
+
+    override suspend fun loadConfig() {
+        val vpn = service as? VpnService ?: return super.loadConfig()
+        // A complete custom configuration owns its own DNS routing and coverage.
+        if (profile.type == ProxyEntity.TYPE_CONFIG && (profile.requireBean() as? ConfigBean)?.type == 0) return super.loadConfig()
+        box = vpn.data.dns.filteredBox(config.config) ?: return super.loadConfig()
     }
 
     override suspend fun launch() {

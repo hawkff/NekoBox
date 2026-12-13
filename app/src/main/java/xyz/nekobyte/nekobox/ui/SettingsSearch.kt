@@ -59,8 +59,10 @@ internal fun readSettingsSearchEntries(
     return rows.map { SettingsSearchEntry(it.key!!, it.title, null, it.title, it.summary) } +
         pages.flatMap { page ->
             // Only keyed rows: a result scrolls to its key. Categories have none; their settings match by their own titles.
-            readSettingsSchema(context, SettingsPages.byKey.getValue(page.key!!)).filter { it.key != null && it.title.isNotEmpty() && it.key !in leftOut }.map {
-                SettingsSearchEntry(page.key, page.title, it.key, it.title, it.summary)
+            val pageKey = requireNotNull(page.key)
+            val settings = if (pageKey == DNS_PAGE) dnsPageRows(context) else readSettingsSchema(context, SettingsPages.byKey.getValue(pageKey))
+            settings.filter { it.key != null && it.title.isNotEmpty() && it.key !in leftOut }.map {
+                SettingsSearchEntry(pageKey, page.title, it.key, it.title, it.summary)
             }
         }
 }

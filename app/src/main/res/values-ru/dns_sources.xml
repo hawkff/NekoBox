@@ -1,0 +1,6 @@
+<resources>
+    <string name="dns_sources_https">Введите HTTPS-адрес списка без имени пользователя, пароля и фрагмента.</string>
+    <string name="dns_sources_limit">Можно добавить до 12 списков DNS: до 24 МиБ на загрузку или импорт и до 48 МиБ суммарно, включая отключённые списки.</string>
+    <string name="dns_sources_depleted">Список пуст или потерял больше половины правил. Изменения не применены.</string>
+    <string name="dns_sources_failed">Не удалось прочитать, проверить или сохранить список DNS. Проверьте источник и свободное место.</string>
+</resources>

@@ -42,6 +42,7 @@ import xyz.nekobyte.nekobox.database.ProfileDatabase
 import xyz.nekobyte.nekobox.database.ProfileManager
 import xyz.nekobyte.nekobox.database.ProxyEntity
 import xyz.nekobyte.nekobox.database.TailscaleTarget
+import xyz.nekobyte.nekobox.dns.DnsSettings
 import xyz.nekobyte.nekobox.fmt.ConfigBuildResult
 import xyz.nekobyte.nekobox.fmt.buildConfig
 import xyz.nekobyte.nekobox.fmt.tailscale.TailscaleAmneziaWG
@@ -228,7 +229,7 @@ class TailscaleSettingsActivity :
                     }
                 }
             }
-            if (editingId == DataStore.selectedProxy) NekoBox.stopService()
+            if (!DnsSettings.local && editingId == DataStore.selectedProxy) NekoBox.stopService()
             ProfileManager.postUpdate(saved)
             null
         } catch (e: CancellationException) {

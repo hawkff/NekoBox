@@ -1,0 +1,108 @@
+package xyz.nekobyte.nekobox.bg
+
+import android.content.Intent
+import android.os.Build
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import libcore.BoxInstance
+import libcore.Libcore
+import xyz.nekobyte.nekobox.Action
+import xyz.nekobyte.nekobox.Key
+import xyz.nekobyte.nekobox.R
+import xyz.nekobyte.nekobox.database.DataStore
+import xyz.nekobyte.nekobox.dns.DnsHistory
+import xyz.nekobyte.nekobox.dns.DnsMode
+import xyz.nekobyte.nekobox.dns.DnsSettings
+import xyz.nekobyte.nekobox.dns.validStandaloneEndpoint
+import xyz.nekobyte.nekobox.fmt.StandaloneDnsConfig
+import xyz.nekobyte.nekobox.ktx.Logs
+import xyz.nekobyte.nekobox.ktx.app
+import xyz.nekobyte.nekobox.net.LocalResolverImpl
+import java.io.Closeable
+
+internal const val EXTRA_DNS_MODE = "xyz.nekobyte.nekobox.EXTRA_DNS_MODE"
+internal const val EXTRA_DNS_RESTART = "xyz.nekobyte.nekobox.EXTRA_DNS_RESTART"
+
+internal fun Intent?.requestedDnsMode(): DnsMode? {
+    if (this == null || !hasExtra(EXTRA_DNS_MODE)) return DnsMode.PROFILE
+    if (hasExtra(Action.EXTRA_PROFILE_ID)) return null
+    return DnsMode.entries.singleOrNull { it != DnsMode.PROFILE && it.name == getStringExtra(EXTRA_DNS_MODE) }
+}
+
+internal fun DnsMode.localTitle() = app.getString(
+    when (this) {
+        DnsMode.DNS_ONLY -> R.string.dns_service_only
+        DnsMode.FULL_LOCAL -> R.string.dns_service_full
+        DnsMode.PROFILE -> error("Not a local tunnel")
+    },
+)
+
+internal fun dnsOnlyAllowed(lockdown: Boolean?, killSwitch: Boolean, consent: Boolean) = lockdown == false && (!killSwitch || consent)
+
+internal fun BaseService.Interface.acceptsMode(mode: DnsMode): Boolean = DnsSettings.mode == mode && permitsMode(mode, DnsSettings.dnsOnlyConsent)
+
+internal fun BaseService.Interface.permitsMode(mode: DnsMode, consent: Boolean): Boolean {
+    if (mode == DnsMode.PROFILE) return true
+    if (this !is VpnService || DataStore.serviceMode != Key.MODE_VPN || DnsSettings.endpoint?.let(::validStandaloneEndpoint) != true) return false
+    if (mode == DnsMode.FULL_LOCAL) return true
+    val lockdown = if (Build.VERSION.SDK_INT >= 29) runCatching { isLockdownEnabled }.getOrNull() else null
+    return dnsOnlyAllowed(lockdown, DataStore.killSwitch, consent)
+}
+
+/** A service start owns either a standalone core here or a ProxyInstance, never both. */
+internal class DnsSession {
+    @Volatile var mode = DnsMode.PROFILE
+    val local get() = mode != DnsMode.PROFILE
+
+    @Volatile var localBox: BoxInstance? = null
+        private set
+
+    @Volatile var filtered = false
+        private set
+    private var history: Closeable? = null
+
+    fun title(profile: String): String = when {
+        local -> mode.localTitle()
+        filtered -> app.getString(R.string.dns_service_profile, profile)
+        else -> profile
+    }
+
+    // Keep policy details out of service errors, which are also logged for profile starts.
+    suspend fun filteredBox(config: String): BoxInstance? {
+        try {
+            val policy = withContext(Dispatchers.IO) { DnsSettings.policyJson() }
+            check(mode == DnsSettings.mode)
+            if (!local && policy.isEmpty()) return null
+            check(policy.isNotBlank())
+            val box = Libcore.newFilteredSingBoxInstance(config, LocalResolverImpl, policy)
+            filtered = true
+            return box
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            error(app.getString(R.string.dns_service_invalid))
+        }
+    }
+
+    suspend fun prepareLocal() = withContext(Dispatchers.IO) {
+        val config = StandaloneDnsConfig.build(mode, checkNotNull(DnsSettings.endpoint))
+        localBox = checkNotNull(filteredBox(config))
+    }
+
+    fun started(box: BoxInstance) {
+        if (filtered) {
+            history = runCatching { DnsHistory.start(box) }
+                .onFailure { Logs.w("DNS activity unavailable") }.getOrNull()
+        }
+    }
+
+    fun close() {
+        runCatching { history?.close() }.onFailure { Logs.w("DNS activity shutdown failed") }
+        history = null
+        val box = localBox
+        localBox = null
+        filtered = false
+        box?.close()
+    }
+}

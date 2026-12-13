@@ -36,6 +36,8 @@ import xyz.nekobyte.nekobox.bg.proto.testRunningPath
 import xyz.nekobyte.nekobox.database.DataStore
 import xyz.nekobyte.nekobox.database.ProfileDatabase
 import xyz.nekobyte.nekobox.database.ProxyEntity
+import xyz.nekobyte.nekobox.dns.DnsMode
+import xyz.nekobyte.nekobox.dns.DnsSettings
 import xyz.nekobyte.nekobox.fmt.tailcat.TailcatConfig
 import xyz.nekobyte.nekobox.fmt.tailscale.pruneTailscaleState
 import xyz.nekobyte.nekobox.fmt.wireguard.wireGuardServiceStatus
@@ -87,6 +89,9 @@ internal fun namedProfile(id: Long, profile: ProxyEntity?) = when {
  */
 internal fun reloadsForTailcatChange(vpn: Boolean, state: BaseService.State) = state.canStop && TailcatConfig.unservedReason(vpn) == null
 
+// Both services accept starts on the same :bg main thread.
+private var selectingDnsMode = false
+
 class BaseService {
 
     enum class State(
@@ -113,6 +118,22 @@ class BaseService {
         @Volatile var state = State.Stopped
 
         @Volatile var proxy: ProxyInstance? = null
+        internal val dns = DnsSession()
+
+        internal suspend fun selectDnsMode(expected: String, target: String, consent: Boolean): Boolean {
+            val mode = DnsMode.entries.singleOrNull { it.name == target } ?: return false
+            if (selectingDnsMode || !vpnStoppedWithoutTunnel(state, restarting, stopGate) || DataStore.baseService != null) return false
+            selectingDnsMode = true
+            return try {
+                DataStore.configurationStore.refreshSuspend()
+                if (DnsSettings.mode.name != expected || !service.permitsMode(mode, consent)) return false
+                DnsSettings.selectMode(mode, consent)
+                ConnectWidgets.requestRefresh()
+                true
+            } finally {
+                selectingDnsMode = false
+            }
+        }
 
         // Another app's VPN took this service's place: its tunnel is no longer this app's, though the service is
         // still started while it stops. Takeovers are counted as they are told (VpnService.onRevoke, on a Binder
@@ -132,11 +153,13 @@ class BaseService {
             when (intent.action) {
                 Intent.ACTION_SHUTDOWN -> service.persistStats(self)
 
-                Action.RELOAD -> service.reload(
-                    intent.getLongExtra(Action.EXTRA_PROFILE_ID, -1L),
-                )
+                Action.RELOAD -> if (intent.requestedDnsMode() == dns.mode) {
+                    service.reload(
+                        intent.getLongExtra(Action.EXTRA_PROFILE_ID, -1L),
+                    )
+                }
 
-                Action.TAILCAT_CHANGED -> if (reloadsForTailcatChange(service is VpnService, state)) service.reload()
+                Action.TAILCAT_CHANGED -> if (!dns.local && reloadsForTailcatChange(service is VpnService, state)) service.reload()
 
                 PowerManager.ACTION_DEVICE_IDLE_MODE_CHANGED -> {
                     // Only act once fully Connected: the close receiver is now registered during
@@ -145,9 +168,9 @@ class BaseService {
                     // startup would throw UninitializedPropertyAccessException.
                     if (state == State.Connected) {
                         if (NekoBox.power.isDeviceIdleMode) {
-                            proxy?.box?.sleep()
+                            (dns.localBox ?: proxy?.box)?.sleep()
                         } else {
-                            proxy?.box?.wake()
+                            (dns.localBox ?: proxy?.box)?.wake()
                             if (DataStore.wakeResetConnections) {
                                 Libcore.resetAllConnections(true)
                             }
@@ -179,7 +202,9 @@ class BaseService {
 
                 else -> {
                     // A manual stop pauses network automation until the next manual start.
-                    if (!intent.getBooleanExtra(Action.EXTRA_AUTOMATED, false)) NetworkAutomation.onUserStop(ctx)
+                    val automated = intent.getBooleanExtra(Action.EXTRA_AUTOMATED, false)
+                    if (dns.local && automated) return@broadcastReceiverWithSelf
+                    if (!dns.local && !automated) NetworkAutomation.onUserStop(ctx)
                     service.stopRunner()
                 }
             }
@@ -271,7 +296,11 @@ class BaseService {
         override val coroutineContext = Dispatchers.Main.immediate + Job()
 
         override fun getState(): Int = (data?.state ?: State.Idle).ordinal
-        override fun getProfileName(): String = data?.proxy?.displayProfileName ?: "Idle"
+        override fun getProfileName(): String {
+            val data = data ?: return "Idle"
+            if (data.dns.local && data.state.started) return data.dns.mode.localTitle()
+            return data.proxy?.let { data.dns.title(it.displayProfileName) } ?: "Idle"
+        }
         override fun getRunningProfileId(): Long {
             val proxy = data?.proxy ?: return -1L
             return proxy.looper?.selectorNowId?.takeIf { it > 0L } ?: proxy.profile.id
@@ -450,6 +479,13 @@ class BaseService {
             return if (Looper.getMainLooper().isCurrentThread) read() else runBlocking(Dispatchers.Main.immediate) { read() }
         }
 
+        override fun selectDnsMode(expected: String, target: String, allowUnprotected: Boolean): Boolean {
+            if (Looper.getMainLooper().isCurrentThread) return false
+            return runCatching {
+                runBlocking(Dispatchers.Main.immediate) { data?.selectDnsMode(expected, target, allowUnprotected) == true }
+            }.getOrDefault(false)
+        }
+
         override fun tailscalePeers(profileId: Long): String {
             val proxy = runningProxy()
             val endpoint = proxy.config.tailscaleEndpoints[profileId] ?: error(PROFILE_NOT_RUNNING)
@@ -462,7 +498,7 @@ class BaseService {
             }
         }
 
-        override fun runningTailscaleProfiles(): String = JSONArray(runningProxy().config.tailscaleEndpoints.keys.toList()).toString()
+        override fun runningTailscaleProfiles(): String = if (data?.dns?.local == true) "[]" else JSONArray(runningProxy().config.tailscaleEndpoints.keys.toList()).toString()
 
         override fun connections(includeClosed: Boolean): String = data?.proxy?.takeIf { it.isInitialized() }?.box?.connections(includeClosed) ?: "[]"
 
@@ -514,10 +550,18 @@ class BaseService {
             // async refresh below makes reloadInner() a no-op instead of reviving a stopped
             // service. This does NOT trip on Connecting->Connected progress, so a reload issued
             // while connecting still applies.
+            val mode = data.dns.mode
+            if (mode != DnsMode.PROFILE && (profileId >= 0L || !data.state.canStop)) return
             val reloadStopGeneration = data.stopGate.captureGeneration()
             runOnDefaultDispatcher {
                 try {
                     DataStore.configurationStore.refreshSuspend()
+                    if (data.stopGate.isStale(reloadStopGeneration) || data.dns.mode != mode) return@runOnDefaultDispatcher
+                    check(acceptsMode(mode)) { app.getString(R.string.dns_service_invalid) }
+                    if (mode != DnsMode.PROFILE) {
+                        onMainDispatcher { reloadInner(reloadStopGeneration, null) }
+                        return@runOnDefaultDispatcher
+                    }
                     // Apply the IPC-carried selection authoritatively: 0L means "no profile"
                     // (explicit empty selection), a positive id must resolve to a real profile;
                     // a negative/absent id leaves selectedProxy as the refreshed snapshot value.
@@ -539,9 +583,17 @@ class BaseService {
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: Exception) {
+                    if (data.stopGate.isStale(reloadStopGeneration)) return@runOnDefaultDispatcher
+                    if (mode != DnsMode.PROFILE) {
+                        onMainDispatcher {
+                            if (!data.stopGate.isStale(reloadStopGeneration)) stopRunner(false, app.getString(R.string.dns_service_invalid))
+                        }
+                        return@runOnDefaultDispatcher
+                    }
                     Logs.w(e)
                     Telemetry.reportFailure(DiagnosticOperation.SERVICE_RELOAD, e)
                     onMainDispatcher {
+                        if (data.stopGate.isStale(reloadStopGeneration)) return@onMainDispatcher
                         if (data.state == State.Connected) Telemetry.connectionInterrupted()
                         stopRunner(
                             false,
@@ -557,7 +609,7 @@ class BaseService {
             // the user stopped. (A Connecting->Connected transition does NOT bump stopGeneration,
             // so an in-flight legitimate reload still applies.)
             if (data.stopGate.isStale(reloadStopGeneration)) return
-            if (DataStore.selectedProxy == 0L) {
+            if (!data.dns.local && DataStore.selectedProxy == 0L) {
                 stopRunner(false, (this as Context).getString(R.string.profile_empty))
                 return
             }
@@ -612,16 +664,31 @@ class BaseService {
         }
 
         suspend fun startProcesses() {
-            data.proxy!!.launch()
-            data.proxy!!.awaitExternalProcessesReady()
+            val local = data.dns.localBox
+            if (local != null) {
+                local.setAsMain()
+                local.start()
+                data.dns.started(local)
+            } else {
+                val proxy = checkNotNull(data.proxy)
+                proxy.launch()
+                proxy.awaitExternalProcessesReady()
+                data.dns.started(proxy.box)
+            }
         }
 
         fun startRunner() {
             this as Context
+            val intent = Intent(this, javaClass)
+            if (data.dns.local) {
+                check(data.restarting)
+                intent.putExtra(EXTRA_DNS_MODE, data.dns.mode.name)
+                intent.putExtra(EXTRA_DNS_RESTART, data.stopGate.captureGeneration())
+            }
             if (Build.VERSION.SDK_INT >= 26) {
-                startForegroundService(Intent(this, javaClass))
+                startForegroundService(intent)
             } else {
-                startService(Intent(this, javaClass))
+                startService(intent)
             }
         }
 
@@ -637,6 +704,7 @@ class BaseService {
                 },
             ) {
                 TailscaleSessionController.drainAll()
+                data.dns.close()
                 data.proxy?.closeAndPersist()
             }
         }
@@ -648,7 +716,12 @@ class BaseService {
 
             // Kill switch: a restart or a failure (every stop that carries a message) keeps the VPN
             // interface up so nothing leaks while the core is down. An explicit stop releases it.
-            val hold = this is VpnService && DataStore.killSwitch && (restart || msg != null)
+            // A DNS-only restart can hold just the virtual resolvers, never a full traffic block.
+            val hold = this is VpnService && !data.revoked && when (data.dns.mode) {
+                DnsMode.DNS_ONLY -> (restart || msg != null) && acceptsMode(DnsMode.DNS_ONLY)
+                DnsMode.FULL_LOCAL -> (restart && conn != null) || (DataStore.killSwitch && (restart || msg != null))
+                DnsMode.PROFILE -> DataStore.killSwitch && (restart || msg != null)
+            }
             // A teardown already in progress merges this request (explicit stop cancels a
             // pending restart and releases the hold, so that teardown ends stopped rather than
             // blocking; see ServiceStopGate.onStopRequested) and we must return.
@@ -682,7 +755,7 @@ class BaseService {
                 val blocked = mayBlock && data.stopGate.holdTun
                 if (!blocked) {
                     val data = data
-                    if (data.closeReceiverRegistered) {
+                    if (data.closeReceiverRegistered && !(data.dns.local && data.stopGate.pendingRestart)) {
                         unregisterReceiver(data.receiver)
                         data.closeReceiverRegistered = false
                     }
@@ -695,7 +768,11 @@ class BaseService {
                 if (blocked) {
                     // startForegroundService demands a notification; a failure ahead of
                     // onStartConnect has not created one yet.
-                    val title = getString(R.string.kill_switch_blocking)
+                    val title = when (data.dns.mode) {
+                        DnsMode.DNS_ONLY -> getString(R.string.dns_service_blocking)
+                        DnsMode.FULL_LOCAL -> "${getString(R.string.kill_switch_blocking)} · ${data.dns.mode.localTitle()}"
+                        DnsMode.PROFILE -> getString(R.string.kill_switch_blocking)
+                    }
                     val notification = data.notification
                     if (notification == null) data.notification = createNotification(title) else notification.postNotificationTitle(title)
                     // Keep socket protection for the UI process so connection tests still leave
@@ -715,10 +792,16 @@ class BaseService {
                 // change the state
                 data.changeState(State.Stopped, msg)
                 // The core is gone: identities of profiles deleted while it ran can go now.
-                runOnDefaultDispatcher { pruneTailscaleState() }
+                if (!data.dns.local) runOnDefaultDispatcher { pruneTailscaleState() }
                 // stop the service if nothing has bound to it.
                 if (data.restarting) {
-                    startRunner()
+                    try {
+                        startRunner()
+                    } catch (e: IllegalStateException) {
+                        if (!data.dns.local) throw e
+                        data.restarting = false
+                        stopRunner(false, getString(R.string.dns_service_invalid))
+                    }
                 } else {
                     stopSelf()
                 }
@@ -766,6 +849,10 @@ class BaseService {
 
         suspend fun preInit() {
             DefaultNetworkListener.start(this) {
+                if (data.dns.local) {
+                    (this as VpnService).updateLocalNetwork(it)
+                    return@start
+                }
                 NetworkAutomation.onNetwork(it)
                 val link = NekoBox.connectivity.getLinkProperties(it)
                 if (link != null) {
@@ -808,13 +895,40 @@ class BaseService {
         // Blocks traffic until the core takes over, where a kill switch can do that.
         fun blockWhileConnecting() = Unit
 
-        /**
-         * Whether [intent] starts the service naming a profile that is never the selected one (Tailcat): then nothing
-         * changes, not the state, no tunnel, no kill-switch hold, no VPN preparation or consent, and a stopped service
-         * stops again. One row read by its key, so it waits here; a read that fails leaves it to the start's own reading,
-         * which reports the failure.
-         */
+        /** Refuse stale targets and unselectable Tailcat profiles before VPN preparation or acquiring a tunnel. */
         fun refusesStart(intent: Intent?): Boolean {
+            val mode = intent.requestedDnsMode()
+            if (data.state == State.Stopped) {
+                if (data.restarting && data.dns.local &&
+                    (mode != data.dns.mode || intent == null || data.stopGate.isStale(intent.getLongExtra(EXTRA_DNS_RESTART, -1L)))
+                ) {
+                    return true
+                }
+                // The tile and VPN can outlive the UI process. Check durable intent before prepare()
+                // can take over another VPN or a bare kill-switch tunnel can be installed.
+                val allowed = runCatching {
+                    DataStore.configurationStore.refreshBlocking()
+                    !selectingDnsMode && mode != null && acceptsMode(mode) && when {
+                        data.restarting -> data.dns.mode == mode && !data.revoked
+                        mode == DnsMode.PROFILE -> true
+                        else -> intent != null && !intent.hasExtra(EXTRA_DNS_RESTART) && !intent.getBooleanExtra(Action.EXTRA_AUTOMATED, true)
+                    }
+                }.getOrDefault(false)
+                if (!allowed) {
+                    this as Service
+                    ServiceNotification.enterForeground(this, if (this is VpnService) "service-vpn" else "service-proxy")
+                    if (mode != DnsMode.PROFILE) Toast.makeText(this, R.string.dns_service_invalid, Toast.LENGTH_LONG).show()
+                    if (data.restarting) {
+                        data.restarting = false
+                        registerCloseReceiver()
+                        stopRunner(false, getString(R.string.dns_service_invalid))
+                    } else {
+                        stopForeground(Service.STOP_FOREGROUND_REMOVE)
+                        stopSelf()
+                    }
+                    return true
+                }
+            }
             val id = intent?.getLongExtra(Action.EXTRA_PROFILE_ID, -1L) ?: -1L
             if (id <= 0L) return false
             val named = runCatching { runBlocking(Dispatchers.IO) { ProfileDatabase.proxyDao.getById(id) } }.getOrNull()
@@ -832,22 +946,23 @@ class BaseService {
         }
 
         fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-            if (refusesStart(intent)) return Service.START_NOT_STICKY
-            DataStore.baseService = this
-
+            if (this !is VpnService && refusesStart(intent)) return Service.START_NOT_STICKY
             val data = data
             if (data.state != State.Stopped) return Service.START_NOT_STICKY
+            DataStore.baseService = this
             // The IPC-carried profile id (when >= 0) is authoritative for a cold start triggered
             // right after a UI profile selection, so :bg does not depend on the UI's async
             // write-through DB commit having landed. -1 / absent => read selectedProxy from store.
             val ipcProfileId = intent?.getLongExtra(Action.EXTRA_PROFILE_ID, -1L) ?: -1L
+            val mode = checkNotNull(intent.requestedDnsMode())
+            data.dns.mode = mode
             val attempt = ConnectionAttempt()
             this as Context
             // This start ends the gap of a restart, if there was one.
             data.restarting = false
             // Only NekoBox.startService marks a manual start: a start without the mark, such as a
             // restart, is not manual.
-            NetworkAutomation.onServiceStart(byUser = intent?.getBooleanExtra(Action.EXTRA_AUTOMATED, true) == false)
+            if (!data.dns.local) NetworkAutomation.onServiceStart(byUser = intent?.getBooleanExtra(Action.EXTRA_AUTOMATED, true) == false)
 
             data.ownedSince = data.startSaw
             data.changeState(State.Connecting)
@@ -871,8 +986,14 @@ class BaseService {
             // "connection failed" even though the live instance is already carrying traffic.
             data.connectingJob = runOnDefaultDispatcher {
                 try {
+                    if (mode == DnsMode.FULL_LOCAL && DataStore.killSwitch) check((this@Interface as VpnService).conn != null)
                     TailscaleSessionController.drainAll()
                     DataStore.configurationStore.refreshSuspend()
+                    check(acceptsMode(mode)) { getString(R.string.dns_service_invalid) }
+                    if (mode != DnsMode.PROFILE) {
+                        onMainDispatcher { data.connectingJob = onStartConnect(null, attempt) }
+                        return@runOnDefaultDispatcher
+                    }
                     // A named profile that can be selected becomes the selection; a refused one never got here.
                     when {
                         ipcProfileId == 0L -> DataStore.selectedProxy = 0L
@@ -893,6 +1014,10 @@ class BaseService {
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: Exception) {
+                    if (mode != DnsMode.PROFILE) {
+                        onMainDispatcher { stopRunner(false, getString(R.string.dns_service_invalid)) }
+                        return@runOnDefaultDispatcher
+                    }
                     Logs.w(e)
                     attempt.complete(ConnectionOutcome.PREPARE_ERROR, e)
                     Telemetry.reportFailure(DiagnosticOperation.SERVICE_PREPARE, e)
@@ -944,7 +1069,7 @@ class BaseService {
         private fun onStartConnect(proxy: ProxyInstance?, attempt: ConnectionAttempt): Job? {
             this as Context
             val data = data
-            if (proxy == null) { // gracefully shutdown: https://stackoverflow.com/q/47337857/2245107
+            if (proxy == null && !data.dns.local) { // gracefully shutdown: https://stackoverflow.com/q/47337857/2245107
                 data.notification = createNotification("")
                 attempt.complete(ConnectionOutcome.NO_PROFILE)
                 stopRunner(false, getString(R.string.profile_empty))
@@ -960,38 +1085,43 @@ class BaseService {
                     // thread); calling genTitle() here would do a groupDao read on the main thread.
                     // A kill-switch hold left the previous notification alive; replace it.
                     data.notification?.destroy()
-                    data.notification = createNotification(proxy.displayProfileName)
+                    data.notification = createNotification(proxy?.displayProfileName ?: data.dns.mode.localTitle())
 
-                    Executable.killAll() // clean up old processes
+                    if (proxy != null) Executable.killAll() // clean up old processes
                     preInit()
-                    // buildConfig() (via proxy.init()) does synchronous group/profile DAO reads;
-                    // run it off the main thread so it works with the main-thread-DB allowance
-                    // removed. init() is suspend and does not touch the UI.
-                    attempt.kind = profileKind(proxy.profile)
-                    onDefaultDispatcher { proxy.init() }
-                    DataStore.currentProfile = proxy.profile.id
+                    if (proxy == null) {
+                        data.dns.prepareLocal()
+                        check(acceptsMode(data.dns.mode) && !data.revoked)
+                    } else {
+                        // buildConfig() (via proxy.init()) does synchronous group/profile DAO reads;
+                        // run it off the main thread so it works with the main-thread-DB allowance
+                        // removed. init() is suspend and does not touch the UI.
+                        attempt.kind = profileKind(proxy.profile)
+                        onDefaultDispatcher { proxy.init() }
+                        DataStore.currentProfile = proxy.profile.id
 
-                    proxy.processes = GuardedProcessPool {
-                        Logs.w(it)
-                        Telemetry.reportFailure(DiagnosticOperation.EXTERNAL_PROCESS, it)
-                        when (data.state) {
-                            State.Connected -> Telemetry.connectionInterrupted()
-                            State.Connecting -> attempt.complete(ConnectionOutcome.PROCESS_EXIT, it)
-                            else -> Unit
+                        proxy.processes = GuardedProcessPool {
+                            Logs.w(it)
+                            Telemetry.reportFailure(DiagnosticOperation.EXTERNAL_PROCESS, it)
+                            when (data.state) {
+                                State.Connected -> Telemetry.connectionInterrupted()
+                                State.Connecting -> attempt.complete(ConnectionOutcome.PROCESS_EXIT, it)
+                                else -> Unit
+                            }
+                            stopRunner(false, it.readableMessage)
                         }
-                        stopRunner(false, it.readableMessage)
                     }
-
                     startProcesses()
                     data.stopGate.holdTun = false
                     data.retryDelayMs = KILL_SWITCH_RETRY_INITIAL_MS
                     data.changeState(State.Connected)
+                    if (data.dns.filtered) data.notification?.postDnsConnected(data.binder.profileName)
                     // Even with spoofing off, a simulated location a killed process left behind brings up
                     // the notice that asks to remove it in the app.
-                    (data.locationSpoofing ?: LocationSpoofing(this@Interface).also { data.locationSpoofing = it }).start(proxy)
+                    if (proxy != null) (data.locationSpoofing ?: LocationSpoofing(this@Interface).also { data.locationSpoofing = it }).start(proxy)
 
                     lateInit()
-                    attempt.complete(ConnectionOutcome.CONNECTED)
+                    if (proxy != null) attempt.complete(ConnectionOutcome.CONNECTED)
                 } catch (_: CancellationException) { // if the job was canceled, it is the canceler's responsibility to call stopRunner
                 } catch (_: UnknownHostException) {
                     attempt.complete(ConnectionOutcome.DNS_ERROR)
@@ -1004,6 +1134,10 @@ class BaseService {
                     // Carries a message so the kill switch treats it as a failure and holds the tun.
                     stopRunner(false, e.readableMessage)
                 } catch (exc: Throwable) {
+                    if (proxy == null) {
+                        stopRunner(false, getString(R.string.dns_service_invalid))
+                        return@runOnMainDispatcher
+                    }
                     attempt.complete(ConnectionOutcome.START_ERROR, exc)
                     Telemetry.reportFailure(DiagnosticOperation.SERVICE_START, exc)
                     if (exc.javaClass.name.endsWith("proxyerror")) {

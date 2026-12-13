@@ -33,6 +33,8 @@ import xyz.nekobyte.nekobox.database.ProxyEntity
 import xyz.nekobyte.nekobox.database.preference.OnPreferenceDataStoreChangeListener
 import xyz.nekobyte.nekobox.database.preference.PublicDatabase
 import xyz.nekobyte.nekobox.database.preference.RoomPreferenceDataStore
+import xyz.nekobyte.nekobox.dns.DnsMode
+import xyz.nekobyte.nekobox.dns.DnsSettings
 import xyz.nekobyte.nekobox.fmt.v2ray.StandardV2RayBean
 import xyz.nekobyte.nekobox.group.ImportFormat
 import xyz.nekobyte.nekobox.group.ImportPreview
@@ -202,8 +204,14 @@ object Telemetry : OnPreferenceDataStoreChangeListener {
     private const val MAX_HELD = 5
 
     internal fun tunnelUp(): Boolean = runCatching {
+        // A local VPN carries ordinary traffic directly, including queued uploads.
+        if (DnsSettings.local || DataStore.vpnService?.data?.dns?.local == true) return false
         val connectivity = app.getSystemService(ConnectivityManager::class.java)
-        connectivity.getNetworkCapabilities(connectivity.activeNetwork)?.hasTransport(NetworkCapabilities.TRANSPORT_VPN) == true
+        val network = connectivity.activeNetwork ?: return false
+        if (connectivity.getNetworkCapabilities(network)?.hasTransport(NetworkCapabilities.TRANSPORT_VPN) != true) return false
+        // The network callback can beat Room's invalidation from the service process.
+        val mode = PublicDatabase.kvPairDao[DnsSettings.MODE]?.string
+        (mode == null || mode == DnsMode.PROFILE.name) && network == connectivity.activeNetwork
     }.getOrDefault(false)
 
     private fun sendOrHold(send: () -> Unit) {

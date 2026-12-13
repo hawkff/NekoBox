@@ -8,6 +8,7 @@ import android.content.pm.PackageManager
 import android.net.wifi.WifiManager
 import android.os.Build
 import android.os.Build.VERSION_CODES
+import android.os.ParcelFileDescriptor
 import androidx.annotation.RequiresApi
 import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
@@ -40,6 +41,11 @@ class NativeInterface :
         val vpn = DataStore.vpnService
         if (vpn != null) {
             if (!vpn.protect(fd)) throw IOException("VPN socket protection failed")
+            if (vpn.data.dns.local) {
+                val network = vpn.localNetwork ?: throw IOException("No physical network")
+                ParcelFileDescriptor.fromFd(fd).use { network.bindSocket(it.fileDescriptor) }
+                if (network != vpn.localNetwork) throw IOException("Physical network changed")
+            }
         } else if (!NekoBox.application.isBgProcess) {
             // A known stopped service needs no protection; unknown and transitional states must not bypass failures.
             if (DataStore.serviceState != BaseService.State.Stopped) Libcore.protectSocket(fd)

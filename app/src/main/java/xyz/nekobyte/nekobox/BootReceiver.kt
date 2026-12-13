@@ -9,6 +9,7 @@ import xyz.nekobyte.nekobox.bg.NetworkAutomation
 import xyz.nekobyte.nekobox.bg.NetworkAutomationService
 import xyz.nekobyte.nekobox.bg.SubscriptionUpdater
 import xyz.nekobyte.nekobox.database.DataStore
+import xyz.nekobyte.nekobox.dns.DnsSettings
 import xyz.nekobyte.nekobox.ktx.Logs
 import xyz.nekobyte.nekobox.ktx.app
 import xyz.nekobyte.nekobox.ktx.runOnDefaultDispatcher
@@ -47,7 +48,7 @@ class BootReceiver : BroadcastReceiver() {
          * to another user or a work profile.
          */
         fun restore(context: Context) {
-            if (DataStore.persistAcrossReboot && DataStore.selectedProxy > 0) {
+            if (!DnsSettings.local && DataStore.persistAcrossReboot && DataStore.selectedProxy > 0) {
                 val blocked = NetworkAutomation.unattendedStartBlocked()
                 if (blocked == null) NekoBox.startService(byUser = false) else Logs.w("start at boot skipped: $blocked")
             }

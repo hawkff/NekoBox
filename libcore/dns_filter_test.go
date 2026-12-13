@@ -1,0 +1,285 @@
+package libcore
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/miekg/dns"
+	"github.com/sagernet/sing-box/adapter"
+	geosites "github.com/sagernet/sing-box/common/geosite"
+	R "github.com/sagernet/sing-box/route/rule"
+	"github.com/sagernet/sing/service"
+)
+
+func TestCompileDnsList(t *testing.T) {
+	dir := t.TempDir()
+	input := filepath.Join(dir, "raw")
+	compile := func(id, text, want string) {
+		t.Helper()
+		if err := os.WriteFile(input, []byte(text), 0600); err != nil {
+			t.Fatal(err)
+		}
+		got, err := CompileDnsList(input, filepath.Join(dir, id))
+		if got != want || (err != nil) != (want == "") {
+			t.Fatalf("compile %s: %q, %v; want %q", id, got, err, want)
+		}
+	}
+	compile("one", `! test
+0.0.0.0 Ad.Example. track.example # hosts
+example.org
+||suffix.example^
+@@||ok.suffix.example^
+||force.example^$important
+@@||force.example^
+@@||override.example^$important
+*.wild.example
+bücher.test
+||conditional.example^$important,third-party
+@@||ad.example^$client=desktop
+192.0.2.1 redirect.example
+`, `{"accepted":9,"ignored":3}`)
+	compile("two", `||override.example^$important
+@@||track.example^
+||suffix.example^
+||force.example^`, `{"accepted":4,"ignored":0}`)
+	compile("one", "||ad.example^$badfilter", "")
+	compile("long", "ok.example\n"+strings.Repeat("x", 16384)+"tail.example\nend.example", `{"accepted":2,"ignored":1}`)
+	policy := fmt.Sprintf(`{"sources":[{"id":"one","path":%q},{"id":"two","path":%q}],"allow":["allow.force.example"],"deny":["deny.override.example"]}`, filepath.Join(dir, "one"), filepath.Join(dir, "two"))
+	filter, err := newDNSFilter(policy)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Truncate(filepath.Join(dir, "one"), int64(dnsListHeader+1)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := newDNSFilter(policy); err == nil {
+		t.Fatal("truncated file loaded")
+	}
+	for _, tc := range []struct {
+		name    string
+		blocked bool
+		source  string
+	}{
+		{"ad.example", true, "one"}, {"track.example", false, "two"},
+		{"child.example.org", false, ""}, {"suffix.example", true, "one"},
+		{"ok.suffix.example", false, "one"}, {"notsuffix.example", false, ""},
+		{"force.example", true, "one"}, {"override.example", false, "one"},
+		{"allow.force.example", false, "allow"}, {"deny.override.example", true, "deny"},
+		{"wild.example", false, ""}, {"child.wild.example", true, "one"},
+		{"conditional.example", false, ""}, {"xn--bcher-kva.test", true, "one"},
+	} {
+		if got := filter.decide(tc.name, dns.TypeA, -1); got != (dnsDecision{tc.blocked, tc.source}) {
+			t.Errorf("%s: %+v", tc.name, got)
+		}
+	}
+}
+
+func TestCheckDnsFilter(t *testing.T) {
+	var db bytes.Buffer
+	if err := geosites.Write(&db, map[string][]geosites.Item{"category-ads-all": {{Type: geosites.RuleTypeDomainSuffix, Value: "ads.test"}}}); err != nil {
+		t.Fatal(err)
+	}
+	saved := externalAssetsPath
+	externalAssetsPath = t.TempDir()
+	t.Cleanup(func() { externalAssetsPath = saved })
+	if err := os.WriteFile(filepath.Join(externalAssetsPath, geositeDat), db.Bytes(), 0600); err != nil {
+		t.Fatal(err)
+	}
+	const policy = `{"builtin":true,"allow":["*.ads.test"],"deny":["one.ads.test","*.bad.ads.test","server.tailcat","host.test"],"hosts":["HOST.test."],"exemptApps":{"10100":["app.example"],"-1":["bad"],"1000":["bad"],"101000":["bad"]}}`
+	for _, tc := range []struct {
+		name    string
+		uid     int32
+		blocked bool
+		source  string
+	}{
+		{"ADS.test.", -1, true, "builtin"}, {"two.ads.test", 10101, false, "allow"},
+		{"one.ads.test", 10100, false, "app"}, {"one.ads.test", 110100, true, "deny"},
+		{"one.ads.test", 1000, true, "deny"}, {"x.bad.ads.test", 101000, true, "deny"},
+		{"host.test", -1, false, ""}, {"server.tailcat", 10101, false, ""},
+	} {
+		got, err := CheckDnsFilter(policy, tc.name, tc.uid)
+		if err != nil || got != fmt.Sprintf(`{"blocked":%t,"source":%q}`, tc.blocked, tc.source) {
+			t.Errorf("%s, uid %d: %s %v", tc.name, tc.uid, got, err)
+		}
+	}
+	for _, invalid := range []string{`null`, `{"deny":["*."]}`, `{"allow":["BÜCHER.test."],"deny":["xn--bcher-kva.test"]}`, `{"sources":[{"id":"https://invalid","path":"/tmp"}]}`} {
+		if _, err := CheckDnsFilter(invalid, "example.test", -1); err == nil {
+			t.Error("invalid policy accepted")
+		}
+	}
+}
+
+func TestFilteredDNSRouter(t *testing.T) {
+	t.Chdir(t.TempDir())
+	// Use the actual registered router with only offline transports and answers.
+	const config = `{"log":{"disabled":true},"outbounds":[{"type":"direct","tag":"direct"}],"dns":{
+		"servers":[{"type":"hosts","tag":"hosts","predefined":{"blocked.test":"192.0.2.1"}}],
+		"rules":[{"domain":"alias.test","action":"predefined","answer":["hop.test. 60 IN CNAME blocked.test.","alias.test. 60 IN CNAME hop.test.","blocked.test. 60 IN A 192.0.2.2"]}]}}`
+	const policy = `{"cname":true,"deny":["blocked.test"],"exemptApps":{"10100":["app.example","shared.example"]}}`
+	for _, enabled := range []string{"", policy, `{"cname":true,"allow":["alias.test"],"deny":["blocked.test"],"exemptApps":{"10100":["app.example","shared.example"]}}`} {
+		box, err := NewFilteredSingBoxInstance(config, nil, enabled)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { box.Close() })
+		if err := box.PreStart(); err != nil {
+			t.Fatal(err)
+		}
+		router := service.FromContext[adapter.DNSRouter](box.ctx)
+		ctx := adapter.WithContext(box.ctx, &adapter.InboundContext{InboundType: "tun", Inbound: "tun-in"})
+		app := adapter.WithContext(ctx, &adapter.InboundContext{InboundType: "tun", ProcessInfo: &adapter.ConnectionOwner{UserId: 10100, AndroidPackageNames: []string{"shared.example"}}})
+		query := func(ctx context.Context, name string, typ uint16, async bool, want int) {
+			t.Helper()
+			msg := new(dns.Msg).SetQuestion(name, typ)
+			msg.AuthenticatedData = true
+			var answer *dns.Msg
+			var err error
+			if async {
+				done := make(chan struct{})
+				router.ExchangeAsync(ctx, msg, adapter.DNSQueryOptions{}, func(reply *dns.Msg, e error) {
+					answer, err = reply, e
+					close(done)
+				})
+				select {
+				case <-done:
+				case <-time.After(3 * time.Second):
+					t.Fatal("missing callback")
+				}
+			} else {
+				answer, err = router.Exchange(ctx, msg, adapter.DNSQueryOptions{})
+			}
+			if err != nil || answer == nil || !answer.Response || answer.Rcode != dns.RcodeSuccess || answer.Id != msg.Id || len(answer.Answer) != want || (want == 0 && (answer.AuthenticatedData || len(answer.Extra)+len(answer.Ns) != 0)) {
+				t.Fatalf("%s %d async=%t: %v, %v", name, typ, async, answer, err)
+			}
+		}
+		query(box.ctx, "blocked.test.", dns.TypeA, false, 1)
+		query(app, "blocked.test.", dns.TypeA, true, 1)
+		if enabled == "" {
+			query(ctx, "blocked.test.", dns.TypeA, true, 1)
+			if box.dnsFilter != nil {
+				t.Fatal("installed a filter without policy")
+			}
+			continue
+		}
+		if enabled != policy {
+			query(ctx, "alias.test.", dns.TypeA, true, 3)
+			query(ctx, "alias.test.", dns.TypeA, false, 3)
+			continue
+		}
+		for _, typ := range []uint16{dns.TypeA, dns.TypeAAAA, dns.TypeHTTPS, dns.TypeSVCB, dns.TypeTXT, dns.TypeANY} {
+			query(ctx, "blocked.test.", typ, false, 0)
+			query(ctx, "blocked.test.", typ, true, 0)
+		}
+		if got := box.DrainDnsActivity(); got != `{"total":13,"blocked":12,"dropped":0,"events":[]}` {
+			t.Fatal(got)
+		}
+		box.SetDnsHistory(true)
+		query(ctx, "alias.test.", dns.TypeA, true, 0)
+		query(app, "alias.test.", dns.TypeA, true, 3)
+		query(ctx, "alias.test.", dns.TypeA, false, 0)
+		var batch dnsActivityBatch
+		if err := json.Unmarshal([]byte(box.DrainDnsActivity()), &batch); err != nil || batch.Total != 16 || batch.Blocked != 14 || len(batch.Events) != 3 || batch.Events[0].Alias != "blocked.test" || batch.Events[1].Source != "app" || batch.Events[2].UID != -1 {
+			t.Fatal(batch, err)
+		}
+		for _, owner := range []string{"other.example", ""} {
+			reused := adapter.WithContext(ctx, &adapter.InboundContext{InboundType: "tun", ProcessInfo: &adapter.ConnectionOwner{UserId: 10100, AndroidPackageNames: []string{owner}}})
+			query(reused, "blocked.test.", dns.TypeA, false, 0)
+		}
+		canceled, cancel := context.WithCancel(ctx)
+		cancel()
+		msg := new(dns.Msg).SetQuestion("blocked.test.", dns.TypeA)
+		if _, err := router.Exchange(canceled, msg, adapter.DNSQueryOptions{}); !errors.Is(err, context.Canceled) {
+			t.Fatal(err)
+		}
+		calls := 0
+		router.ExchangeAsync(canceled, msg, adapter.DNSQueryOptions{}, func(reply *dns.Msg, err error) {
+			calls++
+			if reply != nil || !errors.Is(err, context.Canceled) {
+				t.Fatal(reply, err)
+			}
+		})
+		if calls != 1 {
+			t.Fatal("canceled query not completed once")
+		}
+	}
+}
+
+func TestStandaloneResolverFailure(t *testing.T) {
+	f, err := newDNSFilter(`{"standalone":true}`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	router := &filteredDNSRouter{filter: f}
+	q := dnsFilterQuery{question: dns.Question{Name: "resolver.test.", Qtype: dns.TypeA, Qclass: dns.ClassINET}}
+	rejected := &R.RejectedError{Cause: errors.New("profile rule")}
+	if _, err := router.finish(context.Background(), q, nil, rejected); err != rejected || f.activity.batch.Failures != 0 {
+		t.Fatal("profile rejection counted as resolver failure")
+	}
+	answer, err := router.finish(context.Background(), q, nil, context.DeadlineExceeded)
+	if err != nil || answer.Rcode != dns.RcodeServerFailure || f.activity.batch.Failures != 1 {
+		t.Fatalf("expected SERVFAIL with no fallback, got %v, %v", answer, err)
+	}
+}
+
+func TestDNSFilterCachedAliasAndHistory(t *testing.T) {
+	filter, err := newDNSFilter(`{"cname":true,"history":true,"deny":["bad.test","host.test"],"hosts":["host.test"]}`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if filter.decide("host.test", dns.TypeAAAA, -1).Blocked || !filter.decide("host.test", dns.TypeHTTPS, -1).Blocked {
+		t.Fatal("hosts exemption not scoped to address questions")
+	}
+	box := &BoxInstance{dnsFilter: filter}
+	router := &filteredDNSRouter{filter: filter}
+	ctx := adapter.WithContext(context.Background(), &adapter.InboundContext{InboundType: "mixed", Inbound: "mixed-in"})
+	msg := new(dns.Msg).SetQuestion("Start.test.", dns.TypeHTTPS)
+	q := router.prepare(ctx, msg, adapter.DNSQueryOptions{})
+	originalID := msg.Id
+	msg.Id++
+	msg.Question[0].Name = "changed.test."
+	alias := func(from, to string) dns.RR {
+		return &dns.CNAME{Hdr: dns.RR_Header{Name: from, Rrtype: dns.TypeCNAME, Class: dns.ClassINET}, Target: to}
+	}
+	cached := &dns.Msg{MsgHdr: dns.MsgHdr{AuthenticatedData: true}, Answer: []dns.RR{
+		alias("unrelated.test.", "bad.test."), alias("start.test.", "hop.test."), alias("hop.test.", "start.test."),
+	}, Extra: []dns.RR{alias("start.test.", "bad.test.")}}
+	if got, err := router.finish(ctx, q, cached, nil); err != nil || got != cached {
+		t.Fatal("blocked unrelated record or loop", err)
+	}
+	cached.Answer = append(cached.Answer, alias("HOP.test.", "BAD.test."))
+	box.SetDnsHistory(false)
+	box.SetDnsHistory(true)
+	got, err := router.finish(ctx, q, cached, nil)
+	if err != nil || got == cached || len(got.Answer) != 0 || got.AuthenticatedData || got.Id != originalID || got.Question[0].Name != "Start.test." || len(cached.Answer) != 4 {
+		t.Fatal("reused mutable request or altered cache", got, err)
+	}
+	if batch := box.DrainDnsActivity(); batch != `{"total":2,"blocked":1,"dropped":0,"events":[]}` {
+		t.Fatal("retained entries across consent change", batch)
+	}
+	long := &dns.Msg{}
+	from := "start.test."
+	for i := range 17 {
+		to := fmt.Sprintf("hop%d.test.", i)
+		long.Answer = append(long.Answer, alias(from, to))
+		from = to
+	}
+	if got, err := router.finish(ctx, q, long, nil); err != nil || got.Rcode != dns.RcodeServerFailure || len(got.Answer) != 0 {
+		t.Fatal("returned unchecked chain", got, err)
+	}
+	q = router.prepare(ctx, msg, adapter.DNSQueryOptions{})
+	for range dnsActivityLimit + 1 {
+		filter.activity.record(q, "")
+	}
+	var batch dnsActivityBatch
+	if err := json.Unmarshal([]byte(box.DrainDnsActivity()), &batch); err != nil || batch.Dropped != 1 || len(batch.Events) != dnsActivityLimit {
+		t.Fatal("wrong history limit or dropped count", err)
+	}
+}

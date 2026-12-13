@@ -20,6 +20,7 @@ import xyz.nekobyte.nekobox.bg.NetworkAutomation
 import xyz.nekobyte.nekobox.bg.parseMockCoordinates
 import xyz.nekobyte.nekobox.database.DEFAULT_HTTP_PROXY_BYPASS
 import xyz.nekobyte.nekobox.database.DataStore
+import xyz.nekobyte.nekobox.dns.DnsSettings
 import xyz.nekobyte.nekobox.ui.SettingsPages
 import xyz.nekobyte.nekobox.ui.WebDAVEndpoint
 import xyz.nekobyte.nekobox.ui.applyHideFromRecentApps
@@ -110,7 +111,9 @@ internal class ApiSettings(private val context: Context, private val serviceStat
     suspend fun patch(changes: JSONObject, confirm: Boolean) {
         requireApi(changes.length() > 0, "values must not be empty")
         changes.keysSet().forEach { key -> validate(key, changes.get(key), confirm) }
+        if (changes.optBoolean(Key.KILL_SWITCH)) requireApi(DnsSettings.canEnableKillSwitch, "Switch out of DNS only before enabling the kill switch")
         if (changes.has(Key.SERVICE_MODE)) {
+            requireApi(!DnsSettings.local || changes.getString(Key.SERVICE_MODE) == Key.MODE_VPN, "Select profile mode in DNS first")
             val state = serviceState()
             if (state == BaseService.State.Idle) reject("service_unavailable", "The service connection is not ready")
             if (state != BaseService.State.Stopped) reject("service_running", "Stop the service before changing serviceMode")

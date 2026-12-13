@@ -23,6 +23,7 @@ import xyz.nekobyte.nekobox.R
 import xyz.nekobyte.nekobox.database.DataStore
 import xyz.nekobyte.nekobox.database.ProfileDatabase
 import xyz.nekobyte.nekobox.database.preference.RoomPreferenceDataStore
+import xyz.nekobyte.nekobox.dns.DnsSettings
 import xyz.nekobyte.nekobox.ktx.Logs
 import xyz.nekobyte.nekobox.ktx.onMainDispatcher
 import xyz.nekobyte.nekobox.ktx.runOnDefaultDispatcher
@@ -402,6 +403,10 @@ object NetworkAutomation {
      */
     fun onServiceState(settled: Boolean) {
         serviceSettled = settled
+        if (DnsSettings.local) {
+            tracker.invalidate()
+            return
+        }
         if (DataStore.serviceState == BaseService.State.Connected &&
             (blocked == Blocked.VPN_PERMISSION || blocked == Blocked.OTHER_VPN)
         ) {
@@ -443,7 +448,7 @@ object NetworkAutomation {
     }
 
     private fun evaluate() {
-        if (!DataStore.networkAutomation) return
+        if (DnsSettings.local || !DataStore.networkAutomation) return
         val network = lastNetwork
         val snapshot = snapshot(network)
         val unprotected = tracker.unprotected
@@ -477,7 +482,7 @@ object NetworkAutomation {
                         return@runOnDefaultDispatcher
                     }
                     onMainDispatcher {
-                        if (generation == tracker.generation && DataStore.networkAutomation && !DataStore.automationPaused) {
+                        if (!DnsSettings.local && generation == tracker.generation && DataStore.networkAutomation && !DataStore.automationPaused) {
                             NekoBox.reloadService(command.profileId)
                         }
                     }
@@ -507,7 +512,7 @@ object NetworkAutomation {
         if (!connectable(id, required = profileId > 0)) return
         // Checked on the main thread, where stops and state changes happen, so none slips in between.
         onMainDispatcher {
-            if (generation != tracker.generation || !DataStore.networkAutomation || DataStore.automationPaused) return@onMainDispatcher
+            if (DnsSettings.local || generation != tracker.generation || !DataStore.networkAutomation || DataStore.automationPaused) return@onMainDispatcher
             if (DataStore.serviceState.started || !serviceSettled || id <= 0) return@onMainDispatcher
             unattendedStartBlocked()?.let {
                 blocked = it

@@ -13,6 +13,7 @@ import android.provider.Settings
 import android.view.KeyEvent
 import android.view.LayoutInflater
 import android.view.View
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
 import androidx.appcompat.app.AlertDialog
 import androidx.compose.foundation.layout.consumeWindowInsets
@@ -63,6 +64,7 @@ import xyz.nekobyte.nekobox.bg.AppUpdates
 import xyz.nekobyte.nekobox.bg.AutoBackupWorker
 import xyz.nekobyte.nekobox.bg.BaseService
 import xyz.nekobyte.nekobox.bg.NekoBoxConnection
+import xyz.nekobyte.nekobox.bg.NetworkAutomation
 import xyz.nekobyte.nekobox.bg.NetworkAutomationService
 import xyz.nekobyte.nekobox.database.DataStore
 import xyz.nekobyte.nekobox.database.GroupManager
@@ -76,6 +78,8 @@ import xyz.nekobyte.nekobox.database.preference.OnPreferenceDataStoreChangeListe
 import xyz.nekobyte.nekobox.database.preference.RoomPreferenceDataStore
 import xyz.nekobyte.nekobox.databinding.LayoutDontShowAgainBinding
 import xyz.nekobyte.nekobox.databinding.LayoutMainBinding
+import xyz.nekobyte.nekobox.dns.DnsMode
+import xyz.nekobyte.nekobox.dns.DnsSettings
 import xyz.nekobyte.nekobox.fmt.KryoConverters
 import xyz.nekobyte.nekobox.fmt.PluginEntry
 import xyz.nekobyte.nekobox.group.GroupInterfaceAdapter
@@ -133,6 +137,7 @@ class MainActivity :
         runOnDefaultDispatcher { resources.getQuantityString(R.plurals.group_profiles, 2, 2) }
         MessageStore.setCurrentActivity(this)
         backgroundUseAsked = savedInstanceState?.getBoolean(BACKGROUND_USE_ASKED) == true
+        pendingDnsMode = savedInstanceState?.getString(PENDING_DNS_MODE)?.let { name -> DnsMode.entries.firstOrNull { it.name == name } }
         if (savedInstanceState != null) restoreScreens(savedInstanceState)
         drawerState = DrawerState(if (savedInstanceState?.getBoolean(DRAWER_OPEN) == true) DrawerValue.Open else DrawerValue.Closed)
         // A recreated activity builds the drawer's items now, so it opens with them.
@@ -774,6 +779,8 @@ class MainActivity :
         when {
             DataStore.serviceState.canStop -> NekoBox.stopService()
 
+            DnsSettings.local -> requestLocalDns(DnsSettings.mode)
+
             // Without a profile the start would end at once, after the VPN permission dialog on a first run.
             DataStore.selectedProxy == 0L -> {
                 bottomRoom.orb?.reject()
@@ -781,6 +788,51 @@ class MainActivity :
             }
 
             else -> connect.launch(null)
+        }
+    }
+
+    private var pendingDnsMode: DnsMode? = null
+    private val dnsPermission = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
+        val requested = pendingDnsMode
+        pendingDnsMode = null
+        if (result.resultCode == RESULT_OK && requested != null) startLocalDns(requested) else snackbar(R.string.vpn_permission_denied).show()
+    }
+
+    private fun requestLocalDns(mode: DnsMode) {
+        if (DataStore.serviceMode != Key.MODE_VPN || DnsSettings.endpoint == null) {
+            show(Destination.Dns)
+            snackbar(R.string.dns_service_invalid).show()
+            return
+        }
+        fun prepare() {
+            if (mode != DnsSettings.mode || pendingDnsMode != null || DataStore.serviceState != BaseService.State.Stopped) return
+            val intent = android.net.VpnService.prepare(this)
+            if (intent == null) {
+                startLocalDns(mode)
+            } else {
+                pendingDnsMode = mode
+                dnsPermission.launch(intent)
+            }
+        }
+        if (NetworkAutomation.otherVpnActive()) {
+            MaterialAlertDialogBuilder(this).setMessage(R.string.dns_mode_replace_vpn)
+                .setNegativeButton(android.R.string.cancel, null)
+                .setPositiveButton(R.string.connect) { _, _ -> prepare() }.show()
+        } else {
+            prepare()
+        }
+    }
+
+    private fun startLocalDns(mode: DnsMode) {
+        lifecycleScope.launch {
+            try {
+                DataStore.configurationStore.awaitWrites()
+                if (DataStore.serviceState == BaseService.State.Stopped && mode == DnsSettings.mode) NekoBox.startLocalService(mode)
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                snackbar(R.string.dns_service_invalid).show()
+            }
         }
     }
 
@@ -941,6 +993,7 @@ class MainActivity :
     override fun onSaveInstanceState(outState: Bundle) {
         super.onSaveInstanceState(outState)
         outState.putBoolean(BACKGROUND_USE_ASKED, backgroundUseAsked)
+        outState.putString(PENDING_DNS_MODE, pendingDnsMode?.name)
         outState.putParcelableArrayList(BACK_STACK, ArrayList(backStack))
         outState.putBoolean(DRAWER_OPEN, drawerOpen)
         outState.putParcelableArrayList(SAVED_DESTINATIONS, ArrayList(savedScreens.keys))
@@ -1070,6 +1123,7 @@ class MainActivity :
 }
 
 private const val BACKGROUND_USE_ASKED = "backgroundUseAsked"
+private const val PENDING_DNS_MODE = "pendingDnsMode"
 private const val BACK_STACK = "backStack"
 private const val DRAWER_OPEN = "drawerOpen"
 private const val SAVED_DESTINATIONS = "savedDestinations"

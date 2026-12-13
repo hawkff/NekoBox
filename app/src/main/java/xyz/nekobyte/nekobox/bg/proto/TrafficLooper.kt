@@ -200,7 +200,7 @@ class TrafficLooper(
         val ent = ProfileManager.getProfile(id) ?: return
         applySelect(id)
         proxy.displayProfileName = ServiceNotification.genTitle(ent)
-        data.notification?.postNotificationTitle(proxy.displayProfileName)
+        data.notification?.postNotificationTitle(data.dns.title(proxy.displayProfileName))
         data.binder.broadcast { it.cbSelectorUpdate(id) }
         ConnectWidgets.requestRefresh()
     }

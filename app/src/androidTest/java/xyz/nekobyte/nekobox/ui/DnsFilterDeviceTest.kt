@@ -1,0 +1,238 @@
+package xyz.nekobyte.nekobox.ui
+
+import android.Manifest
+import android.os.Build
+import android.os.ParcelFileDescriptor
+import android.os.SystemClock
+import androidx.test.core.app.ActivityScenario
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.platform.app.InstrumentationRegistry
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.runBlocking
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Assume.assumeTrue
+import org.junit.Test
+import org.junit.runner.RunWith
+import xyz.nekobyte.nekobox.Key
+import xyz.nekobyte.nekobox.NekoBox
+import xyz.nekobyte.nekobox.aidl.INekoBoxService
+import xyz.nekobyte.nekobox.bg.BaseService
+import xyz.nekobyte.nekobox.bg.VpnService
+import xyz.nekobyte.nekobox.database.DataStore
+import xyz.nekobyte.nekobox.database.GroupManager
+import xyz.nekobyte.nekobox.database.ProfileManager
+import xyz.nekobyte.nekobox.database.ProxyGroup
+import xyz.nekobyte.nekobox.dns.DnsEndpoint
+import xyz.nekobyte.nekobox.dns.DnsHistory
+import xyz.nekobyte.nekobox.dns.DnsMode
+import xyz.nekobyte.nekobox.dns.DnsSettings
+import xyz.nekobyte.nekobox.fmt.StandaloneDnsConfig
+import xyz.nekobyte.nekobox.fmt.socks.SOCKSBean
+import xyz.nekobyte.nekobox.utils.Telemetry
+import java.io.DataInputStream
+import java.io.DataOutputStream
+import java.net.DatagramPacket
+import java.net.DatagramSocket
+import java.net.InetAddress
+import java.net.InetSocketAddress
+import java.net.Socket
+
+/** Run on a disposable emulator with no profile. The unreachable upstream cannot answer these requests. */
+@RunWith(AndroidJUnit4::class)
+class DnsFilterDeviceTest {
+    private val instrumentation = InstrumentationRegistry.getInstrumentation()
+    private val context = instrumentation.targetContext
+    private val query = byteArrayOf(0x12, 0x34, 1, 0, 0, 1, 0, 0, 0, 0, 0, 0, 7) +
+        "blocked".toByteArray() + byteArrayOf(7) + "example".toByteArray() + byteArrayOf(0, 0, 1, 0, 1)
+
+    private fun shell(command: String) = ParcelFileDescriptor.AutoCloseInputStream(instrumentation.uiAutomation.executeShellCommand(command)).use { it.readBytes() }
+
+    private fun await(what: String, condition: () -> Boolean) {
+        val deadline = SystemClock.elapsedRealtime() + 30_000
+        while (!condition()) {
+            check(SystemClock.elapsedRealtime() < deadline) { "Timed out waiting for $what: ${DataStore.serviceState}" }
+            SystemClock.sleep(150)
+        }
+    }
+
+    private fun udp(server: String) = DatagramSocket().use { socket ->
+        socket.soTimeout = 4000
+        socket.connect(InetAddress.getByName(server), 53)
+        socket.send(DatagramPacket(query, query.size))
+        val packet = DatagramPacket(ByteArray(1024), 1024)
+        socket.receive(packet)
+        packet.data.copyOf(packet.length)
+    }
+
+    private fun tcp(server: String) = Socket().use { socket ->
+        socket.soTimeout = 4000
+        socket.connect(InetSocketAddress(server, 53), 4000)
+        DataOutputStream(socket.getOutputStream()).apply {
+            writeShort(query.size)
+            write(query)
+            flush()
+        }
+        val input = DataInputStream(socket.getInputStream())
+        ByteArray(input.readUnsignedShort()).also { input.readFully(it) }
+    }
+
+    private fun assertBlocked(reply: ByteArray) {
+        assertTrue(reply.size >= query.size)
+        assertEquals(0x12, reply[0].toInt())
+        assertEquals(0x34, reply[1].toInt())
+        assertEquals(0x80, reply[2].toInt() and 0x80)
+        assertEquals(0, reply[3].toInt() and 15)
+        assertEquals(0, reply[6].toInt() or reply[7].toInt())
+    }
+
+    @Test
+    fun globalProfileFiltersWithRoutingDisabledAndRespectsHistoryConsent() {
+        assumeTrue(Build.MODEL.startsWith("sdk_gphone") && Build.VERSION.SDK_INT >= 29)
+        assumeTrue(DataStore.selectedProxy == 0L && DnsSettings.mode == DnsMode.PROFILE && !DnsSettings.enabled && !DnsSettings.history && DnsSettings.deny.isEmpty())
+        val ask = DataStore.askForBackgroundUse
+        val mode = DataStore.serviceMode
+        val global = DataStore.globalMode
+        val routing = DataStore.enableDnsRouting
+        val current = DataStore.currentProfile
+        val fake = DataStore.enableFakeDns
+        val exemptions = DnsSettings.apps
+        val group = runBlocking(Dispatchers.IO) { GroupManager.createGroup(ProxyGroup(name = "DNS capture")).id }
+        try {
+            shell("appops set ${context.packageName} ACTIVATE_VPN allow")
+            val profile = runBlocking(Dispatchers.IO) {
+                ProfileManager.createProfile(
+                    group,
+                    SOCKSBean().apply {
+                        name = "Offline"
+                        serverAddress = "127.0.0.1"
+                        serverPort = 9
+                    },
+                )
+            }
+            DataStore.askForBackgroundUse = false
+            DataStore.serviceMode = Key.MODE_VPN
+            DataStore.globalMode = true
+            DataStore.enableFakeDns = true
+            DnsSettings.apps = ""
+            DataStore.enableDnsRouting = false
+            DataStore.selectedProxy = profile.id
+            DnsSettings.enabled = true
+            DnsSettings.deny = "blocked.example"
+            runBlocking { DataStore.configurationStore.awaitWrites() }
+            ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+                await("service binding") { DataStore.serviceState == BaseService.State.Stopped }
+                scenario.onActivity { it.connectOrStop() }
+                await("profile") { DataStore.serviceState.connected }
+                assertBlocked(udp(VpnService.PRIVATE_VLAN4_ROUTER))
+                runBlocking { DnsHistory.setEnabled(true) }
+                await("encrypted decision") {
+                    assertBlocked(tcp(VpnService.PRIVATE_VLAN4_ROUTER))
+                    SystemClock.sleep(500)
+                    runBlocking { DnsHistory.snapshot(true, true).entries.any { it.domain == "blocked.example" && it.blocked } }
+                }
+                runBlocking {
+                    DnsHistory.setRetention(1)
+                    assertEquals(1, DnsHistory.snapshot(false, false).hours)
+                    DnsHistory.clear()
+                    assertTrue(DnsHistory.snapshot(true, false).entries.none { it.domain == "blocked.example" })
+                }
+                scenario.onActivity { it.connectOrStop() }
+                await("profile stop") { DataStore.serviceState == BaseService.State.Stopped }
+
+                // The same app now gets the profile's FakeDNS answer instead of a local block.
+                DnsSettings.apps = context.packageName
+                runBlocking { DataStore.configurationStore.awaitWrites() }
+                scenario.onActivity { it.connectOrStop() }
+                await("profile with app exemption") { DataStore.serviceState.connected }
+                val unfiltered = tcp(VpnService.PRIVATE_VLAN4_ROUTER)
+                assertEquals(1, unfiltered[7].toInt())
+                assertEquals(198, unfiltered[unfiltered.size - 4].toInt() and 255)
+                scenario.onActivity { it.connectOrStop() }
+                await("exempt profile stop") { DataStore.serviceState == BaseService.State.Stopped }
+            }
+        } finally {
+            NekoBox.stopService()
+            runBlocking(Dispatchers.IO) {
+                DnsHistory.setEnabled(false)
+                GroupManager.deleteGroup(group)
+                DataStore.currentProfile = current
+                DataStore.enableFakeDns = fake
+                DnsSettings.apps = exemptions
+                DataStore.selectedProxy = 0L
+                DataStore.serviceMode = mode
+                DataStore.askForBackgroundUse = ask
+                DataStore.globalMode = global
+                DataStore.enableDnsRouting = routing
+                DnsSettings.enabled = false
+                DnsSettings.deny = ""
+                DataStore.configurationStore.awaitWrites()
+            }
+            shell("appops set ${context.packageName} ACTIVATE_VPN default")
+        }
+    }
+
+    @Test
+    fun localModesFilterCapturedDnsWithoutAProfile() {
+        assumeTrue(Build.MODEL.startsWith("sdk_gphone") && Build.VERSION.SDK_INT >= 29)
+        assumeTrue(DataStore.selectedProxy == 0L && DnsSettings.mode == DnsMode.PROFILE && !DnsSettings.history && DnsSettings.deny.isEmpty())
+        val previous = DnsSettings.endpoint
+        val ask = DataStore.askForBackgroundUse
+        val kill = DataStore.killSwitch
+        val serviceMode = DataStore.serviceMode
+        if (Build.VERSION.SDK_INT >= 33) instrumentation.uiAutomation.grantRuntimePermission(context.packageName, Manifest.permission.POST_NOTIFICATIONS)
+        shell("appops set ${context.packageName} ACTIVATE_VPN allow")
+        try {
+            DataStore.askForBackgroundUse = false
+            DataStore.killSwitch = true
+            DataStore.serviceMode = Key.MODE_VPN
+            DnsSettings.endpoint = DnsEndpoint("https://resolver.example/dns-query", "192.0.2.20")
+            DnsSettings.deny = "blocked.example"
+            ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+                await("service binding") { DataStore.serviceState == BaseService.State.Stopped }
+                lateinit var binder: INekoBoxService
+                scenario.onActivity { binder = requireNotNull(it.connection.service) }
+                for (mode in listOf(DnsMode.DNS_ONLY, DnsMode.FULL_LOCAL)) {
+                    runBlocking { DataStore.configurationStore.awaitWrites() }
+                    assertTrue(binder.selectDnsMode(DnsSettings.mode.name, mode.name, mode == DnsMode.DNS_ONLY))
+                    runBlocking { DataStore.configurationStore.refreshSuspend() }
+                    assertEquals(mode, DnsSettings.mode)
+                    scenario.onActivity { it.connectOrStop() }
+                    await("$mode connection") { DataStore.serviceState.connected }
+                    assertFalse(binder.selectDnsMode(mode.name, DnsMode.PROFILE.name, false))
+                    assertFalse(Telemetry.tunnelUp())
+                    assertEquals(0L, DataStore.selectedProxy)
+                    assertTrue(DataStore.killSwitch)
+                    assertBlocked(udp(StandaloneDnsConfig.SERVER4))
+                    assertBlocked(tcp(StandaloneDnsConfig.SERVER4))
+                    assertBlocked(udp(StandaloneDnsConfig.SERVER6))
+                    await("local decisions") { runBlocking { DnsHistory.snapshot(false, false).counts.blocked >= 3 } }
+                    assertTrue(runBlocking { DnsHistory.snapshot(true, false).entries.isEmpty() })
+                    if (mode == DnsMode.DNS_ONLY) {
+                        DnsSettings.deny = "invalid rule"
+                        runBlocking { DataStore.configurationStore.awaitWrites() }
+                        NekoBox.reloadService()
+                        await("failed reload") { DataStore.serviceState == BaseService.State.Connecting }
+                        SystemClock.sleep(1200)
+                        assertTrue(DataStore.serviceState.canStop)
+                        assertFalse(binder.stoppedWithoutTunnel())
+                        DnsSettings.deny = "blocked.example"
+                    }
+                    scenario.onActivity { it.connectOrStop() }
+                    await("$mode stop") { DataStore.serviceState == BaseService.State.Stopped }
+                }
+            }
+        } finally {
+            NekoBox.stopService()
+            runBlocking { DnsSettings.selectMode(DnsMode.PROFILE, false) }
+            DnsSettings.deny = ""
+            DnsSettings.endpoint = previous
+            DataStore.serviceMode = serviceMode
+            DataStore.askForBackgroundUse = ask
+            DataStore.killSwitch = kill
+            runBlocking { DataStore.configurationStore.awaitWrites() }
+            shell("appops set ${context.packageName} ACTIVATE_VPN default")
+        }
+    }
+}

@@ -86,7 +86,9 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import xyz.nekobyte.nekobox.R
 import xyz.nekobyte.nekobox.bg.BaseService
+import xyz.nekobyte.nekobox.bg.localTitle
 import xyz.nekobyte.nekobox.database.DataStore
+import xyz.nekobyte.nekobox.dns.DnsSettings
 import xyz.nekobyte.nekobox.ktx.Logs
 import xyz.nekobyte.nekobox.ktx.getColorAttr
 import xyz.nekobyte.nekobox.ktx.onMainDispatcher
@@ -191,7 +193,11 @@ class BottomRoomState(private val activity: MainActivity) {
             whenStarted {
                 if (statsAllowed) showStats()
                 // "Connected," in green; the "tap to check connection" hint in detail color.
-                status = twoTone(activity.getText(R.string.vpn_connected), ',', R.attr.statusConnectedColor, R.attr.statusDetailColor)
+                status = if (DnsSettings.local) {
+                    oneTone(DnsSettings.mode.localTitle(), R.attr.statusConnectedColor)
+                } else {
+                    twoTone(activity.getText(R.string.vpn_connected), ',', R.attr.statusConnectedColor, R.attr.statusDetailColor)
+                }
             }
         } else {
             whenStarted { hideStats() }
@@ -338,7 +344,7 @@ internal fun shownDockTop(bottom: Float, statsTop: Float, statsSlide: Float, orb
 
 @Composable
 private fun StatsBar(room: BottomRoomState, glass: GlassHost?, export: GlassExport?, nav: Dp, cradle: Float, modifier: Modifier) {
-    val connected = room.state == BaseService.State.Connected
+    val connected = room.state == BaseService.State.Connected && !DnsSettings.local
     val inset = CAPSULE_INSET
     val check = stringResource(R.string.connection_check)
     val interaction = remember { MutableInteractionSource() }

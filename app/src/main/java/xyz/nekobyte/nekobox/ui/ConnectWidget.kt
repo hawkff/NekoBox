@@ -49,6 +49,7 @@ import xyz.nekobyte.nekobox.aidl.SpeedDisplayData
 import xyz.nekobyte.nekobox.aidl.TrafficData
 import xyz.nekobyte.nekobox.bg.BaseService
 import xyz.nekobyte.nekobox.bg.NekoBoxConnection
+import xyz.nekobyte.nekobox.bg.localTitle
 import xyz.nekobyte.nekobox.database.DataStore
 import xyz.nekobyte.nekobox.database.GroupManager
 import xyz.nekobyte.nekobox.database.ProfileDatabase
@@ -57,6 +58,8 @@ import xyz.nekobyte.nekobox.database.ProxyEntity
 import xyz.nekobyte.nekobox.database.ProxyGroup
 import xyz.nekobyte.nekobox.database.preference.OnPreferenceDataStoreChangeListener
 import xyz.nekobyte.nekobox.database.preference.RoomPreferenceDataStore
+import xyz.nekobyte.nekobox.dns.DnsMode
+import xyz.nekobyte.nekobox.dns.DnsSettings
 import xyz.nekobyte.nekobox.ktx.Logs
 import xyz.nekobyte.nekobox.ktx.getColorAttr
 import xyz.nekobyte.nekobox.utils.Theme
@@ -106,6 +109,7 @@ internal object ConnectWidgets : OnPreferenceDataStoreChangeListener {
 
     // What the widgets show follows these settings.
     private val keys = setOf(
+        DnsSettings.MODE,
         Key.PROFILE_ID,
         Key.FAVORITE_PROFILES,
         Key.RECENTS,
@@ -517,12 +521,25 @@ internal object ConnectWidgets : OnPreferenceDataStoreChangeListener {
         // Running, the profile the service runs, also a server its group picked on its own; else the selected one. Its
         // own name and group, not the notification's title.
         val runningId = answer?.runningProfileId?.takeIf { state.started && it > 0L }
-        val selected = runningId?.let { ProfileDatabase.proxyDao.getById(it) } ?: ProfileDatabase.proxyDao.getById(DataStore.selectedProxy)
+        val mode = DnsSettings.mode
+        val selected = if (mode == DnsMode.PROFILE) {
+            runningId?.let { ProfileDatabase.proxyDao.getById(it) } ?: ProfileDatabase.proxyDao.getById(DataStore.selectedProxy)
+        } else {
+            null
+        }
         val group = selected?.let { ProfileDatabase.groupDao.getById(it.groupId) }
-        val name = selected?.displayName() ?: app.getString(R.string.widget_no_profile)
+        val name = when {
+            mode != DnsMode.PROFILE -> mode.localTitle()
+            selected == null -> app.getString(R.string.widget_no_profile)
+            else -> selected.displayName()
+        }
         // Pins of deleted profiles stay until the lists reload: every candidate is looked up before the chips are counted.
-        val order = widgetChipOrder(DataStore.favoriteProfiles, DataStore.recentPicks, selected?.groupId ?: DataStore.selectedGroup)
-        val chips = widgetChipProfiles(order, ProfileDatabase.proxyDao.getEntities(order)).map { Chip(it.id, it.displayName()) }
+        val chips = if (mode == DnsMode.PROFILE) {
+            val order = widgetChipOrder(DataStore.favoriteProfiles, DataStore.recentPicks, selected?.groupId ?: DataStore.selectedGroup)
+            widgetChipProfiles(order, ProfileDatabase.proxyDao.getEntities(order)).map { Chip(it.id, it.displayName()) }
+        } else {
+            emptyList()
+        }
         afterProfilesRead()
         shownProfiles = chips.map { it.id }.toSet() + listOfNotNull(selected?.id)
         shownGroup = group?.id ?: 0L
@@ -533,7 +550,7 @@ internal object ConnectWidgets : OnPreferenceDataStoreChangeListener {
         // post its latest (Action.WIDGET_REDRAWN).
         val speed = if (state == BaseService.State.Connected && DataStore.speedInterval > 0) speedTexts(app, answer?.speed) else null
         val looks = looks(app)
-        val content = Content(app, state, name, group?.displayName(), selected?.id ?: 0L, chips, speed, looks)
+        val content = Content(app, state, name, group?.displayName(), selected?.id ?: 0L, chips, speed, looks, mode)
         // A layout for each orientation of the home screen, picked by the widget's size in it, as a landscape/portrait
         // pair. Partial updates reach no layout of a pair (measured on Android 11 and 16) nor of a size map, so while the
         // speed lines show, a widget gets only the current orientation's layout, and a rotation draws again (NekoBox's
@@ -591,6 +608,7 @@ internal object ConnectWidgets : OnPreferenceDataStoreChangeListener {
         val chips: List<Chip>,
         val speed: Pair<String, String>?,
         val looks: Looks,
+        val mode: DnsMode,
     ) {
         val stateText: String = app.getString(widgetStateText(state))
         val orbDay = orb(looks.day, state)
@@ -604,6 +622,7 @@ internal object ConnectWidgets : OnPreferenceDataStoreChangeListener {
             val intent = Intent(app, ConnectWidgetActivity::class.java).setAction(ConnectWidgetActivity.ACTION_TAP + state.name)
             // A chip's intent differs by its data: intents that differ only by extras would share one PendingIntent.
             if (profileId != null) intent.setData(Uri.fromParts("profile", profileId.toString(), null)).putExtra(ConnectWidgetActivity.EXTRA_PROFILE, profileId)
+            if (mode != DnsMode.PROFILE) intent.setData(Uri.fromParts("dns", mode.name, null))
             return PendingIntent.getActivity(app, 0, intent, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
         }
 

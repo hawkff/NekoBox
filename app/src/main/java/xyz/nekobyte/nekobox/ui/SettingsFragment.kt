@@ -159,6 +159,8 @@ class SettingsFragment : ComposeToolbarFragment() {
 
                     RESULTS -> SearchResults(text, searchEntries.value, padding) { open(it.pageKey, it.key) }
 
+                    DNS_PAGE -> behavior.DnsPage(padding, highlight) { highlight = null }
+
                     else -> behavior.Page(target, highlight, padding, onHighlighted = { highlight = null })
                 }
             }

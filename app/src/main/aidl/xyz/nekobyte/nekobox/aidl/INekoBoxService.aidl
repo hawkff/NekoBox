@@ -65,4 +65,7 @@ interface INekoBoxService {
   // Why each Tailcat profile of the connected service does not serve its apps, as JSON {"<profile id>": "<reason>"},
   // fixed words without addresses or keys; {} while the service is not connected. cbTailcatStates tells each change.
   String tailcatStates();
+
+  // While stopped, reserve the service until the new mode and any DNS-only exception are durable.
+  boolean selectDnsMode(String expected, String target, boolean allowUnprotected);
 }

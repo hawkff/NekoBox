@@ -1,0 +1,23 @@
+<resources>
+    <string name="dns_history_activity">DNS activity</string>
+    <string name="dns_history_counts">Blocked %1$d of %2$d queries</string>
+    <string name="dns_history_session">Current or last filtering session. Counts do not include domain names.</string>
+    <string name="dns_history_dropped">History entries skipped: %1$d</string>
+    <string name="dns_history_save">Save DNS history</string>
+    <string name="dns_history_privacy">Encrypt domain names, aliases, apps and decisions on this device only. Keep up to 5,000 queries for up to 24 hours. Turning this off deletes all entries.</string>
+    <string name="dns_history_retention">Keep history for</string>
+    <string name="dns_history_hour">1 hour</string>
+    <string name="dns_history_six_hours">6 hours</string>
+    <string name="dns_history_day">24 hours</string>
+    <string name="dns_history_view">Saved queries</string>
+    <string name="dns_history_empty">No matching queries saved yet.</string>
+    <string name="dns_history_blocked_only">Blocked only</string>
+    <string name="dns_history_blocked">Blocked</string>
+    <string name="dns_history_allowed">Allowed by filter</string>
+    <string name="dns_history_unknown">Unknown app</string>
+    <string name="dns_history_clear">Clear history</string>
+    <string name="dns_history_stop">Turn off and clear</string>
+    <string name="dns_history_confirm">Delete all saved queries? Session counts will stay.</string>
+    <string name="dns_history_unavailable">Encrypted history is unavailable or a change failed. Check device storage and try again. Filtering does not depend on history.</string>
+    <string name="dns_history_error">Resolver failed</string>
+</resources>

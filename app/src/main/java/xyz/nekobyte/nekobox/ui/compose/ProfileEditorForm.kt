@@ -56,6 +56,7 @@ import xyz.nekobyte.nekobox.database.ProfileManager
 import xyz.nekobyte.nekobox.database.ProxyEntity
 import xyz.nekobyte.nekobox.database.ProxyGroup
 import xyz.nekobyte.nekobox.database.TailscaleTarget
+import xyz.nekobyte.nekobox.dns.DnsSettings
 import xyz.nekobyte.nekobox.fmt.AbstractBean
 import xyz.nekobyte.nekobox.ktx.Logs
 import xyz.nekobyte.nekobox.ktx.applyDefaultValues
@@ -881,7 +882,7 @@ abstract class ProfileEditorActivity<B : AbstractBean>(@XmlRes private val schem
         invalid?.let { return it }
         // A profile deleted meanwhile has nothing to save to; the editor closes.
         written ?: return null
-        if (written.id == DataStore.selectedProxy) NekoBox.stopService()
+        if (!DnsSettings.local && written.id == DataStore.selectedProxy) NekoBox.stopService()
         // Where it left from was measured with the old settings.
         DataStore.forgetProxyExits(listOf(written.id))
         ProfileManager.postUpdate(written)

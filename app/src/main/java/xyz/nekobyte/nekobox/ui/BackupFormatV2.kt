@@ -8,6 +8,7 @@ import xyz.nekobyte.nekobox.database.ProxyEntity
 import xyz.nekobyte.nekobox.database.ProxyGroup
 import xyz.nekobyte.nekobox.database.RuleEntity
 import xyz.nekobyte.nekobox.database.preference.KeyValuePair
+import xyz.nekobyte.nekobox.dns.DnsSettings
 import xyz.nekobyte.nekobox.fmt.ArchivedBean
 import xyz.nekobyte.nekobox.fmt.KryoConverters
 import xyz.nekobyte.nekobox.fmt.tailcat.TailcatBean
@@ -38,7 +39,7 @@ internal object BackupFormatV2 {
         Key.UPDATE_AVAILABLE,
         Key.UPDATE_DISMISSED,
         Key.UPDATE_NOTIFIED,
-    )
+    ) + DnsSettings.deviceOnly
 
     fun isDeviceOnly(key: String) = key in DEVICE_ONLY
 
