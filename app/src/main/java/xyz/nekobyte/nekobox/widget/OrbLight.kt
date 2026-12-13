@@ -39,14 +39,14 @@ internal class OrbLight(context: Context) : View(context) {
     private var host: ViewGroupOverlay? = null
 
     fun show(orb: OrbView, color: Int, progress: Float) {
+        val window = orb.rootView as? ViewGroup ?: return
+        if (width != window.width || height != window.height) layout(0, 0, window.width, window.height)
         if (host == null) {
-            val window = orb.rootView as? ViewGroup ?: return
             this.orb = orb
             arc.color = color
             val clear = ColorUtils.setAlphaComponent(color, 0)
             light.shader = RadialGradient(0f, 0f, 1f, color, clear, Shader.TileMode.CLAMP)
             beam.shader = LinearGradient(0f, 0f, 0f, -1f, intArrayOf(Color.WHITE, color, clear), floatArrayOf(0f, 0.4f, 1f), Shader.TileMode.CLAMP)
-            layout(0, 0, window.width, window.height)
             host = window.overlay.also { it.add(this) }
         }
         burst = progress

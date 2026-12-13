@@ -4,6 +4,7 @@ import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
 import android.view.View
+import android.widget.FrameLayout
 import androidx.core.view.HapticFeedbackConstantsCompat
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
@@ -73,6 +74,23 @@ class OrbRingTest {
         assertEquals(0f, ring.inversion, 0f)
         ring.show(State.Stopping, animate = true)
         assertEquals(-1f, screen, 0f)
+    }
+
+    @Test
+    fun theJetsFollowAWindowResizeDuringTheSameBurst() {
+        val window = FrameLayout(RuntimeEnvironment.getApplication())
+        val button = OrbView(window.context)
+        val light = OrbLight(window.context)
+        window.addView(button)
+        window.layout(0, 0, 360, 800)
+        light.show(button, Color.BLUE, 0.1f)
+        assertEquals(360, light.width)
+        assertEquals(800, light.height)
+        window.layout(0, 0, 800, 360)
+        light.show(button, Color.BLUE, 0.3f)
+        assertEquals(800, light.width)
+        assertEquals(360, light.height)
+        light.clear()
     }
 
     @Test
