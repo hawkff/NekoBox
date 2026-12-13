@@ -13,12 +13,18 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import xyz.nekobyte.nekobox.SingBoxOptions
+import xyz.nekobyte.nekobox.database.ProxyEntity
 import xyz.nekobyte.nekobox.database.SubscriptionBean
 import xyz.nekobyte.nekobox.fmt.amneziawg.AmneziaWGBean
+import xyz.nekobyte.nekobox.fmt.http.HttpBean
+import xyz.nekobyte.nekobox.fmt.http.parseHttp
 import xyz.nekobyte.nekobox.fmt.hysteria.HysteriaBean
 import xyz.nekobyte.nekobox.fmt.hysteria.parseHysteria2
 import xyz.nekobyte.nekobox.fmt.shadowsocks.parseShadowsocks
 import xyz.nekobyte.nekobox.fmt.trojan.TrojanBean
+import xyz.nekobyte.nekobox.fmt.trojan.parseTrojan
+import xyz.nekobyte.nekobox.fmt.v2ray.StandardV2RayBean
 import xyz.nekobyte.nekobox.fmt.v2ray.VMessBean
 import xyz.nekobyte.nekobox.fmt.v2ray.buildSingBoxOutboundTLS
 import xyz.nekobyte.nekobox.fmt.v2ray.isFragmentFinalMask
@@ -27,6 +33,9 @@ import xyz.nekobyte.nekobox.fmt.v2ray.parseV2RayN
 import xyz.nekobyte.nekobox.fmt.v2ray.requireSupportedLinkOptions
 import xyz.nekobyte.nekobox.fmt.v2ray.toUriVMessVLESSTrojan
 import xyz.nekobyte.nekobox.fmt.wireguard.WireGuardBean
+import xyz.nekobyte.nekobox.group.ImportReport
+import xyz.nekobyte.nekobox.group.UnsupportedEntryException
+import xyz.nekobyte.nekobox.group.XrayOutbound
 import xyz.nekobyte.nekobox.ktx.Logs
 import xyz.nekobyte.nekobox.ktx.applyDefaultValues
 import xyz.nekobyte.nekobox.ktx.parseProxies
@@ -156,8 +165,117 @@ class PanelShareLinkTest {
         val dynamicEch = buildSingBoxOutboundTLS(dynamic.applyDefaultValues())!!.ech!!
         assertEquals(true, dynamicEch.enabled)
         assertNull(dynamicEch.config)
+        assertNull(dynamicEch.query_server_name)
         val inlineEch = buildSingBoxOutboundTLS(bean.applyDefaultValues())!!.ech!!
         assertEquals(listOf("-----BEGIN ECH CONFIGS-----", ECH, "-----END ECH CONFIGS-----"), inlineEch.config)
+    }
+
+    @Test
+    fun echLinks_keepRawPlusAndExportPemAsBase64() = runTest {
+        ConfigBuilderTestEnv.reset()
+        val pem = listOf("-----BEGIN ECH CONFIGS-----", ECH, "-----END ECH CONFIGS-----")
+        val fromPem = parseTrojan("trojan://pw@node.example:443?ech=${encode(pem.joinToString("\n"))}").applyDefaultValues()
+        assertEquals(pem, buildSingBoxOutboundTLS(fromPem)!!.ech!!.config)
+        val links = listOf(
+            "vless://$UUID@node.example:443?security=tls&ech=$ECH",
+            "vmess://$UUID@node.example:443?security=tls&ech=$ECH",
+            "trojan://pw@192.0.2.1:443?peer=node.example&ech=$ECH",
+        )
+        for (link in links) {
+            val bean = parseProxies(link).single() as StandardV2RayBean
+            assertEquals(ECH, bean.echConfig)
+            bean.echConfig = pem.joinToString("\r\n")
+            val tls = buildSingBoxOutboundTLS(bean)!!
+            assertEquals(pem, tls.ech!!.config)
+            assertNull(tls.ech!!.query_server_name)
+            val copy = parseProxies(bean.toUriVMessVLESSTrojan(bean is TrojanBean)).single() as StandardV2RayBean
+            assertEquals(ECH, copy.echConfig)
+        }
+    }
+
+    @Test
+    fun dynamicEch_keepsXrayUrlButOnlySendsLookupNameToCore() = runTest {
+        ConfigBuilderTestEnv.reset()
+        val value = "config.example+https://resolver.example/dns-query?token=a+b&k=1"
+        for (protocol in listOf("vless", "vmess", "trojan", "http")) {
+            val settings = JSONObject().put("address", "192.0.2.1").put("port", 443).put("id", UUID).put("password", "pw")
+            val tls = JSONObject().put("echConfigList", value).put("serverName", "inner.example")
+            val stream = JSONObject().put("security", "tls").put("tlsSettings", tls)
+                .put("realitySettings", JSONObject().put("echConfigList", "inactive"))
+            val outbound = JSONObject().put("protocol", protocol).put("settings", settings).put("streamSettings", stream)
+            val bean = XrayOutbound.parse(outbound, "node", emptyList(), ImportReport()).applyDefaultValues() as StandardV2RayBean
+            val copy = parseProxies(ProxyEntity().putBean(bean).toStdLink()).single() as StandardV2RayBean
+            assertEquals(value, copy.echConfig)
+            val built = buildSingBoxOutboundTLS(copy)!!
+            assertEquals("inner.example", built.server_name)
+            assertEquals("config.example", built.ech!!.query_server_name)
+            assertNull(built.ech!!.config)
+            assertFalse(SingBoxOptions.toJsonTree(built).toString().contains("resolver.example"))
+            tls.put("disable_sni", true)
+            assertThrows(UnsupportedEntryException::class.java) { XrayOutbound.parse(outbound, "node", emptyList(), ImportReport()) }
+        }
+    }
+
+    @Test
+    fun rejectedProxyEchDoesNotBecomeASubscriptionUrl() = runTest {
+        ConfigBuilderTestEnv.reset()
+        val report = ImportReport()
+        val nodes = parseProxies("https://node.example:443?ech=invalid", report)
+        assertTrue(nodes.isEmpty())
+        assertEquals(listOf("https"), report.failed)
+        assertTrue(report.reasons.isNotEmpty())
+    }
+
+    @Test
+    fun automaticEch_survivesStorageAndSharing() = runTest {
+        ConfigBuilderTestEnv.reset()
+        val https = parseHttp("https://user:pw@node.example:443?ech=$ECH").applyDefaultValues()
+        assertEquals(ECH, https.echConfig)
+        for (bean in listOf(https, parseV2Ray("vless://$UUID@node.example:443?security=tls").applyDefaultValues())) {
+            bean.enableECH = true
+            bean.echConfig = ""
+            val link = ProxyEntity().putBean(bean).toStdLink()
+            assertTrue(link.startsWith("sn://"))
+            val copy = parseProxies(link).single() as StandardV2RayBean
+            assertEquals(bean is HttpBean, copy is HttpBean)
+            val options = buildSingBoxOutboundTLS(copy)!!.ech!!
+            assertEquals(true, options.enabled)
+            assertNull(options.config)
+            assertNull(options.query_server_name)
+        }
+    }
+
+    @Test
+    fun ech_rejectsInvalidOrIncompatibleSettingsWithoutEchoingTheInput() {
+        ConfigBuilderTestEnv.reset()
+        val base = "vless://$UUID@node.example:443?"
+        for (query in listOf(
+            "security=none&ech=$ECH",
+            "security=reality&ech=$ECH",
+            "security=tls&pbk=$REALITY_KEY&ech=$ECH",
+            "security=tls&disable_sni=1&ech=$ECH",
+            "security=tls&type=quic&fp=chrome&ech=$ECH",
+            "security=tls&type=xhttp&alpn=h3&fp=chrome&ech=$ECH",
+            "security=tls&type=xhttp&extra=${encode("""{"downloadSettings":{"address":"other.example"}}""")}&ech=$ECH",
+            "security=tls&ech=&ech=$ECH",
+            "security=tls&ech=broken-secret",
+            "security=tls&ech=bad_name+https://secret.example/dns-query",
+            "security=tls&ech=http://secret.example/dns-query",
+            "security=tls&ech=https://",
+        )) {
+            val error = assertThrows(UnsupportedEntryException::class.java) { parseV2Ray(base + query) }
+            assertFalse(error.message.orEmpty().contains("secret"))
+        }
+        assertThrows(UnsupportedEntryException::class.java) { parseTrojan("trojan://pw@192.0.2.1:443?ech=$ECH") }
+        assertThrows(UnsupportedEntryException::class.java) { parseHttp("http://user:pw@node.example:80?ech=$ECH") }
+        val stored = parseV2Ray(base + "security=tls&ech=$ECH").applyDefaultValues()
+        stored.security = "none"
+        assertThrows(UnsupportedEntryException::class.java) { buildSingBoxOutboundTLS(stored) }
+        stored.security = "tls"
+        stored.echConfig = "invalid"
+        assertThrows(UnsupportedEntryException::class.java) { buildSingBoxOutboundTLS(stored) }
+        stored.enableECH = false
+        assertNull(buildSingBoxOutboundTLS(stored)!!.ech)
     }
 
     @Test

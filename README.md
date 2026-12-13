@@ -59,14 +59,30 @@ The profile editors offer these transport and security options:
 | VMess | ✅ | ✅ | ✅ | ❌ |
 | VLESS | ✅ | ✅ | ✅ | ❌ |
 | Trojan | ✅ | ✅ | ✅ | ❌ |
-| AnyTLS | ❌ | ✅ | ❌ | ❌ |
+| AnyTLS | ❌ | ✅ | ✅ | ❌ |
 | Hysteria 2 | ❌ | ❌ | ✅ | ✅ |
-| TUIC 5 | ❌ | ❌ | ❌ | ❌ |
+| TUIC 5 | ❌ | ❌ | ✅ | ❌ |
 | Juicity | ❌ | ❌ | ❌ | ❌ |
 
 The V2Ray transports are TCP, mKCP, WebSocket, HTTP/2, QUIC, gRPC, HTTPUpgrade and XHTTP. ECH is Encrypted Client Hello. Hysteria 2 obfuscation uses Salamander or Gecko.
 
 NekoBox discontinued support for Hysteria 1. It keeps your saved Hysteria 1 profiles, including those from subscriptions, so you can export them.
+
+### Encrypted Client Hello
+
+ECH hides the inner TLS server name from observers on the network. The
+server IP and the outer name are still visible. The server must support
+ECH. Don't combine ECH with Reality or turn off SNI.
+
+In an HTTPS, VMess, VLESS, Trojan, AnyTLS or TUIC 5 profile, turn on **Enable
+ECH** and enter a server name. Leave **ECH config** blank to get the key from
+an HTTPS DNS record, or paste the server's Base64 list or ECH CONFIGS PEM
+block. Hysteria 2 requires the list. An Xray link can override the lookup
+name with `name+https://…`. NekoBox uses its configured resolver, not the
+URL from the link. Choose encrypted DNS if you want to hide that lookup.
+
+Automatic ECH uses a NekoBox link when a standard link would lose the
+setting. Older versions may not read the new AnyTLS and TUIC fields.
 
 ### Tailscale
 
@@ -179,6 +195,19 @@ DNS, HTTP proxy requests and direct IP connections can bypass filtering.
 FakeDNS answers have no real aliases to check. DNS coverage lets you switch
 to real answers after confirming the change.
 
+### ECH for DNS resolvers and websites
+
+In the drawer, open **DNS > ECH for DNS resolvers**. Choose a named DoH
+or DoT endpoint and enter the provider's bootstrap IP and ECH config.
+This avoids looking up the resolver through itself. Changing the endpoint
+requires updating or disabling its ECH config before you can use it again.
+If Standalone DNS requires ECH, Secondary DNS must also use ECH or be off.
+
+**Check a site for ECH** looks up HTTPS and SVCB records through the active
+NekoBox VPN on Android 10 or later. It does not open the site. DNS can show
+that a server advertises ECH but cannot prove a browser negotiated it.
+NekoBox cannot turn ECH on for another app.
+
 ### Importing DNS lists
 
 In addition to plain names and hosts entries, text lists support a subset
@@ -191,6 +220,20 @@ of AdGuard DNS syntax:
   excludes TXT. CNAME checks use the alias record type.
 - `||example.org^$badfilter` disables the matching `||example.org^` rule
   in that list, regardless of order.
+- `@@||example.org^|` allows that name and its subdomains. A single leading
+  bar in `@@|example.org^|` limits the exception to the exact name.
+- [AdGuard's URL filter](https://github.com/AdguardTeam/urlfilter) handles
+  additional DNS patterns, including bounded regular expressions and
+  `$denyallow`. For example, `||example.org^$denyallow=mail.example.org`
+  blocks the domain except for the mail host and its subdomains.
+
+**Allow DNS rewrites** is off for every list by default. In a saved list's
+details you can authorize that source to return its own answers with
+`$dnsrewrite`. This can redirect connections and also applies to future
+updates. Enable it only for publishers you trust. If several sources can
+rewrite a name, the first matching authorized list wins. Existing blocks,
+exceptions, reserved names and address overrides take precedence. Imported
+files from earlier versions need to be imported again for the new syntax.
 
 Unsupported conditions are skipped, not turned into unconditional rules.
 Open a list's details to see skipped counts and reasons. A skipped exception

@@ -1,0 +1,8 @@
+<resources>
+    <string name="ech_extra_summary">Шифрует имя сервера при установке соединения TLS. Если сервер не поддерживает ECH, подключиться не удастся.</string>
+    <string name="ech_extra_hint">Оставьте поле пустым для поиска ECH через DNS или вставьте конфигурацию сервера в формате base64 или PEM (ECH CONFIGS).</string>
+    <string name="ech_extra_name">Укажите доменное имя в поле SNI или в качестве адреса сервера.</string>
+    <string name="ech_extra_reality">ECH несовместим с Reality. Удалите ключ и короткий идентификатор Reality или отключите ECH.</string>
+    <string name="ech_extra_sni">Для ECH нужен SNI. Выключите параметр «Отключить SNI» или отключите ECH.</string>
+    <string name="ech_extra_tuic_version">ECH требует TUIC 5. Отключите ECH для этого профиля.</string>
+</resources>

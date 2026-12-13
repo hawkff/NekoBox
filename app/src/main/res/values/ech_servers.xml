@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="dns_ech_title">ECH for DNS resolvers</string>
+    <string name="dns_ech_summary">Off. Hide the resolver name in the TLS handshake.</string>
+    <string name="dns_ech_hint">Encrypted Client Hello (ECH) hides the resolver name, not its IP address. Use the provider’s IP and ECH configuration. If ECH fails, NekoBox won’t retry that resolver without it. Only the first server in each list is used.</string>
+    <string name="dns_ech_required">ECH required: %1$s</string>
+    <string name="dns_ech_unsupported">Choose a DoH or DoT server with a hostname first.</string>
+    <string name="dns_ech_config">ECH configuration</string>
+    <string name="dns_ech_format">Paste Base64 or an ECH CONFIGS PEM block from your provider.</string>
+    <string name="dns_ech_disable">Turn off ECH</string>
+    <string name="dns_ech_rebind">%1$s can’t use the saved ECH configuration. In DNS, update or turn off ECH for this resolver before connecting.</string>
+    <string name="dns_ech_change">Changing this resolver will block connections that use it until you update or turn off ECH in DNS.</string>
+    <string name="dns_ech_fallback">If Standalone DNS requires ECH, set up ECH for Secondary DNS too or turn off Secondary DNS.</string>
+    <string name="dns_ech_save_failed">Couldn’t save ECH. Reopen the editor and check the selected resolver.</string>
+</resources>

@@ -1607,7 +1607,7 @@ fun buildConfig(proxy: ProxyEntity, forTest: Boolean = false, forExport: Boolean
                             rule.dnsServer.trim().ifEmpty { remoteDns.firstOrNull().orEmpty() },
                             ruleDnsTag,
                             checkNotNull(targetTag),
-                        )
+                        ).also { if (rule.dnsServer.isBlank()) it.applyRemoteDnsEch(remoteDns.firstOrNull().orEmpty()) }
                         dns.reverse_mapping = true
                     } catch (_: IllegalArgumentException) {
                         unavailable = true
@@ -1824,7 +1824,7 @@ fun buildConfig(proxy: ProxyEntity, forTest: Boolean = false, forExport: Boolean
 
         dnsServers.add(dnsServer("local", "dns-local", "dns-local"))
         dnsServers.add(
-            dnsServer(
+            profileDnsServer(
                 directDNS.firstOrNull() ?: throw Exception("No direct DNS, check your settings!"),
                 "dns-direct",
                 "dns-local",
@@ -1837,7 +1837,7 @@ fun buildConfig(proxy: ProxyEntity, forTest: Boolean = false, forExport: Boolean
                 if (profileDns != null) {
                     dnsServer(profileDns.server, "dns-remote", "dns-direct", profileDns.tag)
                 } else {
-                    dnsServer(
+                    profileDnsServer(
                         remoteDns.firstOrNull() ?: throw Exception("No remote DNS, check your settings!"),
                         "dns-remote",
                         "dns-direct",

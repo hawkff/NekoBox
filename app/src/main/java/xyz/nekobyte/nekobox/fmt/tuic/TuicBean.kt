@@ -6,6 +6,7 @@ import com.esotericsoftware.kryo.io.ByteBufferOutput
 import xyz.nekobyte.nekobox.fmt.AbstractBean
 import xyz.nekobyte.nekobox.fmt.KryoConverters
 import xyz.nekobyte.nekobox.fmt.Serializable
+import xyz.nekobyte.nekobox.fmt.canonicalEchConfig
 
 class TuicBean : AbstractBean() {
     @JvmField
@@ -50,6 +51,12 @@ class TuicBean : AbstractBean() {
     @JvmField
     var uuid: String? = null
 
+    @JvmField
+    var enableECH: Boolean? = null
+
+    @JvmField
+    var echConfig: String? = null
+
     override fun initializeDefaultValues() {
         super.initializeDefaultValues()
         token = token ?: ""
@@ -66,10 +73,13 @@ class TuicBean : AbstractBean() {
         customJSON = customJSON ?: ""
         protocolVersion = protocolVersion ?: 5
         uuid = uuid ?: ""
+        enableECH = enableECH ?: false
+        echConfig = echConfig ?: ""
     }
 
     override fun serialize(output: ByteBufferOutput) {
-        output.writeInt(2)
+        val storeEch = enableECH == true || !echConfig.isNullOrEmpty()
+        output.writeInt(if (storeEch) 3 else 2)
         super.serialize(output)
         output.writeString(token)
         output.writeString(caText)
@@ -85,6 +95,10 @@ class TuicBean : AbstractBean() {
         output.writeString(customJSON)
         output.writeInt(protocolVersion!!)
         output.writeString(uuid)
+        if (storeEch) {
+            output.writeBoolean(enableECH == true)
+            output.writeString(echConfig)
+        }
     }
 
     override fun deserialize(input: ByteBufferInput) {
@@ -110,6 +124,16 @@ class TuicBean : AbstractBean() {
         } else {
             protocolVersion = 4
         }
+        enableECH = version >= 3 && input.readBoolean()
+        echConfig = if (version >= 3) input.readString() else ""
+    }
+
+    override fun forSharing(): TuicBean {
+        if (enableECH == true) {
+            requireEchCompatible()
+            if (!echConfig.isNullOrBlank()) canonicalEchConfig(echConfig)
+        }
+        return this
     }
 
     override fun canTCPing(): Boolean = false

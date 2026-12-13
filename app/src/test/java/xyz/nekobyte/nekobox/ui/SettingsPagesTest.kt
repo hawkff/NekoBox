@@ -41,12 +41,16 @@ class SettingsPagesTest {
     @Config(sdk = [35])
     fun dnsSearchIncludesEveryProfileSettingOnceAndTheNewSectionsWithoutAddingApiKeys() {
         val context = RuntimeEnvironment.getApplication()
+        assertTrue(R.xml.settings_dns in SettingsPages.files)
+        assertEquals(DNS_PAGE, find("dns", Locale.ENGLISH).first())
         val profile = readSettingsSchema(context, R.xml.settings_dns).mapNotNull { it.key }
-        val sections = listOf(DnsSettings.MODE, DnsSettings.ENDPOINT, DnsSettings.ENABLED, DnsSettings.HISTORY)
+        val sections = listOf(DnsSettings.MODE, DnsSettings.ENDPOINT, RESOLVER_ECH, SITE_ECH, DnsSettings.ENABLED, DnsSettings.HISTORY)
         val keys = readSettingsSearchEntries(context).filter { it.pageKey == DNS_PAGE }.mapNotNull { it.key }
         assertEquals((profile + sections).sorted(), keys.sorted())
         assertTrue(profile.none { it in sections })
         assertEquals(Key.REMOTE_DNS, find("remote dns", Locale.ENGLISH).first())
+        assertEquals(RESOLVER_ECH, find("ech resolvers", Locale.ENGLISH).first())
+        assertEquals(SITE_ECH, find("site ech", Locale.ENGLISH).first())
         assertEquals(DnsSettings.ENDPOINT, find("standalone dns", Locale.ENGLISH).first())
         assertEquals(DnsSettings.ENABLED, find("dns filtering", Locale.ENGLISH).first())
     }
@@ -82,11 +86,12 @@ class SettingsPagesTest {
 
     @Test
     @Config(sdk = [35])
-    fun splitTunnelingFollowsConnectionAndRoutingIsOffTheHub() {
+    fun splitTunnelingFollowsConnectionAndDrawerScreensStayOffTheHub() {
         val keys = SettingsPages.hubRows(RuntimeEnvironment.getApplication()).map { it.key }
         val connection = keys.indexOf("screen_connection")
         assertEquals(Key.PROXY_APPS, keys[connection + 1])
         assertEquals(LOCAL_API, keys[keys.indexOf("screen_advanced") - 1])
         assertFalse(ROUTING_OPTIONS in keys)
+        assertFalse(DNS_PAGE in keys)
     }
 }

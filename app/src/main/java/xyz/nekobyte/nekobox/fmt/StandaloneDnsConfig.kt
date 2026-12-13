@@ -2,9 +2,13 @@ package xyz.nekobyte.nekobox.fmt
 
 import org.json.JSONArray
 import org.json.JSONObject
+import xyz.nekobyte.nekobox.R
+import xyz.nekobyte.nekobox.dns.DnsEchRole
 import xyz.nekobyte.nekobox.dns.DnsEndpoint
 import xyz.nekobyte.nekobox.dns.DnsMode
+import xyz.nekobyte.nekobox.dns.DnsResolverEch
 import xyz.nekobyte.nekobox.dns.validStandaloneEndpoint
+import xyz.nekobyte.nekobox.ktx.app
 import java.net.URI
 
 /** Dedicated virtual addresses, independent of the profile tunnel, FakeIP and overlay routes. */
@@ -21,7 +25,7 @@ internal object StandaloneDnsConfig {
         DnsMode.PROFILE -> error("Not a local tunnel")
     }
 
-    private fun encryptedServer(tag: String, endpoint: DnsEndpoint): JSONObject {
+    private fun encryptedServer(tag: String, endpoint: DnsEndpoint, binding: DnsResolverEch.Binding?): JSONObject {
         require(validStandaloneEndpoint(endpoint))
         val uri = URI(endpoint.url)
         val type = uri.scheme.lowercase()
@@ -33,7 +37,9 @@ internal object StandaloneDnsConfig {
             put("type", type)
             put("server", endpoint.bootstrap)
             if (uri.port != -1) put("server_port", uri.port)
-            put("tls", JSONObject().put("enabled", true).put("server_name", name))
+            val tls = JSONObject().put("enabled", true).put("server_name", name)
+            if (binding != null) tls.put("ech", JSONObject().put("enabled", true).put("config", JSONArray(echPem(binding.config))))
+            put("tls", tls)
             if (type == "https") {
                 // sing-box adds the non-default port to Host, but dials only the literal server.
                 put("headers", JSONObject().put("Host", name))
@@ -42,10 +48,15 @@ internal object StandaloneDnsConfig {
         }
     }
 
-    fun build(mode: DnsMode, endpoint: DnsEndpoint, secondary: DnsEndpoint? = null): String {
+    fun build(mode: DnsMode, endpoint: DnsEndpoint, secondary: DnsEndpoint? = null, ech: Map<String, String?> = emptyMap()): String {
         require(mode != DnsMode.PROFILE)
-        val servers = JSONArray().put(encryptedServer("encrypted", endpoint))
-        if (secondary != null) servers.put(encryptedServer("encrypted-secondary", secondary))
+        val primaryEch = DnsResolverEch.binding(DnsEchRole.PRIMARY, endpoint.url, ech[DnsEchRole.PRIMARY.key], endpoint.bootstrap)
+        val servers = JSONArray().put(encryptedServer("encrypted", endpoint, primaryEch))
+        if (secondary != null) {
+            val secondaryEch = DnsResolverEch.binding(DnsEchRole.SECONDARY, secondary.url, ech[DnsEchRole.SECONDARY.key], secondary.bootstrap)
+            require(primaryEch == null || secondaryEch != null) { app.getString(R.string.dns_ech_fallback) }
+            servers.put(encryptedServer("encrypted-secondary", secondary, secondaryEch))
+        }
         val tun = JSONObject().apply {
             put("type", "tun")
             put("tag", "tun-in")

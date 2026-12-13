@@ -82,7 +82,7 @@ internal fun dnsSourceName(source: String) = stringResource(
     },
 )
 
-private class Decision(val blocked: Boolean, val source: String, val rule: String)
+private class Decision(val blocked: Boolean, val source: String, val rule: String, val rewritten: Boolean)
 private val recordTypes = listOf("A", "AAAA", "HTTPS", "SVCB", "CNAME", "TXT", "MX", "SRV", "NS", "PTR", "ANY")
 
 @Composable
@@ -126,7 +126,7 @@ internal fun DnsFilterCheck(sources: List<DnsSource>, dismiss: () -> Unit) {
                         check(policy.isNotEmpty())
                         val uid = owner?.let { checkNotNull(PackageCache[it]) } ?: -1
                         val answer = JSONObject(Libcore.inspectDnsFilter(policy, domain, uid, type))
-                        Decision(answer.getBoolean("blocked"), answer.optString("source"), answer.optString("rule"))
+                        Decision(answer.getBoolean("blocked"), answer.optString("source"), answer.optString("rule"), answer.optBoolean("rewritten"))
                     }
                 } catch (_: Exception) {
                     ensureActive()
@@ -162,7 +162,15 @@ internal fun DnsFilterCheck(sources: List<DnsSource>, dismiss: () -> Unit) {
 
                 decision != null -> {
                     val source = sources.firstOrNull { it.id == decision.source }?.name ?: dnsSourceName(decision.source)
-                    val summary = stringResource(if (decision.blocked) R.string.dns_filter_blocked else R.string.dns_filter_not_blocked, source)
+                    val summary = stringResource(
+                        when {
+                            decision.rewritten -> R.string.dns_filter_rewritten
+                            decision.blocked -> R.string.dns_filter_blocked
+                            decision.source == "resolver_error" -> R.string.dns_filter_rewrite_failed
+                            else -> R.string.dns_filter_not_blocked
+                        },
+                        source,
+                    )
                     if (decision.rule.isEmpty()) summary else "$summary\n${stringResource(R.string.dns_matched_rule, decision.rule)}"
                 }
 

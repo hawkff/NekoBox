@@ -2,12 +2,13 @@ package xyz.nekobyte.nekobox.fmt.http
 
 import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
+import xyz.nekobyte.nekobox.fmt.v2ray.applyStandardEch
 import xyz.nekobyte.nekobox.fmt.v2ray.isTLS
 import xyz.nekobyte.nekobox.fmt.v2ray.setTLS
 import xyz.nekobyte.nekobox.ktx.urlSafe
 
 fun parseHttp(link: String): HttpBean {
-    val httpUrl = link.toHttpUrlOrNull() ?: error("Invalid http(s) link: $link")
+    val httpUrl = link.toHttpUrlOrNull() ?: error("Invalid http(s) link")
 
     if (httpUrl.encodedPath != "/") error("Not http proxy")
 
@@ -19,6 +20,7 @@ fun parseHttp(link: String): HttpBean {
         sni = httpUrl.queryParameter("sni")
         name = httpUrl.fragment
         setTLS(httpUrl.scheme == "https")
+        applyStandardEch(httpUrl)
     }
 }
 

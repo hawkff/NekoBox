@@ -765,7 +765,7 @@ class MainActivity :
     private var ahead: ArrayDeque<() -> Unit>? = null
     private var buildingAhead = false
 
-    /** The fragment of [destination], a screen that keeps alive: the one added, else one built now, paused off screen. */
+    /** The fragment of [destination]: the one added, else one built now, paused off screen. */
     private fun keptFragment(destination: Destination) = addedFragment(destination) ?: addFragment(destination, Lifecycle.State.STARTED)
 
     /** A scroll on the previous screen never decides whether the button shows on the next one. */
@@ -852,6 +852,13 @@ class MainActivity :
         for (destination in listOf(Destination.Home, Destination.Proxies)) {
             (supportFragmentManager.findFragmentByTag(destination.toString()) as? ConfigurationFragment)?.refreshProfileState()
         }
+    }
+
+    /** A search result keeps Settings underneath DNS; the drawer and local API open it on Home. */
+    internal fun openDnsSettings(setting: String?) {
+        if (backStack.last() != Destination.Settings) return
+        (keptFragment(Destination.Dns) as DnsFragment).highlight = setting
+        backStack.add(Destination.Dns)
     }
 
     /** The Connection shortcut keeps its page underneath Routing, unlike the drawer and search. */

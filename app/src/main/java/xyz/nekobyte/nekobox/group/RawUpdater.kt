@@ -26,6 +26,7 @@ import xyz.nekobyte.nekobox.database.*
 import xyz.nekobyte.nekobox.fmt.AbstractBean
 import xyz.nekobyte.nekobox.fmt.KryoConverters
 import xyz.nekobyte.nekobox.fmt.amneziawg.AmneziaWGBean
+import xyz.nekobyte.nekobox.fmt.canonicalEchConfig
 import xyz.nekobyte.nekobox.fmt.http.HttpBean
 import xyz.nekobyte.nekobox.fmt.hysteria.HysteriaBean
 import xyz.nekobyte.nekobox.fmt.hysteria.parseHysteria2Json
@@ -39,10 +40,13 @@ import xyz.nekobyte.nekobox.fmt.tailcat.TailcatBean
 import xyz.nekobyte.nekobox.fmt.tailcat.TailcatIngest
 import xyz.nekobyte.nekobox.fmt.trojan.TrojanBean
 import xyz.nekobyte.nekobox.fmt.tuic.TuicBean
+import xyz.nekobyte.nekobox.fmt.tuic.requireEchCompatible
 import xyz.nekobyte.nekobox.fmt.v2ray.StandardV2RayBean
 import xyz.nekobyte.nekobox.fmt.v2ray.VMessBean
 import xyz.nekobyte.nekobox.fmt.v2ray.isTLS
 import xyz.nekobyte.nekobox.fmt.v2ray.setTLS
+import xyz.nekobyte.nekobox.fmt.v2ray.standardEch
+import xyz.nekobyte.nekobox.fmt.validEchName
 import xyz.nekobyte.nekobox.fmt.wireguard.WireGuardBean
 import xyz.nekobyte.nekobox.fmt.wireguard.checkWireGuardLimits
 import xyz.nekobyte.nekobox.fmt.wireguard.dnsServerHost
@@ -56,6 +60,7 @@ import xyz.nekobyte.nekobox.fmt.wireguard.wireGuardPeerSection
 import xyz.nekobyte.nekobox.fmt.wireguard.wireGuardSettings
 import xyz.nekobyte.nekobox.ktx.*
 import xyz.nekobyte.nekobox.proxy.anytls.AnyTLSBean
+import xyz.nekobyte.nekobox.proxy.anytls.requireEchCompatible
 import xyz.nekobyte.nekobox.proxy.config.ConfigBean
 import xyz.nekobyte.nekobox.ui.BackupFormatV2
 import xyz.nekobyte.nekobox.utils.Telemetry
@@ -1210,6 +1215,7 @@ object RawUpdater : GroupUpdater() {
                                 if (!proxy["plugin"]?.toString().isNullOrEmpty()) {
                                     val opts = proxy["plugin-opts"] as Map<String, Any?>
                                     require(opts["fingerprint"]?.toString().isNullOrBlank()) { "Unsupported certificate pin" }
+                                    require(opts.clashOption("ech-opts") == null) { "Unsupported plugin ECH" }
                                     when (proxy["plugin"]) {
                                         "obfs" -> {
                                             ssPlugin.apply {
@@ -1540,20 +1546,6 @@ object RawUpdater : GroupUpdater() {
                                             it.brutalUpMbps?.let { value -> bean.muxBrutalUpMbps = value }
                                             it.brutalDownMbps?.let { value -> bean.muxBrutalDownMbps = value }
                                         }
-
-                                        "ech-opts" -> (opt.value as? Map<String, Any?>)?.also {
-                                            for (echOpt in it) {
-                                                when (echOpt.key) {
-                                                    "enable" -> bean.enableECH = clashBoolean(echOpt.value)
-
-                                                    "config" ->
-                                                        bean.echConfig =
-                                                            echOpt.value?.toString()
-
-                                                    else -> error("Unsupported ECH option")
-                                                }
-                                            }
-                                        }
                                     }
                                 }
                                 proxies.add(bean)
@@ -1769,7 +1761,11 @@ object RawUpdater : GroupUpdater() {
                                 proxies.add(bean)
                             }
                         }
+                        if (proxies.size > imported && ("ech-opts" in proxy || "ech_opts" in proxy)) {
+                            applyClashEch(proxy, proxies.last())
+                        }
                     } catch (e: Exception) {
+                        if (proxies.size > imported) proxies.removeAt(imported)
                         // Malformed node (e.g. a type-confused field): skip it and keep the
                         // rest of the subscription instead of failing the whole update.
                         Logs.w("Skipping malformed Clash node")
@@ -1842,6 +1838,57 @@ object RawUpdater : GroupUpdater() {
     }
 
     private fun Map<*, *>.clashOption(key: String) = entries.firstOrNull { it.key.toString().replace("_", "-") == key }?.value
+
+    // Check after parsing the whole node: TLS, Reality and TUIC's IP override can follow ech-opts.
+    private fun applyClashEch(proxy: Map<String, Any?>, bean: AbstractBean) {
+        require("ech-opts" !in proxy || "ech_opts" !in proxy) { "Duplicate ECH options" }
+        val options = proxy.clashOption("ech-opts") as? Map<*, *> ?: error("Malformed ECH options")
+        require(options.keys.all { it == "enable" || it == "config" }) { "Unsupported ECH option" }
+        val enabled = clashBoolean(options["enable"])
+        val raw = options["config"] ?: ""
+        require(raw is String) { "Malformed ECH config" }
+        val config = if (enabled && raw.isNotBlank()) canonicalEchConfig(raw) else raw
+        if (enabled) {
+            require(!clashBoolean(proxy.clashOption("disable-sni"))) { "ECH requires SNI" }
+            require(proxy.clashOption("reality-opts") == null && proxy.clashOption("reality-pub-key") == null) { "ECH conflicts with Reality" }
+        }
+        when (bean) {
+            is StandardV2RayBean -> {
+                bean.enableECH = enabled
+                bean.echConfig = config
+                if (enabled) {
+                    if (bean.sni.isNullOrBlank() && !bean.host.isNullOrBlank() && !bean.host!!.isIpAddress()) bean.sni = bean.host
+                    bean.standardEch()
+                }
+            }
+
+            is AnyTLSBean -> {
+                if (enabled) bean.requireEchCompatible()
+                bean.enableECH = enabled
+                bean.echConfig = config
+            }
+
+            is TuicBean -> {
+                if (enabled) {
+                    bean.protocolVersion = bean.protocolVersion ?: 5
+                    bean.requireEchCompatible()
+                }
+                bean.enableECH = enabled
+                bean.echConfig = config
+            }
+
+            is HysteriaBean -> {
+                if (enabled) {
+                    require(config.isNotBlank()) { "Hysteria 2 requires an inline ECH config" }
+                    require(validEchName(bean.sni.blankAsNull() ?: bean.serverAddress.orEmpty())) { "ECH requires a DNS name" }
+                }
+                bean.enableECH = enabled
+                bean.echConfig = config
+            }
+
+            else -> require(!enabled) { "Unsupported ECH protocol" }
+        }
+    }
 
     private fun clashList(value: Any?): List<String> {
         val items = when (value) {
@@ -2186,6 +2233,7 @@ object RawUpdater : GroupUpdater() {
      * Shadowsocks layer.
      */
     private fun checkClashNode(type: String, proxy: Map<String, Any?>) {
+        require("ech" !in proxy && "ech-config" !in proxy && "ech_config" !in proxy) { "Expected ech-opts" }
         require(proxy["fingerprint"]?.toString().isNullOrBlank()) { "Unsupported certificate pin" }
         require(proxy["dialer-proxy"]?.toString().isNullOrBlank()) { "Unsupported relay" }
         proxy["smux"]?.let { smux ->

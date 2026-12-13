@@ -261,6 +261,12 @@ suspend fun parseProxies(text: String, report: ImportReport? = null): List<Abstr
                 entities.add(parseHttp(this))
             }.onFailure {
                 Logs.w("HTTP parser rejected input")
+                // A rejected security option belongs to a proxy, not a subscription to fetch.
+                if (it is UnsupportedEntryException) {
+                    pass.failed += substringBefore("://")
+                    it.message?.let(pass.reasons::add)
+                    return
+                }
                 if (subscriptionCandidate == null) {
                     val clashUrl = HttpUrl.Builder()
                         .scheme("https")
@@ -295,6 +301,7 @@ suspend fun parseProxies(text: String, report: ImportReport? = null): List<Abstr
                 entities.add(parseTrojan(this))
             }.onFailure {
                 Logs.w("Trojan parser rejected input")
+                (it as? UnsupportedEntryException)?.message?.let(pass.reasons::add)
             }
         } else if (startsWith("ss://")) {
             Logs.d("Trying Shadowsocks parser")

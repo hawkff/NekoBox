@@ -61,6 +61,7 @@ class GlobalPreferencesLayoutTest {
         val context = RuntimeEnvironment.getApplication()
         val registered = SettingsPages.registered(context)
         assertEquals(SettingsPages.byKey.keys.toList(), registered.map { it.key })
+        assertEquals(listOf(ROUTING_OPTIONS, DNS_PAGE), registered.filterNot { it.visible }.map { it.key })
         assertEquals(registered.filter { it.visible }, SettingsPages.hub(context))
         // Every page, and the rows of Split tunneling and Local API, which open their own screens.
         assertEquals(SettingsPages.byKey.keys + Key.PROXY_APPS + LOCAL_API, readSettingsSearchEntries(context).map { it.pageKey }.toSet())

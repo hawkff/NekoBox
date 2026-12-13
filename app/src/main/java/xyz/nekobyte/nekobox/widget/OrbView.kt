@@ -16,7 +16,7 @@ import xyz.nekobyte.nekobox.ktx.getColorAttr
  * button around it is the shell's (BottomRoom); this view draws and gives feedback on live changes.
  */
 class OrbView(context: Context) : View(context) {
-    private val orb = OrbRing(this, ::showBurst).apply {
+    private val orb = OrbRing(this, ::showLight).apply {
         offColor = context.getColorAttr(android.R.attr.textColorSecondary)
         dark = ColorUtils.calculateLuminance(context.getColorAttr(android.R.attr.textColorPrimary)) > 0.5
     }
@@ -58,7 +58,7 @@ class OrbView(context: Context) : View(context) {
         if (live && haptic != null) ViewCompat.performHapticFeedback(this, haptic)
     }
 
-    private fun showBurst(progress: Float) {
+    private fun showLight(progress: Float) {
         if (progress < 0f || !visible || !motion) {
             light?.clear()
             return

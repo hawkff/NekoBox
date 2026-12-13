@@ -168,6 +168,8 @@ internal fun DnsFilterLists(sources: List<DnsSource>, dismiss: () -> Unit) {
                     source.verifiedKey?.let { EditorNote(stringResource(R.string.dns_sources_pin_value, it)) }
                     EditorSection(stringResource(R.string.dns_sources_last_success))
                     EditorNote(health(source))
+                    source.rewriteCount?.let { EditorNote(stringResource(R.string.dns_sources_rewrite_count, it)) }
+                    RewritePermission(source, snapshots[source.id], ::change)
                     IgnoredReasons(source)
                     if (source.url.isNotBlank()) {
                         TextButton({ change { DnsSources.refresh(source.id) } }) { Text(stringResource(R.string.group_update)) }
@@ -218,6 +220,7 @@ private fun FilterListRow(option: DnsFilterListOption, snapshot: DnsSnapshot?, t
                     EditorNote(option.url.toHttpUrlOrNull()?.host.orEmpty())
                 } else {
                     EditorNote(health(option.saved, showCounts = snapshot == DnsSnapshot.CURRENT))
+                    if (option.saved.rewrites) EditorNote(stringResource(R.string.dns_sources_rewrites_allowed))
                 }
             }
             Switch(enabled, null)
@@ -225,6 +228,37 @@ private fun FilterListRow(option: DnsFilterListOption, snapshot: DnsSnapshot?, t
         IconButton(details) {
             Icon(painterResource(R.drawable.ic_info), stringResource(R.string.dns_filter_details, option.name))
         }
+    }
+}
+
+@Composable
+private fun RewritePermission(source: DnsSource, snapshot: DnsSnapshot?, change: (suspend () -> Unit) -> Unit) {
+    var confirming by remember(source) { mutableStateOf(false) }
+    val file = source.url.isEmpty()
+    val ready = source.supportsRewrites && snapshot == DnsSnapshot.CURRENT
+    EditorSwitch(
+        stringResource(R.string.dns_sources_allow_rewrites),
+        source.rewrites,
+        { allow ->
+            if (allow) confirming = true else change { DnsSources.setRewrites(source, false) }
+        },
+        enabled = source.rewrites || ready,
+    )
+    if (!source.rewrites && !ready && snapshot != null) {
+        EditorNote(stringResource(if (file) R.string.dns_sources_rewrite_reimport else R.string.dns_sources_rewrite_update))
+    }
+    if (confirming) {
+        val warning = if (file) {
+            stringResource(R.string.dns_sources_rewrite_file, source.name)
+        } else {
+            stringResource(R.string.dns_sources_rewrite_online, source.name, source.url.toHttpUrlOrNull()?.host.orEmpty())
+        }
+        ConfirmDialog(
+            stringResource(R.string.dns_sources_rewrite_confirm),
+            warning,
+            stringResource(R.string.dns_editor_allow),
+            { confirming = false },
+        ) { change { DnsSources.setRewrites(source, true) } }
     }
 }
 
@@ -311,6 +345,7 @@ private fun ImportList(type: ImportType, source: DnsSource?, dismiss: () -> Unit
         Column(Modifier.verticalScroll(rememberScrollState()).padding(horizontal = 24.dp)) {
             if (source != null) EditorNote(stringResource(R.string.dns_filter_copy_hint))
             EditorNote(stringResource(R.string.dns_filter_syntax))
+            EditorNote(stringResource(R.string.dns_sources_advanced_syntax), Modifier.padding(top = 8.dp))
             EditorField(name, { name = it }, stringResource(R.string.dns_filter_name))
             if (!file) {
                 EditorField(

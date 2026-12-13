@@ -1,0 +1,3 @@
+<resources>
+    <string name="ech_config_invalid">Enter a valid ECH config list in Base64 or ECH CONFIGS PEM format.</string>
+</resources>

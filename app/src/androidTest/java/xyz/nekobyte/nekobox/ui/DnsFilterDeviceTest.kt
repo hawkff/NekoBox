@@ -9,6 +9,8 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runBlocking
+import libcore.Libcore
+import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -17,6 +19,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import xyz.nekobyte.nekobox.Key
 import xyz.nekobyte.nekobox.NekoBox
+import xyz.nekobyte.nekobox.R
 import xyz.nekobyte.nekobox.aidl.INekoBoxService
 import xyz.nekobyte.nekobox.bg.BaseService
 import xyz.nekobyte.nekobox.bg.VpnService
@@ -24,12 +27,15 @@ import xyz.nekobyte.nekobox.database.DataStore
 import xyz.nekobyte.nekobox.database.GroupManager
 import xyz.nekobyte.nekobox.database.ProfileManager
 import xyz.nekobyte.nekobox.database.ProxyGroup
+import xyz.nekobyte.nekobox.dns.DnsDownload
 import xyz.nekobyte.nekobox.dns.DnsEndpoint
 import xyz.nekobyte.nekobox.dns.DnsHistory
 import xyz.nekobyte.nekobox.dns.DnsMode
 import xyz.nekobyte.nekobox.dns.DnsRulePair
 import xyz.nekobyte.nekobox.dns.DnsSettings
+import xyz.nekobyte.nekobox.dns.DnsSources
 import xyz.nekobyte.nekobox.dns.checkDnsCoverage
+import xyz.nekobyte.nekobox.dns.checkSiteEch
 import xyz.nekobyte.nekobox.dns.dnsCoveragePath
 import xyz.nekobyte.nekobox.fmt.StandaloneDnsConfig
 import xyz.nekobyte.nekobox.fmt.socks.SOCKSBean
@@ -201,6 +207,79 @@ class DnsFilterDeviceTest {
                 DataStore.enableDnsRouting = routing
                 DnsSettings.enabled = false
                 DnsSettings.deny = ""
+                DataStore.configurationStore.awaitWrites()
+            }
+            shell("appops set ${context.packageName} ACTIVATE_VPN default")
+        }
+    }
+
+    @Test
+    fun onlyTrustedSourcesCanSupplyAnswersAndAdvertiseEch() {
+        assumeTrue(Build.MODEL.startsWith("sdk_gphone") && Build.VERSION.SDK_INT >= 29)
+        assumeTrue(DataStore.selectedProxy == 0L && DnsSettings.mode == DnsMode.PROFILE && !DnsSettings.enabled && !DnsSettings.history)
+        assumeTrue(DnsSettings.endpoint == null && DnsSettings.secondary == null && DnsSources.read().isEmpty())
+        assumeTrue(DnsSettings.allow.isBlank() && DnsSettings.deny.isBlank() && DnsSettings.apps.isBlank() && DnsSettings.appRules().isEmpty())
+        val ask = DataStore.askForBackgroundUse
+        val mode = DataStore.serviceMode
+        val config = "AEb+DQBCAAAgACAHo3y8FCCTyLdV3BsQ6Gy0JjdK0WqoU+0L38CyuG0cfAAMAAEAAQABAAIAAQADAAtleGFtcGxlLmNvbQAA"
+        val host = "ech.example.org"
+        fun rewritten() = JSONObject(Libcore.inspectDnsFilter(DnsSettings.policyJson(), host, -1, "HTTPS")).optBoolean("rewritten")
+        shell("appops set ${context.packageName} ACTIVATE_VPN allow")
+        try {
+            DataStore.askForBackgroundUse = false
+            DataStore.serviceMode = Key.MODE_VPN
+            DnsSettings.endpoint = DnsEndpoint("https://resolver.example/dns-query", "192.0.2.20")
+            runBlocking(Dispatchers.IO) {
+                // First-run routing rules would mark Apply pending and disable the site check mid-query.
+                ProfileManager.getRules()
+                DnsSettings.selectMode(DnsMode.FULL_LOCAL, false)
+                DnsSources.install(
+                    name = "Synthetic DNS",
+                    url = "https://lists.example/test",
+                    fetch = { _, file, _, _, _, _ ->
+                        file.writeText("||$host^${'$'}dnsrewrite=NOERROR;HTTPS;1 . ech=$config\n||blocked.example^${'$'}dnsrewrite=192.0.2.48")
+                        DnsDownload(false, null, null)
+                    },
+                )
+                assertFalse(rewritten())
+                val source = DnsSources.read().single()
+                assertEquals(2, source.rewriteCount)
+                DnsSources.setRewrites(source, true)
+                assertTrue(rewritten())
+            }
+            ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+                await("service binding") { DataStore.serviceState == BaseService.State.Stopped }
+                lateinit var binder: INekoBoxService
+                scenario.onActivity {
+                    binder = requireNotNull(it.connection.service)
+                    it.connectOrStop()
+                }
+                await("trusted list") { DataStore.serviceState.connected }
+                val address = udp(StandaloneDnsConfig.SERVER4)
+                assertEquals(1, address[7].toInt())
+                assertEquals(48, address.last().toInt())
+                await("VPN DNS") {
+                    val network = dnsCoveragePath().network ?: return@await false
+                    runBlocking { checkDnsCoverage(binder, network) }
+                }
+                assertFalse(ServiceReload.pending.value)
+                val outcome = runBlocking { checkSiteEch(host, binder) }
+                assertEquals(R.string.site_ech_https, outcome.message)
+                scenario.onActivity { it.connectOrStop() }
+                await("stop") { DataStore.serviceState == BaseService.State.Stopped }
+            }
+            runBlocking(Dispatchers.IO) {
+                DnsSources.setRewrites(DnsSources.read().single(), false)
+                assertFalse(rewritten())
+            }
+        } finally {
+            NekoBox.stopService()
+            runBlocking(Dispatchers.IO) {
+                DnsSources.read().filter { it.url == "https://lists.example/test" }.forEach { DnsSources.remove(it.id) }
+                DnsSettings.selectMode(DnsMode.PROFILE, false)
+                DnsSettings.endpoint = null
+                DataStore.askForBackgroundUse = ask
+                DataStore.serviceMode = mode
                 DataStore.configurationStore.awaitWrites()
             }
             shell("appops set ${context.packageName} ACTIVATE_VPN default")

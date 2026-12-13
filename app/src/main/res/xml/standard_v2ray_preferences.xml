@@ -282,16 +282,17 @@
 
     <PreferenceCategory
         app:key="serverECHCategory"
-        app:title="ECH">
+        app:title="@string/ech_settings">
         <SwitchPreference
             app:icon="@drawable/ic_security"
             app:key="enableECH"
-            app:title="@string/enable" />
+            app:summary="@string/standard_ech_summary"
+            app:title="@string/enable_ech" />
         <EditTextPreference
+            app:dialogMessage="@string/standard_ech_hint"
             app:icon="@drawable/ic_nfc"
             app:key="echConfig"
-            app:title="@string/ech_config"
-            app:useSimpleSummaryProvider="true" />
+            app:title="@string/ech_config" />
     </PreferenceCategory>
 
 </PreferenceScreen>

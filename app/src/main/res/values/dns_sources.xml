@@ -23,6 +23,16 @@
     <string name="dns_sources_update_error">Update failed. Check the connection and try again.</string>
     <string name="dns_sources_last_success">Last successful update</string>
     <string name="dns_sources_success_date">Last success: %1$s</string>
+    <string name="dns_sources_advanced_syntax">NekoBox supports some AdGuard DNS rules, including regular expressions and $denyallow. To use $dnsrewrite, open the saved list’s details and allow DNS rewrites. Each new list starts with rewrites off.</string>
+    <string name="dns_sources_rewrite_count">DNS rewrite rules: %1$d</string>
+    <string name="dns_sources_rewrites_allowed">DNS rewrites allowed</string>
+    <string name="dns_sources_allow_rewrites">Allow DNS rewrites</string>
+    <string name="dns_sources_rewrite_update">Update this list before allowing DNS rewrites.</string>
+    <string name="dns_sources_rewrite_reimport">To allow DNS rewrites, import the file again as a new list.</string>
+    <string name="dns_sources_rewrite_confirm">Allow DNS rewrites?</string>
+    <string name="dns_sources_rewrite_file">Rules in the imported file “%1$s” can replace DNS answers and redirect connections to other servers. Allow this only if you trust the file.</string>
+    <string name="dns_sources_rewrite_online">Rules downloaded for “%1$s” from %2$s can replace DNS answers and redirect connections to other servers. This also applies to future updates from this publisher. Allow this only if you trust the publisher.</string>
+
     <string name="dns_sources_ignored">Why rules were ignored</string>
     <string name="dns_sources_reason_exception">Unsupported exceptions: %1$d. Some allowed sites may be blocked.</string>
     <string name="dns_sources_reason_syntax">Unsupported syntax: %1$d</string>

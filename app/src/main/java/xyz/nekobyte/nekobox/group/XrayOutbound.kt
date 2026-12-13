@@ -10,6 +10,7 @@ import xyz.nekobyte.nekobox.fmt.shadowsocks.parseShadowsocks
 import xyz.nekobyte.nekobox.fmt.socks.SOCKSBean
 import xyz.nekobyte.nekobox.fmt.trojan.parseTrojan
 import xyz.nekobyte.nekobox.fmt.v2ray.StandardV2RayBean
+import xyz.nekobyte.nekobox.fmt.v2ray.applyEchParam
 import xyz.nekobyte.nekobox.fmt.v2ray.parseV2Ray
 import xyz.nekobyte.nekobox.fmt.wireguard.WireGuardBean
 import xyz.nekobyte.nekobox.ktx.linkBuilder
@@ -55,6 +56,18 @@ internal object XrayOutbound {
             requireSupported((tls.optJSONArray("certificates")?.length() ?: 0) == 0) { "unsupported TLS certificates" }
         }
         return parseProtocol(outbound, settings, stream, name).also { bean ->
+            if (outbound.optString("protocol") != "hysteria") {
+                val security = security(stream)
+                val active = when (security) {
+                    "tls" -> stream.optJSONObject("tlsSettings")
+                    "reality" -> stream.optJSONObject("realitySettings")
+                    else -> null
+                }
+                if (active != null && !active.isNull("echConfigList") && active.optString("echConfigList").isNotEmpty()) {
+                    if (bean !is StandardV2RayBean) refuse("unsupported ECH")
+                    bean.applyEchParam(active.optString("echConfigList"), security == "reality") { active.optString(it) }
+                }
+            }
             if (freedom?.optJSONObject("fragment") != null || stream !== streamSettings) {
                 // The profile splits the ClientHello itself; a node without TLS has none to split.
                 if (bean is StandardV2RayBean && bean.security == "tls") bean.tlsFragment = true else report.dropped += ImportPreview.Section.FRAGMENT
@@ -112,7 +125,6 @@ internal object XrayOutbound {
                     password = user.optString("pass")
                     if (tls) {
                         val tlsSettings = stream.optJSONObject("tlsSettings") ?: JSONObject()
-                        requireSupported(tlsSettings.optString("echConfigList").isEmpty()) { "unsupported ECH" }
                         security = "tls"
                         sni = tlsSettings.optString("serverName")
                         allowInsecure = tlsSettings.optBoolean("allowInsecure")
@@ -228,7 +240,6 @@ internal object XrayOutbound {
                 link.param("alpn", tls.strings("alpn").joinToString(","))
                 link.param("fp", tls.optString("fingerprint"))
                 if (tls.optBoolean("allowInsecure")) link.param("allowInsecure", "1")
-                link.param("ech", tls.optString("echConfigList"))
                 link.param("pcs", tls.strings("pinnedPeerCertSha256").joinToString(","))
                 link.param("vcn", certificateNames(tls).joinToString(","))
             }

@@ -1,0 +1,3 @@
+<resources>
+    <string name="ech_config_invalid">Введите корректный список конфигураций ECH в формате Base64 или PEM с заголовком ECH CONFIGS.</string>
+</resources>

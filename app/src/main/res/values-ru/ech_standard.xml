@@ -1,0 +1,10 @@
+<resources>
+    <string name="standard_ech_summary">Шифровать имя прокси-сервера при установке TLS-соединения. Если ECH недоступен, подключение не удастся.</string>
+    <string name="standard_ech_hint">Оставьте поле пустым для автоматического поиска через DNS или вставьте конфигурацию сервера в формате base64 или PEM. Для ссылок Xray NekoBox использует настроенный DNS-сервер, а не URL из ссылки. Имя перед + задаёт домен для запроса.</string>
+    <string name="standard_ech_tls">Выберите TLS или отключите ECH.</string>
+    <string name="standard_ech_reality">ECH несовместим с Reality. Удалите открытый ключ Reality или отключите ECH.</string>
+    <string name="standard_ech_sni">Для ECH нужен SNI. Укажите доменное имя в адресе сервера или в поле SNI.</string>
+    <string name="standard_ech_url_invalid">Укажите HTTPS-адрес или доменное имя, знак + и HTTPS-адрес.</string>
+    <string name="standard_ech_quic_utls">Чтобы использовать ECH с QUIC или HTTP/3, уберите отпечаток uTLS.</string>
+    <string name="standard_ech_download">Чтобы использовать ECH, удалите отдельные настройки загрузки из XHTTP.</string>
+</resources>

@@ -1,17 +1,34 @@
 package xyz.nekobyte.nekobox.fmt.tuic
 
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
+import xyz.nekobyte.nekobox.R
 import xyz.nekobyte.nekobox.SingBoxOptions
 import xyz.nekobyte.nekobox.database.DataStore
+import xyz.nekobyte.nekobox.fmt.canonicalEchConfig
+import xyz.nekobyte.nekobox.fmt.outboundEch
+import xyz.nekobyte.nekobox.fmt.validEchName
+import xyz.nekobyte.nekobox.ktx.blankAsNull
 import xyz.nekobyte.nekobox.ktx.linkBuilder
 import xyz.nekobyte.nekobox.ktx.toLink
 import xyz.nekobyte.nekobox.ktx.urlSafe
+import xyz.nekobyte.nekobox.proxy.anytls.inlineEchConfig
 import xyz.nekobyte.nekobox.utils.listByLineOrComma
+
+internal fun TuicBean.echConflict(): Int? = when {
+    protocolVersion != 5 -> R.string.ech_extra_tuic_version
+    disableSNI == true -> R.string.ech_extra_sni
+    !validEchName(sni.blankAsNull() ?: serverAddress.orEmpty()) -> R.string.ech_extra_name
+    else -> null
+}
+
+internal fun TuicBean.requireEchCompatible() {
+    require(echConflict() == null) { "ECH requires TUIC 5 and a DNS name with SNI" }
+}
 
 fun parseTuic(url: String): TuicBean {
     // https://github.com/daeuniverse/dae/discussions/182
     val link = url.replace("tuic://", "https://").toHttpUrlOrNull() ?: error(
-        "invalid tuic link $url",
+        "Invalid TUIC link",
     )
     return TuicBean().apply {
         protocolVersion = 5
@@ -50,6 +67,11 @@ fun parseTuic(url: String): TuicBean {
         link.queryParameter("disable_sni")?.let {
             if (it == "1") disableSNI = true
         }
+        link.inlineEchConfig()?.let {
+            requireEchCompatible()
+            enableECH = true
+            echConfig = it
+        }
     }
 }
 
@@ -63,6 +85,10 @@ fun TuicBean.toUri(): String {
     if (alpn!!.isNotBlank()) builder.addQueryParameter("alpn", alpn)
     if (allowInsecure!!) builder.addQueryParameter("allow_insecure", "1")
     if (disableSNI!!) builder.addQueryParameter("disable_sni", "1")
+    if (enableECH == true) {
+        requireEchCompatible()
+        builder.addQueryParameter("ech", canonicalEchConfig(echConfig))
+    }
     if (name!!.isNotBlank()) builder.encodedFragment(name!!.urlSafe())
 
     return builder.toLink("tuic")
@@ -90,6 +116,10 @@ fun buildSingBoxOutboundTuicBean(bean: TuicBean): SingBoxOptions.Outbound_TUICOp
             }
             if (bean.caText!!.isNotBlank()) {
                 certificate = bean.caText
+            }
+            if (bean.enableECH == true) {
+                bean.requireEchCompatible()
+                ech = outboundEch(bean.echConfig)
             }
             disable_sni = bean.disableSNI
             insecure = bean.allowInsecure!! || DataStore.globalAllowInsecure

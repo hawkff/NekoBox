@@ -56,8 +56,11 @@
     <string name="dns_filter_failure_title">List change failed</string>
     <string name="dns_filter_list_failure">Check the file or HTTPS address and try again.</string>
     <string name="dns_filter_pick">Pick file</string>
-    <string name="dns_filter_syntax">Use names, hosts entries or rules like ||ad*.example.org^$dnstype=A|AAAA. Lists support @@, $important and $badfilter. List details group skipped rules by category.</string>
+    <string name="dns_filter_syntax">Use names, hosts entries, DNS patterns or regular expressions. Lists support @@, $dnstype, $important, $badfilter and $denyallow. To allow $dnsrewrite, open the saved list’s details.</string>
     <string name="dns_filter_name">List name</string>
     <string name="dns_filter_url">HTTPS URL</string>
     <string name="dns_filter_invalid_url">Use an HTTPS address without a login or fragment.</string>
+    <string name="dns_filter_rewritten">Rewritten · %1$s</string>
+    <string name="dns_filter_rewrite_failed">Invalid rewrite · %1$s</string>
+    <string name="dns_history_rewritten">Answer rewritten</string>
 </resources>

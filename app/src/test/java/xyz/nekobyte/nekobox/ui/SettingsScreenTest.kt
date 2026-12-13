@@ -101,11 +101,15 @@ class SettingsScreenTest {
 
     private val activity get() = controller.get()
 
+    private fun show(screen: ComposeToolbarFragment) {
+        controller = Robolectric.buildActivity(FragmentActivity::class.java).setup()
+        activity.supportFragmentManager.beginTransaction().add(android.R.id.content, screen).commitNow()
+        compose.waitForIdle()
+    }
+
     /** Settings on show, at the page of the hub row [page] when given. */
     private fun settings(page: Int? = null) {
-        controller = Robolectric.buildActivity(FragmentActivity::class.java).setup()
-        activity.supportFragmentManager.beginTransaction().add(android.R.id.content, SettingsFragment()).commitNow()
-        compose.waitForIdle()
+        show(SettingsFragment())
         if (page != null) inView(hasText(app.getString(page))).performClick()
         compose.waitForIdle()
     }
@@ -321,7 +325,7 @@ class SettingsScreenTest {
     @Test
     fun remoteDnsTakesOneServerALine() {
         val servers = "https://dns.example/dns-query\ntls://1.1.1.1"
-        settings(R.string.cag_dns)
+        show(DnsFragment())
         val row = hasText(app.getString(R.string.remote_dns)) and hasClickAction()
         inView(row).performClick()
         compose.onNode(hasTestTag("dns_resolver_custom")).performClick()
@@ -346,7 +350,7 @@ class SettingsScreenTest {
         val remote = DataStore.remoteDns
         val mode = DnsSettings.mode
         val choice = dnsPresets(app).first { it.group == DnsPresetGroup.COMMUNITY }
-        settings(R.string.cag_dns)
+        show(DnsFragment())
         inView(hasTestTag("dns_resolver_${Key.DIRECT_DNS}")).performClick()
         compose.onNode(hasTestTag("dns_resolver_search")).performTextReplacement(choice.endpoint.url)
         val radio = hasText(choice.name) and SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.RadioButton)
@@ -371,7 +375,7 @@ class SettingsScreenTest {
         val remote = DataStore.remoteDns
         val direct = DataStore.directDns
         val endpoint = dnsPresets(app).first().endpoint
-        settings(R.string.cag_dns)
+        show(DnsFragment())
         inView(hasTestTag("dns_resolver_${DnsSettings.ENDPOINT}")).performClick()
         compose.onNode(hasTestTag("dns_resolver_custom")).performClick()
         val ok = hasText(app.getString(android.R.string.ok)) and hasClickAction()
@@ -395,7 +399,7 @@ class SettingsScreenTest {
     @Test
     fun anOpenEditorAndItsDraftSurviveARecreation() {
         val draft = "192.0.2.1 a.example"
-        settings(R.string.cag_dns)
+        show(DnsFragment())
         inView(hasText(app.getString(R.string.dns_hosts)) and hasClickAction()).performClick()
         compose.onNode(hasSetTextAction()).performTextReplacement(draft)
         controller.recreate()

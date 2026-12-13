@@ -254,6 +254,7 @@ private fun HistoryRow(row: DnsHistoryEntry, list: String?, date: DateFormat) {
         val decision = stringResource(
             when {
                 error -> R.string.dns_history_error
+                row.rewritten -> R.string.dns_history_rewritten
                 row.blocked -> R.string.dns_history_blocked
                 else -> R.string.dns_history_allowed
             },

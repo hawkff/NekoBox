@@ -40,6 +40,7 @@ import org.junit.runner.RunWith
 import xyz.nekobyte.nekobox.R
 import xyz.nekobyte.nekobox.api.ApiUi
 import xyz.nekobyte.nekobox.database.DataStore
+import xyz.nekobyte.nekobox.dns.DnsSettings
 import xyz.nekobyte.nekobox.ui.compose.Highlighted
 
 /**
@@ -126,7 +127,7 @@ class SettingsSearchDeviceTest {
     }
 
     @Test
-    fun dnsSearchReturnsToSettingsAndTheDrawerDestinationOpensFromTheApi() = settings { scenario ->
+    fun dnsResultsOpenTheDrawerScreenAndBackAndUpReturnToTheQuery() = settings { scenario ->
         openSearch()
         val title = context.getString(R.string.dns_hosts)
         search.performTextInput(title)
@@ -134,13 +135,48 @@ class SettingsSearchDeviceTest {
         val flashing = SemanticsMatcher.expectValue(Highlighted, true) and hasText(title)
         compose.waitUntil(5_000) { compose.onAllNodes(flashing).fetchSemanticsNodes().isNotEmpty() }
         compose.onNode(flashing).assertIsDisplayed()
+        scenario.onActivity {
+            assertTrue(it.currentScreen() is DnsFragment)
+            assertEquals(listOf(Destination.Home, Destination.Settings, Destination.Dns), it.backStack.toList())
+            it.onBackPressedDispatcher.onBackPressed()
+        }
+        compose.waitForIdle()
+        search.assert(hasText(title)).assertIsDisplayed()
+        compose.onNode(inList(title)).assertIsDisplayed()
+
+        val dns = context.getString(R.string.cag_dns)
+        search.performTextReplacement(dns)
+        compose.onNode(inList(dns) and hasText(context.getString(R.string.settings_dns_summary))).performClick()
+        compose.onNodeWithTag("dns_screen_mode").assertIsDisplayed()
+        scenario.recreate()
         compose.onNodeWithContentDescription(context.getString(androidx.appcompat.R.string.abc_action_bar_up_description)).performClick()
         compose.waitForIdle()
-        compose.onNodeWithContentDescription(context.getString(R.string.settings_search_hint)).assertIsDisplayed()
+        search.assert(hasText(dns)).assertIsDisplayed()
+        scenario.onActivity { assertEquals(listOf(Destination.Home, Destination.Settings), it.backStack.toList()) }
+    }
+
+    @Test
+    fun customResolverDraftSurvivesRotationWithoutSaving() = settings { scenario ->
+        val before = DnsSettings.endpoint
+        scenario.onActivity { it.show(Destination.Dns) }
+        compose.onNodeWithTag("dns_resolver_${DnsSettings.ENDPOINT}").performClick()
+        compose.onNodeWithTag("dns_resolver_custom").performClick()
+        val address = "https://resolver.example/dns-query"
+        val bootstrap = "192.0.2.12"
+        compose.onNodeWithTag("dns_resolver_address").performTextReplacement(address)
+        compose.onNodeWithTag("dns_resolver_bootstrap").performTextReplacement(bootstrap)
+        scenario.recreate()
+        compose.onNodeWithTag("dns_resolver_address").assert(hasText(address))
+        compose.onNodeWithTag("dns_resolver_bootstrap").assert(hasText(bootstrap))
+        assertEquals(before, DnsSettings.endpoint)
+    }
+
+    @Test
+    fun dnsFromTheApiOpensOnHomeWithTheDrawerButton() = settings { scenario ->
         runBlocking { ApiUi.navigate("dns") }
         compose.waitUntil(5_000) { compose.onAllNodes(hasTestTag("dns_screen_mode")).fetchSemanticsNodes().isNotEmpty() }
         scenario.onActivity { assertEquals(listOf(Destination.Home, Destination.Dns), it.backStack.toList()) }
-        scenario.onActivity { it.openDrawer() }
+        compose.onNodeWithContentDescription(context.getString(R.string.open_menu)).performClick()
         compose.waitUntil(5_000) { compose.drawerItems().any { it.selected && it.label == context.getString(R.string.cag_dns) } }
     }
 

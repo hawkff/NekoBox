@@ -8,15 +8,22 @@ import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import org.json.JSONArray
 import org.json.JSONObject
+import xyz.nekobyte.nekobox.R
 import xyz.nekobyte.nekobox.SingBoxOptions.*
 import xyz.nekobyte.nekobox.database.DataStore
 import xyz.nekobyte.nekobox.fmt.AbstractBean
+import xyz.nekobyte.nekobox.fmt.canonicalEchConfig
+import xyz.nekobyte.nekobox.fmt.echLinkValue
 import xyz.nekobyte.nekobox.fmt.http.HttpBean
+import xyz.nekobyte.nekobox.fmt.outboundEch
 import xyz.nekobyte.nekobox.fmt.trojan.TrojanBean
+import xyz.nekobyte.nekobox.fmt.validEchName
 import xyz.nekobyte.nekobox.group.UnsupportedEntryException
 import xyz.nekobyte.nekobox.ktx.*
 import xyz.nekobyte.nekobox.utils.NGUtil
 import xyz.nekobyte.nekobox.utils.listByLineOrComma
+import java.net.URI
+import java.net.URISyntaxException
 import java.net.URLDecoder
 
 private val supportedKcpHeaderType = arrayOf(
@@ -53,13 +60,74 @@ data class VmessQRCode(
     var vcn: String? = null,
 )
 
-// Xray `echConfigList`: a base64 ECH config list, or a DoH URL (optionally `domain+url`) the
-// client queries at connect time. Both are kept so the link exports unchanged; see
-// buildSingBoxOutboundTLS for how the URL form runs.
-private fun StandardV2RayBean.applyECHParam(value: String) {
-    if (value.isBlank()) return
+private fun refuseEch(reason: Int): Nothing = throw UnsupportedEntryException(app.getString(reason))
+
+internal fun StandardV2RayBean.applyStandardEch(url: HttpUrl) {
+    val values = url.queryParameterValues("ech")
+    if (values.isEmpty()) return
+    if (values.size != 1) refuseEch(R.string.ech_config_invalid)
+    val raw = try {
+        url.queryParameterPreservingPlus("ech")
+    } catch (_: IllegalArgumentException) {
+        null
+    } ?: refuseEch(R.string.ech_config_invalid)
+    applyEchParam(echLinkValue(raw), "reality" in url.queryParameterValues("security")) { key ->
+        url.queryParameterValues(key).joinToString()
+    }
+}
+
+internal fun StandardV2RayBean.applyEchParam(value: String?, reality: Boolean, option: (String) -> String?) {
+    if (value.isNullOrEmpty()) return
+    if (value.isBlank()) refuseEch(R.string.ech_config_invalid)
+    if (reality || !option("pbk").isNullOrBlank()) refuseEch(R.string.standard_ech_reality)
+    for (key in listOf("disable_sni", "disableSNI", "disableSni", "disable-sni")) {
+        when (option(key).orEmpty().lowercase()) {
+            "", "0", "false" -> Unit
+            else -> refuseEch(R.string.standard_ech_sni)
+        }
+    }
     enableECH = true
     echConfig = value
+    standardEch()
+}
+
+/** Xray stores a DoH URL or name+URL. Only the name reaches the core; it uses the profile resolver. */
+private fun dynamicEch(value: String): OutboundECHOptions {
+    val name = if (value.startsWith("https://", ignoreCase = true)) null else value.substringBefore('+')
+    val url = try {
+        URI(if (name == null) value else value.substringAfter('+'))
+    } catch (_: URISyntaxException) {
+        refuseEch(R.string.standard_ech_url_invalid)
+    }
+    if ((name != null && !validEchName(name)) || !url.scheme.equals("https", ignoreCase = true) || url.host.isNullOrEmpty() ||
+        url.rawUserInfo != null || url.rawFragment != null || (url.port != -1 && url.port !in 1..65535)
+    ) {
+        refuseEch(R.string.standard_ech_url_invalid)
+    }
+    return outboundEch(null, name)
+}
+
+internal fun StandardV2RayBean.standardEch(): OutboundECHOptions? {
+    if (enableECH != true) return null
+    if (!isTLS()) refuseEch(R.string.standard_ech_tls)
+    if (!realityPubKey.isNullOrBlank()) refuseEch(R.string.standard_ech_reality)
+    if (!validEchName(sni.orEmpty().ifBlank { serverAddress.orEmpty() })) refuseEch(R.string.standard_ech_sni)
+    val xhttp = type == "xhttp" || type == "splithttp"
+    val quic = type == "quic" || (xhttp && alpn.orEmpty().listByLineOrComma().firstOrNull() == "h3")
+    if (quic && !utlsFingerprint.isNullOrBlank()) refuseEch(R.string.standard_ech_quic_utls)
+    // XHTTP's separate download uses another TLS client and does not inherit the upload's ECH.
+    if (xhttp && !xhttpExtra.isNullOrBlank()) {
+        val settings = runCatching { JSONObject(xhttpExtra!!) }.getOrNull()
+        val extra = settings?.optJSONObject("extra") ?: settings
+        if (extra != null && (!extra.isNull("download") || !extra.isNull("downloadSettings"))) refuseEch(R.string.standard_ech_download)
+    }
+    val config = echConfig.orEmpty().trim()
+    if ("://" in config) return dynamicEch(config)
+    return try {
+        outboundEch(config)
+    } catch (_: IllegalArgumentException) {
+        refuseEch(R.string.ech_config_invalid)
+    }
 }
 
 /**
@@ -93,11 +161,16 @@ private fun StandardV2RayBean.applyCertificateChecks(pcs: String?, vcn: String?)
     verifyPeerCertByName = normalizedCertificateNames(vcn)
 }
 
-/** True for Xray's dynamic form, a DoH URL instead of an inline config list. */
-private fun StandardV2RayBean.echConfigIsURL() = echConfig!!.contains("://")
-
-/** The stored ECH config as the compact base64 share links carry, without PEM armor. */
-private fun StandardV2RayBean.echParam() = echConfig!!.lines().filterNot { it.startsWith("-----") }.joinToString("").trim()
+/** Keep dynamic URLs verbatim. Sharing an old, invalid profile must not crash or drop its value. */
+private fun StandardV2RayBean.echParam(): String {
+    val config = echConfig.orEmpty()
+    if ("://" in config || config.isBlank()) return config
+    return try {
+        canonicalEchConfig(config)
+    } catch (_: IllegalArgumentException) {
+        config
+    }
+}
 
 fun StandardV2RayBean.isTLS(): Boolean = security == "tls"
 
@@ -246,32 +319,30 @@ private fun StandardV2RayBean.applyKcpFinalMask(fm: String?) {
 
 fun parseV2Ray(link: String): StandardV2RayBean {
     requireSupportedLinkOptions(link)
-    return parseV2RayForms(link).also { it.requireCertificateChecksKept(link) }
+    return parseV2RayForms(link).also { it.requireTlsOptionsKept(link) }
 }
 
-/**
- * Refuses a TLS link whose pcs or vcn query option its format did not keep (the Kitsunebi and v2fly
- * forms have no place for them), so the node would trust certificates its provider meant to refuse.
- */
-private fun StandardV2RayBean.requireCertificateChecksKept(link: String) {
-    if (security != "tls" || !realityPubKey.isNullOrBlank()) return
+/** Kitsunebi and v2fly have no place for ECH or certificate checks. Do not import a weaker profile. */
+private fun StandardV2RayBean.requireTlsOptionsKept(link: String) {
+    val checkCertificates = isTLS() && realityPubKey.isNullOrBlank()
     val query = link.substringBefore('#').substringAfter('?', "")
     for (parameter in query.split('&')) {
         val name = decodeLinkComponent(parameter.substringBefore('='))
-        val kept = when (name) {
-            "pcs" -> pinnedPeerCertSha256
-            "vcn" -> verifyPeerCertByName
+        val missing = when (name) {
+            "ech" -> enableECH != true
+            "pcs" -> checkCertificates && pinnedPeerCertSha256.isNullOrBlank()
+            "vcn" -> checkCertificates && verifyPeerCertByName.isNullOrBlank()
             else -> continue
         }
-        if (decodeLinkComponent(parameter.substringAfter('=', "")).isNotEmpty() && kept.isNullOrBlank()) {
+        if (missing && parameter.substringAfter('=', "").isNotEmpty()) {
             throw UnsupportedEntryException("unsupported $name")
         }
     }
 }
 
-/** True for a link whose query carries a certificate pin or names; splitting it at spaces would drop them. */
+/** Keep security options intact: splitting at a space could accept a link without its pin, names or ECH. */
 internal fun carriesCertificateChecks(link: String): Boolean = link.substringBefore('#').substringAfter('?', "").split('&').any {
-    decodeLinkComponent(it.substringBefore('=')) in setOf("pcs", "vcn") && decodeLinkComponent(it.substringAfter('=', "")).isNotEmpty()
+    decodeLinkComponent(it.substringBefore('=')) in setOf("pcs", "vcn", "ech") && it.substringAfter('=', "").isNotEmpty()
 }
 
 private fun parseV2RayForms(link: String): StandardV2RayBean {
@@ -449,9 +520,6 @@ fun StandardV2RayBean.parseDuckSoft(url: HttpUrl) {
             url.queryParameter("sid")?.let {
                 realityShortId = it
             }
-            url.queryParameterPreservingPlus("ech")?.let {
-                applyECHParam(it)
-            }
             applyCertificateChecks(url.queryParameter("pcs"), url.queryParameter("vcn"))
         }
 
@@ -568,6 +636,8 @@ fun StandardV2RayBean.parseDuckSoft(url: HttpUrl) {
         utlsFingerprint = it
     }
 
+    if (this is TrojanBean) url.queryParameter("peer")?.takeIf { it.isNotBlank() }?.let { sni = it }
+    applyStandardEch(url)
     applyFragmentMask(url.queryParameter("fm"))
 }
 
@@ -701,7 +771,6 @@ fun parseV2RayN(link: String): VMessBean {
             if (bean.sni.isNullOrBlank()) bean.sni = bean.host
             if (vmessQRCode.alpn != "none") bean.alpn = vmessQRCode.alpn
             bean.utlsFingerprint = vmessQRCode.fp
-            bean.applyECHParam(vmessQRCode.ech)
             bean.applyFragmentMask(options?.takeUnless { it.isNull("fm") }?.optString("fm"))
             bean.applyCertificateChecks(option("pcs"), option("vcn"))
         }
@@ -709,6 +778,7 @@ fun parseV2RayN(link: String): VMessBean {
         else -> throw UnsupportedEntryException("unsupported security")
     }
 
+    bean.applyEchParam(vmessQRCode.ech, tls == "reality", ::option)
     return bean
 }
 
@@ -1060,6 +1130,7 @@ fun buildSingBoxOutboundStreamSettings(bean: StandardV2RayBean): V2RayTransportO
 }
 
 fun buildSingBoxOutboundTLS(bean: StandardV2RayBean): OutboundTLSOptions? {
+    val echOptions = bean.standardEch()
     if (bean.security != "tls") return null
     return OutboundTLSOptions().apply {
         enabled = true
@@ -1099,20 +1170,7 @@ fun buildSingBoxOutboundTLS(bean: StandardV2RayBean): OutboundTLSOptions? {
                 fingerprint = fp
             }
         }
-        if (bean.enableECH!!) {
-            ech = OutboundECHOptions().apply {
-                enabled = true
-                // Without a config sing-box queries the HTTPS record itself, which is what the
-                // DoH URL form asks for.
-                if (bean.echConfig!!.isNotBlank() && !bean.echConfigIsURL()) {
-                    config = if (bean.echConfig!!.contains("BEGIN ECH CONFIGS")) {
-                        bean.echConfig!!.lines()
-                    } else {
-                        listOf("-----BEGIN ECH CONFIGS-----", bean.echConfig!!.trim(), "-----END ECH CONFIGS-----")
-                    }
-                }
-            }
-        }
+        ech = echOptions
     }
 }
 

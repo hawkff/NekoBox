@@ -30,7 +30,7 @@ import kotlin.math.sin
  * never comes up goes back the same way, without the burst. Everything moves only while the button shows and
  * animations are on; without animations each state shows at once.
  */
-internal class OrbRing(private val view: View, private val onBurst: (Float) -> Unit = {}) {
+internal class OrbRing(private val view: View, private val onLight: (Float) -> Unit = {}) {
     private class Mark(val radius: Float, angle: Float, val kind: Int, val weight: Float, spin: Float, val pace: Float, val phase: Float) {
         val x = cos(angle) * radius
         val y = sin(angle) * radius
@@ -71,7 +71,7 @@ internal class OrbRing(private val view: View, private val onBurst: (Float) -> U
     internal var inversion = 0f
         private set
 
-    /** Jet and screen progress: -1 until ignition, then 0 to 1. */
+    /** Jet progress: -1 until ignition, then 0 to 1. */
     internal var burst = -1f
         private set
     private var spin = 0f
@@ -221,18 +221,19 @@ internal class OrbRing(private val view: View, private val onBurst: (Float) -> U
 
     // One clock keeps the disk, jets and window edges together even after a skipped frame.
     internal fun quasarFrame(progress: Float) {
-        burst = if (progress < IGNITION) -1f else (progress - IGNITION) / (1f - IGNITION)
+        burst = jetProgress(progress)
         inversion = when {
             progress < 0f -> 0f
             progress < IGNITION -> progress / IGNITION
             else -> (1f - burst / 0.45f).coerceAtLeast(0f)
         }
-        onBurst(burst)
+        onLight(progress)
         view.invalidate()
     }
 
     private fun startBurst() {
         flare?.cancel()
+        quasarFrame(0f)
         flare = ValueAnimator.ofFloat(0f, 1f).apply {
             duration = QUASAR
             interpolator = LinearInterpolator()
@@ -356,8 +357,9 @@ internal class OrbRing(private val view: View, private val onBurst: (Float) -> U
         private const val SPIN_UP = 480L
         private const val SETTLE = 1400L
         private const val SLOW_DOWN = 700L
-        private const val QUASAR = 1400L
-        private const val IGNITION = 0.4f
+        const val QUASAR = 1400L
+        const val IGNITION = 0.4f
+        fun jetProgress(progress: Float) = if (progress < IGNITION) -1f else (progress - IGNITION) / (1f - IGNITION)
         private const val SPARKLE = 4000L
         private const val REST = 900L
 

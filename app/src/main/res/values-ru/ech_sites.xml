@@ -1,0 +1,20 @@
+<resources>
+    <string name="site_ech_title">Проверить ECH на сайте</string>
+    <string name="site_ech_summary">Узнайте, сообщает ли сайт о поддержке Encrypted Client Hello через DNS.</string>
+    <string name="site_ech_lookup">При проверке NekoBox отправит имя и его псевдонимы DNS-серверу VPN. Сам сайт не откроется.</string>
+    <string name="site_ech_host">Доменное имя (example.com)</string>
+    <string name="site_ech_limits">По DNS нельзя узнать, использовался ли ECH при подключении. Его должны поддерживать и приложение или браузер, и сервер. Режим «Только DNS» и фильтрация не заставляют приложения использовать ECH.</string>
+    <string name="site_ech_connect">Для проверки подключитесь к VPN в NekoBox.</string>
+    <string name="site_ech_pending">Перед проверкой примените изменения.</string>
+    <string name="site_ech_custom">В этом профиле используется своя конфигурация. Для проверки выберите профиль со встроенной маршрутизацией DNS.</string>
+    <string name="site_ech_invalid">Введите публичное доменное имя без протокола, порта и пути.</string>
+    <string name="site_ech_https">В записи HTTPS указана поддержка ECH. TTL DNS: %1$d с.</string>
+    <string name="site_ech_svcb">Поддержка ECH указана только в записи SVCB, но не в HTTPS. TTL DNS: %1$d с.</string>
+    <string name="site_ech_absent">В ответах на запросы HTTPS и SVCB нет сведений о поддержке ECH.</string>
+    <string name="site_ech_empty">Пустой ответ DNS. Возможно, фильтр заблокировал запрос.</string>
+    <string name="site_ech_blocked">DNS-сервер заблокировал или отклонил запрос.</string>
+    <string name="site_ech_disabled">Согласно записи DNS, сервис недоступен.</string>
+    <string name="site_ech_missing">DNS-сервер не нашёл это имя. Проверьте написание и правила DNS.</string>
+    <string name="site_ech_malformed">Конфигурация ECH в DNS некорректна или не поддерживается.</string>
+    <string name="site_ech_failed">Не удалось получить подходящий ответ DNS. Проверьте подключение и повторите попытку.</string>
+</resources>

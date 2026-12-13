@@ -31,7 +31,7 @@ internal object DnsSettings {
     const val DNS_ONLY_CONSENT = "dnsOnlyConsent"
 
     // Includes local file references, private list URLs and approvals which must not transfer on restore.
-    val deviceOnly = setOf(MODE, ENDPOINT, SECONDARY, APP_RULES, ENABLED, CNAME, ALLOW, DENY, APPS, HISTORY, SOURCES, BUILTIN, DNS_ONLY_CONSENT)
+    val deviceOnly = setOf(MODE, ENDPOINT, SECONDARY, APP_RULES, ENABLED, CNAME, ALLOW, DENY, APPS, HISTORY, SOURCES, BUILTIN, DNS_ONLY_CONSENT) + DnsResolverEch.keys
 
     private val store get() = DataStore.configurationStore
     val mode get() = store.getString(MODE)?.let { saved -> DnsMode.entries.firstOrNull { it.name == saved } } ?: DnsMode.PROFILE
@@ -53,7 +53,7 @@ internal object DnsSettings {
         return store.putStringsIf(expected, mapOf(Key.SERVICE_MODE to target))
     }
 
-    private fun resolver(key: String) = store.getString(key)?.let { raw ->
+    fun decodeEndpoint(value: String?) = value?.let { raw ->
         runCatching { JSONObject(raw).let { DnsEndpoint(it.getString("url"), it.getString("bootstrap")) } }.getOrNull()
     }
 
@@ -63,7 +63,7 @@ internal object DnsSettings {
     }
 
     var endpoint: DnsEndpoint?
-        get() = resolver(ENDPOINT)
+        get() = decodeEndpoint(store.getString(ENDPOINT))
         set(value) {
             val raw = value?.encode()
             if (value == null || value == secondary) {
@@ -74,7 +74,7 @@ internal object DnsSettings {
         }
 
     var secondary: DnsEndpoint?
-        get() = resolver(SECONDARY)
+        get() = decodeEndpoint(store.getString(SECONDARY))
         set(value) {
             require(value == null || value != endpoint)
             store.putString(SECONDARY, value?.encode())
@@ -146,7 +146,7 @@ internal object DnsSettings {
                 continue
             }
             if (!file.name.endsWith(source.digest)) degraded?.invoke()
-            lists.put(JSONObject().put("id", source.id).put("path", file.absolutePath))
+            lists.put(JSONObject().put("id", source.id).put("path", file.absolutePath).put("rewrites", source.rewrites))
         }
         fun lines(value: String) = JSONArray(value.lines().map { it.trim() }.filter { it.isNotBlank() })
         val personal = rulesFor(null)

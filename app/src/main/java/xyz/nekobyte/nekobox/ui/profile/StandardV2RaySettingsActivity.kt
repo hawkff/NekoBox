@@ -7,6 +7,8 @@ import xyz.nekobyte.nekobox.fmt.http.HttpBean
 import xyz.nekobyte.nekobox.fmt.trojan.TrojanBean
 import xyz.nekobyte.nekobox.fmt.v2ray.StandardV2RayBean
 import xyz.nekobyte.nekobox.fmt.v2ray.VMessBean
+import xyz.nekobyte.nekobox.fmt.v2ray.standardEch
+import xyz.nekobyte.nekobox.group.UnsupportedEntryException
 import xyz.nekobyte.nekobox.ui.compose.FieldKind
 import xyz.nekobyte.nekobox.ui.compose.ProfileEditorActivity
 import xyz.nekobyte.nekobox.ui.compose.ProfileField
@@ -83,7 +85,8 @@ abstract class StandardV2RaySettingsActivity : ProfileEditorActivity<StandardV2R
             numberField("muxBrutalUpMbps", StandardV2RayBean::muxBrutalUpMbps),
             numberField("muxBrutalDownMbps", StandardV2RayBean::muxBrutalDownMbps),
             switchField("enableECH", StandardV2RayBean::enableECH),
-            textField("echConfig", StandardV2RayBean::echConfig, lines = 2),
+            // An imported DoH URL can include a private token.
+            textField("echConfig", StandardV2RayBean::echConfig, secret = true, lines = 3),
         )
     }
 
@@ -116,12 +119,30 @@ abstract class StandardV2RaySettingsActivity : ProfileEditorActivity<StandardV2R
 
             // TLS's rows, with TLS.
             "sni", "alpn", "certificates", "pinnedPeerCertSha256", "verifyPeerCertByName", "allowInsecure", "tlsFragment",
-            "utlsFingerprint", "realityPubKey", "realityShortId", "enableECH", "echConfig",
+            "utlsFingerprint", "realityPubKey", "realityShortId",
             -> "tls" in values["security"].orEmpty()
+
+            // Keep the switch reachable if TLS was just turned off.
+            "enableECH" -> values["security"] == "tls" || values[key].toBoolean()
+
+            "echConfig" -> values["enableECH"].toBoolean()
 
             else -> showsMux(key, values)
         }
     }
+
+    override fun problem(key: String, values: Map<String, String>): String? = if (key == "echConfig") preview(values)?.let(::beanProblem) else null
+
+    override fun beanProblem(bean: StandardV2RayBean): String? = try {
+        bean.standardEch()
+        null
+    } catch (e: UnsupportedEntryException) {
+        // An unrelated edit may keep a legacy config as stored. Connecting still requires valid ECH.
+        val stored = storedProfile?.requireBean() as? StandardV2RayBean
+        if (stored?.echSettings() == bean.echSettings()) null else e.message
+    }
+
+    private fun StandardV2RayBean.echSettings() = listOf(enableECH, echConfig, security, realityPubKey, sni, serverAddress, type, utlsFingerprint, alpn, xhttpExtra)
 
     override fun label(key: String, values: Map<String, String>): String? {
         val network = values["type"]

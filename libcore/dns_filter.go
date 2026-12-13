@@ -8,6 +8,7 @@ import (
 	"net/netip"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"unicode/utf8"
 
@@ -36,8 +37,9 @@ type dnsPolicy struct {
 	ExemptApps map[int32][]string     `json:"exemptApps"`
 	Hosts      []string               `json:"hosts"`
 	Sources    []struct {
-		ID   string `json:"id"`
-		Path string `json:"path"`
+		ID       string `json:"id"`
+		Path     string `json:"path"`
+		Rewrites bool   `json:"rewrites"`
 	} `json:"sources"`
 }
 
@@ -46,6 +48,7 @@ type dnsPolicy struct {
 type dnsFilter struct {
 	standalone  bool
 	fallback    bool
+	rewrites    bool
 	appRules    map[int32]dnsManualRules
 	appPackages map[int32][]string
 	cname       bool
@@ -119,6 +122,8 @@ func newDNSFilter(policyJSON string) (filter *dnsFilter, err error) {
 		}
 		remaining -= len(list.data)
 		list.id = src.ID
+		list.rewriteEnabled = src.Rewrites
+		f.rewrites = f.rewrites || src.Rewrites
 		f.lists = append(f.lists, list)
 	}
 	if policy.Builtin {
@@ -244,9 +249,10 @@ func (rules dnsManualRules) match(name string, allow, deny string) dnsDecision {
 }
 
 type dnsDecision struct {
-	Rule    string `json:"rule,omitempty"`
-	Blocked bool   `json:"blocked"`
-	Source  string `json:"source"`
+	Rule      string `json:"rule,omitempty"`
+	Blocked   bool   `json:"blocked"`
+	Source    string `json:"source"`
+	Rewritten bool   `json:"rewritten,omitempty"`
 }
 
 func (f *dnsFilter) protected(name string, qtype uint16) bool {
@@ -295,6 +301,74 @@ func (f *dnsFilter) decide(name string, qtype uint16, uid int32) dnsDecision {
 	return dnsDecision{}
 }
 
+// Resolve only explicitly trusted aliases. Ordinary policy takes priority at every
+// hop. The final target, if any, uses the same router and privacy constraints as
+// the original request, never the system resolver.
+func (f *dnsFilter) resolve(name string, qtype uint16, uid int32) (dnsDecision, *dns.Msg, string) {
+	decision := f.decide(name, qtype, uid)
+	if decision.Source != "" || f.protected(name, qtype) || !f.rewrites {
+		return decision, nil, ""
+	}
+	var local *dns.Msg
+	var chain [9]string
+	for depth := range chain {
+		chain[depth] = name
+		var target string
+		for i := range f.lists {
+			list := &f.lists[i]
+			if !list.rewriteEnabled {
+				continue
+			}
+			pattern, code, answers, ok := list.rewriteQuery(name, qtype)
+			if !ok {
+				continue
+			}
+			if local == nil {
+				decision = dnsDecision{Source: list.id, Rule: pattern, Rewritten: true}
+				local = new(dns.Msg)
+			}
+			local.Rcode = code
+			local.Answer = append(local.Answer, answers...)
+			if len(answers) != 1 {
+				return decision, local, ""
+			}
+			alias, isAlias := answers[0].(*dns.CNAME)
+			if !isAlias {
+				return decision, local, ""
+			}
+			target = dnsFilterName(alias.Target)
+			if target == "" || slices.Contains(chain[:depth+1], target) || f.protected(target, qtype) {
+				return invalidDNSRewrite()
+			}
+			if f.cname {
+				if deny := f.decide(target, dns.TypeCNAME, uid); deny.Blocked {
+					return deny, nil, ""
+				}
+			}
+			if next := f.decide(target, qtype, uid); next.Blocked {
+				return next, nil, ""
+			} else if qtype == dns.TypeCNAME || qtype == dns.TypeANY {
+				return decision, local, ""
+			} else if next.Source != "" {
+				return decision, local, target
+			}
+			break
+		}
+		if target == "" {
+			if local == nil {
+				return decision, nil, ""
+			}
+			return decision, local, name
+		}
+		name = target
+	}
+	return invalidDNSRewrite()
+}
+
+func invalidDNSRewrite() (dnsDecision, *dns.Msg, string) {
+	return dnsDecision{Source: "resolver_error"}, &dns.Msg{MsgHdr: dns.MsgHdr{Rcode: dns.RcodeServerFailure}}, ""
+}
+
 func CheckDnsFilter(policyJSON, domain string, uid int32) (string, error) {
 	return inspectDNSFilter(policyJSON, domain, uid, dns.TypeA, false)
 }
@@ -319,7 +393,7 @@ func inspectDNSFilter(policyJSON, domain string, uid int32, qtype uint16, detail
 		if err != nil {
 			return "", err
 		}
-		decision = f.decide(name, qtype, dnsAppUID(uid))
+		decision, _, _ = f.resolve(name, qtype, dnsAppUID(uid))
 		if !details {
 			decision.Rule = ""
 		} else if decision.Source == "" && f.protected(name, qtype) {
