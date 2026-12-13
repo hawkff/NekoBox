@@ -470,13 +470,19 @@ class SplitTunnelingDeviceTest {
                 home.recreate()
                 awaitNode(homeApply)
                 home.onActivity { it.show(Destination.Routing) }
-                // Routing's last row is Everything else, after the rules.
+                // Finding Everything else can leave it behind Apply. Scroll through the Direct note to the end padding.
                 awaitNode(hasTestTag(ROUTE_RULE))
-                compose.onNodeWithTag(ROUTE_LIST).performScrollToNode(hasTestTag(ROUTE_FALLBACK))
+                val list = compose.onNodeWithTag(ROUTE_LIST)
+                list.performScrollToNode(hasTestTag(ROUTE_FALLBACK))
+                list.performTouchInput { swipeUp(startY = center.y) }
                 settle()
-                val end = compose.onNodeWithTag(ROUTE_FALLBACK).fetchSemanticsNode().boundsInWindow.bottom
+                val end = compose.onNodeWithTag(ROUTE_FALLBACK).assertIsDisplayed().fetchSemanticsNode().boundsInWindow.bottom
+                val note = compose.onNodeWithText(context.getString(R.string.route_direct_note)).assertIsDisplayed().fetchSemanticsNode()
+                val noteEnd = note.positionInWindow.y + note.size.height
                 val bar = compose.onNode(hasTestTag(HOME_APPLY_BAR)).fetchSemanticsNode().positionInWindow.y
+                shoot("routing-list-end.png")
                 assertTrue("Routing's last row ends at $end, the bar starts at $bar", end <= bar + 1)
+                assertTrue("Routing's note ends at $noteEnd, the bar starts at $bar", noteEnd <= bar + 1)
             }
         } finally {
             runBlocking(Dispatchers.IO) { groups.forEach { GroupManager.deleteGroup(it.id) } }
