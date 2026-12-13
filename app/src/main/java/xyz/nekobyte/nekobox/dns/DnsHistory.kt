@@ -205,7 +205,8 @@ internal class DnsHistoryCollector(
                             require(domain.length in 1..255 && alias.length <= 255 && type.length <= 32 && source.length <= 256)
                             val uid = optInt("uid", -1)
                             val packages = PackageCache.uidMap[uid]?.joinToString()?.take(512).orEmpty()
-                            DnsHistoryEntry(getLong("time"), domain, type, uid, getBoolean("blocked"), source, alias, packages)
+                            val rule = optString("rule").take(512)
+                            DnsHistoryEntry(getLong("time"), domain, type, uid, getBoolean("blocked"), source, alias, packages, rule)
                         }
                     }
                     store.append(epoch, rows, now)

@@ -61,10 +61,40 @@ class StandaloneDnsConfigTest {
     }
 
     @Test
+    fun secondaryIsOptInAndNeverTheDefault() {
+        val dot = DnsEndpoint("tls://resolver.example:8853", "2001:db8::53")
+        for (mode in listOf(DnsMode.DNS_ONLY, DnsMode.FULL_LOCAL)) {
+            for ((primary, secondary) in listOf(dot to doh, doh to dot)) {
+                val single = JSONObject(StandaloneDnsConfig.build(mode, primary)).getJSONObject("dns")
+                assertEquals(1, single.getJSONArray("servers").length())
+                val config = JSONObject(StandaloneDnsConfig.build(mode, primary, secondary)).getJSONObject("dns")
+                assertEquals("encrypted", config.getString("final"))
+                val servers = config.getJSONArray("servers")
+                assertEquals(2, servers.length())
+                assertEquals(single.getJSONArray("servers").getJSONObject(0).toString(), servers.getJSONObject(0).toString())
+                val backup = servers.getJSONObject(1)
+                assertEquals("encrypted-secondary", backup.getString("tag"))
+                val expected = JSONObject(StandaloneDnsConfig.build(mode, secondary)).getJSONObject("dns").getJSONArray("servers").getJSONObject(0)
+                assertEquals(expected.put("tag", "encrypted-secondary").toString(), backup.toString())
+            }
+        }
+    }
+
+    @Test
     fun noProfileOrPlaintextFallback() {
         assertTrue(runCatching { StandaloneDnsConfig.build(DnsMode.PROFILE, doh) }.isFailure)
-        for (invalid in listOf(doh.copy(url = "http://dns.quad9.net/dns-query"), doh.copy(bootstrap = "dns.quad9.net"), doh.copy(bootstrap = ""))) {
+        assertTrue(runCatching { StandaloneDnsConfig.build(DnsMode.PROFILE, doh, doh) }.isFailure)
+        val invalidEndpoints = listOf(
+            doh.copy(url = "http://dns.quad9.net/dns-query"),
+            doh.copy(url = "udp://9.9.9.9"),
+            doh.copy(url = "tls://192.0.2.1"),
+            doh.copy(bootstrap = "dns.quad9.net"),
+            doh.copy(bootstrap = ""),
+        )
+        for (invalid in invalidEndpoints) {
             assertTrue(runCatching { StandaloneDnsConfig.build(DnsMode.DNS_ONLY, invalid) }.isFailure)
+            assertTrue(runCatching { StandaloneDnsConfig.build(DnsMode.DNS_ONLY, doh, invalid) }.isFailure)
+            assertTrue(runCatching { StandaloneDnsConfig.build(DnsMode.FULL_LOCAL, invalid, doh) }.isFailure)
         }
     }
 }

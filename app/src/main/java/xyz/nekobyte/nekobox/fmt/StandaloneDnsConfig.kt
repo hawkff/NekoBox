@@ -21,15 +21,15 @@ internal object StandaloneDnsConfig {
         DnsMode.PROFILE -> error("Not a local tunnel")
     }
 
-    fun build(mode: DnsMode, endpoint: DnsEndpoint): String {
-        require(mode != DnsMode.PROFILE && validStandaloneEndpoint(endpoint))
+    private fun encryptedServer(tag: String, endpoint: DnsEndpoint): JSONObject {
+        require(validStandaloneEndpoint(endpoint))
         val uri = URI(endpoint.url)
         val type = uri.scheme.lowercase()
         require(type == "https" || type == "tls")
         require(uri.rawQuery == null && uri.rawFragment == null && uri.rawUserInfo == null)
         val name = requireNotNull(uri.host).removeSurrounding("[", "]")
-        val server = JSONObject().apply {
-            put("tag", "encrypted")
+        return JSONObject().apply {
+            put("tag", tag)
             put("type", type)
             put("server", endpoint.bootstrap)
             if (uri.port != -1) put("server_port", uri.port)
@@ -40,6 +40,12 @@ internal object StandaloneDnsConfig {
                 put("path", uri.rawPath.ifEmpty { "/dns-query" })
             }
         }
+    }
+
+    fun build(mode: DnsMode, endpoint: DnsEndpoint, secondary: DnsEndpoint? = null): String {
+        require(mode != DnsMode.PROFILE)
+        val servers = JSONArray().put(encryptedServer("encrypted", endpoint))
+        if (secondary != null) servers.put(encryptedServer("encrypted-secondary", secondary))
         val tun = JSONObject().apply {
             put("type", "tun")
             put("tag", "tun-in")
@@ -52,7 +58,7 @@ internal object StandaloneDnsConfig {
         return JSONObject().apply {
             put("log", JSONObject().put("disabled", true))
             put("inbounds", JSONArray().put(tun))
-            put("dns", JSONObject().put("servers", JSONArray().put(server)).put("final", "encrypted"))
+            put("dns", JSONObject().put("servers", servers).put("final", "encrypted"))
             put("outbounds", JSONArray().put(JSONObject().put("type", "direct").put("tag", "direct")))
             put("route", JSONObject().put("auto_detect_interface", true).put("find_process", true).put("rules", rules).put("final", "direct"))
         }.toString()

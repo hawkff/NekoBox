@@ -9,6 +9,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -204,6 +205,14 @@ private fun HistoryDialog(state: DnsHistory.Snapshot, close: () -> Unit) {
             (view.parent as? DialogWindowProvider)?.window?.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
             onDispose {}
         }
+        var query by remember { mutableStateOf("") }
+        OutlinedTextField(
+            query,
+            { query = it },
+            Modifier.fillMaxWidth().padding(horizontal = 24.dp),
+            singleLine = true,
+            label = { Text(stringResource(R.string.dns_history_search)) },
+        )
         var blockedOnly by remember { mutableStateOf(false) }
         FilterChip(
             blockedOnly,
@@ -211,8 +220,15 @@ private fun HistoryDialog(state: DnsHistory.Snapshot, close: () -> Unit) {
             { Text(stringResource(R.string.dns_history_blocked_only)) },
             Modifier.padding(horizontal = 24.dp),
         )
-        val rows = remember(state.entries, blockedOnly) {
-            if (blockedOnly) state.entries.filter { it.blocked } else state.entries
+        val rows = remember(state.entries, state.sources, blockedOnly, query) {
+            val term = query.trim()
+            state.entries.filter { entry ->
+                (!blockedOnly || entry.blocked) && (
+                    term.isEmpty() || entry.domain.contains(term, true) ||
+                        entry.alias.contains(term, true) || entry.packages.contains(term, true) || entry.rule.contains(term, true) ||
+                        entry.type.equals(term, true) || state.sources[entry.source]?.contains(term, true) == true
+                    )
+            }
         }
         val date = remember { DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.MEDIUM) }
         LazyColumn(Modifier.fillMaxWidth().padding(horizontal = 24.dp)) {
@@ -249,6 +265,7 @@ private fun HistoryRow(row: DnsHistoryEntry, list: String?, date: DateFormat) {
             style = MaterialTheme.typography.labelLarge,
         )
         if (row.alias.isNotEmpty()) Text("CNAME → ${row.alias}", style = MaterialTheme.typography.bodyMedium)
+        if (row.rule.isNotEmpty()) Text(stringResource(R.string.dns_matched_rule, row.rule), style = MaterialTheme.typography.bodyMedium)
         val owner = when {
             row.packages.isNotEmpty() -> row.packages
             row.uid >= 0 -> "UID ${row.uid}"

@@ -4,23 +4,26 @@ import (
 	"bufio"
 	"bytes"
 	"crypto/sha256"
+	"encoding/json"
 	"errors"
-	"fmt"
 	"io"
-	"net/netip"
 	"os"
 	"path/filepath"
 	"slices"
 	"sort"
 	"strings"
 	"unicode/utf8"
+
+	"github.com/miekg/dns"
 )
 
 const (
-	dnsListMagic   = "NBD1"
-	dnsListHeader  = len(dnsListMagic) + sha256.Size
-	dnsListBytes   = 24 << 20
-	dnsListEntries = 1_000_000
+	dnsListMagic    = "NBD1"
+	dnsListExtended = "NBD2"
+	dnsListTyped    = 0x80
+	dnsListHeader   = len(dnsListMagic) + sha256.Size
+	dnsListBytes    = 24 << 20
+	dnsListEntries  = 1_000_000
 )
 
 // Greater rank wins; equal ranks retain the first source in policy order.
@@ -33,64 +36,40 @@ const (
 
 var errDNSList = errors.New("invalid or oversized DNS filter list")
 
-type dnsListRecord struct {
-	name            string
-	exact, children byte
+type dnsListCounts struct {
+	Accepted int            `json:"accepted"`
+	Ignored  int            `json:"ignored"`
+	Reasons  map[string]int `json:"reasons,omitempty"`
 }
 
-func parseDNSListLine(line string) []dnsListRecord {
-	if i := strings.IndexByte(line, '#'); i > 0 && (line[i-1] == ' ' || line[i-1] == '\t') {
-		line = strings.TrimSpace(line[:i])
-	}
-	if strings.ContainsAny(line, " \t") {
-		fields := strings.Fields(line)
-		address, err := netip.ParseAddr(fields[0])
-		if err != nil || !(address.IsUnspecified() || address.IsLoopback()) {
-			return nil
-		}
-		records := make([]dnsListRecord, 0, len(fields)-1)
-		for _, field := range fields[1:] {
-			name := dnsFilterName(field)
-			if name == "" {
-				return nil
-			}
-			if strings.Contains(name, ".") {
-				records = append(records, dnsListRecord{name: name, exact: dnsBlock})
-			}
-		}
-		return records
-	}
-	// Never turn a conditional rule into an unconditional one. Only anchored
-	// AdGuard expressions have the same semantics as the DNS matcher.
-	text, exception := strings.CutPrefix(line, "@@")
-	text, important := strings.CutSuffix(text, "$important")
-	rank := dnsBlock
-	if exception {
-		rank = dnsAllow
-	}
-	if important {
-		rank += dnsImportantBlock - dnsBlock
-	}
-	record := dnsListRecord{exact: rank}
-	switch {
-	case strings.HasPrefix(text, "||") && strings.HasSuffix(text, "^"):
-		text, record.children = text[2:len(text)-1], rank
-	case len(text) > 2 && strings.HasPrefix(text, "|") && strings.HasSuffix(text, "|"):
-		text = text[1 : len(text)-1]
-	case exception || important:
-		return nil
-	case strings.HasPrefix(text, "*."):
-		text, record.exact, record.children = text[2:], 0, rank
-	}
-	record.name = dnsFilterName(text)
-	if !strings.Contains(record.name, ".") {
-		return nil
-	}
-	return []dnsListRecord{record}
+// Enforce the same fan-out limits on import and snapshot load.
+type dnsListLimits struct {
+	variants, patterns int
+	buckets            map[string]int
 }
 
-// CompileDnsList publishes only complete snapshots. The sorted records are
-// length, two 4-bit ranks (exact and descendants), and canonical ASCII name.
+func (l *dnsListLimits) accept(sameName bool, label string) bool {
+	if !sameName {
+		l.variants = 0
+	}
+	l.variants++
+	if label == "" {
+		return l.variants <= dnsListMaxVariants
+	}
+	if l.buckets == nil {
+		l.buckets = make(map[string]int)
+	}
+	if l.patterns >= dnsListMaxPatterns || l.buckets[label] >= dnsListMaxPerLabel {
+		return false
+	}
+	l.patterns++
+	l.buckets[label]++
+	return true
+}
+
+// CompileDnsList publishes only complete snapshots. NBD1 records are length,
+// exact/descendant rank nibbles and canonical ASCII name. NBD2 also allows '*'
+// and uses the high rank bit to signal a type set immediately after the name.
 func CompileDnsList(inputPath, outputPath string) (string, error) {
 	input, err := os.Open(inputPath)
 	if err != nil {
@@ -100,16 +79,20 @@ func CompileDnsList(inputPath, outputPath string) (string, error) {
 	limited := &io.LimitedReader{R: input, N: dnsListBytes + 1}
 	reader := bufio.NewReaderSize(limited, 8192)
 	var records []dnsListRecord
-	ignored := 0
+	counts := dnsListCounts{Reasons: make(map[string]int)}
 	for err == nil {
 		var raw []byte
 		raw, err = reader.ReadSlice('\n')
 		if err == bufio.ErrBufferFull {
-			// Skip a long cosmetic rule as a whole; never interpret its tail as a domain.
+			// Skip the whole rule; never interpret its tail as a domain.
+			reason := "length"
+			if bytes.HasPrefix(bytes.TrimSpace(bytes.TrimPrefix(raw, []byte("\uFEFF"))), []byte("@@")) {
+				reason = "exception"
+			}
 			for err == bufio.ErrBufferFull {
 				_, err = reader.ReadSlice('\n')
 			}
-			ignored++
+			counts.Reasons[reason]++
 			continue
 		}
 		line := strings.TrimSpace(strings.TrimPrefix(string(raw), "\uFEFF"))
@@ -119,9 +102,12 @@ func CompileDnsList(inputPath, outputPath string) (string, error) {
 		if line == "" || line[0] == '#' || line[0] == '!' || strings.HasPrefix(line, "[Adblock") {
 			continue
 		}
-		parsed := parseDNSListLine(line)
-		if len(parsed) == 0 {
-			ignored++
+		parsed, reason := parseDNSListLine(line)
+		if reason != "" {
+			if strings.HasPrefix(line, "@@") {
+				reason = "exception"
+			}
+			counts.Reasons[reason]++
 			continue
 		}
 		if len(records)+len(parsed) > dnsListEntries {
@@ -132,27 +118,58 @@ func CompileDnsList(inputPath, outputPath string) (string, error) {
 	if err != io.EOF || limited.N == 0 || len(records) == 0 {
 		return "", errDNSList
 	}
-	slices.SortFunc(records, func(a, b dnsListRecord) int { return strings.Compare(a.name, b.name) })
-	count, size := 0, dnsListHeader
-	for _, record := range records {
-		if count > 0 && records[count-1].name == record.name {
-			prev := &records[count-1]
-			prev.exact = max(prev.exact, record.exact)
-			prev.children = max(prev.children, record.children)
+	slices.SortFunc(records, func(a, b dnsListRecord) int { return strings.Compare(a.key, b.key) })
+	size := dnsListHeader
+	var limits dnsListLimits
+	var previous string
+	for i := 0; i < len(records); {
+		end := i + 1
+		for end < len(records) && records[end].key == records[i].key {
+			end++
+		}
+		record := mergeDNSListRecords(records[i:end], counts.Reasons)
+		i = end
+		if record.exact == 0 && record.children == 0 {
 			continue
 		}
-		records[count] = record
-		count++
-		size += 2 + len(record.name)
+		name, _, _ := strings.Cut(record.key, "\x00")
+		var label string
+		if strings.Contains(name, "*") {
+			label = dnsListPatternLabel(name)
+		}
+		if !limits.accept(name == previous, label) {
+			// Do not publish a partial update if it would drop an exception.
+			if record.exact == dnsAllow || record.exact == dnsImportantAllow || record.children == dnsAllow || record.children == dnsImportantAllow {
+				return "", errDNSList
+			}
+			counts.Reasons["pattern"]++
+			continue
+		}
+		previous = name
+		records[counts.Accepted] = record
+		counts.Accepted++
+		size += 2 + len(record.key)
+		if strings.IndexByte(record.key, 0) >= 0 {
+			size-- // The in-memory key separator is not stored.
+		}
 	}
-	if size > dnsListBytes {
+	if size > dnsListBytes || counts.Accepted == 0 {
 		return "", errDNSList
 	}
 	data := make([]byte, dnsListHeader, size)
 	copy(data, dnsListMagic)
-	for _, record := range records[:count] {
-		data = append(data, byte(len(record.name)), record.exact<<4|record.children)
-		data = append(data, record.name...)
+	for _, record := range records[:counts.Accepted] {
+		name, types, typed := strings.Cut(record.key, "\x00")
+		ranks := record.exact<<4 | record.children
+		if typed {
+			ranks |= dnsListTyped
+		}
+		if typed || strings.Contains(name, "*") {
+			copy(data, dnsListExtended)
+		}
+		data = append(data, byte(len(name)), ranks)
+		data = append(data, name...)
+		data = append(data, types...)
 	}
 	sum := sha256.Sum256(data[dnsListHeader:])
 	copy(data[len(dnsListMagic):], sum[:])
@@ -165,13 +182,18 @@ func CompileDnsList(inputPath, outputPath string) (string, error) {
 	if closeErr := stage.Close(); err != nil || closeErr != nil || os.Rename(stage.Name(), outputPath) != nil {
 		return "", errors.New("cannot save DNS filter snapshot")
 	}
-	return fmt.Sprintf(`{"accepted":%d,"ignored":%d}`, count, ignored), nil
+	for _, count := range counts.Reasons {
+		counts.Ignored += count
+	}
+	result, err := json.Marshal(counts)
+	return string(result), err
 }
 
 type dnsList struct {
-	id      string
-	data    []byte
-	offsets []uint32
+	id       string
+	data     []byte
+	offsets  []uint32
+	patterns map[string][]dnsListPattern
 }
 
 func readDNSList(path string, remaining int) (dnsList, error) {
@@ -185,7 +207,11 @@ func readDNSList(path string, remaining int) (dnsList, error) {
 		return dnsList{}, errDNSList
 	}
 	data := make([]byte, stat.Size())
-	if _, err := io.ReadFull(file, data); err != nil || string(data[:len(dnsListMagic)]) != dnsListMagic {
+	if _, err := io.ReadFull(file, data); err != nil {
+		return dnsList{}, errDNSList
+	}
+	magic := string(data[:len(dnsListMagic)])
+	if magic != dnsListMagic && magic != dnsListExtended {
 		return dnsList{}, errDNSList
 	}
 	sum := sha256.Sum256(data[dnsListHeader:])
@@ -193,42 +219,112 @@ func readDNSList(path string, remaining int) (dnsList, error) {
 		return dnsList{}, errDNSList
 	}
 	list := dnsList{data: data}
-	var previous []byte
+	var limits dnsListLimits
+	var previous, previousTypes []byte
 	for offset := dnsListHeader; offset < len(data); {
 		end := offset + 2 + int(data[offset])
-		if end > len(data) || len(list.offsets) >= dnsListEntries {
+		if end > len(data) || len(list.offsets)+limits.patterns >= dnsListEntries {
 			return dnsList{}, errDNSList
 		}
 		ranks := data[offset+1]
 		name := data[offset+2 : end]
+		var types []byte
+		if ranks&dnsListTyped != 0 {
+			types = readDNSListTypeSet(data[end:])
+			if magic != dnsListExtended || types == nil {
+				return dnsList{}, errDNSList
+			}
+			ranks &^= dnsListTyped
+			end += len(types)
+		}
+		order := bytes.Compare(previous, name)
 		if ranks == 0 || ranks>>4 > dnsImportantAllow || ranks&15 > dnsImportantAllow ||
-			bytes.Compare(previous, name) >= 0 || bytes.IndexByte(name, '.') < 0 || !validDNSFilterName(string(name)) {
+			order > 0 || order == 0 && bytes.Compare(previousTypes, types) >= 0 || bytes.IndexByte(name, '.') < 0 {
 			return dnsList{}, errDNSList
 		}
-		list.offsets = append(list.offsets, uint32(offset))
-		previous, offset = name, end
+		if bytes.IndexByte(name, '*') >= 0 {
+			pattern := string(name)
+			label := dnsListPatternLabel(pattern)
+			if magic != dnsListExtended || label == "" || ranks>>4 < ranks&15 || !limits.accept(order == 0, label) {
+				return dnsList{}, errDNSList
+			}
+			if list.patterns == nil {
+				list.patterns = make(map[string][]dnsListPattern)
+			}
+			list.patterns[label] = append(list.patterns[label], dnsListPattern{pattern, types, ranks >> 4, ranks & 15})
+		} else {
+			if !validDNSFilterName(string(name)) || !limits.accept(order == 0, "") {
+				return dnsList{}, errDNSList
+			}
+			list.offsets = append(list.offsets, uint32(offset))
+		}
+		previous, previousTypes, offset = name, types, end
 	}
 	return list, nil
 }
 
 func (l *dnsList) match(name string) byte {
-	var best byte
+	rank, _ := l.matchQuery(name, dns.TypeA)
+	return rank
+}
+
+// matchQuery expects a canonical DNS name. The inspector can use the winning
+// substring or stored pattern without allocating a name on the request path.
+func (l *dnsList) matchQuery(name string, qtype uint16) (best byte, matched string) {
+	if len(name) > 253 {
+		return 0, ""
+	}
 	for suffix := name; ; {
 		index, found := sort.Find(len(l.offsets), func(i int) int {
 			offset := l.offsets[i]
 			return bytes.Compare([]byte(suffix), l.data[offset+2:offset+2+uint32(l.data[offset])])
 		})
 		if found {
-			ranks := l.data[l.offsets[index]+1]
-			if suffix == name {
-				best = ranks >> 4
-			} else {
-				best = max(best, ranks&15)
+			for _, offset := range l.offsets[index:] {
+				end := offset + 2 + uint32(l.data[offset])
+				if string(l.data[offset+2:end]) != suffix {
+					break
+				}
+				ranks := l.data[offset+1]
+				if ranks&dnsListTyped != 0 {
+					count := uint32(l.data[end] &^ dnsListNegated)
+					if !dnsListTypeMatches(l.data[end:end+1+2*count], qtype) {
+						continue
+					}
+					ranks &^= dnsListTyped
+				}
+				rank := ranks >> 4
+				if suffix != name {
+					rank = ranks & 15
+				}
+				if rank > best {
+					best, matched = rank, suffix
+				}
 			}
 		}
 		_, suffix, _ = strings.Cut(suffix, ".")
 		if !strings.Contains(suffix, ".") || best == dnsImportantAllow {
-			return best
+			break
 		}
 	}
+	if len(l.patterns) == 0 || best == dnsImportantAllow {
+		return best, matched
+	}
+	for tail := name; tail != ""; {
+		var label string
+		label, tail, _ = strings.Cut(tail, ".")
+		bucket := l.patterns[label]
+		if len(bucket) == 0 || dnsListHasLabel(tail, label) {
+			continue
+		}
+		for _, pattern := range bucket {
+			if pattern.exact <= best || !dnsListTypeMatches(pattern.types, qtype) {
+				continue
+			}
+			if rank := pattern.match(name); rank > best {
+				best, matched = rank, pattern.name
+			}
+		}
+	}
+	return best, matched
 }

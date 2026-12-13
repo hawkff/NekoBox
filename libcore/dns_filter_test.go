@@ -45,13 +45,13 @@ bücher.test
 ||conditional.example^$important,third-party
 @@||ad.example^$client=desktop
 192.0.2.1 redirect.example
-`, `{"accepted":9,"ignored":3}`)
+`, `{"accepted":9,"ignored":3,"reasons":{"exception":1,"modifier":1,"syntax":1}}`)
 	compile("two", `||override.example^$important
 @@||track.example^
 ||suffix.example^
 ||force.example^`, `{"accepted":4,"ignored":0}`)
 	compile("one", "||ad.example^$badfilter", "")
-	compile("long", "ok.example\n"+strings.Repeat("x", 16384)+"tail.example\nend.example", `{"accepted":2,"ignored":1}`)
+	compile("long", "ok.example\n"+strings.Repeat("x", 16384)+"tail.example\nend.example", `{"accepted":2,"ignored":1,"reasons":{"length":1}}`)
 	policy := fmt.Sprintf(`{"sources":[{"id":"one","path":%q},{"id":"two","path":%q}],"allow":["allow.force.example"],"deny":["deny.override.example"]}`, filepath.Join(dir, "one"), filepath.Join(dir, "two"))
 	filter, err := newDNSFilter(policy)
 	if err != nil {
@@ -76,7 +76,7 @@ bücher.test
 		{"wild.example", false, ""}, {"child.wild.example", true, "one"},
 		{"conditional.example", false, ""}, {"xn--bcher-kva.test", true, "one"},
 	} {
-		if got := filter.decide(tc.name, dns.TypeA, -1); got != (dnsDecision{tc.blocked, tc.source}) {
+		if got := filter.decide(tc.name, dns.TypeA, -1); got.Blocked != tc.blocked || got.Source != tc.source {
 			t.Errorf("%s: %+v", tc.name, got)
 		}
 	}
@@ -209,6 +209,79 @@ func TestFilteredDNSRouter(t *testing.T) {
 		if calls != 1 {
 			t.Fatal("canceled query not completed once")
 		}
+	}
+}
+
+func TestDNSAppPolicyAndCoverage(t *testing.T) {
+	const policy = `{"deny":["blocked.example"],"allow":["*.trusted.example"],"appRules":{
+		"10123":{"packages":["example.one","example.two"],"allow":["blocked.example"],"deny":["*.trusted.example"]},
+		"1000":{"packages":["android"],"allow":["blocked.example"]}}}`
+	f, err := newDNSFilter(policy)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := &filteredDNSRouter{filter: f}
+	ctx := func(uid int32, pkg string) context.Context {
+		owner := &adapter.ConnectionOwner{UserId: uid, AndroidPackageNames: []string{pkg}}
+		return adapter.WithContext(context.Background(), &adapter.InboundContext{InboundType: "tun", ProcessInfo: owner})
+	}
+	for _, tc := range []struct {
+		uid                     int32
+		pkg, name, source, rule string
+		blocked                 bool
+	}{
+		{10123, "example.one", "blocked.example.", "app_allow", "blocked.example", false},
+		{10123, "example.two", "www.trusted.example.", "app_deny", "*.trusted.example", true},
+		{10123, "example.other", "blocked.example.", "deny", "blocked.example", true},
+		{10123, "", "blocked.example.", "deny", "blocked.example", true},
+		{1000, "android", "blocked.example.", "deny", "blocked.example", true},
+		{-1, "", "www.trusted.example.", "allow", "*.trusted.example", false},
+	} {
+		q := r.prepare(ctx(tc.uid, tc.pkg), new(dns.Msg).SetQuestion(tc.name, dns.TypeA), adapter.DNSQueryOptions{})
+		if q.Source != tc.source || q.Blocked != tc.blocked || q.Rule != tc.rule {
+			t.Errorf("%+v: %+v", tc, q.dnsDecision)
+		}
+	}
+	f.activity.setHistory(true)
+	probe := new(dns.Msg).SetQuestion(strings.Repeat("a", 32)+".probe.nekobox.invalid.", dns.TypeTXT)
+	check := func(reply *dns.Msg, err error) {
+		t.Helper()
+		if err != nil || reply == nil || reply.Id != probe.Id || !reply.Response || len(reply.Answer) != 1 || reply.Answer[0].(*dns.TXT).Txt[0] != "nekobox-filter/1" {
+			t.Fatalf("bad local response: %v %v", reply, err)
+		}
+	}
+	check(r.Exchange(ctx(-1, ""), probe, adapter.DNSQueryOptions{}))
+	r.ExchangeAsync(ctx(-1, ""), probe, adapter.DNSQueryOptions{}, check)
+	if f.activity.batch.Total != 0 || len(f.activity.batch.Events) != 0 {
+		t.Fatal("coverage probe entered activity")
+	}
+	if raw, err := InspectDnsFilter(policy, "www.trusted.example", 10123, "HTTPS"); err != nil || !strings.Contains(raw, `"rule":"*.trusted.example"`) {
+		t.Fatal(raw, err)
+	}
+}
+
+func TestDNSAliasUsesAnswerType(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "compiled")
+	raw := filepath.Join(dir, "list")
+	if err := os.WriteFile(raw, []byte("||ads.example^$dnstype=CNAME\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := CompileDnsList(raw, path); err != nil {
+		t.Fatal(err)
+	}
+	policy := fmt.Sprintf(`{"cname":true,"sources":[{"id":"one","path":%q}]}`, path)
+	f, err := newDNSFilter(policy)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if f.decide("ads.example", dns.TypeA, -1).Blocked {
+		t.Fatal("CNAME-only rule blocked A request")
+	}
+	q := dnsFilterQuery{question: dns.Question{Qclass: dns.ClassINET, Qtype: dns.TypeA}, domain: "page.example", uid: -1}
+	rr := &dns.CNAME{Hdr: dns.RR_Header{Name: "page.example.", Class: dns.ClassINET, Rrtype: dns.TypeCNAME}, Target: "ads.example."}
+	if name, _ := f.checkAliases(&q, []dns.RR{rr}); name != "ads.example" || !q.Blocked || q.Source != "one" || q.Rule == "" {
+		t.Fatalf("CNAME rule not attributed: %+v", q)
 	}
 }
 

@@ -3,7 +3,7 @@
     <string name="dns_screen_mode">DNS mode</string>
     <string name="dns_screen_mode_options">Profile, DNS only or full local tunnel</string>
     <string name="dns_screen_filter">DNS filtering</string>
-    <string name="dns_screen_filter_options">Block ads, manage lists, rules and app exceptions</string>
+    <string name="dns_screen_filter_options">Block ads, manage lists, personal rules, per-app rules, exemptions, CNAME and coverage</string>
     <string name="dns_screen_history">DNS activity and history</string>
     <string name="dns_screen_history_options">Query counts and local log</string>
     <string name="dns_screen_resolvers">Resolvers</string>

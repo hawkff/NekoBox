@@ -125,11 +125,11 @@ internal object ConnectWidgets : OnPreferenceDataStoreChangeListener {
      * What the running [service] answers: its state, the profile it runs (-1 none yet) and its latest speed. A null
      * [state]: the service was started but did not answer in time, which says nothing about whether it still runs.
      */
-    internal class ServiceAnswer(val service: ComponentName, val state: BaseService.State?, val runningProfileId: Long, val speed: SpeedDisplayData?)
+    internal class ServiceAnswer(val service: ComponentName, val state: BaseService.State?, val runningProfileId: Long, val speed: SpeedDisplayData?, val filtered: Boolean = false)
 
     /** Asks [service], started, without starting it; null when it does not answer in time. */
     suspend fun ask(app: Context, service: ComponentName) = NekoBoxConnection.ask(app, service) {
-        ServiceAnswer(service, BaseService.State.entries.getOrNull(it.state) ?: BaseService.State.Idle, it.runningProfileId, it.latestSpeed)
+        ServiceAnswer(service, BaseService.State.entries.getOrNull(it.state) ?: BaseService.State.Idle, it.runningProfileId, it.latestSpeed, it.dnsListRevision != null)
     }
 
     /**
@@ -508,7 +508,7 @@ internal object ConnectWidgets : OnPreferenceDataStoreChangeListener {
         val asked = askService(app)
         val answer = if (asked != null && asked.state == null) {
             retryUnanswered(app)
-            lastAnswer?.takeIf { it.service == asked.service }?.let { ServiceAnswer(it.service, it.state, it.runningProfileId, null) }
+            lastAnswer?.takeIf { it.service == asked.service }?.let { ServiceAnswer(it.service, it.state, it.runningProfileId, null, it.filtered) }
                 ?: ServiceAnswer(asked.service, BaseService.State.Connecting, -1L, null)
         } else {
             answered()
@@ -552,7 +552,8 @@ internal object ConnectWidgets : OnPreferenceDataStoreChangeListener {
         // post its latest (Action.WIDGET_REDRAWN).
         val speed = if (state == BaseService.State.Connected && DataStore.speedInterval > 0) speedTexts(app, answer?.speed) else null
         val looks = looks(app)
-        val content = Content(app, state, name, group?.displayName(), selected?.id ?: 0L, chips, speed, looks, mode)
+        val profileFilter = mode == DnsMode.PROFILE && state.connected && answer?.filtered == true
+        val content = Content(app, state, name, group?.displayName(), selected?.id ?: 0L, chips, speed, looks, mode, profileFilter)
         // A layout for each orientation of the home screen, picked by the widget's size in it, as a landscape/portrait
         // pair. Partial updates reach no layout of a pair (measured on Android 11 and 16) nor of a size map, so while the
         // speed lines show, a widget gets only the current orientation's layout, and a rotation draws again (NekoBox's
@@ -611,8 +612,9 @@ internal object ConnectWidgets : OnPreferenceDataStoreChangeListener {
         val speed: Pair<String, String>?,
         val looks: Looks,
         val mode: DnsMode,
+        profileFilter: Boolean,
     ) {
-        val stateText: String = app.getString(widgetStateText(state))
+        val stateText: String = app.getString(if (profileFilter) R.string.dns_widget_filtered else widgetStateText(state))
         val orbDay = orb(looks.day, state)
         val orbNight = orb(looks.night, state)
         val openApp: PendingIntent = NekoBox.configureIntent(app)

@@ -1,0 +1,35 @@
+<resources>
+    <string name="dns_coverage_title">Охват фильтра DNS</string>
+    <string name="dns_coverage_summary">Проверьте, попадают ли запросы Android в фильтр и какие приложения могут его обойти.</string>
+    <string name="dns_coverage_stopped">Нет подключения. Для проверки подключитесь с включённым фильтром.</string>
+    <string name="dns_coverage_unknown">Не удалось проверить состояние фильтра. Переподключитесь и повторите попытку.</string>
+    <string name="dns_coverage_off">VPN подключён. Фильтр DNS не работает.</string>
+    <string name="dns_coverage_running">VPN подключён. Фильтр DNS работает.</string>
+    <string name="dns_coverage_custom">В этом профиле используется полная пользовательская конфигурация. Она управляет DNS вместо встроенного фильтра.</string>
+    <string name="dns_coverage_old">Для проверки системного DNS нужен Android 10 или новее.</string>
+    <string name="dns_coverage_unavailable">Проверка недоступна. Android должен использовать локальный DNS-сервер VPN без частного DNS.</string>
+    <string name="dns_coverage_scope">NekoBox запросит у Android случайное имя в зоне .invalid. Проверяется только путь DNS-запроса из NekoBox, а не правила блокировки или другие приложения.</string>
+    <string name="dns_coverage_captured">Фильтр ответил на проверочный запрос из NekoBox.</string>
+    <string name="dns_coverage_missed">Ответ фильтра не подтверждён. Возможна ошибка запроса или обход фильтра. Переподключитесь и повторите проверку.</string>
+    <string name="dns_coverage_private_unsupported">В этой версии Android нет системной функции частного DNS.</string>
+    <string name="dns_coverage_private_inactive">По данным Android, в этой сети частный DNS неактивен.</string>
+    <string name="dns_coverage_private_unknown">Статус частного DNS неизвестен. Зашифрованные запросы могут обходить фильтр.</string>
+    <string name="dns_coverage_bypass">Приложения со своим шифрованным DNS или прокси, в том числе системным HTTP-прокси, могут обходить локальный DNS. Фильтр DNS не блокирует подключения по IP и не отличает рекламу от содержимого на том же домене.</string>
+    <string name="dns_coverage_saved">Сохранённые настройки</string>
+    <string name="dns_coverage_alias">Проверка псевдонимов (CNAME) в реальных ответах DNS включена. Дополнительных запросов нет.</string>
+    <string name="dns_coverage_no_alias">Проверка псевдонимов (CNAME) выключена. Проверяются только запрошенные имена.</string>
+    <string name="dns_coverage_real">Использовать реальные ответы DNS</string>
+    <string name="dns_coverage_confirm">Выключить FakeDNS?</string>
+    <string name="dns_coverage_warning">Вместо подменных адресов профили будут запрашивать реальные. Это может изменить маршрутизацию по доменам и набор имён, которые видит DNS-сервер. Для фильтрации псевдонимов включите также «Проверять псевдонимы (CNAME)». Изменения вступят в силу после нажатия «Применить» или при следующем подключении.</string>
+    <string name="dns_coverage_disable">Выключить</string>
+    <string name="dns_coverage_only">В режиме «Только DNS» списки приложений профиля не действуют. Через туннель идёт только системный DNS. Остальной трафик идёт напрямую.</string>
+    <string name="dns_coverage_full">Локальный туннель не учитывает списки приложений профиля. Он перехватывает DNS на порту 53. Остальной трафик идёт напрямую.</string>
+    <string name="dns_coverage_no_split">Раздельное туннелирование выключено. Эта настройка не исключает приложения из VPN.</string>
+    <string name="dns_coverage_excluded">Эти приложения обходят VPN и его фильтр DNS:</string>
+    <string name="dns_coverage_included">Приложения вне VPN обходят его фильтр DNS. VPN используют только NekoBox и следующие приложения:</string>
+    <string name="dns_resolver_check">Защищённые серверы DNS</string>
+    <string name="dns_resolver_check_hint">Запросить список корневых серверов DNS у одного из работающих серверов. Кэш и другие серверы не используются.</string>
+    <string name="dns_resolver_test">Проверить: %1$s</string>
+    <string name="dns_resolver_ok">%1$s: получен зашифрованный ответ.</string>
+    <string name="dns_resolver_failure">%1$s: ожидаемый ответ не получен. Проверьте адрес, начальный IP и подключение к сети.</string>
+</resources>

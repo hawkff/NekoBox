@@ -159,22 +159,16 @@ class ServiceNotification(
         update()
     }
 
-    suspend fun postDnsConnected(title: String) {
+    suspend fun postNotificationTitle(title: String) {
         useBuilder {
             it.setContentTitle(title)
-            if (service.data.dns.local) dnsText = app.getString(R.string.dns_service_direct)
-            applyText(it)
-        }
-        update()
-    }
-
-    suspend fun postNotificationTitle(newTitle: String) {
-        useBuilder {
-            it.setContentTitle(newTitle)
-            if (dnsText != null) {
-                dnsText = null
-                applyText(it)
+            dnsText = when {
+                !service.data.state.connected -> null
+                service.data.dns.degraded -> app.getString(R.string.dns_list_degraded)
+                service.data.dns.local -> app.getString(R.string.dns_service_direct)
+                else -> null
             }
+            applyText(it)
         }
         update()
     }

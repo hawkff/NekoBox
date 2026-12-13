@@ -7,6 +7,8 @@ import androidx.work.Configuration
 import androidx.work.WorkManager
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.runBlocking
+import org.json.JSONArray
+import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -19,6 +21,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
+import org.robolectric.shadows.ShadowNetwork
 import org.robolectric.shadows.ShadowNetworkCapabilities
 import xyz.nekobyte.nekobox.Key
 import xyz.nekobyte.nekobox.database.DataStore
@@ -28,6 +31,7 @@ import java.io.File
 import java.io.IOException
 import java.io.InputStream
 import java.io.RandomAccessFile
+import kotlin.io.encoding.Base64
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35], application = Application::class)
@@ -55,7 +59,10 @@ class DnsSourcesTest {
         name = "Example",
         url = url,
         scheduled = scheduled,
-        fetch = fetch,
+        fetch = { address, file, etag, modified, vpn, limit ->
+            assertEquals(MAX_INPUT, limit)
+            fetch(address, file, etag, modified, vpn)
+        },
         compile = { input, output ->
             File(output).writeText(File(input).readText())
             """{"accepted":$count,"ignored":2}"""
@@ -91,11 +98,37 @@ class DnsSourcesTest {
     }
 
     @Test
+    fun retryNetworkFailuresConditionallyButRecompileAfterAnUpgrade() = runBlocking {
+        install()
+        val id = source.id
+        assertTrue(runCatching { install(id) { _, _, _, _, _ -> throw IOException() } }.isFailure)
+        assertEquals(DnsUpdateFailure.FETCH, source.failure)
+        install(id) { _, _, etag, _, _ ->
+            assertEquals("etag", etag)
+            DnsDownload(true, null, null)
+        }
+        assertNull(source.failure)
+        val store = DataStore.configurationStore
+        val old = JSONArray(store.getString(DnsSettings.SOURCES)!!)
+        old.getJSONObject(0).remove("compiler")
+        store.putString(DnsSettings.SOURCES, old.toString())
+        install(id) { _, file, etag, modified, _ ->
+            assertNull(etag)
+            assertNull(modified)
+            file.writeText("recompiled")
+            DnsDownload(false, "new", null)
+        }
+        assertEquals("recompiled", DnsSources.file(id).readText())
+        assertTrue(source.compiler > 0)
+    }
+
+    @Test
     fun invalidUpdatesPreserveMetadataAndOfflineContent() {
         runBlocking { install() }
         val first = source
         for (count in listOf(0, 49)) {
             assertThrows(IOException::class.java) { runBlocking { install(first.id, "depleted", count) } }
+            assertEquals(first.copy(failure = DnsUpdateFailure.DEPLETED), source)
         }
         val error = assertThrows(IOException::class.java) {
             runBlocking { install(first.id) { _, _, _, _, _ -> throw IOException(url) } }
@@ -105,13 +138,123 @@ class DnsSourcesTest {
         assertThrows(CancellationException::class.java) {
             runBlocking { install(first.id) { _, _, _, _, _ -> throw CancellationException() } }
         }
-        assertEquals(first, source)
+        assertEquals(first.copy(failure = DnsUpdateFailure.UPDATE), source)
         assertEquals("first", DnsSources.file(first.id).readText())
         runBlocking { install(first.id, "second", 50) }
+        assertNull(source.failure)
         val path = DnsSources.file(first.id)
         assertEquals("second", path.readText())
+        assertEquals(DnsSnapshot.CURRENT, runBlocking { DnsSources.snapshotStatus(source) })
         path.writeText("corrupt")
+        assertEquals(DnsSnapshot.PREVIOUS, runBlocking { DnsSources.snapshotStatus(source) })
         assertEquals("first", DnsSources.file(first.id).readText())
+        assertTrue(DnsSources.file(first.id).delete())
+        assertEquals(DnsSnapshot.MISSING, runBlocking { DnsSources.snapshotStatus(source) })
+        assertFalse(DnsSources.file(source).exists())
+    }
+
+    @Test
+    fun pinVerifiesExactBytesOnTheSameNetworkAndRejectsBadReplacementsBeforeCompile() {
+        val network = ShadowNetwork.newInstance(42)
+        val key = ByteArray(32) { it.toByte() }
+        val pin = Base64.encode(key)
+        val signature = ByteArray(64) { it.toByte() }
+        var compiled = 0
+        fun update(id: String?, content: String, detached: ByteArray?) = runBlocking {
+            var verified = false
+            DnsSources.install(
+                id = id,
+                url = url,
+                publicKey = if (id == null) pin else null,
+                scheduled = id != null,
+                scheduledNetwork = { network },
+                fetch = { address, file, etag, modified, vpn, limit ->
+                    if (address == url) {
+                        if (id == null) assertNull(vpn) else assertEquals(network, vpn)
+                        assertEquals(MAX_INPUT, limit)
+                        file.writeText(content)
+                        DnsDownload(false, "etag", null, network)
+                    } else {
+                        assertEquals("https://lists.example/path.sig?key=private", address)
+                        assertEquals(network, vpn)
+                        assertNull(etag)
+                        assertNull(modified)
+                        assertEquals(64L, limit)
+                        file.writeBytes(detached ?: throw IOException(address))
+                        DnsDownload(false, null, null, network)
+                    }
+                },
+                verify = { path, actualKey, bytes ->
+                    assertArrayEquals(key, actualKey)
+                    assertEquals(content, File(path).readText())
+                    verified = bytes.contentEquals(signature)
+                    verified
+                },
+                compile = { input, output ->
+                    assertTrue(verified)
+                    compiled++
+                    File(input).copyTo(File(output))
+                    """{"accepted":3,"ignored":4,"reasons":{"exception":1,"modifier":3,"syntax":0,"length":-1,"private.example":9}}"""
+                },
+            )
+        }
+        val content = "\uFEFFexample.org\r\n"
+        assertThrows(IOException::class.java) { update(null, content, ByteArray(64)) }
+        assertTrue(DnsSources.read().isEmpty())
+        update(null, content, signature)
+        val id = source.id
+        assertEquals(pin, source.verifiedKey)
+        assertEquals(mapOf("exception" to 1, "modifier" to 3), source.reasons)
+        assertFalse(DataStore.configurationStore.getString(DnsSettings.SOURCES)!!.contains("private.example"))
+        runBlocking {
+            install(id) { address, _, etag, _, _ ->
+                assertEquals(url, address)
+                assertEquals("etag", etag)
+                DnsDownload(true, null, null)
+            }
+        }
+        val checked = source
+        for (bad in listOf(null, ByteArray(63), ByteArray(65), ByteArray(64))) {
+            val error = assertThrows(IOException::class.java) { update(id, "unverified", bad) }
+            assertFalse(error.toString().contains("private"))
+            assertEquals(checked.copy(failure = DnsUpdateFailure.SIGNATURE), source)
+            assertEquals(content, DnsSources.file(source).readText())
+        }
+        assertEquals(1, compiled)
+        assertThrows(IOException::class.java) {
+            runBlocking {
+                install(id) { _, _, etag, modified, _ ->
+                    assertNull(etag)
+                    assertNull(modified)
+                    DnsDownload(true, null, null)
+                }
+            }
+        }
+        update(id, "replacement", signature)
+        assertEquals(2, compiled)
+        assertNull(source.failure)
+        assertEquals(pin, source.verifiedKey)
+        DnsSources.file(source).writeText("damaged")
+        assertEquals(content, DnsSources.file(source).readText())
+        assertEquals(2, File(app.noBackupFilesDir, "dns-lists").listFiles()!!.size)
+    }
+
+    @Test
+    fun legacyMetadataIsUnsignedAndMalformedPinsNeverDowngradeToHttps() {
+        runBlocking { install() }
+        assertNull(source.verifiedKey)
+        assertNull(source.failure)
+        assertTrue(source.reasons.isEmpty())
+        val metadata = JSONArray(DataStore.configurationStore.getString(DnsSettings.SOURCES)!!)
+        for (bad in listOf("", "A".repeat(44), "!".repeat(43) + "=", Base64.encode(ByteArray(31)))) {
+            metadata.getJSONObject(0).put("verifiedKey", bad)
+            assertThrows(IllegalArgumentException::class.java) { DnsSources.policySources(metadata.toString()) }
+            assertThrows(IOException::class.java) {
+                runBlocking {
+                    DnsSources.install(url = url, publicKey = bad, fetch = { _, _, _, _, _, _ -> throw AssertionError("unexpected request") })
+                }
+            }
+        }
     }
 
     @Test
@@ -191,7 +334,7 @@ class DnsSourcesTest {
             DnsSources.install(
                 name = "Example",
                 url = url,
-                fetch = { _, file, _, _, _ ->
+                fetch = { _, file, _, _, _, _ ->
                     RandomAccessFile(file, "rw").use { it.setLength(24L * 1024 * 1024) }
                     DnsDownload(false, null, null)
                 },

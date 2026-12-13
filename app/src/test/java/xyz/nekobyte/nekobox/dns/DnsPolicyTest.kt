@@ -58,6 +58,66 @@ class DnsPolicyTest {
     }
 
     @Test
+    fun rulesSaveBothTabsWithoutReplacingAnotherEditorsChanges() = runBlocking {
+        val empty = DnsRulePair()
+        val rules = DnsRulePair("allow.example", "*.deny.example")
+        assertTrue(DnsSettings.saveRules(null, empty, rules))
+        assertFalse(DnsSettings.saveRules(null, empty, DnsRulePair(deny = "other.example")))
+        assertEquals(rules, DnsSettings.rulesFor(null))
+        val pkg = "org.example.client"
+        val perApp = DnsRulePair("local.example")
+        assertTrue(DnsSettings.saveRules(pkg, empty, perApp))
+        assertFalse(DnsSettings.saveRules(pkg, empty, rules))
+        assertEquals(perApp, DnsSettings.rulesFor(pkg))
+        assertEquals(rules, DnsSettings.rulesFor(null))
+        assertTrue(DnsSettings.saveRules(pkg, perApp, empty))
+        assertTrue(DnsSettings.appRules().isEmpty())
+    }
+
+    @Test
+    fun perAppPolicyMergesSharedOwnersAndSkipsMissingOrSystemApps() {
+        val pairs = mapOf(
+            "example.first" to DnsRulePair("alias.example\nother.example"),
+            "example.second" to DnsRulePair(deny = "alias.example"),
+            "example.missing" to DnsRulePair(deny = "never.example"),
+        )
+        val owners = mapOf(10100 to setOf("example.first", "example.second"), 1000 to setOf("example.first"))
+        val result = dnsAppPolicies(pairs, owners)
+        assertEquals(1, result.length())
+        val policy = result.getJSONObject("10100")
+        assertEquals(2, policy.getJSONArray("packages").length())
+        assertEquals(1, policy.getJSONArray("allow").length())
+        assertEquals("other.example", policy.getJSONArray("allow").getString(0))
+        assertEquals("alias.example", policy.getJSONArray("deny").getString(0))
+    }
+
+    @Test
+    fun anUnavailableListFallsBackOnlyWithTheBaselineEnabled() {
+        val missing = DnsSource("missing", "List", "", true, 1, 0, 0)
+        DataStore.serviceMode = Key.MODE_VPN
+        DnsSettings.enabled = true
+        var limited = false
+        val policy = JSONObject(DnsSettings.policyJson(listOf(missing)) { limited = true })
+        assertTrue(limited && policy.getBoolean("builtin"))
+        assertEquals(0, policy.getJSONArray("sources").length())
+        DnsSettings.builtin = false
+        assertTrue(runCatching { DnsSettings.policyJson(listOf(missing)) {} }.isFailure)
+    }
+
+    @Test
+    fun secondaryIsOptInAndCannotDuplicateThePrimary() {
+        assertEquals(null, DnsSettings.secondary)
+        val primary = DnsEndpoint("https://dns.quad9.net/dns-query", "9.9.9.9")
+        val backup = DnsEndpoint("tls://dns.google", "8.8.8.8")
+        DnsSettings.endpoint = primary
+        assertTrue(runCatching { DnsSettings.secondary = primary }.isFailure)
+        DnsSettings.secondary = backup
+        assertEquals(backup, DnsSettings.secondary)
+        DnsSettings.endpoint = backup
+        assertEquals(null, DnsSettings.secondary)
+    }
+
+    @Test
     fun policyIsIndependentOfRoutingAndDoesNotTransferInBackups() = runBlocking {
         DataStore.serviceMode = Key.MODE_VPN
         DataStore.globalMode = true

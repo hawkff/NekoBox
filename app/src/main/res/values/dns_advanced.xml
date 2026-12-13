@@ -1,0 +1,17 @@
+<resources>
+    <string name="dns_record_type">Record type</string>
+    <string name="dns_check_app">App</string>
+    <string name="dns_global">Global rules only</string>
+    <string name="dns_app_rules">Per-app rules</string>
+    <string name="dns_app_rules_hint">Apps with rules: %1$d. These rules override personal rules and lists. Exempt apps skip all filtering.</string>
+    <string name="dns_app_uid_hint">Apps with one UID share rules. For the same name, a block wins. Unidentified queries use global rules.</string>
+    <string name="dns_app_unavailable">Unavailable · Edit saved rules</string>
+    <string name="dns_app_allow">Allowed by app rule</string>
+    <string name="dns_app_deny">Blocked by app rule</string>
+    <string name="dns_reserved">Local name or hosts override</string>
+    <string name="dns_matched_rule">Matched rule: %1$s</string>
+    <string name="dns_history_search">Domain, app, rule or record type</string>
+    <string name="dns_list_degraded">Some lists are unavailable or out of date. Check Additional lists.</string>
+    <string name="dns_revoke_exception">Revoke exception and return to profile</string>
+    <string name="dns_widget_filtered" translatable="false">VPN + DNS</string>
+</resources>

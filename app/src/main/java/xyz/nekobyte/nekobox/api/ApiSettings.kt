@@ -120,6 +120,7 @@ internal class ApiSettings(private val context: Context, private val serviceStat
         }
         val store = DataStore.configurationStore
         // The WebDAV server, folder and login of one patch are saved together: no reader pairs one server with another login.
+        if (changes.has(Key.KILL_SWITCH) && !changes.getBoolean(Key.KILL_SWITCH)) store.remove(DnsSettings.DNS_ONLY_CONSENT)
         val webdav = changes.keysSet().filter { it in WebDAVEndpoint.KEYS }
         store.putStrings(webdav.associateWith { changes.getString(it) })
         changes.keysSet().forEach { key ->

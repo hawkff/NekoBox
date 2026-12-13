@@ -17,7 +17,9 @@ import java.net.InetAddress
 import java.net.Proxy
 import java.util.concurrent.TimeUnit
 
-internal data class DnsDownload(val notModified: Boolean, val etag: String?, val lastModified: String?)
+internal data class DnsDownload(val notModified: Boolean, val etag: String?, val lastModified: String?, val network: Network? = null) {
+    override fun toString() = "DnsDownload(notModified=$notModified)"
+}
 
 internal fun validDnsListAddress(address: InetAddress) = !address.isAnyLocalAddress && !address.isLoopbackAddress && !address.isLinkLocalAddress &&
     !address.isSiteLocalAddress && !address.isMulticastAddress && !(address.address.size == 16 && (address.address[0].toInt() and 0xfe) == 0xfc)
@@ -31,8 +33,13 @@ internal fun checkedDnsListUrl(url: String): HttpUrl {
     return target
 }
 
+internal fun dnsSignatureUrl(url: String): String {
+    val source = checkedDnsListUrl(url)
+    return source.newBuilder().encodedPath(source.encodedPath + ".sig").build().toString()
+}
+
 // Both DNS and sockets belong to this VPN. A reconnect must fail the fetch rather than move it to the physical network.
-internal suspend fun fetchDnsList(url: String, file: File, etag: String?, lastModified: String?, vpn: Network? = null): DnsDownload {
+internal suspend fun fetchDnsList(url: String, file: File, etag: String?, lastModified: String?, vpn: Network?, limit: Long): DnsDownload {
     val network = vpn ?: NekoBox.connectivity.activeNetwork ?: throw SourceFailure(R.string.dns_download_connect)
     if (!NetworkAutomation.ownVpnCarriesThisApp() || network != NekoBox.connectivity.activeNetwork) throw SourceFailure(R.string.dns_download_connect)
     val client = OkHttpClient.Builder()
@@ -60,7 +67,7 @@ internal suspend fun fetchDnsList(url: String, file: File, etag: String?, lastMo
                     val redirected = requireNotNull(target.resolve(requireNotNull(response.header("Location"))))
                     target = checkedDnsListUrl(redirected.toString())
                 } else {
-                    val result = DnsDownload(response.code == 304, response.header("ETag"), response.header("Last-Modified"))
+                    val result = DnsDownload(response.code == 304, response.header("ETag"), response.header("Last-Modified"), network)
                     if (result.notModified) {
                         require(attempt == 0 && (etag != null || lastModified != null))
                         return result
@@ -68,8 +75,8 @@ internal suspend fun fetchDnsList(url: String, file: File, etag: String?, lastMo
                     require(response.code == 200 && response.header("Content-Encoding").orEmpty().lowercase() in setOf("", "identity"))
                     require(response.body.contentType()?.subtype != "html")
                     val expected = response.body.contentLength()
-                    if (expected > MAX_INPUT) throw SourceFailure(R.string.dns_sources_limit)
-                    response.body.byteStream().use { copyDnsList(it, file) }
+                    if (expected > limit) throw SourceFailure(R.string.dns_sources_limit)
+                    response.body.byteStream().use { copyDnsList(it, file, limit) }
                     require(expected == -1L || file.length() == expected)
                     return result
                 }

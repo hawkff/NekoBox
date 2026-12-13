@@ -18,15 +18,23 @@ import (
 	"golang.org/x/net/idna"
 )
 
+type dnsAppPolicy struct {
+	Packages []string `json:"packages"`
+	Allow    []string `json:"allow"`
+	Deny     []string `json:"deny"`
+}
+
 type dnsPolicy struct {
-	Standalone bool               `json:"standalone"`
-	Builtin    bool               `json:"builtin"`
-	CNAME      bool               `json:"cname"`
-	History    bool               `json:"history"`
-	Allow      []string           `json:"allow"`
-	Deny       []string           `json:"deny"`
-	ExemptApps map[int32][]string `json:"exemptApps"`
-	Hosts      []string           `json:"hosts"`
+	Fallback   bool                   `json:"fallback"`
+	AppRules   map[int32]dnsAppPolicy `json:"appRules"`
+	Standalone bool                   `json:"standalone"`
+	Builtin    bool                   `json:"builtin"`
+	CNAME      bool                   `json:"cname"`
+	History    bool                   `json:"history"`
+	Allow      []string               `json:"allow"`
+	Deny       []string               `json:"deny"`
+	ExemptApps map[int32][]string     `json:"exemptApps"`
+	Hosts      []string               `json:"hosts"`
 	Sources    []struct {
 		ID   string `json:"id"`
 		Path string `json:"path"`
@@ -36,14 +44,17 @@ type dnsPolicy struct {
 // Only activity changes after the session starts. Each list owns its bytes, even
 // when the file is replaced or removed during an exchange.
 type dnsFilter struct {
-	standalone bool
-	cname      bool
-	manual     map[string]bool
-	hosts      map[string]bool
-	exempt     map[int32][]string
-	lists      []dnsList
-	builtin    []adapter.HeadlessRule
-	activity   dnsActivity
+	standalone  bool
+	fallback    bool
+	appRules    map[int32]dnsManualRules
+	appPackages map[int32][]string
+	cname       bool
+	manual      dnsManualRules
+	hosts       map[string]bool
+	exempt      map[int32][]string
+	lists       []dnsList
+	builtin     []adapter.HeadlessRule
+	activity    dnsActivity
 }
 
 var (
@@ -67,7 +78,23 @@ func newDNSFilter(policyJSON string) (filter *dnsFilter, err error) {
 	if decoder.Decode(&policy) != nil || policy == nil || decoder.Decode(new(any)) != io.EOF || len(policy.Sources) > 12 {
 		return nil, errDNSPolicy
 	}
-	f := &dnsFilter{standalone: policy.Standalone, cname: policy.CNAME, manual: make(map[string]bool), hosts: make(map[string]bool), exempt: policy.ExemptApps}
+	f := &dnsFilter{standalone: policy.Standalone, fallback: policy.Standalone && policy.Fallback, cname: policy.CNAME,
+		hosts: make(map[string]bool), exempt: policy.ExemptApps,
+		appRules: make(map[int32]dnsManualRules), appPackages: make(map[int32][]string)}
+	f.manual, err = parseDNSManual(policy.Allow, policy.Deny)
+	if err != nil {
+		return nil, err
+	}
+	for uid, app := range policy.AppRules {
+		if dnsAppUID(uid) == -1 || len(app.Packages) == 0 {
+			continue
+		}
+		rules, err := parseDNSManual(app.Allow, app.Deny)
+		if err != nil {
+			return nil, err
+		}
+		f.appRules[uid], f.appPackages[uid] = rules, app.Packages
+	}
 	for uid := range f.exempt {
 		if dnsAppUID(uid) == -1 {
 			delete(f.exempt, uid)
@@ -79,24 +106,7 @@ func newDNSFilter(policyJSON string) (filter *dnsFilter, err error) {
 			f.hosts[name] = true
 		}
 	}
-	for i, rules := range [][]string{policy.Allow, policy.Deny} {
-		for _, text := range rules {
-			raw, wildcard := strings.CutPrefix(strings.TrimSpace(text), "*.")
-			name := dnsFilterName(raw)
-			if name == "" {
-				return nil, errDNSPolicy
-			}
-			if wildcard {
-				name = "." + name
-			}
-			deny := i == 1
-			if other, ok := f.manual[name]; ok && other != deny {
-				return nil, errors.New("conflicting DNS filter rules")
-			}
-			f.manual[name] = deny
-		}
-	}
-	seen := map[string]bool{"app": true, "allow": true, "deny": true, "builtin": true}
+	seen := map[string]bool{"app": true, "allow": true, "deny": true, "builtin": true, "app_allow": true, "app_deny": true, "resolver_error": true, "probe": true, "reserved": true}
 	remaining := 48 << 20
 	for _, src := range policy.Sources {
 		if seen[src.ID] || !dnsSourceID.MatchString(src.ID) || !filepath.IsAbs(src.Path) {
@@ -188,7 +198,53 @@ func validDNSFilterName(name string) bool {
 	return true
 }
 
+type dnsManualRules map[string]bool
+
+func parseDNSManual(allow, deny []string) (dnsManualRules, error) {
+	out := make(dnsManualRules, len(allow)+len(deny))
+	for i, rules := range [][]string{allow, deny} {
+		for _, text := range rules {
+			raw, wildcard := strings.CutPrefix(strings.TrimSpace(text), "*.")
+			name := dnsFilterName(raw)
+			if name == "" {
+				return nil, errDNSPolicy
+			}
+			if wildcard {
+				name = "." + name
+			}
+			deny := i == 1
+			if other, ok := out[name]; ok && other != deny {
+				return nil, errors.New("conflicting DNS filter rules")
+			}
+			out[name] = deny
+		}
+	}
+	return out, nil
+}
+
+// Exact name first, then the longest matching *.suffix (not its apex).
+func (rules dnsManualRules) match(name string, allow, deny string) dnsDecision {
+	for i := range name {
+		if i != 0 && name[i] != '.' {
+			continue
+		}
+		key := name[i:]
+		if blocked, ok := rules[key]; ok {
+			source := allow
+			if blocked {
+				source = deny
+			}
+			if i != 0 {
+				key = "*" + key
+			}
+			return dnsDecision{Blocked: blocked, Source: source, Rule: key}
+		}
+	}
+	return dnsDecision{}
+}
+
 type dnsDecision struct {
+	Rule    string `json:"rule,omitempty"`
 	Blocked bool   `json:"blocked"`
 	Source  string `json:"source"`
 }
@@ -212,36 +268,47 @@ func (f *dnsFilter) decide(name string, qtype uint16, uid int32) dnsDecision {
 	if f.protected(name, qtype) {
 		return dnsDecision{}
 	}
-	// Exact first, then the longest matching *.suffix (not its apex).
-	for i := range name {
-		if i == 0 || name[i] == '.' {
-			if deny, ok := f.manual[name[i:]]; ok {
-				if deny {
-					return dnsDecision{true, "deny"}
-				}
-				return dnsDecision{Source: "allow"}
-			}
+	if rules := f.appRules[uid]; len(rules) > 0 {
+		if d := rules.match(name, "app_allow", "app_deny"); d.Source != "" {
+			return d
 		}
 	}
+	if d := f.manual.match(name, "allow", "deny"); d.Source != "" {
+		return d
+	}
 	var best byte
-	var source string
-	for _, list := range f.lists {
-		if rank := list.match(name); rank > best {
-			best, source = rank, list.id
+	var source, matched string
+	for i := range f.lists {
+		list := &f.lists[i]
+		if rank, pattern := list.matchQuery(name, qtype); rank > best {
+			best, source, matched = rank, list.id, pattern
 		}
 	}
 	if best != 0 {
-		return dnsDecision{best == dnsBlock || best == dnsImportantBlock, source}
+		return dnsDecision{Blocked: best == dnsBlock || best == dnsImportantBlock, Source: source, Rule: matched}
 	}
 	for _, matcher := range f.builtin {
 		if matcher.Match(&adapter.InboundContext{Domain: name}) {
-			return dnsDecision{true, "builtin"}
+			return dnsDecision{Blocked: true, Source: "builtin"}
 		}
 	}
 	return dnsDecision{}
 }
 
 func CheckDnsFilter(policyJSON, domain string, uid int32) (string, error) {
+	return inspectDNSFilter(policyJSON, domain, uid, dns.TypeA, false)
+}
+
+// InspectDnsFilter evaluates saved rules without contacting a resolver or recording activity.
+func InspectDnsFilter(policyJSON, domain string, uid int32, recordType string) (string, error) {
+	qtype, ok := dns.StringToType[recordType]
+	if !ok {
+		return "", errDNSPolicy
+	}
+	return inspectDNSFilter(policyJSON, domain, uid, qtype, true)
+}
+
+func inspectDNSFilter(policyJSON, domain string, uid int32, qtype uint16, details bool) (string, error) {
 	name := dnsFilterName(strings.TrimSpace(domain))
 	if name == "" {
 		return "", errors.New("invalid DNS filter domain")
@@ -252,7 +319,12 @@ func CheckDnsFilter(policyJSON, domain string, uid int32) (string, error) {
 		if err != nil {
 			return "", err
 		}
-		decision = f.decide(name, dns.TypeA, dnsAppUID(uid))
+		decision = f.decide(name, qtype, dnsAppUID(uid))
+		if !details {
+			decision.Rule = ""
+		} else if decision.Source == "" && f.protected(name, qtype) {
+			decision.Source = "reserved"
+		}
 	}
 	result, err := json.Marshal(decision)
 	return string(result), err

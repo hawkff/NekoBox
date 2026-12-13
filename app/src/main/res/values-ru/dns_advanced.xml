@@ -1,0 +1,16 @@
+<resources>
+    <string name="dns_record_type">Тип записи</string>
+    <string name="dns_check_app">Приложение</string>
+    <string name="dns_global">Только общие правила</string>
+    <string name="dns_app_rules">Правила приложений</string>
+    <string name="dns_app_rules_hint">Приложений с правилами: %1$d. Эти правила важнее личных правил и списков. Для приложений в исключениях фильтрация отключена.</string>
+    <string name="dns_app_uid_hint">Приложения с одним UID используют общие правила. Для одного и того же имени приоритет у запрета. Для запросов без известного UID действуют общие правила.</string>
+    <string name="dns_app_unavailable">Недоступно · Изменить правила</string>
+    <string name="dns_app_allow">Разрешено правилом приложения</string>
+    <string name="dns_app_deny">Заблокировано правилом приложения</string>
+    <string name="dns_reserved">Локальное имя или запись hosts</string>
+    <string name="dns_matched_rule">Правило: %1$s</string>
+    <string name="dns_history_search">Домен, приложение, правило или тип записи</string>
+    <string name="dns_list_degraded">Часть списков недоступна или устарела. Проверьте раздел «Дополнительные списки».</string>
+    <string name="dns_revoke_exception">Отменить исключение и вернуться к профилю</string>
+</resources>

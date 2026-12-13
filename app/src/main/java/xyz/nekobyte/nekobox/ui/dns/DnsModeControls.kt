@@ -54,6 +54,7 @@ internal fun DnsModeControls(highlighted: Boolean, chooseResolver: () -> Unit) {
     val store = DataStore.configurationStore
     val mode by remember { store.flow(DnsSettings.MODE) { DnsSettings.mode } }.collectAsState(DnsSettings.mode)
     val endpoint by remember { store.flow(DnsSettings.ENDPOINT) { DnsSettings.endpoint } }.collectAsState(DnsSettings.endpoint)
+    val secondary by remember { store.flow(DnsSettings.SECONDARY) { DnsSettings.secondary } }.collectAsState(DnsSettings.secondary)
     val vpn by remember { store.flow(Key.SERVICE_MODE) { DataStore.serviceMode == Key.MODE_VPN } }.collectAsState(DataStore.serviceMode == Key.MODE_VPN)
     val state by DataStore.serviceStates.collectAsState()
     val scope = rememberCoroutineScope()
@@ -61,6 +62,7 @@ internal fun DnsModeControls(highlighted: Boolean, chooseResolver: () -> Unit) {
     var confirm by remember { mutableStateOf<DnsMode?>(null) }
     var busy by remember { mutableStateOf(false) }
     var failure by remember { mutableStateOf(false) }
+    val consent by remember { store.flow(DnsSettings.DNS_ONLY_CONSENT) { DnsSettings.dnsOnlyConsent } }.collectAsState(DnsSettings.dnsOnlyConsent)
     val local = mode != DnsMode.PROFILE
     val ready = endpoint?.let(::validStandaloneEndpoint) == true
     val choices = listOf(
@@ -126,10 +128,15 @@ internal fun DnsModeControls(highlighted: Boolean, chooseResolver: () -> Unit) {
                 failure -> R.string.dns_service_invalid
                 !vpn -> R.string.dns_filter_vpn_required
                 !ready -> R.string.dns_mode_resolver_required
-                mode == DnsMode.DNS_ONLY && DnsSettings.dnsOnlyConsent -> R.string.dns_mode_unprotected
+                mode == DnsMode.DNS_ONLY && consent -> R.string.dns_mode_unprotected
                 else -> R.string.dns_service_direct
             }
             Text(stringResource(note), Modifier.padding(start = 56.dp, end = 16.dp, bottom = 8.dp), color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium)
+        }
+        if (mode == DnsMode.DNS_ONLY && consent && stopped) {
+            TextButton({ save(DnsMode.PROFILE) }, Modifier.padding(start = 48.dp, end = 16.dp), enabled = !busy) {
+                Text(stringResource(R.string.dns_revoke_exception))
+            }
         }
         if (privateDns) {
             Text(stringResource(R.string.dns_private_notice), Modifier.padding(horizontal = 16.dp, vertical = 4.dp), style = MaterialTheme.typography.bodyMedium)
@@ -173,6 +180,12 @@ internal fun DnsModeControls(highlighted: Boolean, chooseResolver: () -> Unit) {
                 else -> null
             }
             if (ready) Text(endpoint!!.url.substringBefore('?'), Modifier.padding(top = 12.dp), style = MaterialTheme.typography.titleMedium)
+            if (ready) {
+                secondary?.let {
+                    Text("${stringResource(R.string.dns_secondary)}: ${it.url}", Modifier.padding(top = 8.dp))
+                    Text(stringResource(R.string.dns_secondary_hint), style = MaterialTheme.typography.bodyMedium)
+                }
+            }
             if (message != null) Text(stringResource(message), Modifier.padding(top = 12.dp))
             if (vpn && ready && recommendFull && !restricted) {
                 TextButton({ save(DnsMode.DNS_ONLY, exception = true) }) { Text(stringResource(R.string.dns_mode_exception)) }
