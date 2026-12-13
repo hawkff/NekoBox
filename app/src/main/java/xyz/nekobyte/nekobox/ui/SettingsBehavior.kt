@@ -587,7 +587,13 @@ internal class SettingsBehavior(private val fragment: Fragment) {
         val inEffect = if (item.kind == SettingKind.CHOICE || item.kind == SettingKind.MTU) store.getString(key) ?: settingValue(item) else store.getString(key)
         if (value is String && value == inEffect) return
         when {
-            key == Key.SERVICE_MODE && value != Key.MODE_VPN && DnsSettings.local -> message(R.string.dns_mode_service_locked)
+            key == Key.SERVICE_MODE -> runOnDefaultDispatcher {
+                val saved = runCatching { DnsSettings.selectServiceMode(value as String) }.getOrDefault(false)
+                onMainDispatcher {
+                    if (saved && DataStore.serviceState.started) NekoBox.stopService()
+                    if (!saved && fragment.isAdded) message(R.string.dns_mode_service_locked)
+                }
+            }
 
             key == Key.KILL_SWITCH && value == true && !DnsSettings.canEnableKillSwitch -> message(R.string.dns_mode_protection_locked)
 
@@ -642,8 +648,6 @@ internal class SettingsBehavior(private val fragment: Fragment) {
             Key.APP_LANGUAGE -> AppLocale.apply(value as String)
 
             Key.HIDE_FROM_RECENT_APPS -> (fragment.activity as? MainActivity)?.applyHideFromRecentApps(value as Boolean)
-
-            Key.SERVICE_MODE -> if (DataStore.serviceState.started) NekoBox.stopService()
 
             Key.NETWORK_AUTOMATION -> {
                 NetworkAutomation.onSwitched(context.applicationContext, value as Boolean)

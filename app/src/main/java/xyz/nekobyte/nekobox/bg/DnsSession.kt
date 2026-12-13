@@ -14,6 +14,7 @@ import xyz.nekobyte.nekobox.database.DataStore
 import xyz.nekobyte.nekobox.dns.DnsHistory
 import xyz.nekobyte.nekobox.dns.DnsMode
 import xyz.nekobyte.nekobox.dns.DnsSettings
+import xyz.nekobyte.nekobox.dns.DnsSources
 import xyz.nekobyte.nekobox.dns.validStandaloneEndpoint
 import xyz.nekobyte.nekobox.fmt.StandaloneDnsConfig
 import xyz.nekobyte.nekobox.ktx.Logs
@@ -58,8 +59,9 @@ internal class DnsSession {
     @Volatile var localBox: BoxInstance? = null
         private set
 
-    @Volatile var filtered = false
+    @Volatile var listRevision: String? = null
         private set
+    val filtered get() = listRevision != null
     private var history: Closeable? = null
 
     fun title(profile: String): String = when {
@@ -70,19 +72,27 @@ internal class DnsSession {
 
     // Keep policy details out of service errors, which are also logged for profile starts.
     suspend fun filteredBox(config: String): BoxInstance? {
-        try {
-            val policy = withContext(Dispatchers.IO) { DnsSettings.policyJson() }
-            check(mode == DnsSettings.mode)
-            if (!local && policy.isEmpty()) return null
-            check(policy.isNotBlank())
-            val box = Libcore.newFilteredSingBoxInstance(config, LocalResolverImpl, policy)
-            filtered = true
-            return box
-        } catch (e: CancellationException) {
-            throw e
-        } catch (_: Exception) {
-            error(app.getString(R.string.dns_service_invalid))
+        if (!local && !DnsSettings.enabled) return null
+        val store = DataStore.configurationStore
+        for (attempt in 0..1) {
+            val raw = store.getString(DnsSettings.SOURCES)
+            try {
+                val sources = DnsSources.policySources(raw)
+                val policy = withContext(Dispatchers.IO) { DnsSettings.policyJson(sources) }
+                check(mode == DnsSettings.mode && policy.isNotBlank())
+                val box = Libcore.newFilteredSingBoxInstance(config, LocalResolverImpl, policy)
+                listRevision = DnsSources.revision(sources)
+                return box
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                // A concurrent removal may have retired a file between validation and native loading.
+                if (attempt != 0) break
+                store.refreshSuspend()
+                if (raw == store.getString(DnsSettings.SOURCES)) break
+            }
         }
+        error(app.getString(R.string.dns_service_invalid))
     }
 
     suspend fun prepareLocal() = withContext(Dispatchers.IO) {
@@ -102,7 +112,7 @@ internal class DnsSession {
         history = null
         val box = localBox
         localBox = null
-        filtered = false
+        listRevision = null
         box?.close()
     }
 }

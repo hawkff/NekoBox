@@ -46,7 +46,7 @@ import java.text.DateFormat
 import java.util.Date
 
 @Composable
-internal fun DnsHistoryControls() {
+internal fun DnsHistoryControls(highlighted: Boolean) {
     val owner = LocalLifecycleOwner.current
     val scope = rememberCoroutineScope()
     var snapshot by remember { mutableStateOf<DnsHistory.Snapshot?>(null) }
@@ -138,6 +138,7 @@ internal fun DnsHistoryControls() {
             enabled,
             { change { DnsHistory.setEnabled(it) } },
             enabled = state != null && !busy,
+            highlighted = highlighted,
         )
         if (hours != null) {
             SettingRow(

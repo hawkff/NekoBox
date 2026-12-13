@@ -4,7 +4,6 @@ import android.app.Application
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
-import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -13,7 +12,6 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import xyz.nekobyte.nekobox.ui.AutoBackupKeyWrap
-import javax.crypto.AEADBadTagException
 import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
@@ -141,7 +139,27 @@ class DnsHistoryTest {
         val bytes = file.readBytes()
         bytes[bytes.lastIndex] = (bytes.last().toInt() xor 1).toByte()
         file.writeBytes(bytes)
-        assertThrows(AEADBadTagException::class.java) { rows() }
+        assertTrue(rows().isEmpty())
+        assertFalse(file.exists())
+    }
+
+    @Test
+    fun corruptionDoesNotBlockLaterExpiryOrLeaveAnOldWarning() {
+        val now = System.currentTimeMillis()
+        ui.locked {
+            create(24)
+            val epoch = checkNotNull(epoch())
+            val old = DnsHistoryEntry(now, "old.example", "A", -1, false, "", "", "")
+            append(epoch, List(200) { old }, now)
+            publish(DnsHistoryCounts(200, 0, unavailable = true))
+            temporary.root.resolve("pages/0").writeBytes(ByteArray(64))
+            prune(epoch, now + 3_600_001, hours = 1)
+            assertTrue(temporary.root.resolve("pages").listFiles()!!.isEmpty())
+            assertEquals(DnsHistoryCounts(200, 0), counts())
+            publish(counts().copy(unavailable = true))
+            purge()
+            assertFalse(counts().unavailable)
+        }
     }
 
     @Test

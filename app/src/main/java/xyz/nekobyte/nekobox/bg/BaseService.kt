@@ -479,6 +479,8 @@ class BaseService {
             return if (Looper.getMainLooper().isCurrentThread) read() else runBlocking(Dispatchers.Main.immediate) { read() }
         }
 
+        override fun getDnsListRevision() = data?.dns?.listRevision
+
         override fun selectDnsMode(expected: String, target: String, allowUnprotected: Boolean): Boolean {
             if (Looper.getMainLooper().isCurrentThread) return false
             return runCatching {

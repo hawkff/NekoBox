@@ -1,6 +1,8 @@
 package xyz.nekobyte.nekobox.ui.dns
 
 import android.net.ConnectivityManager
+import android.net.LinkProperties
+import android.net.Network
 import android.net.VpnService
 import android.os.Build
 import androidx.activity.compose.LocalActivity
@@ -25,6 +27,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.LifecycleResumeEffect
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -46,7 +49,7 @@ import xyz.nekobyte.nekobox.ui.compose.SettingRow
 private fun lockdown() = if (Build.VERSION.SDK_INT >= 29) runCatching { VpnService().isLockdownEnabled }.getOrNull() else null
 
 @Composable
-internal fun DnsModeControls(chooseResolver: () -> Unit) {
+internal fun DnsModeControls(highlighted: Boolean, chooseResolver: () -> Unit) {
     val main = LocalActivity.current as? MainActivity
     val store = DataStore.configurationStore
     val mode by remember { store.flow(DnsSettings.MODE) { DnsSettings.mode } }.collectAsState(DnsSettings.mode)
@@ -86,14 +89,24 @@ internal fun DnsModeControls(chooseResolver: () -> Unit) {
             }
         }
     }
-    val privateDns = remember(main, state) {
-        if (Build.VERSION.SDK_INT < 28) {
-            false
-        } else {
-            runCatching {
-                val network = main?.getSystemService(ConnectivityManager::class.java)
-                network?.getLinkProperties(network.activeNetwork)?.isPrivateDnsActive == true
-            }.getOrDefault(false)
+    var privateDns by remember { mutableStateOf(false) }
+    if (main != null && Build.VERSION.SDK_INT >= 28) {
+        LifecycleResumeEffect(main, state) {
+            val manager = main.getSystemService(ConnectivityManager::class.java)
+            val callback = object : ConnectivityManager.NetworkCallback() {
+                override fun onLinkPropertiesChanged(network: Network, properties: LinkProperties) {
+                    privateDns = properties.isPrivateDnsActive
+                }
+
+                override fun onLost(network: Network) {
+                    privateDns = false
+                }
+            }
+            privateDns = manager.getLinkProperties(manager.activeNetwork)?.isPrivateDnsActive == true
+            val registered = runCatching { manager.registerDefaultNetworkCallback(callback) }.isSuccess
+            onPauseOrDispose {
+                if (registered) manager.unregisterNetworkCallback(callback)
+            }
         }
     }
     val stopped = state == BaseService.State.Stopped
@@ -105,6 +118,7 @@ internal fun DnsModeControls(chooseResolver: () -> Unit) {
             { choosing = true },
             Modifier.testTag("dns_mode_picker"),
             enabled = stopped && !busy,
+            highlighted = highlighted,
             onClickLabel = stringResource(R.string.dns_screen_mode),
         ) { androidx.compose.material3.Icon(painterResource(R.drawable.ic_arrow_drop_down), null) }
         if (local || failure) {

@@ -1,10 +1,24 @@
 package xyz.nekobyte.nekobox.ui.dns
 
+import android.app.Application
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
 
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [35], application = Application::class)
 class DnsFilterRulesTest {
+    @Test
+    fun unicodeAndAceKeepTheirIdentity() {
+        assertNull(dnsFilterDomain("xn--a.example"))
+        assertEquals("xn--fa-hia.de", dnsFilterDomain("faß.de"))
+        assertEquals("xn--fa-hia.de", dnsFilterDomain("XN--FA-HIA.de"))
+        assertEquals("fass.de", dnsFilterDomain("fass.de"))
+    }
+
     @Test
     fun exactAndWildcardAreDistinctAndDuplicatesCollapse() {
         val allowed = parseDnsFilterRules(" Example.org. \r\n\nEXAMPLE.ORG\nпример.рф")

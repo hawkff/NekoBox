@@ -133,6 +133,16 @@ class DnsSourcesTest {
     }
 
     @Test
+    fun onlyAChangedEnabledListNeedsApply() = runBlocking {
+        install()
+        val saved = source
+        val revision = DnsSources.revision(listOf(saved))
+        assertEquals(revision, DnsSources.revision(listOf(saved.copy(updatedAt = saved.updatedAt + 1))))
+        assertFalse(revision == DnsSources.revision(listOf(saved.copy(digest = "another"))))
+        assertEquals("", DnsSources.revision(listOf(saved.copy(enabled = false))))
+    }
+
+    @Test
     fun aVpnMarkedUnmeteredCannotOverrideMobileData() {
         val vpn = ShadowNetworkCapabilities.newInstance()
         shadowOf(vpn).addTransportType(NetworkCapabilities.TRANSPORT_VPN)

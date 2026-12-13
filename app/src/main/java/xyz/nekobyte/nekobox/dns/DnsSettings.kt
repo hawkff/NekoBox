@@ -38,7 +38,14 @@ internal object DnsSettings {
     suspend fun selectMode(target: DnsMode, allowUnprotected: Boolean) {
         val consent = target.name.takeIf { target == DnsMode.DNS_ONLY && allowUnprotected }
         val expected = store.getStrings(listOf(MODE, ENDPOINT, Key.SERVICE_MODE))
+        check(target == DnsMode.PROFILE || (expected[Key.SERVICE_MODE] ?: Key.MODE_VPN) == Key.MODE_VPN)
         check(store.putStringsIf(expected, mapOf(MODE to target.name, DNS_ONLY_CONSENT to consent)))
+    }
+
+    suspend fun selectServiceMode(target: String): Boolean {
+        val expected = store.getStrings(listOf(MODE, Key.SERVICE_MODE))
+        if (target != Key.MODE_VPN && (expected[MODE] ?: DnsMode.PROFILE.name) != DnsMode.PROFILE.name) return false
+        return store.putStringsIf(expected, mapOf(Key.SERVICE_MODE to target))
     }
 
     var endpoint: DnsEndpoint?
@@ -61,7 +68,7 @@ internal object DnsSettings {
     fun changed() = ServiceReload.changed()
 
     // Called off the main thread. Resolve package names at runtime, never grant a persisted UID.
-    fun policyJson(): String {
+    fun policyJson(sources: List<DnsSource>? = null): String {
         val standalone = local
         if (!standalone && (!enabled || DataStore.serviceMode != Key.MODE_VPN)) return ""
         val names = apps.lines().filter { it.isNotBlank() }.toSet()
@@ -74,9 +81,9 @@ internal object DnsSettings {
             }
         }
         val lists = JSONArray()
-        for (source in DnsSources.policySources()) {
+        for (source in sources ?: DnsSources.policySources()) {
             if (!source.enabled) continue
-            val file = DnsSources.file(source.id)
+            val file = DnsSources.file(source)
             check(file.isFile) { "DNS filter list unavailable" }
             lists.put(JSONObject().put("id", source.id).put("path", file.absolutePath))
         }

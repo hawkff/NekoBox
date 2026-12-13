@@ -9,6 +9,7 @@ import java.io.File
 import java.io.RandomAccessFile
 import java.security.SecureRandom
 import java.util.UUID
+import javax.crypto.AEADBadTagException
 import javax.crypto.Cipher
 import javax.crypto.spec.GCMParameterSpec
 import javax.crypto.spec.SecretKeySpec
@@ -127,6 +128,12 @@ internal class DnsHistoryStore(private val directory: File, private val keys: Au
         envelope.remove()
         keys.delete(ALIAS)
         check(pages.deleteRecursively())
+        clearUnavailable()
+    }
+
+    private fun clearUnavailable() {
+        val current = counts()
+        if (current.unavailable) publish(current.copy(unavailable = false))
     }
 
     private fun pageNumbers(): List<Long> = if (!pages.exists()) {
@@ -148,7 +155,7 @@ internal class DnsHistoryStore(private val directory: File, private val keys: Au
 
     private fun read(number: Long, key: SecretKeySpec): List<DnsHistoryEntry> {
         val file = page(number)
-        require(file.length() in 28L..512_000L)
+        if (file.isFile && file.length() !in 28L..512_000L) throw AEADBadTagException()
         val data = file.readBytes()
         val cipher = Cipher.getInstance("AES/GCM/NoPadding")
         cipher.init(Cipher.DECRYPT_MODE, key, GCMParameterSpec(128, data, 0, 12))
@@ -216,7 +223,13 @@ internal class DnsHistoryStore(private val directory: File, private val keys: Au
         val cutoff = now - minOf(hours, epoch.hours) * HOUR_MS
         if (hours < epoch.hours) save(Epoch(epoch.id, hours, epoch.iv, epoch.wrapped))
         for (number in pageNumbers()) {
-            val rows = read(number, key)
+            val rows = try {
+                read(number, key)
+            } catch (_: AEADBadTagException) {
+                // A damaged page must not prevent expiry on the rest. Leave transient I/O errors for retry.
+                page(number).remove()
+                continue
+            }
             val kept = rows.filter { it.time > cutoff && it.time <= now }
             if (kept.isEmpty()) {
                 page(number).remove()
@@ -226,6 +239,7 @@ internal class DnsHistoryStore(private val directory: File, private val keys: Au
             if (collect) result.addAll(kept)
         }
         if (hours > epoch.hours) save(Epoch(epoch.id, hours, epoch.iv, epoch.wrapped))
+        clearUnavailable()
         return result.asReversed()
     }
 

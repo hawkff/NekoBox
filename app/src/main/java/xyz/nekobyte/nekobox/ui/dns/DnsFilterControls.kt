@@ -36,7 +36,7 @@ private fun <T> stored(key: String, read: () -> T): T = remember(key) { DataStor
 private enum class Panel { LISTS, RULES, CHECK }
 
 @Composable
-internal fun DnsFilterControls() {
+internal fun DnsFilterControls(highlighted: Boolean) {
     val context = LocalContext.current
     val vpn = stored(Key.SERVICE_MODE) { DataStore.serviceMode } == Key.MODE_VPN
     val local = stored(DnsSettings.MODE) { DnsSettings.local }
@@ -81,6 +81,7 @@ internal fun DnsFilterControls() {
                 DnsSettings.changed()
             },
             enabled = !local && (vpn || enabled),
+            highlighted = highlighted,
             showSwitch = !local,
         )
         EditorNote(stringResource(R.string.dns_filter_deferred), Modifier.padding(start = 56.dp, end = 16.dp))

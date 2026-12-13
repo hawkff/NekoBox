@@ -113,17 +113,17 @@ internal class ApiSettings(private val context: Context, private val serviceStat
         changes.keysSet().forEach { key -> validate(key, changes.get(key), confirm) }
         if (changes.optBoolean(Key.KILL_SWITCH)) requireApi(DnsSettings.canEnableKillSwitch, "Switch out of DNS only before enabling the kill switch")
         if (changes.has(Key.SERVICE_MODE)) {
-            requireApi(!DnsSettings.local || changes.getString(Key.SERVICE_MODE) == Key.MODE_VPN, "Select profile mode in DNS first")
             val state = serviceState()
             if (state == BaseService.State.Idle) reject("service_unavailable", "The service connection is not ready")
             if (state != BaseService.State.Stopped) reject("service_running", "Stop the service before changing serviceMode")
+            requireApi(DnsSettings.selectServiceMode(changes.getString(Key.SERVICE_MODE)), "Select profile mode in DNS first")
         }
         val store = DataStore.configurationStore
         // The WebDAV server, folder and login of one patch are saved together: no reader pairs one server with another login.
         val webdav = changes.keysSet().filter { it in WebDAVEndpoint.KEYS }
         store.putStrings(webdav.associateWith { changes.getString(it) })
         changes.keysSet().forEach { key ->
-            if (key in webdav) return@forEach
+            if (key in webdav || key == Key.SERVICE_MODE) return@forEach
             // The tabs' layout goes as the menu sets it, in turn with the menu's changes, so Favorites keeps the layout it
             // shows while it holds a favorite.
             if (key == Key.GROUP_LAYOUT_MODE) return@forEach withContext(DataStore.layoutChanges) { DataStore.setTabsLayout(changes.getString(key).toInt()) }

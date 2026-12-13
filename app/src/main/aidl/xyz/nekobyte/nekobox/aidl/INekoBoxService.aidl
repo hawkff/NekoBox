@@ -68,4 +68,6 @@ interface INekoBoxService {
 
   // While stopped, reserve the service until the new mode and any DNS-only exception are durable.
   boolean selectDnsMode(String expected, String target, boolean allowUnprotected);
+  // Only list identifiers and digests, null when no filtering policy is running.
+  @nullable String getDnsListRevision();
 }

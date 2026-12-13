@@ -503,6 +503,8 @@ internal object ConnectWidgets : OnPreferenceDataStoreChangeListener {
             shownIn = null
             return
         }
+        // A mode change is committed in :bg. Its redraw broadcast can beat Room's invalidation.
+        DataStore.configurationStore.refreshSuspend()
         val asked = askService(app)
         val answer = if (asked != null && asked.state == null) {
             retryUnanswered(app)

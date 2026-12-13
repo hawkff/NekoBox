@@ -7,6 +7,7 @@ import androidx.work.ExistingPeriodicWorkPolicy
 import androidx.work.PeriodicWorkRequest
 import androidx.work.WorkManager
 import androidx.work.WorkerParameters
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
@@ -60,27 +61,30 @@ internal object DnsHistory {
     suspend fun snapshot(inspect: Boolean, prune: Boolean): Snapshot = withContext(Dispatchers.IO) {
         val sources = if (inspect) DnsSources.read().associate { it.id to it.name } else emptyMap()
         store.locked {
-            val counts = counts()
             val epoch = activeEpoch(::consent)
             val entries = if (epoch != null && (inspect || prune)) {
                 try {
                     prune(epoch, System.currentTimeMillis(), collect = inspect)
                 } catch (_: Exception) {
-                    return@locked Snapshot(counts.copy(unavailable = true), epoch.hours, emptyList(), emptyMap())
+                    return@locked Snapshot(counts().copy(unavailable = true), epoch.hours, emptyList(), emptyMap())
                 }
             } else {
                 emptyList()
             }
-            Snapshot(counts, epoch?.hours, entries, sources)
+            Snapshot(counts(), epoch?.hours, entries, sources)
         }
     }
 
     // Prune even while disconnected. Reads enforce the exact cutoff if Android defers this job.
     class Expire(context: Context, params: WorkerParameters) : CoroutineWorker(context, params) {
         override suspend fun doWork(): Result = try {
-            snapshot(inspect = false, prune = true)
+            withContext(Dispatchers.IO) {
+                store.locked { activeEpoch(::consent)?.let { prune(it, System.currentTimeMillis()) } }
+            }
             Result.success()
-        } catch (_: java.io.IOException) {
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
             Result.retry()
         }
     }
@@ -213,7 +217,7 @@ internal class DnsHistoryCollector(
             }
         }
         val counts = DnsHistoryCounts(json.getLong("total"), json.getLong("blocked"), json.optLong("dropped") + lost, unavailable, json.optLong("failures"))
-        if (counts != published) {
+        if (counts != published || counts.unavailable) {
             store.publish(counts)
             published = counts
         }

@@ -49,6 +49,7 @@ import com.google.android.material.snackbar.Snackbar
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import xyz.nekobyte.nekobox.BuildConfig
 import xyz.nekobyte.nekobox.GroupType
@@ -80,6 +81,7 @@ import xyz.nekobyte.nekobox.databinding.LayoutDontShowAgainBinding
 import xyz.nekobyte.nekobox.databinding.LayoutMainBinding
 import xyz.nekobyte.nekobox.dns.DnsMode
 import xyz.nekobyte.nekobox.dns.DnsSettings
+import xyz.nekobyte.nekobox.dns.DnsSources
 import xyz.nekobyte.nekobox.fmt.KryoConverters
 import xyz.nekobyte.nekobox.fmt.PluginEntry
 import xyz.nekobyte.nekobox.group.GroupInterfaceAdapter
@@ -159,6 +161,9 @@ class MainActivity :
         askHelpToImprove()
         changeState(BaseService.State.Idle)
         connection.connect(this, this)
+        savedInstanceState?.getString(APPROVED_DNS_MODE)?.let { name ->
+            DnsMode.entries.singleOrNull { it.name == name && it != DnsMode.PROFILE }?.let(::startLocalDns)
+        }
         DataStore.configurationStore.registerChangeListener(this)
         GroupManager.userInterface = GroupInterfaceAdapter(this)
         showApplyBar()
@@ -792,6 +797,7 @@ class MainActivity :
     }
 
     private var pendingDnsMode: DnsMode? = null
+    private var approvedDnsMode: DnsMode? = null
     private val dnsPermission = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
         val requested = pendingDnsMode
         pendingDnsMode = null
@@ -805,7 +811,7 @@ class MainActivity :
             return
         }
         fun prepare() {
-            if (mode != DnsSettings.mode || pendingDnsMode != null || DataStore.serviceState != BaseService.State.Stopped) return
+            if (mode != DnsSettings.mode || pendingDnsMode != null || approvedDnsMode != null || DataStore.serviceState != BaseService.State.Stopped) return
             val intent = android.net.VpnService.prepare(this)
             if (intent == null) {
                 startLocalDns(mode)
@@ -824,14 +830,19 @@ class MainActivity :
     }
 
     private fun startLocalDns(mode: DnsMode) {
+        approvedDnsMode = mode
         lifecycleScope.launch {
             try {
+                // VPN consent can return to a recreated activity before its service binding.
                 DataStore.configurationStore.awaitWrites()
-                if (DataStore.serviceState == BaseService.State.Stopped && mode == DnsSettings.mode) NekoBox.startLocalService(mode)
+                val bound = serviceStates.first { it != BaseService.State.Idle }
+                if (bound == BaseService.State.Stopped && mode == DnsSettings.mode) NekoBox.startLocalService(mode)
             } catch (e: kotlinx.coroutines.CancellationException) {
                 throw e
             } catch (_: Exception) {
                 snackbar(R.string.dns_service_invalid).show()
+            } finally {
+                approvedDnsMode = null
             }
         }
     }
@@ -865,7 +876,15 @@ class MainActivity :
 
         bottomRoom.changeState(state, animate, msg)
         if (msg != null) snackbar(getString(R.string.vpn_error, msg)).show()
-        if (state == BaseService.State.Connected) askForBackgroundUse()
+        if (state == BaseService.State.Connected) {
+            askForBackgroundUse()
+            // A scheduled update can run while no activity is bound to the filtering service.
+            val service = connection.service ?: return
+            lifecycleScope.launch(Dispatchers.IO) {
+                val active = runCatching { service.dnsListRevision }.getOrNull() ?: return@launch
+                if (active != DnsSources.revision(DnsSources.read()) && connection.service === service) ServiceReload.changed()
+            }
+        }
     }
 
     /**
@@ -994,6 +1013,7 @@ class MainActivity :
         super.onSaveInstanceState(outState)
         outState.putBoolean(BACKGROUND_USE_ASKED, backgroundUseAsked)
         outState.putString(PENDING_DNS_MODE, pendingDnsMode?.name)
+        outState.putString(APPROVED_DNS_MODE, approvedDnsMode?.name)
         outState.putParcelableArrayList(BACK_STACK, ArrayList(backStack))
         outState.putBoolean(DRAWER_OPEN, drawerOpen)
         outState.putParcelableArrayList(SAVED_DESTINATIONS, ArrayList(savedScreens.keys))
@@ -1124,6 +1144,7 @@ class MainActivity :
 
 private const val BACKGROUND_USE_ASKED = "backgroundUseAsked"
 private const val PENDING_DNS_MODE = "pendingDnsMode"
+private const val APPROVED_DNS_MODE = "approvedDnsMode"
 private const val BACK_STACK = "backStack"
 private const val DRAWER_OPEN = "drawerOpen"
 private const val SAVED_DESTINATIONS = "savedDestinations"

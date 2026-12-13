@@ -1,5 +1,6 @@
 package xyz.nekobyte.nekobox.ui.dns
 
+import android.icu.text.IDNA
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
@@ -37,7 +38,12 @@ import xyz.nekobyte.nekobox.ui.compose.NekoDialog
 internal fun dnsFilterDomain(value: String): String? {
     val name = value.trim()
     if (name.any { it.isISOControl() || it.isWhitespace() }) return null
-    return parseHostsDomain(name)
+    if (name.all { it.code < 128 } && !name.contains("xn--", ignoreCase = true)) return parseHostsDomain(name)
+    // Match the native resolver's nontransitional handling of Unicode and existing ACE labels.
+    val idna = IDNA.getUTS46Instance(IDNA.NONTRANSITIONAL_TO_ASCII or IDNA.CHECK_BIDI or IDNA.CHECK_CONTEXTJ)
+    val info = IDNA.Info()
+    val ascii = idna.nameToASCII(name, StringBuilder(), info)
+    return if (info.hasErrors()) null else parseHostsDomain(ascii.toString())
 }
 
 internal data class DnsFilterRules(val names: Set<String>, val invalidLine: Int? = null) {

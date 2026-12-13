@@ -11,6 +11,7 @@ import okhttp3.Request
 import xyz.nekobyte.nekobox.NekoBox
 import xyz.nekobyte.nekobox.R
 import xyz.nekobyte.nekobox.bg.NetworkAutomation
+import xyz.nekobyte.nekobox.net.await
 import java.io.File
 import java.net.InetAddress
 import java.net.Proxy
@@ -54,7 +55,7 @@ internal suspend fun fetchDnsList(url: String, file: File, etag: String?, lastMo
                     lastModified?.let { header("If-Modified-Since", it) }
                 }
             }.build()
-            client.newCall(request).execute().use { response ->
+            client.newCall(request).await().use { response ->
                 if (response.isRedirect) {
                     val redirected = requireNotNull(target.resolve(requireNotNull(response.header("Location"))))
                     target = checkedDnsListUrl(redirected.toString())

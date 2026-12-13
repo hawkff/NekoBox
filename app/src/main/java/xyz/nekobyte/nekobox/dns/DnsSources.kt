@@ -129,7 +129,10 @@ internal object DnsSources {
     private val directory get() = File(app.noBackupFilesDir, "dns-lists")
     private val imports = Mutex()
 
-    fun policySources() = decode(store.getString(DnsSettings.SOURCES))
+    fun policySources(raw: String? = store.getString(DnsSettings.SOURCES)) = decode(raw)
+
+    // A successful 304 changes the timestamp, not the policy the service loaded.
+    fun revision(sources: List<DnsSource>) = sources.filter { it.enabled }.joinToString("|") { "${it.id}:${it.digest}" }
 
     fun read(): List<DnsSource> = try {
         policySources()
@@ -142,8 +145,9 @@ internal object DnsSources {
     private fun DnsSource.valid(hash: String) = runCatching { snapshot(hash).digest() == hash }.getOrDefault(false)
 
     // Only the metadata row publishes a version. The service never opens a staging file or waits for a fetch.
-    fun file(id: String): File {
-        val source = read().firstOrNull { it.id == id }
+    fun file(id: String): File = file(read().firstOrNull { it.id == id })
+
+    fun file(source: DnsSource?): File {
         if (source != null) {
             if (source.valid(source.digest)) return source.snapshot(source.digest)
             source.previous?.let { if (source.valid(it)) return source.snapshot(it) }

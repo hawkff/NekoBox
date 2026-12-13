@@ -93,7 +93,7 @@ func TestCheckDnsFilter(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(externalAssetsPath, geositeDat), db.Bytes(), 0600); err != nil {
 		t.Fatal(err)
 	}
-	const policy = `{"builtin":true,"allow":["*.ads.test"],"deny":["one.ads.test","*.bad.ads.test","server.tailcat","host.test"],"hosts":["HOST.test."],"exemptApps":{"10100":["app.example"],"-1":["bad"],"1000":["bad"],"101000":["bad"]}}`
+	const policy = `{"builtin":true,"allow":["*.ads.test"],"deny":["one.ads.test","*.bad.ads.test","server.tailcat","host.test"],"hosts":["HOST.test.","xn--0.test"],"exemptApps":{"10100":["app.example"],"-1":["bad"],"1000":["bad"],"101000":["bad"]}}`
 	for _, tc := range []struct {
 		name    string
 		uid     int32

@@ -51,7 +51,7 @@ class DnsPolicyTest {
         for (v in listOf("https://name@resolver.example", "http://resolver.example", "tls://resolver.example/path", "https://resolver.example/#secret", "https://127.0.0.1")) {
             assertFalse(v, validStandaloneEndpoint(valid.copy(url = v)))
         }
-        for (ip in listOf("", "dns.example", "not an ip", "0.0.0.0", "::")) assertFalse(validStandaloneEndpoint(valid.copy(bootstrap = ip)))
+        for (ip in listOf("", "dns.example", "not an ip", "009.009.009.009", "0.0.0.0", "::")) assertFalse(validStandaloneEndpoint(valid.copy(bootstrap = ip)))
         for (url in listOf("http://example.org", "https://127.0.0.1/list", "https://[::1]/", "https://[fd00::1]/", "https://10.1.1.1/", "https://host@site.example/")) {
             assertTrue(url, runCatching { checkedDnsListUrl(url) }.isFailure)
         }
@@ -81,7 +81,11 @@ class DnsPolicyTest {
         assertTrue(DnsSettings.local && DnsSettings.dnsOnlyConsent)
         DnsSettings.selectMode(DnsMode.FULL_LOCAL, false)
         assertFalse(DnsSettings.dnsOnlyConsent)
+        assertFalse(DnsSettings.selectServiceMode(Key.MODE_PROXY))
         DnsSettings.selectMode(DnsMode.PROFILE, false)
+        assertTrue(DnsSettings.selectServiceMode(Key.MODE_PROXY))
+        assertTrue(runCatching { DnsSettings.selectMode(DnsMode.FULL_LOCAL, false) }.isFailure)
+        assertEquals(DnsMode.PROFILE, DnsSettings.mode)
         assertTrue(DataStore.killSwitch)
         assertEquals(123L, DataStore.selectedProxy)
         assertTrue(DataStore.globalMode)

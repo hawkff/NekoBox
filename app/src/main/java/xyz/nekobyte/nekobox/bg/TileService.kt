@@ -74,7 +74,12 @@ class TileService :
         val state = shownState
         val service = connection.service
         val click = Runnable {
-            if (mode == DnsMode.PROFILE || (service != null && service === connection.service)) toggle(mode, state)
+            when {
+                mode != DnsSettings.mode -> return@Runnable
+                mode == DnsMode.PROFILE -> toggle(mode, state)
+                service == null -> openActivity(MainActivity::class.java)
+                service === connection.service -> toggle(mode, state)
+            }
         }
         if (isLocked) unlockAndRun(click) else click.run()
     }

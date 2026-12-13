@@ -3,6 +3,7 @@ package xyz.nekobyte.nekobox.dns
 import android.content.Context
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import xyz.nekobyte.nekobox.R
+import xyz.nekobyte.nekobox.fmt.parseHostsAddress
 import xyz.nekobyte.nekobox.ktx.isIpAddress
 import java.net.InetAddress
 import java.net.URI
@@ -19,7 +20,7 @@ internal data class DnsPreset(val name: String, val summary: String, val group: 
 internal fun validStandaloneEndpoint(endpoint: DnsEndpoint): Boolean {
     val (url, bootstrap) = endpoint
     if (url.length !in 1..2048 || url.any { it.isWhitespace() || it.isISOControl() }) return false
-    if (bootstrap.length !in 1..45 || !bootstrap.isIpAddress() || '[' in bootstrap || ']' in bootstrap) return false
+    if (bootstrap.length !in 1..45 || parseHostsAddress(bootstrap) != bootstrap) return false
     val ip = runCatching { InetAddress.getByName(bootstrap) }.getOrNull() ?: return false
     if (ip.isAnyLocalAddress || ip.isMulticastAddress) return false
     val uri = runCatching { URI(url) }.getOrNull() ?: return false

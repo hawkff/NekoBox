@@ -86,11 +86,11 @@ internal fun SettingsBehavior.DnsPage(padding: PaddingValues, highlight: String?
     LazyColumn(Modifier.fillMaxSize().testTag(SETTINGS_LIST), list, padding) {
         items(rows, key = { it.key ?: it.title }) { row ->
             when (row.key) {
-                DnsSettings.MODE -> Column(Modifier.testTag("dns_screen_mode")) { DnsModeControls { picker = DnsSettings.ENDPOINT } }
+                DnsSettings.MODE -> Column(Modifier.testTag("dns_screen_mode")) { DnsModeControls(highlight == row.key) { picker = DnsSettings.ENDPOINT } }
 
-                DnsSettings.ENABLED -> Column(Modifier.testTag("dns_screen_filter")) { DnsFilterControls() }
+                DnsSettings.ENABLED -> Column(Modifier.testTag("dns_screen_filter")) { DnsFilterControls(highlight == row.key) }
 
-                DnsSettings.HISTORY -> Column(Modifier.testTag("dns_screen_history")) { DnsHistoryControls() }
+                DnsSettings.HISTORY -> Column(Modifier.testTag("dns_screen_history")) { DnsHistoryControls(highlight == row.key) }
 
                 DnsSettings.ENDPOINT, Key.REMOTE_DNS, Key.DIRECT_DNS -> {
                     if (row.key == DnsSettings.ENDPOINT) SectionHeader(stringResource(R.string.dns_screen_resolvers))

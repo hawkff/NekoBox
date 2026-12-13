@@ -74,11 +74,10 @@ func newDNSFilter(policyJSON string) (filter *dnsFilter, err error) {
 		}
 	}
 	for _, host := range policy.Hosts {
-		name := dnsFilterName(host)
-		if name == "" {
-			return nil, errDNSPolicy
+		// A legacy rewrite outside the filter's name syntax is already passed through.
+		if name := dnsFilterName(host); name != "" {
+			f.hosts[name] = true
 		}
-		f.hosts[name] = true
 	}
 	for i, rules := range [][]string{policy.Allow, policy.Deny} {
 		for _, text := range rules {
