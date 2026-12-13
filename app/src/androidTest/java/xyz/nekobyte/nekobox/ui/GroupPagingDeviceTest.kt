@@ -101,9 +101,8 @@ class GroupPagingDeviceTest {
         }
     }
 
-    // Home takes the system Back gesture only: a sideways swipe pages between the groups, and on the first one it stays.
     @Test
-    fun aSwipeFromTheSecondGroupPagesBack_andTheFirstStays() {
+    fun aSwipePagesBackAndOnlyOpensTheDrawerFromTheFirstTab() {
         ActivityScenario.launch(MainActivity::class.java).use { scenario ->
             settle()
             lateinit var activity: MainActivity
@@ -126,7 +125,54 @@ class GroupPagingDeviceTest {
             settle()
             drag(pager, from = 0.3f, to = 0.95f, rest = false)
             assertTrue(home.atFirstGroup)
+            assertTrue(activity.drawerOpen)
+            scenario.onActivity { it.closeDrawer() }
+            settle()
+
+            // The opposite swipe still reaches the next tab.
+            drag(pager, from = 0.8f, to = 0.15f, rest = false)
+            assertFalse(home.atFirstGroup)
             assertFalse(activity.drawerOpen)
+        }
+    }
+
+    @Test
+    fun aSwipeFromTheRightHalfOpensTheDrawerOnSettingsButAShortDragDoesNot() {
+        ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+            scenario.onActivity { it.show(Destination.Settings) }
+            settle()
+            lateinit var settings: View
+            scenario.onActivity { settings = it.currentScreen()!!.requireView() }
+            drag(settings, from = 0.3f, to = 0.55f, rest = false, endY = 0.1f)
+            scenario.onActivity { assertFalse(it.drawerOpen) }
+            drag(settings, from = 0.6f, to = 0.65f, rest = true)
+            scenario.onActivity { assertFalse(it.drawerOpen) }
+            drag(settings, from = 0.6f, to = 0.94f, rest = false)
+            scenario.onActivity { assertTrue(it.drawerOpen) }
+            instrumentation.sendKeyDownUpSync(KeyEvent.KEYCODE_BACK)
+            settle()
+            scenario.onActivity {
+                assertFalse(it.drawerOpen)
+                assertTrue(it.currentScreen() is SettingsFragment)
+            }
+        }
+    }
+
+    @Test
+    fun routingOpensTheDrawerFromSettingsButNotTheRulesTab() {
+        ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+            scenario.onActivity { it.showRouting(options = false) }
+            settle()
+            lateinit var routing: View
+            scenario.onActivity { routing = it.currentScreen()!!.requireView() }
+            drag(routing, from = 0.25f, to = 0.8f, rest = false)
+            scenario.onActivity {
+                assertFalse(it.drawerOpen)
+                it.showRouting(options = true)
+            }
+            settle()
+            drag(routing, from = 0.25f, to = 0.8f, rest = false)
+            scenario.onActivity { assertTrue(it.drawerOpen) }
         }
     }
 
@@ -166,23 +212,23 @@ class GroupPagingDeviceTest {
         compose.waitForIdle()
     }
 
-    /** A horizontal drag across [view] from and to fractions of its width; with [rest] the finger stops before lifting. */
-    private fun drag(view: View, from: Float, to: Float, rest: Boolean) {
+    /** A drag across [view] in fractions of its size; with [rest] the finger stops before lifting. */
+    private fun drag(view: View, from: Float, to: Float, rest: Boolean, endY: Float = 0.5f) {
         val location = IntArray(2)
         instrumentation.runOnMainSync { view.getLocationOnScreen(location) }
         val y = location[1] + view.height / 2f
         val start = location[0] + view.width * from
         val end = location[0] + view.width * to
         val down = SystemClock.uptimeMillis()
-        fun send(action: Int, x: Float) {
-            val event = MotionEvent.obtain(down, SystemClock.uptimeMillis(), action, x, y, 0)
+        fun send(action: Int, x: Float, fraction: Float = 1f) {
+            val event = MotionEvent.obtain(down, SystemClock.uptimeMillis(), action, x, y + view.height * (endY - 0.5f) * fraction, 0)
             instrumentation.sendPointerSync(event)
             event.recycle()
         }
-        send(MotionEvent.ACTION_DOWN, start)
+        send(MotionEvent.ACTION_DOWN, start, 0f)
         for (step in 1..10) {
             Thread.sleep(10)
-            send(MotionEvent.ACTION_MOVE, start + (end - start) * step / 10)
+            send(MotionEvent.ACTION_MOVE, start + (end - start) * step / 10, step / 10f)
         }
         if (rest) {
             repeat(10) {

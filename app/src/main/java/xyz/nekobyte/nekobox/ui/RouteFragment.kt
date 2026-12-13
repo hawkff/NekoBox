@@ -155,6 +155,7 @@ class RouteFragment : ComposeToolbarFragment() {
 
     // The options page is open; a setting a search result asked for, until it has flashed.
     private var options by mutableStateOf(true)
+    internal override val canSwipeOpenDrawer get() = options
     private var highlight by mutableStateOf<String?>(null)
 
     // The rules list on screen and its composition's scope, to bring the deciding rule into view.
