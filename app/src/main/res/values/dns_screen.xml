@@ -1,0 +1,37 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="dns_screen_mode">DNS mode</string>
+    <string name="dns_screen_mode_options">Profile, DNS only or full local tunnel</string>
+    <string name="dns_screen_filter">DNS filtering</string>
+    <string name="dns_screen_filter_options">Block ads, manage lists, rules and app exceptions</string>
+    <string name="dns_screen_history">DNS activity and history</string>
+    <string name="dns_screen_history_options">Query counts and local log</string>
+    <string name="dns_screen_resolvers">Resolvers</string>
+    <string name="dns_screen_standalone">Standalone DNS</string>
+    <string name="dns_screen_standalone_hint">Encrypted DNS for both local modes, without a proxy.</string>
+    <string name="dns_screen_remote_hint">Profile default. Queries go through the selected proxy.</string>
+    <string name="dns_screen_direct_hint">Profile lookups outside the proxy, including server names.</string>
+    <string name="dns_screen_advanced">Advanced profile DNS</string>
+    <string name="dns_screen_system">System DNS · Queries bypass the proxy.</string>
+    <string name="dns_screen_choose">Choose a resolver</string>
+    <string name="dns_screen_search">Search resolvers</string>
+    <string name="dns_screen_general">General providers</string>
+    <string name="dns_screen_control_d">Control D</string>
+    <string name="dns_screen_community">Community lists hosted by Control D</string>
+    <string name="dns_screen_no_results">No matching providers. Try a name or address.</string>
+    <string name="dns_screen_custom">Custom resolver</string>
+    <string name="dns_screen_use_provider">Use %1$s?</string>
+    <string name="dns_screen_use">Use</string>
+    <string name="dns_screen_hosted">The resolver can see the names sent to it and may block them. Local exceptions cannot override its filters. No list is installed.</string>
+    <string name="dns_screen_connect_ip">Connect to %1$s</string>
+    <string name="dns_screen_first_only">Only the first server changes. Other lines are kept.</string>
+    <string name="dns_screen_servers">DNS servers</string>
+    <string name="dns_screen_servers_hint">One per line. The first server is used. Use https://, tls://, quic://, h3://, tcp://, udp://, host[:port] or local. TCP, UDP and bare hosts are unencrypted. Local uses the system resolver outside the proxy.</string>
+    <string name="dns_screen_missing">Enter at least one server.</string>
+    <string name="dns_screen_invalid_line">Check the address and port on line %1$d.</string>
+    <string name="dns_screen_url">Encrypted DNS address</string>
+    <string name="dns_screen_url_hint">Use https:// for DNS over HTTPS or tls:// for DNS over TLS.</string>
+    <string name="dns_screen_bootstrap">Bootstrap IP</string>
+    <string name="dns_screen_bootstrap_hint">One IPv4 or IPv6 address for this resolver. Check it with the provider.</string>
+    <string name="dns_screen_invalid_endpoint">Check the encrypted address and bootstrap IP.</string>
+</resources>

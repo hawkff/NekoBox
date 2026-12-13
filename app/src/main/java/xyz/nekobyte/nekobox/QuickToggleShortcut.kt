@@ -38,6 +38,7 @@ import xyz.nekobyte.nekobox.bg.NekoBoxConnection
 import xyz.nekobyte.nekobox.bg.namedProfile
 import xyz.nekobyte.nekobox.database.DataStore
 import xyz.nekobyte.nekobox.database.ProfileDatabase
+import xyz.nekobyte.nekobox.dns.DnsSettings
 import xyz.nekobyte.nekobox.ktx.runOnDefaultDispatcher
 import xyz.nekobyte.nekobox.ktx.runOnMainDispatcher
 import xyz.nekobyte.nekobox.ui.confirmVpnShortcut
@@ -97,6 +98,20 @@ class QuickToggleShortcut :
         // of the current profile, so a crafted intent cannot pin the user to an arbitrary id.
         // One that is never the selected profile (Tailcat) leaves the service as it is.
         val requestedId = profileId
+        if (DnsSettings.local) {
+            when {
+                requestedId >= 0L -> Toast.makeText(this, R.string.dns_mode_return, Toast.LENGTH_LONG).show()
+
+                state.canStop -> NekoBox.stopService()
+
+                state == BaseService.State.Stopped && xyz.nekobyte.nekobox.bg.NetworkAutomation.unattendedStartBlocked() == null ->
+                    NekoBox.startLocalService(DnsSettings.mode)
+
+                else -> Toast.makeText(this, R.string.dns_service_invalid, Toast.LENGTH_LONG).show()
+            }
+            finish()
+            return
+        }
         runOnDefaultDispatcher {
             val named = namedProfile(requestedId, requestedId.takeIf { it > 0L }?.let { ProfileDatabase.proxyDao.getById(it) })
             runOnMainDispatcher {

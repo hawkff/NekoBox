@@ -52,6 +52,7 @@ import xyz.nekobyte.nekobox.bg.BaseService
 import xyz.nekobyte.nekobox.bg.NekoBoxConnection
 import xyz.nekobyte.nekobox.database.DataStore
 import xyz.nekobyte.nekobox.database.ProfileManager
+import xyz.nekobyte.nekobox.dns.DnsSettings
 import xyz.nekobyte.nekobox.fmt.socks.SOCKSBean
 import xyz.nekobyte.nekobox.fmt.socks.toUri
 import xyz.nekobyte.nekobox.ktx.Logs
@@ -96,6 +97,11 @@ class ShareConnectionActivity :
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        if (DnsSettings.local) {
+            android.widget.Toast.makeText(this, R.string.dns_mode_return, android.widget.Toast.LENGTH_LONG).show()
+            finish()
+            return
+        }
         setContent {
             NekoTheme {
                 NekoScaffold(

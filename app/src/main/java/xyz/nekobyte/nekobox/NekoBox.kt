@@ -26,12 +26,16 @@ import libcore.Libcore
 import xyz.nekobyte.nekobox.Key
 import xyz.nekobyte.nekobox.bg.AppUpdates
 import xyz.nekobyte.nekobox.bg.AutoBackupWorker
+import xyz.nekobyte.nekobox.bg.EXTRA_DNS_MODE
 import xyz.nekobyte.nekobox.bg.NekoBoxConnection
 import xyz.nekobyte.nekobox.bg.NetworkAutomation
 import xyz.nekobyte.nekobox.database.DataStore
 import xyz.nekobyte.nekobox.database.GroupManager
 import xyz.nekobyte.nekobox.database.ProfileDatabase
 import xyz.nekobyte.nekobox.database.ProfileManager
+import xyz.nekobyte.nekobox.dns.DnsMode
+import xyz.nekobyte.nekobox.dns.DnsSettings
+import xyz.nekobyte.nekobox.dns.DnsSources
 import xyz.nekobyte.nekobox.fmt.TailcatOutboundSwitch
 import xyz.nekobyte.nekobox.ktx.Logs
 import xyz.nekobyte.nekobox.ktx.isOss
@@ -154,6 +158,7 @@ class NekoBox :
                 // WorkManager schedules lost work again as it starts: a force stop cancels the subscription update's job.
                 WorkManager.getInstance(this@NekoBox)
                 AppUpdates.schedule(this@NekoBox)
+                DnsSources.schedule()
                 AutoBackupWorker.observe(this@NekoBox)
                 // The setting changes in this process, from Settings or the local API.
                 DataStore.configurationStore.registerChangeListener(AppUpdates)
@@ -326,6 +331,7 @@ class NekoBox :
         // Starts made by network automation or at boot pass byUser = false: they keep a pause a
         // manual stop put on network automation.
         fun startService(profileId: Long = DataStore.selectedProxy, byUser: Boolean = true) {
+            if (DnsSettings.local) return
             ContextCompat.startForegroundService(
                 application,
                 Intent(application, NekoBoxConnection.serviceClass).apply {
@@ -336,7 +342,23 @@ class NekoBox :
             if (byUser) NetworkAutomation.onUserStart(application)
         }
 
-        fun reloadService(profileId: Long = -1L) = application.sendBroadcast(
+        // A permission result belongs to the mode that requested it, not to the current selection.
+        internal fun startLocalService(mode: DnsMode) {
+            if (mode == DnsMode.PROFILE || DnsSettings.mode != mode || DataStore.serviceMode != Key.MODE_VPN) return
+            ContextCompat.startForegroundService(
+                application,
+                Intent(application, xyz.nekobyte.nekobox.bg.VpnService::class.java)
+                    .putExtra(EXTRA_DNS_MODE, mode.name).putExtra(Action.EXTRA_AUTOMATED, false),
+            )
+        }
+
+        fun reloadService() {
+            val mode = DnsSettings.mode
+            if (mode == DnsMode.PROFILE) return reloadService(-1L)
+            application.sendBroadcast(Intent(Action.RELOAD).setPackage(application.packageName).putExtra(EXTRA_DNS_MODE, mode.name))
+        }
+
+        fun reloadService(profileId: Long) = application.sendBroadcast(
             Intent(Action.RELOAD).setPackage(application.packageName).apply {
                 if (profileId >= 0L) putExtra(Action.EXTRA_PROFILE_ID, profileId)
             },
@@ -354,7 +376,7 @@ class NekoBox :
             Intent(Action.CLEAR_TRAFFIC).setPackage(application.packageName).putExtra(Action.EXTRA_GROUP_ID, groupId),
         )
 
-        var underlyingNetwork: Network? = null
+        @Volatile var underlyingNetwork: Network? = null
 
         var appVersionNameForDisplay = {
             var n = BuildConfig.VERSION_NAME

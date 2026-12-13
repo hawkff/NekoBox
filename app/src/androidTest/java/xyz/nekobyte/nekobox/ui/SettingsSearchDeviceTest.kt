@@ -30,6 +30,7 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import androidx.test.runner.lifecycle.ActivityLifecycleMonitorRegistry
 import androidx.test.runner.lifecycle.Stage
+import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Before
@@ -37,6 +38,7 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import xyz.nekobyte.nekobox.R
+import xyz.nekobyte.nekobox.api.ApiUi
 import xyz.nekobyte.nekobox.database.DataStore
 import xyz.nekobyte.nekobox.ui.compose.Highlighted
 
@@ -121,6 +123,25 @@ class SettingsSearchDeviceTest {
         compose.onNodeWithTag(ROUTE_TRAFFIC).assertIsDisplayed()
         scenario.onActivity { assertEquals(listOf(Destination.Home, Destination.Routing), it.backStack.toList()) }
         assertEquals(before, DataStore.bypassLan to DataStore.bypassLanInCore)
+    }
+
+    @Test
+    fun dnsSearchReturnsToSettingsAndTheDrawerDestinationOpensFromTheApi() = settings { scenario ->
+        openSearch()
+        val title = context.getString(R.string.dns_hosts)
+        search.performTextInput(title)
+        compose.onAllNodes(inList(title))[0].performClick()
+        val flashing = SemanticsMatcher.expectValue(Highlighted, true) and hasText(title)
+        compose.waitUntil(5_000) { compose.onAllNodes(flashing).fetchSemanticsNodes().isNotEmpty() }
+        compose.onNode(flashing).assertIsDisplayed()
+        compose.onNodeWithContentDescription(context.getString(androidx.appcompat.R.string.abc_action_bar_up_description)).performClick()
+        compose.waitForIdle()
+        compose.onNodeWithContentDescription(context.getString(R.string.settings_search_hint)).assertIsDisplayed()
+        runBlocking { ApiUi.navigate("dns") }
+        compose.waitUntil(5_000) { compose.onAllNodes(hasTestTag("dns_screen_mode")).fetchSemanticsNodes().isNotEmpty() }
+        scenario.onActivity { assertEquals(listOf(Destination.Home, Destination.Dns), it.backStack.toList()) }
+        scenario.onActivity { it.openDrawer() }
+        compose.waitUntil(5_000) { compose.drawerItems().any { it.selected && it.label == context.getString(R.string.cag_dns) } }
     }
 
     @Test

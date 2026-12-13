@@ -86,6 +86,7 @@ type BoxInstance struct {
 
 	v2api        *boxapi.SbV2rayServer
 	connections  *connectionTracker
+	dnsFilter    *dnsFilter
 	selector     *group.Selector
 	pauseManager pause.Manager
 	// The outbounds and endpoints as configured, for ResolveServer to find a connection's resolver.
@@ -100,7 +101,22 @@ type BoxInstance struct {
 	portHold  int
 }
 
-func NewSingBoxInstance(config string, localTransport LocalDNSTransport) (b *BoxInstance, err error) {
+func NewSingBoxInstance(config string, localTransport LocalDNSTransport) (*BoxInstance, error) {
+	return newSingBoxInstance(config, localTransport, nil)
+}
+
+func NewFilteredSingBoxInstance(config string, localTransport LocalDNSTransport, policyJSON string) (*BoxInstance, error) {
+	if policyJSON == "" {
+		return NewSingBoxInstance(config, localTransport)
+	}
+	filter, err := newDNSFilter(policyJSON)
+	if err != nil {
+		return nil, err
+	}
+	return newSingBoxInstance(config, localTransport, filter)
+}
+
+func newSingBoxInstance(config string, localTransport LocalDNSTransport, filter *dnsFilter) (b *BoxInstance, err error) {
 	defer deferPanicToError("NewSingBoxInstance", func(err_ error) { err = err_ })
 
 	// create box context
@@ -140,7 +156,10 @@ func NewSingBoxInstance(config string, localTransport LocalDNSTransport) (b *Box
 		return nil, fmt.Errorf("cache file: %v", err)
 	}
 
-	// create box
+	// Intercept DNS registration before the route manager captures its router.
+	if filter != nil {
+		ctx = service.ContextWithRegistry(ctx, &dnsFilterRegistry{service.RegistryFromContext(ctx), filter})
+	}
 	instance, err := box.New(box.Options{
 		Options:           options,
 		Context:           ctx,
@@ -160,6 +179,7 @@ func NewSingBoxInstance(config string, localTransport LocalDNSTransport) (b *Box
 		cancel:       cancel,
 		pauseManager: service.FromContext[pause.Manager](ctx),
 		connections:  newConnectionTracker(),
+		dnsFilter:    filter,
 		outbounds:    options.Outbounds,
 		endpoints:    options.Endpoints,
 		cacheDir:     cacheDir,
@@ -219,6 +239,7 @@ func (b *BoxInstance) Close() (err error) {
 		}
 	}()
 
+	b.SetDnsHistory(false)
 	// Stop admission before cancellation; workers never need access to finish.
 	if b.cancel != nil {
 		b.cancel()

@@ -1,0 +1,116 @@
+package xyz.nekobyte.nekobox.ui
+
+import android.content.Context
+import android.os.Bundle
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.unit.Dp
+import kotlinx.coroutines.delay
+import xyz.nekobyte.nekobox.Key
+import xyz.nekobyte.nekobox.R
+import xyz.nekobyte.nekobox.dns.DnsSettings
+import xyz.nekobyte.nekobox.dns.dnsPresets
+import xyz.nekobyte.nekobox.ui.compose.NekoScaffold
+import xyz.nekobyte.nekobox.ui.compose.SectionHeader
+import xyz.nekobyte.nekobox.ui.dns.DnsFilterControls
+import xyz.nekobyte.nekobox.ui.dns.DnsHistoryControls
+import xyz.nekobyte.nekobox.ui.dns.DnsModeControls
+import xyz.nekobyte.nekobox.ui.dns.DnsResolverPicker
+import xyz.nekobyte.nekobox.ui.dns.DnsResolverRow
+
+internal const val DNS_PAGE = "screen_dns"
+
+class DnsFragment : ComposeToolbarFragment() {
+    override val title = R.string.cag_dns
+    private val behavior = SettingsBehavior(this)
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        savedInstanceState?.getString(EDITING)?.let(behavior::reopen)
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        outState.putString(EDITING, behavior.editing)
+    }
+
+    @Composable
+    override fun Screen(bottomRoom: Dp) {
+        NekoScaffold(stringResource(title), ::openDrawer, bottomRoom) { padding ->
+            behavior.DnsPage(padding)
+            behavior.Dialog()
+        }
+    }
+
+    private companion object {
+        const val EDITING = "editing"
+    }
+}
+
+/** The same targets for Settings search and the screen. Only the original profile settings belong to the XML API schema. */
+internal fun dnsPageRows(context: Context): List<SettingItem> {
+    fun section(key: String, title: Int, summary: Int) = SettingItem(SettingKind.ACTION, key, context.getString(title), context.getString(summary), 0, null)
+    val (resolvers, advanced) = readSettingsSchema(context, R.xml.settings_dns).partition { it.key == Key.REMOTE_DNS || it.key == Key.DIRECT_DNS }
+    return listOf(
+        section(DnsSettings.MODE, R.string.dns_screen_mode, R.string.dns_screen_mode_options),
+        section(DnsSettings.ENDPOINT, R.string.dns_screen_standalone, R.string.dns_screen_standalone_hint),
+    ) + resolvers + listOf(
+        section(DnsSettings.ENABLED, R.string.dns_screen_filter, R.string.dns_screen_filter_options),
+        section(DnsSettings.HISTORY, R.string.dns_screen_history, R.string.dns_screen_history_options),
+    ) + advanced
+}
+
+/** Both entry points show the same page. Inside Settings, Up returns to the hub at its previous position. */
+@Composable
+internal fun SettingsBehavior.DnsPage(padding: PaddingValues, highlight: String? = null, onHighlighted: () -> Unit = {}) {
+    val context = LocalContext.current
+    val rows = remember(context) { dnsPageRows(context) }
+    val presets = remember(context) { dnsPresets(context) }
+    val list = rememberLazyListState()
+    var picker by rememberSaveable { mutableStateOf<String?>(null) }
+    LazyColumn(Modifier.fillMaxSize().testTag(SETTINGS_LIST), list, padding) {
+        items(rows, key = { it.key ?: it.title }) { row ->
+            when (row.key) {
+                DnsSettings.MODE -> Column(Modifier.testTag("dns_screen_mode")) { DnsModeControls(highlight == row.key) { picker = DnsSettings.ENDPOINT } }
+
+                DnsSettings.ENABLED -> Column(Modifier.testTag("dns_screen_filter")) { DnsFilterControls(highlight == row.key) }
+
+                DnsSettings.HISTORY -> Column(Modifier.testTag("dns_screen_history")) { DnsHistoryControls(highlight == row.key) }
+
+                DnsSettings.ENDPOINT, Key.REMOTE_DNS, Key.DIRECT_DNS -> {
+                    if (row.key == DnsSettings.ENDPOINT) SectionHeader(stringResource(R.string.dns_screen_resolvers))
+                    DnsResolverRow(row, presets, highlight == row.key) { picker = row.key }
+                }
+
+                else -> Row(row, highlighted = highlight != null && highlight == row.key)
+            }
+        }
+    }
+    LaunchedEffect(highlight) {
+        if (highlight == null) return@LaunchedEffect
+        val index = rows.indexOfFirst { it.key == highlight }
+        if (index >= 0) list.scrollToItem(index)
+        delay(1000)
+        onHighlighted()
+    }
+    if (picker != null) {
+        rows.firstOrNull { it.key == picker }?.let { row ->
+            DnsResolverPicker(row, presets, onDismiss = { picker = null }) { change(row, it) }
+        }
+    }
+}

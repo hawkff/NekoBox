@@ -1,0 +1,304 @@
+package xyz.nekobyte.nekobox.dns
+
+import android.net.Network
+import android.net.Uri
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
+import libcore.Libcore
+import org.json.JSONArray
+import org.json.JSONObject
+import xyz.nekobyte.nekobox.Key
+import xyz.nekobyte.nekobox.R
+import xyz.nekobyte.nekobox.database.DataStore
+import xyz.nekobyte.nekobox.ktx.app
+import java.io.File
+import java.io.IOException
+import java.io.InputStream
+import java.io.RandomAccessFile
+import java.net.URI
+import java.security.MessageDigest
+import java.util.UUID
+
+internal data class DnsSource(
+    val id: String,
+    val name: String,
+    val url: String,
+    val enabled: Boolean,
+    val accepted: Int,
+    val ignored: Int,
+    val updatedAt: Long,
+    internal val bytes: Long = 0,
+    internal val digest: String = "",
+    internal val previous: String? = null,
+    internal val etag: String? = null,
+    internal val lastModified: String? = null,
+) {
+    override fun toString() = "DnsSource($id)"
+}
+
+private const val MAX_SOURCES = 12
+internal const val MAX_INPUT = 24L * 1024 * 1024
+private const val MAX_TOTAL = 48L * 1024 * 1024
+private val digestPattern = Regex("[0-9a-f]{64}")
+
+internal class SourceFailure(val resource: Int) : IOException(app.getString(resource))
+
+private fun String?.validator(limit: Int) = this?.takeIf { it.length in 1..limit && it.all { c -> c in ' '..'~' } }
+
+private fun checkUrl(url: String) {
+    val uri = if (url.length > 4096) null else runCatching { URI(url) }.getOrNull()
+    if (uri == null || !uri.scheme.equals("https", true) || uri.host.isNullOrEmpty() ||
+        uri.rawUserInfo != null || uri.rawFragment != null || (uri.port != -1 && uri.port !in 1..65535)
+    ) {
+        throw SourceFailure(R.string.dns_sources_https)
+    }
+}
+
+private fun decode(raw: String?): List<DnsSource> {
+    if (raw.isNullOrEmpty()) return emptyList()
+    val array = JSONArray(raw)
+    require(array.length() <= MAX_SOURCES)
+    val ids = mutableSetOf<String>()
+    return List(array.length()) { index ->
+        val json = array.getJSONObject(index)
+        val id = json.getString("id")
+        require(UUID.fromString(id).toString() == id && ids.add(id))
+        DnsSource(
+            id, json.getString("name"), json.getString("url"), json.getBoolean("enabled"),
+            json.getInt("accepted"), json.getInt("ignored"), json.getLong("updatedAt"),
+            json.getLong("bytes").also { require(it in 1..MAX_TOTAL) },
+            json.getString("digest").also { require(digestPattern.matches(it)) },
+            json.optString("previous").takeIf(digestPattern::matches),
+            json.optString("etag").validator(1024), json.optString("lastModified").validator(128),
+        )
+    }
+}
+
+private fun encode(sources: List<DnsSource>): String {
+    if (sources.size > MAX_SOURCES || sources.sumOf { it.bytes } > MAX_TOTAL) throw SourceFailure(R.string.dns_sources_limit)
+    val array = JSONArray()
+    for (s in sources) {
+        array.put(
+            JSONObject().put("id", s.id).put("name", s.name).put("url", s.url).put("enabled", s.enabled)
+                .put("accepted", s.accepted).put("ignored", s.ignored).put("updatedAt", s.updatedAt)
+                .put("bytes", s.bytes).put("digest", s.digest).put("previous", s.previous)
+                .put("etag", s.etag).put("lastModified", s.lastModified),
+        )
+    }
+    return array.toString()
+}
+
+private fun File.digest(): String {
+    require(length() in 1..MAX_TOTAL)
+    val hash = MessageDigest.getInstance("SHA-256")
+    inputStream().use { input ->
+        val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
+        while (true) {
+            val count = input.read(buffer)
+            if (count < 0) break
+            hash.update(buffer, 0, count)
+        }
+    }
+    return hash.digest().toHexString()
+}
+
+internal suspend fun copyDnsList(input: InputStream, file: File) {
+    file.outputStream().use { output ->
+        val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
+        var total = 0L
+        while (true) {
+            currentCoroutineContext().ensureActive()
+            val count = input.read(buffer)
+            if (count < 0) break
+            check(count > 0)
+            total += count
+            if (total > MAX_INPUT) throw SourceFailure(R.string.dns_sources_limit)
+            output.write(buffer, 0, count)
+        }
+    }
+}
+
+internal object DnsSources {
+    private val store get() = DataStore.configurationStore
+    private val directory get() = File(app.noBackupFilesDir, "dns-lists")
+    private val imports = Mutex()
+
+    fun policySources(raw: String? = store.getString(DnsSettings.SOURCES)) = decode(raw)
+
+    // A successful 304 changes the timestamp, not the policy the service loaded.
+    fun revision(sources: List<DnsSource>) = sources.filter { it.enabled }.joinToString("|") { "${it.id}:${it.digest}" }
+
+    fun read(): List<DnsSource> = try {
+        policySources()
+    } catch (_: Exception) {
+        emptyList()
+    }
+
+    private fun DnsSource.snapshot(hash: String) = File(directory, "$id-$hash")
+
+    private fun DnsSource.valid(hash: String) = runCatching { snapshot(hash).digest() == hash }.getOrDefault(false)
+
+    // Only the metadata row publishes a version. The service never opens a staging file or waits for a fetch.
+    fun file(id: String): File = file(read().firstOrNull { it.id == id })
+
+    fun file(source: DnsSource?): File {
+        if (source != null) {
+            if (source.valid(source.digest)) return source.snapshot(source.digest)
+            source.previous?.let { if (source.valid(it)) return source.snapshot(it) }
+        }
+        return File(directory, "missing")
+    }
+
+    private suspend fun edit(action: suspend () -> Unit) = withContext(Dispatchers.IO) {
+        try {
+            action()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: SourceFailure) {
+            // A provider can attach a suppressed close failure containing the private URI.
+            throw SourceFailure(e.resource)
+        } catch (_: Exception) {
+            throw SourceFailure(R.string.dns_sources_failed)
+        }
+    }
+
+    private suspend fun commit(old: DnsSource?, next: DnsSource?, apply: Boolean) {
+        currentCoroutineContext().ensureActive()
+        withContext(NonCancellable) {
+            val source = old ?: requireNotNull(next)
+            val saved = store.updateStringDurable(DnsSettings.SOURCES) { raw ->
+                val sources = decode(raw).toMutableList()
+                if (sources.firstOrNull { it.id == source.id } != old) return@updateStringDurable null
+                when {
+                    next == null -> sources.remove(source)
+                    old == null -> sources.add(next)
+                    else -> sources[sources.indexOf(old)] = next
+                }
+                encode(sources)
+            }
+            check(saved)
+            if (apply && DataStore.serviceMode == Key.MODE_VPN && (DnsSettings.local || DnsSettings.enabled)) DnsSettings.changed()
+            if (old?.enabled != next?.enabled && source.url.isNotEmpty()) schedule()
+        }
+    }
+
+    suspend fun addUrl(name: String, url: String) = install(name = name, url = url.trim())
+
+    suspend fun addFile(name: String, uri: Uri) = install(name = name, uri = uri)
+
+    suspend fun refresh(id: String) = install(id = id)
+
+    internal suspend fun refreshScheduled(id: String) = install(id = id, scheduled = true)
+
+    // Only one compiler/download at a time. Disable and remove need not wait for it: commit compares the durable row.
+    internal suspend fun install(
+        id: String? = null,
+        name: String = "",
+        url: String = "",
+        uri: Uri? = null,
+        scheduled: Boolean = false,
+        fetch: suspend (String, File, String?, String?, Network?) -> DnsDownload = ::fetchDnsList,
+        compile: (String, String) -> String = { input, output -> Libcore.compileDnsList(input, output) },
+    ) = edit {
+        imports.withLock {
+            val sources = decode(store.getString(DnsSettings.SOURCES))
+            val old = id?.let { sources.first { it.id == id } }
+            if (old == null && sources.size >= MAX_SOURCES) throw SourceFailure(R.string.dns_sources_limit)
+            val source = old ?: DnsSource(UUID.randomUUID().toString(), name.trim().take(128), url, true, 0, 0, 0)
+            if (scheduled && (!source.enabled || source.url.isEmpty())) return@withLock
+            if (uri == null) checkUrl(source.url) else require(uri.scheme == "content")
+            val vpn = if (scheduled) scheduledDnsNetwork() ?: return@withLock else null
+            directory.mkdirs()
+            prune(sources)
+            val input = File(directory, "input")
+            val output = File(directory, "compiled")
+            try {
+                check(!input.exists() && !output.exists())
+                val valid = old != null && old.valid(old.digest)
+                val download = if (uri != null) {
+                    requireNotNull(app.contentResolver.openAssetFileDescriptor(uri, "r")).use { descriptor ->
+                        val length = descriptor.length
+                        if (length > MAX_INPUT) throw SourceFailure(R.string.dns_sources_limit)
+                        descriptor.createInputStream().use { copyDnsList(it, input) }
+                        check(length < 0 || input.length() == length)
+                    }
+                    null
+                } else {
+                    val validators = old?.takeIf { valid }
+                    fetch(source.url, input, validators?.etag, validators?.lastModified, vpn)
+                }
+                val etag = download?.etag.validator(1024)
+                val modified = download?.lastModified.validator(128)
+                if (download?.notModified == true) {
+                    check(valid && (source.etag != null || source.lastModified != null) && source.valid(source.digest))
+                    commit(old, source.copy(updatedAt = System.currentTimeMillis(), etag = etag ?: source.etag, lastModified = modified ?: source.lastModified), false)
+                    return@withLock
+                }
+                currentCoroutineContext().ensureActive()
+                if (input.length() > MAX_INPUT) throw SourceFailure(R.string.dns_sources_limit)
+                require(input.length() > 0)
+                val result = JSONObject(compile(input.absolutePath, output.absolutePath))
+                currentCoroutineContext().ensureActive()
+                val accepted = result.getInt("accepted")
+                val ignored = result.getInt("ignored")
+                if (accepted <= 0 || ignored < 0 || accepted * 2L < source.accepted) throw SourceFailure(R.string.dns_sources_depleted)
+                val digest = output.digest()
+                val changed = !valid || digest != source.digest
+                val next = source.copy(
+                    accepted = accepted,
+                    ignored = ignored,
+                    updatedAt = System.currentTimeMillis(),
+                    bytes = maxOf(input.length(), output.length()),
+                    digest = digest,
+                    previous = if (valid && changed) source.digest else source.previous?.takeUnless { it == digest },
+                    etag = etag,
+                    lastModified = modified,
+                )
+                if (changed) {
+                    RandomAccessFile(output, "rw").use { it.fd.sync() }
+                    check(output.renameTo(next.snapshot(digest)))
+                }
+                try {
+                    commit(old, next, changed && next.enabled)
+                } finally {
+                    if (changed) prune(decode(store.getString(DnsSettings.SOURCES)))
+                }
+            } finally {
+                input.delete()
+                output.delete()
+            }
+        }
+    }
+
+    // Called only under the import lock, including after an interrupted publish on the next import.
+    private fun prune(sources: List<DnsSource>) {
+        val live = sources.flatMap { source -> listOfNotNull(source.digest, source.previous).map { source.snapshot(it).name } }.toSet()
+        directory.listFiles()?.forEach { if (it.name !in live) it.delete() }
+    }
+
+    suspend fun setEnabled(id: String, enabled: Boolean) = edit {
+        val source = read().first { it.id == id }
+        if (source.enabled != enabled) {
+            if (enabled) check(file(id).isFile)
+            commit(source, source.copy(enabled = enabled), true)
+        }
+    }
+
+    suspend fun remove(id: String) = edit {
+        val source = read().first { it.id == id }
+        commit(source, null, source.enabled)
+        source.snapshot(source.digest).delete()
+        source.previous?.let { source.snapshot(it).delete() }
+    }
+
+    fun schedule() {
+        if (store.getString(DnsSettings.SOURCES) == null) return
+        DnsListUpdateWorker.schedule(read().any { it.enabled && it.url.isNotEmpty() })
+    }
+}

@@ -1,0 +1,8 @@
+<resources>
+    <string name="dns_service_only">DNS only · Direct traffic</string>
+    <string name="dns_service_full">Full local tunnel · Direct traffic</string>
+    <string name="dns_service_profile">VPN + DNS filtering · %1$s</string>
+    <string name="dns_service_direct">DNS filtered. Your IP address is not hidden.</string>
+    <string name="dns_service_invalid">Cannot start DNS filtering. Check the mode, encrypted resolver, and VPN protection settings.</string>
+    <string name="dns_service_blocking">DNS only · Waiting to retry. DNS is blocked, other traffic goes directly.</string>
+</resources>

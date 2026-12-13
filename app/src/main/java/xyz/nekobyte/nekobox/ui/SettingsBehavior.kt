@@ -51,6 +51,7 @@ import xyz.nekobyte.nekobox.bg.LocationTurnOffReceiver
 import xyz.nekobyte.nekobox.bg.NetworkAutomation
 import xyz.nekobyte.nekobox.bg.parseMockCoordinates
 import xyz.nekobyte.nekobox.database.DataStore
+import xyz.nekobyte.nekobox.dns.DnsSettings
 import xyz.nekobyte.nekobox.ktx.Logs
 import xyz.nekobyte.nekobox.ktx.app
 import xyz.nekobyte.nekobox.ktx.onMainDispatcher
@@ -110,6 +111,7 @@ private val RELOADS = setOf(
     Key.TUN_IMPLEMENTATION, Key.MTU, Key.ACQUIRE_WAKE_LOCK, Key.WEBRTC_LEAK_PROTECTION, Key.GPS_COORDINATES, Key.GPS_LOOKUP_URL,
     Key.BYPASS_LAN, Key.BYPASS_LAN_IN_CORE, Key.TRAFFIC_SNIFFING, Key.RESOLVE_DESTINATION, Key.IPV6_MODE,
     Key.REMOTE_DNS, Key.DIRECT_DNS, Key.ENABLE_DNS_ROUTING, Key.ENABLE_FAKEDNS, Key.DNS_HOSTS,
+    "domain_strategy_for_remote", "domain_strategy_for_direct", "domain_strategy_for_server",
     Key.MIXED_PORT, Key.APPEND_HTTP_PROXY, Key.HTTP_PROXY_BYPASS, Key.ALLOW_ACCESS,
     Key.GLOBAL_ALLOW_INSECURE, Key.ENABLE_TLS_FRAGMENT,
     Key.PROFILE_TRAFFIC_STATISTICS, Key.SPEED_INTERVAL, Key.SHOW_DIRECT_SPEED,
@@ -585,6 +587,16 @@ internal class SettingsBehavior(private val fragment: Fragment) {
         val inEffect = if (item.kind == SettingKind.CHOICE || item.kind == SettingKind.MTU) store.getString(key) ?: settingValue(item) else store.getString(key)
         if (value is String && value == inEffect) return
         when {
+            key == Key.SERVICE_MODE -> runOnDefaultDispatcher {
+                val saved = runCatching { DnsSettings.selectServiceMode(value as String) }.getOrDefault(false)
+                onMainDispatcher {
+                    if (saved && DataStore.serviceState.started) NekoBox.stopService()
+                    if (!saved && fragment.isAdded) message(R.string.dns_mode_service_locked)
+                }
+            }
+
+            key == Key.KILL_SWITCH && value == true && !DnsSettings.canEnableKillSwitch -> message(R.string.dns_mode_protection_locked)
+
             key == Key.GPS_SPOOFING && value == true -> askToSpoof()
 
             key == Key.APPEND_HTTP_PROXY && value == true -> MaterialAlertDialogBuilder(context)
@@ -636,8 +648,6 @@ internal class SettingsBehavior(private val fragment: Fragment) {
             Key.APP_LANGUAGE -> AppLocale.apply(value as String)
 
             Key.HIDE_FROM_RECENT_APPS -> (fragment.activity as? MainActivity)?.applyHideFromRecentApps(value as Boolean)
-
-            Key.SERVICE_MODE -> if (DataStore.serviceState.started) NekoBox.stopService()
 
             Key.NETWORK_AUTOMATION -> {
                 NetworkAutomation.onSwitched(context.applicationContext, value as Boolean)

@@ -57,6 +57,7 @@ import androidx.compose.material3.TextFieldDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -118,6 +119,7 @@ import xyz.nekobyte.nekobox.Protocols.getProtocolColor
 import xyz.nekobyte.nekobox.R
 import xyz.nekobyte.nekobox.aidl.TrafficData
 import xyz.nekobyte.nekobox.bg.BaseService
+import xyz.nekobyte.nekobox.bg.localTitle
 import xyz.nekobyte.nekobox.bg.proto.LeaseBusyException
 import xyz.nekobyte.nekobox.bg.proto.UrlTest
 import xyz.nekobyte.nekobox.bg.updateBannerShown
@@ -131,6 +133,8 @@ import xyz.nekobyte.nekobox.database.ProxyGroup
 import xyz.nekobyte.nekobox.database.preference.OnPreferenceDataStoreChangeListener
 import xyz.nekobyte.nekobox.database.preference.RoomPreferenceDataStore
 import xyz.nekobyte.nekobox.databinding.LayoutPasteProxiesBinding
+import xyz.nekobyte.nekobox.dns.DnsMode
+import xyz.nekobyte.nekobox.dns.DnsSettings
 import xyz.nekobyte.nekobox.fmt.AbstractBean
 import xyz.nekobyte.nekobox.fmt.ProxyLines
 import xyz.nekobyte.nekobox.fmt.internal.ChainBean
@@ -389,7 +393,7 @@ open class ConfigurationFragment @JvmOverloads constructor(
 
     private fun syncProfileState() {
         val selectedProfile = selectedItem?.id ?: DataStore.selectedProxy
-        val currentProfile = DataStore.currentProfile
+        val currentProfile = if (DnsSettings.local) 0L else DataStore.currentProfile
         val serviceStarted = DataStore.serviceState.started
         val connecting = DataStore.serviceState == BaseService.State.Connecting
         if (
@@ -429,7 +433,7 @@ open class ConfigurationFragment @JvmOverloads constructor(
      * Whether the service is connecting to [profileId] right now: it starts the selected profile, and names it
      * current once up. A picker's selection is its own choice, so a picker shows no connection.
      */
-    override fun isConnectingProfile(profileId: Long) = !select && connectingSnapshot && selectedProfileSnapshot == profileId
+    override fun isConnectingProfile(profileId: Long) = !select && !DnsSettings.local && connectingSnapshot && selectedProfileSnapshot == profileId
 
     /** The page of the tab on screen, once composed. */
     internal fun currentPage(): ProfilePage? = openTab()?.let { pages[it.id] }
@@ -546,6 +550,8 @@ open class ConfigurationFragment @JvmOverloads constructor(
     @Composable
     override fun Screen(bottomRoom: Dp) {
         val searching = search.query != null
+        val dnsMode by remember { DataStore.configurationStore.flow(DnsSettings.MODE) { DnsSettings.mode } }.collectAsState(DnsSettings.mode)
+        val local = dnsMode != DnsMode.PROFILE && !select
         ScreenBackHandler(searching) { closeSearch() }
         val pager = rememberPagerState(tabs.indexOfFirst { it.id == openGroupId }.coerceAtLeast(0)) { tabs.size }
         LaunchedEffect(tabRequest) { tabRequest?.let { pager.scrollToPage(it.index) } }
@@ -566,7 +572,20 @@ open class ConfigurationFragment @JvmOverloads constructor(
                     HomeMenu(glass)
                 }
             },
-            pinned = if (searching || tabs.isEmpty()) null else ({ glass -> Pinned(pager.currentPage, glass) }),
+            pinned = if (local) {
+                { glass ->
+                    Column {
+                        TextButton({ (activity as? MainActivity)?.show(Destination.Dns) }, Modifier.fillMaxWidth()) {
+                            Text(dnsMode.localTitle())
+                        }
+                        if (!searching && tabs.isNotEmpty()) Pinned(pager.currentPage, glass)
+                    }
+                }
+            } else if (searching || tabs.isEmpty()) {
+                null
+            } else {
+                ({ glass -> Pinned(pager.currentPage, glass) })
+            },
             liveGlass = !select,
         ) { padding ->
             val results = searchResults
@@ -1511,6 +1530,7 @@ open class ConfigurationFragment @JvmOverloads constructor(
     // Selects the profile, and connects with [connect]; one that can't be the selected profile (Tailcat) is never written.
     private fun selectProfile(profileId: Long, connect: Boolean = false) {
         val profile = profileById(profileId) ?: return
+        if (DnsSettings.local) return snackbar(R.string.dns_mode_return).show()
         if (!profile.isSelectable()) return snackbar(R.string.tailcat_not_selectable).show()
         runOnDefaultDispatcher {
             if (DataStore.serviceState.canStop && runningGroupSelectsAutomatically(profile.groupId)) {
@@ -1957,7 +1977,7 @@ open class ConfigurationFragment @JvmOverloads constructor(
 
     // A new route for the running profile's group applies at once.
     private suspend fun reloadIfRunningIn(groupId: Long) {
-        if (!DataStore.serviceState.canStop) return
+        if (DnsSettings.local || !DataStore.serviceState.canStop) return
         if (ProfileDatabase.proxyDao.getById(DataStore.selectedProxy)?.groupId == groupId) NekoBox.reloadService()
     }
 

@@ -1,0 +1,37 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="dns_screen_mode">Режим DNS</string>
+    <string name="dns_screen_mode_options">Профиль, только DNS или полный локальный туннель</string>
+    <string name="dns_screen_filter">Фильтрация DNS</string>
+    <string name="dns_screen_filter_options">Блокировка рекламы, списки, правила и исключения для приложений</string>
+    <string name="dns_screen_history">Статистика и история DNS</string>
+    <string name="dns_screen_history_options">Счётчики запросов и локальный журнал</string>
+    <string name="dns_screen_resolvers">Серверы DNS</string>
+    <string name="dns_screen_standalone">Автономный DNS</string>
+    <string name="dns_screen_standalone_hint">Зашифрованный DNS без прокси для обоих локальных режимов.</string>
+    <string name="dns_screen_remote_hint">По умолчанию для профиля. Запросы идут через выбранный прокси.</string>
+    <string name="dns_screen_direct_hint">Запросы профиля в обход прокси, в том числе для имён серверов.</string>
+    <string name="dns_screen_advanced">Дополнительные настройки DNS профиля</string>
+    <string name="dns_screen_system">Системный DNS · Запросы идут в обход прокси.</string>
+    <string name="dns_screen_choose">Выберите сервер</string>
+    <string name="dns_screen_search">Поиск серверов</string>
+    <string name="dns_screen_general">Основные провайдеры</string>
+    <string name="dns_screen_control_d">Control D</string>
+    <string name="dns_screen_community">Списки сообщества на серверах Control D</string>
+    <string name="dns_screen_no_results">Ничего не найдено. Попробуйте другое имя или адрес.</string>
+    <string name="dns_screen_custom">Свой сервер</string>
+    <string name="dns_screen_use_provider">Выбрать %1$s?</string>
+    <string name="dns_screen_use">Выбрать</string>
+    <string name="dns_screen_hosted">Сервер видит запрошенные имена и может их блокировать. Локальные исключения не отменяют его фильтры. Списки не устанавливаются.</string>
+    <string name="dns_screen_connect_ip">Адрес подключения: %1$s</string>
+    <string name="dns_screen_first_only">Изменится только первый сервер. Остальные строки сохранятся.</string>
+    <string name="dns_screen_servers">Серверы DNS</string>
+    <string name="dns_screen_servers_hint">По одному в строке. Используется первый сервер. Форматы: https://, tls://, quic://, h3://, tcp://, udp://, хост[:порт] или local. TCP, UDP и адреса без схемы не шифруются. С local запросы идут через системный DNS в обход прокси.</string>
+    <string name="dns_screen_missing">Укажите хотя бы один сервер.</string>
+    <string name="dns_screen_invalid_line">Проверьте адрес и порт в строке %1$d.</string>
+    <string name="dns_screen_url">Адрес защищённого DNS</string>
+    <string name="dns_screen_url_hint">Для DNS через HTTPS укажите https://, для DNS через TLS укажите tls://.</string>
+    <string name="dns_screen_bootstrap">IP для подключения</string>
+    <string name="dns_screen_bootstrap_hint">Один адрес IPv4 или IPv6 этого сервера. Сверьте его с данными провайдера.</string>
+    <string name="dns_screen_invalid_endpoint">Проверьте адрес защищённого DNS и IP для подключения.</string>
+</resources>

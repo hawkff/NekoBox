@@ -19,6 +19,7 @@ import xyz.nekobyte.nekobox.bg.NetworkAutomation
 import xyz.nekobyte.nekobox.bg.proto.ConnectionTestFailure
 import xyz.nekobyte.nekobox.bg.proto.UrlTest
 import xyz.nekobyte.nekobox.database.*
+import xyz.nekobyte.nekobox.dns.DnsSettings
 import xyz.nekobyte.nekobox.fmt.AbstractBean
 import xyz.nekobyte.nekobox.fmt.KryoConverters
 import xyz.nekobyte.nekobox.fmt.hysteria.isHysteria1
@@ -152,8 +153,9 @@ internal class AppApi(
         command("app.status", "Read application and VPN state without changing it") {
             JSONObject().put("package", context.packageName).put("version", BuildConfig.VERSION_NAME)
                 .put("apiVersion", 1).put("debug", BuildConfig.DEBUG).put("serviceState", runtime.serviceState().name)
-                .put("selectedProfileId", DataStore.selectedProxy).put("currentProfileId", DataStore.currentProfile)
+                .put("selectedProfileId", DataStore.selectedProxy).put("currentProfileId", if (DnsSettings.local) 0L else DataStore.currentProfile)
                 .put("serviceMode", DataStore.serviceMode).put("busy", runtime.busy)
+                .put("dnsMode", DnsSettings.mode.name).put("dnsFiltering", DnsSettings.local || (DataStore.serviceMode == Key.MODE_VPN && DnsSettings.enabled))
                 .put("lastError", runtime.lastError ?: JSONObject.NULL)
         }
         command("permissions.get", "Report Android permissions and unattended-start blockers") { permissions() }
@@ -503,6 +505,7 @@ internal class AppApi(
             val profile = profile(it.positiveId())
             requireApi(profile.canBuild(), "Archived profiles cannot run")
             requireSelectable(profile)
+            requireApi(!it.flag("apply") || !DnsSettings.local, "Select profile mode in DNS first")
             val old = DataStore.selectedProxy
             DataStore.selectedProxy = profile.id
             DataStore.configurationStore.awaitWrites()
@@ -697,6 +700,14 @@ internal class AppApi(
     private fun serviceCommands() {
         command("service.start", "Start the selected or specified profile if Android permits unattended start", optional = "id") {
             requireStopped()
+            if (DnsSettings.local) {
+                requireApi(!it.has("id"), "A local DNS session does not use a profile")
+                val mode = DnsSettings.mode
+                NetworkAutomation.unattendedStartBlocked()?.let { blocked -> reject("permission_required", blocked.name) }
+                DataStore.configurationStore.awaitWrites()
+                withContext(Dispatchers.Main) { NekoBox.startLocalService(mode) }
+                return@command JSONObject().put("accepted", true)
+            }
             val profile = profile(if (it.has("id")) it.positiveId() else DataStore.selectedProxy)
             requireApi(profile.canBuild(), "Archived profiles cannot run")
             requireSelectable(profile)
@@ -723,7 +734,8 @@ internal class AppApi(
                 -1L
             }
             DataStore.configurationStore.awaitWrites()
-            withContext(Dispatchers.Main) { NekoBox.reloadService(id) }
+            requireApi(!DnsSettings.local || id < 0, "A local DNS session does not use a profile")
+            withContext(Dispatchers.Main) { if (id < 0) NekoBox.reloadService() else NekoBox.reloadService(id) }
             JSONObject().put("accepted", true)
         }
         command("service.traffic", "Read the latest traffic sample") { runtime.latestSpeed() }

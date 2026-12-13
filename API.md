@@ -121,7 +121,20 @@ Profile and group deletion requires `confirm: true` and a stopped service. The A
 
 ### Service and protocol diagnostics
 
-`service.start` accepts an optional profile `id`. `profiles.select` changes the saved selection; `apply: true` also switches a running service. `service.reload` applies saved configuration. Start, stop and reload return acceptance, not completion. Poll `app.status.serviceState`. `Idle` means the service connection is not ready; wait for a known state before starting the service or issuing operations that require it to be stopped.
+`app.status.dnsMode` is `PROFILE`, `DNS_ONLY` or `FULL_LOCAL`. The latter two
+run without a proxy and send ordinary traffic directly. Check this field
+before starting the service. `dnsFiltering` reports the saved setting, not a
+live check. A local session has no current profile. `selectedProfileId` stays
+available for the next profile connection.
+
+In profile mode, `service.start` accepts an optional profile `id`.
+`profiles.select` changes the saved selection. Use `apply: true` to switch the
+running profile. In local modes, omit `id` from `service.start` and
+`service.reload`. The API cannot switch DNS modes, accept a kill switch
+exception or read query history.
+
+Start, stop and reload return acceptance, not completion. Poll
+`app.status.serviceState`. Wait for a known state if it returns `Idle`.
 
 Use `service.test` for the running configuration, and `profiles.test` for a saved profile through the app's existing isolated probe implementation. Both return jobs. `service.traffic` reports the latest traffic sample; it is empty before the first sample and while the service is not connected.
 
@@ -147,8 +160,9 @@ Use `automation.set` to replace the network-rule list. Each rule has `kind`, `ac
 names. `backup` opens the Backup screen. `diagnostics` opens Diagnostics, as
 `tools` still does. `connections` and `logs` open screens inside Diagnostics, so
 Back returns to it. `routes` opens the rules in Routing, a drawer destination.
-`routing` opens Routing profiles. Launch the main activity first if the API
-reports `ui_unavailable`. Screen navigation never opens a browser.
+`routing` opens Routing profiles. `dns` opens the DNS screen. Launch the main
+activity first if the API reports `ui_unavailable`. Screen navigation never
+opens a browser.
 
 ### Rule sets, backups and external services
 

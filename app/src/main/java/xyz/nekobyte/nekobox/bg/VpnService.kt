@@ -5,14 +5,20 @@ import android.annotation.SuppressLint
 import android.app.Service
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.net.Network
+import android.net.NetworkCapabilities
 import android.net.ProxyInfo
 import android.os.Build
 import android.os.ParcelFileDescriptor
 import android.os.PowerManager
+import android.system.OsConstants
+import android.widget.Toast
 import libcore.Libcore
 import xyz.nekobyte.nekobox.*
 import xyz.nekobyte.nekobox.database.DataStore
+import xyz.nekobyte.nekobox.dns.DnsMode
 import xyz.nekobyte.nekobox.fmt.LOCALHOST
+import xyz.nekobyte.nekobox.fmt.StandaloneDnsConfig
 import xyz.nekobyte.nekobox.fmt.hysteria.HysteriaBean
 import xyz.nekobyte.nekobox.ktx.*
 import xyz.nekobyte.nekobox.ui.VpnRequestActivity
@@ -68,6 +74,7 @@ class VpnService :
             } else {
                 conn?.close()
                 conn = null
+                localNetwork = null
             }
         }
     }
@@ -85,7 +92,7 @@ class VpnService :
     // holds traffic until startVpn replaces it. The core's own sockets are protected and still reach
     // the server. A start that fails keeps it as the kill switch hold; a stop closes it.
     override fun blockWhileConnecting() {
-        if (!DataStore.killSwitch || conn != null) return
+        if (conn != null || (data.dns.mode != DnsMode.DNS_ONLY && !DataStore.killSwitch)) return
         conn = runCatching { tunBuilder(needBypassRootUid = false).establish() }
             .onFailure { Logs.w("kill switch could not establish a bare tun", it) }
             .getOrNull()
@@ -94,6 +101,7 @@ class VpnService :
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         // Before Android's VPN preparation, which can take over another app's VPN, and before asking for consent.
         if (refusesStart(intent)) return Service.START_NOT_STICKY
+        if (data.state != BaseService.State.Stopped) return Service.START_NOT_STICKY
         if (DataStore.serviceMode == Key.MODE_VPN) {
             // Only NekoBox.startService marks a manual start. Any other start, by network
             // automation, at boot, this service's own restart or Android starting its always-on
@@ -101,13 +109,15 @@ class VpnService :
             val unattended = intent?.getBooleanExtra(Action.EXTRA_AUTOMATED, true) != false
             // Before Android is asked whose the VPN is: see BaseService.Data.revokes.
             data.startSaw = data.revokes.get()
+            val local = intent.requestedDnsMode() != DnsMode.PROFILE
             when {
-                // A running service ignores a further start.
-                unattended && data.state != BaseService.State.Stopped -> return super<BaseService.Interface>.onStartCommand(intent, flags, startId)
+                local && !data.stopGate.holdTun && NetworkAutomation.otherVpnActive() -> refuseLocalStart()
 
                 unattended && takesOverAnotherVpn(intent) -> refuseUnattendedStart(NetworkAutomation.Blocked.OTHER_VPN)
 
                 prepare(this) == null -> return super<BaseService.Interface>.onStartCommand(intent, flags, startId)
+
+                local -> refuseLocalStart()
 
                 unattended -> refuseUnattendedStart(NetworkAutomation.Blocked.VPN_PERMISSION)
 
@@ -123,8 +133,14 @@ class VpnService :
                 }
             }
         }
+        data.restarting = false
         stopRunner()
         return Service.START_NOT_STICKY
+    }
+
+    private fun refuseLocalStart() {
+        Toast.makeText(this, R.string.dns_service_invalid, Toast.LENGTH_LONG).show()
+        answerForegroundDemand()
     }
 
     /**
@@ -181,7 +197,10 @@ class VpnService :
 //        Logs.d(tunOptionsJson)
 //        Logs.d(tunPlatformOptionsJson)
 //        val tunOptions = JSONObject(tunOptionsJson)
-        val needBypassRootUid = data.proxy!!.config.trafficMap.values.any {
+        if (data.dns.local) {
+            check(data.dns.localBox != null && !data.revoked && acceptsMode(data.dns.mode))
+        }
+        val needBypassRootUid = !data.dns.local && checkNotNull(data.proxy).config.trafficMap.values.any {
             it[0].hysteriaBean?.protocol == HysteriaBean.PROTOCOL_FAKETCP
         }
         val previous = conn
@@ -193,6 +212,7 @@ class VpnService :
     }
 
     private fun tunBuilder(needBypassRootUid: Boolean): Builder {
+        if (data.dns.local) return localTunBuilder(data.dns.mode)
         val builder = Builder().setConfigureIntent(NekoBox.configureIntent(this))
             .setSession(getString(R.string.app_name))
             .setMtu(DataStore.mtu)
@@ -325,6 +345,23 @@ class VpnService :
         return builder
     }
 
+    private fun localTunBuilder(mode: DnsMode) = Builder().apply {
+        setConfigureIntent(NekoBox.configureIntent(this@VpnService))
+        setSession(mode.localTitle())
+        setMtu(StandaloneDnsConfig.MTU)
+        addAddress(StandaloneDnsConfig.CLIENT4, 32)
+        addAddress(StandaloneDnsConfig.CLIENT6, 128)
+        addDnsServer(StandaloneDnsConfig.SERVER4)
+        addDnsServer(StandaloneDnsConfig.SERVER6)
+        StandaloneDnsConfig.routes(mode).forEach { (address, prefix) -> addRoute(address, prefix) }
+        if (mode == DnsMode.DNS_ONLY) {
+            allowFamily(OsConstants.AF_INET)
+            allowFamily(OsConstants.AF_INET6)
+        }
+        updateUnderlyingNetwork(this)
+        if (Build.VERSION.SDK_INT >= 29) setMetered(DataStore.meteredNetwork)
+    }
+
     // Build a validated exclusion list for the system HTTP proxy. Entries are
     // Android ProxyInfo host/suffix patterns (NOT CIDRs), one per line (commas
     // also accepted). Each entry is validated individually so a single bad
@@ -357,8 +394,24 @@ class VpnService :
         return true
     }
 
+    @Volatile internal var localNetwork: Network? = null
+        private set
+
+    internal fun updateLocalNetwork(network: Network?) {
+        val physical = network?.takeIf {
+            NekoBox.connectivity.getNetworkCapabilities(it)?.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN) == true
+        }
+        val previous = localNetwork
+        if (previous == physical) return
+        localNetwork = physical
+        if (conn != null) setUnderlyingNetworks(physical?.let { arrayOf(it) } ?: emptyArray())
+        // The resolver pools TLS connections. Rebuild them and their cache even on a handoff
+        // that keeps the same interface name. No sockets can be opened while offline.
+        if (previous != null && data.state == BaseService.State.Connected) reload()
+    }
+
     fun updateUnderlyingNetwork(builder: Builder? = null) {
-        NekoBox.underlyingNetwork?.let { network ->
+        (if (data.dns.local) localNetwork else NekoBox.underlyingNetwork)?.let { network ->
             builder?.setUnderlyingNetworks(arrayOf(network))
                 ?: setUnderlyingNetworks(arrayOf(network))
         }
@@ -370,12 +423,15 @@ class VpnService :
         // At once: the tunnel is the other app's from here on, while this service takes its time to stop.
         data.revokes.incrementAndGet()
         runOnMainDispatcher {
-            NetworkAutomation.onUserStop(this@VpnService)
+            if (!data.dns.local) NetworkAutomation.onUserStop(this@VpnService)
             stopRunner()
         }
     }
 
     override fun onDestroy() {
+        if ((data.dns.local || data.dns.filtered) && (data.state.canStop || data.restarting || data.stopGate.pendingRestart)) {
+            stopRunner()
+        }
         data.locationSpoofing?.stop()
         DataStore.vpnService = null
         conn?.close()

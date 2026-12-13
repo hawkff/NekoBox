@@ -141,11 +141,12 @@ class ServiceNotification(
 
     // Guarded by buildLock: the last speed line, and one line per Tailcat profile that does not serve its apps.
     private var speedText: String? = null
+    private var dnsText: String? = null
     private var tailcatLines: List<String> = emptyList()
 
     // The Tailcat lines lead: the collapsed notification shows only the first line.
     private fun applyText(builder: NotificationCompat.Builder) {
-        val lines = tailcatLines + listOfNotNull(speedText)
+        val lines = tailcatLines + listOfNotNull(dnsText, speedText)
         builder.setContentText(lines.firstOrNull())
         builder.setStyle(if (lines.size > 1 || (showDirectSpeed && speedText != null)) NotificationCompat.BigTextStyle().bigText(lines.joinToString("\n")) else null)
     }
@@ -158,9 +159,22 @@ class ServiceNotification(
         update()
     }
 
+    suspend fun postDnsConnected(title: String) {
+        useBuilder {
+            it.setContentTitle(title)
+            if (service.data.dns.local) dnsText = app.getString(R.string.dns_service_direct)
+            applyText(it)
+        }
+        update()
+    }
+
     suspend fun postNotificationTitle(newTitle: String) {
         useBuilder {
             it.setContentTitle(newTitle)
+            if (dnsText != null) {
+                dnsText = null
+                applyText(it)
+            }
         }
         update()
     }
@@ -231,6 +245,7 @@ class ServiceNotification(
                 ),
             ).setShowsUserInterface(false).build()
             it.addAction(closeAction)
+            if (service.data.dns.local) return@useBuilder
 
             val switchAction = NotificationCompat.Action.Builder(
                 0,

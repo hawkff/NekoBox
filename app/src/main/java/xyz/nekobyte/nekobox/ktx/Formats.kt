@@ -159,6 +159,8 @@ internal fun decodeEscapedQuerySeparators(line: String): String {
 }
 
 private fun decodeLinkQuery(link: String): String {
+    val schemeSeparator = link.indexOf("://")
+    if (schemeSeparator < 0) return link
     val out = StringBuilder(link.length)
     var inQuery = false
     var inFragment = false
@@ -172,7 +174,7 @@ private fun decodeLinkQuery(link: String): String {
             }
 
             // Text before the first link of a line has no query.
-            char == '?' && !inQuery && !inFragment -> inQuery = link.substring(0, index).contains("://")
+            char == '?' && index > schemeSeparator && !inFragment -> inQuery = true
 
             inQuery && link.startsWith("&amp;", index) -> {
                 out.append('&')
@@ -386,12 +388,6 @@ suspend fun parseProxies(text: String, report: ImportReport? = null): List<Abstr
             link.parseLink(entitiesByLine, lines)
         }
     }
-    // No profile links parsed but we saw an unparsable http(s) URL: treat the whole
-    // input as a subscription link (single-URL paste / file). When profiles WERE found,
-    // the stray URL is ignored so the profiles still import (issue #1128).
-    if (entities.isEmpty() && entitiesByLine.isEmpty()) {
-        subscriptionCandidate?.let { throw SubscriptionFoundException(it) }
-    }
     entities.forEach { it.initializeDefaultValues() }
     entitiesByLine.forEach { it.initializeDefaultValues() }
     val byTokens = entities.size > entitiesByLine.size ||
@@ -401,6 +397,11 @@ suspend fun parseProxies(text: String, report: ImportReport? = null): List<Abstr
         failed += pass.failed
         reasons += pass.reasons
         dropped += pass.dropped
+    }
+    // Keep refusals in the report even when a web URL becomes a subscription candidate.
+    // Ignore stray URLs when any profile imported (issue #1128).
+    if (entities.isEmpty() && entitiesByLine.isEmpty()) {
+        subscriptionCandidate?.let { throw SubscriptionFoundException(it) }
     }
     return if (byTokens) entities else entitiesByLine
 }

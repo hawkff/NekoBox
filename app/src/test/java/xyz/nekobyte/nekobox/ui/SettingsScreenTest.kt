@@ -51,6 +51,9 @@ import xyz.nekobyte.nekobox.R
 import xyz.nekobyte.nekobox.bg.BaseService
 import xyz.nekobyte.nekobox.database.DEFAULT_HTTP_PROXY_BYPASS
 import xyz.nekobyte.nekobox.database.DataStore
+import xyz.nekobyte.nekobox.dns.DnsPresetGroup
+import xyz.nekobyte.nekobox.dns.DnsSettings
+import xyz.nekobyte.nekobox.dns.dnsPresets
 import xyz.nekobyte.nekobox.fmt.ConfigBuilderTestEnv
 import xyz.nekobyte.nekobox.utils.Theme
 import xyz.nekobyte.nekobox.widget.glass.Glass
@@ -321,15 +324,71 @@ class SettingsScreenTest {
         settings(R.string.cag_dns)
         val row = hasText(app.getString(R.string.remote_dns)) and hasClickAction()
         inView(row).performClick()
+        compose.onNode(hasTestTag("dns_resolver_custom")).performClick()
         // A box of several lines, not a single-line field (56 dp).
         val height = compose.onNode(hasSetTextAction()).fetchSemanticsNode().size.height / app.resources.displayMetrics.density
         assertTrue("the editor is $height dp tall", height > 100)
+        compose.onNode(hasSetTextAction()).performTextReplacement("https://dns.example/dns-query\ntls://bad host")
+        compose.onNode(hasText(app.getString(android.R.string.ok)) and hasClickAction()).assertIsNotEnabled()
         compose.onNode(hasSetTextAction()).performTextReplacement(servers)
         compose.onNode(hasText(app.getString(android.R.string.ok)) and hasClickAction()).performClick()
         compose.waitForIdle()
         assertEquals(servers, DataStore.remoteDns)
         inView(row).performClick()
+        compose.onNode(hasTestTag("dns_resolver_custom")).performClick()
         compose.onNode(hasSetTextAction()).assert(SemanticsMatcher.expectValue(SemanticsProperties.EditableText, AnnotatedString(servers)))
+    }
+
+    @Test
+    fun aHostedResolverRequiresConfirmationAndOnlyChangesTheChosenRole() {
+        val old = "# direct\nhttps://direct.example/dns-query\n\ntls://1.1.1.1"
+        DataStore.directDns = old
+        val remote = DataStore.remoteDns
+        val mode = DnsSettings.mode
+        val choice = dnsPresets(app).first { it.group == DnsPresetGroup.COMMUNITY }
+        settings(R.string.cag_dns)
+        inView(hasTestTag("dns_resolver_${Key.DIRECT_DNS}")).performClick()
+        compose.onNode(hasTestTag("dns_resolver_search")).performTextReplacement(choice.endpoint.url)
+        val radio = hasText(choice.name) and SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.RadioButton)
+        fun pick() {
+            compose.onNode(hasTestTag("dns_resolver_choices")).performScrollToNode(radio)
+            compose.onNode(radio).performClick()
+        }
+        pick()
+        compose.onNode(hasText(app.getString(android.R.string.cancel)) and hasClickAction()).performClick()
+        assertEquals(old, DataStore.directDns)
+        pick()
+        compose.onNode(hasText(app.getString(R.string.dns_screen_use)) and hasClickAction()).performClick()
+        assertEquals("# direct\n${choice.endpoint.url}\n\ntls://1.1.1.1", DataStore.directDns)
+        assertEquals(remote, DataStore.remoteDns)
+        assertNull(DnsSettings.endpoint)
+        assertEquals(mode, DnsSettings.mode)
+    }
+
+    @Test
+    fun standaloneSetupRequiresAnEncryptedAddressAndALiteralIpAndDoesNotSwitchModes() {
+        val mode = DnsSettings.mode
+        val remote = DataStore.remoteDns
+        val direct = DataStore.directDns
+        val endpoint = dnsPresets(app).first().endpoint
+        settings(R.string.cag_dns)
+        inView(hasTestTag("dns_resolver_${DnsSettings.ENDPOINT}")).performClick()
+        compose.onNode(hasTestTag("dns_resolver_custom")).performClick()
+        val ok = hasText(app.getString(android.R.string.ok)) and hasClickAction()
+        val address = hasTestTag("dns_resolver_address")
+        val bootstrap = hasTestTag("dns_resolver_bootstrap")
+        compose.onNode(address).performTextReplacement("udp://1.1.1.1")
+        compose.onNode(bootstrap).performTextReplacement(endpoint.bootstrap)
+        compose.onNode(ok).assertIsNotEnabled()
+        compose.onNode(address).performTextReplacement(endpoint.url)
+        compose.onNode(bootstrap).performTextReplacement("bootstrap.example")
+        compose.onNode(ok).assertIsNotEnabled()
+        compose.onNode(bootstrap).performTextReplacement(endpoint.bootstrap)
+        compose.onNode(ok).assertIsEnabled().performClick()
+        assertEquals(endpoint, DnsSettings.endpoint)
+        assertEquals(mode, DnsSettings.mode)
+        assertEquals(remote, DataStore.remoteDns)
+        assertEquals(direct, DataStore.directDns)
     }
 
     /** A recreation, as a theme or night-mode change makes, brings back the open editor with what was typed in it. */

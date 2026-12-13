@@ -1,0 +1,8 @@
+<resources>
+    <string name="dns_service_only">Только DNS · Трафик напрямую</string>
+    <string name="dns_service_full">Локальный туннель · Трафик напрямую</string>
+    <string name="dns_service_profile">VPN + фильтрация DNS · %1$s</string>
+    <string name="dns_service_direct">DNS фильтруется. Ваш IP-адрес не скрыт.</string>
+    <string name="dns_service_invalid">Не удалось запустить фильтрацию DNS. Проверьте режим, защищённый DNS-сервер и настройки защиты VPN.</string>
+    <string name="dns_service_blocking">Только DNS · Ожидание повтора. DNS заблокирован, остальной трафик идёт напрямую.</string>
+</resources>

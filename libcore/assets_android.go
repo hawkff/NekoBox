@@ -11,7 +11,28 @@ import (
 	"strconv"
 
 	"github.com/sagernet/gomobile/asset"
+	"github.com/sagernet/sing-box/option"
 )
+
+// The first preview may run before :bg has unpacked its assets, or a custom
+// geosite database may omit the built-in ad category. Don't overwrite either.
+func bundledAdRules() ([]option.HeadlessRule, error) {
+	dir, err := os.MkdirTemp(filepath.Dir(geoipCacheDir), "dns-baseline-")
+	if err != nil {
+		return nil, err
+	}
+	defer os.RemoveAll(dir)
+	path := filepath.Join(dir, geositeDat)
+	if err = extractArchive(apkAssetPrefixSingBox+geositeDat+".xz", path, Unxz); err != nil {
+		return nil, err
+	}
+	g := new(geosite)
+	if err = g.Open(path); err != nil {
+		return nil, err
+	}
+	defer g.geositeReader.Upstream().(io.Closer).Close()
+	return g.Rules("category-ads-all")
+}
 
 func extractAssets() {
 	// Builds before 2.0.0 unpacked a web dashboard here.

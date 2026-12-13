@@ -283,6 +283,17 @@ class RawUpdaterParseTest {
     }
 
     @Test
+    fun subscriptionCandidate_preservesRefusedNodesInReport() = runTest {
+        val report = ImportReport()
+        val failure = runCatching {
+            RawUpdater.parseContent("https://provider.example/renew\nmieru://example", report = report)
+        }.exceptionOrNull()
+        assertTrue(failure is SubscriptionFoundException)
+        assertEquals(ImportFormat.LINKS, report.format)
+        assertEquals(listOf("mieru"), report.failed)
+    }
+
+    @Test
     fun contentNormalization_preservesByteLimit() {
         assertThrows(ImportTooLargeException::class.java) {
             RawUpdater.readSubscriptionContent("#".repeat(MAX_IMPORT_BYTES.toInt() + 1))
@@ -741,6 +752,13 @@ class RawUpdaterParseTest {
             assertTrue(value, imported("hy2://secret@192.0.2.6:443?sni=a.example&pcs=${query(value)}#h").isEmpty())
         }
         assertEquals(1, imported("hy2://secret@192.0.2.6:443?sni=a.example&pcs=#h").size)
+    }
+
+    @Test
+    fun repeatedQuestionMarksBeforeALinkDoNotStartItsQuery() {
+        val prefix = "?".repeat(65_536) + "a&amp;b"
+        assertEquals(prefix, decodeEscapedQuerySeparators(prefix))
+        assertEquals("${prefix}ss://h?a&b", decodeEscapedQuerySeparators("${prefix}ss://h?a&amp;b"))
     }
 
     @Test

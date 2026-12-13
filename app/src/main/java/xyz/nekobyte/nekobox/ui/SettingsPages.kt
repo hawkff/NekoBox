@@ -17,7 +17,7 @@ internal object SettingsPages {
         "screen_connection" to R.xml.settings_connection,
         "screen_protection" to R.xml.settings_protection,
         "screen_route" to R.xml.settings_route,
-        "screen_dns" to R.xml.settings_dns,
+        DNS_PAGE to R.xml.settings_dns,
         "screen_inbound" to R.xml.settings_inbound,
         "screen_tls" to R.xml.settings_tls,
         "screen_notification" to R.xml.settings_notification,

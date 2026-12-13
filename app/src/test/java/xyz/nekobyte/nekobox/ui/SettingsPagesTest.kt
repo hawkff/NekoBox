@@ -10,6 +10,8 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
 import xyz.nekobyte.nekobox.Key
+import xyz.nekobyte.nekobox.R
+import xyz.nekobyte.nekobox.dns.DnsSettings
 import java.util.Locale
 
 // The search lists a setting only where its page shows it.
@@ -34,6 +36,20 @@ class SettingsPagesTest {
     }
 
     private fun find(query: String, locale: Locale) = matchSettings(readSettingsSearchEntries(RuntimeEnvironment.getApplication()), query, locale).map { it.key ?: it.pageKey }
+
+    @Test
+    @Config(sdk = [35])
+    fun dnsSearchIncludesEveryProfileSettingOnceAndTheNewSectionsWithoutAddingApiKeys() {
+        val context = RuntimeEnvironment.getApplication()
+        val profile = readSettingsSchema(context, R.xml.settings_dns).mapNotNull { it.key }
+        val sections = listOf(DnsSettings.MODE, DnsSettings.ENDPOINT, DnsSettings.ENABLED, DnsSettings.HISTORY)
+        val keys = readSettingsSearchEntries(context).filter { it.pageKey == DNS_PAGE }.mapNotNull { it.key }
+        assertEquals((profile + sections).sorted(), keys.sorted())
+        assertTrue(profile.none { it in sections })
+        assertEquals(Key.REMOTE_DNS, find("remote dns", Locale.ENGLISH).first())
+        assertEquals(DnsSettings.ENDPOINT, find("standalone dns", Locale.ENGLISH).first())
+        assertEquals(DnsSettings.ENABLED, find("dns filtering", Locale.ENGLISH).first())
+    }
 
     // A screen of its own, not a page: found by its row, opened through it.
     @Test

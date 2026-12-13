@@ -1,0 +1,23 @@
+<resources>
+    <string name="dns_history_activity">Запросы DNS</string>
+    <string name="dns_history_counts">Заблокировано запросов: %1$d из %2$d</string>
+    <string name="dns_history_session">Текущий или последний сеанс фильтрации. Счётчики не содержат доменных имён.</string>
+    <string name="dns_history_dropped">Пропущено записей в журнале: %1$d</string>
+    <string name="dns_history_save">Вести журнал DNS</string>
+    <string name="dns_history_privacy">Доменные имена, псевдонимы, приложения и решения фильтра хранятся в зашифрованном виде только на этом устройстве. До 5000 запросов за последние 24 часа. При отключении журнала все записи удаляются.</string>
+    <string name="dns_history_retention">Срок хранения</string>
+    <string name="dns_history_hour">1 час</string>
+    <string name="dns_history_six_hours">6 часов</string>
+    <string name="dns_history_day">24 часа</string>
+    <string name="dns_history_view">Сохранённые запросы</string>
+    <string name="dns_history_empty">Подходящих записей пока нет.</string>
+    <string name="dns_history_blocked_only">Только заблокированные</string>
+    <string name="dns_history_blocked">Заблокировано</string>
+    <string name="dns_history_allowed">Разрешено фильтром</string>
+    <string name="dns_history_unknown">Приложение неизвестно</string>
+    <string name="dns_history_clear">Очистить журнал</string>
+    <string name="dns_history_stop">Отключить и очистить</string>
+    <string name="dns_history_confirm">Удалить все сохранённые запросы? Счётчики сеанса не изменятся.</string>
+    <string name="dns_history_unavailable">Зашифрованный журнал недоступен или не удалось применить изменения. Проверьте свободное место и повторите попытку. Фильтрация не зависит от журнала.</string>
+    <string name="dns_history_error">Ошибка сервера DNS</string>
+</resources>

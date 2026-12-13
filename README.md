@@ -17,6 +17,7 @@
   - [Tailcat](#tailcat)
 - [Subscriptions](#subscriptions)
   - [Provider metadata](#provider-metadata)
+- [DNS filtering](#dns-filtering)
 - [Routing](#routing)
   - [Routing profiles](#routing-profiles)
 - [Leak protection](#leak-protection)
@@ -136,6 +137,43 @@ The app reads these keys from response headers, or from `#key: value` lines at t
 | `routing` | Delivers a routing profile. See [Routing profiles](#routing-profiles). |
 
 Proposed links appear in the group settings. The app starts using one after you accept it. From then on, updates send the subscription's credentials to that link, plus the device ID unless you turned it off.
+
+## DNS filtering
+
+Open **DNS** in the drawer. To keep using your VPN, leave **Selected profile**
+on and turn on **Filter DNS requests**. The built-in ad list works offline,
+even in Global mode. Tap **Apply** to update a running connection.
+
+To filter DNS without a server profile, stop the connection and choose a
+**Standalone DNS** resolver. Both local modes use Android’s VPN slot.
+**Neither hides your IP address.** They leave your selected profile intact.
+
+- **DNS only** captures system DNS. Other traffic goes directly over your
+  network. If the kill switch is on, this mode requires an explicit exception.
+  Android’s Block connections without VPN prevents this choice.
+- **Full local tunnel** routes traffic through the device and intercepts DNS
+  on port 53. Choose this to keep the kill switch during restarts.
+
+A hosted resolver such as Control D applies its own policy. Choosing one
+doesn't install a list. To filter locally, open **Additional lists** and pick
+a file or download a list while connected. Online lists check for updates
+daily on unmetered connections while the VPN is running. Local exceptions
+cannot undo blocks at the resolver or in Routing.
+
+Personal rules match one name (`example.org`) or its subdomains
+(`*.example.org`). Imported lists also accept hosts entries and a subset of
+AdGuard syntax: `||example.org^` matches the domain and its subdomains,
+`@@` makes an exception and `$important` raises priority. Unsupported rules
+are skipped. **Check a domain** previews saved rules without a network request.
+
+App exemptions require Android to identify the app. Unknown callers use the
+global filter. Private DNS, encrypted DNS inside apps, HTTP proxy requests
+and direct IP connections can bypass filtering. FakeDNS answers have no real
+aliases to check.
+
+Query history is off by default. If you enable it, NekoBox encrypts up to
+5,000 entries on this device for 1, 6 or 24 hours. Turn it off to delete
+them. Backups exclude history, local lists, exceptions and mode choices.
 
 ## Routing
 
