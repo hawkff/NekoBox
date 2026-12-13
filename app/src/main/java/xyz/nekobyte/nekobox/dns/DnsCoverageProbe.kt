@@ -19,7 +19,9 @@ import xyz.nekobyte.nekobox.aidl.INekoBoxService
 import xyz.nekobyte.nekobox.bg.BaseService
 import xyz.nekobyte.nekobox.bg.VpnService
 import xyz.nekobyte.nekobox.fmt.StandaloneDnsConfig
+import java.io.ByteArrayOutputStream
 import java.io.DataInputStream
+import java.io.DataOutputStream
 import java.io.EOFException
 import java.security.SecureRandom
 import kotlin.coroutines.resume
@@ -29,7 +31,25 @@ private const val MARKER = "nekobox-filter/1"
 
 internal fun coverageProbeName() = ByteArray(16).also(SecureRandom()::nextBytes).toHexString() + ".probe.nekobox.invalid."
 
-// DnsResolver owns the transaction ID. Match the fresh question and exactly one local TXT answer.
+// The hostname overload accepts only address and HTTPS record types. Supply one absolute TXT question.
+internal fun coverageQuestion(name: String): ByteArray {
+    val bytes = ByteArrayOutputStream()
+    DataOutputStream(bytes).use { out ->
+        out.writeShort(SecureRandom().nextInt(65536))
+        out.writeShort(0x0100)
+        out.writeShort(1)
+        repeat(3) { out.writeShort(0) }
+        for (label in name.split('.')) {
+            out.writeByte(label.length)
+            out.writeBytes(label)
+        }
+        out.writeShort(TXT)
+        out.writeShort(1)
+    }
+    return bytes.toByteArray()
+}
+
+// Match the fresh question and exactly one local TXT answer.
 internal fun coverageAnswer(name: String, answer: ByteArray, rcode: Int): Boolean {
     if (rcode != 0) return false
     val input = DataInputStream(answer.inputStream())
@@ -91,10 +111,8 @@ internal suspend fun checkDnsCoverage(service: INekoBoxService, network: Network
                 continuation.invokeOnCancellation { signal.cancel() }
                 DnsResolver.getInstance().rawQuery(
                     network,
-                    name,
-                    DnsResolver.CLASS_IN,
-                    TXT,
-                    DnsResolver.FLAG_NO_RETRY or DnsResolver.FLAG_NO_CACHE_LOOKUP or DnsResolver.FLAG_NO_CACHE_STORE,
+                    coverageQuestion(name),
+                    DnsResolver.FLAG_NO_CACHE_STORE,
                     Dispatchers.IO.asExecutor(),
                     signal,
                     object : DnsResolver.Callback<ByteArray> {

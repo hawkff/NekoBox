@@ -1,5 +1,6 @@
 package xyz.nekobyte.nekobox.dns
 
+import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
@@ -45,6 +46,9 @@ class DnsCoverageProbeTest {
         assertTrue(name.matches(Regex("[0-9a-f]{32}\\.probe\\.nekobox\\.invalid\\.")))
         assertNotEquals(name, next)
         val reply = answer(name)
+        val question = coverageQuestion(name)
+        assertArrayEquals(byteArrayOf(1, 0, 0, 1, 0, 0, 0, 0, 0, 0), question.copyOfRange(2, 12))
+        assertArrayEquals(reply.copyOfRange(12, reply.size - 13 - "nekobox-filter/1".length), question.copyOfRange(12, question.size))
         assertTrue(coverageAnswer(name, reply, 0))
         assertTrue(coverageAnswer(name, answer(name, compressed = false), 0))
         assertFalse(coverageAnswer(next, reply, 0))
