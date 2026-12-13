@@ -221,7 +221,7 @@ internal class SettingsBehavior(private val fragment: Fragment) {
      * into view and flashes for a second, then [onHighlighted] runs; one hidden here, as one this Android lacks, is skipped.
      */
     @Composable
-    fun Page(key: String, highlight: String?, padding: PaddingValues, onHighlighted: () -> Unit) {
+    fun Page(key: String, highlight: String?, padding: PaddingValues, onHighlighted: () -> Unit, content: (@Composable () -> Unit)? = null) {
         val context = LocalContext.current
         val items = remember(key) {
             val unavailable = SettingsPages.unavailableKeys()
@@ -232,12 +232,13 @@ internal class SettingsBehavior(private val fragment: Fragment) {
         var flashing by remember { mutableStateOf<String?>(null) }
         // Keyed, so a row that shows above meanwhile (the simulated-location removal) leaves the flashing one in view.
         LazyColumn(Modifier.fillMaxSize().testTag(SETTINGS_LIST), list, padding) {
+            if (content != null) item { content() }
             items(shown, { it.key ?: "category ${it.title}" }) { Row(it, it.key != null && it.key == flashing) }
         }
         LaunchedEffect(highlight) {
             val index = shown.indexOfFirst { it.key == highlight }
             if (highlight == null || index < 0) return@LaunchedEffect
-            list.scrollToItem(index)
+            list.scrollToItem(if (content == null) index else index + 1)
             flashing = highlight
             delay(1000)
             flashing = null

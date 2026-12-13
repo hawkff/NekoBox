@@ -6,7 +6,7 @@ import xyz.nekobyte.nekobox.R
 
 /**
  * A screen of the main window, a key of its back stack. The drawer's destinations sit on Home; the others are pushed on
- * their [parent] (Connections and Logs on Diagnostics, Local API and Routing on Settings).
+ * their [parent] (Connections and Logs on Diagnostics, Local API on Settings).
  */
 sealed interface Destination : Parcelable {
     /** The destination this one is pushed on; null for Home and the drawer's. */
@@ -38,7 +38,6 @@ sealed interface Destination : Parcelable {
 
     @Parcelize
     data object Routing : Destination {
-        override val parent get() = Settings
         override val containerId get() = R.id.destination_routing
         override fun newFragment() = RouteFragment()
     }

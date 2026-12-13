@@ -81,7 +81,7 @@ class AppPickerActivity : ThemedActivity() {
                             ),
                         )
                     },
-                ) { AppPicker(selection, appsOnly, showSystemAtFirst = false, contentPadding = it) }
+                ) { AppPicker(selection, appsOnly, contentPadding = it) }
             }
         }
     }

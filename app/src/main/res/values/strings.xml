@@ -96,8 +96,7 @@
     <string name="settings_connection_summary">Auto-connect, service mode, TUN, MTU, reconnect behavior</string>
     <string name="settings_protection">Leak protection</string>
     <string name="settings_protection_summary">Kill switch, WebRTC, always-on VPN, battery, GPS spoofing</string>
-    <string name="routing_options">Routing options</string>
-    <string name="routing_options_summary">LAN bypass, sniffing, IPv6, rule sets</string>
+    <string name="routing_options_summary">Rules, LAN bypass, traffic sniffing and IPv6 options</string>
     <string name="settings_dns_summary">Remote and direct DNS, domain strategy, FakeDNS, hosts</string>
     <string name="settings_inbound_summary">Local proxy port, LAN access, authentication</string>
     <string name="settings_tls_summary">Certificate checks, TLS version, fragmentation</string>
@@ -188,7 +187,7 @@
     <string name="metered">Metered connection</string>
     <string name="metered_summary">Apps save data even on Wi-Fi, as they do on mobile data</string>
     <string name="menu_route">Routing</string>
-    <string name="routing_summary">Where does their traffic go?</string>
+    <string name="routing_profiles_summary">Save or switch rules, DNS and app settings</string>
     <string name="route_add">Add rule</string>
     <string name="delete_route_prompt">Remove this rule?</string>
     <string name="route_proxy">Proxy</string>
@@ -230,6 +229,9 @@
     <string name="split_tunneling_summary">Which apps use the VPN?</string>
     <string name="split_tunneling_choose_apps">Choose apps</string>
     <string name="split_tunneling_off">Off</string>
+    <string name="split_tunneling_disabled">Split tunneling is off. Turn it on to use this selection.</string>
+    <string name="split_tunneling_selected">Selected apps: %1$d</string>
+    <string name="system_apps_hidden_selected">Selected but hidden: %1$d</string>
     <plurals name="split_tunneling_only">
         <item quantity="one">Only %d app uses the VPN</item>
         <item quantity="other">Only %d apps use the VPN</item>
@@ -1053,7 +1055,7 @@
     <string name="app_list_permission_denied">Unable to read installed apps.\nThis is usually because the system has restricted app read permissions.\nPlease grant permissions in the system settings.</string>
     <string name="app_list_empty">No apps to show.</string>
     <string name="app_list_no_match">No app matches “%1$s”.</string>
-    <string name="app_list_system_hidden">System apps are hidden. Turn on Show system apps to see them.</string>
+    <string name="app_list_system_hidden">Turn on Show system apps to see hidden matches.</string>
     <string name="open_app_settings">Open system settings</string>
 
     <!-- Snell Protocol -->
@@ -1213,7 +1215,7 @@
     <string name="route_rule_off">Off</string>
     <string name="route_empty">Rules send chosen sites, addresses and apps somewhere other than the proxy, or block them.</string>
     <string name="route_none_enabled">No rule is on, so all traffic goes through the selected profile.</string>
-    <string name="route_intro">The first rule that is on and matches decides where traffic goes. Anything no rule matches goes through the selected profile.</string>
+    <string name="route_intro">The first matching enabled rule wins. Everything else uses the selected profile.</string>
     <string name="route_direct_note">Direct skips the proxy, not the VPN.</string>
     <string name="route_answer_preview">A preview of your saved settings, not live traffic.</string>
     <string name="route_fallback_title">Everything else</string>

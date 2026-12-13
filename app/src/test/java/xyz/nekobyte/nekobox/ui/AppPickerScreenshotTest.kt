@@ -4,6 +4,8 @@ import android.content.pm.ApplicationInfo
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
+import androidx.compose.ui.test.hasTestTag
+import xyz.nekobyte.nekobox.ui.compose.APP_ICON
 import xyz.nekobyte.nekobox.ui.compose.AppPicker
 import xyz.nekobyte.nekobox.ui.compose.AppSelection
 import xyz.nekobyte.nekobox.ui.compose.ListedApp
@@ -13,7 +15,12 @@ class AppPickerScreenshotTest : PaletteScreenshots("app-picker", "Split tunnelin
     @Composable
     override fun Content(padding: PaddingValues) {
         val selection = remember { AppSelection({ "com.example.mail\ncom.example.browser" }) {}.apply { loaded(APPS) } }
-        AppPicker(selection, appsOnly = false, showSystemAtFirst = true, contentPadding = padding)
+        AppPicker(selection, appsOnly = false, contentPadding = padding)
+    }
+
+    // App icons load on the IO dispatcher, outside Compose's idle check.
+    override fun awaitContent() {
+        compose.waitUntil(10_000) { compose.onAllNodes(hasTestTag(APP_ICON), useUnmergedTree = true).fetchSemanticsNodes().size == APPS.size }
     }
 
     private companion object {

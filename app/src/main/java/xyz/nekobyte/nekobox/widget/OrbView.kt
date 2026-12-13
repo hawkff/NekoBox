@@ -3,7 +3,6 @@ package xyz.nekobyte.nekobox.widget
 import android.content.Context
 import android.graphics.Canvas
 import android.view.View
-import android.view.ViewGroup
 import androidx.core.graphics.ColorUtils
 import androidx.core.view.HapticFeedbackConstantsCompat
 import androidx.core.view.ViewCompat
@@ -17,7 +16,7 @@ import xyz.nekobyte.nekobox.ktx.getColorAttr
  * button around it is the shell's (BottomRoom); this view draws and gives feedback on live changes.
  */
 class OrbView(context: Context) : View(context) {
-    private val orb = OrbRing(this).apply {
+    private val orb = OrbRing(this, ::showBurst).apply {
         offColor = context.getColorAttr(android.R.attr.textColorSecondary)
         dark = ColorUtils.calculateLuminance(context.getColorAttr(android.R.attr.textColorPrimary)) > 0.5
     }
@@ -55,21 +54,17 @@ class OrbView(context: Context) : View(context) {
         val haptic = feedback.onState(orb.state, state, failure)
         if (animate && orb.state == state && haptic == null) return
         val live = animate && visible
-        orb.show(state, live && motion)
+        orb.show(state, live && motion && failure == null)
         if (live && haptic != null) ViewCompat.performHapticFeedback(this, haptic)
-        when {
-            !live || !motion || failure != null -> light?.clear()
+    }
 
-            state == State.Connecting -> {
-                val window = rootView as? ViewGroup ?: return
-                val wave = light ?: OrbLight(context).also { light = it }
-                wave.start(window, orb.ringColor)
-            }
-
-            state == State.Connected -> light?.connected()
-
-            else -> light?.clear()
+    private fun showBurst(progress: Float) {
+        if (progress < 0f || !visible || !motion) {
+            light?.clear()
+            return
         }
+        val wave = light ?: OrbLight(context).also { light = it }
+        wave.show(this, orb.ringColor, progress)
     }
 
     override fun onDraw(canvas: Canvas) = orb.draw(canvas, width / 2f, height / 2f, minOf(width, height) / 2f)

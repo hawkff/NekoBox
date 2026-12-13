@@ -140,11 +140,11 @@ class ShellDeviceTest {
         assertEquals(listOf(Home, Settings, LocalApi), stack(scenario))
         assertTrue(onMain(scenario) { it.currentScreen() is LocalApiFragment })
         compose.onNodeWithContentDescription(context.getString(androidx.appcompat.R.string.abc_action_bar_up_description)).assertExists()
-        // The drawer marks the screen it is pushed on; Routing is a screen of Settings, not of the drawer.
+        // The drawer marks Settings for Local API. Routing has its own entry.
         scenario.onActivity { it.openDrawer() }
         settle()
         assertEquals(listOf(context.getString(R.string.settings)), compose.drawerItems().filter { it.selected }.map { it.label })
-        assertFalse(context.getString(R.string.menu_route) in compose.drawerItems().map { it.label })
+        assertTrue(context.getString(R.string.menu_route) in compose.drawerItems().map { it.label })
         scenario.onActivity { it.closeDrawer() }
         settle()
 

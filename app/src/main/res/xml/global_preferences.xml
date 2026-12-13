@@ -2,7 +2,7 @@
 <!--
   The settings hub: one row per page. A row opens its page's own file (SettingsPages). A row with
   isPreferenceVisible="false" keeps its page registered (search, local API) but off the hub. Keep
-  screen keys stable; SettingsFragment restores the open page from them. Split tunneling, Routing
+  screen keys stable; SettingsFragment restores the open page from them. Split tunneling
   and Local API rows open screens of their own (SettingsPages.screenRows).
 -->
 <PreferenceScreen xmlns:android="http://schemas.android.com/apk/res/android"
@@ -32,7 +32,7 @@
         app:isPreferenceVisible="false"
         app:key="screen_route"
         app:summary="@string/routing_options_summary"
-        app:title="@string/routing_options" />
+        app:title="@string/menu_route" />
 
     <PreferenceScreen
         app:icon="@drawable/ic_dns"

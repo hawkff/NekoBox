@@ -112,7 +112,7 @@ class SettingsScreenTest {
         controller = Robolectric.buildActivity(FragmentActivity::class.java).setup()
         val screen = RouteFragment()
         activity.supportFragmentManager.beginTransaction().add(android.R.id.content, screen).commitNow()
-        if (options) screen.showPage(options = true, setting = null)
+        screen.showPage(options, setting = null)
         compose.waitForIdle()
     }
 

@@ -38,8 +38,11 @@ import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.em
@@ -89,7 +92,6 @@ class SplitTunnelingActivity : ThemedActivity() {
         val store = DataStore.configurationStore
         val on by remember { store.flow(Key.PROXY_APPS) { DataStore.proxyApps } }.collectAsState(DataStore.proxyApps)
         val bypass by remember { store.flow(Key.BYPASS_MODE) { DataStore.bypass } }.collectAsState(DataStore.bypass)
-        val individual by remember { store.flow(Key.INDIVIDUAL) { DataStore.individual } }.collectAsState(DataStore.individual)
         LaunchedEffect(Unit) { store.flow(Key.INDIVIDUAL) { DataStore.individual }.collect(selection::show) }
         var autoSelecting by rememberSaveable { mutableStateOf(false) }
         val title = stringResource(R.string.split_tunneling)
@@ -147,15 +149,29 @@ class SplitTunnelingActivity : ThemedActivity() {
                 AppPicker(
                     selection,
                     appsOnly = false,
-                    showSystemAtFirst = true,
                     contentPadding = PaddingValues(top = top + if (offered) barHeight else 0.dp, bottom = padding.calculateBottomPadding()),
                 ) {
-                    // Each mode says what it does with the apps left unselected, and the chosen one what no selection means.
                     item(key = "mode") {
-                        val none = individual.isBlank()
-                        Column(Modifier.fillMaxWidth().padding(vertical = 8.dp).selectableGroup()) {
-                            ModeRow(!bypass, R.string.split_tunneling_only_chosen, if (none && !bypass) R.string.split_tunneling_only_none else R.string.split_tunneling_only_chosen_summary) { DataStore.bypass = false }
-                            ModeRow(bypass, R.string.split_tunneling_skip_chosen, if (none && bypass) R.string.split_tunneling_skip_none else R.string.split_tunneling_skip_chosen_summary) { DataStore.bypass = true }
+                        val count = selection.selectedCount
+                        Column(Modifier.fillMaxWidth().padding(vertical = 8.dp)) {
+                            if (!on) {
+                                Text(
+                                    stringResource(R.string.split_tunneling_disabled),
+                                    Modifier.padding(horizontal = 16.dp, vertical = 8.dp).semantics { liveRegion = LiveRegionMode.Polite },
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                )
+                            }
+                            Column(Modifier.selectableGroup()) {
+                                ModeRow(!bypass, R.string.split_tunneling_only_chosen, if (count == 0) R.string.split_tunneling_only_none else R.string.split_tunneling_only_chosen_summary) { DataStore.bypass = false }
+                                ModeRow(bypass, R.string.split_tunneling_skip_chosen, if (count == 0) R.string.split_tunneling_skip_none else R.string.split_tunneling_skip_chosen_summary) { DataStore.bypass = true }
+                            }
+                            Text(
+                                stringResource(R.string.split_tunneling_selected, count),
+                                Modifier.padding(start = 16.dp, end = 16.dp, top = 12.dp).semantics { heading() },
+                                color = MaterialTheme.colorScheme.primary,
+                                style = MaterialTheme.typography.titleSmall,
+                            )
                         }
                     }
                 }
@@ -172,18 +188,17 @@ class SplitTunnelingActivity : ThemedActivity() {
         }
     }
 
-    /** A mode of split tunneling: a radio row with its [label] and, under it, what it means. */
     @Composable
     private fun ModeRow(selected: Boolean, label: Int, meaning: Int, onSelect: () -> Unit) {
         Row(
-            Modifier.fillMaxWidth().heightIn(min = 56.dp).selectable(selected, role = Role.RadioButton, onClick = onSelect).padding(horizontal = 16.dp, vertical = 8.dp),
+            Modifier.fillMaxWidth().heightIn(min = 48.dp).selectable(selected, role = Role.RadioButton, onClick = onSelect).padding(horizontal = 16.dp, vertical = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             RadioButton(selected, null)
             Spacer(Modifier.width(16.dp))
             Column(Modifier.weight(1f)) {
                 Text(stringResource(label), style = MaterialTheme.typography.bodyLarge)
-                Text(stringResource(meaning), color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium)
+                if (selected) Text(stringResource(meaning), color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium)
             }
         }
     }

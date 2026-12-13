@@ -86,13 +86,14 @@ class SplitTunnelingActivityTest {
         DataStore.serviceState = if (on) BaseService.State.Connected else BaseService.State.Stopped
     }
 
-    private fun install(packageName: String, uid: Int) = shadowOf(app.packageManager).installPackage(
+    private fun install(packageName: String, uid: Int, system: Boolean = false) = shadowOf(app.packageManager).installPackage(
         PackageInfo().apply {
             this.packageName = packageName
             requestedPermissions = arrayOf(Manifest.permission.INTERNET)
             applicationInfo = ApplicationInfo().apply {
                 this.packageName = packageName
                 this.uid = uid
+                if (system) flags = flags or ApplicationInfo.FLAG_SYSTEM
             }
         },
     )
@@ -120,6 +121,8 @@ class SplitTunnelingActivityTest {
         DataStore.bypass = true
         DataStore.individual = "com.example.absent"
         open()
+        compose.onNodeWithText(app.getString(R.string.split_tunneling_disabled)).assertExists()
+        compose.onNodeWithText(app.getString(R.string.split_tunneling_selected, 1)).assertExists()
         // Opening the screen changes nothing.
         assertFalse(DataStore.proxyApps)
         assertTrue(DataStore.bypass)
@@ -148,18 +151,32 @@ class SplitTunnelingActivityTest {
     // Each mode says what it does with the other apps; the chosen one with no app selected says what that means instead.
     @Test
     fun eachModeSaysWhatItMeansAndWhatNoSelectionMeans() {
+        DataStore.proxyApps = true
         DataStore.bypass = false
         DataStore.individual = ""
         open()
         compose.onNodeWithText(app.getString(R.string.split_tunneling_only_none)).assertExists()
-        compose.onNodeWithText(app.getString(R.string.split_tunneling_skip_chosen_summary)).assertExists()
+        compose.onNodeWithText(app.getString(R.string.split_tunneling_skip_chosen_summary)).assertDoesNotExist()
         compose.onNodeWithText(app.getString(R.string.split_tunneling_skip_chosen)).performClick()
-        compose.onNodeWithText(app.getString(R.string.split_tunneling_only_chosen_summary)).assertExists()
+        compose.onNodeWithText(app.getString(R.string.split_tunneling_only_chosen_summary)).assertDoesNotExist()
         compose.onNodeWithText(app.getString(R.string.split_tunneling_skip_none)).assertExists()
         DataStore.individual = "com.example.browser"
         compose.waitForIdle()
         compose.onNodeWithText(app.getString(R.string.split_tunneling_skip_chosen_summary)).assertExists()
         compose.onNodeWithText(app.getString(R.string.split_tunneling_skip_none)).assertDoesNotExist()
+    }
+
+    @Test
+    fun aHiddenSystemAppSharingASelectedUidCountsEvenAfterImport() {
+        install("com.example.system", 10100, system = true)
+        DataStore.individual = "com.example.browser"
+        open()
+        compose.onNodeWithText(app.getString(R.string.split_tunneling_selected, 2)).assertExists()
+        compose.onNodeWithText(app.getString(R.string.system_apps_hidden_selected, 1)).assertExists()
+        row("com.example.system", 10100).assertDoesNotExist()
+        compose.onNodeWithText(app.getString(R.string.show_system_apps)).performClick()
+        row("com.example.system", 10100).assert(SemanticsMatcher.expectValue(SemanticsProperties.ToggleableState, ToggleableState.On))
+        assertEquals("com.example.browser", DataStore.individual)
     }
 
     // The local API changes the list and the mode while the screen shows: the screen shows them, Copy copies them, and a

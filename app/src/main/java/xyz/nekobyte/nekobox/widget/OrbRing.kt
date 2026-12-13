@@ -24,13 +24,13 @@ import kotlin.math.sin
 /**
  * The connect button's orb: a black hole ([BlackHole]) inside a ring of small marks (+, ✳ and dots). Off, the
  * accretion disk is orange and still and the ring grey. Connecting, the disk spins up and turns blue. Connected, a
- * quasar's burst (jets along the poles, an X-ray ring, a flash), then the disk turns slowly in blue while the ring,
+ * collapsing disk turns inside out before the quasar fires. Then the disk turns slowly in blue while the ring,
  * lit blue with a rim, twinkles for a few seconds before both come to rest; they come alive again whenever the
  * button comes back on screen. Off again, the disk slows back to orange and the ring goes grey. A connection that
  * never comes up goes back the same way, without the burst. Everything moves only while the button shows and
  * animations are on; without animations each state shows at once.
  */
-internal class OrbRing(private val view: View) {
+internal class OrbRing(private val view: View, private val onBurst: (Float) -> Unit = {}) {
     private class Mark(val radius: Float, angle: Float, val kind: Int, val weight: Float, spin: Float, val pace: Float, val phase: Float) {
         val x = cos(angle) * radius
         val y = sin(angle) * radius
@@ -67,7 +67,11 @@ internal class OrbRing(private val view: View) {
     // ring is, its rim, how much the lit ring twinkles, and how fast the disk turns, in turns a second.
     internal val levels = FloatArray(LEVELS)
 
-    /** The connection's burst, 0 to 1 while it plays and -1 otherwise. */
+    /** The disk turns inside out before the jets fire, then cools back to a black center. */
+    internal var inversion = 0f
+        private set
+
+    /** Jet and screen progress: -1 until ignition, then 0 to 1. */
     internal var burst = -1f
         private set
     private var spin = 0f
@@ -215,19 +219,27 @@ internal class OrbRing(private val view: View) {
         }
     }
 
+    // One clock keeps the disk, jets and window edges together even after a skipped frame.
+    internal fun quasarFrame(progress: Float) {
+        burst = if (progress < IGNITION) -1f else (progress - IGNITION) / (1f - IGNITION)
+        inversion = when {
+            progress < 0f -> 0f
+            progress < IGNITION -> progress / IGNITION
+            else -> (1f - burst / 0.45f).coerceAtLeast(0f)
+        }
+        onBurst(burst)
+        view.invalidate()
+    }
+
     private fun startBurst() {
         flare?.cancel()
         flare = ValueAnimator.ofFloat(0f, 1f).apply {
-            duration = BURST
+            duration = QUASAR
             interpolator = LinearInterpolator()
-            addUpdateListener {
-                burst = it.animatedValue as Float
-                view.invalidate()
-            }
+            addUpdateListener { quasarFrame(it.animatedFraction) }
             addListener(object : AnimatorListenerAdapter() {
                 override fun onAnimationEnd(animation: Animator) {
-                    burst = -1f
-                    view.invalidate()
+                    quasarFrame(-1f)
                 }
             })
             start()
@@ -267,7 +279,7 @@ internal class OrbRing(private val view: View) {
         get() = when {
             clock == null -> 0f
             state == BaseService.State.Connecting -> levels[SPEED]
-            burst in 0f..0.25f -> levels[SPEED] * (1f - 4f * burst)
+            burst < 0f && inversion > 0f -> levels[SPEED] * (1f - inversion)
             else -> 0f
         }
 
@@ -277,19 +289,25 @@ internal class OrbRing(private val view: View) {
         val twinkle = levels[TWINKLE]
         // The burst lights the ring up for a moment.
         val flash = if (burst in 0f..0.45f) 1 - burst / 0.45f else 0f
+        val pull = if (burst < 0f) inversion * inversion else (1f - burst * 6f).coerceAtLeast(0f)
         for (mark in marks) {
             val sparkle = 1 - twinkle * (0.45f - 0.45f * sin(seconds * mark.pace + mark.phase))
             val alpha = ((0.42f * mark.weight * (1 - lit) + (0.5f + 0.5f * mark.weight) * lit) * sparkle + 0.5f * flash).coerceIn(0f, 1f)
             if (alpha <= 0.01f) continue
-            drawMark(canvas, cx, cy, mark, radius, ColorUtils.setAlphaComponent(ColorUtils.blendARGB(offColor, ringColor, lit), (alpha * 255).toInt()))
+            drawMark(canvas, cx, cy, mark, radius * (1f - pull * mark.weight * 0.55f), ColorUtils.setAlphaComponent(ColorUtils.blendARGB(offColor, ringColor, lit), (alpha * 255).toInt()))
         }
-        hole.draw(canvas, cx, cy, radius, levels[HUE], spin, burst)
+        hole.draw(canvas, cx, cy, radius, levels[HUE], spin, inversion, burst)
         val tail = trailAlpha
         if (tail > 0f) {
-            trail.strokeWidth = radius * 0.04f
+            trail.strokeWidth = radius * 0.065f
             trail.alpha = (tail * 235).toInt()
             canvas.withTranslation(cx, cy) {
-                withRotation(spin) { drawCircle(0f, 0f, radius - trail.strokeWidth / 2, trail) }
+                withRotation(spin) {
+                    val orbit = radius - trail.strokeWidth / 2
+                    drawCircle(0f, 0f, orbit, trail)
+                    fill.color = ColorUtils.setAlphaComponent(ringColor, (tail * 255).toInt())
+                    drawCircle(orbit, 0f, trail.strokeWidth, fill)
+                }
             }
         }
         val rim = levels[RIM]
@@ -335,10 +353,11 @@ internal class OrbRing(private val view: View) {
         private val CONNECTED = floatArrayOf(1f, 1f, 1f, 1f, 0.15f)
         private val STOPPING = floatArrayOf(0.5f, 0.15f, 0f, 0f, 0f)
 
-        private const val SPIN_UP = 1200L
+        private const val SPIN_UP = 480L
         private const val SETTLE = 1400L
         private const val SLOW_DOWN = 700L
-        private const val BURST = 850L
+        private const val QUASAR = 1400L
+        private const val IGNITION = 0.4f
         private const val SPARKLE = 4000L
         private const val REST = 900L
 

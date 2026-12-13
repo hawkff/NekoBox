@@ -51,7 +51,7 @@ import xyz.nekobyte.nekobox.ui.compose.NekoScaffold
 import xyz.nekobyte.nekobox.ui.compose.SettingRow
 
 /**
- * Settings: the hub (global_preferences.xml, with the rows of Split tunneling, Routing and Local API), a page per hub row
+ * Settings: the hub (global_preferences.xml, with the rows of Split tunneling and Local API), a page per hub row
  * from its own file (SettingsPages), and the search over every page. Back closes the search, then the page. A search
  * result opens its page with the setting in view, flashing.
  */
@@ -100,9 +100,6 @@ class SettingsFragment : ComposeToolbarFragment() {
                 // Its row's body opens the app list, as its search result does; only its switch turns it on or off.
                 Key.PROXY_APPS -> return SplitTunnelingActivity.open(requireContext())
 
-                ROUTING_RULES -> return (requireActivity() as MainActivity).showRouting(options = false)
-
-                // Routing options are a page of the Routing screen.
                 ROUTING_OPTIONS -> return (requireActivity() as MainActivity).showRouting(options = true, setting)
 
                 LOCAL_API -> return (requireActivity() as MainActivity).show(Destination.LocalApi)
@@ -161,7 +158,7 @@ class SettingsFragment : ComposeToolbarFragment() {
 
                     RESULTS -> SearchResults(text, padding) { open(it.pageKey, it.key) }
 
-                    else -> behavior.Page(target, highlight, padding) { highlight = null }
+                    else -> behavior.Page(target, highlight, padding, onHighlighted = { highlight = null })
                 }
             }
             behavior.Dialog()
@@ -226,9 +223,6 @@ class SettingsFragment : ComposeToolbarFragment() {
 
 /** The Settings row of Local API, a screen of its own: its controls act at once, they are not settings of a page. */
 internal const val LOCAL_API = "local_api"
-
-/** The Settings row of Routing, the main window's screen of the rules; its options are the page [ROUTING_OPTIONS]. */
-internal const val ROUTING_RULES = "routing_rules"
 
 /** Test tags: the list on show (hub, page or results) and the search field. */
 const val SETTINGS_LIST = "settings_list"
