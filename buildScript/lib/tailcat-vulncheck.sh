@@ -8,7 +8,7 @@ set -euo pipefail
 
 source "buildScript/init/env.sh"
 
-GOVULNCHECK_VERSION=v1.10.0
+GOVULNCHECK_VERSION=v1.11.0
 go install "golang.org/x/vuln/cmd/govulncheck@$GOVULNCHECK_VERSION"
 bin="$(go env GOBIN)"
 govulncheck="${bin:-$(go env GOPATH)/bin}/govulncheck"
