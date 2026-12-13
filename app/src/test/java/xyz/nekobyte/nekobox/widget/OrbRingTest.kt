@@ -52,22 +52,23 @@ class OrbRingTest {
     }
 
     @Test
-    fun theDiskInvertsBeforeTheJetsAndScreenFireTogether() {
+    fun theLightStartsWithSuccessAndTheJetsWaitForInversion() {
         var screen = -1f
         val ring = OrbRing(View(RuntimeEnvironment.getApplication())) { screen = it }
         ring.show(State.Connecting, animate = true)
         assertEquals(-1f, screen, 0f)
         ring.show(State.Connected, animate = true)
+        assertEquals(0f, screen, 0.001f)
         val canvas = Canvas(Bitmap.createBitmap(216, 216, Bitmap.Config.ARGB_8888))
         for (frame in listOf(0.2f, 0.39f, 0.4f, 0.55f, 0.85f)) {
             ring.quasarFrame(frame)
             ring.draw(canvas, 108f, 108f, 108f)
-            assertEquals(ring.burst, screen, 0f)
+            assertEquals(frame, screen, 0f)
             if (frame < 0.4f) {
                 assertTrue(ring.inversion > 0f)
-                assertEquals(-1f, screen, 0f)
+                assertEquals(-1f, ring.burst, 0f)
             } else {
-                assertTrue(screen >= 0f)
+                assertTrue(ring.burst >= 0f)
             }
             if (frame == 0.4f) assertEquals(1f, ring.inversion, 0f)
         }
