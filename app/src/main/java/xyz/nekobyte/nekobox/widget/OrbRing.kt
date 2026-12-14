@@ -7,11 +7,13 @@ import android.animation.TimeInterpolator
 import android.animation.ValueAnimator
 import android.graphics.Canvas
 import android.graphics.Paint
+import android.graphics.Path
 import android.graphics.SweepGradient
 import android.view.View
 import android.view.animation.LinearInterpolator
 import androidx.core.graphics.ColorUtils
 import androidx.core.graphics.withRotation
+import androidx.core.graphics.withScale
 import androidx.core.graphics.withTranslation
 import xyz.nekobyte.nekobox.bg.BaseService
 import xyz.nekobyte.nekobox.ktx.EaseOut
@@ -22,7 +24,7 @@ import kotlin.math.cos
 import kotlin.math.sin
 
 /**
- * The connect button's orb: a black hole ([BlackHole]) inside a ring of small marks (+, ✳ and dots). Off, the
+ * The connect button's orb: a black hole ([BlackHole]) inside a field of stars. Off, the
  * accretion disk is orange and still and the ring grey. Connecting, the disk spins up and turns blue. Connected, a
  * collapsing disk turns inside out before the quasar fires. Then the disk turns slowly in blue while the ring,
  * lit blue with a rim, twinkles for a few seconds before both come to rest; they come alive again whenever the
@@ -31,11 +33,18 @@ import kotlin.math.sin
  * animations are on; without animations each state shows at once.
  */
 internal class OrbRing(private val view: View, private val onLight: (Float) -> Unit = {}) {
-    private class Mark(val radius: Float, angle: Float, val kind: Int, val weight: Float, spin: Float, val pace: Float, val phase: Float) {
+    private class Mark(radius: Float, angle: Float, val star: Boolean, val weight: Float, val pace: Float, val phase: Float) {
         val x = cos(angle) * radius
         val y = sin(angle) * radius
-        val spinX = cos(spin)
-        val spinY = sin(spin)
+    }
+
+    private val glint = Path().apply {
+        moveTo(0f, -1f)
+        quadTo(0.1f, -0.1f, 0.78f, 0f)
+        quadTo(0.1f, 0.1f, 0f, 1f)
+        quadTo(-0.1f, 0.1f, -0.78f, 0f)
+        quadTo(-0.1f, -0.1f, 0f, -1f)
+        close()
     }
 
     private val marks: List<Mark>
@@ -90,21 +99,15 @@ internal class OrbRing(private val view: View, private val onLight: (Float) -> U
     private var running = true
 
     init {
-        // The same ring every time: placed by the golden angle, denser along the middle of the band.
+        // Keep the brighter stars separated. Pinpoints come closer to the poles than to the disk.
         val random = Random(7)
         marks = List(MARKS) { index ->
-            val t = (0.5f + random.nextGaussian().toFloat() * 0.24f).coerceIn(0f, 1f)
-            val kind = random.nextFloat().let {
-                if (it < 0.45f) {
-                    PLUS
-                } else if (it < 0.8f) {
-                    STAR
-                } else {
-                    DOT
-                }
-            }
-            val weight = 0.55f + random.nextFloat() * 0.45f
-            Mark(INNER + (OUTER - INNER) * t, index * GOLDEN + (random.nextFloat() - 0.5f) * 0.24f, kind, weight, random.nextFloat() * TAU, 2.2f + 2.5f * weight, random.nextFloat() * TAU)
+            val angle = index * GOLDEN
+            val star = index < 7
+            val inner = if (star) 0.76f else 0.8f - 0.28f * sin(angle) * sin(angle)
+            val distance = inner + ((if (star) 0.88f else 0.93f) - inner) * random.nextFloat()
+            val weight = 0.5f + 0.5f * random.nextFloat()
+            Mark(distance, angle, star, weight, 2.2f + 2.5f * random.nextFloat(), random.nextFloat() * TAU)
         }
     }
 
@@ -291,11 +294,20 @@ internal class OrbRing(private val view: View, private val onLight: (Float) -> U
         // The burst lights the ring up for a moment.
         val flash = if (burst in 0f..0.45f) 1 - burst / 0.45f else 0f
         val pull = if (burst < 0f) inversion * inversion else (1f - burst * 6f).coerceAtLeast(0f)
+        val sky = ColorUtils.blendARGB(offColor, ringColor, lit)
         for (mark in marks) {
             val sparkle = 1 - twinkle * (0.45f - 0.45f * sin(seconds * mark.pace + mark.phase))
-            val alpha = ((0.42f * mark.weight * (1 - lit) + (0.5f + 0.5f * mark.weight) * lit) * sparkle + 0.5f * flash).coerceIn(0f, 1f)
-            if (alpha <= 0.01f) continue
-            drawMark(canvas, cx, cy, mark, radius * (1f - pull * mark.weight * 0.55f), ColorUtils.setAlphaComponent(ColorUtils.blendARGB(offColor, ringColor, lit), (alpha * 255).toInt()))
+            val alpha = ((0.46f + 0.54f * lit) * mark.weight * sparkle + 0.5f * flash).coerceAtMost(1f)
+            val distance = radius * (1f - pull * mark.weight * 0.55f)
+            val x = cx + mark.x * distance
+            val y = cy + mark.y * distance
+            fill.color = ColorUtils.setAlphaComponent(sky, (alpha * 255).toInt())
+            if (mark.star) {
+                val arm = radius * (0.032f + 0.043f * mark.weight) * (0.75f + 0.25f * sparkle)
+                canvas.withTranslation(x, y) { withScale(arm, arm) { drawPath(glint, fill) } }
+            } else {
+                canvas.drawCircle(x, y, radius * (0.005f + 0.014f * mark.weight), fill)
+            }
         }
         hole.draw(canvas, cx, cy, radius, levels[HUE], spin, inversion, burst)
         val tail = trailAlpha
@@ -316,27 +328,6 @@ internal class OrbRing(private val view: View, private val onLight: (Float) -> U
             stroke.strokeWidth = radius * RIM_WIDTH
             stroke.color = ColorUtils.setAlphaComponent(ringColor, (RIM_ALPHA * rim * 255).toInt())
             canvas.drawCircle(cx, cy, radius - stroke.strokeWidth / 2, stroke)
-        }
-    }
-
-    private fun drawMark(canvas: Canvas, cx: Float, cy: Float, mark: Mark, radius: Float, color: Int) {
-        val x = cx + mark.x * radius
-        val y = cy + mark.y * radius
-        if (mark.kind == DOT) {
-            fill.color = color
-            canvas.drawCircle(x, y, radius * DOT_RADIUS, fill)
-            return
-        }
-        stroke.color = color
-        stroke.strokeWidth = radius * STROKE
-        val arm = radius * ARM
-        // A plus is two strokes, a star three, turned by the mark's own angle.
-        val strokes = if (mark.kind == PLUS) 2 else 3
-        for (i in 0 until strokes) {
-            val turn = PI.toFloat() * i / strokes
-            val dx = (mark.spinX * cos(turn) - mark.spinY * sin(turn)) * arm
-            val dy = (mark.spinY * cos(turn) + mark.spinX * sin(turn)) * arm
-            canvas.drawLine(x - dx, y - dy, x + dx, y + dy, stroke)
         }
     }
 
@@ -365,20 +356,10 @@ internal class OrbRing(private val view: View, private val onLight: (Float) -> U
 
         private const val TAU = (2 * PI).toFloat()
         private const val GOLDEN = 2.399963f
-        private const val MARKS = 72
-
-        // The ring's band and its marks, as fractions of the orb's radius, clear of the disk inside.
-        private const val INNER = 25.5f / 36
-        private const val OUTER = 33.5f / 36
-        private const val ARM = 1.35f / 36
-        private const val STROKE = 0.75f / 36
-        private const val DOT_RADIUS = 0.6f / 36
+        private const val MARKS = 54
         private const val RIM_WIDTH = 0.67f / 36
 
         // How opaque a connected orb's rim is drawn.
         const val RIM_ALPHA = 0.8f
-        private const val PLUS = 0
-        private const val STAR = 1
-        private const val DOT = 2
     }
 }

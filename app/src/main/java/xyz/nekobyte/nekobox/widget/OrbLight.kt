@@ -15,8 +15,6 @@ import androidx.core.graphics.ColorUtils
 import androidx.core.graphics.withRotation
 import androidx.core.graphics.withScale
 import androidx.core.graphics.withTranslation
-import androidx.core.view.ViewCompat
-import androidx.core.view.WindowInsetsCompat
 import kotlin.math.min
 import kotlin.math.pow
 
@@ -27,9 +25,8 @@ internal class OrbLight(context: Context) : View(context) {
     private var progress = -1f
     private val dp = resources.displayMetrics.density
     private val light = Paint(Paint.DITHER_FLAG)
+    private val band = Paint(Paint.DITHER_FLAG)
     private var peak = 0f
-    private var floorY = 0f
-    private var topInset = 0f
     private var host: ViewGroupOverlay? = null
     private var ringColor = Color.TRANSPARENT
     private val beam = Paint(Paint.ANTI_ALIAS_FLAG)
@@ -44,15 +41,15 @@ internal class OrbLight(context: Context) : View(context) {
         val window = orb.rootView as? ViewGroup ?: return
         if (host == null || width != window.width || height != window.height) {
             layout(0, 0, window.width, window.height)
-            val insets = ViewCompat.getRootWindowInsets(window)
-            topInset = (insets?.getInsets(WindowInsetsCompat.Type.statusBars())?.top ?: 0).toFloat()
-            floorY = (height - (insets?.getInsets(WindowInsetsCompat.Type.navigationBars())?.bottom ?: 0)).toFloat()
         }
         if (ringColor != color) {
             ringColor = color
-            peak = if (color == BlackHole.BLUE_MID) 158f else 102f
+            peak = if (color == BlackHole.BLUE_MID) 123f else 82f
             val clear = ColorUtils.setAlphaComponent(color, 0)
-            light.shader = RadialGradient(0f, 0f, 1f, color, clear, Shader.TileMode.CLAMP)
+            val colors = intArrayOf(color, ColorUtils.setAlphaComponent(color, 139), ColorUtils.setAlphaComponent(color, 34), clear)
+            val stops = floatArrayOf(0f, 0.24f, 0.62f, 1f)
+            light.shader = RadialGradient(0f, 0f, 1f, colors, stops, Shader.TileMode.CLAMP)
+            band.shader = LinearGradient(0f, 0f, 0f, 1f, colors, stops, Shader.TileMode.MIRROR)
             beam.shader = LinearGradient(0f, 0f, 0f, -1f, intArrayOf(Color.WHITE, color, clear), floatArrayOf(0f, 0.4f, 1f), Shader.TileMode.CLAMP)
         }
         if (host == null) {
@@ -84,6 +81,22 @@ internal class OrbLight(context: Context) : View(context) {
         }
     }
 
+    // In edge coordinates, x follows the perimeter and y is distance into the screen.
+    // The soft leading cap crosses each corner before the solid part of the wave.
+    private fun Canvas.edge(length: Float, front: Float, depth: Float, feather: Float) {
+        if (front <= -feather) return
+        if (front > 0f) {
+            withScale(1f, depth) { drawRect(0f, -1f, min(front, length), 1f, band) }
+        }
+        if (front < length) {
+            withTranslation(front, 0f) {
+                withScale(feather, depth) {
+                    drawRect(maxOf(0f, -front / feather), -1f, min(1f, (length - front) / feather), 1f, light)
+                }
+            }
+        }
+    }
+
     override fun onDraw(canvas: Canvas) {
         if (progress <= 0f || progress >= 1f) return
         orb.getLocationInWindow(origin)
@@ -92,25 +105,28 @@ internal class OrbLight(context: Context) : View(context) {
         val cy = origin[1] + orb.height / 2f
         val front = reach(progress)
         val intensity = strength(progress) * peak
-        val swell = smooth((progress - OrbRing.IGNITION) / (CREST - OrbRing.IGNITION))
-        val depth = dp * (46f + 6f * swell) * (0.25f + 0.75f * front)
-
-        // First spill under the button, then around the corners. The moving center follows the stats bar.
-        light.alpha = intensity.toInt()
-        val spill = smooth(front / 0.4f)
-        val rim = min(cy + radius, floorY)
-        canvas.withTranslation(cx, rim + (floorY - rim) * spill) {
-            val spread = width * (0.12f + 0.6f * spill)
-            withScale(spread, depth) { drawRect(-1f, -1f, 1f, 1f, light) }
-        }
-        val rise = smooth((front - 0.25f) / 0.3f)
-        if (rise > 0f) {
-            light.alpha = (intensity * rise).toInt()
-            val center = floorY + (cy - floorY) * front
-            val span = depth + 0.78f * (cy - topInset).coerceAtLeast(0f) * front
-            for (side in 0..1) {
-                canvas.withTranslation(side * width.toFloat(), center) {
-                    withScale(depth, span) { drawRect(-1f, -1f, 1f, 1f, light) }
+        val h = height.toFloat()
+        val depth = min(54f * dp, min(width, height) * 0.18f) * (0.32f + 0.68f * front)
+        val feather = 2.8f * depth
+        val rim = min(cy + radius, h)
+        band.alpha = intensity.toInt()
+        light.alpha = band.alpha
+        canvas.withTranslation(cx, 0f) {
+            for (right in 0..1) {
+                val half = if (right == 0) cx else width - cx
+                if (half <= 0f) continue
+                val distance = (2 * half + h) * front
+                val floor = rim + (h - rim) * smooth(distance / half)
+                withScale(if (right == 0) -1f else 1f, 1f) {
+                    withTranslation(0f, floor) { edge(half, distance, depth, feather) }
+                    withTranslation(half, h) {
+                        rotate(-90f)
+                        edge(h, distance - half, depth, feather)
+                    }
+                    withTranslation(half, 0f) {
+                        rotate(180f)
+                        edge(half, distance - half - h, depth, feather)
+                    }
                 }
             }
         }
@@ -119,7 +135,7 @@ internal class OrbLight(context: Context) : View(context) {
     }
 
     internal companion object {
-        // Hold the peak through the first tenth of the jet, then let the top of the glow recede first.
+        // Once the two fronts meet, let the whole perimeter fade in place.
         private const val CREST = OrbRing.IGNITION + (1f - OrbRing.IGNITION) * 0.1f
         private const val ONSET = 90f / OrbRing.QUASAR
         private fun smooth(value: Float): Float {
@@ -127,11 +143,7 @@ internal class OrbLight(context: Context) : View(context) {
             return t * t * (3f - 2f * t)
         }
 
-        fun reach(progress: Float) = if (progress < OrbRing.IGNITION) {
-            smooth(progress / OrbRing.IGNITION)
-        } else {
-            1f - 0.8f * smooth((progress - CREST) / (1f - CREST))
-        }
+        fun reach(progress: Float) = smooth(progress / OrbRing.IGNITION)
 
         fun strength(progress: Float): Float {
             if (progress <= 0f || progress >= 1f) return 0f

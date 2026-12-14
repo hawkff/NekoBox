@@ -109,9 +109,8 @@ import kotlin.math.sqrt
 
 /**
  * The main window's bottom room: the connect button and, under it, the stats bar (speeds and the connection's status; a
- * tap checks the connection), above the navigation bar. Connected, the bar slides away while the screen scrolls
- * ([onScroll], while [statsAllowed]); the button rides in its cradle and rests above the navigation bar while the bar is
- * away. Where they are is told to the window ([onPlaced]) for the Apply bar and the messages.
+ * tap checks the connection), above the navigation bar. Scrolling hides both together. When only the stats bar leaves,
+ * the button rests above the navigation bar. [onPlaced] positions the Apply bar and messages.
  */
 class BottomRoomState(private val activity: MainActivity) {
     var state by mutableStateOf(BaseService.State.Idle)
@@ -124,9 +123,10 @@ class BottomRoomState(private val activity: MainActivity) {
     /** Whether the destination shows the dock. A scroll can hide it but can never override that choice. */
     var statsAllowed by mutableStateOf(true)
 
-    /** Whether the stats bar is slid away, or on its way. */
-    var statsHidden by mutableStateOf(false)
+    /** Service changes slide the bar independently. Scrolling hides the entire dock. */
+    internal var statsDismissed by mutableStateOf(false)
         private set
+    val statsHidden get() = statsDismissed || !orbShown
 
     val hideOnScroll get() = state == BaseService.State.Connected
 
@@ -163,21 +163,11 @@ class BottomRoomState(private val activity: MainActivity) {
     internal var orb: OrbView? = null
 
     fun showStats() {
-        statsHidden = false
+        statsDismissed = false
     }
 
     fun hideStats() {
-        statsHidden = true
-    }
-
-    /** A scroll of [dy] beneath the room, in Compose's sign (below 0 towards the end): away, or back. */
-    fun onScroll(dy: Float) {
-        if (!hideOnScroll || !statsAllowed) return
-        if (dy < 0) {
-            hideStats()
-        } else if (dy > 0) {
-            showStats()
-        }
+        statsDismissed = true
     }
 
     fun changeState(state: BaseService.State, animate: Boolean, failure: String?) {
@@ -289,13 +279,13 @@ class BottomRoomState(private val activity: MainActivity) {
 internal fun BottomRoom(room: BottomRoomState, glass: GlassHost?, onConnect: () -> Unit, modifier: Modifier = Modifier) {
     val nav = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
     var barHeight by remember { mutableIntStateOf(0) }
-    val slide by animateFloatAsState(
-        if (room.statsHidden) barHeight.toFloat() else 0f,
-        // As the View bar slid: back over 500 ms, away over 400 ms, emphasized.
-        tween(if (room.statsHidden) 400 else 500, easing = EMPHASIZED),
+    val barFraction by animateFloatAsState(
+        if (room.statsDismissed) 0f else 1f,
+        tween(if (room.statsDismissed) 400 else 500, easing = EMPHASIZED),
         label = "stats",
     )
     val orbScale by animateFloatAsState(if (room.orbShown) 1f else 0f, tween(if (room.orbShown) 200 else 150), label = "orb")
+    val slide by remember { derivedStateOf { barHeight * (1f - barFraction * orbScale) } }
     // Slid away whole, the bar is not drawn, and the button does not show it: off screen, its glass would still be
     // rendered on every frame that moves the frost.
     val statsAway by remember { derivedStateOf { slide >= barHeight } }
@@ -349,8 +339,12 @@ private fun StatsBar(room: BottomRoomState, glass: GlassHost?, export: GlassExpo
     val check = stringResource(R.string.connection_check)
     val interaction = remember { MutableInteractionSource() }
     // The whole bar takes the touch, as the View bar did: connected, a tap checks the connection; otherwise it does nothing.
-    val tap = if (connected) Modifier.clickable(interaction, indication = null, onClickLabel = check) { room.testConnection() } else Modifier
-    Tooltip(room.status.text, modifier) {
+    val tap = when {
+        room.statsHidden -> Modifier.clearAndSetSemantics {}
+        connected -> Modifier.clickable(interaction, indication = null, onClickLabel = check) { room.testConnection() }
+        else -> Modifier
+    }
+    Tooltip(room.status.text, modifier, enabled = !room.statsHidden) {
         StatsBarContent(room, glass, export, nav, cradle, inset, Modifier.fillMaxWidth().then(tap).testTag(STATS))
     }
 }

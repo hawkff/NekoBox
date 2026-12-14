@@ -48,17 +48,12 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawWithContent
-import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.RectangleShape
-import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
-import androidx.compose.ui.input.nestedscroll.NestedScrollSource
-import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLayoutDirection
-import androidx.compose.ui.platform.rememberNestedScrollInteropConnection
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.dimensionResource
 import androidx.compose.ui.res.painterResource
@@ -150,19 +145,9 @@ internal fun MainShell(shell: MainActivity, content: @Composable () -> Unit) {
         // Material handles closing. Opening must share horizontal drags with the pager and removable rows.
         gesturesEnabled = drawer.isOpen,
     ) {
-        // Scrolls in the screens slide the stats bar away and back.
-        val room = shell.bottomRoom
-        val scrolls = remember(room) {
-            object : NestedScrollConnection {
-                override fun onPostScroll(consumed: Offset, available: Offset, source: NestedScrollSource): Offset {
-                    room.onScroll(consumed.y + available.y)
-                    return Offset.Zero
-                }
-            }
-        }
         Box(Modifier.fillMaxSize().swipeOpenDrawer(shell, LocalLayoutDirection.current)) {
-            Box(Modifier.fillMaxSize().nestedScroll(scrolls)) { CompositionLocalProvider(LocalGlassHost provides glass, content = content) }
-            BottomRoom(room, glass, shell::connectOrStop, Modifier.align(Alignment.BottomCenter))
+            CompositionLocalProvider(LocalGlassHost provides glass, content = content)
+            BottomRoom(shell.bottomRoom, glass, shell::connectOrStop, Modifier.align(Alignment.BottomCenter))
         }
     }
 }
@@ -280,8 +265,6 @@ internal fun Destinations(shell: MainActivity) {
     NavDisplay(
         scenes,
         navigation,
-        // Scrolls inside a screen reach the stats bar, which slides away with them.
-        Modifier.nestedScroll(rememberNestedScrollInteropConnection()),
         transitionSpec = { forward(initialState.key, targetState.key, rtl) },
         popTransitionSpec = { backward(initialState.key, targetState.key, rtl) },
         predictivePopTransitionSpec = { backward(initialState.key, targetState.key, rtl) },

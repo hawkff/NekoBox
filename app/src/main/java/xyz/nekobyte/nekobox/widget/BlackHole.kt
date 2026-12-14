@@ -6,6 +6,7 @@ import android.graphics.Color
 import android.graphics.LinearGradient
 import android.graphics.Matrix
 import android.graphics.Paint
+import android.graphics.Path
 import android.graphics.RadialGradient
 import android.graphics.Shader
 import androidx.core.graphics.withClip
@@ -34,6 +35,18 @@ internal class BlackHole {
     private val glow = arrayOfNulls<Bitmap>(2)
     private val streaks = arrayOfNulls<Bitmap>(2)
     private val halos = arrayOfNulls<Shader>(2)
+    private val lenses = arrayOfNulls<Shader>(2)
+    private val bloom = arrayOfNulls<Shader>(2)
+
+    // The far side bends above the shadow and narrows into the plane of the disk.
+    private val arch = Path().apply {
+        moveTo(-0.65f, 0f)
+        cubicTo(-0.35f, -0.035f, -0.42f, -0.386f, -0.026f, -0.386f)
+        cubicTo(0.315f, -0.386f, 0.305f, -0.043f, 0.61f, 0f)
+        cubicTo(0.25f, -0.014f, 0.286f, -0.27f, 0f, -0.27f)
+        cubicTo(-0.29f, -0.27f, -0.26f, -0.01f, -0.65f, 0f)
+        close()
+    }
     private var flashShader: Shader? = null
     private val bitmapPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
     private val stroke = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE }
@@ -51,17 +64,36 @@ internal class BlackHole {
             val span = 1f - 0.72f * fold + 0.18f * inversion
             val depth = span * (ASPECT + (1f - ASPECT) * fold)
             val turn = spin + 280f * inversion
-            withClip(-radius, -radius, radius, 0f) { disk(this, hue, turn, span, depth) }
-            for (i in 0..1) {
-                val share = if (i == 0) 1 - hue else hue
-                if (share < 0.01f) continue
-                stroke.shader = halos[i]
-                stroke.strokeWidth = radius * HALO_WIDTH
-                stroke.alpha = (share * 255).toInt()
-                drawCircle(0f, 0f, radius * HALO * (1f - inversion), stroke)
+            val shadow = radius * (1f - inversion)
+            if (shadow > 0f) {
+                withScale(shadow, shadow) {
+                    for (i in 0..1) {
+                        val share = if (i == 0) 1 - hue else hue
+                        if (share < 0.01f) continue
+                        fill.shader = bloom[i]
+                        fill.alpha = (share * 255).toInt()
+                        drawCircle(0f, 0f, 0.64f, fill)
+                        fill.shader = lenses[i]
+                        drawPath(arch, fill)
+                        // The underside is a much fainter second image of the disk.
+                        fill.alpha = (share * 104).toInt()
+                        withScale(1f, -0.86f) { drawPath(arch, fill) }
+                    }
+                }
             }
-            stroke.shader = null
-            drawCircle(0f, 0f, radius * HORIZON * (1f - inversion), horizon)
+            withClip(-radius, -radius, radius, 0f) { disk(this, hue, turn, span, depth) }
+            if (shadow > 0f) {
+                drawCircle(0f, 0f, shadow * HORIZON, horizon)
+                stroke.strokeWidth = shadow * HALO_WIDTH
+                for (i in 0..1) {
+                    val share = if (i == 0) 1 - hue else hue
+                    if (share < 0.01f) continue
+                    stroke.shader = halos[i]
+                    stroke.alpha = (share * 255).toInt()
+                    drawCircle(0f, 0f, shadow * HALO, stroke)
+                }
+                stroke.shader = null
+            }
             withClip(-radius, 0f, radius, radius) { disk(this, hue, turn, span, depth) }
             if (inversion > 0f) {
                 val core = radius * inversion * inversion
@@ -124,16 +156,32 @@ internal class BlackHole {
         glow.fill(null)
         streaks.fill(null)
         for ((i, colors) in listOf(ORANGE, BLUE).withIndex()) {
-            // Brightest over the top, where the far side of the disk shows bent around the horizon.
-            val top = if (dark) blend(colors[1], colors[2], 0.45f) else colors[1]
-            val bottom = if (dark) colors[1] else colors[0]
+            val bright = if (dark) colors[2] else blend(colors[1], colors[2], 0.4f)
+            val dim = if (dark) colors[1] else colors[0]
+            val clear = withAlpha(colors[0], 0f)
+            bloom[i] = RadialGradient(
+                0f,
+                0f,
+                0.64f,
+                intArrayOf(withAlpha(dim, 0.4f), withAlpha(dim, 0.15f), clear),
+                floatArrayOf(0.38f, 0.6f, 1f),
+                Shader.TileMode.CLAMP,
+            )
+            lenses[i] = RadialGradient(
+                -0.042f,
+                0f,
+                0.56f,
+                intArrayOf(bright, colors[1], withAlpha(dim, 0.72f), withAlpha(dim, 0.18f), clear),
+                floatArrayOf(0.43f, 0.52f, 0.6f, 0.72f, 1f),
+                Shader.TileMode.CLAMP,
+            )
             halos[i] = LinearGradient(
-                0f,
                 -radius * HALO,
-                0f,
+                -radius * HALO,
                 radius * HALO,
-                intArrayOf(withAlpha(top, 0.9f), withAlpha(bottom, 0.4f), withAlpha(bottom, 0.14f)),
-                floatArrayOf(0f, 0.6f, 1f),
+                radius * HALO,
+                intArrayOf(bright, colors[1], withAlpha(dim, 0.48f)),
+                floatArrayOf(0.1f, 0.55f, 1f),
                 Shader.TileMode.CLAMP,
             )
         }
@@ -141,7 +189,7 @@ internal class BlackHole {
     }
 
     /**
-     * One color's disk in its own plane, centred in a square. The still glow falls off outwards and is brighter on
+     * One color's disk in its own plane, centered in a square. The still glow falls off outwards and is brighter on
      * the left, the side turning towards us; the streaks are what turns.
      */
     private fun texture(palette: Int, still: Boolean): Bitmap {
@@ -156,14 +204,17 @@ internal class BlackHole {
                 val dy = (y + 0.5f - centre) / radius
                 val r = sqrt(dx * dx + dy * dy)
                 val f = (r - INNER) / (OUTER - INNER)
-                val body = if (f in 0f..1f) (1 - f).pow(1.5f) * min(1f, f / 0.06f) else 0f
+                if (f !in -0.18f..1f) continue
+                val body = (1 - f).pow(1.25f) * (f / 0.055f).coerceIn(0f, 1f)
                 val intensity = if (still) {
-                    val halo = if (r > INNER * 0.8f) max(0f, 1 - abs(f - 0.15f) / 0.9f).pow(2) * 0.35f * (if (f in 0f..1f) 0.5f else 1f) else 0f
-                    (body * 0.85f + halo) * (1 + 0.45f * (-dx / OUTER))
+                    val halo = (1f - abs(f) / 0.18f).coerceAtLeast(0f)
+                    val lanes = 0.72f + 0.14f * sin(f * 42f) + 0.08f * sin(f * 85f)
+                    (body * lanes + halo * 0.29f) * (1 - 0.54f * dx / OUTER)
                 } else {
                     val theta = atan2(dy, dx)
-                    val rd = r * 36
-                    body * 0.5f * (0.5f + 0.5f * (0.6f * sin(5 * theta + 0.35f * rd) + 0.4f * sin(11 * theta - 0.6f * rd)))
+                    val winding = theta + f * 3f
+                    val arc = 0.5f + 0.32f * sin(3 * winding) + 0.18f * sin(8 * winding + f * 12f)
+                    body * arc * (0.53f + 0.27f * sin(64f * f + 2 * theta))
                 }
                 pixels[y * side + x] = shade(colors, intensity)
             }
@@ -203,12 +254,12 @@ internal class BlackHole {
         val BLUE_MID = BLUE[1]
         private val XRAY = Color.rgb(210, 236, 255)
 
-        private const val HORIZON = 6.5f / 36
-        private const val HALO = 8.6f / 36
-        private const val HALO_WIDTH = 1.25f / 36
-        private const val INNER = 9.4f / 36
-        private const val OUTER = 23.5f / 36
-        private const val ASPECT = 0.3f
+        private const val HORIZON = 8.6f / 36
+        private const val HALO = 9.35f / 36
+        private const val HALO_WIDTH = 0.84f / 36
+        private const val INNER = 11.6f / 36
+        private const val OUTER = 27.5f / 36
+        private const val ASPECT = 0.27f
 
         // The disk leans a little, as one seen from just above its plane would.
         const val TILT = -9f
