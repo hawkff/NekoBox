@@ -53,6 +53,26 @@ class BottomBarRoomDeviceTest {
     }
 
     @Test
+    fun scrollingMovesTheConnectedStatsAndButtonTogether() {
+        ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+            scenario.onActivity { activity ->
+                val room = activity.bottomRoom
+                room.changeState(BaseService.State.Connected, false, null)
+                room.showStats()
+                assertTrue(room.orbShown && !room.statsHidden)
+                room.orbScroll.onScroll(-500f, room.state, applying = false)
+                // A late service callback must not show the status alone.
+                room.showStats()
+                assertTrue(!room.orbShown && room.statsHidden)
+                room.orbScroll.onScroll(500f, room.state, applying = false)
+                assertTrue(room.orbShown && !room.statsHidden)
+                room.orbScroll.onScroll(-500f, room.state, applying = true)
+                assertTrue(room.orbShown && !room.statsHidden)
+            }
+        }
+    }
+
+    @Test
     fun theStatsBarComesBackOnHomeWhileConnected() {
         DataStore.showBottomBar = false
         ActivityScenario.launch(MainActivity::class.java).use { scenario ->

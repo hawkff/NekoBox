@@ -1,12 +1,18 @@
 package xyz.nekobyte.nekobox.widget
 
 import android.app.Application
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.Color
+import android.widget.FrameLayout
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35], application = Application::class)
@@ -28,6 +34,32 @@ class OrbLightTest {
         }
         assertEquals(0.1f, OrbRing.jetProgress(at(644)), 0.001f)
         assertEquals(1f, OrbRing.jetProgress(1f), 0.001f)
+    }
+
+    @Test
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    fun bothFrontsReachTheWholePerimeterWithoutWashingOutTheCenter() {
+        val window = FrameLayout(RuntimeEnvironment.getApplication())
+        val button = OrbView(window.context)
+        val light = OrbLight(window.context)
+        window.addView(button)
+        for ((w, h) in listOf(360 to 800, 800 to 360)) {
+            window.layout(0, 0, w, h)
+            button.layout(w / 2 - 36, h - 104, w / 2 + 36, h - 32)
+            val bitmap = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+            val canvas = Canvas(bitmap)
+            fun alpha(x: Int, y: Int) = Color.alpha(bitmap.getPixel(x, y))
+            light.show(button, BlackHole.BLUE_MID, at(280))
+            light.draw(canvas)
+            assertEquals(0, alpha(w / 2, 1))
+            bitmap.eraseColor(Color.TRANSPARENT)
+            light.show(button, BlackHole.BLUE_MID, at(560))
+            light.draw(canvas)
+            for (x in 0 until w) assertTrue("horizontal gap at $x", alpha(x, 1) > 60 && alpha(x, h - 2) > 60)
+            for (y in 0 until h) assertTrue("vertical gap at $y", alpha(1, y) > 60 && alpha(w - 2, y) > 60)
+            assertEquals(0, alpha(w / 2, h / 2))
+        }
+        light.clear()
     }
 
     @Test
