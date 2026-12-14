@@ -42,7 +42,7 @@ build_abi() {
   mkdir -p "$OUT/$abi"
   (cd "$ROOT/libtailcat" && env GOOS=android GOARCH="$goarch" ${goarm:+GOARM=$goarm} CGO_ENABLED=1 \
     CC="$DEPS/$cc" \
-    go build -modfile="$WORK/go.mod" -trimpath -tags "$TAGS" -ldflags='-s -w' \
+    go build -modfile="$WORK/go.mod" -trimpath -tags "$TAGS" -ldflags='-s -w -extldflags=-Wl,-z,max-page-size=16384,-z,common-page-size=16384' \
       -o "$OUT/$abi/libtailcat.so" .)
 }
 
