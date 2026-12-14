@@ -4,8 +4,14 @@
 
 ![Android 7.0+](https://img.shields.io/badge/Android-7.0%2B-3DDC84?style=flat-square&logo=android&logoColor=white)
 [![License: GPL-3.0](https://img.shields.io/badge/License-GPL--3.0-0A7BBB?style=flat-square)](LICENSE)
+[![Add to Obtainium][obtainium-badge]][obtainium]
 
 </div>
+
+[obtainium-badge]:
+  https://img.shields.io/badge/Add_to-Obtainium-6750A4?style=flat-square
+[obtainium]:
+  https://apps.obtainium.imranr.dev/redirect?r=obtainium%3A%2F%2Fadd%2Fhttps%3A%2F%2Fgithub.com%2Fhawkff%2FNekoBox
 
 ## Contents
 
