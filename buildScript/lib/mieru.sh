@@ -76,7 +76,7 @@ build_abi() {
   mkdir -p "$OUT/$abi"
   env GOOS=android GOARCH="$goarch" ${goarm:+GOARM=$goarm} CGO_ENABLED=1 \
     CC="$DEPS/$cc" \
-    go build -trimpath -ldflags='-s -w' \
+    go build -trimpath -ldflags='-s -w -extldflags=-Wl,-z,max-page-size=16384,-z,common-page-size=16384' \
       -o "$OUT/$abi/libmieru.so" ./cmd/mieru
 }
 
