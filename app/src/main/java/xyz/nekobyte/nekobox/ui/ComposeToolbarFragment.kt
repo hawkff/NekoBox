@@ -28,6 +28,7 @@ import androidx.compose.ui.res.dimensionResource
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.fragment.app.Fragment
+import androidx.navigationevent.compose.NavigationEventState
 import kotlinx.coroutines.flow.MutableStateFlow
 import xyz.nekobyte.nekobox.R
 import xyz.nekobyte.nekobox.database.DataStore
@@ -96,7 +97,7 @@ abstract class ComposeToolbarFragment : Fragment() {
     /** Whether the shell pushed this screen on another (Destination.parent): its bar's button goes back up. */
     val pushed get() = arguments?.getBoolean(PUSHED) == true
 
-    /** A swipe toward the end opens the drawer unless the screen has an earlier tab to show. */
+    /** A wide swipe can open the drawer or go back in Settings unless a tab or search owns it. */
     internal open val canSwipeOpenDrawer get() = true
 
     /** Whether this screen stays, hidden and paused, while another shows, so coming back to it is instant. */
@@ -117,14 +118,16 @@ abstract class ComposeToolbarFragment : Fragment() {
     protected open val showsBottomBar get() = DataStore.showBottomBar
 
     // Steps of screen-local state that Back undoes, newest last; state, so the shell knows ahead what Back will do.
-    private val backSteps = mutableStateListOf<() -> Unit>()
+    private class ScreenStep(val preview: NavigationEventState<*>?, val run: () -> Unit)
+    private val backSteps = mutableStateListOf<ScreenStep>()
+    internal val backPreview get() = backSteps.lastOrNull()?.preview
 
     /** Whether Back now undoes state of this screen's own ([onBackPressed]) before it leaves; read as Compose state. */
     val hasBackStep get() = backSteps.isNotEmpty()
 
     fun onBackPressed(): Boolean {
         val step = backSteps.lastOrNull() ?: return false
-        step()
+        step.run()
         return true
     }
 
@@ -133,10 +136,10 @@ abstract class ComposeToolbarFragment : Fragment() {
      * Compose's BackHandler: [MainActivity] decides in one place what Back does, and so what its gesture previews.
      */
     @Composable
-    protected fun ScreenBackHandler(enabled: Boolean, onBack: () -> Unit) {
+    protected fun ScreenBackHandler(enabled: Boolean, preview: NavigationEventState<*>? = null, onBack: () -> Unit) {
         val current by rememberUpdatedState(onBack)
-        DisposableEffect(enabled) {
-            val step = { current() }
+        DisposableEffect(enabled, preview) {
+            val step = ScreenStep(preview) { current() }
             if (enabled) backSteps += step
             onDispose { backSteps -= step }
         }

@@ -9,6 +9,7 @@ import androidx.compose.animation.ContentTransform
 import androidx.compose.animation.EnterExitState
 import androidx.compose.animation.core.EaseInExpo
 import androidx.compose.animation.core.EaseOutExpo
+import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -16,6 +17,7 @@ import androidx.compose.animation.scaleIn
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Box
@@ -61,6 +63,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
@@ -71,10 +74,13 @@ import androidx.navigation3.scene.rememberNavigationEventState
 import androidx.navigation3.scene.rememberSceneState
 import androidx.navigation3.ui.LocalNavAnimatedContentScope
 import androidx.navigation3.ui.NavDisplay
+import androidx.navigationevent.DirectNavigationEventInput
+import androidx.navigationevent.NavigationEvent
 import androidx.navigationevent.compose.NavigationBackHandler
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.receiveAsFlow
 import xyz.nekobyte.nekobox.R
+import xyz.nekobyte.nekobox.ktx.animationsOn
 import xyz.nekobyte.nekobox.ktx.getColorAttr
 import xyz.nekobyte.nekobox.ui.compose.LocalGlassHost
 import xyz.nekobyte.nekobox.ui.compose.glassSheet
@@ -115,7 +121,13 @@ internal fun MainShell(shell: MainActivity, content: @Composable () -> Unit) {
         shell.drawerMoves.receiveAsFlow().collectLatest { if (it == DrawerValue.Open) drawer.open() else drawer.close() }
     }
     val step = shell.backStep
-    BackHandler(step == BackStep.SCREEN) { shell.currentScreen()?.onBackPressed() }
+    val screen = shell.currentScreen()
+    val preview = screen?.backPreview
+    if (preview != null) {
+        NavigationBackHandler(preview, isBackEnabled = step == BackStep.SCREEN) { screen.onBackPressed() }
+    } else {
+        BackHandler(step == BackStep.SCREEN) { shell.currentScreen()?.onBackPressed() }
+    }
     // Where the platform puts the task back itself, it does so with its own Back preview, the launcher's.
     BackHandler(step == BackStep.LEAVE && !shell.leavesByPlatform) { shell.moveTaskToBack(true) }
     ModalNavigationDrawer(
@@ -145,40 +157,69 @@ internal fun MainShell(shell: MainActivity, content: @Composable () -> Unit) {
         // Material handles closing. Opening must share horizontal drags with the pager and removable rows.
         gesturesEnabled = drawer.isOpen,
     ) {
-        Box(Modifier.fillMaxSize().swipeOpenDrawer(shell, LocalLayoutDirection.current)) {
+        Box(Modifier.fillMaxSize().swipeToNavigate(shell, LocalLayoutDirection.current)) {
             CompositionLocalProvider(LocalGlassHost provides glass, content = content)
             BottomRoom(shell.bottomRoom, glass, shell::connectOrStop, Modifier.align(Alignment.BottomCenter))
         }
     }
 }
 
-// Claim an opening swipe before the pager stretches. Decide at down so reaching the first page
-// during a swipe never also opens the drawer.
-private fun Modifier.swipeOpenDrawer(shell: MainActivity, direction: LayoutDirection) = pointerInput(shell, direction) {
-    val sign = if (direction == LayoutDirection.Rtl) -1f else 1f
-    awaitEachGesture {
-        val down = awaitFirstDown(pass = PointerEventPass.Initial)
-        val screen = shell.currentScreen() ?: return@awaitEachGesture
-        if (!screen.canSwipeOpenDrawer || !shell.drawerState.isClosed || shell.drawerState.isAnimationRunning) return@awaitEachGesture
-        val distance = minOf(64.dp.toPx(), size.width * 0.2f)
-        var dragging = false
-        while (true) {
-            val change = awaitPointerEvent(PointerEventPass.Initial).changes.singleOrNull() ?: return@awaitEachGesture
-            if (change.id != down.id || change.isConsumed) return@awaitEachGesture
-            val delta = change.position - down.position
-            val dx = delta.x * sign
-            if (!dragging) {
-                if (!change.pressed || change.uptimeMillis - down.uptimeMillis >= viewConfiguration.longPressTimeoutMillis) return@awaitEachGesture
-                if (delta.getDistance() <= viewConfiguration.touchSlop) continue
-                if (dx <= abs(delta.y)) return@awaitEachGesture
-                dragging = true
-            }
-            change.consume()
-            if (!change.pressed) {
-                if (dx >= distance && dx > abs(delta.y) && shell.currentScreen() === screen && screen.canSwipeOpenDrawer) shell.openDrawer()
-                break
+// A drawer destination also has Home underneath it. Only a step inside Settings goes back on a wide swipe.
+private fun MainActivity.settingsBack(screen: ComposeToolbarFragment): Boolean {
+    if (screen is SettingsFragment) return screen.hasBackStep
+    return backStack.getOrNull(backStack.lastIndex - 1) == Destination.Settings
+}
+
+// Decide at down so a pager reaching its first tab can't also trigger navigation.
+private fun Modifier.swipeToNavigate(shell: MainActivity, direction: LayoutDirection) = pointerInput(shell, direction) {
+    val rtl = direction == LayoutDirection.Rtl
+    val edge = if (rtl) NavigationEvent.EDGE_RIGHT else NavigationEvent.EDGE_LEFT
+    val input = DirectNavigationEventInput()
+    val dispatcher = shell.navigationEventDispatcher
+    dispatcher.addInput(input)
+    try {
+        awaitEachGesture {
+            val down = awaitFirstDown(pass = PointerEventPass.Initial)
+            val screen = shell.currentScreen() ?: return@awaitEachGesture
+            if (!screen.canSwipeOpenDrawer || !shell.drawerState.isClosed || shell.drawerState.isAnimationRunning) return@awaitEachGesture
+            val back = shell.settingsBack(screen)
+            val distance = if (back) minOf(144.dp.toPx(), size.width * 0.3f) else minOf(64.dp.toPx(), size.width * 0.2f)
+            var dragging = false
+            var preview = false
+            try {
+                while (true) {
+                    val change = awaitPointerEvent(PointerEventPass.Initial).changes.singleOrNull() ?: return@awaitEachGesture
+                    if (change.id != down.id || change.isConsumed) return@awaitEachGesture
+                    val delta = change.position - down.position
+                    val dx = if (rtl) -delta.x else delta.x
+                    if (!dragging) {
+                        if (!change.pressed || change.uptimeMillis - down.uptimeMillis >= viewConfiguration.longPressTimeoutMillis) return@awaitEachGesture
+                        if (delta.getDistance() <= viewConfiguration.touchSlop) continue
+                        if (dx <= abs(delta.y)) return@awaitEachGesture
+                        dragging = true
+                        if (back && shell.animationsOn()) {
+                            input.backStarted(NavigationEvent(swipeEdge = edge))
+                            preview = true
+                        }
+                    }
+                    change.consume()
+                    if (shell.currentScreen() !== screen || !screen.canSwipeOpenDrawer || shell.settingsBack(screen) != back || shell.drawerOpen) return@awaitEachGesture
+                    if (!change.pressed) {
+                        if (dx >= distance && dx > abs(delta.y)) {
+                            preview = false
+                            if (back) input.backCompleted() else shell.openDrawer()
+                        }
+                        break
+                    }
+                    if (preview) input.backProgressed(NavigationEvent(swipeEdge = edge, progress = (dx / size.width).coerceIn(0f, 1f)))
+                }
+            } finally {
+                // Short drag, reversed drag, extra pointer or Android taking the gesture.
+                if (preview) input.backCancelled()
             }
         }
+    } finally {
+        dispatcher.removeInput(input)
     }
 }
 
@@ -267,7 +308,9 @@ internal fun Destinations(shell: MainActivity) {
         navigation,
         transitionSpec = { forward(initialState.key, targetState.key, rtl) },
         popTransitionSpec = { backward(initialState.key, targetState.key, rtl) },
-        predictivePopTransitionSpec = { backward(initialState.key, targetState.key, rtl) },
+        predictivePopTransitionSpec = {
+            if (targetState.key == Destination.Settings) settingsSwipe(rtl) else backward(initialState.key, targetState.key, rtl)
+        },
     )
 }
 
@@ -298,7 +341,14 @@ private fun fadeThrough(): ContentTransform = (
         scaleIn(tween(FADE_THROUGH_IN, FADE_THROUGH_OUT, EaseOutExpo), initialScale = 0.92f)
     ) togetherWith fadeOut(tween(FADE_THROUGH_OUT, easing = EaseInExpo))
 
-private fun slide(rtl: Boolean, back: Boolean): ContentTransform {
+// Navigation 3 seeks both layers with the finger and animates the remaining distance on release.
+internal fun settingsSwipe(rtl: Boolean): ContentTransform {
+    val sign = if (rtl) -1 else 1
+    val timing = tween<IntOffset>(SWIPE_BACK, easing = LinearEasing)
+    return slideInHorizontally(timing) { -sign * it / 6 } togetherWith slideOutHorizontally(timing) { sign * it }
+}
+
+internal fun slide(rtl: Boolean, back: Boolean): ContentTransform {
     val direction = (if (rtl) -1 else 1) * (if (back) -1 else 1)
     return (slideInHorizontally(tween(SLIDE_IN)) { direction * it / 8 } + fadeIn(tween(SLIDE_IN))) togetherWith
         (slideOutHorizontally(tween(SLIDE_OUT)) { -direction * it / 8 } + fadeOut(tween(SLIDE_OUT)))
@@ -314,6 +364,8 @@ private fun DestinationFragment(shell: MainActivity, destination: Destination) {
     // On its way out, faded out before the next screen is in: not drawn from then on, where its glass would still be
     // rendered on every frame the next one moves the frost. Back, or a Back gesture let go of, brings it back drawn.
     val faded = rememberFadedOut()
+    // A sliding child needs an opaque surface so the page underneath doesn't show through its text.
+    val surface = if (shell.backStack.getOrNull(1) == Destination.Settings && destination != Destination.Settings) Modifier.background(MaterialTheme.colorScheme.background) else Modifier
     CompositionLocalProvider(LocalGlassHost provides glass) {
         AndroidView(
             { context ->
@@ -322,7 +374,7 @@ private fun DestinationFragment(shell: MainActivity, destination: Destination) {
                     addView(container)
                 }
             },
-            Modifier.fillMaxSize().drawWithContent { if (!faded.value) drawContent() },
+            Modifier.fillMaxSize().then(surface).drawWithContent { if (!faded.value) drawContent() },
             onRelease = { it.removeAllViews() },
         )
     }
@@ -340,6 +392,7 @@ private const val FADE_THROUGH_OUT = 60
 private const val FADE_THROUGH_IN = 140
 private const val SLIDE_IN = 220
 private const val SLIDE_OUT = 150
+private const val SWIPE_BACK = 320
 
 /** Test tag of the drawer's sheet. */
 const val DRAWER = "drawer"

@@ -1,13 +1,7 @@
 package xyz.nekobyte.nekobox.ui
 
 import android.os.Bundle
-import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.core.tween
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.slideInHorizontally
-import androidx.compose.animation.slideOutHorizontally
-import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
@@ -22,10 +16,12 @@ import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
@@ -44,10 +40,17 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.lifecycle.withResumed
+import androidx.navigation3.runtime.NavEntry
+import androidx.navigation3.runtime.rememberDecoratedNavEntries
+import androidx.navigation3.scene.SinglePaneSceneStrategy
+import androidx.navigation3.scene.rememberNavigationEventState
+import androidx.navigation3.scene.rememberSceneState
+import androidx.navigation3.ui.NavDisplay
 import xyz.nekobyte.nekobox.Key
 import xyz.nekobyte.nekobox.R
 import xyz.nekobyte.nekobox.database.DataStore
 import xyz.nekobyte.nekobox.ui.compose.BarButton
+import xyz.nekobyte.nekobox.ui.compose.LocalGlassHost
 import xyz.nekobyte.nekobox.ui.compose.NekoScaffold
 import xyz.nekobyte.nekobox.ui.compose.SettingRow
 
@@ -85,12 +88,10 @@ class SettingsFragment : ComposeToolbarFragment() {
         val pages = remember(context) { SettingsPages.registered(context) }
         val hub = remember(context) { SettingsPages.hubRows(context, pages.filter { it.visible }) }
         val searchEntries = remember(context) { lazy { readSettingsSearchEntries(context, pages, hub) } }
-        // The open page by its hub row's key; null on the hub.
+        // A page key or SEARCH; null on the hub.
         var savedPage by rememberSaveable { mutableStateOf<String?>(null) }
         // The setting a search result opened its page at, until it has flashed.
         var highlight by rememberSaveable { mutableStateOf<String?>(null) }
-        // Null while the search is closed; blank, the hub shows under it.
-        var query by rememberSaveable { mutableStateOf<String?>(null) }
         // Kept while a page or the results show, so the hub comes back where it was.
         val hubList = rememberLazyListState()
         // Older versions saved DNS as a Settings page. Keep a restored editor with its draft on this fragment.
@@ -102,16 +103,20 @@ class SettingsFragment : ComposeToolbarFragment() {
                 highlight = null
             }
         }
-        ScreenBackHandler(query != null) { query = null }
-        ScreenBackHandler(page != null) { savedPage = null }
+
+        fun up() {
+            savedPage = null
+            highlight = null
+        }
+
         val focus = LocalFocusManager.current
         fun open(pageKey: String, setting: String? = null) {
             if (pageKey == DNS_PAGE) {
                 focus.clearFocus()
                 return (requireActivity() as MainActivity).openDnsSettings(setting)
             }
-            // A page has no search, and Back must close the page.
-            query = null
+            // A result replaces search unless DNS needs it underneath.
+            savedPage = null
             when (pageKey) {
                 // Its row's body opens the app list, as its search result does; only its switch turns it on or off.
                 Key.PROXY_APPS -> return SplitTunnelingActivity.open(requireContext())
@@ -123,62 +128,70 @@ class SettingsFragment : ComposeToolbarFragment() {
             highlight = setting
             savedPage = pageKey
         }
-        NekoScaffold(
-            title = pages.firstOrNull { it.key == page }?.title ?: stringResource(title),
-            onOpenDrawer = ::openDrawer,
-            bottomRoom = bottomRoom,
-            onUp = page?.let { { savedPage = null } },
-            titleContent = if (query != null) ({ SearchField(query.orEmpty()) { query = it } }) else null,
-            actions = { glass ->
-                // The search covers every page, so it is on the hub alone.
-                when {
-                    page != null -> Unit
 
-                    query == null -> BarButton(R.drawable.ic_search, stringResource(R.string.settings_search_hint), { query = "" }, glass = glass)
+        val room by rememberUpdatedState(bottomRoom)
+        val current by rememberUpdatedState(page ?: HUB)
 
-                    // As the View search did: the first tap clears the query, the next one closes the search.
-                    else -> BarButton(R.drawable.ic_close, stringResource(androidx.appcompat.R.string.abc_searchview_description_clear), { query = if (query.isNullOrEmpty()) null else "" }, glass = glass)
-                }
-            },
-        ) { padding ->
-            val shown = page ?: if (query.isNullOrBlank()) HUB else RESULTS
-            val rtl = LocalLayoutDirection.current == LayoutDirection.Rtl
-            // The results leaving keep the query they show, which opening a result clears.
-            AnimatedContent(
-                shown to query.orEmpty(),
-                contentKey = { it.first },
-                transitionSpec = {
-                    // A page slides in from the end and back out to it; the results fade over the hub.
-                    val forward = targetState.first != HUB && targetState.first != RESULTS
-                    val back = initialState.first != HUB && initialState.first != RESULTS
-                    val direction = (if (rtl) -1 else 1) * if (back) -1 else 1
-                    if (forward || back) {
-                        (slideInHorizontally(tween(ENTER)) { direction * it / 8 } + fadeIn(tween(ENTER))) togetherWith
-                            (slideOutHorizontally(tween(EXIT)) { -direction * it / 8 } + fadeOut(tween(EXIT)))
-                    } else {
-                        fadeIn(tween(ENTER)) togetherWith fadeOut(tween(EXIT))
-                    }
-                },
-                label = "settings",
-            ) { (target, text) ->
-                when (target) {
-                    HUB -> SettingsList(hub, hubList, padding) { row ->
-                        // Split tunneling's switch is on the hub; its body opens the app list as its search result does,
-                        // closing a search that is open.
-                        if (row.key == Key.PROXY_APPS) {
-                            behavior.Row(row, highlighted = false) { open(Key.PROXY_APPS) }
-                        } else {
-                            SettingRow(row.title, row.summary, painterResource(row.icon), { open(row.key!!) })
+        @Composable
+        fun Content(target: String) {
+            // Keep the query with the search entry until its exit finishes, including a canceled Back.
+            val query = if (target == SEARCH) rememberSaveable { mutableStateOf("") } else null
+            val host = LocalGlassHost.current.takeIf { current == target }
+            CompositionLocalProvider(LocalGlassHost provides host) {
+                Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
+                    NekoScaffold(
+                        title = pages.firstOrNull { it.key == target }?.title ?: stringResource(title),
+                        onOpenDrawer = ::openDrawer,
+                        bottomRoom = room,
+                        onUp = if (target == HUB) null else ::up,
+                        titleContent = if (query != null) ({ SearchField(query.value) { query.value = it } }) else null,
+                        actions = { glass ->
+                            if (target == HUB) {
+                                BarButton(R.drawable.ic_search, stringResource(R.string.settings_search_hint), { savedPage = SEARCH }, glass = glass)
+                            } else if (query != null) {
+                                BarButton(R.drawable.ic_close, stringResource(androidx.appcompat.R.string.abc_searchview_description_clear), {
+                                    if (query.value.isEmpty()) up() else query.value = ""
+                                }, glass = glass)
+                            }
+                        },
+                    ) { padding ->
+                        when {
+                            query != null && query.value.isNotBlank() -> SearchResults(query.value, searchEntries.value, padding) { open(it.pageKey, it.key) }
+
+                            target == HUB || query != null -> {
+                                // A blank search and the hub can both be visible during the gesture.
+                                val list = if (target == HUB) hubList else rememberLazyListState(hubList.firstVisibleItemIndex, hubList.firstVisibleItemScrollOffset)
+                                SettingsList(hub, list, padding) { row ->
+                                    if (row.key == Key.PROXY_APPS) {
+                                        behavior.Row(row, highlighted = false) { open(Key.PROXY_APPS) }
+                                    } else {
+                                        SettingRow(row.title, row.summary, painterResource(row.icon), { open(row.key!!) })
+                                    }
+                                }
+                            }
+
+                            else -> behavior.Page(target, highlight, padding, onHighlighted = { highlight = null })
                         }
                     }
-
-                    RESULTS -> SearchResults(text, searchEntries.value, padding) { open(it.pageKey, it.key) }
-
-                    else -> behavior.Page(target, highlight, padding, onHighlighted = { highlight = null })
                 }
             }
-            behavior.Dialog()
         }
+
+        val entries = rememberDecoratedNavEntries(listOfNotNull(HUB, page), entryProvider = { key ->
+            NavEntry(key, contentKey = key) { Content(it) }
+        })
+        val scenes = rememberSceneState(entries, listOf(SinglePaneSceneStrategy()), onBack = ::up)
+        val navigation = rememberNavigationEventState(scenes)
+        ScreenBackHandler(page != null, navigation, ::up)
+        val rtl = LocalLayoutDirection.current == LayoutDirection.Rtl
+        NavDisplay(
+            scenes,
+            navigation,
+            transitionSpec = { slide(rtl, back = false) },
+            popTransitionSpec = { slide(rtl, back = true) },
+            predictivePopTransitionSpec = { settingsSwipe(rtl) },
+        )
+        behavior.Dialog()
     }
 
     @Composable
@@ -229,10 +242,8 @@ class SettingsFragment : ComposeToolbarFragment() {
 
     private companion object {
         const val HUB = "hub"
-        const val RESULTS = "results"
+        const val SEARCH = "search"
         const val EDITING = "editing"
-        const val ENTER = 220
-        const val EXIT = 150
     }
 }
 

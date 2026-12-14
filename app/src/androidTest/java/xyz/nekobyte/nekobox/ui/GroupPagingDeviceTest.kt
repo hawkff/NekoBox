@@ -6,9 +6,16 @@ import android.os.SystemClock
 import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.View
+import androidx.compose.ui.test.assert
+import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasContentDescription
+import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.v2.createEmptyComposeRule
+import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTextInput
 import androidx.lifecycle.Lifecycle
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -27,6 +34,7 @@ import xyz.nekobyte.nekobox.database.ProfileDatabase
 import xyz.nekobyte.nekobox.database.ProxyEntity
 import xyz.nekobyte.nekobox.database.ProxyGroup
 import xyz.nekobyte.nekobox.fmt.socks.SOCKSBean
+import xyz.nekobyte.nekobox.ktx.animationsOn
 import xyz.nekobyte.nekobox.ktx.applyDefaultValues
 
 /** Swiping between groups on the profile list, with touches the way a finger sends them. */
@@ -159,6 +167,72 @@ class GroupPagingDeviceTest {
     }
 
     @Test
+    fun settingsPagesTrackTheDragAndCancelBackToTheSamePage() {
+        val context = instrumentation.targetContext
+        ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+            scenario.onActivity { it.show(Destination.Settings) }
+            settle()
+            val connection = hasText(context.getString(R.string.settings_connection)) and hasClickAction()
+            compose.onShownNode(connection).performClick()
+            settle()
+            lateinit var view: View
+            scenario.onActivity { view = it.currentScreen()!!.requireView() }
+            val up = hasContentDescription(context.getString(androidx.appcompat.R.string.abc_action_bar_up_description))
+            drag(view, from = 0.25f, to = 0.45f, rest = true) {
+                if (context.animationsOn()) {
+                    compose.waitForIdle()
+                    val left = compose.onShownNode(up).fetchSemanticsNode().boundsInWindow.left
+                    assertTrue("page didn't track the finger: $left", left in view.width * 0.15f..view.width * 0.3f)
+                    compose.onNode(connection).assertExists()
+                }
+            }
+            scenario.onActivity { assertFalse(it.drawerOpen) }
+            assertTrue(compose.onShownNode(up).fetchSemanticsNode().boundsInWindow.left < view.width * 0.1f)
+            drag(view, from = 0.25f, to = 0.85f, rest = false)
+            compose.onShownNode(connection).assertExists()
+            scenario.onActivity { assertFalse(it.drawerOpen) }
+            drag(view, from = 0.25f, to = 0.85f, rest = false)
+            scenario.onActivity { assertTrue(it.drawerOpen) }
+        }
+    }
+
+    @Test
+    fun aSettingsShortcutReturnsToItsParentBeforeTheDrawer() {
+        val context = instrumentation.targetContext
+        ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+            fun swipeBack() {
+                settle()
+                lateinit var view: View
+                scenario.onActivity { view = it.currentScreen()!!.requireView() }
+                drag(view, from = 0.25f, to = 0.85f, rest = false)
+                scenario.onActivity {
+                    assertFalse(it.drawerOpen)
+                    assertEquals(listOf(Destination.Home, Destination.Settings), it.backStack.toList())
+                }
+            }
+            scenario.onActivity { it.show(Destination.LocalApi) }
+            swipeBack()
+            compose.onShownNode(hasText(context.getString(R.string.settings_connection)) and hasClickAction()).performClick()
+            settle()
+            val lan = hasText(context.getString(R.string.connection_lan_shortcut)) and hasClickAction()
+            compose.onShownNode(lan).performClick()
+            swipeBack()
+            compose.onShownNode(lan).assertExists()
+            swipeBack()
+            compose.onShownNode(hasContentDescription(context.getString(R.string.settings_search_hint))).performClick()
+            val title = context.getString(R.string.dns_hosts)
+            compose.onNodeWithTag(SETTINGS_SEARCH).performTextInput(title)
+            compose.onShownNode(hasText(title) and hasClickAction() and hasAnyAncestor(hasTestTag(SETTINGS_LIST))).performClick()
+            compose.waitForIdle()
+            scenario.onActivity { assertEquals(Destination.Dns, it.backStack.last()) }
+            swipeBack()
+            compose.onNodeWithTag(SETTINGS_SEARCH).assert(hasText(title))
+            swipeBack()
+            compose.onNodeWithTag(SETTINGS_SEARCH).assertDoesNotExist()
+        }
+    }
+
+    @Test
     fun routingOpensTheDrawerFromSettingsButNotTheRulesTab() {
         ActivityScenario.launch(MainActivity::class.java).use { scenario ->
             scenario.onActivity { it.showRouting(options = false) }
@@ -213,7 +287,7 @@ class GroupPagingDeviceTest {
     }
 
     /** A drag across [view] in fractions of its size; with [rest] the finger stops before lifting. */
-    private fun drag(view: View, from: Float, to: Float, rest: Boolean, endY: Float = 0.5f) {
+    private fun drag(view: View, from: Float, to: Float, rest: Boolean, endY: Float = 0.5f, beforeUp: () -> Unit = {}) {
         val location = IntArray(2)
         instrumentation.runOnMainSync { view.getLocationOnScreen(location) }
         val y = location[1] + view.height / 2f
@@ -236,7 +310,11 @@ class GroupPagingDeviceTest {
                 send(MotionEvent.ACTION_MOVE, end)
             }
         }
-        send(MotionEvent.ACTION_UP, end)
+        try {
+            beforeUp()
+        } finally {
+            send(MotionEvent.ACTION_UP, end)
+        }
         settle()
     }
 }
