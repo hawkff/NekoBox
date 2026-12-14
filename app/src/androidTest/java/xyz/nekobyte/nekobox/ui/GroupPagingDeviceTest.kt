@@ -178,16 +178,20 @@ class GroupPagingDeviceTest {
             lateinit var view: View
             scenario.onActivity { view = it.currentScreen()!!.requireView() }
             val up = hasContentDescription(context.getString(androidx.appcompat.R.string.abc_action_bar_up_description))
-            drag(view, from = 0.25f, to = 0.45f, rest = true) {
+            fun upLeft() = compose.onShownNode(up).fetchSemanticsNode().boundsInWindow.left
+            val initial = upLeft()
+            val density = view.resources.displayMetrics.density
+            // Stay below both the fractional and the fixed Back thresholds on wide screens.
+            val travel = minOf(view.width * 0.2f, 96f * density)
+            drag(view, from = 0.25f, to = 0.25f + travel / view.width, rest = true) {
                 if (context.animationsOn()) {
                     compose.waitForIdle()
-                    val left = compose.onShownNode(up).fetchSemanticsNode().boundsInWindow.left
-                    assertTrue("page didn't track the finger: $left", left in view.width * 0.15f..view.width * 0.3f)
+                    assertEquals("page didn't track the finger", initial + travel, upLeft(), 4f * density)
                     compose.onNode(connection).assertExists()
                 }
             }
             scenario.onActivity { assertFalse(it.drawerOpen) }
-            assertTrue(compose.onShownNode(up).fetchSemanticsNode().boundsInWindow.left < view.width * 0.1f)
+            assertEquals(initial, upLeft(), 1f)
             drag(view, from = 0.25f, to = 0.85f, rest = false)
             compose.onShownNode(connection).assertExists()
             scenario.onActivity { assertFalse(it.drawerOpen) }
