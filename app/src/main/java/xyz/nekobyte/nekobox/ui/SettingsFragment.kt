@@ -140,7 +140,7 @@ class SettingsFragment : ComposeToolbarFragment() {
             CompositionLocalProvider(LocalGlassHost provides host) {
                 Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
                     NekoScaffold(
-                        title = pages.firstOrNull { it.key == target }?.title ?: stringResource(title),
+                        title = if (target == Key.BLOCKED_APPS) stringResource(R.string.blocked_apps) else pages.firstOrNull { it.key == target }?.title ?: stringResource(title),
                         onOpenDrawer = ::openDrawer,
                         bottomRoom = room,
                         onUp = if (target == HUB) null else ::up,
@@ -175,6 +175,8 @@ class SettingsFragment : ComposeToolbarFragment() {
                                     }
                                 }
                             }
+
+                            target == Key.BLOCKED_APPS -> BlockedAppsPage(padding)
 
                             else -> behavior.Page(target, highlight, padding, onHighlighted = { highlight = null })
                         }

@@ -730,6 +730,7 @@ internal fun ask(context: Context, text: String, rows: List<RuleRow>): Tested {
         is RouteDecision.Rule -> context.getString(R.string.route_answer_rule, decision.index + 1, rows[decision.index].title)
         is RouteDecision.TailcatName -> RuleWords.tailcat(context, decision.outcome, app.orEmpty(), "")
         RouteDecision.Dns -> context.getString(R.string.route_answer_dns)
+        RouteDecision.BlockedApp -> context.getString(R.string.route_answer_app_blocked)
         RouteDecision.AppOutsideVpn -> context.getString(R.string.route_answer_app_outside)
         RouteDecision.LocalOutsideVpn -> context.getString(R.string.route_answer_local_outside)
         RouteDecision.GlobalMode -> context.getString(R.string.route_answer_global)
@@ -787,6 +788,8 @@ private fun destination(context: Context, decision: RouteDecision, rows: List<Ru
             is TailcatOutcome.OnlyItsApps -> outcome.profileIds.joinToString(", ") { RuleWords.outbound(context, it) } to RuleWords.outboundColor(context, 1L)
             else -> if (outcome.decided) refused else unknown
         }
+
+        RouteDecision.BlockedApp -> refused
 
         RouteDecision.Dns -> context.getString(R.string.route_destination_dns) to context.getColorAttr(android.R.attr.textColorSecondary)
 
@@ -1013,16 +1016,10 @@ private fun RuleCard(index: Int, row: RuleRow, ui: RoutingUi, modifier: Modifier
     val off = stringResource(R.string.route_rule_off)
     val spoken = when {
         tested == null -> null
-
         matched -> stringResource(R.string.route_verdict_catches)
-
         verdict != null -> verdict
-
         decision is RouteDecision.Rule && index > decision.index -> stringResource(R.string.route_verdict_not_reached)
-
-        // A reserved name is decided before every rule.
-        decision is RouteDecision.TailcatName -> stringResource(R.string.route_verdict_not_reached)
-
+        decision is RouteDecision.TailcatName || decision == RouteDecision.BlockedApp -> stringResource(R.string.route_verdict_not_reached)
         else -> stringResource(R.string.route_verdict_passes)
     }
     val description = listOfNotNull(

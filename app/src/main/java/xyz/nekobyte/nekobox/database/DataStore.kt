@@ -479,6 +479,7 @@ object DataStore : OnPreferenceDataStoreChangeListener {
     var proxyApps by configurationStore.boolean(Key.PROXY_APPS)
     var bypass by configurationStore.boolean(Key.BYPASS_MODE) { true }
     var individual by configurationStore.string(Key.INDIVIDUAL)
+    var blockedApps by configurationStore.string(Key.BLOCKED_APPS)
 
     /**
      * Held by every writer of [individual] (the Split tunneling screen, the local API, a routing profile switch) while it

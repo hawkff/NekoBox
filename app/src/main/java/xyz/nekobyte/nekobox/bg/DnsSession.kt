@@ -75,7 +75,7 @@ internal class DnsSession {
     }
 
     // Keep policy details out of service errors, which are also logged for profile starts.
-    suspend fun filteredBox(config: String, fallback: Boolean = false): BoxInstance? {
+    suspend fun filteredBox(config: String, blocks: String, fallback: Boolean = false): BoxInstance? {
         if (!local && !DnsSettings.enabled) return null
         val store = DataStore.configurationStore
         for (attempt in 0..1) {
@@ -85,7 +85,7 @@ internal class DnsSession {
                 var limited = false
                 val policy = withContext(Dispatchers.IO) { DnsSettings.policyJson(sources, fallback) { limited = true } }
                 check(mode == DnsSettings.mode && policy.isNotBlank())
-                val box = Libcore.newFilteredSingBoxInstance(config, LocalResolverImpl, policy)
+                val box = Libcore.newVpnBoxInstance(config, LocalResolverImpl, policy, blocks)
                 degraded = limited
                 listRevision = DnsSources.revision(sources)
                 return box
@@ -101,11 +101,11 @@ internal class DnsSession {
         error(app.getString(R.string.dns_service_invalid))
     }
 
-    suspend fun prepareLocal() = withContext(Dispatchers.IO) {
+    suspend fun prepareLocal(blocks: String) = withContext(Dispatchers.IO) {
         val primary = checkNotNull(DnsSettings.endpoint)
         val secondary = DnsSettings.secondary?.takeUnless { it == primary }
         val config = StandaloneDnsConfig.build(mode, primary, secondary, DnsResolverEch.localConfigs())
-        localBox = checkNotNull(filteredBox(config, secondary != null))
+        localBox = checkNotNull(filteredBox(config, blocks, secondary != null))
     }
 
     fun started(box: BoxInstance) {

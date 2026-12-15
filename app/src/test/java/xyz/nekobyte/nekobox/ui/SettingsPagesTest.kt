@@ -90,6 +90,8 @@ class SettingsPagesTest {
         val keys = SettingsPages.hubRows(RuntimeEnvironment.getApplication()).map { it.key }
         val connection = keys.indexOf("screen_connection")
         assertEquals(Key.PROXY_APPS, keys[connection + 1])
+        assertEquals(Key.BLOCKED_APPS, keys[connection + 2])
+        assertEquals(Key.BLOCKED_APPS, find("blocked apps", Locale.ENGLISH).first())
         assertEquals(LOCAL_API, keys[keys.indexOf("screen_advanced") - 1])
         assertFalse(ROUTING_OPTIONS in keys)
         assertFalse(DNS_PAGE in keys)

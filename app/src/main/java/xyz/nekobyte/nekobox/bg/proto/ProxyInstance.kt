@@ -8,6 +8,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.GlobalScope
 import kotlinx.coroutines.plus
 import kotlinx.coroutines.runBlocking
+import libcore.Libcore
 import xyz.nekobyte.nekobox.R
 import xyz.nekobyte.nekobox.bg.BaseService
 import xyz.nekobyte.nekobox.bg.ServiceNotification
@@ -23,6 +24,7 @@ import xyz.nekobyte.nekobox.ktx.Logs
 import xyz.nekobyte.nekobox.ktx.app
 import xyz.nekobyte.nekobox.ktx.runOnDefaultDispatcher
 import xyz.nekobyte.nekobox.ktx.runOnMainDispatcher
+import xyz.nekobyte.nekobox.net.LocalResolverImpl
 import xyz.nekobyte.nekobox.proxy.config.ConfigBean
 import xyz.nekobyte.nekobox.utils.PackageCache
 import java.io.Closeable
@@ -105,8 +107,10 @@ class ProxyInstance(profile: ProxyEntity, var service: BaseService.Interface? = 
     override suspend fun loadConfig() {
         val vpn = service as? VpnService ?: return super.loadConfig()
         // A complete custom configuration owns its own DNS routing and coverage.
-        if (profile.type == ProxyEntity.TYPE_CONFIG && (profile.requireBean() as? ConfigBean)?.type == 0) return super.loadConfig()
-        box = vpn.data.dns.filteredBox(config.config) ?: return super.loadConfig()
+        val blocks = vpn.blockPolicy(config)
+        val custom = profile.type == ProxyEntity.TYPE_CONFIG && (profile.requireBean() as? ConfigBean)?.type == 0
+        val filtered = if (custom) null else vpn.data.dns.filteredBox(config.config, blocks)
+        box = filtered ?: Libcore.newVpnBoxInstance(config.config, LocalResolverImpl, "", blocks)
     }
 
     override suspend fun launch() {

@@ -288,6 +288,50 @@ class SplitTunnelingDeviceTest {
     }
 
     @Test
+    fun blockingAnExcludedAppBringsItIntoTheVpnUntilUnblocked() = withVpnProfile { picked, _ ->
+        val original = DataStore.blockedApps
+        val lan = DataStore.bypassLan
+        val global = DataStore.globalMode
+        try {
+            DataStore.blockedApps = ""
+            DataStore.proxyApps = true
+            DataStore.bypass = true
+            DataStore.individual = picked.packageName
+            DataStore.bypassLan = true
+            DataStore.globalMode = true
+            runBlocking { DataStore.configurationStore.awaitWrites() }
+            ActivityScenario.launch(MainActivity::class.java).use { home ->
+                await("the service's state") { DataStore.serviceState != BaseService.State.Idle }
+                NekoBox.startService()
+                await("initial split tunnel", 60_000) { DataStore.serviceState == BaseService.State.Connected && covers(picked.uid) == false }
+                home.onActivity { it.show(Destination.Settings) }
+                val page = hasText(context.getString(R.string.blocked_apps)) and hasClickAction()
+                awaitNode(page)
+                compose.onNode(page).performClick()
+                awaitNode(search)
+                if (isSystem(picked)) compose.onNodeWithText(context.getString(R.string.show_system_apps)).performClick()
+                compose.onNode(search).performTextReplacement(picked.packageName)
+                awaitNode(row(picked))
+                compose.onNode(row(picked)).performClick()
+                awaitNode(homeApply)
+                assertEquals(picked.packageName, DataStore.blockedApps)
+                assertEquals(false, covers(picked.uid))
+                compose.onNode(homeApply).performClick()
+                await("block takes priority", 60_000) { covers(picked.uid) == true && DataStore.serviceState == BaseService.State.Connected }
+                compose.onNode(row(picked)).assert(chosen).performClick()
+                awaitNode(homeApply)
+                compose.onNode(homeApply).performClick()
+                await("split tunnel restored", 60_000) { covers(picked.uid) == false && DataStore.serviceState == BaseService.State.Connected }
+                assertEquals(picked.packageName, DataStore.individual)
+            }
+        } finally {
+            DataStore.blockedApps = original
+            DataStore.bypassLan = lan
+            DataStore.globalMode = global
+        }
+    }
+
+    @Test
     fun applyReloadsTheVpnOnlyWhenTappedAndHomeOffersItOnce() = withVpnProfile { picked, other ->
         ActivityScenario.launch(MainActivity::class.java).use { home ->
             await("the service's state") { DataStore.serviceState != BaseService.State.Idle }

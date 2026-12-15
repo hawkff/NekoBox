@@ -102,22 +102,24 @@ type BoxInstance struct {
 }
 
 func NewSingBoxInstance(config string, localTransport LocalDNSTransport) (*BoxInstance, error) {
-	return newSingBoxInstance(config, localTransport, nil)
+	return NewVpnBoxInstance(config, localTransport, "", "")
 }
 
 func NewFilteredSingBoxInstance(config string, localTransport LocalDNSTransport, policyJSON string) (*BoxInstance, error) {
-	if policyJSON == "" {
-		return NewSingBoxInstance(config, localTransport)
-	}
-	filter, err := newDNSFilter(policyJSON)
-	if err != nil {
-		return nil, err
-	}
-	return newSingBoxInstance(config, localTransport, filter)
+	return NewVpnBoxInstance(config, localTransport, policyJSON, "")
 }
 
-func newSingBoxInstance(config string, localTransport LocalDNSTransport, filter *dnsFilter) (b *BoxInstance, err error) {
+// Apply VPN-only restrictions after parsing the final config, including custom profiles.
+func NewVpnBoxInstance(config string, localTransport LocalDNSTransport, policyJSON, appBlocks string) (b *BoxInstance, err error) {
 	defer deferPanicToError("NewSingBoxInstance", func(err_ error) { err = err_ })
+
+	var filter *dnsFilter
+	if policyJSON != "" {
+		filter, err = newDNSFilter(policyJSON)
+		if err != nil {
+			return nil, err
+		}
+	}
 
 	// create box context
 	ctx, cancel := context.WithCancel(context.Background())
@@ -140,6 +142,13 @@ func newSingBoxInstance(config string, localTransport LocalDNSTransport, filter 
 	if err != nil {
 		cancel()
 		return nil, fmt.Errorf("decode config: %v", err)
+	}
+
+	if appBlocks != "" {
+		if err = applyAppBlocks(&options, appBlocks); err != nil {
+			cancel()
+			return nil, err
+		}
 	}
 
 	// A config that sends the core's log to stderr gets it in the app's log, where the core's log

@@ -184,10 +184,16 @@ internal fun AppPicker(
     selection: AppSelection,
     appsOnly: Boolean,
     contentPadding: PaddingValues,
+    include: ((ListedApp) -> Boolean)? = null,
     header: LazyListScope.() -> Unit = {},
 ) {
     val context = LocalContext.current
-    LaunchedEffect(selection) { if (selection.apps == null) selection.loaded(loadListedApps(context.packageManager, appsOnly)) }
+    LaunchedEffect(selection) {
+        if (selection.apps == null) {
+            val loaded = loadListedApps(context.packageManager, appsOnly)
+            selection.loaded(if (include == null) loaded else loaded.filter(include))
+        }
+    }
     var query by rememberSaveable { mutableStateOf("") }
     var showSystem by rememberSaveable { mutableStateOf(false) }
     val apps = selection.apps

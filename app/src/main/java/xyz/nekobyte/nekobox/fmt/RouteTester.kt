@@ -139,6 +139,8 @@ sealed class RouteDecision {
     /** The per-app proxy setting leaves the app out of the VPN. */
     object AppOutsideVpn : RouteDecision()
 
+    object BlockedApp : RouteDecision()
+
     /** Bypass LAN leaves local addresses out of the VPN. */
     object LocalOutsideVpn : RouteDecision()
 
@@ -176,6 +178,7 @@ data class RouteSettings(
     val ipv6: Boolean = true,
     /** The first remote DNS server, which a rule's DNS goes to when the rule names none. */
     val remoteDns: String = "",
+    val blockedApps: Set<String> = emptySet(),
 )
 
 /**
@@ -193,6 +196,9 @@ class RouteTester(private val settings: RouteSettings, private val matchDestinat
 
     fun test(rules: List<RuleEntity>, probe: RouteProbe): RouteAnswer {
         val verdicts = MutableList<RouteVerdict?>(rules.size) { null }
+        if (settings.vpn && probe.packageName != null && takesApp(settings.blockedApps, probe.packageName)) {
+            return RouteAnswer(verdicts, RouteDecision.BlockedApp)
+        }
         val server = if (probe.host == null && probe.packageName != null) serverOutcome(probe.packageName)?.takeIf { it !is TailcatOutcome.Reserved } else null
 
         // An app the VPN leaves out never reaches the boundary.
@@ -225,7 +231,7 @@ class RouteTester(private val settings: RouteSettings, private val matchDestinat
         val fake = fakeAddress(probe)
         val routed = TailcatConfig.routesFakeIp6(settings.vpn && settings.tailcat.values.any { it.uids.isNotEmpty() }, settings.ipv6Only)
         if (fake && routed) return answer(RouteDecision.TailcatName(TailcatOutcome.FakeAddress))
-        if (settings.vpn && settings.bypassLan && local) return answer(RouteDecision.LocalOutsideVpn)
+        if (settings.vpn && settings.bypassLan && local) return answer(if (settings.blockedApps.isEmpty()) RouteDecision.LocalOutsideVpn else RouteDecision.LocalNetwork)
         if (fake) return answer(RouteDecision.TailcatName(TailcatOutcome.FakeAddress))
         if (settings.globalMode) return answer(if (settings.bypassLan && local) RouteDecision.LocalNetwork else RouteDecision.GlobalMode)
         for ((index, rule) in rules.withIndex()) {
