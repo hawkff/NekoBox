@@ -237,6 +237,25 @@ class GroupPagingDeviceTest {
     }
 
     @Test
+    fun diagnosticsChildrenReturnToTheHubWithoutOpeningTheDrawer() {
+        ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+            for (child in listOf(Destination.Connections, Destination.Logs)) {
+                scenario.onActivity { it.show(child) }
+                settle()
+                lateinit var view: View
+                scenario.onActivity { view = it.currentScreen()!!.requireView() }
+                drag(view, from = 0.3f, to = 0.38f, rest = false)
+                scenario.onActivity { assertEquals(child, it.backStack.last()) }
+                drag(view, from = 0.3f, to = 0.85f, rest = false)
+                scenario.onActivity {
+                    assertFalse(it.drawerOpen)
+                    assertEquals(Destination.Diagnostics, it.backStack.last())
+                }
+            }
+        }
+    }
+
+    @Test
     fun routingOpensTheDrawerFromSettingsButNotTheRulesTab() {
         ActivityScenario.launch(MainActivity::class.java).use { scenario ->
             scenario.onActivity { it.showRouting(options = false) }

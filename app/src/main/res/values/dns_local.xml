@@ -42,7 +42,6 @@
     <string name="dns_mode_service_locked">Choose Selected profile in DNS before changing service mode.</string>
     <string name="dns_download_connect">Connect the VPN or local DNS before downloading a list.</string>
     <string name="dns_mode_choose">Choose resolver</string>
-    <string name="dns_resolver_errors">%1$d resolver errors. Check the encrypted resolver and your connection.</string>
     <string name="dns_private_notice">Android Private DNS is active. Encrypted queries may bypass local filtering.</string>
     <string name="dns_mode_protection_locked">Switch from DNS only to Full local tunnel or Selected profile before enabling the kill switch.</string>
 </resources>

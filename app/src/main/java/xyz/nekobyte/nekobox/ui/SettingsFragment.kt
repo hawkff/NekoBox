@@ -160,7 +160,13 @@ class SettingsFragment : ComposeToolbarFragment() {
 
                             target == HUB || query != null -> {
                                 // A blank search and the hub can both be visible during the gesture.
-                                val list = if (target == HUB) hubList else rememberLazyListState(hubList.firstVisibleItemIndex, hubList.firstVisibleItemScrollOffset)
+                                val list = if (target == HUB) {
+                                    hubList
+                                } else {
+                                    rememberSaveable(saver = LazyListState.Saver) {
+                                        LazyListState(hubList.firstVisibleItemIndex, hubList.firstVisibleItemScrollOffset)
+                                    }
+                                }
                                 SettingsList(hub, list, padding) { row ->
                                     if (row.key == Key.PROXY_APPS) {
                                         behavior.Row(row, highlighted = false) { open(Key.PROXY_APPS) }

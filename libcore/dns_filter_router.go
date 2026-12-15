@@ -2,6 +2,9 @@ package libcore
 
 import (
 	"context"
+	"crypto/tls"
+	"errors"
+	"net"
 	"regexp"
 	"slices"
 
@@ -45,6 +48,9 @@ type dnsFilterQuery struct {
 	history  uint64
 	local    *dns.Msg
 	target   string
+	location string
+	reason   string
+	answer   *dnsUpstreamAnswer
 	dnsDecision
 }
 
@@ -111,9 +117,11 @@ func (r *filteredDNSRouter) Exchange(ctx context.Context, message *dns.Msg, opti
 	if message == nil || ctx.Err() != nil {
 		return r.finish(ctx, q, nil, nil)
 	}
+	ctx = q.trackAnswer(ctx, message)
 	retry, secondary := r.fallbackQuery(ctx, message, &options)
 	response, err := r.DNSRouter.Exchange(ctx, message, options)
 	if retry != nil && retryDNSFailure(ctx, response, err) {
+		q.location = "secondary"
 		options.Transport = secondary
 		response, err = r.DNSRouter.Exchange(ctx, retry, options)
 	}
@@ -131,6 +139,7 @@ func (r *filteredDNSRouter) ExchangeAsync(ctx context.Context, message *dns.Msg,
 		callback(r.finish(ctx, q, nil, nil))
 		return
 	}
+	ctx = q.trackAnswer(ctx, message)
 	finish := func(response *dns.Msg, err error) {
 		callback(r.finish(ctx, q, response, err))
 	}
@@ -141,6 +150,7 @@ func (r *filteredDNSRouter) ExchangeAsync(ctx context.Context, message *dns.Msg,
 	}
 	r.DNSRouter.ExchangeAsync(ctx, message, options, func(response *dns.Msg, err error) {
 		if retryDNSFailure(ctx, response, err) {
+			q.location = "secondary"
 			options.Transport = secondary
 			r.DNSRouter.ExchangeAsync(ctx, retry, options, finish)
 			return
@@ -172,6 +182,9 @@ func (r *filteredDNSRouter) finish(ctx context.Context, q dnsFilterQuery, respon
 			response.Answer = append(q.local.Answer, response.Answer...)
 		}
 	} else if q.local != nil {
+		if q.Source == "resolver_error" {
+			q.location, q.reason = "filter", "rewrite"
+		}
 		// The history gets the rule identity only. Never log the replacement records.
 		r.filter.activity.record(q, "")
 		q.local.Id = q.header.Id
@@ -194,6 +207,20 @@ func (r *filteredDNSRouter) finish(ctx context.Context, q dnsFilterQuery, respon
 	failed := !q.Blocked && (err != nil || overflow || response == nil || response.Rcode == dns.RcodeServerFailure) && !R.IsRejected(err)
 	if failed {
 		q.dnsDecision = dnsDecision{Source: "resolver_error"}
+		if overflow {
+			q.location, q.reason = "filter", "aliases"
+		} else {
+			if q.location == "" {
+				if r.filter.standalone {
+					q.location = "primary"
+				} else {
+					q.location = "profile"
+				}
+			}
+			q.reason = dnsFailureReason(err, response)
+		}
+	} else if !dnsAnswered(response, err) {
+		q.answer = nil
 	}
 	r.filter.activity.record(q, alias)
 	if !q.Blocked && !overflow && !(r.filter.standalone && failed) {
@@ -210,6 +237,21 @@ func (r *filteredDNSRouter) finish(ctx context.Context, q dnsFilterQuery, respon
 			RecursionAvailable: true, CheckingDisabled: q.header.CheckingDisabled, Rcode: rcode},
 		Question: []dns.Question{q.question},
 	}, nil
+}
+
+func dnsFailureReason(err error, response *dns.Msg) string {
+	var timeout net.Error
+	var certificate *tls.CertificateVerificationError
+	switch {
+	case errors.As(err, &timeout) && timeout.Timeout():
+		return "timeout"
+	case errors.As(err, &certificate):
+		return "certificate"
+	case response != nil && response.Rcode == dns.RcodeServerFailure:
+		return "servfail"
+	default:
+		return "exchange"
+	}
 }
 
 func (f *dnsFilter) checkAliases(q *dnsFilterQuery, answers []dns.RR) (blockedAlias string, overflow bool) {

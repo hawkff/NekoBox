@@ -42,7 +42,6 @@
     <string name="dns_mode_service_locked">Перед сменой режима сервиса выберите «Выбранный профиль» в разделе DNS.</string>
     <string name="dns_download_connect">Перед загрузкой списка включите VPN или локальную фильтрацию DNS.</string>
     <string name="dns_mode_choose">Выбрать сервер</string>
-    <string name="dns_resolver_errors">Ошибок DNS: %1$d. Проверьте защищённый сервер и подключение.</string>
     <string name="dns_private_notice">В Android включён частный DNS. Зашифрованные запросы могут обходить локальную фильтрацию.</string>
     <string name="dns_mode_protection_locked">Перед включением аварийной блокировки смените режим «Только DNS» на «Локальный туннель» или «Выбранный профиль».</string>
 </resources>

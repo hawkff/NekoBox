@@ -1,6 +1,7 @@
 package xyz.nekobyte.nekobox.dns
 
 import android.app.Application
+import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -89,6 +90,32 @@ class DnsHistoryTest {
         assertTrue(entry.rewritten)
         assertFalse(entry.blocked)
         assertEquals("list-one", entry.source)
+        assertNoPlaintext()
+    }
+
+    @Test
+    fun warningClearsOnRecoveryButTheEncryptedReasonSurvives() {
+        val now = System.currentTimeMillis()
+        val failure = DnsFailure(now, "secondary", "timeout")
+        assertTrue(failure.recent(now + 59_999))
+        assertFalse(failure.recent(now + 60_000))
+        assertFalse(failure.recent(now - 1))
+        val code = """{"time":$now,"location":"secondary","reason":"timeout"}"""
+        val batch = JSONObject("""{"total":1,"blocked":0,"failures":1,"failure":$code,"events":[]}""")
+        val reader = DnsHistoryCollector({}) { batch.toString() }
+        fun drain() = service.locked { reader.poll(this) { true } }
+        drain()
+        assertEquals(failure, ui.counts().failure)
+        ui.locked { create(1) }
+        batch.getJSONArray("events").put(JSONObject("""{"time":$now,"domain":"private.example","type":"A","blocked":false,"source":"resolver_error","failure":$code}"""))
+        batch.remove("failure")
+        drain()
+        assertNull(ui.counts().failure)
+        assertEquals(1L, ui.counts().failures)
+        assertEquals(failure, rows().single().failure)
+        batch.put("failure", JSONObject(code).put("reason", "private.example"))
+        drain()
+        assertNull(ui.counts().failure)
         assertNoPlaintext()
     }
 
@@ -198,7 +225,11 @@ class DnsHistoryTest {
             val epoch = checkNotNull(epoch())
             val entries = List(5001) { DnsHistoryEntry(now, "$it.example", "A", -1, false, "", "", "") }
             append(epoch, entries.take(5000), now)
+            val newestId = prune(epoch, now, collect = true).first().rowId
             append(epoch, entries.takeLast(1), now)
+            val after = prune(epoch, now, collect = true)
+            assertEquals(newestId, after[1].rowId)
+            assertEquals(after.size, after.map { it.rowId }.toSet().size)
         }
         val saved = rows()
         assertTrue(saved.size in 4901..5000)

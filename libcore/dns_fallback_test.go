@@ -47,6 +47,14 @@ func TestDNSFallback(t *testing.T) {
 	if !ok || secondary.Type() != "tls" || registered.manager.Default().Tag() != "encrypted" {
 		t.Fatal("wrong standalone transports")
 	}
+	for _, server := range []adapter.DNSTransport{registered.manager.Default(), secondary} {
+		if _, ok := server.(adapter.IdleConnectionKeeper); !ok {
+			t.Fatal("lost resolver idle connection management")
+		}
+		if _, ok := server.(adapter.Referrer); !ok {
+			t.Fatal("lost resolver route references")
+		}
+	}
 	for _, router := range []filteredDNSRouter{
 		{manager: registered.manager, filter: &dnsFilter{standalone: true}},
 		{manager: registered.manager, filter: &dnsFilter{fallback: true}},
@@ -123,6 +131,12 @@ func TestDNSFallback(t *testing.T) {
 				finish(router.Exchange(ctx, message, options))
 			}
 			cancel()
+			if tc.name == "both-fail" {
+				failure := router.filter.activity.batch.Failure
+				if failure == nil || failure.Location != "secondary" || failure.Reason != "timeout" {
+					t.Fatalf("wrong fallback failure: %+v", failure)
+				}
+			}
 			if calls != tc.calls || callbacks != 1 {
 				t.Fatalf("%s async=%t: %d attempts, %d completions", tc.name, async, calls, callbacks)
 			}

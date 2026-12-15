@@ -11,21 +11,30 @@ import (
 
 const dnsActivityLimit = 512
 
+// Only fixed codes belong in the anonymous session summary, never error text.
+type dnsActivityFailure struct {
+	Time     int64  `json:"time"`
+	Location string `json:"location"`
+	Reason   string `json:"reason"`
+}
+
 type dnsActivityEvent struct {
 	Time   int64  `json:"time"`
 	Domain string `json:"domain"`
 	Type   string `json:"type"`
 	UID    int32  `json:"uid"`
 	dnsDecision
-	Alias string `json:"alias"`
+	Alias   string              `json:"alias"`
+	Failure *dnsActivityFailure `json:"failure,omitempty"`
 }
 
 type dnsActivityBatch struct {
-	Total    uint64             `json:"total"`
-	Blocked  uint64             `json:"blocked"`
-	Dropped  uint64             `json:"dropped"`
-	Failures uint64             `json:"failures,omitempty"`
-	Events   []dnsActivityEvent `json:"events"`
+	Total    uint64              `json:"total"`
+	Blocked  uint64              `json:"blocked"`
+	Dropped  uint64              `json:"dropped"`
+	Failures uint64              `json:"failures,omitempty"`
+	Failure  *dnsActivityFailure `json:"failure,omitempty"`
+	Events   []dnsActivityEvent  `json:"events"`
 }
 
 type dnsActivity struct {
@@ -49,10 +58,15 @@ func (a *dnsActivity) record(q dnsFilterQuery, alias string) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	a.batch.Total++
+	var failure *dnsActivityFailure
 	if q.Blocked {
 		a.batch.Blocked++
 	} else if q.Source == "resolver_error" {
 		a.batch.Failures++
+		failure = &dnsActivityFailure{time.Now().UnixMilli(), q.location, q.reason}
+		a.batch.Failure = failure
+	} else if q.answer != nil && q.answer.received.Load() {
+		a.batch.Failure = nil
 	}
 	if q.history&1 == 0 || q.history != a.history.Load() {
 		return
@@ -63,7 +77,7 @@ func (a *dnsActivity) record(q dnsFilterQuery, alias string) {
 	}
 	a.batch.Events = append(a.batch.Events, dnsActivityEvent{
 		Time: time.Now().UnixMilli(), Domain: q.domain, Type: dns.Type(q.question.Qtype).String(),
-		UID: q.uid, dnsDecision: q.dnsDecision, Alias: alias,
+		UID: q.uid, dnsDecision: q.dnsDecision, Alias: alias, Failure: failure,
 	})
 }
 
@@ -78,6 +92,9 @@ func (b *BoxInstance) DrainDnsActivity() string {
 	if b.dnsFilter != nil {
 		a := &b.dnsFilter.activity
 		a.mu.Lock()
+		if f := a.batch.Failure; f != nil && time.Since(time.UnixMilli(f.Time)) >= time.Minute {
+			a.batch.Failure = nil
+		}
 		batch = a.batch
 		a.batch.Events = nil
 		a.mu.Unlock()

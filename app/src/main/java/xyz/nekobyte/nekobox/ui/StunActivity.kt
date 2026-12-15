@@ -74,9 +74,11 @@ class StunActivity : ThemedActivity() {
         super.onCreate(savedInstanceState)
         setContent {
             NekoTheme {
-                NekoScaffold(stringResource(R.string.stun_test), {}, 0.dp, onUp = ::finish, liveGlass = false) { padding ->
-                    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(padding).padding(16.dp).animateContentSize().testTag(NAT_TEST)) {
-                        Page(model.state.collectAsState().value)
+                Box(Modifier.fillMaxSize().swipeBack(::finish)) {
+                    NekoScaffold(stringResource(R.string.stun_test), {}, 0.dp, onUp = ::finish, liveGlass = false) { padding ->
+                        Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(padding).padding(16.dp).animateContentSize().testTag(NAT_TEST)) {
+                            Page(model.state.collectAsState().value)
+                        }
                     }
                 }
             }
