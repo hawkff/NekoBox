@@ -55,7 +55,7 @@ object RouteChecks {
         return RouteSettings(
             globalMode = DataStore.globalMode,
             vpn = DataStore.serviceMode == Key.MODE_VPN,
-            bypassLan = DataStore.bypassLan,
+            bypassLan = DataStore.bypassLan && DnsSettings.mode == DnsMode.PROFILE,
             bypassLanInCore = DataStore.bypassLanInCore,
             perAppPackages = DataStore.individual.split('\n').filter { it.isNotBlank() }.toSet().takeIf { DataStore.proxyApps },
             bypassApps = DataStore.bypass,

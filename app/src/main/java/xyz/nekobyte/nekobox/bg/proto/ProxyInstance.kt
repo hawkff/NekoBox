@@ -18,6 +18,7 @@ import xyz.nekobyte.nekobox.bg.runRequiredCompletion
 import xyz.nekobyte.nekobox.database.DataStore
 import xyz.nekobyte.nekobox.database.ProfileDatabase
 import xyz.nekobyte.nekobox.database.ProxyEntity
+import xyz.nekobyte.nekobox.fmt.buildConfig
 import xyz.nekobyte.nekobox.fmt.tailcat.TailcatBean
 import xyz.nekobyte.nekobox.fmt.wireguard.WireGuardIdentities
 import xyz.nekobyte.nekobox.ktx.Logs
@@ -46,7 +47,13 @@ class ProxyInstance(profile: ProxyEntity, var service: BaseService.Interface? = 
     var holdsPort = false
 
     override fun buildConfig() {
-        super.buildConfig()
+        val vpn = service as? VpnService
+        if (vpn == null) {
+            super.buildConfig()
+        } else {
+            val routing = checkNotNull(vpn.routing)
+            config = buildConfig(profile, ipv6Mode = routing.ipv6Mode, bypassLan = routing.bypassLan)
+        }
         lastSelectorGroupId = super.config.selectorGroupId
         lastAutoSelect = super.config.autoSelect
     }

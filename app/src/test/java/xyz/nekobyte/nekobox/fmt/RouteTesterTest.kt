@@ -115,6 +115,10 @@ class RouteTesterTest {
         assertEquals(RouteDecision.BlockedApp, blocked.decision)
         assertTrue(blocked.verdicts.all { it == null })
         assertEquals(RouteDecision.LocalNetwork, tester(settings).test(rules, probe.copy(packageName = "other.app", port = 80)).decision)
+        for (host in listOf("169.254.1.1", "224.0.0.251", "239.255.255.250", "255.255.255.255", "fe80::1", "ff02::fb")) {
+            assertEquals(host, RouteDecision.LocalOutsideVpn, tester(settings).test(rules, RouteProbe(host, 80)).decision)
+            assertEquals(host, RouteDecision.LocalOutsideVpn, tester(settings).test(rules, probe.copy(host = host)).decision)
+        }
         assertEquals(RouteDecision.Dns, tester(settings.copy(vpn = false)).test(rules, probe).decision)
     }
 

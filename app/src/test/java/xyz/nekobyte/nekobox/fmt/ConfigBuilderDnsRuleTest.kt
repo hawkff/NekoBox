@@ -11,6 +11,7 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import xyz.nekobyte.nekobox.GroupType
+import xyz.nekobyte.nekobox.IPv6Mode
 import xyz.nekobyte.nekobox.Key
 import xyz.nekobyte.nekobox.database.DataStore
 import xyz.nekobyte.nekobox.database.ProfileDatabase
@@ -44,6 +45,23 @@ class ConfigBuilderDnsRuleTest {
                 },
             ).also { it.id = ProfileDatabase.proxyDao.addProxy(it) }
         }
+    }
+
+    @Test
+    fun vpnStartUsesCapturedAddressFamilyAndLanPolicy() {
+        DataStore.globalMode = true
+        DataStore.ipv6Mode = IPv6Mode.ONLY
+        DataStore.bypassLan = false
+        val root = ConfigBuilderTestEnv.io {
+            JSONObject(buildConfig(profile, ipv6Mode = IPv6Mode.DISABLE, bypassLan = true).config)
+        }
+        val tun = objects(root.getJSONArray("inbounds")).single { it.optString("type") == "tun" }
+        assertEquals(listOf("172.19.0.1/28"), values(tun.getJSONArray("address")))
+        assertTrue(
+            objects(root.getJSONObject("route").getJSONArray("rules")).any {
+                it.optString("outbound") == TAG_DIRECT && it.optJSONArray("ip_cidr")?.let(::values)?.contains("192.168.0.0/16") == true
+            },
+        )
     }
 
     @Test

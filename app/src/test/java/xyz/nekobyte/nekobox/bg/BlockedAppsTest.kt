@@ -7,6 +7,9 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import xyz.nekobyte.nekobox.IPv6Mode
+import xyz.nekobyte.nekobox.database.DataStore
+import xyz.nekobyte.nekobox.fmt.ConfigBuilderTestEnv
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35], application = android.app.Application::class)
@@ -20,6 +23,31 @@ class BlockedAppsTest {
             assertEquals("", blocks.policy(listOf("0.0.0.0/0")))
             assertTrue(blocks.packages.isEmpty())
         }
+    }
+
+    @Test
+    fun newSiblingsTriggerARefreshButUnrelatedInstallsDoNot() {
+        val blocks = BlockedApps.resolve("reader.app", installed, 10062)
+        assertTrue(blocks.affectedBy("new.app", 10060))
+        assertTrue(blocks.affectedBy("reader.app", 10063))
+        assertTrue(!blocks.affectedBy("new.app", 10061))
+    }
+
+    @Test
+    fun routingSettingsStayFixedUntilTheNextStart() {
+        ConfigBuilderTestEnv.reset()
+        DataStore.bypassLan = true
+        DataStore.ipv6Mode = IPv6Mode.ENABLE
+        DataStore.proxyApps = true
+        DataStore.individual = "other.app"
+        val routing = VpnRouting(BlockedApps.resolve("reader.app", installed, 10062))
+        DataStore.bypassLan = false
+        DataStore.ipv6Mode = IPv6Mode.DISABLE
+        DataStore.individual = ""
+        assertTrue(routing.bypassLan)
+        assertEquals(IPv6Mode.ENABLE, routing.ipv6Mode)
+        assertEquals("other.app", routing.splitApps)
+        assertTrue(!VpnRouting(routing.blocks).bypassLan)
     }
 
     @Test

@@ -2,9 +2,20 @@ package xyz.nekobyte.nekobox.bg
 
 import org.json.JSONArray
 import org.json.JSONObject
+import xyz.nekobyte.nekobox.database.DataStore
+
+/** The VPN builder and the core must use the same settings even if the store changes during startup. */
+internal class VpnRouting(val blocks: BlockedApps) {
+    val bypassLan = DataStore.bypassLan
+    val ipv6Mode = DataStore.ipv6Mode
+    val splitApps = if (DataStore.proxyApps) DataStore.individual else null
+    val bypass = DataStore.bypass
+}
 
 /** Package names are durable. Only a running VPN keeps the corresponding Android UIDs. */
 internal class BlockedApps private constructor(val packages: Set<String>, val uids: Set<Int>) {
+    fun affectedBy(name: String?, uid: Int) = name in packages || uid in uids
+
     fun includeInVpn(individual: MutableSet<String>, bypass: Boolean) {
         if (bypass) individual.removeAll(packages) else individual.addAll(packages)
     }
