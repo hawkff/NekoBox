@@ -43,6 +43,7 @@ internal data class DnsHistoryCounts(
     val unavailable: Boolean = false,
     val failures: Long = 0,
     val failure: DnsFailure? = null,
+    val session: Long = 0,
 )
 
 /** All operations, including the consent check and native drain, share one cross-process lock. */
@@ -85,7 +86,10 @@ internal class DnsHistoryStore(private val directory: File, private val keys: Au
             DataInputStream(totals.inputStream()).use {
                 val counts = DnsHistoryCounts(it.readLong(), it.readLong(), it.readLong(), it.readBoolean(), it.readLong())
                 // Older sessions have only a lifetime count, not a live warning.
-                if (it.available() == 0) counts else counts.copy(failure = it.readFailure())
+                counts.copy(
+                    failure = if (it.available() > 0) it.readFailure() else null,
+                    session = if (it.available() > 0) it.readLong() else 0,
+                )
             }
         } catch (_: IOException) {
             // A damaged counter file must not prevent clearing or restarting encrypted history.
@@ -100,6 +104,7 @@ internal class DnsHistoryStore(private val directory: File, private val keys: Au
         writeBoolean(counts.unavailable)
         writeLong(counts.failures)
         writeFailure(counts.failure)
+        writeLong(counts.session)
     }
 
     private fun DataOutputStream.writeFailure(failure: DnsFailure?) {

@@ -38,9 +38,11 @@ type dnsActivityBatch struct {
 }
 
 type dnsActivity struct {
-	mu      sync.Mutex
-	history atomic.Uint64 // odd while enabled; an exchange cannot cross a consent change
-	batch   dnsActivityBatch
+	mu          sync.Mutex
+	order       atomic.Uint64
+	lastFailure uint64
+	history     atomic.Uint64 // odd while enabled; an exchange cannot cross a consent change
+	batch       dnsActivityBatch
 }
 
 func (a *dnsActivity) setHistory(enabled bool) {
@@ -66,8 +68,9 @@ func (a *dnsActivity) record(q dnsFilterQuery, alias string) {
 	if q.Source == "resolver_error" {
 		a.batch.Failures++
 		failure = &dnsActivityFailure{time.Now().UnixMilli(), q.location, q.reason}
+		a.lastFailure = a.order.Add(1)
 		a.batch.Failure = failure
-	} else if q.answer != nil && q.answer.received.Load() {
+	} else if q.answer != nil && q.answer.received.Load() > a.lastFailure {
 		a.batch.Failure = nil
 	}
 	if q.history&1 == 0 || q.history != a.history.Load() {

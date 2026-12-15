@@ -157,6 +157,7 @@ internal class DnsHistoryCollector(
     private var nextPrune = 0L
     private var lost = 0L
     private var published: DnsHistoryCounts? = null
+    private var session: Long? = null
 
     // Teardown waits only for the native calls, never for a file lock, disk or the Keystore.
     @Synchronized
@@ -235,6 +236,8 @@ internal class DnsHistoryCollector(
                 suspendRecording()
             }
         }
+        // A new core can reach the previous totals between two UI polls.
+        val sessionId = session ?: (store.counts().session + 1).also { session = it }
         val counts = DnsHistoryCounts(
             json.getLong("total"),
             json.getLong("blocked"),
@@ -242,6 +245,7 @@ internal class DnsHistoryCollector(
             unavailable,
             json.optLong("failures"),
             json.failure(),
+            sessionId,
         )
         if (counts != published || counts.unavailable) {
             store.publish(counts)

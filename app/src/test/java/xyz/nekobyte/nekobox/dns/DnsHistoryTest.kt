@@ -74,10 +74,22 @@ class DnsHistoryTest {
         assertFalse(recording)
         ui.locked {
             assertNull(epoch())
-            assertEquals(DnsHistoryCounts(12, 3, 1), counts())
+            assertEquals(DnsHistoryCounts(12, 3, 1, session = 1), counts())
         }
         assertFalse(temporary.root.resolve("pages").exists())
         assertNoPlaintext()
+    }
+
+    @Test
+    fun repeatedCountsInvalidateHistoryOnlyAcrossSessions() {
+        ui.locked { create(1) }
+        poll()
+        val before = ui.locked { counts() }
+        poll()
+        assertEquals(before, ui.locked { counts() })
+        val next = DnsHistoryCollector({}) { """{"total":12,"blocked":3,"dropped":1,"events":[]}""" }
+        service.locked { next.poll(this) { true } }
+        assertEquals(before.copy(session = before.session + 1), ui.locked { counts() })
     }
 
     @Test
@@ -156,7 +168,7 @@ class DnsHistoryTest {
         poll()
         assertFalse(recording)
         ui.locked {
-            assertEquals(DnsHistoryCounts(12, 3, 2, unavailable = true), counts())
+            assertEquals(DnsHistoryCounts(12, 3, 2, unavailable = true, session = 1), counts())
             purge()
         }
         assertNoPlaintext()

@@ -17,13 +17,14 @@ import (
 // Match the question too: a bootstrap lookup may inherit the same context.
 type dnsUpstreamAnswer struct {
 	question dns.Question
-	received atomic.Bool
+	order    *atomic.Uint64
+	received atomic.Uint64
 }
 
 type dnsAnswerKey struct{}
 
-func (q *dnsFilterQuery) trackAnswer(ctx context.Context, message *dns.Msg) context.Context {
-	q.answer = &dnsUpstreamAnswer{question: message.Question[0]}
+func (q *dnsFilterQuery) trackAnswer(ctx context.Context, message *dns.Msg, activity *dnsActivity) context.Context {
+	q.answer = &dnsUpstreamAnswer{question: message.Question[0], order: &activity.order}
 	return context.WithValue(ctx, dnsAnswerKey{}, q.answer)
 }
 
@@ -63,7 +64,8 @@ func (a *dnsUpstreamAnswer) note(transport adapter.DNSTransport, response *dns.M
 	} else if !dnsAnswered(response, nil) || !a.matches(response) {
 		return
 	}
-	a.received.Store(true)
+	// Another query can fail before the router finishes processing this response.
+	a.received.Store(a.order.Add(1))
 }
 
 type dnsRecoveryRegistry struct{ adapter.DNSTransportRegistry }

@@ -48,7 +48,7 @@ func TestDNSActivityRecovery(t *testing.T) {
 	q.history = box.dnsFilter.activity.history.Load()
 	finish(q, &dns.Msg{MsgHdr: dns.MsgHdr{Rcode: dns.RcodeServerFailure}}, nil)
 	req := new(dns.Msg).SetQuestion("private.test.", dns.TypeA)
-	ctx := q.trackAnswer(context.Background(), req)
+	ctx := q.trackAnswer(context.Background(), req, &box.dnsFilter.activity)
 	reply := new(dns.Msg).SetReply(req)
 	trackedDNSAnswer(ctx, req).note(nil, reply, nil)
 	finish(q, reply, nil)
@@ -61,6 +61,27 @@ func TestDNSActivityRecovery(t *testing.T) {
 	box.dnsFilter.activity.batch.Failure.Time = time.Now().Add(-time.Minute).UnixMilli()
 	if drain().Failure != nil {
 		t.Fatal("stale warning")
+	}
+}
+
+func TestDNSRecoveryCannotClearANewerFailure(t *testing.T) {
+	r := &filteredDNSRouter{filter: &dnsFilter{}}
+	activity := &r.filter.activity
+	req := new(dns.Msg).SetQuestion("site.test.", dns.TypeA)
+	reply := new(dns.Msg).SetReply(req)
+	q := dnsFilterQuery{}
+	ctx := q.trackAnswer(context.Background(), req, activity)
+	trackedDNSAnswer(ctx, req).note(nil, reply, nil)
+	_, _ = r.finish(ctx, dnsFilterQuery{}, nil, context.DeadlineExceeded)
+	_, _ = r.finish(ctx, q, reply, nil)
+	if activity.batch.Failure == nil {
+		t.Fatal("older reply cleared a newer failure")
+	}
+	ctx = q.trackAnswer(ctx, req, activity)
+	trackedDNSAnswer(ctx, req).note(nil, reply, nil)
+	_, _ = r.finish(ctx, q, reply, nil)
+	if activity.batch.Failure != nil || activity.batch.Failures != 1 {
+		t.Fatal("new reply should clear only the warning")
 	}
 }
 
@@ -78,7 +99,7 @@ func TestDNSRecoveryWithBlockedAlias(t *testing.T) {
 	}}
 	q := r.prepare(ctx, request, adapter.DNSQueryOptions{})
 	_, _ = r.finish(ctx, q, nil, context.DeadlineExceeded)
-	ctx = q.trackAnswer(ctx, request)
+	ctx = q.trackAnswer(ctx, request, &filter.activity)
 	_, _ = r.finish(ctx, q, reply, nil)
 	if filter.activity.batch.Failure == nil || filter.activity.batch.Blocked != 1 {
 		t.Fatal("cached alias must count as blocked without clearing the warning")
@@ -93,15 +114,15 @@ func TestDNSRecoveryWithBlockedAlias(t *testing.T) {
 func TestDNSRecoveryChecksTheQuestion(t *testing.T) {
 	request := new(dns.Msg).SetQuestion("MiXeD.test.", dns.TypeA)
 	q := dnsFilterQuery{}
-	ctx := q.trackAnswer(context.Background(), request)
+	ctx := q.trackAnswer(context.Background(), request, &dnsActivity{})
 	answer := trackedDNSAnswer(ctx, request)
 	reply := new(dns.Msg).SetReply(request)
 	reply.Question[0].Name = "mixed.test."
 	answer.note(nil, reply, nil)
-	if !q.answer.received.Load() {
+	if q.answer.received.Load() == 0 {
 		t.Fatal("rejected case-normalized question")
 	}
-	q.answer.received.Store(false)
+	q.answer.received.Store(0)
 	for _, question := range []dns.Question{
 		{Name: "bootstrap.test.", Qtype: dns.TypeA, Qclass: dns.ClassINET},
 		{Name: "mixed.test.", Qtype: dns.TypeAAAA, Qclass: dns.ClassINET},
@@ -112,11 +133,11 @@ func TestDNSRecoveryChecksTheQuestion(t *testing.T) {
 		trackedDNSAnswer(ctx, reply).note(nil, nil, boxdns.RcodeError(dns.RcodeNameError))
 	}
 	answer.note(nil, nil, boxdns.RcodeError(dns.RcodeServerFailure))
-	if q.answer.received.Load() {
+	if q.answer.received.Load() != 0 {
 		t.Fatal("unrelated reply or failure counted as recovery")
 	}
 	answer.note(&platformLocalDNSTransport{raw: true}, nil, boxdns.RcodeError(dns.RcodeNameError))
-	if !q.answer.received.Load() {
+	if q.answer.received.Load() == 0 {
 		t.Fatal("explicit DNS error code did not count as an answer")
 	}
 }

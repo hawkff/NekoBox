@@ -117,7 +117,7 @@ func (r *filteredDNSRouter) Exchange(ctx context.Context, message *dns.Msg, opti
 	if message == nil || ctx.Err() != nil {
 		return r.finish(ctx, q, nil, nil)
 	}
-	ctx = q.trackAnswer(ctx, message)
+	ctx = q.trackAnswer(ctx, message, &r.filter.activity)
 	retry, secondary := r.fallbackQuery(ctx, message, &options)
 	response, err := r.DNSRouter.Exchange(ctx, message, options)
 	if retry != nil && retryDNSFailure(ctx, response, err) {
@@ -139,7 +139,7 @@ func (r *filteredDNSRouter) ExchangeAsync(ctx context.Context, message *dns.Msg,
 		callback(r.finish(ctx, q, nil, nil))
 		return
 	}
-	ctx = q.trackAnswer(ctx, message)
+	ctx = q.trackAnswer(ctx, message, &r.filter.activity)
 	finish := func(response *dns.Msg, err error) {
 		callback(r.finish(ctx, q, response, err))
 	}
