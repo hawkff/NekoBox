@@ -13,6 +13,9 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextReplacement
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.swipeRight
+import androidx.lifecycle.Lifecycle
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
@@ -94,6 +97,16 @@ class NetworkChecksDeviceTest {
             compose.waitUntil(10_000) { shows(text(R.string.nat_unreachable)) }
             assertTrue(shows(text(R.string.nat_unreachable_detail)))
             assertTrue(!shows(text(R.string.nat_mapping)))
+        }
+    }
+
+    @Test
+    fun wideSwipeDismissesBothStandaloneChecks() {
+        for ((screen, tag) in listOf(ConnectionCheckActivity::class.java to ConnectionCheckActivity.CONNECTION_CHECK, StunActivity::class.java to StunActivity.NAT_TEST)) {
+            ActivityScenario.launch(screen).use { scenario ->
+                compose.onNodeWithTag(tag).performTouchInput { swipeRight(startX = width * 0.3f, endX = width * 0.9f) }
+                compose.waitUntil(5_000) { scenario.state == Lifecycle.State.DESTROYED }
+            }
         }
     }
 

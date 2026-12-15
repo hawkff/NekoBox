@@ -121,9 +121,13 @@ func newSingBoxInstance(config string, localTransport LocalDNSTransport, filter 
 
 	// create box context
 	ctx, cancel := context.WithCancel(context.Background())
+	var dnsRegistry adapter.DNSTransportRegistry = nekoboxAndroidDNSTransportRegistry(localTransport)
+	if filter != nil {
+		dnsRegistry = dnsRecoveryRegistry{dnsRegistry}
+	}
 	ctx = box.Context(ctx,
 		nekoboxAndroidInboundRegistry(), nekoboxAndroidOutboundRegistry(), nekoboxAndroidEndpointRegistry(),
-		nekoboxAndroidDNSTransportRegistry(localTransport), nekoboxAndroidServiceRegistry(), certificate.NewRegistry(),
+		dnsRegistry, nekoboxAndroidServiceRegistry(), certificate.NewRegistry(),
 	)
 	ctx = service.ContextWithDefaultRegistry(ctx)
 	ctx = service.ContextWith[adapter.PlatformInterface](ctx, newBoxPlatformInterfaceWrapper())

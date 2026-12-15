@@ -56,22 +56,30 @@ internal object DnsHistory {
         val hours: Int?,
         val entries: List<DnsHistoryEntry>,
         val sources: Map<String, String>,
+        val epochId: String? = null,
     )
 
-    suspend fun snapshot(inspect: Boolean, prune: Boolean): Snapshot = withContext(Dispatchers.IO) {
+    suspend fun snapshot(inspect: Boolean, prune: Boolean, previous: Snapshot? = null): Snapshot = withContext(Dispatchers.IO) {
         val sources = if (inspect) DnsSources.read().associate { it.id to it.name } else emptyMap()
         store.locked {
             val epoch = activeEpoch(::consent)
-            val entries = if (epoch != null && (inspect || prune)) {
+            val now = System.currentTimeMillis()
+            // Reuse only a visible, unchanged generation. Always recheck consent and expiry under the lock.
+            val entries = if (epoch != null && inspect && !prune && previous != null && previous.epochId == epoch.id &&
+                previous.hours == epoch.hours && previous.counts == counts() && !previous.counts.unavailable &&
+                previous.entries.all { it.time <= now && it.time > now - epoch.hours * 3_600_000L }
+            ) {
+                previous.entries
+            } else if (epoch != null && (inspect || prune)) {
                 try {
-                    prune(epoch, System.currentTimeMillis(), collect = inspect)
+                    prune(epoch, now, collect = inspect)
                 } catch (_: Exception) {
                     return@locked Snapshot(counts().copy(unavailable = true), epoch.hours, emptyList(), emptyMap())
                 }
             } else {
                 emptyList()
             }
-            Snapshot(counts(), epoch?.hours, entries, sources)
+            Snapshot(counts(), epoch?.hours, entries, sources, if (inspect) epoch?.id else null)
         }
     }
 
@@ -149,6 +157,7 @@ internal class DnsHistoryCollector(
     private var nextPrune = 0L
     private var lost = 0L
     private var published: DnsHistoryCounts? = null
+    private var session: Long? = null
 
     // Teardown waits only for the native calls, never for a file lock, disk or the Keystore.
     @Synchronized
@@ -175,6 +184,16 @@ internal class DnsHistoryCollector(
     override fun close() {
         suspendRecording()
         closed = true
+    }
+
+    // The counters are not encrypted. Accept only fixed codes from the core.
+    private fun JSONObject.failure(): DnsFailure? {
+        val failure = optJSONObject("failure") ?: return null
+        val location = failure.optString("location")
+        val reason = failure.optString("reason")
+        if (location !in listOf("primary", "secondary", "profile", "filter")) return null
+        if (reason !in listOf("timeout", "servfail", "certificate", "exchange", "aliases", "rewrite")) return null
+        return DnsFailure(failure.optLong("time"), location, reason)
     }
 
     fun poll(store: DnsHistoryStore, consent: () -> Boolean) {
@@ -206,7 +225,7 @@ internal class DnsHistoryCollector(
                             val uid = optInt("uid", -1)
                             val packages = PackageCache.uidMap[uid]?.joinToString()?.take(512).orEmpty()
                             val rule = optString("rule").take(512)
-                            DnsHistoryEntry(getLong("time"), domain, type, uid, getBoolean("blocked"), source, alias, packages, rule, optBoolean("rewritten"))
+                            DnsHistoryEntry(getLong("time"), domain, type, uid, getBoolean("blocked"), source, alias, packages, rule, optBoolean("rewritten"), failure())
                         }
                     }
                     store.append(epoch, rows, now)
@@ -217,7 +236,17 @@ internal class DnsHistoryCollector(
                 suspendRecording()
             }
         }
-        val counts = DnsHistoryCounts(json.getLong("total"), json.getLong("blocked"), json.optLong("dropped") + lost, unavailable, json.optLong("failures"))
+        // A new core can reach the previous totals between two UI polls.
+        val sessionId = session ?: (store.counts().session + 1).also { session = it }
+        val counts = DnsHistoryCounts(
+            json.getLong("total"),
+            json.getLong("blocked"),
+            json.optLong("dropped") + lost,
+            unavailable,
+            json.optLong("failures"),
+            json.failure(),
+            sessionId,
+        )
         if (counts != published || counts.unavailable) {
             store.publish(counts)
             published = counts

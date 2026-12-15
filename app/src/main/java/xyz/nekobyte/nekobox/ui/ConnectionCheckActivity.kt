@@ -4,6 +4,7 @@ import android.os.Bundle
 import androidx.activity.compose.setContent
 import androidx.annotation.StringRes
 import androidx.compose.animation.animateContentSize
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -107,10 +108,12 @@ class ConnectionCheckActivity : ThemedActivity() {
         super.onCreate(savedInstanceState)
         setContent {
             NekoTheme {
-                NekoScaffold(stringResource(R.string.connection_check), {}, 0.dp, onUp = ::finish, liveGlass = false) { padding ->
-                    // The page grows smoothly around what comes in.
-                    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(padding).padding(16.dp).animateContentSize().testTag(CONNECTION_CHECK)) {
-                        Page()
+                Box(Modifier.fillMaxSize().swipeBack(::finish)) {
+                    NekoScaffold(stringResource(R.string.connection_check), {}, 0.dp, onUp = ::finish, liveGlass = false) { padding ->
+                        // The page grows smoothly around what comes in.
+                        Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(padding).padding(16.dp).animateContentSize().testTag(CONNECTION_CHECK)) {
+                            Page()
+                        }
                     }
                 }
             }

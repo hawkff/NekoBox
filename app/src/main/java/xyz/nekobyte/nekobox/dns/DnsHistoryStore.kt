@@ -15,7 +15,11 @@ import javax.crypto.Cipher
 import javax.crypto.spec.GCMParameterSpec
 import javax.crypto.spec.SecretKeySpec
 
-internal class DnsHistoryEntry(
+internal data class DnsFailure(val time: Long, val location: String, val reason: String) {
+    fun recent(now: Long) = time > 0 && time <= now && time > now - 60_000
+}
+
+internal data class DnsHistoryEntry(
     val time: Long,
     val domain: String,
     val type: String,
@@ -26,7 +30,11 @@ internal class DnsHistoryEntry(
     val packages: String,
     val rule: String = "",
     val rewritten: Boolean = false,
-)
+    val failure: DnsFailure? = null,
+    val rowId: Long = 0,
+) {
+    val failed get() = source == "resolver_error"
+}
 
 internal data class DnsHistoryCounts(
     val total: Long = 0,
@@ -34,6 +42,8 @@ internal data class DnsHistoryCounts(
     val dropped: Long = 0,
     val unavailable: Boolean = false,
     val failures: Long = 0,
+    val failure: DnsFailure? = null,
+    val session: Long = 0,
 )
 
 /** All operations, including the consent check and native drain, share one cross-process lock. */
@@ -74,7 +84,12 @@ internal class DnsHistoryStore(private val directory: File, private val keys: Au
         if (!totals.isFile) return DnsHistoryCounts()
         return try {
             DataInputStream(totals.inputStream()).use {
-                DnsHistoryCounts(it.readLong(), it.readLong(), it.readLong(), it.readBoolean(), it.readLong())
+                val counts = DnsHistoryCounts(it.readLong(), it.readLong(), it.readLong(), it.readBoolean(), it.readLong())
+                // Older sessions have only a lifetime count, not a live warning.
+                counts.copy(
+                    failure = if (it.available() > 0) it.readFailure() else null,
+                    session = if (it.available() > 0) it.readLong() else 0,
+                )
             }
         } catch (_: IOException) {
             // A damaged counter file must not prevent clearing or restarting encrypted history.
@@ -88,7 +103,20 @@ internal class DnsHistoryStore(private val directory: File, private val keys: Au
         writeLong(counts.dropped)
         writeBoolean(counts.unavailable)
         writeLong(counts.failures)
+        writeFailure(counts.failure)
+        writeLong(counts.session)
     }
+
+    private fun DataOutputStream.writeFailure(failure: DnsFailure?) {
+        writeBoolean(failure != null)
+        if (failure != null) {
+            writeLong(failure.time)
+            writeUTF(failure.location)
+            writeUTF(failure.reason)
+        }
+    }
+
+    private fun DataInputStream.readFailure() = if (readBoolean()) DnsFailure(readLong(), readUTF(), readUTF()) else null
 
     class Epoch(val id: String, val hours: Int, val iv: ByteArray, val wrapped: ByteArray)
 
@@ -171,13 +199,17 @@ internal class DnsHistoryStore(private val directory: File, private val keys: Au
         return with(input) {
             // The first format has just the row count, the second also records matched rules.
             val header = readInt()
-            val detailed = header == WITH_RULE || header == WITH_REWRITE
+            val failure = header == WITH_FAILURE || header == WITH_ROW_ID
+            val rewrite = header == WITH_REWRITE || failure
+            val detailed = header == WITH_RULE || rewrite
             val size = if (detailed) readInt() else header
             require(size in 1..PAGE_SIZE)
-            List(size) {
+            List(size) { index ->
                 DnsHistoryEntry(
                     readLong(), readUTF(), readUTF(), readInt(), readBoolean(), readUTF(), readUTF(), readUTF(),
-                    if (detailed) readUTF() else "", header == WITH_REWRITE && readBoolean(),
+                    if (detailed) readUTF() else "", rewrite && readBoolean(),
+                    if (failure) readFailure() else null,
+                    if (header == WITH_ROW_ID) readLong() else number * PAGE_SIZE + index + 1,
                 )
             }
         }
@@ -186,7 +218,7 @@ internal class DnsHistoryStore(private val directory: File, private val keys: Au
     private fun write(number: Long, key: SecretKeySpec, entries: List<DnsHistoryEntry>) {
         val bytes = ByteArrayOutputStream()
         with(DataOutputStream(bytes)) {
-            writeInt(WITH_REWRITE)
+            writeInt(WITH_ROW_ID)
             writeInt(entries.size)
             for (entry in entries) {
                 writeLong(entry.time)
@@ -199,6 +231,8 @@ internal class DnsHistoryStore(private val directory: File, private val keys: Au
                 writeUTF(entry.packages)
                 writeUTF(entry.rule)
                 writeBoolean(entry.rewritten)
+                writeFailure(entry.failure)
+                writeLong(entry.rowId)
             }
         }
         val cipher = Cipher.getInstance("AES/GCM/NoPadding")
@@ -212,12 +246,15 @@ internal class DnsHistoryStore(private val directory: File, private val keys: Au
 
     // Only the tail page needs rewriting on a normal drain. Evict whole pages before growing.
     fun append(epoch: Epoch, entries: List<DnsHistoryEntry>, now: Long) {
-        val fresh = entries.filter { it.time <= now && it.time > now - epoch.hours * HOUR_MS }.takeLast(LIMIT)
-        if (fresh.isEmpty()) return
+        val recent = entries.filter { it.time <= now && it.time > now - epoch.hours * HOUR_MS }.takeLast(LIMIT)
+        if (recent.isEmpty()) return
         val key = key(epoch)
         check(pages.isDirectory || pages.mkdir())
         val numbers = pageNumbers().toMutableList()
         val tail = numbers.lastOrNull()?.let { read(it, key) }.orEmpty()
+        // Keep the key with its encrypted row, even when earlier pages expire or the tail is compacted.
+        var lastId = tail.lastOrNull()?.rowId ?: 0L
+        val fresh = recent.map { it.copy(rowId = ++lastId) }
         var number = numbers.lastOrNull() ?: 0L
         val rows = if (tail.size == PAGE_SIZE) {
             number++
@@ -265,6 +302,8 @@ internal class DnsHistoryStore(private val directory: File, private val keys: Au
         const val ALIAS = "dns_history_v1"
         const val WITH_RULE = -2
         const val WITH_REWRITE = -3
+        const val WITH_FAILURE = -4
+        const val WITH_ROW_ID = -5
         const val PAGE_SIZE = 100
         const val LIMIT = 5000
         const val HOUR_MS = 3_600_000L

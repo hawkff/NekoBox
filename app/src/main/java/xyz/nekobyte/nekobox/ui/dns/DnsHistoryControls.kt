@@ -1,18 +1,11 @@
 package xyz.nekobyte.nekobox.ui.dns
 
-import android.view.WindowManager
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
-import androidx.compose.material3.FilterChip
-import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -20,11 +13,9 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.window.DialogWindowProvider
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
@@ -34,17 +25,12 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import xyz.nekobyte.nekobox.R
 import xyz.nekobyte.nekobox.dns.DnsHistory
-import xyz.nekobyte.nekobox.dns.DnsHistoryEntry
 import xyz.nekobyte.nekobox.ui.compose.ChoiceDialog
 import xyz.nekobyte.nekobox.ui.compose.ChoiceRow
 import xyz.nekobyte.nekobox.ui.compose.ConfirmDialog
-import xyz.nekobyte.nekobox.ui.compose.DialogButton
-import xyz.nekobyte.nekobox.ui.compose.NekoDialog
 import xyz.nekobyte.nekobox.ui.compose.SectionHeader
 import xyz.nekobyte.nekobox.ui.compose.SettingRow
 import xyz.nekobyte.nekobox.ui.compose.SwitchRow
-import java.text.DateFormat
-import java.util.Date
 
 @Composable
 internal fun DnsHistoryControls(highlighted: Boolean) {
@@ -54,7 +40,7 @@ internal fun DnsHistoryControls(highlighted: Boolean) {
     var busy by remember { mutableStateOf(false) }
     var readError by remember { mutableStateOf(false) }
     var writeError by remember { mutableStateOf(false) }
-    var inspect by remember { mutableStateOf(false) }
+    var inspect by remember { mutableStateOf<HistoryRequest?>(null) }
     var retention by remember { mutableStateOf(false) }
     var clear by remember { mutableStateOf(false) }
 
@@ -66,15 +52,14 @@ internal fun DnsHistoryControls(highlighted: Boolean) {
                 while (isActive) {
                     try {
                         val now = android.os.SystemClock.elapsedRealtime()
-                        snapshot = DnsHistory.snapshot(inspect, now >= nextPrune)
+                        snapshot = DnsHistory.snapshot(inspect != null, now >= nextPrune, snapshot)
                         if (now >= nextPrune && snapshot?.counts?.unavailable != true) nextPrune = now + 60_000
                         readError = false
-                        if (snapshot?.hours == null) inspect = false
                     } catch (e: CancellationException) {
                         throw e
                     } catch (_: Exception) {
                         snapshot = null
-                        inspect = false
+                        inspect = null
                         readError = true
                     }
                     delay(2000)
@@ -118,11 +103,20 @@ internal fun DnsHistoryControls(highlighted: Boolean) {
                 stringResource(R.string.dns_history_counts, counts.blocked, counts.total),
                 summary,
                 painterResource(R.drawable.ic_data_usage),
-                null,
-            )
+                { inspect = HistoryRequest(HistoryFilter.BLOCKED) },
+                enabled = !busy,
+                onClickLabel = stringResource(R.string.group_show_details),
+            ) { Icon(painterResource(R.drawable.ic_manage_search), null) }
         }
-        if (counts != null && counts.failures > 0) {
-            Text(stringResource(R.string.dns_resolver_errors, counts.failures), Modifier.padding(horizontal = 16.dp), color = MaterialTheme.colorScheme.error)
+        counts?.failure?.takeIf { it.recent(System.currentTimeMillis()) }?.let { failure ->
+            SettingRow(
+                stringResource(R.string.dns_history_error),
+                failure.locationLabel(),
+                painterResource(R.drawable.ic_warning),
+                { inspect = HistoryRequest(HistoryFilter.ERRORS, failure) },
+                enabled = !busy,
+                onClickLabel = stringResource(R.string.group_show_details),
+            ) { Icon(painterResource(R.drawable.ic_manage_search), null, tint = MaterialTheme.colorScheme.error) }
         }
         if (readError || writeError || counts?.unavailable == true) {
             Text(
@@ -153,7 +147,7 @@ internal fun DnsHistoryControls(highlighted: Boolean) {
                 stringResource(R.string.dns_history_view),
                 null,
                 painterResource(R.drawable.ic_manage_search),
-                { inspect = true },
+                { inspect = HistoryRequest(HistoryFilter.ALL) },
                 enabled = !busy,
             )
         }
@@ -185,7 +179,7 @@ internal fun DnsHistoryControls(highlighted: Boolean) {
             change { if (readError) DnsHistory.setEnabled(false) else DnsHistory.clear() }
         }
     }
-    if (inspect && state != null) HistoryDialog(state) { inspect = false }
+    inspect?.let { request -> DnsHistoryScreen(state, request) { inspect = null } }
 }
 
 @Composable
@@ -196,86 +190,3 @@ private fun retentionLabel(hours: Int) = stringResource(
         else -> R.string.dns_history_day
     },
 )
-
-@Composable
-private fun HistoryDialog(state: DnsHistory.Snapshot, close: () -> Unit) {
-    NekoDialog(close, stringResource(R.string.dns_history_view), { DialogButton(stringResource(R.string.close), onClick = close) }) {
-        val view = LocalView.current
-        DisposableEffect(view) {
-            (view.parent as? DialogWindowProvider)?.window?.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
-            onDispose {}
-        }
-        var query by remember { mutableStateOf("") }
-        OutlinedTextField(
-            query,
-            { query = it },
-            Modifier.fillMaxWidth().padding(horizontal = 24.dp),
-            singleLine = true,
-            label = { Text(stringResource(R.string.dns_history_search)) },
-        )
-        var blockedOnly by remember { mutableStateOf(false) }
-        FilterChip(
-            blockedOnly,
-            { blockedOnly = !blockedOnly },
-            { Text(stringResource(R.string.dns_history_blocked_only)) },
-            Modifier.padding(horizontal = 24.dp),
-        )
-        val rows = remember(state.entries, state.sources, blockedOnly, query) {
-            val term = query.trim()
-            state.entries.filter { entry ->
-                (!blockedOnly || entry.blocked) && (
-                    term.isEmpty() || entry.domain.contains(term, true) ||
-                        entry.alias.contains(term, true) || entry.packages.contains(term, true) || entry.rule.contains(term, true) ||
-                        entry.type.equals(term, true) || state.sources[entry.source]?.contains(term, true) == true
-                    )
-            }
-        }
-        val date = remember { DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.MEDIUM) }
-        LazyColumn(Modifier.fillMaxWidth().padding(horizontal = 24.dp)) {
-            if (rows.isEmpty()) {
-                item {
-                    val message = if (state.counts.unavailable) R.string.dns_history_unavailable else R.string.dns_history_empty
-                    Text(stringResource(message), Modifier.padding(vertical = 12.dp))
-                }
-            }
-            items(rows) { row ->
-                HistoryRow(row, state.sources[row.source], date)
-                HorizontalDivider()
-            }
-        }
-    }
-}
-
-@Composable
-private fun HistoryRow(row: DnsHistoryEntry, list: String?, date: DateFormat) {
-    Column(Modifier.fillMaxWidth().padding(vertical = 12.dp)) {
-        Text(row.domain, style = MaterialTheme.typography.titleMedium)
-        val error = row.source == "resolver_error"
-        val decision = stringResource(
-            when {
-                error -> R.string.dns_history_error
-                row.rewritten -> R.string.dns_history_rewritten
-                row.blocked -> R.string.dns_history_blocked
-                else -> R.string.dns_history_allowed
-            },
-        )
-        val source = list ?: if (error || row.source.isEmpty()) "" else dnsSourceName(row.source)
-        Text(
-            if (source.isEmpty()) decision else "$decision · $source",
-            color = if (row.blocked || error) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary,
-            style = MaterialTheme.typography.labelLarge,
-        )
-        if (row.alias.isNotEmpty()) Text("CNAME → ${row.alias}", style = MaterialTheme.typography.bodyMedium)
-        if (row.rule.isNotEmpty()) Text(stringResource(R.string.dns_matched_rule, row.rule), style = MaterialTheme.typography.bodyMedium)
-        val owner = when {
-            row.packages.isNotEmpty() -> row.packages
-            row.uid >= 0 -> "UID ${row.uid}"
-            else -> stringResource(R.string.dns_history_unknown)
-        }
-        Text(
-            "${date.format(Date(row.time))} · ${row.type} · $owner",
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            style = MaterialTheme.typography.bodySmall,
-        )
-    }
-}
