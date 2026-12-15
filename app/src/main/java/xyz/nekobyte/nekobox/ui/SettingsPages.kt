@@ -35,19 +35,20 @@ internal object SettingsPages {
 
     /**
      * The hub's rows that open a screen of their own rather than a page: Split tunneling (the one proxyApps row of
-     * settings_route.xml, which Routing leaves out) and Local API.
+     * settings_route.xml, which Routing leaves out), Blocked apps and Local API.
      */
     private fun screenRows(context: Context) = listOf(
         readSettingsSchema(context, R.xml.settings_route).single { it.key == Key.PROXY_APPS },
+        SettingItem(SettingKind.PAGE, Key.BLOCKED_APPS, context.getString(R.string.blocked_apps), context.getString(R.string.blocked_apps_summary), R.drawable.ic_block, null),
         SettingItem(SettingKind.PAGE, LOCAL_API, context.getString(R.string.menu_api), context.getString(R.string.settings_local_api_summary), R.drawable.ic_api, null),
     )
 
     /** Every row of the hub in order: Split tunneling after Connection, Local API before Advanced. */
     fun hubRows(context: Context, pages: List<SettingItem> = hub(context)): List<SettingItem> {
-        val (split, localApi) = screenRows(context)
+        val (split, blocked, localApi) = screenRows(context)
         val connection = pages.indexOfFirst { it.key == "screen_connection" } + 1
         val advanced = pages.indexOfFirst { it.key == "screen_advanced" }.takeIf { it >= 0 } ?: pages.size
-        return pages.take(connection) + split + pages.subList(connection, advanced) + localApi + pages.drop(advanced)
+        return pages.take(connection) + split + blocked + pages.subList(connection, advanced) + localApi + pages.drop(advanced)
     }
 
     /** Settings this device lacks: their pages leave them out and so does the search. */

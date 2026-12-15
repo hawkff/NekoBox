@@ -6,10 +6,13 @@ import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import xyz.nekobyte.nekobox.IPv6Mode
 import xyz.nekobyte.nekobox.Key
 import xyz.nekobyte.nekobox.R
+import xyz.nekobyte.nekobox.bg.BlockedApps
 import xyz.nekobyte.nekobox.database.DataStore
 import xyz.nekobyte.nekobox.database.ProfileDatabase
 import xyz.nekobyte.nekobox.database.ProxyEntity
 import xyz.nekobyte.nekobox.database.RuleEntity
+import xyz.nekobyte.nekobox.dns.DnsMode
+import xyz.nekobyte.nekobox.dns.DnsSettings
 import xyz.nekobyte.nekobox.fmt.RouteProbe
 import xyz.nekobyte.nekobox.fmt.RouteSettings
 import xyz.nekobyte.nekobox.fmt.RouteTester
@@ -37,6 +40,8 @@ object RouteChecks {
         Key.PROXY_APPS,
         Key.BYPASS_MODE,
         Key.INDIVIDUAL,
+        Key.BLOCKED_APPS,
+        DnsSettings.MODE,
         Key.PROFILE_ID,
         Key.ENABLE_FAKEDNS,
         Key.IPV6_MODE,
@@ -50,10 +55,15 @@ object RouteChecks {
         return RouteSettings(
             globalMode = DataStore.globalMode,
             vpn = DataStore.serviceMode == Key.MODE_VPN,
-            bypassLan = DataStore.bypassLan,
+            bypassLan = DataStore.bypassLan && DnsSettings.mode == DnsMode.PROFILE,
             bypassLanInCore = DataStore.bypassLanInCore,
             perAppPackages = DataStore.individual.split('\n').filter { it.isNotBlank() }.toSet().takeIf { DataStore.proxyApps },
             bypassApps = DataStore.bypass,
+            blockedApps = if (DnsSettings.mode == DnsMode.DNS_ONLY) {
+                emptySet()
+            } else {
+                BlockedApps.resolve(DataStore.blockedApps, packageUids, app.applicationInfo.uid).packages
+            },
             listsLoaded = listsLoaded(),
             tailcat = RouteTester.tailcatTargets(storedTailcatProfiles().map { it.id to it.requireBean() as TailcatBean }, packageUids),
             packageUids = packageUids,

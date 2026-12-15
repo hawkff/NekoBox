@@ -551,7 +551,14 @@ private fun autoDnsDomainStrategy(s: String, ipv6Mode: Int): String? {
     }
 }
 
-fun buildConfig(proxy: ProxyEntity, forTest: Boolean = false, forExport: Boolean = false, reportHosts: List<String> = Telemetry.reportHosts()): ConfigBuildResult {
+fun buildConfig(
+    proxy: ProxyEntity,
+    forTest: Boolean = false,
+    forExport: Boolean = false,
+    reportHosts: List<String> = Telemetry.reportHosts(),
+    ipv6Mode: Int = if (forTest) IPv6Mode.ENABLE else DataStore.ipv6Mode,
+    bypassLan: Boolean = DataStore.bypassLan,
+): ConfigBuildResult {
     require(proxy.canBuild()) {
         NekoBox.application.getString(if (proxy.isHysteria1()) R.string.hysteria1_retired else R.string.profile_unsupported)
     }
@@ -708,7 +715,6 @@ fun buildConfig(proxy: ProxyEntity, forTest: Boolean = false, forExport: Boolean
 
     // The outbounds of plugins, by tag, with the inbound a plugin reaches its server by, if it has one.
     val pluginHops = HashMap<String, String?>()
-    val ipv6Mode = if (forTest) IPv6Mode.ENABLE else DataStore.ipv6Mode
 
     // Tailcat grants: the UIDs of each profile's apps (TailcatConfig.grants). Only the VPN tells apps apart, and an
     // exported config runs elsewhere: neither runs a Tailcat profile.
@@ -1510,7 +1516,7 @@ fun buildConfig(proxy: ProxyEntity, forTest: Boolean = false, forExport: Boolean
             addTailnetRouteRules()
 
             // bypass internal networks (if enabled)
-            if (DataStore.bypassLan) {
+            if (bypassLan) {
                 routeRules.add(
                     Rule_DefaultOptions().apply {
                         ip_cidr = listOf(

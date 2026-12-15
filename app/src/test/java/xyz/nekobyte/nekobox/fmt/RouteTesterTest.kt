@@ -102,6 +102,27 @@ class RouteTesterTest {
     }
 
     @Test
+    fun appBlocksPrecedeSplitTunnelingGlobalModeAndLan() {
+        val settings = RouteSettings(
+            globalMode = true,
+            bypassLan = true,
+            perAppPackages = setOf("reader.app"),
+            blockedApps = setOf("reader.app"),
+            packageUids = mapOf("reader.app" to 10060, "shared.app" to 10060, "other.app" to 10061),
+        )
+        val probe = RouteProbe("192.168.1.1", 53, "shared.app")
+        val blocked = tester(settings).test(rules, probe)
+        assertEquals(RouteDecision.BlockedApp, blocked.decision)
+        assertTrue(blocked.verdicts.all { it == null })
+        assertEquals(RouteDecision.LocalNetwork, tester(settings).test(rules, probe.copy(packageName = "other.app", port = 80)).decision)
+        for (host in listOf("169.254.1.1", "224.0.0.251", "239.255.255.250", "255.255.255.255", "fe80::1", "ff02::fb")) {
+            assertEquals(host, RouteDecision.LocalOutsideVpn, tester(settings).test(rules, RouteProbe(host, 80)).decision)
+            assertEquals(host, RouteDecision.LocalOutsideVpn, tester(settings).test(rules, probe.copy(host = host)).decision)
+        }
+        assertEquals(RouteDecision.Dns, tester(settings.copy(vpn = false)).test(rules, probe).decision)
+    }
+
+    @Test
     fun settingsActBeforeAndAfterTheRules() {
         assertEquals(RouteDecision.Dns, tester().test(rules, probe("1.1.1.1:53")).decision)
         assertEquals(RouteDecision.GlobalMode, tester(RouteSettings(globalMode = true)).test(rules, probe("yandex.ru")).decision)

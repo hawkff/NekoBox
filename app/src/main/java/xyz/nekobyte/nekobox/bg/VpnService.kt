@@ -3,7 +3,10 @@ package xyz.nekobyte.nekobox.bg
 import android.Manifest
 import android.annotation.SuppressLint
 import android.app.Service
+import android.content.BroadcastReceiver
+import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.content.pm.PackageManager
 import android.net.Network
 import android.net.NetworkCapabilities
@@ -13,10 +16,13 @@ import android.os.ParcelFileDescriptor
 import android.os.PowerManager
 import android.system.OsConstants
 import android.widget.Toast
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import libcore.Libcore
 import xyz.nekobyte.nekobox.*
 import xyz.nekobyte.nekobox.database.DataStore
 import xyz.nekobyte.nekobox.dns.DnsMode
+import xyz.nekobyte.nekobox.fmt.ConfigBuildResult
 import xyz.nekobyte.nekobox.fmt.LOCALHOST
 import xyz.nekobyte.nekobox.fmt.StandaloneDnsConfig
 import xyz.nekobyte.nekobox.fmt.hysteria.HysteriaBean
@@ -43,6 +49,64 @@ class VpnService :
     var conn: ParcelFileDescriptor? = null
 
     override var upstreamInterfaceName: String? = null
+
+    @Volatile internal var routing: VpnRouting? = null
+        private set
+    private var watchingPackages = false
+    private var packageRevision = 0L
+
+    private val packageChanges = object : BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent) {
+            // A package can change after the UID snapshot but before the tunnel finishes connecting.
+            if (!data.state.canStop || data.dns.mode == DnsMode.DNS_ONLY || intent.getBooleanExtra(Intent.EXTRA_REPLACING, false)) return
+            val current = routing
+            if (current == null) {
+                // Until the snapshot is ready, a new sibling of a selected UID could have any name.
+                packageRevision++
+                return
+            }
+            val name = intent.data?.schemeSpecificPart
+            val uid = intent.getIntExtra(Intent.EXTRA_UID, -1)
+            if (current.blocks.affectedBy(name, uid) || (name != null && name in DataStore.blockedApps.lineSequence())) reload()
+        }
+    }
+
+    private fun readBlocks(): BlockedApps {
+        val selected = DataStore.blockedApps
+        if (selected.isBlank() || data.dns.mode == DnsMode.DNS_ONLY) return BlockedApps.NONE
+        val installed = packageManager.getInstalledApplications(0).associate { it.packageName to it.uid }
+        return BlockedApps.resolve(selected, installed, applicationInfo.uid)
+    }
+
+    override suspend fun preInit() {
+        super.preInit()
+        if (!watchingPackages && DataStore.blockedApps.isNotBlank()) {
+            registerReceiver(
+                packageChanges,
+                IntentFilter().apply {
+                    addAction(Intent.ACTION_PACKAGE_ADDED)
+                    addAction(Intent.ACTION_PACKAGE_REMOVED)
+                    addDataScheme("package")
+                },
+            )
+            watchingPackages = true
+        }
+        // Both publication and package broadcasts run on the main thread.
+        while (true) {
+            val revision = packageRevision
+            val current = withContext(Dispatchers.IO) { VpnRouting(readBlocks()) }
+            if (packageRevision != revision) continue
+            routing = current
+            break
+        }
+    }
+
+    internal fun blockPolicy(config: ConfigBuildResult? = null): String {
+        val current = checkNotNull(routing)
+        if (current.blocks.uids.isEmpty() || config == null || !current.bypassLan) return current.blocks.policy()
+        val routes = vpnRoutes(config, current.ipv6Mode).map { "${it.address.hostAddress}/${it.prefixSize}" }
+        return current.blocks.policy(routes)
+    }
 
     override suspend fun startProcesses() {
         DataStore.vpnService = this
@@ -92,6 +156,7 @@ class VpnService :
     // holds traffic until startVpn replaces it. The core's own sockets are protected and still reach
     // the server. A start that fails keeps it as the kill switch hold; a stop closes it.
     override fun blockWhileConnecting() {
+        routing = null
         if (conn != null || (data.dns.mode != DnsMode.DNS_ONLY && !DataStore.killSwitch)) return
         conn = runCatching { tunBuilder(needBypassRootUid = false).establish() }
             .onFailure { Logs.w("kill switch could not establish a bare tun", it) }
@@ -159,10 +224,23 @@ class VpnService :
         else -> NetworkAutomation.otherVpnActive()
     }
 
-    private fun nebulaRoutes(ipv6: Boolean): List<Subnet> {
+    // Keep the exact same routes for direct LAN access when app blocks move that decision into the core.
+    private fun vpnRoutes(config: ConfigBuildResult?, ipv6Mode: Int): List<Subnet> = buildList {
+        resources.getStringArray(R.array.bypass_private_route).forEach { add(checkNotNull(Subnet.fromString(it))) }
+        addAll(nebulaRoutes(ipv6Mode != IPv6Mode.DISABLE, config))
+        if (config != null) {
+            config.vpnRoutes.mapNotNullTo(this) { Subnet.fromString(it) }
+        } else if (ipv6Mode == IPv6Mode.ONLY) {
+            add(checkNotNull(Subnet.fromString("$FAKEDNS_VLAN6_CLIENT/18")))
+        }
+        add(checkNotNull(Subnet.fromString("$PRIVATE_VLAN4_ROUTER/32")))
+        add(checkNotNull(Subnet.fromString("$FAKEDNS_VLAN4_CLIENT/15")))
+        if (ipv6Mode != IPv6Mode.DISABLE) add(checkNotNull(Subnet.fromString("2000::/3")))
+    }
+
+    private fun nebulaRoutes(ipv6: Boolean, config: ConfigBuildResult?): List<Subnet> {
         // Before the profile is built, as in the kill switch's blocking VPN, the setting stands in.
-        val proxy = data.proxy
-        val joins = if (proxy != null && proxy.isInitialized()) proxy.config.nebula else DataStore.nebulaEnabled && DataStore.nebulaConfig.isNotBlank()
+        val joins = config?.nebula ?: (DataStore.nebulaEnabled && DataStore.nebulaConfig.isNotBlank())
         if (!joins) return emptyList()
         return try {
             Libcore.readNebulaConfig(DataStore.nebulaConfig).networks.lines().mapNotNull { Subnet.fromString(it) }
@@ -216,7 +294,9 @@ class VpnService :
         val builder = Builder().setConfigureIntent(NekoBox.configureIntent(this))
             .setSession(getString(R.string.app_name))
             .setMtu(DataStore.mtu)
-        val ipv6Mode = DataStore.ipv6Mode
+        // A bare kill-switch interface may be needed before preInit has taken the snapshot.
+        val current = routing ?: VpnRouting(readBlocks())
+        val ipv6Mode = current.ipv6Mode
 
         // address
         builder.addAddress(PRIVATE_VLAN4_CLIENT, 30)
@@ -226,27 +306,13 @@ class VpnService :
         builder.addDnsServer(PRIVATE_VLAN4_ROUTER)
 
         // route
-        if (DataStore.bypassLan) {
-            resources.getStringArray(R.array.bypass_private_route).forEach {
-                val subnet = Subnet.fromString(it)!!
-                builder.addRoute(subnet.address.hostAddress!!, subnet.prefixSize)
+        if (current.bypassLan) {
+            val routes = if (current.blocks.uids.isEmpty()) {
+                vpnRoutes(data.proxy?.takeIf { it.isInitialized() }?.config, ipv6Mode)
+            } else {
+                Libcore.blockedAppRoutes(ipv6Mode != IPv6Mode.DISABLE).lines().map { checkNotNull(Subnet.fromString(it)) }
             }
-            // A Nebula network on private addresses would fall outside the routes above.
-            nebulaRoutes(ipv6Mode != IPv6Mode.DISABLE).forEach { builder.addRoute(it.address, it.prefixSize) }
-            // server.tailcat's FakeIP range in IPv6-only mode lies outside 2000::/3. Before a config exists, as in the
-            // kill switch's bare tunnel, the IPv6 FakeIP range that holds it stands in.
-            val config = data.proxy?.takeIf { it.isInitialized() }?.config
-            if (config != null) {
-                config.vpnRoutes.forEach { route -> Subnet.fromString(route)?.let { builder.addRoute(it.address, it.prefixSize) } }
-            } else if (ipv6Mode == IPv6Mode.ONLY) {
-                builder.addRoute(FAKEDNS_VLAN6_CLIENT, 18)
-            }
-            builder.addRoute(PRIVATE_VLAN4_ROUTER, 32)
-            builder.addRoute(FAKEDNS_VLAN4_CLIENT, 15)
-            // https://issuetracker.google.com/issues/149636790
-            if (ipv6Mode != IPv6Mode.DISABLE) {
-                builder.addRoute("2000::", 3)
-            }
+            routes.forEach { builder.addRoute(it.address, it.prefixSize) }
         } else {
             builder.addRoute("0.0.0.0", 0)
             if (ipv6Mode != IPv6Mode.DISABLE) {
@@ -258,10 +324,10 @@ class VpnService :
 
         // app route
         val packageName = packageName
-        val proxyApps = DataStore.proxyApps
-        var bypass = DataStore.bypass
+        val splitApps = current.splitApps
+        var bypass = current.bypass
 
-        if (proxyApps || needBypassRootUid) {
+        if (splitApps != null || needBypassRootUid) {
             val individual = mutableSetOf<String>()
             val allApps by lazy {
                 packageManager.getInstalledPackages(PackageManager.GET_PERMISSIONS).filter {
@@ -274,8 +340,9 @@ class VpnService :
                     it.packageName
                 }
             }
-            if (proxyApps) {
-                individual.addAll(DataStore.individual.split('\n').filter { it.isNotBlank() })
+            if (splitApps != null) {
+                individual.addAll(splitApps.split('\n').filter { it.isNotBlank() })
+                current.blocks.includeInVpn(individual, bypass)
                 if (bypass && needBypassRootUid) {
                     val individualNew = allApps.toMutableList()
                     individualNew.removeAll(individual)
@@ -288,7 +355,7 @@ class VpnService :
                 bypass = false
             }
 
-            val added = mutableListOf<String>()
+            var added = 0
 
             individual.apply {
                 // Keep this app inside the VPN in either app-routing mode.
@@ -301,17 +368,13 @@ class VpnService :
                     } else {
                         builder.addAllowedApplication(it)
                     }
-                    added.add(it)
+                    added++
                 } catch (ex: PackageManager.NameNotFoundException) {
                     Logs.w(ex)
                 }
             }
 
-            if (bypass) {
-                Logs.d("Add bypass: ${added.joinToString(", ")}")
-            } else {
-                Logs.d("Add allow: ${added.joinToString(", ")}")
-            }
+            Logs.d("VPN app routing: ${if (bypass) "bypass" else "include"} $added packages")
         }
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && DataStore.appendHttpProxy) {
@@ -429,6 +492,7 @@ class VpnService :
     }
 
     override fun onDestroy() {
+        if (watchingPackages) unregisterReceiver(packageChanges)
         if ((data.dns.local || data.dns.filtered) && (data.state.canStop || data.restarting || data.stopGate.pendingRestart)) {
             stopRunner()
         }

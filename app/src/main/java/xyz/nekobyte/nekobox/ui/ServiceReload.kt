@@ -104,7 +104,7 @@ object ServiceReload : OnPreferenceDataStoreChangeListener {
 
     private var state = ApplyPending()
 
-    private val keys = setOf(Key.PROXY_APPS, Key.BYPASS_MODE, Key.INDIVIDUAL, Key.GLOBAL_MODE)
+    private val keys = setOf(Key.PROXY_APPS, Key.BYPASS_MODE, Key.INDIVIDUAL, Key.BLOCKED_APPS, Key.GLOBAL_MODE)
     private val watching = AtomicBoolean()
 
     // Each event under one lock, the flow following.

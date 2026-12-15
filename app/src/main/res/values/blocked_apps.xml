@@ -1,0 +1,10 @@
+<resources>
+    <string name="blocked_apps">Blocked apps</string>
+    <string name="blocked_apps_summary">Block internet and local network access while the VPN is connected.</string>
+    <string name="blocked_apps_scope">Block internet and LAN access for checked apps while the VPN or full local tunnel is connected. This overrides split tunneling and routing rules.</string>
+    <string name="blocked_apps_limits">Apps sharing a UID are blocked together. Connections Android can’t identify are unaffected.</string>
+    <string name="blocked_apps_discovery">Bypass LAN is on. Even blocked apps can use local discovery and link-local addresses.</string>
+    <string name="blocked_apps_inactive">Inactive in this mode. Use VPN mode with a profile or the full local tunnel.</string>
+    <string name="blocked_apps_clear">Remove all apps from the block list? Your routing rules will still apply.</string>
+    <string name="route_answer_app_blocked">Blocked by the app list in Settings.</string>
+</resources>

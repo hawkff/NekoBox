@@ -8,6 +8,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.GlobalScope
 import kotlinx.coroutines.plus
 import kotlinx.coroutines.runBlocking
+import libcore.Libcore
 import xyz.nekobyte.nekobox.R
 import xyz.nekobyte.nekobox.bg.BaseService
 import xyz.nekobyte.nekobox.bg.ServiceNotification
@@ -17,12 +18,14 @@ import xyz.nekobyte.nekobox.bg.runRequiredCompletion
 import xyz.nekobyte.nekobox.database.DataStore
 import xyz.nekobyte.nekobox.database.ProfileDatabase
 import xyz.nekobyte.nekobox.database.ProxyEntity
+import xyz.nekobyte.nekobox.fmt.buildConfig
 import xyz.nekobyte.nekobox.fmt.tailcat.TailcatBean
 import xyz.nekobyte.nekobox.fmt.wireguard.WireGuardIdentities
 import xyz.nekobyte.nekobox.ktx.Logs
 import xyz.nekobyte.nekobox.ktx.app
 import xyz.nekobyte.nekobox.ktx.runOnDefaultDispatcher
 import xyz.nekobyte.nekobox.ktx.runOnMainDispatcher
+import xyz.nekobyte.nekobox.net.LocalResolverImpl
 import xyz.nekobyte.nekobox.proxy.config.ConfigBean
 import xyz.nekobyte.nekobox.utils.PackageCache
 import java.io.Closeable
@@ -44,7 +47,13 @@ class ProxyInstance(profile: ProxyEntity, var service: BaseService.Interface? = 
     var holdsPort = false
 
     override fun buildConfig() {
-        super.buildConfig()
+        val vpn = service as? VpnService
+        if (vpn == null) {
+            super.buildConfig()
+        } else {
+            val routing = checkNotNull(vpn.routing)
+            config = buildConfig(profile, ipv6Mode = routing.ipv6Mode, bypassLan = routing.bypassLan)
+        }
         lastSelectorGroupId = super.config.selectorGroupId
         lastAutoSelect = super.config.autoSelect
     }
@@ -105,8 +114,10 @@ class ProxyInstance(profile: ProxyEntity, var service: BaseService.Interface? = 
     override suspend fun loadConfig() {
         val vpn = service as? VpnService ?: return super.loadConfig()
         // A complete custom configuration owns its own DNS routing and coverage.
-        if (profile.type == ProxyEntity.TYPE_CONFIG && (profile.requireBean() as? ConfigBean)?.type == 0) return super.loadConfig()
-        box = vpn.data.dns.filteredBox(config.config) ?: return super.loadConfig()
+        val blocks = vpn.blockPolicy(config)
+        val custom = profile.type == ProxyEntity.TYPE_CONFIG && (profile.requireBean() as? ConfigBean)?.type == 0
+        val filtered = if (custom) null else vpn.data.dns.filteredBox(config.config, blocks)
+        box = filtered ?: Libcore.newVpnBoxInstance(config.config, LocalResolverImpl, "", blocks)
     }
 
     override suspend fun launch() {

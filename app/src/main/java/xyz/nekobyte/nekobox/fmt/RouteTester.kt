@@ -6,7 +6,9 @@ import xyz.nekobyte.nekobox.fmt.tailcat.TailcatBean
 import xyz.nekobyte.nekobox.fmt.tailcat.TailcatConfig
 import xyz.nekobyte.nekobox.ktx.readableMessage
 import xyz.nekobyte.nekobox.makeSingBoxRule
+import xyz.nekobyte.nekobox.net.AddressReputation
 import xyz.nekobyte.nekobox.utils.listByLineOrComma
+import java.net.InetAddress
 import java.net.URI
 
 /** What the route tester asks about: a site or an address, with a port when known, or an app; over [network] when known. */
@@ -139,6 +141,8 @@ sealed class RouteDecision {
     /** The per-app proxy setting leaves the app out of the VPN. */
     object AppOutsideVpn : RouteDecision()
 
+    object BlockedApp : RouteDecision()
+
     /** Bypass LAN leaves local addresses out of the VPN. */
     object LocalOutsideVpn : RouteDecision()
 
@@ -176,6 +180,7 @@ data class RouteSettings(
     val ipv6: Boolean = true,
     /** The first remote DNS server, which a rule's DNS goes to when the rule names none. */
     val remoteDns: String = "",
+    val blockedApps: Set<String> = emptySet(),
 )
 
 /**
@@ -193,6 +198,12 @@ class RouteTester(private val settings: RouteSettings, private val matchDestinat
 
     fun test(rules: List<RuleEntity>, probe: RouteProbe): RouteAnswer {
         val verdicts = MutableList<RouteVerdict?>(rules.size) { null }
+        if (settings.vpn && settings.bypassLan && settings.blockedApps.isNotEmpty() && probe.isAddress && discovery(probe.host!!)) {
+            return RouteAnswer(verdicts, RouteDecision.LocalOutsideVpn)
+        }
+        if (settings.vpn && probe.packageName != null && takesApp(settings.blockedApps, probe.packageName)) {
+            return RouteAnswer(verdicts, RouteDecision.BlockedApp)
+        }
         val server = if (probe.host == null && probe.packageName != null) serverOutcome(probe.packageName)?.takeIf { it !is TailcatOutcome.Reserved } else null
 
         // An app the VPN leaves out never reaches the boundary.
@@ -225,7 +236,7 @@ class RouteTester(private val settings: RouteSettings, private val matchDestinat
         val fake = fakeAddress(probe)
         val routed = TailcatConfig.routesFakeIp6(settings.vpn && settings.tailcat.values.any { it.uids.isNotEmpty() }, settings.ipv6Only)
         if (fake && routed) return answer(RouteDecision.TailcatName(TailcatOutcome.FakeAddress))
-        if (settings.vpn && settings.bypassLan && local) return answer(RouteDecision.LocalOutsideVpn)
+        if (settings.vpn && settings.bypassLan && local) return answer(if (settings.blockedApps.isEmpty()) RouteDecision.LocalOutsideVpn else RouteDecision.LocalNetwork)
         if (fake) return answer(RouteDecision.TailcatName(TailcatOutcome.FakeAddress))
         if (settings.globalMode) return answer(if (settings.bypassLan && local) RouteDecision.LocalNetwork else RouteDecision.GlobalMode)
         for ((index, rule) in rules.withIndex()) {
@@ -242,6 +253,12 @@ class RouteTester(private val settings: RouteSettings, private val matchDestinat
             if (verdict == RouteVerdict.Catches) return answer(RouteDecision.Rule(index, tailcat(rule, probe)))
         }
         return answer(if (settings.bypassLanInCore && local) RouteDecision.LocalNetwork else RouteDecision.Proxy)
+    }
+
+    // The same discovery exceptions as BlockedAppRoutes, without resolving names.
+    private fun discovery(host: String): Boolean {
+        val address = InetAddress.getByAddress(AddressReputation.numeric(host) ?: return false)
+        return address.isLinkLocalAddress || address.isMulticastAddress || address.hostAddress == "255.255.255.255"
     }
 
     private fun uid(packageName: String) = TailcatConfig.appUid(settings.packageUids, packageName)

@@ -1100,7 +1100,7 @@ class BaseService {
                     if (proxy != null) Executable.killAll() // clean up old processes
                     preInit()
                     if (proxy == null) {
-                        data.dns.prepareLocal()
+                        data.dns.prepareLocal((this@Interface as VpnService).blockPolicy())
                         check(acceptsMode(data.dns.mode) && !data.revoked)
                     } else {
                         // buildConfig() (via proxy.init()) does synchronous group/profile DAO reads;
