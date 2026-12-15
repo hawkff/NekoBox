@@ -61,7 +61,9 @@ func (a *dnsActivity) record(q dnsFilterQuery, alias string) {
 	var failure *dnsActivityFailure
 	if q.Blocked {
 		a.batch.Blocked++
-	} else if q.Source == "resolver_error" {
+	}
+	// A live resolver reply can still be blocked by a CNAME rule.
+	if q.Source == "resolver_error" {
 		a.batch.Failures++
 		failure = &dnsActivityFailure{time.Now().UnixMilli(), q.location, q.reason}
 		a.batch.Failure = failure

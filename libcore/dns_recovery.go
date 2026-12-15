@@ -47,15 +47,23 @@ func trackedDNSAnswer(ctx context.Context, request *dns.Msg) *dnsUpstreamAnswer 
 	return answer
 }
 
-func (a *dnsUpstreamAnswer) note(response *dns.Msg, err error) {
+func (a *dnsUpstreamAnswer) note(transport adapter.DNSTransport, response *dns.Msg, err error) {
 	if a == nil {
 		return
 	}
-	// The Android lookup API can return NXDOMAIN as an error. The DNS client turns it into a reply.
-	var rcode boxdns.RcodeError
-	if (dnsAnswered(response, err) && a.matches(response)) || (errors.As(err, &rcode) && int(rcode) == dns.RcodeNameError) {
-		a.received.Store(true)
+	if err != nil {
+		// Before Android 10, UnknownHostException maps both offline and missing names to NXDOMAIN.
+		if local, ok := transport.(*platformLocalDNSTransport); ok && !local.raw {
+			return
+		}
+		var rcode boxdns.RcodeError
+		if !errors.As(err, &rcode) || int(rcode) != dns.RcodeNameError {
+			return
+		}
+	} else if !dnsAnswered(response, nil) || !a.matches(response) {
+		return
 	}
+	a.received.Store(true)
 }
 
 type dnsRecoveryRegistry struct{ adapter.DNSTransportRegistry }
@@ -97,14 +105,14 @@ func (t *dnsRecoveryTransport) References() ([]string, []string) {
 func (t *dnsRecoveryTransport) Exchange(ctx context.Context, message *dns.Msg) (*dns.Msg, error) {
 	answer := trackedDNSAnswer(ctx, message)
 	response, err := t.DNSTransport.Exchange(ctx, message)
-	answer.note(response, err)
+	answer.note(t.DNSTransport, response, err)
 	return response, err
 }
 
 func (t *dnsRecoveryTransport) ExchangeAsync(ctx context.Context, message *dns.Msg, callback func(*dns.Msg, error)) {
 	answer := trackedDNSAnswer(ctx, message)
 	t.DNSTransport.ExchangeAsync(ctx, message, func(response *dns.Msg, err error) {
-		answer.note(response, err)
+		answer.note(t.DNSTransport, response, err)
 		callback(response, err)
 	})
 }

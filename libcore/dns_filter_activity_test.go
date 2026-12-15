@@ -50,7 +50,7 @@ func TestDNSActivityRecovery(t *testing.T) {
 	req := new(dns.Msg).SetQuestion("private.test.", dns.TypeA)
 	ctx := q.trackAnswer(context.Background(), req)
 	reply := new(dns.Msg).SetReply(req)
-	trackedDNSAnswer(ctx, req).note(reply, nil)
+	trackedDNSAnswer(ctx, req).note(nil, reply, nil)
 	finish(q, reply, nil)
 	batch = drain()
 	if batch.Failures != 2 || batch.Failure != nil || len(batch.Events) != 2 ||
@@ -64,6 +64,32 @@ func TestDNSActivityRecovery(t *testing.T) {
 	}
 }
 
+func TestDNSRecoveryWithBlockedAlias(t *testing.T) {
+	filter, err := newDNSFilter(`{"cname":true,"deny":["blocked.test"]}`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := &filteredDNSRouter{filter: filter}
+	ctx := adapter.WithContext(context.Background(), &adapter.InboundContext{InboundType: "tun"})
+	request := new(dns.Msg).SetQuestion("site.test.", dns.TypeA)
+	reply := new(dns.Msg).SetReply(request)
+	reply.Answer = []dns.RR{&dns.CNAME{
+		Hdr: dns.RR_Header{Name: "site.test.", Rrtype: dns.TypeCNAME, Class: dns.ClassINET}, Target: "blocked.test.",
+	}}
+	q := r.prepare(ctx, request, adapter.DNSQueryOptions{})
+	_, _ = r.finish(ctx, q, nil, context.DeadlineExceeded)
+	ctx = q.trackAnswer(ctx, request)
+	_, _ = r.finish(ctx, q, reply, nil)
+	if filter.activity.batch.Failure == nil || filter.activity.batch.Blocked != 1 {
+		t.Fatal("cached alias must count as blocked without clearing the warning")
+	}
+	trackedDNSAnswer(ctx, request).note(nil, reply, nil)
+	_, _ = r.finish(ctx, q, reply, nil)
+	if filter.activity.batch.Failure != nil || filter.activity.batch.Blocked != 2 {
+		t.Fatal("fresh alias must count as blocked and clear the warning")
+	}
+}
+
 func TestDNSRecoveryChecksTheQuestion(t *testing.T) {
 	request := new(dns.Msg).SetQuestion("MiXeD.test.", dns.TypeA)
 	q := dnsFilterQuery{}
@@ -71,7 +97,7 @@ func TestDNSRecoveryChecksTheQuestion(t *testing.T) {
 	answer := trackedDNSAnswer(ctx, request)
 	reply := new(dns.Msg).SetReply(request)
 	reply.Question[0].Name = "mixed.test."
-	answer.note(reply, nil)
+	answer.note(nil, reply, nil)
 	if !q.answer.received.Load() {
 		t.Fatal("rejected case-normalized question")
 	}
@@ -82,12 +108,16 @@ func TestDNSRecoveryChecksTheQuestion(t *testing.T) {
 		{Name: "mixed.test.", Qtype: dns.TypeA, Qclass: dns.ClassCHAOS},
 	} {
 		reply.Question[0] = question
-		answer.note(reply, nil)
-		trackedDNSAnswer(ctx, reply).note(nil, boxdns.RcodeError(dns.RcodeNameError))
+		answer.note(nil, reply, nil)
+		trackedDNSAnswer(ctx, reply).note(nil, nil, boxdns.RcodeError(dns.RcodeNameError))
 	}
-	answer.note(nil, boxdns.RcodeError(dns.RcodeServerFailure))
+	answer.note(nil, nil, boxdns.RcodeError(dns.RcodeServerFailure))
 	if q.answer.received.Load() {
 		t.Fatal("unrelated reply or failure counted as recovery")
+	}
+	answer.note(&platformLocalDNSTransport{raw: true}, nil, boxdns.RcodeError(dns.RcodeNameError))
+	if !q.answer.received.Load() {
+		t.Fatal("explicit DNS error code did not count as an answer")
 	}
 }
 
@@ -152,8 +182,8 @@ func TestDNSRecoveryNeedsTransportAnswer(t *testing.T) {
 		}
 		_, _ = router.finish(box.ctx, dnsFilterQuery{}, nil, context.DeadlineExceeded)
 		ask("missing.test.", true)
-		if router.filter.activity.batch.Failure != nil {
-			t.Fatal("error-coded NXDOMAIN did not clear the warning")
+		if router.filter.activity.batch.Failure == nil {
+			t.Fatal("ambiguous legacy lookup cleared the warning")
 		}
 	}
 }
