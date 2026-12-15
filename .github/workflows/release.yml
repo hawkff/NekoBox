@@ -57,6 +57,7 @@ jobs:
         run: |
           git ls-files -s -- \
             buildScript/lib/mieru.sh \
+            buildScript/lib/mieru-dependencies.patch \
             buildScript/lib/mieru-protect.patch \
             buildScript/lib/naive.sh \
             buildScript/lib/tailcat.sh \

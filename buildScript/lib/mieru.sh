@@ -17,10 +17,10 @@ if [ -z "$ANDROID_NDK_HOME" ]; then
 fi
 
 # Mieru release tag to build from source.
-MIERU_VERSION="${MIERU_VERSION:-v3.40.0}"
+MIERU_VERSION="${MIERU_VERSION:-v3.41.0}"
 # Immutable commit that MIERU_VERSION points to (pinned for reproducible builds;
 # update together with MIERU_VERSION on any bump).
-MIERU_COMMIT="${MIERU_COMMIT:-9812207bb8aefc3dd4dcc6a5ce268bf5e28b6c54}"
+MIERU_COMMIT="${MIERU_COMMIT:-adc9a97a613353578f06784b2cd61f3816e4cc69}"
 
 DEPS="$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin"
 # macOS NDK host dirs are darwin-x86_64 / darwin-arm64; fall back if linux is absent.
@@ -37,7 +37,10 @@ fi
 
 WORK="$(pwd)/.mieru-build"
 OUT="$(pwd)/app/executableSo"
-CLIENT_PATCHES=("$(pwd)/buildScript/lib/mieru-protect.patch")
+CLIENT_PATCHES=(
+  "$(pwd)/buildScript/lib/mieru-dependencies.patch"
+  "$(pwd)/buildScript/lib/mieru-protect.patch"
+)
 
 # Fetch source (shallow clone at the pinned tag). Re-clone fresh if the existing
 # checkout is missing or its git operations fail (e.g. corrupted by a prior build).
@@ -60,7 +63,7 @@ fi
 
 pushd "$WORK" >/dev/null
 
-# Propagate Android VPN protection failures.
+# The standalone client has its own Go module, independent of libcore.
 for patch in "${CLIENT_PATCHES[@]}"; do
   if git apply --check --whitespace=error-all "$patch" 2>/dev/null; then
     git apply --whitespace=error-all "$patch"
@@ -76,7 +79,7 @@ build_abi() {
   mkdir -p "$OUT/$abi"
   env GOOS=android GOARCH="$goarch" ${goarm:+GOARM=$goarm} CGO_ENABLED=1 \
     CC="$DEPS/$cc" \
-    go build -trimpath -ldflags='-s -w -extldflags=-Wl,-z,max-page-size=16384,-z,common-page-size=16384' \
+    go build -mod=readonly -trimpath -ldflags='-s -w -extldflags=-Wl,-z,max-page-size=16384,-z,common-page-size=16384' \
       -o "$OUT/$abi/libmieru.so" ./cmd/mieru
 }
 
