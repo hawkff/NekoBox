@@ -21,7 +21,9 @@ import xyz.nekobyte.nekobox.ktx.runOnMainDispatcher
  * on the main thread once the check ends, whatever it found.
  */
 fun ComponentActivity.checkForUpdate(done: () -> Unit = {}) = runOnIoDispatcher {
-    val found = runCatching { AppUpdates.fetchNewerRelease() }.onFailure { Logs.w(it) }
+    val found = runCatching {
+        AppUpdates.fetchNewerRelease().also { AppUpdates.rememberRelease(it?.version) }
+    }.onFailure { Logs.w(it) }
     runOnMainDispatcher {
         done()
         found.onFailure { Toast.makeText(app, it.readableMessage, Toast.LENGTH_SHORT).show() }

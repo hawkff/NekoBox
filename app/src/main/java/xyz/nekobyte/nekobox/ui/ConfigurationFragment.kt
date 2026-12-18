@@ -118,11 +118,11 @@ import xyz.nekobyte.nekobox.Protocols
 import xyz.nekobyte.nekobox.Protocols.getProtocolColor
 import xyz.nekobyte.nekobox.R
 import xyz.nekobyte.nekobox.aidl.TrafficData
+import xyz.nekobyte.nekobox.bg.AppUpdates
 import xyz.nekobyte.nekobox.bg.BaseService
 import xyz.nekobyte.nekobox.bg.localTitle
 import xyz.nekobyte.nekobox.bg.proto.LeaseBusyException
 import xyz.nekobyte.nekobox.bg.proto.UrlTest
-import xyz.nekobyte.nekobox.bg.updateBannerShown
 import xyz.nekobyte.nekobox.database.DataStore
 import xyz.nekobyte.nekobox.database.GroupManager
 import xyz.nekobyte.nekobox.database.ProfileDatabase
@@ -525,13 +525,12 @@ open class ConfigurationFragment @JvmOverloads constructor(
     }
 
     private fun showUpdateBanner() {
-        val available = DataStore.updateAvailable
-        updateBanner = if (!select && !proxies && updateBannerShown(available, DataStore.updateDismissed)) getString(R.string.app_update_available, available) else null
+        if (!select && !proxies) updateBanner = AppUpdates.bannerVersion()
     }
 
     override fun onPreferenceDataStoreChanged(store: RoomPreferenceDataStore, key: String) {
         if (store == DataStore.configurationStore) {
-            if (key == Key.UPDATE_AVAILABLE || key == Key.UPDATE_DISMISSED) runOnMainDispatcher { if (isAdded) showUpdateBanner() }
+            if (key == Key.UPDATE_AVAILABLE || key == Key.UPDATE_DISMISSED || key == Key.CHECK_UPDATES) runOnMainDispatcher { if (isAdded) showUpdateBanner() }
             return
         }
         if (key != Key.PROFILE_GROUP) return
@@ -754,21 +753,20 @@ open class ConfigurationFragment @JvmOverloads constructor(
     }
 
     @Composable
-    private fun UpdateBanner(text: String) {
+    private fun UpdateBanner(version: String) {
         var checking by remember { mutableStateOf(false) }
         Row(
             Modifier.fillMaxWidth().padding(horizontal = 12.dp).testTag(HOME_UPDATE_BANNER),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Text(text, Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
+            Text(stringResource(R.string.app_update_available, version), Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
             TextButton({
                 checking = true
                 requireActivity().checkForUpdate { checking = false }
             }, enabled = !checking) { Text(stringResource(R.string.app_update_action)) }
             IconButton({
-                DataStore.updateDismissed = DataStore.updateAvailable
-                updateBanner = null
-            }) { Icon(painterResource(R.drawable.ic_close), stringResource(R.string.close)) }
+                AppUpdates.snooze(version)
+            }) { Icon(painterResource(R.drawable.ic_close), stringResource(R.string.app_update_snooze)) }
         }
     }
 

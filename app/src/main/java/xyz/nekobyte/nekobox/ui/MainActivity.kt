@@ -170,9 +170,10 @@ class MainActivity :
 
         // Not when Recents reopens a task the notification started: that offer was answered.
         val fromHistory = (intent?.flags ?: 0) and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0
-        val fromNotification = savedInstanceState == null && !fromHistory
+        val freshLaunch = savedInstanceState == null && !fromHistory
+        checkReminderOnFocus = freshLaunch && intent?.action == Intent.ACTION_MAIN
         offerStartLink(savedInstanceState)
-        if (intent?.action in setOf(AppUpdates.ACTION_OFFER, AutoBackupWorker.ACTION_OPEN_BACKUP, TailcatFragment.ACTION_OPEN) && fromNotification) {
+        if (intent?.action in setOf(AppUpdates.ACTION_OFFER, AutoBackupWorker.ACTION_OPEN_BACKUP, TailcatFragment.ACTION_OPEN) && freshLaunch) {
             onNewIntent(intent)
         }
 
@@ -212,9 +213,24 @@ class MainActivity :
         if (DataStore.serviceState.connected) askForBackgroundUse()
     }
 
+    private var checkReminderOnFocus = false
+    private var updateReminder: AlertDialog? = null
+
     override fun onWindowFocusChanged(hasFocus: Boolean) {
         super.onWindowFocusChanged(hasFocus)
-        if (hasFocus) LocalApiAccess.clearCopiedToken(this)
+        if (!hasFocus) return
+        LocalApiAccess.clearCopiedToken(this)
+        if (!checkReminderOnFocus) return
+        checkReminderOnFocus = false
+        if (isPreview || isFinishing || isDestroyed || backStack.last() != Destination.Home || drawerOpen || offerShown || backgroundUsePrompt?.isShowing == true) return
+        // Use the daily check's result. Only a tap fetches the latest notes and offers to install.
+        val version = AppUpdates.takeLaunchReminder() ?: return
+        updateReminder = MaterialAlertDialogBuilder(this)
+            .setMessage(getString(R.string.app_update_available, version))
+            .setPositiveButton(R.string.app_update_review) { _, _ -> checkForUpdate() }
+            .setNegativeButton(R.string.app_update_snooze) { _, _ -> AppUpdates.snooze(version) }
+            .setOnCancelListener { AppUpdates.snooze(version) }
+            .show()
     }
 
     // Reports stay off until the user answers once; builds without reporting keys never ask.
@@ -229,6 +245,8 @@ class MainActivity :
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
+        checkReminderOnFocus = intent.action == Intent.ACTION_MAIN && intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY == 0
+        if (!checkReminderOnFocus) updateReminder?.dismiss()
         LocalApiAccess.sync(this)
 
         if (intent.action == AppUpdates.ACTION_OFFER) {
@@ -984,7 +1002,7 @@ class MainActivity :
     // screen, ask once per launch until background use is allowed or the user opts out.
     @SuppressLint("BatteryLife")
     private fun askForBackgroundUse() {
-        if (backgroundUseAsked || backgroundUsePrompt?.isShowing == true) return
+        if (backgroundUseAsked || backgroundUsePrompt?.isShowing == true || updateReminder?.isShowing == true) return
         if (!DataStore.askForBackgroundUse || !lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) return
         if (NekoBox.power.isIgnoringBatteryOptimizations(packageName)) return
         val dialog = MaterialAlertDialogBuilder(this)

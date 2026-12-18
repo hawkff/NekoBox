@@ -394,8 +394,12 @@ object DataStore : OnPreferenceDataStoreChangeListener {
     val helpToImproveAnswered get() = configurationStore.getBoolean(Key.HELP_TO_IMPROVE) != null
     var checkUpdates by configurationStore.boolean(Key.CHECK_UPDATES) { true }
     var updateAvailable by configurationStore.string(Key.UPDATE_AVAILABLE) { "" }
-    var updateDismissed by configurationStore.string(Key.UPDATE_DISMISSED) { "" }
-    var updateNotified by configurationStore.string(Key.UPDATE_NOTIFIED) { "" }
+    var updateFirstSeenAt by configurationStore.long(Key.UPDATE_FIRST_SEEN_AT)
+    var updatePromptedAt by configurationStore.long(Key.UPDATE_PROMPTED_AT)
+
+    // Older builds stored version strings here. The long delegates read those as unset.
+    var updateDismissedAt by configurationStore.long(Key.UPDATE_DISMISSED)
+    var updateNotifiedAt by configurationStore.long(Key.UPDATE_NOTIFIED)
     var logLevel by configurationStore.stringToInt(Key.LOG_LEVEL)
     var logBufSize by configurationStore.int(Key.LOG_BUF_SIZE) { 0 }
     var acquireWakeLock by configurationStore.boolean(Key.ACQUIRE_WAKE_LOCK) { true }

@@ -5,6 +5,8 @@
     <string name="check_updates_automatically_summary">Раз в день, через запущенный прокси, если он подключён</string>
     <string name="app_update_available">Доступна NekoBox %s</string>
     <string name="app_update_action">Обновить</string>
+    <string name="app_update_review">Что нового</string>
+    <string name="app_update_snooze">Напомнить через 7 дней</string>
     <string name="app_update_connection_note">Пока NekoBox обновляется, соединение ненадолго прервётся. Оно восстановится само, если включено «Автоматическое подключение».</string>
     <string name="app_update_downloading">Загрузка обновления…</string>
     <string name="app_update_rejected">Загруженный файл не является обновлением этого приложения и удалён.</string>
