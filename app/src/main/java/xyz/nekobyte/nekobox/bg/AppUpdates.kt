@@ -14,6 +14,11 @@ import androidx.work.Operation
 import androidx.work.PeriodicWorkRequest
 import androidx.work.WorkManager
 import androidx.work.WorkerParameters
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import libcore.Libcore
 import org.json.JSONObject
 import xyz.nekobyte.nekobox.APP_UPDATE_NOTIFICATION_CHANNEL
@@ -89,11 +94,17 @@ object AppUpdates : OnPreferenceDataStoreChangeListener {
     internal const val WORK_NAME = "AppUpdateCheck"
     private const val LATEST = "https://api.github.com/repos/hawkff/NekoBox/releases/latest"
 
-    /**
-     * The latest release when it is newer than this build; null otherwise. Like the app's other own requests it
-     * goes through the running proxy when there is one. Not for the main thread.
-     */
-    fun fetchNewerRelease(): AppRelease? {
+    // Serialize the worker and manual fetches without blocking Home on the network.
+    private val checks = Mutex()
+
+    internal suspend fun checkRelease(fetch: suspend () -> AppRelease? = { fetchNewerRelease() }) = checks.withLock {
+        val release = fetch()
+        currentCoroutineContext().ensureActive()
+        rememberRelease(release?.version)
+        release
+    }
+
+    private fun fetchNewerRelease(): AppRelease? {
         val client = Libcore.newHttpClient().apply { throughRunningProxy() }
         val response = client.newRequest().apply { setURL(LATEST) }.execute()
         val release = parseRelease(JSONObject(response.getContentStringLimited(10L * 1024 * 1024)), Build.SUPPORTED_ABIS.toList())
@@ -113,20 +124,30 @@ object AppUpdates : OnPreferenceDataStoreChangeListener {
         val previous = DataStore.updateAvailable
         val stillBehind = releaseIsNewer(previous) && DataStore.updateFirstSeenAt in 1L..now
         if (available == previous && (available.isEmpty() || stillBehind)) return
-        // Frequent releases must not restart the two-week wait or prompt on consecutive launches.
-        if (available.isEmpty() || !stillBehind) {
-            DataStore.updateFirstSeenAt = if (available.isEmpty()) 0L else now
-            DataStore.updatePromptedAt = 0L
-        }
-        DataStore.updateNotifiedAt = 0L
-        DataStore.updateDismissedAt = 0L
-        DataStore.updateAvailable = available
+        // One transaction: a restart must not pair the old version with the new release's cleared snooze.
+        DataStore.configurationStore.putStrings(
+            buildMap {
+                put(Key.UPDATE_AVAILABLE, available)
+                put(Key.UPDATE_DISMISSED, null)
+                put(Key.UPDATE_NOTIFIED, null)
+                // Frequent releases must not restart the two-week wait or prompt on consecutive launches.
+                if (available.isEmpty() || !stillBehind) {
+                    put(Key.UPDATE_FIRST_SEEN_AT, if (available.isEmpty()) null else now.toString())
+                    put(Key.UPDATE_PROMPTED_AT, null)
+                }
+            },
+        )
         if (previous.isNotEmpty()) cancelNotification()
+    }
+
+    internal fun snoozeRemaining(now: Long): Long {
+        val dismissed = DataStore.updateDismissedAt
+        return if (enabled && recent(dismissed, now)) REMINDER_INTERVAL - (now - dismissed) else 0L
     }
 
     @Synchronized
     internal fun bannerVersion(now: Long = System.currentTimeMillis()): String? {
-        if (!enabled || recent(DataStore.updateDismissedAt, now)) return null
+        if (!enabled || snoozeRemaining(now) > 0) return null
         return DataStore.updateAvailable.takeIf { releaseIsNewer(it) }
     }
 
@@ -138,13 +159,18 @@ object AppUpdates : OnPreferenceDataStoreChangeListener {
     }
 
     @Synchronized
-    internal fun takeLaunchReminder(now: Long = System.currentTimeMillis()): String? {
-        val version = bannerVersion(now) ?: return null
+    internal fun launchReminderVersion(now: Long = System.currentTimeMillis()): String? {
         val firstSeen = DataStore.updateFirstSeenAt
         if (firstSeen <= 0 || now - firstSeen < LAUNCH_DELAY || recent(DataStore.updatePromptedAt, now)) return null
+        return bannerVersion(now)
+    }
+
+    @Synchronized
+    internal fun launchReminderShown(version: String, now: Long = System.currentTimeMillis()): Boolean {
+        if (launchReminderVersion(now) != version) return false
         DataStore.updatePromptedAt = now
         cancelNotification()
-        return version
+        return true
     }
 
     @Synchronized
@@ -189,14 +215,14 @@ object AppUpdates : OnPreferenceDataStoreChangeListener {
         override suspend fun doWork(): Result {
             if (!enabled) return Result.success()
             val release = try {
-                fetchNewerRelease()
+                checkRelease()
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 Logs.w(e)
                 return Result.retry()
             }
-            if (isStopped || !enabled) return Result.success()
-            rememberRelease(release?.version)
-            if (release != null) notifyIfDue(release.version) { notify(release) }
+            if (release != null && !isStopped) notifyIfDue(release.version) { notify(release) }
             return Result.success()
         }
 

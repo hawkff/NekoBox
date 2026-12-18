@@ -215,22 +215,42 @@ class MainActivity :
 
     private var checkReminderOnFocus = false
     private var updateReminder: AlertDialog? = null
+    private var reviewingUpdate = false
+
+    private fun reviewUpdate() {
+        if (reviewingUpdate) return
+        reviewingUpdate = true
+        checkForUpdate {
+            reviewingUpdate = false
+            retryBackgroundUse()
+        }
+    }
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {
         super.onWindowFocusChanged(hasFocus)
         if (!hasFocus) return
         LocalApiAccess.clearCopiedToken(this)
-        if (!checkReminderOnFocus) return
-        checkReminderOnFocus = false
-        if (isPreview || isFinishing || isDestroyed || backStack.last() != Destination.Home || drawerOpen || offerShown || backgroundUsePrompt?.isShowing == true) return
+        if (checkReminderOnFocus) {
+            checkReminderOnFocus = false
+            showLaunchReminder()
+        }
+        retryBackgroundUse()
+    }
+
+    private fun showLaunchReminder() {
+        if (isPreview || isFinishing || isDestroyed || reviewingUpdate || backStack.last() != Destination.Home || drawerOpen || offerShown || backgroundUsePrompt?.isShowing == true) return
         // Use the daily check's result. Only a tap fetches the latest notes and offers to install.
-        val version = AppUpdates.takeLaunchReminder() ?: return
+        val version = AppUpdates.launchReminderVersion() ?: return
         updateReminder = MaterialAlertDialogBuilder(this)
             .setMessage(getString(R.string.app_update_available, version))
-            .setPositiveButton(R.string.app_update_review) { _, _ -> checkForUpdate() }
+            .setPositiveButton(R.string.app_update_review) { _, _ -> reviewUpdate() }
             .setNegativeButton(R.string.app_update_snooze) { _, _ -> AppUpdates.snooze(version) }
             .setOnCancelListener { AppUpdates.snooze(version) }
-            .show()
+            .setOnDismissListener { retryBackgroundUse() }
+            .create().apply {
+                setOnShowListener { if (!AppUpdates.launchReminderShown(version)) dismiss() }
+                show()
+            }
     }
 
     // Reports stay off until the user answers once; builds without reporting keys never ask.
@@ -252,7 +272,7 @@ class MainActivity :
         if (intent.action == AppUpdates.ACTION_OFFER) {
             // The notification's Update action leaves it showing.
             NotificationManagerCompat.from(this).cancel(AppUpdates.NOTIFICATION_TAG, 0)
-            checkForUpdate()
+            reviewUpdate()
             return
         }
         if (intent.action == AutoBackupWorker.ACTION_OPEN_BACKUP) {
@@ -1002,8 +1022,10 @@ class MainActivity :
     // screen, ask once per launch until background use is allowed or the user opts out.
     @SuppressLint("BatteryLife")
     private fun askForBackgroundUse() {
-        if (backgroundUseAsked || backgroundUsePrompt?.isShowing == true || updateReminder?.isShowing == true) return
+        if (backgroundUseAsked || backgroundUsePrompt?.isShowing == true || isFinishing || isDestroyed) return
         if (!DataStore.askForBackgroundUse || !lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) return
+        backgroundUseDeferred = reviewingUpdate || updateReminder?.isShowing == true || !hasWindowFocus()
+        if (backgroundUseDeferred) return
         if (NekoBox.power.isIgnoringBatteryOptimizations(packageName)) return
         val dialog = MaterialAlertDialogBuilder(this)
         // The dialog's own theme, so the box and its label take the dialog's colors.
@@ -1033,6 +1055,11 @@ class MainActivity :
     // this launch don't ask again.
     private var backgroundUseAsked = false
     private var backgroundUsePrompt: AlertDialog? = null
+    private var backgroundUseDeferred = false
+
+    private fun retryBackgroundUse() {
+        if (backgroundUseDeferred && DataStore.serviceState.connected) askForBackgroundUse()
+    }
 
     override fun onSaveInstanceState(outState: Bundle) {
         super.onSaveInstanceState(outState)

@@ -71,6 +71,10 @@ internal fun NotificationManagerCompat.post(id: Int, notification: Notification,
         return false
     }
     return try {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            val channel = getNotificationChannelCompat(notification.channelId ?: return false) ?: return false
+            if (channel.importance == NotificationManagerCompat.IMPORTANCE_NONE) return false
+        }
         notify(tag, id, notification)
         true
     } catch (e: SecurityException) {

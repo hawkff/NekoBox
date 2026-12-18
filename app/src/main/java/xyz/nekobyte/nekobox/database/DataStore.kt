@@ -394,7 +394,9 @@ object DataStore : OnPreferenceDataStoreChangeListener {
     val helpToImproveAnswered get() = configurationStore.getBoolean(Key.HELP_TO_IMPROVE) != null
     var checkUpdates by configurationStore.boolean(Key.CHECK_UPDATES) { true }
     var updateAvailable by configurationStore.string(Key.UPDATE_AVAILABLE) { "" }
-    var updateFirstSeenAt by configurationStore.long(Key.UPDATE_FIRST_SEEN_AT)
+
+    // Written together with the version and reminder resets by putStrings.
+    val updateFirstSeenAt get() = configurationStore.getString(Key.UPDATE_FIRST_SEEN_AT)?.toLongOrNull() ?: 0L
     var updatePromptedAt by configurationStore.long(Key.UPDATE_PROMPTED_AT)
 
     // Older builds stored version strings here. The long delegates read those as unset.

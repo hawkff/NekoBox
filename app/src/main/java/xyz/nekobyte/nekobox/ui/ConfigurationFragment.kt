@@ -373,6 +373,7 @@ open class ConfigurationFragment @JvmOverloads constructor(
     }
     private var adding by mutableStateOf(false)
     private var updateBanner by mutableStateOf<String?>(null)
+    private var bannerRefresh: Job? = null
 
     // A pasted query may be a share link. Keep it through recreation, never in the saved state.
     class ProfileSearch : ViewModel() {
@@ -514,6 +515,11 @@ open class ConfigurationFragment @JvmOverloads constructor(
         search.query?.takeIf { it.isNotBlank() }?.let(::searchAllGroups)
     }
 
+    override fun onPause() {
+        bannerRefresh?.cancel()
+        super.onPause()
+    }
+
     override fun onDestroy() {
         DataStore.profileCacheStore.unregisterChangeListener(this)
         DataStore.configurationStore.unregisterChangeListener(this)
@@ -525,7 +531,17 @@ open class ConfigurationFragment @JvmOverloads constructor(
     }
 
     private fun showUpdateBanner() {
-        if (!select && !proxies) updateBanner = AppUpdates.bannerVersion()
+        if (select || proxies) return
+        bannerRefresh?.cancel()
+        val now = System.currentTimeMillis()
+        updateBanner = AppUpdates.bannerVersion(now)
+        val remaining = AppUpdates.snoozeRemaining(now)
+        if (isResumed && remaining > 0) {
+            bannerRefresh = lifecycleScope.launch {
+                delay(remaining)
+                showUpdateBanner()
+            }
+        }
     }
 
     override fun onPreferenceDataStoreChanged(store: RoomPreferenceDataStore, key: String) {
