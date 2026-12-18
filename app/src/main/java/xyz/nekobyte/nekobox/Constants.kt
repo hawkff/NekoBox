@@ -12,9 +12,10 @@ object Key {
     const val HELP_TO_IMPROVE = "helpToImprove"
     const val CHECK_UPDATES = "checkUpdates"
 
-    // The newest release found newer than this build, and the release Home's banner was dismissed for: records of this
-    // device, kept out of backups.
+    // The available release and its reminder times belong to this device.
     const val UPDATE_AVAILABLE = "updateAvailable"
+    const val UPDATE_FIRST_SEEN_AT = "updateFirstSeenAt"
+    const val UPDATE_PROMPTED_AT = "updatePromptedAt"
     const val UPDATE_DISMISSED = "updateDismissed"
     const val UPDATE_NOTIFIED = "updateNotified"
     const val FAVORITE_PROFILES = "favoriteProfiles"

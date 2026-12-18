@@ -30,13 +30,15 @@ internal object BackupFormatV2 {
     fun readable(version: Int) = version == VERSION || version == TAILCAT_VERSION
 
     // What this device approved, measured or did: plugin signers, the addresses server names resolved to, where proxies left
-    // from, what was picked lately, the release it found and the one its banner was dismissed for.
+    // from, what was picked lately and the reminders for the available release.
     private val DEVICE_ONLY = setOf(
         Key.PLUGIN_SIGNER_APPROVALS,
         Key.SERVER_ADDRESSES,
         Key.PROXY_EXITS,
         Key.RECENT_PICKS,
         Key.UPDATE_AVAILABLE,
+        Key.UPDATE_FIRST_SEEN_AT,
+        Key.UPDATE_PROMPTED_AT,
         Key.UPDATE_DISMISSED,
         Key.UPDATE_NOTIFIED,
     ) + DnsSettings.deviceOnly

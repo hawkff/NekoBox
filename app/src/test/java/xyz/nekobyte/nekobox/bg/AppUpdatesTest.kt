@@ -1,9 +1,17 @@
 package xyz.nekobyte.nekobox.bg
 
+import android.Manifest
+import androidx.core.app.NotificationChannelCompat
+import androidx.core.app.NotificationCompat
+import androidx.core.app.NotificationManagerCompat
 import androidx.work.Configuration
 import androidx.work.NetworkType
 import androidx.work.WorkInfo
 import androidx.work.WorkManager
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
 import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
@@ -15,9 +23,15 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
+import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
+import xyz.nekobyte.nekobox.BuildConfig
+import xyz.nekobyte.nekobox.Key
 import xyz.nekobyte.nekobox.database.DataStore
+import xyz.nekobyte.nekobox.database.preference.OnPreferenceDataStoreChangeListener
+import xyz.nekobyte.nekobox.database.preference.RoomPreferenceDataStore
 import xyz.nekobyte.nekobox.fmt.ConfigBuilderTestEnv
+import xyz.nekobyte.nekobox.ui.BackupFormatV2
 import java.util.concurrent.TimeUnit
 
 @RunWith(RobolectricTestRunner::class)
@@ -78,14 +92,171 @@ class AppUpdatesTest {
         assertNull(parseRelease(release, listOf("armeabi-v7a", "arm64-v8a")).apk)
     }
 
+    private val start = 1_800_000_000_000L
+    private val week = TimeUnit.DAYS.toMillis(7)
+
     @Test
-    fun theBannerShowsANewerReleaseUntilDismissedForIt() {
-        assertTrue(updateBannerShown("2.0.7", dismissed = "", current = "2.0.6", preview = false))
-        assertFalse(updateBannerShown("2.0.7", dismissed = "2.0.7", current = "2.0.6", preview = false))
-        assertTrue(updateBannerShown("2.0.8", dismissed = "2.0.7", current = "2.0.6", preview = false))
-        // Installed meanwhile.
-        assertFalse(updateBannerShown("2.0.7", dismissed = "", current = "2.0.7", preview = false))
-        assertFalse(updateBannerShown("", dismissed = "", current = "2.0.6", preview = false))
+    fun manualAndScheduledChecksRecordResultsInOrder() {
+        assumeTrue(AppUpdates.checksReleases)
+        ConfigBuilderTestEnv.reset()
+        runBlocking {
+            val finish = CompletableDeferred<Unit>()
+            val first = launch(start = CoroutineStart.UNDISPATCHED) {
+                AppUpdates.checkRelease {
+                    finish.await()
+                    AppRelease("99.0", "", "", null)
+                }
+            }
+            val second = launch(start = CoroutineStart.UNDISPATCHED) {
+                AppUpdates.checkRelease { AppRelease("99.1", "", "", null) }
+                AppUpdates.snooze("99.1")
+            }
+            finish.complete(Unit)
+            first.join()
+            second.join()
+        }
+        assertEquals("99.1", DataStore.updateAvailable)
+        assertNull(AppUpdates.bannerVersion())
+    }
+
+    @Test
+    fun releaseAndReminderTimesChangeTogether() {
+        assumeTrue(AppUpdates.checksReleases)
+        ConfigBuilderTestEnv.reset()
+        AppUpdates.rememberRelease("99.0", start)
+        AppUpdates.notifyIfDue("99.0", start) { true }
+        AppUpdates.snooze("99.0", start)
+        val listener = object : OnPreferenceDataStoreChangeListener {
+            override fun onPreferenceDataStoreChanged(store: RoomPreferenceDataStore, key: String) {
+                assertEquals("99.1", DataStore.updateAvailable)
+                assertEquals(start, DataStore.updateFirstSeenAt)
+                assertEquals(0L, DataStore.updateDismissedAt)
+                assertEquals(0L, DataStore.updateNotifiedAt)
+            }
+        }
+        DataStore.configurationStore.registerChangeListener(listener)
+        try {
+            AppUpdates.rememberRelease("99.1", start + 1)
+        } finally {
+            DataStore.configurationStore.unregisterChangeListener(listener)
+        }
+    }
+
+    @Test
+    fun aBlockedChannelDoesNotConsumeTheNotification() {
+        assumeTrue(AppUpdates.checksReleases)
+        ConfigBuilderTestEnv.reset()
+        val context = RuntimeEnvironment.getApplication()
+        shadowOf(context).grantPermissions(Manifest.permission.POST_NOTIFICATIONS)
+        val manager = NotificationManagerCompat.from(context)
+        AppUpdates.rememberRelease("99.0", start)
+        fun check(channel: String, importance: Int) {
+            manager.createNotificationChannel(NotificationChannelCompat.Builder(channel, importance).setName(channel).build())
+            val notification = NotificationCompat.Builder(context, channel).setSmallIcon(android.R.drawable.ic_dialog_info).build()
+            AppUpdates.notifyIfDue("99.0", start) { manager.post(0, notification) }
+        }
+        check("blocked", NotificationManagerCompat.IMPORTANCE_NONE)
+        assertEquals(0L, DataStore.updateNotifiedAt)
+        check("allowed", NotificationManagerCompat.IMPORTANCE_DEFAULT)
+        assertEquals(start, DataStore.updateNotifiedAt)
+    }
+
+    @Test
+    fun onlySuccessfulNotificationsStartTheSevenDayWait() {
+        assumeTrue(AppUpdates.checksReleases)
+        ConfigBuilderTestEnv.reset()
+        AppUpdates.rememberRelease("99.0", start)
+        var posts = 0
+        fun check(now: Long, allowed: Boolean = true) = AppUpdates.notifyIfDue("99.0", now) {
+            posts++
+            allowed
+        }
+
+        check(start, allowed = false)
+        check(start + 1)
+        assertEquals(2, posts)
+        check(start + week)
+        assertEquals(2, posts)
+        check(start + week + 1)
+        assertEquals(3, posts)
+    }
+
+    @Test
+    fun snoozingPausesAllRemindersButOnlyForThatRelease() {
+        assumeTrue(AppUpdates.checksReleases)
+        ConfigBuilderTestEnv.reset()
+        AppUpdates.rememberRelease("99.0", start)
+        val later = start + 2 * week
+        AppUpdates.snooze("99.0", later)
+        AppUpdates.rememberRelease("99.0", later + 1)
+        assertNull(AppUpdates.bannerVersion(later + week - 1))
+        assertEquals(1L, AppUpdates.snoozeRemaining(later + week - 1))
+        assertEquals(0L, AppUpdates.snoozeRemaining(later + week))
+        assertNull(AppUpdates.launchReminderVersion(later + week - 1))
+        AppUpdates.notifyIfDue("99.0", later + week - 1) { error("snoozed") }
+        assertEquals("99.0", AppUpdates.bannerVersion(later + week))
+
+        AppUpdates.snooze("99.0", later + week)
+        AppUpdates.rememberRelease("99.1", later + week + 1)
+        AppUpdates.snooze("99.0", later + week + 2)
+        assertEquals("99.1", AppUpdates.bannerVersion(later + week + 2))
+        assertEquals("99.1", AppUpdates.launchReminderVersion(later + week + 2))
+        AppUpdates.notifyIfDue("99.0", later + week + 2) { error("superseded") }
+    }
+
+    @Test
+    fun aLaunchOffersTheUpdateAfterTwoWeeksAndAtMostWeekly() {
+        assumeTrue(AppUpdates.checksReleases)
+        ConfigBuilderTestEnv.reset()
+        AppUpdates.rememberRelease("99.0", start)
+        AppUpdates.rememberRelease("99.1", start + week)
+        val due = start + 2 * week
+        assertNull(AppUpdates.launchReminderVersion(due - 1))
+        assertEquals("99.1", AppUpdates.launchReminderVersion(due))
+        assertEquals(0L, DataStore.updatePromptedAt)
+        assertFalse(AppUpdates.launchReminderShown("99.0", due))
+        assertTrue(AppUpdates.launchReminderShown("99.1", due))
+        AppUpdates.notifyIfDue("99.1", due + 1) { error("already prompted") }
+        AppUpdates.rememberRelease("99.2", due + 2)
+        assertNull(AppUpdates.launchReminderVersion(due + week - 1))
+        assertEquals("99.2", AppUpdates.launchReminderVersion(due + week))
+        AppUpdates.rememberRelease(null, due + week + 1)
+        assertNull(AppUpdates.bannerVersion(due + week + 1))
+        assertNull(AppUpdates.launchReminderVersion(due + 2 * week))
+    }
+
+    @Test
+    fun noAutomaticRemindersWhenDisabledOrAlreadyUpdated() {
+        assumeTrue(AppUpdates.checksReleases)
+        ConfigBuilderTestEnv.reset()
+        AppUpdates.rememberRelease("99.0", start)
+        DataStore.checkUpdates = false
+        val due = start + 2 * week
+        assertNull(AppUpdates.bannerVersion(due))
+        assertNull(AppUpdates.launchReminderVersion(due))
+        AppUpdates.notifyIfDue("99.0", due) { error("checks disabled") }
+        DataStore.updateAvailable = BuildConfig.VERSION_NAME
+        DataStore.checkUpdates = true
+        assertNull(AppUpdates.bannerVersion(due))
+        assertNull(AppUpdates.launchReminderVersion(due))
+        AppUpdates.rememberRelease("99.1", due)
+        assertNull(AppUpdates.launchReminderVersion(due))
+    }
+
+    @Test
+    fun oldVersionMarkersAreNotTimesAndReminderStateStaysOnTheDevice() {
+        assumeTrue(AppUpdates.checksReleases)
+        ConfigBuilderTestEnv.reset()
+        DataStore.updateAvailable = "99.0"
+        DataStore.configurationStore.putString(Key.UPDATE_DISMISSED, "99.0")
+        DataStore.configurationStore.putString(Key.UPDATE_NOTIFIED, "99.0")
+        assertNull(AppUpdates.launchReminderVersion(start))
+        AppUpdates.rememberRelease("99.0", start)
+        assertEquals(start, DataStore.updateFirstSeenAt)
+        assertEquals("99.0", AppUpdates.bannerVersion(start))
+        for (key in listOf(Key.UPDATE_AVAILABLE, Key.UPDATE_DISMISSED, Key.UPDATE_NOTIFIED, Key.UPDATE_FIRST_SEEN_AT, Key.UPDATE_PROMPTED_AT)) {
+            assertTrue(BackupFormatV2.isDeviceOnly(key))
+        }
     }
 
     @Test

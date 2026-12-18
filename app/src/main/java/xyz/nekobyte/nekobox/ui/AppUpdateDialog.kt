@@ -18,25 +18,25 @@ import xyz.nekobyte.nekobox.ktx.runOnMainDispatcher
 
 /**
  * Asks GitHub for the latest release and offers it when it is newer than this build, or says there is none. [done] runs
- * on the main thread once the check ends, whatever it found.
+ * on the main thread when there is no offer or the offer closes.
  */
 fun ComponentActivity.checkForUpdate(done: () -> Unit = {}) = runOnIoDispatcher {
-    val found = runCatching { AppUpdates.fetchNewerRelease() }.onFailure { Logs.w(it) }
+    val found = runCatching { AppUpdates.checkRelease() }.onFailure { Logs.w(it) }
     runOnMainDispatcher {
-        done()
-        found.onFailure { Toast.makeText(app, it.readableMessage, Toast.LENGTH_SHORT).show() }
-        found.onSuccess { release ->
-            when {
-                release == null -> Toast.makeText(app, R.string.check_update_no, Toast.LENGTH_SHORT).show()
-
-                // The check may outlive the screen.
-                !isFinishing && !isDestroyed -> offerUpdate(release)
-            }
+        val release = found.getOrNull()
+        if (release == null) {
+            Toast.makeText(app, found.exceptionOrNull()?.readableMessage ?: app.getString(R.string.check_update_no), Toast.LENGTH_SHORT).show()
+        }
+        // The check may outlive the screen.
+        if (release != null && !isFinishing && !isDestroyed) {
+            offerUpdate(release, done)
+        } else {
+            done()
         }
     }
 }
 
-private fun ComponentActivity.offerUpdate(release: AppRelease) {
+private fun ComponentActivity.offerUpdate(release: AppRelease, done: () -> Unit) {
     val message = listOfNotNull(
         getString(R.string.update_dialog_message, NekoBox.appVersionNameForDisplay, release.version),
         release.notes.takeIf { it.isNotEmpty() },
@@ -47,6 +47,7 @@ private fun ComponentActivity.offerUpdate(release: AppRelease) {
         .setMessage(message)
         .setPositiveButton(R.string.app_update_action) { _, _ -> AppUpdateInstall.start(this, release) }
         .setNegativeButton(R.string.no, null)
+        .setOnDismissListener { done() }
         .show()
 }
 
