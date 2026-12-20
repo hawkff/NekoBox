@@ -37,6 +37,24 @@ class DnsResolverEchControlsTest {
     val compose = createEmptyComposeRule()
 
     @Test
+    fun obliviousRelayCannotUseTheTargetsEchConfig() {
+        val app = RuntimeEnvironment.getApplication()
+        shadowOf(app).declareComponentUnbindable(ComponentName(app, "androidx.room.MultiInstanceInvalidationService"))
+        ConfigBuilderTestEnv.reset()
+        DnsSettings.endpoint = DnsEndpoint("https://target.example", "192.0.2.1", "https://relay.example/proxy", "192.0.2.2")
+        val controller = Robolectric.buildActivity(FragmentActivity::class.java)
+        Theme.apply(controller.get())
+        controller.setup()
+        try {
+            controller.get().setContent { NekoTheme { DnsResolverEchControls() } }
+            compose.onNode(hasTestTag("dns_ech")).performClick()
+            compose.onNode(hasTestTag("dns_ech_${DnsSettings.ENDPOINT}")).assertIsNotEnabled()
+        } finally {
+            controller.pause().stop().destroy()
+        }
+    }
+
+    @Test
     fun requiresProtectedFallbackAndExplicitBootstrapAndAllowsDisablingStaleEch() {
         val app = RuntimeEnvironment.getApplication()
         shadowOf(app).declareComponentUnbindable(ComponentName(app, "androidx.room.MultiInstanceInvalidationService"))

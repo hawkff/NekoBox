@@ -1,5 +1,6 @@
 package xyz.nekobyte.nekobox.dns
 
+import android.os.Build
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.withContext
@@ -29,9 +30,10 @@ internal object DnsSettings {
     const val SOURCES = "dnsFilterSources"
     const val BUILTIN = "dnsFilterBuiltin"
     const val DNS_ONLY_CONSENT = "dnsOnlyConsent"
+    const val CAPTIVE_PORTAL = "dnsCaptivePortal"
 
     // Includes local file references, private list URLs and approvals which must not transfer on restore.
-    val deviceOnly = setOf(MODE, ENDPOINT, SECONDARY, APP_RULES, ENABLED, CNAME, ALLOW, DENY, APPS, HISTORY, SOURCES, BUILTIN, DNS_ONLY_CONSENT) + DnsResolverEch.keys
+    val deviceOnly = setOf(MODE, ENDPOINT, SECONDARY, APP_RULES, ENABLED, CNAME, ALLOW, DENY, APPS, HISTORY, SOURCES, BUILTIN, DNS_ONLY_CONSENT, CAPTIVE_PORTAL) + DnsResolverEch.keys
 
     private val store get() = DataStore.configurationStore
     val mode get() = store.getString(MODE)?.let { saved -> DnsMode.entries.firstOrNull { it.name == saved } } ?: DnsMode.PROFILE
@@ -54,12 +56,17 @@ internal object DnsSettings {
     }
 
     fun decodeEndpoint(value: String?) = value?.let { raw ->
-        runCatching { JSONObject(raw).let { DnsEndpoint(it.getString("url"), it.getString("bootstrap")) } }.getOrNull()
+        runCatching {
+            JSONObject(raw).let {
+                fun optional(name: String) = if (it.has(name)) it.getString(name) else null
+                DnsEndpoint(it.getString("url"), it.getString("bootstrap"), optional("relay"), optional("relayBootstrap"))
+            }
+        }.getOrNull()
     }
 
     private fun DnsEndpoint.encode(): String {
         require(validStandaloneEndpoint(this))
-        return JSONObject().put("url", url).put("bootstrap", bootstrap).toString()
+        return JSONObject().put("url", url).put("bootstrap", bootstrap).put("relay", relay).put("relayBootstrap", relayBootstrap).toString()
     }
 
     var endpoint: DnsEndpoint?
@@ -110,6 +117,9 @@ internal object DnsSettings {
     var cname by store.boolean(CNAME) { true }
     var builtin by store.boolean(BUILTIN) { true }
     var history by store.boolean(HISTORY)
+
+    // Opt-in: system DNS of the underlying network while it reports an unvalidated captive portal.
+    var captivePortal by store.boolean(CAPTIVE_PORTAL)
     var allow by store.string(ALLOW)
     var deny by store.string(DENY)
     var apps by store.string(APPS)
@@ -152,6 +162,7 @@ internal object DnsSettings {
         val personal = rulesFor(null)
         return JSONObject().put("builtin", baseline).put("cname", cname).put("standalone", standalone)
             .put("fallback", standalone && fallback)
+            .put("captive", standalone && captivePortal && Build.VERSION.SDK_INT >= 29)
             .put("appRules", dnsAppPolicies(pairs, packages))
             // Only the collector can start recording, after checking the matching encrypted store.
             .put("history", false)

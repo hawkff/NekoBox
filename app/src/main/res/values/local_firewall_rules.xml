@@ -1,0 +1,4 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="local_rule_set_https">Rule %1$s: the full local tunnel downloads rule sets only over HTTPS. Change the rule set address to an https:// URL or disable the rule.</string>
+</resources>

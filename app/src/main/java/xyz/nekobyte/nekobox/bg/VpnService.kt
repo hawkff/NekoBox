@@ -1,6 +1,5 @@
 package xyz.nekobyte.nekobox.bg
 
-import android.Manifest
 import android.annotation.SuppressLint
 import android.app.Service
 import android.content.BroadcastReceiver
@@ -22,13 +21,17 @@ import libcore.Libcore
 import xyz.nekobyte.nekobox.*
 import xyz.nekobyte.nekobox.database.DataStore
 import xyz.nekobyte.nekobox.dns.DnsMode
+import xyz.nekobyte.nekobox.firewall.FIREWALL_POLICY
+import xyz.nekobyte.nekobox.firewall.FirewallHistory
+import xyz.nekobyte.nekobox.firewall.FirewallPolicy
+import xyz.nekobyte.nekobox.firewall.installations
 import xyz.nekobyte.nekobox.fmt.ConfigBuildResult
 import xyz.nekobyte.nekobox.fmt.LOCALHOST
 import xyz.nekobyte.nekobox.fmt.StandaloneDnsConfig
-import xyz.nekobyte.nekobox.fmt.hysteria.HysteriaBean
 import xyz.nekobyte.nekobox.ktx.*
 import xyz.nekobyte.nekobox.ui.VpnRequestActivity
 import xyz.nekobyte.nekobox.utils.Subnet
+import java.io.Closeable
 import java.net.Inet4Address
 import android.net.VpnService as BaseVpnService
 
@@ -54,6 +57,8 @@ class VpnService :
         private set
     private var watchingPackages = false
     private var packageRevision = 0L
+    private var signals: FirewallSignals? = null
+    private var firewallHistory: Closeable? = null
 
     private val packageChanges = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
@@ -72,15 +77,18 @@ class VpnService :
     }
 
     private fun readBlocks(): BlockedApps {
+        if (data.dns.mode == DnsMode.DNS_ONLY) return BlockedApps.NONE
         val selected = DataStore.blockedApps
-        if (selected.isBlank() || data.dns.mode == DnsMode.DNS_ONLY) return BlockedApps.NONE
-        val installed = packageManager.getInstalledApplications(0).associate { it.packageName to it.uid }
-        return BlockedApps.resolve(selected, installed, applicationInfo.uid)
+        val firewall = FirewallPolicy.decode(DataStore.configurationStore.getString(FIREWALL_POLICY))
+        val history = FirewallHistory.enabled
+        if (selected.isBlank() && !firewall.watchesApps && firewall.switches.isEmpty() && !history) return BlockedApps.NONE
+        val installed = if (selected.isNotBlank() || firewall.watchesApps) installations(packageManager) else emptyMap()
+        return BlockedApps.resolvePolicy(selected, installed, applicationInfo.uid, firewall, history)
     }
 
     override suspend fun preInit() {
         super.preInit()
-        if (!watchingPackages && DataStore.blockedApps.isNotBlank()) {
+        if (!watchingPackages && (DataStore.blockedApps.isNotBlank() || DataStore.configurationStore.getString(FIREWALL_POLICY) != null)) {
             registerReceiver(
                 packageChanges,
                 IntentFilter().apply {
@@ -103,14 +111,27 @@ class VpnService :
 
     internal fun blockPolicy(config: ConfigBuildResult? = null): String {
         val current = checkNotNull(routing)
-        if (current.blocks.uids.isEmpty() || config == null || !current.bypassLan) return current.blocks.policy()
+        if (!current.blocks.captureLan || config == null || !current.bypassLan) return current.blocks.policy()
         val routes = vpnRoutes(config, current.ipv6Mode).map { "${it.address.hostAddress}/${it.prefixSize}" }
         return current.blocks.policy(routes)
     }
 
     override suspend fun startProcesses() {
         DataStore.vpnService = this
-        super.startProcesses() // launch proxy instance
+        val blocks = checkNotNull(routing).blocks
+        val box = data.dns.localBox ?: checkNotNull(data.proxy).box
+        if (blocks.needsSignals) {
+            signals = FirewallSignals(this, box, blocks.background)
+            signals?.start()
+        }
+        super.startProcesses()
+        if (blocks.history) {
+            firewallHistory = runCatching { FirewallHistory.start(box) }
+                .onFailure {
+                    box.stopFirewallHistory()
+                    Logs.w("Firewall activity unavailable")
+                }.getOrNull()
+        }
     }
 
     override var wakeLock: PowerManager.WakeLock? = null
@@ -123,14 +144,21 @@ class VpnService :
 
     @Suppress("EXPERIMENTAL_API_USAGE")
     override suspend fun killProcesses() {
-        runServiceTeardown(after = { super.killProcesses() }) {
+        runServiceTeardown(after = {
+            runRequiredCompletion(after = { super.killProcesses() }) {
+                runCatching { signals?.close() }.onFailure { Logs.w("Firewall signal shutdown failed") }
+                signals = null
+                runCatching { withContext(Dispatchers.IO) { firewallHistory?.close() } }.onFailure { Logs.w("Firewall activity shutdown failed") }
+                firewallHistory = null
+            }
+        }) {
             if (data.stopGate.holdTun) {
                 // Kill switch: the interface stays up with nobody reading it, so traffic drops until
                 // the next core replaces it (startVpn) or the user stops. A failure ahead of the
                 // core opening the tun has to block too, hence the bare interface. Without any
                 // interface there is nothing that blocks, and the service must not claim otherwise.
                 if (conn == null) {
-                    conn = runCatching { tunBuilder(needBypassRootUid = false).establish() }
+                    conn = runCatching { tunBuilder().establish() }
                         .onFailure { Logs.w("kill switch could not establish a bare tun", it) }
                         .getOrNull()
                 }
@@ -158,7 +186,7 @@ class VpnService :
     override fun blockWhileConnecting() {
         routing = null
         if (conn != null || (data.dns.mode != DnsMode.DNS_ONLY && !DataStore.killSwitch)) return
-        conn = runCatching { tunBuilder(needBypassRootUid = false).establish() }
+        conn = runCatching { tunBuilder().establish() }
             .onFailure { Logs.w("kill switch could not establish a bare tun", it) }
             .getOrNull()
     }
@@ -278,24 +306,22 @@ class VpnService :
         if (data.dns.local) {
             check(data.dns.localBox != null && !data.revoked && acceptsMode(data.dns.mode))
         }
-        val needBypassRootUid = !data.dns.local && checkNotNull(data.proxy).config.trafficMap.values.any {
-            it[0].hysteriaBean?.protocol == HysteriaBean.PROTOCOL_FAKETCP
-        }
+        checkNotNull(routing)
         val previous = conn
-        conn = tunBuilder(needBypassRootUid).establish() ?: throw NullConnectionException()
+        conn = tunBuilder().establish() ?: throw NullConnectionException()
         // Android replaces the previous interface atomically, so an interface the kill switch held
         // across the restart hands over without a gap; only the stale descriptor is left to close.
         previous?.close()
         return conn!!.fd
     }
 
-    private fun tunBuilder(needBypassRootUid: Boolean): Builder {
+    private fun tunBuilder(): Builder {
         if (data.dns.local) return localTunBuilder(data.dns.mode)
         val builder = Builder().setConfigureIntent(NekoBox.configureIntent(this))
             .setSession(getString(R.string.app_name))
             .setMtu(DataStore.mtu)
         // A bare kill-switch interface may be needed before preInit has taken the snapshot.
-        val current = routing ?: VpnRouting(readBlocks())
+        val current = routing ?: killSwitchRouting(::readBlocks)
         val ipv6Mode = current.ipv6Mode
 
         // address
@@ -307,7 +333,7 @@ class VpnService :
 
         // route
         if (current.bypassLan) {
-            val routes = if (current.blocks.uids.isEmpty()) {
+            val routes = if (!current.blocks.captureLan) {
                 vpnRoutes(data.proxy?.takeIf { it.isInitialized() }?.config, ipv6Mode)
             } else {
                 Libcore.blockedAppRoutes(ipv6Mode != IPv6Mode.DISABLE).lines().map { checkNotNull(Subnet.fromString(it)) }
@@ -322,46 +348,16 @@ class VpnService :
 
         updateUnderlyingNetwork(builder)
 
-        // app route
-        val packageName = packageName
         val splitApps = current.splitApps
-        var bypass = current.bypass
-
-        if (splitApps != null || needBypassRootUid) {
-            val individual = mutableSetOf<String>()
-            val allApps by lazy {
-                packageManager.getInstalledPackages(PackageManager.GET_PERMISSIONS).filter {
-                    when (it.packageName) {
-                        packageName -> false
-                        "android" -> true
-                        else -> it.requestedPermissions?.contains(Manifest.permission.INTERNET) == true
-                    }
-                }.map {
-                    it.packageName
-                }
-            }
-            if (splitApps != null) {
-                individual.addAll(splitApps.split('\n').filter { it.isNotBlank() })
-                current.blocks.includeInVpn(individual, bypass)
-                if (bypass && needBypassRootUid) {
-                    val individualNew = allApps.toMutableList()
-                    individualNew.removeAll(individual)
-                    individual.clear()
-                    individual.addAll(individualNew)
-                    bypass = false
-                }
-            } else {
-                individual.addAll(allApps)
-                bypass = false
-            }
-
+        if (splitApps != null) {
+            val individual = splitApps.lineSequence().filter { it.isNotBlank() }.toMutableSet()
+            current.blocks.includeInVpn(individual, current.bypass)
+            if (current.bypass) individual.remove(packageName) else individual.add(packageName)
+            val invert = current.blocks.blockNew && !current.bypass
+            val targets = if (invert) current.blocks.exclusionsForNewApps(individual) else individual
+            val bypass = current.bypass || invert
             var added = 0
-
-            individual.apply {
-                // Keep this app inside the VPN in either app-routing mode.
-                remove(packageName)
-                if (!bypass) add(packageName)
-            }.forEach {
+            targets.forEach {
                 try {
                     if (bypass) {
                         builder.addDisallowedApplication(it)

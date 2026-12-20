@@ -22,6 +22,7 @@ import xyz.nekobyte.nekobox.fmt.socks.SOCKSBean
 import xyz.nekobyte.nekobox.fmt.trojan.TrojanBean
 import xyz.nekobyte.nekobox.fmt.v2ray.StandardV2RayBean
 import xyz.nekobyte.nekobox.fmt.v2ray.VMessBean
+import xyz.nekobyte.nekobox.fmt.v2ray.parseV2RayN
 import xyz.nekobyte.nekobox.fmt.wireguard.WireGuardBean
 import xyz.nekobyte.nekobox.ktx.ImportTooLargeException
 import xyz.nekobyte.nekobox.ktx.Logs
@@ -788,6 +789,32 @@ class RawUpdaterParseTest {
             assertEquals(fragment, "192.0.2.6", bean.serverAddress)
             assertEquals(fragment, "ws", bean.type)
             assertEquals(fragment, "json", bean.name)
+        }
+    }
+
+    @Test
+    fun vmessJsonLinksWithoutANetworkAreTcpAsInV2RayN() = runTest {
+        val uuid = "00000000-0000-4000-8000-000000000001"
+        val base = """"v":"2","ps":"plain","add":"192.0.2.7","port":443,"id":"$uuid","aid":0"""
+        for (net in listOf("", ""","net":""""", ""","net":null""")) {
+            val report = ImportReport()
+            val bean = parseProxies("vmess://" + encode("{$base$net,\"tls\":\"tls\",\"sni\":\"a.example\"}"), report).single() as VMessBean
+            assertEquals(net, "tcp", bean.type)
+            assertEquals(net, "tls", bean.security)
+            assertEquals(net, "a.example", bean.sni)
+            assertEquals(net, "192.0.2.7", bean.serverAddress)
+            assertEquals(net, 443, bean.serverPort)
+            assertTrue(net, report.failed.isEmpty())
+        }
+        // A TCP header type still applies, and the JSON form still needs its server and user.
+        assertEquals("http", (parseProxies("vmess://" + encode("{$base,\"type\":\"http\"}")).single() as VMessBean).type)
+        for (port in listOf("not-a-port", "0", "65536")) {
+            val json = JSONObject("{$base}").put("port", port).toString()
+            assertThrows(port, Exception::class.java) { parseV2RayN("vmess://" + encode(json)) }
+        }
+        for (missing in listOf("add", "port", "id")) {
+            val json = JSONObject("{$base}").apply { remove(missing) }.toString()
+            assertThrows(missing, Exception::class.java) { parseV2RayN("vmess://" + encode(json)) }
         }
     }
 

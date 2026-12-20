@@ -678,7 +678,11 @@ class BaseService {
             if (local != null) {
                 local.setAsMain()
                 local.start()
-                data.dns.started(local)
+                data.dns.started(local) {
+                    runOnMainDispatcher {
+                        if (data.state == State.Connected) data.notification?.postNotificationTitle(data.binder.profileName)
+                    }
+                }
             } else {
                 val proxy = checkNotNull(data.proxy)
                 proxy.launch()

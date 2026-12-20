@@ -249,6 +249,10 @@ class XhttpCompatibilityTest {
             assertEquals("packet-up", imported.xhttpMode)
             assertJson(nativeExtra, imported.xhttpExtra!!)
         }
+        json.put("type", "stream-up")
+        assertEquals("packet-up", parseV2RayN("vmess://${encode(json.toString())}").xhttpMode)
+        json.remove("mode")
+        assertEquals("stream-up", parseV2RayN("vmess://${encode(json.toString())}").xhttpMode)
         val ordinary = bean().apply {
             alterId = 0
             type = "tcp"

@@ -1,0 +1,13 @@
+<resources>
+    <string name="dns_dnscrypt_address">Штамп DNSCrypt. Подключение к %1$s, порт %2$d.</string>
+    <string name="dns_dnscrypt_invalid">Это не штамп DNSCrypt с IP-адресом.</string>
+    <string name="dns_odoh_relay">Ретранслятор Oblivious DoH (необязательно)</string>
+    <string name="dns_odoh_relay_hint">Ретранслятор https://, который обслуживает не владелец сервера. Оставьте пустым для обычного DNS через HTTPS.</string>
+    <string name="dns_odoh_relay_bootstrap">IP ретранслятора</string>
+    <string name="dns_odoh_disclosure">Ретранслятор видит ваш IP-адрес, но не имена. Сервер расшифровывает имена, которые передаёт ретранслятор, и видит ваш IP-адрес, когда NekoBox загружает открытый ключ сервера.</string>
+    <string name="dns_captive_title">Вход в сеть (captive portal)</string>
+    <string name="dns_captive_summary">В локальных режимах использовать DNS самой сети, пока Android показывает страницу входа, затем вернуться к защищённому серверу.</string>
+    <string name="dns_captive_disclosure">Пока сеть Wi-Fi ждёт входа, имена, которые запрашивают приложения, уходят без шифрования на DNS-сервер этой сети. Фильтрация продолжает работать. Защищённый DNS возвращается, когда Android подтвердит доступ к сети. Нужен Android 10 или новее.</string>
+    <string name="dns_captive_allow">Разрешить</string>
+    <string name="dns_captive_active">Вход в сеть: имена уходят на DNS этой сети до завершения входа.</string>
+</resources>

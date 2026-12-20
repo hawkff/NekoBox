@@ -50,12 +50,16 @@ private class EchSelection(val role: DnsEchRole, val saved: Map<String, String?>
         DnsEchRole.DIRECT -> firstResolver(resolver ?: DataStore.DEFAULT_DIRECT_DNS)
         else -> endpoint?.url
     }.orEmpty()
-    val name = DnsResolverEch.serverName(url)
+    val name = if (endpoint?.oblivious == true) null else DnsResolverEch.serverName(url)
     val enabled = saved[role.key] != null
-    val binding = try {
-        DnsResolverEch.binding(role, url, saved[role.key], endpoint?.bootstrap)
-    } catch (_: IllegalArgumentException) {
+    val binding = if (name == null) {
         null
+    } else {
+        try {
+            DnsResolverEch.binding(role, url, saved[role.key], endpoint?.bootstrap)
+        } catch (_: IllegalArgumentException) {
+            null
+        }
     }
     val bootstrap = endpoint?.bootstrap ?: binding?.bootstrap.orEmpty()
     val stale = enabled && binding == null && !(role == DnsEchRole.SECONDARY && endpoint == null)

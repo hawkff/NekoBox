@@ -1,6 +1,8 @@
 package xyz.nekobyte.nekobox.bg
 
 import android.content.Intent
+import android.net.Network
+import android.net.NetworkCapabilities
 import android.os.Build
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -9,6 +11,7 @@ import libcore.BoxInstance
 import libcore.Libcore
 import xyz.nekobyte.nekobox.Action
 import xyz.nekobyte.nekobox.Key
+import xyz.nekobyte.nekobox.NekoBox
 import xyz.nekobyte.nekobox.R
 import xyz.nekobyte.nekobox.database.DataStore
 import xyz.nekobyte.nekobox.dns.DnsHistory
@@ -18,9 +21,11 @@ import xyz.nekobyte.nekobox.dns.DnsSettings
 import xyz.nekobyte.nekobox.dns.DnsSources
 import xyz.nekobyte.nekobox.dns.validStandaloneEndpoint
 import xyz.nekobyte.nekobox.fmt.StandaloneDnsConfig
+import xyz.nekobyte.nekobox.fmt.localFirewallConfig
 import xyz.nekobyte.nekobox.ktx.Logs
 import xyz.nekobyte.nekobox.ktx.app
 import xyz.nekobyte.nekobox.net.LocalResolverImpl
+import xyz.nekobyte.nekobox.utils.DefaultNetworkListener
 import java.io.Closeable
 
 internal const val EXTRA_DNS_MODE = "xyz.nekobyte.nekobox.EXTRA_DNS_MODE"
@@ -39,6 +44,13 @@ internal fun DnsMode.localTitle() = app.getString(
         DnsMode.PROFILE -> error("Not a local tunnel")
     },
 )
+
+/** An underlying network that still holds the device at a captive portal, as Android reports it. */
+internal fun captivePortalNetwork(network: Network?, capabilities: NetworkCapabilities?): Network? = network?.takeIf {
+    capabilities != null && capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN) &&
+        capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_CAPTIVE_PORTAL) &&
+        !capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
+}
 
 internal fun dnsOnlyAllowed(lockdown: Boolean?, killSwitch: Boolean, consent: Boolean) = lockdown == false && (!killSwitch || consent)
 
@@ -67,6 +79,11 @@ internal class DnsSession {
     @Volatile var degraded = false
         private set
     private var history: Closeable? = null
+
+    /** True while captured names go to the system DNS of a captive portal network. */
+    @Volatile var captivePortal = false
+        private set
+    private var captiveListener: Any? = null
 
     fun title(profile: String): String = when {
         local -> mode.localTitle()
@@ -104,18 +121,35 @@ internal class DnsSession {
     suspend fun prepareLocal(blocks: String) = withContext(Dispatchers.IO) {
         val primary = checkNotNull(DnsSettings.endpoint)
         val secondary = DnsSettings.secondary?.takeUnless { it == primary }
-        val config = StandaloneDnsConfig.build(mode, primary, secondary, DnsResolverEch.localConfigs())
+        val base = StandaloneDnsConfig.build(mode, primary, secondary, DnsResolverEch.localConfigs())
+        val config = if (mode == DnsMode.FULL_LOCAL) localFirewallConfig(base) else base
         localBox = checkNotNull(filteredBox(config, blocks, secondary != null))
     }
 
-    fun started(box: BoxInstance) {
+    fun started(box: BoxInstance, captivePortalChanged: () -> Unit = {}) {
         if (filtered) {
             history = runCatching { DnsHistory.start(box) }
                 .onFailure { Logs.w("DNS activity unavailable") }.getOrNull()
         }
+        // The core accepts the exception only if the policy allowed it for this start.
+        if (local && DnsSettings.captivePortal && Build.VERSION.SDK_INT >= 29) {
+            val key = Any()
+            captiveListener = key
+            DefaultNetworkListener.start(key) { network ->
+                val portal = captivePortalNetwork(network, network?.let(NekoBox.connectivity::getNetworkCapabilities))
+                val active = runCatching { box.setCaptivePortalNetwork(portal?.networkHandle ?: 0) }.getOrDefault(false) && portal != null
+                if (active != captivePortal) {
+                    captivePortal = active
+                    captivePortalChanged()
+                }
+            }
+        }
     }
 
     fun close() {
+        captiveListener?.let(DefaultNetworkListener::stop)
+        captiveListener = null
+        captivePortal = false
         runCatching { history?.close() }.onFailure { Logs.w("DNS activity shutdown failed") }
         history = null
         val box = localBox

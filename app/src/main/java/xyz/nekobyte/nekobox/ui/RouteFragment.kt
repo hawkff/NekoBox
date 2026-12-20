@@ -107,6 +107,7 @@ import xyz.nekobyte.nekobox.database.RoutingProfiles
 import xyz.nekobyte.nekobox.database.RuleEntity
 import xyz.nekobyte.nekobox.database.preference.OnPreferenceDataStoreChangeListener
 import xyz.nekobyte.nekobox.database.preference.RoomPreferenceDataStore
+import xyz.nekobyte.nekobox.firewall.FIREWALL_POLICY
 import xyz.nekobyte.nekobox.fmt.RouteAnswer
 import xyz.nekobyte.nekobox.fmt.RouteDecision
 import xyz.nekobyte.nekobox.fmt.RouteVerdict
@@ -758,6 +759,7 @@ internal fun ask(context: Context, text: String, rows: List<RuleRow>): Tested {
         tailcat,
         answer.server?.let { RuleWords.tailcat(context, it, app.orEmpty(), "") },
         udp,
+        if (DataStore.configurationStore.getString(FIREWALL_POLICY) != null) context.getString(R.string.firewall_route_preview) else null,
         context.getString(R.string.route_answer_preview),
     )
     val verdicts = answer.verdicts.map { verdict ->

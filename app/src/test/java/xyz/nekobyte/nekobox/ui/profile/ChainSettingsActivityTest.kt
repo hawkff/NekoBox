@@ -104,10 +104,15 @@ class ChainSettingsActivityTest {
     @Test
     fun aFreshOpenIsReadyOnceItsHopsAreRead() {
         val hops = listOf(socks("a"), socks("b"))
-        val opening = Robolectric.buildActivity(ChainSettingsActivity::class.java, intent(chain("Chain", hops))).create()
-        // Nothing has run on the main thread since: the stored hops are not read yet.
-        assertFalse(opening.get().ready)
-        controller = opening.start().resume().visible()
+        val gate = CompletableDeferred<Unit>()
+        ProfileEditorActivity.loadGate = { gate.await() }
+        try {
+            controller = Robolectric.buildActivity(ChainSettingsActivity::class.java, intent(chain("Chain", hops))).setup()
+            assertFalse(controller.get().ready)
+        } finally {
+            ProfileEditorActivity.loadGate = null
+            gate.complete(Unit)
+        }
         await("the stored hops") { controller.get().ready }
         assertEquals(hops, controller.get().hops())
     }

@@ -164,6 +164,7 @@ class ServiceNotification(
             it.setContentTitle(title)
             dnsText = when {
                 !service.data.state.connected -> null
+                service.data.dns.captivePortal -> app.getString(R.string.dns_captive_active)
                 service.data.dns.degraded -> app.getString(R.string.dns_list_degraded)
                 service.data.dns.local -> app.getString(R.string.dns_service_direct)
                 else -> null

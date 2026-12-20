@@ -30,7 +30,7 @@
     <string name="dns_screen_missing">Укажите хотя бы один сервер.</string>
     <string name="dns_screen_invalid_line">Проверьте адрес и порт в строке %1$d.</string>
     <string name="dns_screen_url">Адрес защищённого DNS</string>
-    <string name="dns_screen_url_hint">Для DNS через HTTPS укажите https://, для DNS через TLS укажите tls://.</string>
+    <string name="dns_screen_url_hint">Для DNS через HTTPS укажите https://, для DNS через TLS — tls://, для DNSCrypt — штамп sdns://.</string>
     <string name="dns_screen_bootstrap">IP для подключения</string>
     <string name="dns_screen_bootstrap_hint">Один адрес IPv4 или IPv6 этого сервера. Сверьте его с данными провайдера.</string>
     <string name="dns_screen_invalid_endpoint">Проверьте адрес защищённого DNS и IP для подключения.</string>

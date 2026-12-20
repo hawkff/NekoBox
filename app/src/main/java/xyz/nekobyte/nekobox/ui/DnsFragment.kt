@@ -29,6 +29,7 @@ import xyz.nekobyte.nekobox.dns.DnsSettings
 import xyz.nekobyte.nekobox.dns.dnsPresets
 import xyz.nekobyte.nekobox.ui.compose.NekoScaffold
 import xyz.nekobyte.nekobox.ui.compose.SectionHeader
+import xyz.nekobyte.nekobox.ui.dns.DnsCaptivePortalSwitch
 import xyz.nekobyte.nekobox.ui.dns.DnsFilterControls
 import xyz.nekobyte.nekobox.ui.dns.DnsHistoryControls
 import xyz.nekobyte.nekobox.ui.dns.DnsModeControls
@@ -111,7 +112,10 @@ private fun SettingsBehavior.DnsPage(padding: PaddingValues, highlight: String?,
                 DnsSettings.ENDPOINT, Key.REMOTE_DNS, Key.DIRECT_DNS -> {
                     if (row.key == DnsSettings.ENDPOINT) SectionHeader(stringResource(R.string.dns_screen_resolvers))
                     DnsResolverRow(row, presets, highlight == row.key) { picker = row.key }
-                    if (row.key == DnsSettings.ENDPOINT) DnsSecondaryResolver(presets)
+                    if (row.key == DnsSettings.ENDPOINT) {
+                        DnsSecondaryResolver(presets)
+                        DnsCaptivePortalSwitch()
+                    }
                 }
 
                 RESOLVER_ECH -> DnsResolverEchControls(highlight == row.key)

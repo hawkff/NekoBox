@@ -1,0 +1,29 @@
+<resources>
+    <string name="firewall_history">Blocked connection history</string>
+    <string name="firewall_history_save">Save blocked connections</string>
+    <string name="firewall_history_privacy">Encrypt apps, domains, addresses and reasons on this device only. Keep up to 5,000 connections for 24 hours. Turning this off deletes all entries. Apply the firewall changes to start or stop recording.</string>
+    <string name="firewall_history_view">Blocked connections</string>
+    <string name="firewall_history_search">App, domain, address, port or reason</string>
+    <string name="firewall_history_count">Saved connections: %1$d</string>
+    <string name="firewall_history_empty">No matching blocked connections saved yet.</string>
+    <string name="firewall_history_connections">Connections</string>
+    <string name="firewall_history_addresses">Addresses</string>
+    <string name="firewall_history_reasons">Reasons</string>
+    <string name="firewall_history_no_domain">No domain</string>
+    <string name="firewall_history_no_address">No address</string>
+    <string name="firewall_history_confirm">Delete all saved blocked connections?</string>
+    <string name="firewall_history_unavailable">Encrypted history is unavailable or a change failed. Check device storage and try again. Blocking does not depend on history.</string>
+    <string name="firewall_reason_app">Blocked app</string>
+    <string name="firewall_reason_new">New app</string>
+    <string name="firewall_reason_wifi">Blocked on Wi-Fi</string>
+    <string name="firewall_reason_mobile">Blocked on mobile data</string>
+    <string name="firewall_reason_isolate">Isolated app</string>
+    <string name="firewall_reason_lockdown">Lockdown</string>
+    <string name="firewall_reason_unknown">Unknown source</string>
+    <string name="firewall_reason_locked">Device locked</string>
+    <string name="firewall_reason_background">App in background</string>
+    <string name="firewall_reason_dns">No DNS lookup</string>
+    <string name="firewall_reason_http">Unencrypted HTTP</string>
+    <string name="firewall_reason_udp">UDP blocked</string>
+    <string name="firewall_reason_route">Routing rule</string>
+</resources>

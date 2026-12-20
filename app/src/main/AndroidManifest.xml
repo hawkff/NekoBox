@@ -436,6 +436,21 @@
                 android:value="Watches network changes to start or stop the VPN by network rules the user created" />
         </service>
 
+        <!-- The firewall checks window owners only while background blocking is active. -->
+        <service
+            android:name="xyz.nekobyte.nekobox.bg.FirewallAccessibilityService"
+            android:exported="true"
+            android:label="@string/firewall_accessibility_label"
+            android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE"
+            android:process=":bg">
+            <intent-filter>
+                <action android:name="android.accessibilityservice.AccessibilityService" />
+            </intent-filter>
+            <meta-data
+                android:name="android.accessibilityservice"
+                android:resource="@xml/firewall_accessibility_service" />
+        </service>
+
         <service
             android:name="xyz.nekobyte.nekobox.bg.TileService"
             android:exported="true"

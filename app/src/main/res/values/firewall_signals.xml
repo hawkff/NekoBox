@@ -1,0 +1,4 @@
+<resources>
+    <string name="firewall_accessibility_label">NekoBox firewall app detection</string>
+    <string name="firewall_accessibility_description">Android requires window access so the firewall can recognize visible apps, including split screen and picture-in-picture. NekoBox checks only the package of each app window while background blocking is on. It does not read text, perform actions or save or send the list.</string>
+</resources>

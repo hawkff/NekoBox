@@ -36,7 +36,7 @@ func (b *BoxInstance) CheckEncryptedResolver(secondary bool) (ok bool) {
 		return false
 	}
 	transport, found := manager.Transport(tag)
-	if !found || (transport.Type() != C.DNSTypeHTTPS && transport.Type() != C.DNSTypeTLS) {
+	if !found || !encryptedDNSType(transport.Type()) {
 		return false
 	}
 	ctx, cancel := context.WithTimeout(parent, 5*time.Second)
@@ -45,12 +45,21 @@ func (b *BoxInstance) CheckEncryptedResolver(secondary bool) (ok bool) {
 	return err == nil && answer != nil && answer.Response && answer.Rcode == dns.RcodeSuccess && len(answer.Answer) > 0
 }
 
+// The standalone resolvers. Never treat a plain or system transport as one.
+func encryptedDNSType(kind string) bool {
+	switch kind {
+	case C.DNSTypeHTTPS, C.DNSTypeTLS, dnsTypeDNSCrypt, dnsTypeODoH:
+		return true
+	}
+	return false
+}
+
 func (r *filteredDNSRouter) fallbackQuery(ctx context.Context, message *dns.Msg, options *adapter.DNSQueryOptions) (*dns.Msg, adapter.DNSTransport) {
 	if !r.filter.standalone || !r.filter.fallback || r.manager == nil {
 		return nil, nil
 	}
 	secondary, ok := r.manager.Transport("encrypted-secondary")
-	if !ok || secondary == nil || (secondary.Type() != C.DNSTypeHTTPS && secondary.Type() != C.DNSTypeTLS) {
+	if !ok || secondary == nil || !encryptedDNSType(secondary.Type()) {
 		return nil, nil
 	}
 	// sing-box enforces Timeout per attempt. Leave room for both before the 10s hijack timeout.

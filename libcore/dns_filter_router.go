@@ -117,6 +117,11 @@ func (r *filteredDNSRouter) Exchange(ctx context.Context, message *dns.Msg, opti
 	if message == nil || ctx.Err() != nil {
 		return r.finish(ctx, q, nil, nil)
 	}
+	if network := r.filter.captivePortalNetwork(); network != 0 {
+		q.location = "captive"
+		response, err := exchangeCaptiveDNS(ctx, network, message)
+		return r.finish(ctx, q, response, err)
+	}
 	ctx = q.trackAnswer(ctx, message, &r.filter.activity)
 	retry, secondary := r.fallbackQuery(ctx, message, &options)
 	response, err := r.DNSRouter.Exchange(ctx, message, options)
@@ -137,6 +142,14 @@ func (r *filteredDNSRouter) ExchangeAsync(ctx context.Context, message *dns.Msg,
 	message = q.upstream(message)
 	if message == nil || ctx.Err() != nil {
 		callback(r.finish(ctx, q, nil, nil))
+		return
+	}
+	if network := r.filter.captivePortalNetwork(); network != 0 {
+		q.location = "captive"
+		go func() {
+			response, err := exchangeCaptiveDNS(ctx, network, message)
+			callback(r.finish(ctx, q, response, err))
+		}()
 		return
 	}
 	ctx = q.trackAnswer(ctx, message, &r.filter.activity)

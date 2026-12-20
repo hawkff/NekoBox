@@ -87,6 +87,7 @@ type BoxInstance struct {
 	v2api        *boxapi.SbV2rayServer
 	connections  *connectionTracker
 	dnsFilter    *dnsFilter
+	firewall     *firewall
 	selector     *group.Selector
 	pauseManager pause.Manager
 	// The outbounds and endpoints as configured, for ResolveServer to find a connection's resolver.
@@ -144,8 +145,9 @@ func NewVpnBoxInstance(config string, localTransport LocalDNSTransport, policyJS
 		return nil, fmt.Errorf("decode config: %v", err)
 	}
 
+	var fw *firewall
 	if appBlocks != "" {
-		if err = applyAppBlocks(&options, appBlocks); err != nil {
+		if fw, err = applyAppBlocks(&options, appBlocks); err != nil {
 			cancel()
 			return nil, err
 		}
@@ -185,6 +187,16 @@ func NewVpnBoxInstance(config string, localTransport LocalDNSTransport, policyJS
 		}
 		return nil, fmt.Errorf("create service: %v", err)
 	}
+	if fw != nil {
+		if err = fw.install(instance.Router()); err != nil {
+			_ = instance.Close()
+			cancel()
+			if cacheDir != "" {
+				_ = os.RemoveAll(cacheDir)
+			}
+			return nil, err
+		}
+	}
 
 	b = &BoxInstance{
 		Box:          instance,
@@ -193,6 +205,7 @@ func NewVpnBoxInstance(config string, localTransport LocalDNSTransport, policyJS
 		pauseManager: service.FromContext[pause.Manager](ctx),
 		connections:  newConnectionTracker(),
 		dnsFilter:    filter,
+		firewall:     fw,
 		outbounds:    options.Outbounds,
 		endpoints:    options.Endpoints,
 		cacheDir:     cacheDir,
@@ -253,6 +266,9 @@ func (b *BoxInstance) Close() (err error) {
 	}()
 
 	b.SetDnsHistory(false)
+	if b.firewall != nil {
+		b.firewall.stop()
+	}
 	// Stop admission before cancellation; workers never need access to finish.
 	if b.cancel != nil {
 		b.cancel()

@@ -9,6 +9,8 @@ import xyz.nekobyte.nekobox.database.ProxyGroup
 import xyz.nekobyte.nekobox.database.RuleEntity
 import xyz.nekobyte.nekobox.database.preference.KeyValuePair
 import xyz.nekobyte.nekobox.dns.DnsSettings
+import xyz.nekobyte.nekobox.firewall.FIREWALL_POLICY
+import xyz.nekobyte.nekobox.firewall.FirewallHistory
 import xyz.nekobyte.nekobox.fmt.ArchivedBean
 import xyz.nekobyte.nekobox.fmt.KryoConverters
 import xyz.nekobyte.nekobox.fmt.tailcat.TailcatBean
@@ -32,6 +34,8 @@ internal object BackupFormatV2 {
     // What this device approved, measured or did: plugin signers, the addresses server names resolved to, where proxies left
     // from, what was picked lately and the reminders for the available release.
     private val DEVICE_ONLY = setOf(
+        FIREWALL_POLICY,
+        FirewallHistory.KEY,
         Key.PLUGIN_SIGNER_APPROVALS,
         Key.SERVER_ADDRESSES,
         Key.PROXY_EXITS,

@@ -40,42 +40,70 @@ func BlockedAppRoutes(ipv6 bool) (string, error) {
 	return strings.Join(routes, "\n"), nil
 }
 
-func applyAppBlocks(config *option.Options, raw string) error {
-	var policy struct {
-		UIDs   []int32        `json:"uids"`
-		Routed []netip.Prefix `json:"routed"`
+// applyAppBlocks puts the firewall's reject rule and the LAN exception before the config's own
+// rules. NewVpnBoxInstance then gives that rule the firewall's match.
+func applyAppBlocks(config *option.Options, raw string) (*firewall, error) {
+	var policy firewallPolicy
+	if err := json.Unmarshal([]byte(raw), &policy); err != nil {
+		return nil, errors.New("invalid VPN app selection")
 	}
-	if err := json.Unmarshal([]byte(raw), &policy); err != nil || len(policy.UIDs) == 0 {
-		return errors.New("invalid VPN app selection")
+	fw, err := newFirewall(policy)
+	if err != nil {
+		return nil, err
 	}
-	for _, uid := range policy.UIDs {
-		if dnsAppUID(uid) == -1 {
-			return errors.New("invalid VPN app UID")
+	for _, prefix := range policy.Routed {
+		if !prefix.IsValid() {
+			return nil, errors.New("invalid VPN route")
 		}
 	}
 	if config.Route == nil {
 		config.Route = new(option.RouteOptions)
 	}
 	config.Route.FindProcess = true
-	block := option.Rule{Type: C.RuleTypeDefault}
-	block.DefaultOptions.UserID = policy.UIDs
-	block.DefaultOptions.Action = C.RuleActionTypeReject
-	block.DefaultOptions.RejectOptions.Method = C.RuleActionRejectMethodDefault
-	rules := []option.Rule{block}
+	var rules []option.Rule
+	if fw.head {
+		// Without app UIDs the rule has no condition and would reject everything until the
+		// firewall's match replaces it.
+		block := option.Rule{Type: C.RuleTypeDefault}
+		block.DefaultOptions.UserID = policy.UIDs
+		block.DefaultOptions.Action = C.RuleActionTypeReject
+		block.DefaultOptions.RejectOptions.Method = C.RuleActionRejectMethodDefault
+		rules = append(rules, block)
+	}
+	// An isolated app must be able to look up its trusted names. Capture those DNS
+	// requests here so the exception can never become direct access to an arbitrary port 53.
+	if len(fw.trusted) > 0 {
+		dns := option.Rule{Type: C.RuleTypeDefault}
+		for _, uid := range policy.Isolated {
+			if fw.trusted[uid].hasNames() {
+				dns.DefaultOptions.UserID = append(dns.DefaultOptions.UserID, uid)
+			}
+		}
+		if len(dns.DefaultOptions.UserID) > 0 {
+			dns.DefaultOptions.Network = []string{"tcp", "udp"}
+			dns.DefaultOptions.Port = []uint16{53}
+			dns.DefaultOptions.Action = C.RuleActionTypeHijackDNS
+			rules = append(rules, dns)
+		}
+	}
+	// Strict DNS and trusted names need the resolver's answers; the history shows them.
+	if fw.strictDNS || fw.history || len(fw.trusted) > 0 {
+		if config.DNS == nil {
+			config.DNS = new(option.DNSOptions)
+		}
+		config.DNS.ReverseMapping = true
+	}
 
 	// Android selects routes for the whole VPN. When it captures LAN too, send only the
 	// previously excluded destinations direct, after the app block and only from the TUN.
 	if len(policy.Routed) > 0 {
 		bypass := appBlockNetworks(true)
 		for _, prefix := range policy.Routed {
-			if !prefix.IsValid() {
-				return errors.New("invalid VPN route")
-			}
 			bypass.RemovePrefix(prefix)
 		}
 		set, err := bypass.IPSet()
 		if err != nil {
-			return err
+			return nil, err
 		}
 		lan := option.Rule{Type: C.RuleTypeDefault}
 		for i, inbound := range config.Inbounds {
@@ -109,5 +137,5 @@ func applyAppBlocks(config *option.Options, raw string) error {
 		}
 	}
 	config.Route.Rules = append(rules, config.Route.Rules...)
-	return nil
+	return fw, nil
 }

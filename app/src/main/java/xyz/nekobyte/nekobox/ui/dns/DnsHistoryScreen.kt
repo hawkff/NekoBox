@@ -294,6 +294,7 @@ internal fun DnsFailure.locationLabel() = stringResource(
         "primary" -> R.string.dns_history_primary
         "secondary" -> R.string.dns_secondary
         "filter" -> R.string.dns_screen_filter
+        "captive" -> R.string.dns_captive_title
         else -> R.string.dns_history_profile
     },
 )
