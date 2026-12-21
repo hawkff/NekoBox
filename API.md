@@ -160,9 +160,9 @@ Use `automation.set` to replace the network-rule list. Each rule has `kind`, `ac
 names. `backup` opens the Backup screen. `diagnostics` opens Diagnostics, as
 `tools` still does. `connections` and `logs` open screens inside Diagnostics, so
 Back returns to it. `routes` opens the rules in Routing, a drawer destination.
-`routing` opens Routing profiles. `dns` opens the DNS screen. Launch the main
-activity first if the API reports `ui_unavailable`. Screen navigation never
-opens a browser.
+`routing` opens Routing profiles. `dns` opens DNS and `firewall` opens Firewall.
+Launch the main activity first if the API reports `ui_unavailable`. Screen
+navigation never opens a browser.
 
 ### Rule sets, backups and external services
 

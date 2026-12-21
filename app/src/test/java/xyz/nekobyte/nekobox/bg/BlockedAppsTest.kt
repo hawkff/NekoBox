@@ -9,6 +9,8 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import xyz.nekobyte.nekobox.IPv6Mode
 import xyz.nekobyte.nekobox.database.DataStore
+import xyz.nekobyte.nekobox.firewall.FirewallPolicy
+import xyz.nekobyte.nekobox.firewall.Installation
 import xyz.nekobyte.nekobox.fmt.ConfigBuilderTestEnv
 
 @RunWith(RobolectricTestRunner::class)
@@ -48,6 +50,26 @@ class BlockedAppsTest {
         assertEquals(IPv6Mode.ENABLE, routing.ipv6Mode)
         assertEquals("other.app", routing.splitApps)
         assertTrue(!VpnRouting(routing.blocks).bypassLan)
+    }
+
+    @Test
+    fun killSwitchStillCapturesEverythingWhenThePolicyIsUnreadable() {
+        ConfigBuilderTestEnv.reset()
+        DataStore.bypassLan = true
+        DataStore.proxyApps = true
+        DataStore.individual = "other.app"
+        val routing = killSwitchRouting { error("unknown policy version") }
+        assertTrue(!routing.bypassLan)
+        assertEquals(null, routing.splitApps)
+    }
+
+    @Test
+    fun excludingKnownNonmembersKeepsTheWholeSelectedUidAndNewAppsInTheVpn() {
+        val apps = installed.mapValues { Installation(it.value, 1L) }
+        val policy = FirewallPolicy(known = apps.mapValues { 1L })
+        val blocks = BlockedApps.resolvePolicy("", apps, 10062, policy, false)
+        val excluded = blocks.exclusionsForNewApps(setOf("self.app", "reader.app", "missing.app"))
+        assertEquals(setOf("android", "other.app"), excluded)
     }
 
     @Test

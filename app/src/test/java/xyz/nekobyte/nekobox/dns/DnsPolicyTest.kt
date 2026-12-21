@@ -38,8 +38,13 @@ class DnsPolicyTest {
             assertTrue(preset.name, validStandaloneEndpoint(preset.endpoint))
             val config = JSONObject(StandaloneDnsConfig.build(DnsMode.DNS_ONLY, preset.endpoint))
             val server = config.getJSONObject("dns").getJSONArray("servers").getJSONObject(0)
-            assertEquals(preset.endpoint.bootstrap, server.getString("server"))
-            assertEquals("https", server.getString("type"))
+            if (preset.endpoint.dnsCrypt) {
+                assertEquals("dnscrypt", server.getString("type"))
+                assertEquals(preset.endpoint.url, server.getString("stamp"))
+            } else {
+                assertEquals(preset.endpoint.bootstrap, server.getString("server"))
+                assertEquals("https", server.getString("type"))
+            }
         }
         for ((_, url) in communityLists()) assertFalse(checkedDnsListUrl(url).host == "freedns.controld.com")
     }

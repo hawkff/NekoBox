@@ -76,7 +76,7 @@ func (r dnsRecoveryRegistry) CreateDNSTransport(ctx context.Context, logger log.
 		return nil, err
 	}
 	switch kind {
-	case C.DNSTypeUDP, C.DNSTypeTCP, C.DNSTypeHTTPS, C.DNSTypeTLS, C.DNSTypeHTTP3, C.DNSTypeQUIC:
+	case C.DNSTypeUDP, C.DNSTypeTCP, C.DNSTypeHTTPS, C.DNSTypeTLS, C.DNSTypeHTTP3, C.DNSTypeQUIC, dnsTypeDNSCrypt, dnsTypeODoH:
 	case C.DNSTypeLocal:
 		if _, platform := transport.(*platformLocalDNSTransport); !platform {
 			return transport, nil

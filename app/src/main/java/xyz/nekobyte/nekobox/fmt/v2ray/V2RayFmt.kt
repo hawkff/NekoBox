@@ -712,19 +712,21 @@ fun parseV2RayN(link: String): VMessBean {
     // Although VmessQRCode fields are non null, looks like Gson may still create null fields
     if (TextUtils.isEmpty(vmessQRCode.add) ||
         TextUtils.isEmpty(vmessQRCode.port) ||
-        TextUtils.isEmpty(vmessQRCode.id) ||
-        TextUtils.isEmpty(vmessQRCode.net)
+        TextUtils.isEmpty(vmessQRCode.id)
     ) {
         throw Exception("invalid VmessQRCode")
     }
 
     bean.name = vmessQRCode.ps
     bean.serverAddress = vmessQRCode.add
-    bean.serverPort = vmessQRCode.port.toIntOrNull()
+    bean.serverPort = vmessQRCode.port.toIntOrNull()?.takeIf { it in 1..65535 } ?: throw UnsupportedEntryException("invalid VMess port")
     bean.encryption = vmessQRCode.scy
     bean.uuid = vmessQRCode.id
     bean.alterId = vmessQRCode.aid.toIntOrNull()
-    bean.type = when (val net = vmessQRCode.net) {
+    // Gson stores an explicit JSON null despite the declared type. V2RayN reads an absent net as TCP.
+    val net: String? = vmessQRCode.net
+    bean.type = when (net) {
+        null, "" -> "tcp"
         "splithttp" -> "xhttp"
         "h2" -> "http"
         "raw" -> "tcp"
@@ -732,7 +734,11 @@ fun parseV2RayN(link: String): VMessBean {
     }
     if (bean.type !in SHARE_LINK_TRANSPORTS) throw UnsupportedEntryException("unsupported transport")
     if (bean.type == "xhttp") {
-        bean.xhttpMode = vmessQRCode.mode
+        // Some V2RayN exports store the XHTTP mode in the transport-specific type field.
+        bean.xhttpMode = vmessQRCode.mode?.takeIf { it.isNotBlank() } ?: when (val type = vmessQRCode.type) {
+            "auto", "packet-up", "stream-up", "stream-one" -> type
+            else -> null
+        }
         val extra = vmessQRCode.extra?.takeUnless { it.isJsonNull }?.let {
             if (it.isJsonPrimitive && it.asJsonPrimitive.isString) it.asString else it.toString()
         } ?: XhttpExtraConverter.flattenedExtra(JSONObject(result))?.toString()

@@ -78,11 +78,8 @@ class NativeInterface :
         }
 
         val packageNames = PackageCache.uidMap[uid]
-        if (!packageNames.isNullOrEmpty()) {
-            for (packageName in packageNames) {
-                return packageName
-            }
-        }
+        // Package names cannot contain commas. Keep shared ownership intact across the native bridge.
+        if (!packageNames.isNullOrEmpty()) return packageNames.singleOrNull() ?: packageNames.sorted().joinToString(",")
 
         error("unknown uid $uid")
     }

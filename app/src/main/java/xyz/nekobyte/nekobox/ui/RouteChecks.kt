@@ -13,6 +13,7 @@ import xyz.nekobyte.nekobox.database.ProxyEntity
 import xyz.nekobyte.nekobox.database.RuleEntity
 import xyz.nekobyte.nekobox.dns.DnsMode
 import xyz.nekobyte.nekobox.dns.DnsSettings
+import xyz.nekobyte.nekobox.firewall.FIREWALL_POLICY
 import xyz.nekobyte.nekobox.fmt.RouteProbe
 import xyz.nekobyte.nekobox.fmt.RouteSettings
 import xyz.nekobyte.nekobox.fmt.RouteTester
@@ -41,6 +42,7 @@ object RouteChecks {
         Key.BYPASS_MODE,
         Key.INDIVIDUAL,
         Key.BLOCKED_APPS,
+        FIREWALL_POLICY,
         DnsSettings.MODE,
         Key.PROFILE_ID,
         Key.ENABLE_FAKEDNS,

@@ -1,0 +1,4 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="local_rule_set_https">Правило %1$s: локальный туннель загружает наборы правил только по HTTPS. Укажите адрес набора правил с https:// или отключите правило.</string>
+</resources>

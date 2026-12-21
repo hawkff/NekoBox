@@ -37,11 +37,15 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import xyz.nekobyte.nekobox.R
 import xyz.nekobyte.nekobox.database.DataStore
+import xyz.nekobyte.nekobox.dns.DNSCRYPT_SCHEME
 import xyz.nekobyte.nekobox.dns.DnsEchRole
 import xyz.nekobyte.nekobox.dns.DnsEndpoint
 import xyz.nekobyte.nekobox.dns.DnsPreset
 import xyz.nekobyte.nekobox.dns.DnsPresetGroup
 import xyz.nekobyte.nekobox.dns.DnsSettings
+import xyz.nekobyte.nekobox.dns.displayHost
+import xyz.nekobyte.nekobox.dns.dnsCryptStamp
+import xyz.nekobyte.nekobox.dns.protocolLabel
 import xyz.nekobyte.nekobox.dns.validStandaloneEndpoint
 import xyz.nekobyte.nekobox.ui.SettingItem
 import xyz.nekobyte.nekobox.ui.SettingKind
@@ -53,9 +57,9 @@ import xyz.nekobyte.nekobox.ui.compose.SettingRow
 import xyz.nekobyte.nekobox.ui.normalizeForSearch
 import xyz.nekobyte.nekobox.ui.settingValue
 
-private data class ResolverValue(val text: String, val bootstrap: String? = null) {
+private data class ResolverValue(val text: String, val bootstrap: String? = null, val relay: String? = null, val relayBootstrap: String? = null) {
     val first = firstResolver(text)
-    fun matches(preset: DnsPreset) = first == preset.endpoint.url && (bootstrap == null || bootstrap == preset.endpoint.bootstrap)
+    fun matches(preset: DnsPreset) = first == preset.endpoint.url && (bootstrap == null || (bootstrap == preset.endpoint.bootstrap && relay == preset.endpoint.relay))
 }
 
 private fun SettingItem.resolverValue(): ResolverValue {
@@ -64,7 +68,7 @@ private fun SettingItem.resolverValue(): ResolverValue {
         DnsSettings.SECONDARY -> DnsSettings.secondary
         else -> return ResolverValue(settingValue(this) as String)
     }
-    return ResolverValue(endpoint?.url.orEmpty(), endpoint?.bootstrap.orEmpty())
+    return ResolverValue(endpoint?.url.orEmpty(), endpoint?.bootstrap.orEmpty(), endpoint?.relay, endpoint?.relayBootstrap)
 }
 
 @Composable
@@ -94,9 +98,10 @@ internal fun DnsResolverRow(row: SettingItem, presets: List<DnsPreset>, highligh
         "local" -> stringResource(R.string.dns_screen_system)
 
         else -> {
-            val authority = address.substringAfter("://").substringBefore('/').substringBefore('?').substringAfterLast('@')
+            val shown = DnsEndpoint(address, current.bootstrap.orEmpty(), current.relay)
+            val authority = shown.displayHost()
             val name = presets.firstOrNull(current::matches)?.name
-            val protocol = address.substringBefore("://", "UDP").uppercase()
+            val protocol = shown.protocolLabel()
             if (secondary && name != null) "$name · $protocol\n$authority" else "${name ?: authority} · $protocol"
         }
     }
@@ -130,9 +135,8 @@ internal fun DnsResolverPicker(row: SettingItem, presets: List<DnsPreset>, onDis
         }
         onDismiss()
     }
-    fun save(text: String, bootstrap: String) {
+    fun save(text: String, endpoint: DnsEndpoint) {
         if (standalone) {
-            val endpoint = DnsEndpoint(text.trim(), bootstrap.trim())
             if (!validStandaloneEndpoint(endpoint)) return
             if (secondary) return saveSecondary(endpoint)
             if (endpoint != DnsSettings.endpoint) {
@@ -156,7 +160,7 @@ internal fun DnsResolverPicker(row: SettingItem, presets: List<DnsPreset>, onDis
             { pending = null },
         ) {
             // Preserve comments and additional servers, including edits made through the API while the picker was open.
-            save(if (standalone) endpoint.url else replaceFirstResolver(row.resolverValue().text, endpoint.url), endpoint.bootstrap)
+            save(if (standalone) endpoint.url else replaceFirstResolver(row.resolverValue().text, endpoint.url), endpoint)
         }
         return
     }
@@ -170,11 +174,12 @@ internal fun DnsResolverPicker(row: SettingItem, presets: List<DnsPreset>, onDis
         DnsPresetGroup.CONTROL_D to stringResource(R.string.dns_screen_control_d),
         DnsPresetGroup.COMMUNITY to stringResource(R.string.dns_screen_community),
     )
-    val matches = remember(presets, query, locale, primary) {
+    val matches = remember(presets, query, locale, primary, standalone) {
         val words = normalizeForSearch(query, locale).trim().split(Regex("\\s+"))
         presets.filter { preset ->
             val text = normalizeForSearch("${groups[preset.group]} ${preset.name} ${preset.summary} ${preset.endpoint.url} ${preset.endpoint.bootstrap}", locale)
-            preset.endpoint != primary && words.all { it in text }
+            // Profile resolvers have no DNSCrypt transport.
+            preset.endpoint != primary && (standalone || !preset.endpoint.dnsCrypt) && words.all { it in text }
         }.groupBy { it.group }
     }
     NekoDialog(onDismiss, row.title, { DialogButton(stringResource(android.R.string.cancel), onClick = onDismiss) }) {
@@ -247,8 +252,8 @@ internal fun DnsResolverPicker(row: SettingItem, presets: List<DnsPreset>, onDis
 }
 
 @Composable
-private fun echChangeWarning(row: SettingItem, current: ResolverValue, url: String?, bootstrap: String): String {
-    if (url == current.first && (current.bootstrap == null || bootstrap == current.bootstrap)) return ""
+private fun echChangeWarning(row: SettingItem, current: ResolverValue, url: String?, bootstrap: String, relay: String? = null): String {
+    if (url == current.first && relay == current.relay && (current.bootstrap == null || bootstrap == current.bootstrap)) return ""
     val role = DnsEchRole.entries.firstOrNull { it.resolverKey == row.key } ?: return ""
     val store = DataStore.configurationStore
     return when {
@@ -259,18 +264,29 @@ private fun echChangeWarning(row: SettingItem, current: ResolverValue, url: Stri
 }
 
 @Composable
-private fun CustomResolver(row: SettingItem, current: ResolverValue, onDismiss: () -> Unit, onSave: (String, String) -> Unit) {
+private fun CustomResolver(row: SettingItem, current: ResolverValue, onDismiss: () -> Unit, onSave: (String, DnsEndpoint) -> Unit) {
     val standalone = current.bootstrap != null
     // Resolver URLs can contain tokens. Keep edits across rotation without putting them in saved state.
     var text by retain { mutableStateOf(current.text) }
     var bootstrap by retain { mutableStateOf(current.bootstrap.orEmpty()) }
+    var relay by retain { mutableStateOf(current.relay.orEmpty()) }
+    var relayBootstrap by retain { mutableStateOf(current.relayBootstrap.orEmpty()) }
     val invalidLine = remember(text) { if (standalone) null else invalidResolverLine(text) }
-    val candidate = DnsEndpoint(text.trim(), bootstrap.trim())
+    // A DNSCrypt stamp carries its address. Only a separate relay turns DoH into Oblivious DoH.
+    val stamp = remember(text) { if (standalone) dnsCryptStamp(text.trim()) else null }
+    val dnsCrypt = text.trim().startsWith(DNSCRYPT_SCHEME)
+    val relayUrl = relay.trim().takeUnless { dnsCrypt || it.isEmpty() }
+    val candidate = DnsEndpoint(
+        text.trim(),
+        stamp?.host ?: bootstrap.trim(),
+        relayUrl,
+        relayBootstrap.trim().takeUnless { relayUrl == null || it.isEmpty() },
+    )
     val duplicate = row.key == DnsSettings.SECONDARY && candidate == DnsSettings.endpoint
     val valid = if (standalone) !duplicate && validStandaloneEndpoint(candidate) else invalidLine == null
     NekoDialog(onDismiss, row.title, {
         DialogButton(stringResource(android.R.string.cancel), onClick = onDismiss)
-        DialogButton(stringResource(android.R.string.ok), valid) { onSave(text, bootstrap) }
+        DialogButton(stringResource(android.R.string.ok), valid) { onSave(text, candidate) }
     }) {
         Column(Modifier.verticalScroll(rememberScrollState()).padding(horizontal = 24.dp)) {
             Text(if (!standalone && firstResolver(text) == "local") stringResource(R.string.dns_screen_system) else row.summary.orEmpty(), style = MaterialTheme.typography.bodyMedium)
@@ -293,7 +309,14 @@ private fun CustomResolver(row: SettingItem, current: ResolverValue, onDismiss: 
                     Text(hint)
                 },
             )
-            if (standalone) {
+            if (standalone && dnsCrypt) {
+                Text(
+                    if (stamp != null) stringResource(R.string.dns_dnscrypt_address, stamp.host, stamp.port) else stringResource(R.string.dns_dnscrypt_invalid),
+                    Modifier.padding(top = 8.dp).testTag("dns_dnscrypt_address"),
+                    style = MaterialTheme.typography.bodyMedium,
+                )
+            }
+            if (standalone && !dnsCrypt) {
                 OutlinedTextField(
                     bootstrap,
                     { bootstrap = it },
@@ -303,12 +326,36 @@ private fun CustomResolver(row: SettingItem, current: ResolverValue, onDismiss: 
                     keyboardOptions = KeyboardOptions(autoCorrectEnabled = false, keyboardType = KeyboardType.Uri),
                     supportingText = { Text(stringResource(R.string.dns_screen_bootstrap_hint)) },
                 )
-                if (!valid && text.isNotBlank() && bootstrap.isNotBlank()) {
-                    Text(stringResource(if (duplicate) R.string.dns_secondary_duplicate else R.string.dns_screen_invalid_endpoint), color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodyMedium)
-                }
+                ObliviousRelayFields(relay, { relay = it }, relayBootstrap, { relayBootstrap = it })
             }
-            val warning = echChangeWarning(row, current, firstResolver(text), bootstrap.trim())
+            if (standalone && !valid && text.isNotBlank() && candidate.bootstrap.isNotBlank()) {
+                Text(stringResource(if (duplicate) R.string.dns_secondary_duplicate else R.string.dns_screen_invalid_endpoint), color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodyMedium)
+            }
+            val warning = echChangeWarning(row, current, firstResolver(text), candidate.bootstrap, candidate.relay)
             Text(stringResource(R.string.dns_screen_hosted) + warning, Modifier.padding(top = 12.dp), style = MaterialTheme.typography.bodyMedium)
         }
     }
+}
+
+@Composable
+private fun ObliviousRelayFields(relay: String, onRelay: (String) -> Unit, bootstrap: String, onBootstrap: (String) -> Unit) {
+    OutlinedTextField(
+        relay,
+        onRelay,
+        Modifier.fillMaxWidth().padding(top = 8.dp).testTag("dns_resolver_relay"),
+        singleLine = true,
+        label = { Text(stringResource(R.string.dns_odoh_relay)) },
+        keyboardOptions = KeyboardOptions(autoCorrectEnabled = false, keyboardType = KeyboardType.Uri),
+        supportingText = { Text(stringResource(R.string.dns_odoh_relay_hint)) },
+    )
+    if (relay.isBlank()) return
+    OutlinedTextField(
+        bootstrap,
+        onBootstrap,
+        Modifier.fillMaxWidth().padding(top = 8.dp).testTag("dns_resolver_relay_bootstrap"),
+        singleLine = true,
+        label = { Text(stringResource(R.string.dns_odoh_relay_bootstrap)) },
+        keyboardOptions = KeyboardOptions(autoCorrectEnabled = false, keyboardType = KeyboardType.Uri),
+    )
+    Text(stringResource(R.string.dns_odoh_disclosure), Modifier.padding(top = 4.dp), style = MaterialTheme.typography.bodyMedium)
 }

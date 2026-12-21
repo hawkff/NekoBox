@@ -321,6 +321,17 @@ class SettingsScreenTest {
         }
     }
 
+    @Test
+    fun firewallOpensAppRulesAndReturnsToUniversalControls() {
+        val screen = FirewallFragment()
+        show(screen)
+        compose.onNodeWithText(app.getString(R.string.firewall_apps)).performClick()
+        compose.onNode(hasSetTextAction()).assertIsDisplayed()
+        compose.runOnIdle { assertTrue(screen.onBackPressed()) }
+        compose.onNodeWithText(app.getString(R.string.firewall_new)).assertIsDisplayed()
+        compose.runOnIdle { assertFalse(screen.onBackPressed()) }
+    }
+
     /** Remote DNS is a list, one server a line, as the core reads it: two servers are saved and come back in the editor. */
     @Test
     fun remoteDnsTakesOneServerALine() {

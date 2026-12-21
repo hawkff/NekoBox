@@ -49,6 +49,12 @@ sealed interface Destination : Parcelable {
     }
 
     @Parcelize
+    data object Firewall : Destination {
+        override val containerId get() = R.id.destination_firewall
+        override fun newFragment() = FirewallFragment()
+    }
+
+    @Parcelize
     data object Tailscale : Destination {
         override val containerId get() = R.id.destination_tailscale
         override fun newFragment() = TailscaleFragment()
@@ -125,6 +131,7 @@ val uiNavigateDestinations = mapOf(
     "proxies" to Destination.Proxies,
     "routes" to Destination.Routing,
     "dns" to Destination.Dns,
+    "firewall" to Destination.Firewall,
     "tailscale" to Destination.Tailscale,
     "tailcat" to Destination.Tailcat,
     "nebula" to Destination.Nebula,

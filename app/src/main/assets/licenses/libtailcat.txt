@@ -86,7 +86,7 @@ OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION
 WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 
 ================================================================================
-github.com/coder/websocket v1.8.15: LICENSE.txt
+github.com/coder/websocket v1.8.17: LICENSE.txt
 ================================================================================
 
 Copyright (c) 2025 Coder
@@ -104,7 +104,7 @@ ACTION OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF
 OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
 
 ================================================================================
-github.com/creack/pty v1.1.24: LICENSE
+github.com/creack/pty v1.1.25-0.20260601142114-9246436fffe8: LICENSE
 ================================================================================
 
 Copyright (c) 2011 Keith Rarick
@@ -132,7 +132,7 @@ OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE
 SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 
 ================================================================================
-github.com/fxamacker/cbor/v2 v2.9.3: LICENSE
+github.com/fxamacker/cbor/v2 v2.10.0: LICENSE
 ================================================================================
 
 MIT License
@@ -157,7 +157,7 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ================================================================================
-github.com/gaissmai/bart v0.29.0: LICENSE
+github.com/gaissmai/bart v0.31.2: LICENSE
 ================================================================================
 
 MIT License
@@ -183,7 +183,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
 ================================================================================
-github.com/go-json-experiment/json v0.0.0-20260820222146-c27c302e5fc3: LICENSE
+github.com/go-json-experiment/json v1.27.2: LICENSE
 ================================================================================
 
 Copyright (c) 2020 The Go Authors. All rights reserved.
@@ -618,7 +618,7 @@ github.com/google/btree v1.1.3: LICENSE
    limitations under the License.
 
 ================================================================================
-github.com/klauspost/compress v1.20.2: LICENSE
+github.com/klauspost/compress v1.21.0: LICENSE
 ================================================================================
 
 Copyright (c) 2012 The Go Authors. All rights reserved.
@@ -927,7 +927,7 @@ The above copyright notice and this permission notice shall be included in all c
 THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 
 ================================================================================
-github.com/klauspost/compress v1.20.2: internal/snapref/LICENSE
+github.com/klauspost/compress v1.21.0: internal/snapref/LICENSE
 ================================================================================
 
 Copyright (c) 2011 The Snappy-Go Authors. All rights reserved.
@@ -959,7 +959,7 @@ THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 ================================================================================
-github.com/klauspost/compress v1.20.2: zstd/internal/xxhash/LICENSE.txt
+github.com/klauspost/compress v1.21.0: zstd/internal/xxhash/LICENSE.txt
 ================================================================================
 
 Copyright (c) 2016 Caleb Spare
@@ -1018,7 +1018,7 @@ THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 ================================================================================
-github.com/pkg/sftp v1.13.11: LICENSE
+github.com/pkg/sftp v1.13.13: LICENSE
 ================================================================================
 
 Copyright (c) 2013, Dave Cheney
@@ -1097,7 +1097,7 @@ OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 ================================================================================
-github.com/tailscale/wireguard-go v0.0.0-20261117232807-a1800e9c5305: LICENSE
+github.com/tailscale/wireguard-go v0.0.0-20261216212208-037db92a21ff: LICENSE
 ================================================================================
 
 Permission is hereby granted, free of charge, to any person obtaining a copy of
@@ -1419,7 +1419,7 @@ THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 ================================================================================
-golang.org/x/crypto v0.61.0: LICENSE
+golang.org/x/crypto v0.62.0: LICENSE
 ================================================================================
 
 Copyright 2009 The Go Authors.
@@ -1451,7 +1451,7 @@ THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 ================================================================================
-golang.org/x/crypto v0.61.0: PATENTS
+golang.org/x/crypto v0.62.0: PATENTS
 ================================================================================
 
 Additional IP Rights Grant (Patents)
@@ -1478,7 +1478,7 @@ rights granted to you under this License for this implementation of Go
 shall terminate as of the date such litigation is filed.
 
 ================================================================================
-golang.org/x/exp v0.0.0-20260908205506-85c1c2202aba: LICENSE
+golang.org/x/exp v0.0.0-20261218190411-d2ce13eaf1d9: LICENSE
 ================================================================================
 
 Copyright 2009 The Go Authors.
@@ -1510,7 +1510,7 @@ THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 ================================================================================
-golang.org/x/exp v0.0.0-20260908205506-85c1c2202aba: PATENTS
+golang.org/x/exp v0.0.0-20261218190411-d2ce13eaf1d9: PATENTS
 ================================================================================
 
 Additional IP Rights Grant (Patents)
@@ -2090,7 +2090,7 @@ Some files carry the "BSD" license, noted at the top of each file:
    ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE
    POSSIBILITY OF SUCH DAMAGE.
 ================================================================================
-tailscale.com v1.105.0-pre.0.20261118173401-6a92f86aceb2: LICENSE
+tailscale.com v1.106.7: LICENSE
 ================================================================================
 
 BSD 3-Clause License
@@ -2123,7 +2123,7 @@ OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 ================================================================================
-tailscale.com v1.105.0-pre.0.20261118173401-6a92f86aceb2: PATENTS
+tailscale.com v1.106.7: PATENTS
 ================================================================================
 
 Additional IP Rights Grant (Patents)

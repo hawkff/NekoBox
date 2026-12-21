@@ -74,9 +74,9 @@ dependencies {
     implementation(fileTree("libs"))
 
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.11.0")
-    implementation("androidx.core:core-ktx:1.19.1")
-    implementation("androidx.activity:activity-ktx:1.13.0")
-    implementation("androidx.fragment:fragment:1.9.1")
+    implementation("androidx.core:core-ktx:1.20.0")
+    implementation("androidx.activity:activity-ktx:1.13.1")
+    implementation("androidx.fragment:fragment:1.9.2")
     implementation("androidx.browser:browser:1.10.0")
     implementation("androidx.appcompat:appcompat:1.8.0")
     implementation("androidx.work:work-runtime:2.12.0")
@@ -93,7 +93,7 @@ dependencies {
     implementation("androidx.camera:camera-view:1.7.0")
     implementation("com.google.mlkit:barcode-scanning:17.3.0")
     // ZXing generates QR codes; ML Kit only scans them.
-    implementation("com.google.zxing:core:3.5.4")
+    implementation("com.google.zxing:core:3.6.0")
 
     implementation(platform("io.github.rosemoe:editor-bom:0.24.7"))
     implementation("io.github.rosemoe:editor")
@@ -102,8 +102,8 @@ dependencies {
     compileOnly("org.eclipse.jdt:org.eclipse.jdt.annotation:2.4.100")
 
     // Minimal SDK modules; automatic capture is configured explicitly.
-    implementation("com.posthog:posthog:7.4.7")
-    implementation("io.sentry:sentry-android-core:8.68.0")
+    implementation("com.posthog:posthog:7.4.9")
+    implementation("io.sentry:sentry-android-core:8.69.0")
     implementation("com.squareup.okhttp3:okhttp:5.5.1")
     implementation("org.yaml:snakeyaml:2.7")
     implementation("com.jakewharton:process-phoenix:3.0.0")
@@ -112,7 +112,7 @@ dependencies {
     // The screens are in Compose; the XML palettes stay the source of their colors.
     implementation(platform("androidx.compose:compose-bom:2026.12.00"))
     implementation("androidx.compose.material3:material3")
-    implementation("androidx.activity:activity-compose:1.13.0")
+    implementation("androidx.activity:activity-compose:1.13.1")
     // The main window's back stack (ui/MainShell.kt); its destinations host the screens' fragments.
     implementation("androidx.navigation3:navigation3-runtime:1.2.2")
     implementation("androidx.navigation3:navigation3-ui:1.2.2")
@@ -126,8 +126,8 @@ dependencies {
     testImplementation("org.jetbrains.kotlinx:kotlinx-coroutines-test:1.11.0")
     testImplementation("org.robolectric:robolectric:4.18.1")
     testImplementation("androidx.compose.ui:ui-test-junit4")
-    testImplementation("io.github.takahirom.roborazzi:roborazzi:1.81.0")
-    testImplementation("io.github.takahirom.roborazzi:roborazzi-compose:1.81.0")
+    testImplementation("io.github.takahirom.roborazzi:roborazzi:1.82.0")
+    testImplementation("io.github.takahirom.roborazzi:roborazzi-compose:1.82.0")
     debugImplementation("androidx.compose.ui:ui-test-manifest")
 
     androidTestImplementation("androidx.test.ext:junit:1.3.0")

@@ -191,7 +191,7 @@ internal class DnsHistoryCollector(
         val failure = optJSONObject("failure") ?: return null
         val location = failure.optString("location")
         val reason = failure.optString("reason")
-        if (location !in listOf("primary", "secondary", "profile", "filter")) return null
+        if (location !in listOf("primary", "secondary", "profile", "filter", "captive")) return null
         if (reason !in listOf("timeout", "servfail", "certificate", "exchange", "aliases", "rewrite")) return null
         return DnsFailure(failure.optLong("time"), location, reason)
     }

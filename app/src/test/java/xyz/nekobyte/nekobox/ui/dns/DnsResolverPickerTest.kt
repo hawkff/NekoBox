@@ -38,6 +38,31 @@ class DnsResolverPickerTest {
     val compose = createEmptyComposeRule()
 
     @Test
+    fun clearingTheRelayRestoresOrdinaryDoh() {
+        val app = RuntimeEnvironment.getApplication()
+        shadowOf(app).declareComponentUnbindable(ComponentName(app, "androidx.room.MultiInstanceInvalidationService"))
+        ConfigBuilderTestEnv.reset()
+        val presets = dnsPresets(app)
+        DnsSettings.endpoint = presets.first().endpoint
+        val plain = DnsEndpoint("https://target.example/dns-query", "192.0.2.1")
+        DnsSettings.secondary = plain.copy(relay = "https://relay.example/proxy", relayBootstrap = "192.0.2.2")
+        val controller = Robolectric.buildActivity(FragmentActivity::class.java)
+        Theme.apply(controller.get())
+        controller.setup()
+        try {
+            controller.get().setContent { NekoTheme { DnsSecondaryResolver(presets) } }
+            compose.onNode(hasTestTag("dns_resolver_${DnsSettings.SECONDARY}")).performClick()
+            compose.onNode(hasTestTag("dns_resolver_custom")).performClick()
+            compose.onNode(hasTestTag("dns_resolver_relay")).performTextReplacement("")
+            compose.onNode(hasTestTag("dns_resolver_relay_bootstrap")).assertDoesNotExist()
+            compose.onNode(hasText(app.getString(android.R.string.ok)) and hasClickAction()).performClick()
+            assertEquals(plain, DnsSettings.secondary)
+        } finally {
+            controller.pause().stop().destroy()
+        }
+    }
+
+    @Test
     fun secondaryIsOptionalEncryptedAndIndependentOfPrimaryAndProfile() {
         val app = RuntimeEnvironment.getApplication()
         shadowOf(app).declareComponentUnbindable(ComponentName(app, "androidx.room.MultiInstanceInvalidationService"))

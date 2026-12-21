@@ -7,6 +7,7 @@ import (
 	"net"
 	"regexp"
 	"slices"
+	"time"
 
 	"github.com/miekg/dns"
 	"github.com/sagernet/sing-box/adapter"
@@ -17,25 +18,27 @@ import (
 
 type dnsFilterRegistry struct {
 	service.Registry
-	filter *dnsFilter
+	filter   *dnsFilter
+	firewall *firewall
 }
 
 func (r *dnsFilterRegistry) Register(serviceType, value any) any {
 	if serviceType == (*adapter.DNSRouter)(nil) {
 		manager, _ := r.Get((*adapter.DNSTransportManager)(nil)).(adapter.DNSTransportManager)
-		value = &filteredDNSRouter{DNSRouter: value.(adapter.DNSRouter), filter: r.filter, manager: manager}
+		value = &filteredDNSRouter{DNSRouter: value.(adapter.DNSRouter), filter: r.filter, manager: manager, firewall: r.firewall}
 	}
 	return r.Registry.Register(serviceType, value)
 }
 
 func (r *dnsFilterRegistry) Clone() service.Registry {
-	return &dnsFilterRegistry{r.Registry.Clone(), r.filter}
+	return &dnsFilterRegistry{r.Registry.Clone(), r.filter, r.firewall}
 }
 
 type filteredDNSRouter struct {
 	adapter.DNSRouter
-	filter  *dnsFilter
-	manager adapter.DNSTransportManager
+	filter   *dnsFilter
+	manager  adapter.DNSTransportManager
+	firewall *firewall
 }
 
 var dnsCoverageName = regexp.MustCompile(`^[a-f0-9]{32}\.probe\.nekobox\.invalid$`)
@@ -51,6 +54,7 @@ type dnsFilterQuery struct {
 	location string
 	reason   string
 	answer   *dnsUpstreamAnswer
+	refused  bool
 	dnsDecision
 }
 
@@ -59,15 +63,30 @@ func (r *filteredDNSRouter) prepare(ctx context.Context, message *dns.Msg, optio
 	// lookup can inherit inbound metadata, but isn't a captured question.
 	metadata := adapter.ContextFrom(ctx)
 	if metadata == nil || metadata.Destination.IsValid() || metadata.QueryType != 0 || options.Transport != nil ||
-		!(metadata.InboundType == C.TypeTun || metadata.Inbound == "mixed-in" && metadata.InboundType == C.TypeMixed) ||
-		len(message.Question) != 1 || message.Response || message.Opcode != dns.OpcodeQuery {
+		!(metadata.InboundType == C.TypeTun || metadata.Inbound == "mixed-in" && metadata.InboundType == C.TypeMixed) {
+		return dnsFilterQuery{}
+	}
+	valid := len(message.Question) == 1 && !message.Response && message.Opcode == dns.OpcodeQuery
+	var name string
+	if valid {
+		name = dnsFilterName(message.Question[0].Name)
+	}
+	// The port-53 exception for isolated apps is only for resolving trusted names.
+	// Enforce it even on custom profiles and with ordinary DNS filtering turned off.
+	var trust *firewallTrust
+	if fw := r.firewall; fw != nil && metadata.InboundType == C.TypeTun {
+		uid := firewallUID(metadata)
+		if fw.isolated[uid] && !fw.permitted(uid, time.Now().UnixMilli()) {
+			trust = fw.trusted[uid]
+			if !valid || message.Question[0].Qclass != dns.ClassINET || !trust.allows(firewallFlow{domain: name}) {
+				return r.refuseIsolated(metadata, name)
+			}
+		}
+	}
+	if name == "" || r.filter == nil {
 		return dnsFilterQuery{}
 	}
 	question := message.Question[0]
-	name := dnsFilterName(question.Name)
-	if name == "" {
-		return dnsFilterQuery{}
-	}
 	if question.Qtype == dns.TypeTXT && question.Qclass == dns.ClassINET && dnsCoverageName.MatchString(name) {
 		// Short-circuit the normal exchange. The diagnostic never enters a cache, counter, or log.
 		return dnsFilterQuery{header: message.MsgHdr, question: question, domain: name, dnsDecision: dnsDecision{Blocked: true, Source: "probe"}}
@@ -94,7 +113,18 @@ func (r *filteredDNSRouter) prepare(ctx context.Context, message *dns.Msg, optio
 	} else {
 		q.dnsDecision = r.filter.decide(name, question.Qtype, uid)
 	}
+	if trust != nil && q.target != "" && !trust.allows(firewallFlow{domain: q.target}) {
+		return r.refuseIsolated(metadata, q.target)
+	}
 	return q
+}
+
+func (r *filteredDNSRouter) refuseIsolated(metadata *adapter.InboundContext, domain string) dnsFilterQuery {
+	event := *metadata
+	event.Domain = domain
+	event.Destination.Port = 53
+	r.firewall.record(&event, "isolate")
+	return dnsFilterQuery{refused: true}
 }
 
 func (q *dnsFilterQuery) upstream(message *dns.Msg) *dns.Msg {
@@ -110,6 +140,9 @@ func (q *dnsFilterQuery) upstream(message *dns.Msg) *dns.Msg {
 
 func (r *filteredDNSRouter) Exchange(ctx context.Context, message *dns.Msg, options adapter.DNSQueryOptions) (*dns.Msg, error) {
 	q := r.prepare(ctx, message, options)
+	if q.refused {
+		return new(dns.Msg).SetRcode(message, dns.RcodeRefused), nil
+	}
 	if q.domain == "" {
 		return r.DNSRouter.Exchange(ctx, message, options)
 	}
@@ -118,6 +151,12 @@ func (r *filteredDNSRouter) Exchange(ctx context.Context, message *dns.Msg, opti
 		return r.finish(ctx, q, nil, nil)
 	}
 	ctx = q.trackAnswer(ctx, message, &r.filter.activity)
+	if network := r.filter.captivePortalNetwork(); network != 0 {
+		q.location = "captive"
+		response, err := exchangeCaptiveDNS(ctx, network, message)
+		q.answer.note(nil, response, err)
+		return r.finish(ctx, q, response, err)
+	}
 	retry, secondary := r.fallbackQuery(ctx, message, &options)
 	response, err := r.DNSRouter.Exchange(ctx, message, options)
 	if retry != nil && retryDNSFailure(ctx, response, err) {
@@ -130,6 +169,10 @@ func (r *filteredDNSRouter) Exchange(ctx context.Context, message *dns.Msg, opti
 
 func (r *filteredDNSRouter) ExchangeAsync(ctx context.Context, message *dns.Msg, options adapter.DNSQueryOptions, callback func(*dns.Msg, error)) {
 	q := r.prepare(ctx, message, options)
+	if q.refused {
+		callback(new(dns.Msg).SetRcode(message, dns.RcodeRefused), nil)
+		return
+	}
 	if q.domain == "" {
 		r.DNSRouter.ExchangeAsync(ctx, message, options, callback)
 		return
@@ -140,6 +183,15 @@ func (r *filteredDNSRouter) ExchangeAsync(ctx context.Context, message *dns.Msg,
 		return
 	}
 	ctx = q.trackAnswer(ctx, message, &r.filter.activity)
+	if network := r.filter.captivePortalNetwork(); network != 0 {
+		q.location = "captive"
+		go func() {
+			response, err := exchangeCaptiveDNS(ctx, network, message)
+			q.answer.note(nil, response, err)
+			callback(r.finish(ctx, q, response, err))
+		}()
+		return
+	}
 	finish := func(response *dns.Msg, err error) {
 		callback(r.finish(ctx, q, response, err))
 	}

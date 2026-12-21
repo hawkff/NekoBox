@@ -10,6 +10,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"unicode/utf8"
 
 	"github.com/miekg/dns"
@@ -29,6 +30,7 @@ type dnsPolicy struct {
 	Fallback   bool                   `json:"fallback"`
 	AppRules   map[int32]dnsAppPolicy `json:"appRules"`
 	Standalone bool                   `json:"standalone"`
+	Captive    bool                   `json:"captive"`
 	Builtin    bool                   `json:"builtin"`
 	CNAME      bool                   `json:"cname"`
 	History    bool                   `json:"history"`
@@ -58,6 +60,9 @@ type dnsFilter struct {
 	lists       []dnsList
 	builtin     []adapter.HeadlessRule
 	activity    dnsActivity
+	// The captive portal exception is opt-in and only for standalone modes.
+	captive        bool
+	captiveNetwork atomic.Int64
 }
 
 var (
@@ -82,7 +87,7 @@ func newDNSFilter(policyJSON string) (filter *dnsFilter, err error) {
 		return nil, errDNSPolicy
 	}
 	f := &dnsFilter{standalone: policy.Standalone, fallback: policy.Standalone && policy.Fallback, cname: policy.CNAME,
-		hosts: make(map[string]bool), exempt: policy.ExemptApps,
+		hosts: make(map[string]bool), exempt: policy.ExemptApps, captive: policy.Standalone && policy.Captive,
 		appRules: make(map[int32]dnsManualRules), appPackages: make(map[int32][]string)}
 	f.manual, err = parseDNSManual(policy.Allow, policy.Deny)
 	if err != nil {

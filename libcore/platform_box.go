@@ -185,7 +185,7 @@ func (w *boxPlatformInterfaceWrapper) FindConnectionOwner(request *adapter.FindC
 		UserId: uid,
 	}
 	if packageName, err := intfBox.PackageNameByUid(uid); err == nil && packageName != "" {
-		owner.AndroidPackageNames = []string{packageName}
+		owner.AndroidPackageNames = strings.Split(packageName, ",")
 	}
 	return owner, nil
 }

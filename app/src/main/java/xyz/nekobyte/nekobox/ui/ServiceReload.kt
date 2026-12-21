@@ -34,6 +34,7 @@ import xyz.nekobyte.nekobox.database.DataStore
 import xyz.nekobyte.nekobox.database.RoutingProfiles
 import xyz.nekobyte.nekobox.database.preference.OnPreferenceDataStoreChangeListener
 import xyz.nekobyte.nekobox.database.preference.RoomPreferenceDataStore
+import xyz.nekobyte.nekobox.firewall.FIREWALL_POLICY
 import xyz.nekobyte.nekobox.ktx.Logs
 import xyz.nekobyte.nekobox.ktx.onMainDispatcher
 import xyz.nekobyte.nekobox.ktx.runOnDefaultDispatcher
@@ -104,7 +105,7 @@ object ServiceReload : OnPreferenceDataStoreChangeListener {
 
     private var state = ApplyPending()
 
-    private val keys = setOf(Key.PROXY_APPS, Key.BYPASS_MODE, Key.INDIVIDUAL, Key.BLOCKED_APPS, Key.GLOBAL_MODE)
+    private val keys = setOf(Key.PROXY_APPS, Key.BYPASS_MODE, Key.INDIVIDUAL, Key.BLOCKED_APPS, FIREWALL_POLICY, Key.GLOBAL_MODE)
     private val watching = AtomicBoolean()
 
     // Each event under one lock, the flow following.

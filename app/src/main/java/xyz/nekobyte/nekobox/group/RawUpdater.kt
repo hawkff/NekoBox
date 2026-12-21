@@ -531,13 +531,29 @@ object RawUpdater : GroupUpdater() {
         // A fetched response arrives already read and parsed.
         content: SubscriptionContent = readSubscriptionContent(text),
         parsedContent: ParsedContent? = null,
+        reportOutcome: (ImportFormat?, ImportPreview) -> Unit = Telemetry::importOutcome,
     ) {
         val previousWarning = subscription.importWarning.orEmpty()
         // Header values win over preamble lines, and a fetch that omits a key clears it.
         val meta = content.meta + httpMeta
         val updateIntervalMinutes = meta["profile-update-interval"]?.toIntOrNull()?.takeIf { it > 0 }
             ?.coerceAtMost(MAX_UPDATE_INTERVAL_HOURS)?.times(60)
-        val parsed = parsedContent ?: parseContent(content.body) ?: error(app.getString(R.string.no_proxies_found_in_subscription))
+        // A fetched response arrives parsed, and negotiate reports its refusal; content read here reports its own.
+        val parsed = parsedContent ?: run {
+            val report = ImportReport()
+            val result = try {
+                parseContent(content.body, report = report)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                reportOutcome(report.format, ImportPreview.of(ParsedContent(emptyList(), report)))
+                throw e
+            }
+            result ?: run {
+                reportOutcome(report.format, ImportPreview.of(ParsedContent(emptyList(), report)))
+                error(app.getString(R.string.no_proxies_found_in_subscription))
+            }
+        }
         // Tailcat nodes are checked as any stored Tailcat profile is; a refused one is an entry that did not import, with
         // its refusal, which never repeats an address or a key, as the reason.
         var tailcatRefused: TailcatIngest.Refused? = null
@@ -554,9 +570,6 @@ object RawUpdater : GroupUpdater() {
             }
         }
         val preview = ImportPreview.of(ParsedContent(proxies, parsed.report))
-        Telemetry.importOutcome(parsed.report.format, preview)
-        // When every node was a refused Tailcat node, the refusal is the reason nothing imported.
-        tailcatRefused?.let { if (proxies.isEmpty()) error(it.message.orEmpty()) }
         // Entries that could not be imported may be the nodes some stored profiles came from.
         val partial = preview.unparsedCount > 0
 
@@ -587,6 +600,10 @@ object RawUpdater : GroupUpdater() {
         // The configs' routing rules became a profile, are reported above, or only send everything through the proxy.
         val rulesKept = routing != null || bodyRouting != null
         val dropped = preview.dropped.filterNot { it == ImportPreview.Section.RULES && rulesKept }
+        // Reported after the routing is known: rules that became a routing profile were not dropped.
+        reportOutcome(parsed.report.format, preview.copy(dropped = dropped))
+        // When every node was a refused Tailcat node, the refusal is the reason nothing imported.
+        tailcatRefused?.let { if (proxies.isEmpty()) error(it.message.orEmpty()) }
 
         // Replacement and backup URLs a provider proposes wait for the user's approval.
         val link = subscription.link.orEmpty()

@@ -14,5 +14,5 @@ dependencies {
     implementation("com.android.tools.build:gradle:9.5.3")
     implementation("org.jetbrains.kotlin:kotlin-gradle-plugin:2.5.0")
     implementation("org.jetbrains.kotlin:compose-compiler-gradle-plugin:2.5.0")
-    implementation("io.github.takahirom.roborazzi:roborazzi-gradle-plugin:1.81.0")
+    implementation("io.github.takahirom.roborazzi:roborazzi-gradle-plugin:1.82.0")
 }

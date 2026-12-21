@@ -1,0 +1,13 @@
+<resources>
+    <string name="dns_dnscrypt_address">DNSCrypt stamp. Connects to %1$s, port %2$d.</string>
+    <string name="dns_dnscrypt_invalid">This is not a valid DNSCrypt stamp with an IP address.</string>
+    <string name="dns_odoh_relay">Oblivious DoH relay (optional)</string>
+    <string name="dns_odoh_relay_hint">An https:// relay run by someone other than the resolver. Leave empty for ordinary DNS over HTTPS.</string>
+    <string name="dns_odoh_relay_bootstrap">Relay IP</string>
+    <string name="dns_odoh_disclosure">The relay sees your IP address, not your queries. The resolver reads queries from the relay. It also sees your IP address when NekoBox downloads its public key.</string>
+    <string name="dns_captive_title">Captive portal sign-in</string>
+    <string name="dns_captive_summary">In local modes, use the network\'s own DNS while Android reports a sign-in page, then return to the encrypted resolver.</string>
+    <string name="dns_captive_disclosure">While a Wi-Fi network waits for sign-in, the names your apps look up go unencrypted to that network\'s DNS server. Filtering still applies. Encrypted DNS resumes once Android validates the network. Requires Android 10 or later.</string>
+    <string name="dns_captive_allow">Allow</string>
+    <string name="dns_captive_active">Captive portal: names go to this network\'s DNS until sign-in completes.</string>
+</resources>

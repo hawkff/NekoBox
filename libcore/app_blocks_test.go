@@ -45,7 +45,7 @@ func TestAppBlocks(t *testing.T) {
 		Outbounds: []option.Outbound{{Type: C.TypeDirect, Tag: "vpn-lan-bypass"}},
 		Route:     &option.RouteOptions{Final: "vpn-lan-bypass", Rules: []option.Rule{{Type: C.RuleTypeLogical}}},
 	}
-	if err := applyAppBlocks(&config, `{"uids":[10042],"routed":["0.0.0.0/1","128.0.0.0/2","192.168.2.0/24","2000::/3"]}`); err != nil {
+	if _, err := applyAppBlocks(&config, `{"uids":[10042],"routed":["0.0.0.0/1","128.0.0.0/2","192.168.2.0/24","2000::/3"]}`); err != nil {
 		t.Fatal(err)
 	}
 	if !config.Route.FindProcess || len(config.Route.Rules) != 3 || config.Route.Rules[2].Type != C.RuleTypeLogical ||
@@ -134,12 +134,12 @@ func TestAppBlocksBeforeCustomCatchAll(t *testing.T) {
 func TestAppBlocksNeverInstallAnEmptyMatcher(t *testing.T) {
 	for _, invalid := range []string{`{}`, `{"uids":[]}`, `{"uids":[1000]}`, `{"uids":[-1]}`, `{"uids":[10042],"routed":["invalid"]}`} {
 		var config option.Options
-		if applyAppBlocks(&config, invalid) == nil || config.Route != nil {
+		if _, err := applyAppBlocks(&config, invalid); err == nil || config.Route != nil {
 			t.Fatal("invalid app list accepted")
 		}
 	}
 	var config option.Options
-	if err := applyAppBlocks(&config, `{"uids":[10042]}`); err != nil || len(config.Route.Rules) != 1 || len(config.Outbounds) != 0 {
+	if _, err := applyAppBlocks(&config, `{"uids":[10042]}`); err != nil || len(config.Route.Rules) != 1 || len(config.Outbounds) != 0 {
 		t.Fatal("unexpected LAN bypass without a LAN exception", err)
 	}
 }

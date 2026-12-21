@@ -21,6 +21,7 @@ import xyz.nekobyte.nekobox.database.ProfileDatabase
 import xyz.nekobyte.nekobox.database.ProxyEntity
 import xyz.nekobyte.nekobox.database.ProxyEntity.Companion.TYPE_CONFIG
 import xyz.nekobyte.nekobox.database.ProxyGroup
+import xyz.nekobyte.nekobox.database.RuleEntity
 import xyz.nekobyte.nekobox.fmt.ConfigBuildResult.IndexEntity
 import xyz.nekobyte.nekobox.fmt.amneziawg.AmneziaWGBean
 import xyz.nekobyte.nekobox.fmt.amneziawg.buildSingBoxOutboundAmneziaWGBean
@@ -191,6 +192,9 @@ const val TAG_DNS_HOSTS = "dns-hosts"
 
 const val LOCALHOST = "127.0.0.1"
 
+// Relative to the core's working directory; profile and standalone tunnels share it, never at the same time.
+internal const val CORE_CACHE_FILE = "../cache/cache.db"
+
 // server.tailcat's FakeIP range in IPv6-only mode with FakeIP off, which the VPN must route.
 private const val TAILCAT_FAKEIP6_ONLY = "fc00::/126"
 
@@ -235,7 +239,68 @@ internal fun requireNoTailcatOutside(debug: Boolean, config: JsonElement, genera
     require(!tailcat) { NekoBox.application.getString(R.string.tailcat_outbound_hand_written) }
 }
 
-private fun buildNotice(text: String) = runOnMainDispatcher { Toast.makeText(NekoBox.application, text, Toast.LENGTH_LONG).show() }
+internal fun buildNotice(text: String) = runOnMainDispatcher { Toast.makeText(NekoBox.application, text, Toast.LENGTH_LONG).show() }
+
+/** The UIDs of [RuleEntity.packages] that are installed; empty for a rule without apps. */
+internal fun RuleEntity.appUids(packageUids: Map<String, Int>): List<Int> = packages.map {
+    packageUids[it]?.takeIf { uid -> uid >= 1000 }
+}.toHashSet().filterNotNull()
+
+/**
+ * Sets the match conditions of a user [rule] for its app [uids], custom JSON included, as profile configs and the
+ * standalone full local tunnel both route them. Adds the rule sets it names to [ruleSets] and returns the tags of the
+ * remote ones that match by domain.
+ */
+internal fun Rule_DefaultOptions.matchUserRule(rule: RuleEntity, uids: List<Int>, ruleSets: MutableList<RuleSet>): List<String> {
+    if (uids.isNotEmpty()) user_id = uids
+    if (rule.domains.isNotBlank()) makeSingBoxRule(rule.domains.listByLineOrComma(), false)
+    if (rule.ip.isNotBlank()) makeSingBoxRule(rule.ip.listByLineOrComma(), true)
+    rule_set?.let { generateRuleSet(it, ruleSets) }
+    val domainRuleSets = mutableListOf<String>()
+    if (rule.ruleset.isNotBlank()) {
+        val combinedRuleSets = rule_set.orEmpty().toMutableList()
+        rule.ruleset.listByLineOrComma().forEach { origUrl ->
+            val (url, isIPRuleset) = processRulesetUrl(origUrl)
+            val tag = generateRemoteRuleSet(url, ruleSets, DataStore.rulesUpdateInterval)
+            if (!isIPRuleset) domainRuleSets.add(tag)
+            combinedRuleSets.add(tag)
+        }
+        rule_set = combinedRuleSets.takeIf { it.isNotEmpty() }
+    }
+    if (rule.port.isNotBlank()) {
+        val ports = mutableListOf<Int>().also { port = it }
+        val ranges = mutableListOf<String>().also { port_range = it }
+        rule.port.listByLineOrComma().forEach {
+            if (it.contains(":")) {
+                ranges.add(it)
+            } else {
+                it.toIntOrNull()?.let { value -> ports.add(value) }
+            }
+        }
+    }
+    if (rule.sourcePort.isNotBlank()) {
+        val ports = mutableListOf<Int>().also { source_port = it }
+        val ranges = mutableListOf<String>().also { source_port_range = it }
+        rule.sourcePort.listByLineOrComma().forEach {
+            if (it.contains(":")) {
+                ranges.add(it)
+            } else {
+                it.toIntOrNull()?.let { value -> ports.add(value) }
+            }
+        }
+    }
+    if (rule.network.isNotBlank()) {
+        network = listOf(rule.network)
+    }
+    if (rule.source.isNotBlank()) {
+        source_ip_cidr = rule.source.listByLineOrComma()
+    }
+    if (rule.protocol.isNotBlank()) {
+        protocol = rule.protocol.listByLineOrComma()
+    }
+    _hack_custom_config = rule.config
+    return domainRuleSets
+}
 
 // Every Tailcat profile by id; archives kept under its type id are not ones.
 internal fun storedTailcatProfiles() = ProfileDatabase.proxyDao.getEntities(ProfileDatabase.proxyDao.getIdsByType(ProxyEntity.TYPE_TAILCAT))
@@ -768,7 +833,7 @@ fun buildConfig(
             experimental = ExperimentalOptions().apply {
                 cache_file = CacheFile().apply {
                     enabled = true
-                    path = "../cache/cache.db"
+                    path = CORE_CACHE_FILE
                     store_fakeip = true
                 }
             }
@@ -1564,9 +1629,7 @@ fun buildConfig(
                         }
                     }
                 }
-                val uidList = rule.packages.map {
-                    packageUids[it]?.takeIf { uid -> uid >= 1000 }
-                }.toHashSet().filterNotNull()
+                val uidList = rule.appUids(packageUids)
                 // Dropping an unresolved app condition would turn an app rule into a broader rule.
                 if (rule.packages.isNotEmpty() && uidList.isEmpty()) {
                     runOnMainDispatcher {
@@ -1622,73 +1685,11 @@ fun buildConfig(
                 val ruleSets = mutableListOf<RuleSet>()
 
                 val ruleObj = Rule_DefaultOptions().apply {
-                    if (uidList.isNotEmpty()) user_id = uidList
-                    var domainList: List<String>? = null
-                    if (rule.domains.isNotBlank()) {
-                        domainList = rule.domains.listByLineOrComma()
-                        makeSingBoxRule(domainList, false)
-                    }
-                    if (rule.ip.isNotBlank()) {
-                        makeSingBoxRule(rule.ip.listByLineOrComma(), true)
-                    }
-
-                    rule_set?.let { generateRuleSet(it, ruleSets) }
-
-                    // store ruleset tag and type info
-                    val rulesetTags = mutableListOf<Pair<String, Boolean>>()
-
-                    // handle remote ruleset
-                    if (rule.ruleset.isNotBlank()) {
-                        val rulesetUrls = rule.ruleset.listByLineOrComma()
-                        val combinedRuleSets = rule_set.orEmpty().toMutableList()
-                        rulesetUrls.forEach { origUrl ->
-                            val (url, isIPRuleset) = processRulesetUrl(origUrl)
-
-                            val tag = generateRemoteRuleSet(url, ruleSets, DataStore.rulesUpdateInterval)
-
-                            rulesetTags.add(Pair(tag, isIPRuleset))
-
-                            combinedRuleSets.add(tag)
-                        }
-                        rule_set = combinedRuleSets.takeIf { it.isNotEmpty() }
-                    }
-
-                    if (rule.port.isNotBlank()) {
-                        val ports = mutableListOf<Int>().also { port = it }
-                        val ranges = mutableListOf<String>().also { port_range = it }
-                        rule.port.listByLineOrComma().forEach {
-                            if (it.contains(":")) {
-                                ranges.add(it)
-                            } else {
-                                it.toIntOrNull()?.let { value -> ports.add(value) }
-                            }
-                        }
-                    }
-                    if (rule.sourcePort.isNotBlank()) {
-                        val ports = mutableListOf<Int>().also { source_port = it }
-                        val ranges = mutableListOf<String>().also { source_port_range = it }
-                        rule.sourcePort.listByLineOrComma().forEach {
-                            if (it.contains(":")) {
-                                ranges.add(it)
-                            } else {
-                                it.toIntOrNull()?.let { value -> ports.add(value) }
-                            }
-                        }
-                    }
-                    if (rule.network.isNotBlank()) {
-                        network = listOf(rule.network)
-                    }
-                    if (rule.source.isNotBlank()) {
-                        source_ip_cidr = rule.source.listByLineOrComma()
-                    }
-                    if (rule.protocol.isNotBlank()) {
-                        protocol = rule.protocol.listByLineOrComma()
-                    }
+                    val domainRuleSets = matchUserRule(rule, uidList, ruleSets)
 
                     val dnsRule = DNSRule_DefaultOptions().apply {
-                        domainList?.let { makeSingBoxRule(it) }
-                        rule_set = (rule_set.orEmpty() + rulesetTags.filterNot { it.second }.map { it.first })
-                            .distinct().takeIf { it.isNotEmpty() }
+                        if (rule.domains.isNotBlank()) makeSingBoxRule(rule.domains.listByLineOrComma())
+                        rule_set = (rule_set.orEmpty() + domainRuleSets).distinct().takeIf { it.isNotEmpty() }
                     }
                     val hasDomainCriteria = !dnsRule.checkEmpty()
                     val hasConnectionCriteria = rule.port.isNotBlank() || rule.sourcePort.isNotBlank() ||
@@ -1744,8 +1745,6 @@ fun buildConfig(
                     }
 
                     outbound = if (unavailable) TAG_BLOCK else targetTag
-
-                    _hack_custom_config = rule.config
                 }
 
                 if (!ruleObj.checkEmpty()) {

@@ -27,6 +27,11 @@ internal object StandaloneDnsConfig {
 
     private fun encryptedServer(tag: String, endpoint: DnsEndpoint, binding: DnsResolverEch.Binding?): JSONObject {
         require(validStandaloneEndpoint(endpoint))
+        // DNSCrypt sends no server name, and ODoH reaches its target only through the relay's TLS.
+        if (endpoint.dnsCrypt || endpoint.oblivious) require(binding == null)
+        if (endpoint.dnsCrypt) return JSONObject().put("tag", tag).put("type", "dnscrypt").put("stamp", endpoint.url)
+        val relay = endpoint.relay
+        if (relay != null) return obliviousServer(tag, endpoint, URI(relay))
         val uri = URI(endpoint.url)
         val type = uri.scheme.lowercase()
         require(type == "https" || type == "tls")
@@ -45,6 +50,20 @@ internal object StandaloneDnsConfig {
                 put("headers", JSONObject().put("Host", name))
                 put("path", uri.rawPath.ifEmpty { "/dns-query" })
             }
+        }
+    }
+
+    private fun obliviousServer(tag: String, endpoint: DnsEndpoint, relay: URI): JSONObject {
+        val target = URI(endpoint.url)
+        fun tls(uri: URI) = JSONObject().put("enabled", true).put("server_name", requireNotNull(uri.host).removeSurrounding("[", "]"))
+        return JSONObject().apply {
+            put("tag", tag)
+            put("type", "odoh")
+            put("server", requireNotNull(endpoint.relayBootstrap))
+            if (relay.port != -1) put("server_port", relay.port)
+            put("tls", tls(relay))
+            put("path", relay.rawPath.ifEmpty { "/" })
+            put("target", JSONObject().put("server", endpoint.bootstrap).put("path", target.rawPath.ifEmpty { "/dns-query" }).put("tls", tls(target)))
         }
     }
 

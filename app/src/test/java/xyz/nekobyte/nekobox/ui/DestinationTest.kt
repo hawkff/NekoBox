@@ -17,6 +17,7 @@ import xyz.nekobyte.nekobox.ui.Destination.Backup
 import xyz.nekobyte.nekobox.ui.Destination.Connections
 import xyz.nekobyte.nekobox.ui.Destination.Diagnostics
 import xyz.nekobyte.nekobox.ui.Destination.Dns
+import xyz.nekobyte.nekobox.ui.Destination.Firewall
 import xyz.nekobyte.nekobox.ui.Destination.Groups
 import xyz.nekobyte.nekobox.ui.Destination.Home
 import xyz.nekobyte.nekobox.ui.Destination.LocalApi
@@ -32,12 +33,12 @@ import xyz.nekobyte.nekobox.ui.Destination.Tailscale
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35], application = Application::class)
 class DestinationTest {
-    private val all = listOf(Home, Proxies, Groups, Routing, Dns, Tailscale, Tailcat, Nebula, Diagnostics, Connections, Logs, Backup, Settings, LocalApi, About)
+    private val all = listOf(Home, Proxies, Groups, Routing, Dns, Firewall, Tailscale, Tailcat, Nebula, Diagnostics, Connections, Logs, Backup, Settings, LocalApi, About)
 
     @Test
     fun aDrawerDestinationSitsOnHomeAndAScreenInsidePushesOnItsParent() {
         assertEquals(listOf(Home), stackOf(Home))
-        for (top in listOf(Proxies, Groups, Routing, Dns, Tailscale, Tailcat, Nebula, Diagnostics, Backup, Settings, About)) {
+        for (top in listOf(Proxies, Groups, Routing, Dns, Firewall, Tailscale, Tailcat, Nebula, Diagnostics, Backup, Settings, About)) {
             assertEquals(listOf(Home, top), stackOf(top))
         }
         assertEquals(listOf(Home, Diagnostics, Connections), stackOf(Connections))
@@ -50,7 +51,7 @@ class DestinationTest {
     fun everyUiNavigateNameOpensAScreen() {
         // API.md's names (plan 2.1): the old ones keep working, tools now opens Diagnostics.
         val names = listOf(
-            "profiles", "groups", "proxies", "routes", "dns", "tailscale", "nebula", "settings", "connections", "tools", "logs",
+            "profiles", "groups", "proxies", "routes", "dns", "firewall", "tailscale", "nebula", "settings", "connections", "tools", "logs",
             "assets", "routing", "automation", "sharing", "apps", "tailcat", "backup", "diagnostics",
         )
         for (name in names) assertTrue(name, name in uiNavigateDestinations || name in ApiUi.activities)

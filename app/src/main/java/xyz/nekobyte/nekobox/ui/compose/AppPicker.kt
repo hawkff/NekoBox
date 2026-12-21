@@ -315,7 +315,7 @@ private fun AppRow(app: ListedApp, chosen: Boolean, icons: LruCache<String, Imag
 
 // Decoded off the main thread, so a fling does not wait for icons; kept for the rows scrolled back to.
 @Composable
-private fun AppIcon(app: ListedApp, icons: LruCache<String, ImageBitmap>) {
+internal fun AppIcon(app: ListedApp, icons: LruCache<String, ImageBitmap>) {
     val context = LocalContext.current
     val px = with(LocalDensity.current) { ICON.roundToPx() }
     val icon by produceState(icons.get(app.packageName), app.packageName) {
