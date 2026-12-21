@@ -26,4 +26,5 @@
     <string name="firewall_reason_http">Незашифрованный HTTP</string>
     <string name="firewall_reason_udp">Блокировка UDP</string>
     <string name="firewall_reason_route">Правило маршрутизации</string>
+    <string name="firewall_history_gap">Не все заблокированные соединения за этот сеанс удалось сохранить. Проверьте свободное место. Брандмауэр продолжает работать.</string>
 </resources>

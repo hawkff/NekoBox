@@ -125,9 +125,11 @@ class VpnService :
             signals?.start()
         }
         super.startProcesses()
+        data.firewallHistoryFailed = false
         if (blocks.history) {
-            firewallHistory = runCatching { FirewallHistory.start(box) }
+            firewallHistory = runCatching { FirewallHistory.start(box) { data.firewallHistoryFailed = true } }
                 .onFailure {
+                    data.firewallHistoryFailed = true
                     box.stopFirewallHistory()
                     Logs.w("Firewall activity unavailable")
                 }.getOrNull()

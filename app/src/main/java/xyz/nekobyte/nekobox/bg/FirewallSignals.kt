@@ -261,7 +261,14 @@ class FirewallAccessibilityService : AccessibilityService() {
     @Suppress("DEPRECATION")
     private fun readOwners(requested: Long): Pair<Set<Int>, Boolean> {
         val owners = sortedSetOf<Int>()
-        val visible = runCatching { windows }.getOrNull().orEmpty()
+        val visible = runCatching {
+            if (Build.VERSION.SDK_INT >= 30) {
+                val displays = windowsOnAllDisplays
+                buildList { for (index in 0 until displays.size()) addAll(displays.valueAt(index)) }
+            } else {
+                windows
+            }
+        }.getOrNull().orEmpty()
         var incomplete = visible.isEmpty()
         for (window in visible) {
             try {

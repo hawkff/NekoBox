@@ -1,5 +1,6 @@
 package xyz.nekobyte.nekobox.firewall
 
+import xyz.nekobyte.nekobox.ui.AutoBackupKeyLostException
 import xyz.nekobyte.nekobox.ui.AutoBackupKeyWrap
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
@@ -14,7 +15,7 @@ import javax.crypto.Cipher
 import javax.crypto.spec.GCMParameterSpec
 import javax.crypto.spec.SecretKeySpec
 
-/** A connection the firewall denied. [packages] is resolved when it was saved, so a later install cannot claim it. */
+/** A connection the firewall denied, with the package names known at the time. */
 internal data class FirewallEvent(
     val time: Long,
     val uid: Int,
@@ -74,7 +75,11 @@ internal class FirewallHistoryStore(private val directory: File, private val key
     }
 
     fun activeEpoch(consent: () -> Boolean): Epoch? {
-        val current = epoch() ?: return null
+        val current = epoch() ?: run {
+            // Revocation can be interrupted between removing the envelope and deleting the pages.
+            if (pages.exists()) purge()
+            return null
+        }
         if (consent()) return current
         purge()
         return null
@@ -109,7 +114,13 @@ internal class FirewallHistoryStore(private val directory: File, private val key
     private fun page(number: Long) = File(pages, number.toString())
 
     private fun key(epoch: Epoch): SecretKeySpec {
-        val bytes = keys.unwrap(ALIAS, epoch.iv, epoch.wrapped, epoch.id.toByteArray())
+        val bytes = try {
+            keys.unwrap(ALIAS, epoch.iv, epoch.wrapped, epoch.id.toByteArray())
+        } catch (e: AutoBackupKeyLostException) {
+            // A permanently lost key cannot recover. Leave transient Keystore failures for retry.
+            purge()
+            throw e
+        }
         return try {
             SecretKeySpec(bytes, "AES")
         } finally {

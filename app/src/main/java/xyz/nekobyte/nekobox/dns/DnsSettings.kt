@@ -59,14 +59,23 @@ internal object DnsSettings {
         runCatching {
             JSONObject(raw).let {
                 fun optional(name: String) = if (it.has(name)) it.getString(name) else null
-                DnsEndpoint(it.getString("url"), it.getString("bootstrap"), optional("relay"), optional("relayBootstrap"))
+                val relay = optional("relay")
+                val url = if (it.has("odohTarget")) {
+                    require(!relay.isNullOrBlank() && !it.has("url"))
+                    it.getString("odohTarget")
+                } else {
+                    it.getString("url")
+                }
+                DnsEndpoint(url, it.getString("bootstrap"), relay, optional("relayBootstrap"))
             }
         }.getOrNull()
     }
 
     private fun DnsEndpoint.encode(): String {
         require(validStandaloneEndpoint(this))
-        return JSONObject().put("url", url).put("bootstrap", bootstrap).put("relay", relay).put("relayBootstrap", relayBootstrap).toString()
+        // Older versions must reject a relay endpoint, not contact its HTTPS target directly.
+        val addressKey = if (oblivious) "odohTarget" else "url"
+        return JSONObject().put(addressKey, url).put("bootstrap", bootstrap).put("relay", relay).put("relayBootstrap", relayBootstrap).toString()
     }
 
     var endpoint: DnsEndpoint?

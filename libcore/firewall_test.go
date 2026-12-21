@@ -349,14 +349,16 @@ func TestFirewallEventsAreBounded(t *testing.T) {
 		t.Fatal("recorded with history off")
 	}
 	b := BoxInstance{firewall: testFirewall(t, `{"lockdown":true,"history":true}`)}
+	metadata.ProcessInfo.AndroidPackageNames = []string{"example.reader", "example.shared"}
 	for range firewallEventLimit + 10 {
 		b.firewall.record(&metadata, "lockdown")
 	}
+	metadata.ProcessInfo.AndroidPackageNames[0] = "example.newowner"
 	var events []firewallEvent
 	if err := json.Unmarshal([]byte(b.DrainFirewallEvents()), &events); err != nil || len(events) != firewallEventLimit {
 		t.Fatal("events not bounded", len(events), err)
 	}
-	if events[0].Domain != "fake.example" || events[0].IP != "" || events[0].Network != "udp" {
+	if events[0].Domain != "fake.example" || events[0].IP != "" || events[0].Network != "udp" || events[0].Packages != "example.reader, example.shared" {
 		t.Fatalf("unexpected event %+v", events[0])
 	}
 	if b.DrainFirewallEvents() != "[]" {

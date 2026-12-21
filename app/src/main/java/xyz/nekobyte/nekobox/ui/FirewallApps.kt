@@ -51,6 +51,8 @@ import xyz.nekobyte.nekobox.ui.compose.EditorSwitch
 import xyz.nekobyte.nekobox.ui.compose.ListedApp
 import xyz.nekobyte.nekobox.ui.compose.NekoDialog
 import xyz.nekobyte.nekobox.ui.dns.dnsFilterDomain
+import java.net.Inet4Address
+import java.net.InetAddress
 
 private data class FirewallApp(val app: ListedApp, val siblings: Map<String, Installation>)
 
@@ -168,6 +170,8 @@ internal fun trustedDestination(raw: String): String? {
         if ('/' !in value) return address
         val bits = value.substringAfter('/').toIntOrNull() ?: return null
         if (bits !in 0..(if (':' in address) 128 else 32)) return null
+        // Java returns IPv4 for a mapped IPv6 literal. Its first 96 bits are the mapping prefix.
+        if (bits < 96 && ':' in address && InetAddress.getByName(address) is Inet4Address) return null
         return "$address/$bits"
     }
     if ('/' in value || value.all { it.isDigit() || it == '.' } || value.removePrefix("*.").firstOrNull()?.isWhitespace() == true) return null
@@ -182,17 +186,17 @@ private fun AppRuleDialog(row: FirewallApp, draft: FirewallDraft, dismiss: () ->
     var blocked by remember { mutableStateOf(row.siblings.keys.any { it in draft.denied }) }
     var approve by remember { mutableStateOf(false) }
     var text by remember { mutableStateOf(initial.trusted.joinToString("\n")) }
-    val alreadyAllowed = remember { initial.temporary(System.currentTimeMillis()) }
-    var temporary by remember { mutableStateOf(alreadyAllowed) }
+    var temporary by remember { mutableStateOf(initial.temporary(System.currentTimeMillis())) }
     val destinations = remember(text) { text.lineSequence().filter { it.isNotBlank() }.map(::trustedDestination).toList() }
     val valid = !rule.isolate || (null !in destinations && destinations.size <= 256)
     NekoDialog(dismiss, row.app.name, {
         DialogButton(stringResource(android.R.string.cancel), onClick = dismiss)
         DialogButton(stringResource(R.string.firewall_save), enabled = valid) {
+            val now = System.currentTimeMillis()
             val until = when {
                 !temporary -> 0L
-                alreadyAllowed -> initial.until
-                else -> System.currentTimeMillis() + TEMPORARY_ACCESS_MS
+                initial.temporary(now) -> initial.until
+                else -> now + TEMPORARY_ACCESS_MS
             }
             val trusted = if (rule.isolate) destinations.filterNotNull().toSet() else emptySet()
             save(rule.copy(trusted = trusted, until = until), blocked, approve)

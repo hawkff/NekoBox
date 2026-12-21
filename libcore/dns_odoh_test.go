@@ -178,6 +178,21 @@ func TestODoHStandaloneResolverRefetchesARejectedKey(t *testing.T) {
 	}
 }
 
+func TestODoHKeyWaitFollowsCancellation(t *testing.T) {
+	pending := &odohKeyFetch{ready: make(chan struct{})}
+	transport := &odohTransport{fetch: pending}
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	if _, err := transport.targetKey(ctx); err != context.Canceled {
+		t.Fatal("canceled query waited for another query's key request", err)
+	}
+	pending.err = errODoHKey
+	close(pending.ready)
+	if _, err := transport.targetKey(t.Context()); err != errODoHKey {
+		t.Fatal("canceling one waiter discarded the shared result", err)
+	}
+}
+
 func TestODoHRejectsARelayThatIsTheTarget(t *testing.T) {
 	var options odohServerOptions
 	options.Server, options.ServerPort = "192.0.2.1", 443

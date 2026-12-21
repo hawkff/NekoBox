@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net"
 	"net/netip"
+	"sync"
 	"testing"
 	"time"
 
@@ -57,12 +58,14 @@ func dnsCryptFixture(t *testing.T) (string, dnsstamps.ServerStamp) {
 		udp.Close()
 		t.Skip("UDP port is taken for TCP:", err)
 	}
-	go func() { _ = server.ServeUDP(udp) }()
-	go func() { _ = server.ServeTCP(tcp) }()
+	// Shutdown can race the library registering a listener during startup.
+	var serving sync.WaitGroup
+	serving.Go(func() { _ = server.ServeUDP(udp) })
+	serving.Go(func() { _ = server.ServeTCP(tcp) })
 	t.Cleanup(func() {
-		ctx, cancel := context.WithTimeout(context.Background(), time.Second)
-		defer cancel()
-		_ = server.Shutdown(ctx)
+		_ = udp.Close()
+		_ = tcp.Close()
+		serving.Wait()
 	})
 	stamp, err := config.CreateStamp(udp.LocalAddr().String())
 	if err != nil {
@@ -86,6 +89,35 @@ func TestDNSCryptCertificateWaitFollowsCancellation(t *testing.T) {
 	transport.Reset()
 	if transport.fetch != nil {
 		t.Fatal("certificate fetch carried over to a different network")
+	}
+}
+
+func TestDNSCryptResetCancelsOutstandingExchange(t *testing.T) {
+	sink, err := net.ListenUDP("udp", &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer sink.Close()
+	_, stamp := dnsCryptFixture(t)
+	stamp.ServerAddrStr = sink.LocalAddr().String()
+	transport := testDNSCryptTransport(stamp)
+	done := make(chan error, 1)
+	go func() {
+		_, err := transport.Exchange(t.Context(), new(mDNS.Msg).SetQuestion("example.", mDNS.TypeNS))
+		done <- err
+	}()
+	sink.SetReadDeadline(time.Now().Add(2 * time.Second))
+	if _, _, err := sink.ReadFromUDP(make([]byte, 1024)); err != nil {
+		t.Fatal(err)
+	}
+	transport.Reset()
+	select {
+	case err := <-done:
+		if err == nil {
+			t.Fatal("accepted a response from the old network")
+		}
+	case <-time.After(time.Second):
+		t.Fatal("reset did not close the old socket")
 	}
 }
 

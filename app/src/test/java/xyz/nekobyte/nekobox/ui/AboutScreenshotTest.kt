@@ -26,6 +26,7 @@ import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 import org.robolectric.util.ReflectionHelpers
+import xyz.nekobyte.nekobox.NekoBox
 import xyz.nekobyte.nekobox.database.DataStore
 import xyz.nekobyte.nekobox.fmt.ConfigBuilderTestEnv
 import xyz.nekobyte.nekobox.ui.compose.NekoScaffold
@@ -44,12 +45,16 @@ class AboutScreenshotTest {
     @get:Rule
     val compose = createEmptyComposeRule()
 
+    private val originalVersion = NekoBox.appVersionNameForDisplay
+
     @Before
     fun setup() {
         val app = RuntimeEnvironment.getApplication()
         // The activity's idle wait would deliver Room's invalidation service to a null binder.
         shadowOf(app).declareComponentUnbindable(ComponentName(app, "androidx.room.MultiInstanceInvalidationService"))
         ConfigBuilderTestEnv.reset()
+        // The edition is fixture data, just like the core version below.
+        NekoBox.appVersionNameForDisplay = "2.1.2 DEBUG"
         DataStore.liquidGlass = false
         DataStore.materialYou = false
         // The cat's steam would keep the test clock running; with animations off it sits still, as on such a phone.
@@ -57,7 +62,10 @@ class AboutScreenshotTest {
     }
 
     @After
-    fun tearDown() = animatorScale(1f)
+    fun tearDown() {
+        NekoBox.appVersionNameForDisplay = originalVersion
+        animatorScale(1f)
+    }
 
     // ValueAnimator.setDurationScale is hidden; Robolectric runs the real class.
     private fun animatorScale(scale: Float) {

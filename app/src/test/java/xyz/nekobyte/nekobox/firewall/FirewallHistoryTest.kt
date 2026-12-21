@@ -11,6 +11,7 @@ import org.junit.rules.TemporaryFolder
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import xyz.nekobyte.nekobox.ui.AutoBackupKeyLostException
 import xyz.nekobyte.nekobox.ui.AutoBackupKeyWrap
 import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
@@ -34,7 +35,7 @@ class FirewallHistoryTest {
 
         override fun unwrap(alias: String, iv: ByteArray, wrapped: ByteArray, aad: ByteArray): ByteArray {
             val cipher = Cipher.getInstance("AES/GCM/NoPadding")
-            cipher.init(Cipher.DECRYPT_MODE, checkNotNull(deviceKey), GCMParameterSpec(128, iv))
+            cipher.init(Cipher.DECRYPT_MODE, deviceKey ?: throw AutoBackupKeyLostException(null), GCMParameterSpec(128, iv))
             cipher.updateAAD(aad)
             return cipher.doFinal(wrapped)
         }
@@ -49,16 +50,17 @@ class FirewallHistoryTest {
     private val ui by lazy { FirewallHistoryStore(temporary.root, keys) }
     private val events = mutableListOf<String>()
     private var drains = 0
+    private var failed = false
     private val pump = FirewallHistoryPump({
         drains++
         "[${events.joinToString()}]".also { events.clear() }
-    }, events::clear)
+    }, events::clear) { failed = true }
 
     private fun enqueue(domain: String, time: Long = System.currentTimeMillis(), reason: String = "app", ip: String = "192.0.2.7", port: Int = 443) {
-        events += """{"time":$time,"uid":10123,"ip":"$ip","domain":"$domain","port":$port,"network":"tcp","reason":"$reason"}"""
+        events += """{"time":$time,"uid":10123,"packages":"private.app","ip":"$ip","domain":"$domain","port":$port,"network":"tcp","reason":"$reason"}"""
     }
 
-    private fun poll(consent: Boolean = true) = service.locked { pump.poll(this, { consent }, System.currentTimeMillis()) { "private.app" } }
+    private fun poll(consent: Boolean = true) = pump.poll(service, { consent })
     private fun rows() = ui.locked { prune(checkNotNull(epoch()), System.currentTimeMillis(), collect = true) }
 
     @Test
@@ -81,9 +83,57 @@ class FirewallHistoryTest {
         assertTrue(poll())
         val row = rows().single()
         assertEquals(FirewallEvent(row.time, 10123, "private.app", "192.0.2.7", "private.example", 443, "tcp", "app", 1), row)
-        assertEquals(emptyList<FirewallEvent>(), parseFirewallEvents("") { "" })
-        assertEquals("", parseFirewallEvents("""[{"time":1,"uid":-5,"ip":"","domain":"","port":0,"network":"icmp","reason":"route"}]""") { "x" }.single().packages)
+        assertEquals(emptyList<FirewallEvent>(), parseFirewallEvents(""))
+        assertEquals("", parseFirewallEvents("""[{"time":1,"uid":-5,"ip":"","domain":"","port":0,"network":"icmp","reason":"route"}]""").single().packages)
         assertNoPlaintext()
+    }
+
+    @Test
+    fun aFailedWriteReportsTheGapAndLaterBatchesStillSave() {
+        ui.locked { create(System.currentTimeMillis() - 1000) }
+        val pages = temporary.root.resolve("pages")
+        assertTrue(pages.createNewFile())
+        enqueue("lost.example")
+        assertTrue(poll())
+        assertTrue(failed)
+        assertTrue(pages.delete())
+        enqueue("recovered.example")
+        assertTrue(poll())
+        assertEquals(listOf("recovered.example"), rows().map { it.domain })
+    }
+
+    @Test
+    fun aDenialDuringTheDrainBelongsToThisBatch() {
+        val now = System.currentTimeMillis()
+        ui.locked { create(now - 1000) }
+        enqueue("during.example", now)
+        assertTrue(
+            pump.poll(service, { true }) {
+                assertEquals(1, drains)
+                now
+            },
+        )
+        assertEquals("during.example", rows().single().domain)
+    }
+
+    @Test
+    fun interruptedRevocationAndPermanentKeyLossBothReclaimThePages() {
+        for (envelopeLost in listOf(true, false)) {
+            ui.locked { create(System.currentTimeMillis() - 1000) }
+            enqueue("private.example")
+            assertTrue(poll())
+            val pages = temporary.root.resolve("pages")
+            assertTrue(pages.exists())
+            if (envelopeLost) {
+                assertTrue(temporary.root.resolve("key").delete())
+                assertNull(ui.locked { activeEpoch { false } })
+            } else {
+                keys.deviceKey = null
+                assertTrue(runCatching { rows() }.exceptionOrNull() is AutoBackupKeyLostException)
+            }
+            assertFalse(pages.exists())
+            assertFalse(ui.hasEpoch())
+        }
     }
 
     @Test

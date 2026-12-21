@@ -69,9 +69,26 @@ func TestCaptivePortalDNSException(t *testing.T) {
 	if answer := exchange(t, router, "blocked.test."); len(answer.Answer) != 0 || system.Load() != 1 {
 		t.Fatal("captive portal exception bypassed the filter")
 	}
+	for _, async := range []bool{false, true} {
+		filter.activity.record(dnsFilterQuery{dnsDecision: dnsDecision{Source: "resolver_error"}}, "")
+		req := new(dns.Msg).SetQuestion("portal.test.", dns.TypeA)
+		if async {
+			done := make(chan error, 1)
+			router.ExchangeAsync(ctx, req, adapter.DNSQueryOptions{}, func(_ *dns.Msg, err error) { done <- err })
+			if err := <-done; err != nil {
+				t.Fatal(err)
+			}
+		} else {
+			exchange(t, router, "portal.test.")
+		}
+		if filter.activity.batch.Failure != nil {
+			t.Fatal("live portal answer did not clear the failure")
+		}
+	}
 	before := encrypted.Load()
+	count := system.Load()
 	box.SetCaptivePortalNetwork(0)
-	if answer := exchange(t, router, "portal.test."); answer.Rcode != dns.RcodeServerFailure || system.Load() != 1 || encrypted.Load() != before+1 {
+	if answer := exchange(t, router, "portal.test."); answer.Rcode != dns.RcodeServerFailure || system.Load() != count || encrypted.Load() != before+1 {
 		t.Fatal("did not return to the encrypted resolver after validation")
 	}
 

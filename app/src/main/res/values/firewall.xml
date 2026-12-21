@@ -44,4 +44,6 @@
     <string name="firewall_read_failed">Could not load firewall settings or apps.</string>
     <string name="firewall_save">Save</string>
     <string name="firewall_save_failed">Could not save changes. Reopen Firewall and try again.</string>
+    <string name="firewall_legacy_window">Already open windows</string>
+    <string name="firewall_legacy_window_hint">On Android 12 and earlier, focus or reopen each visible app after turning on background blocking. Access may stay blocked until Android reports a window change.</string>
 </resources>

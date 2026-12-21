@@ -60,6 +60,7 @@ type dnsCryptTransport struct {
 	access  sync.Mutex
 	session *dnsCryptSession
 	fetch   *dnsCryptFetch
+	active  map[context.Context]context.CancelFunc
 }
 
 type dnsCryptFetch struct {
@@ -104,10 +105,11 @@ func newDNSCryptRaw(adapter dns.TransportAdapter, dialer N.Dialer, server M.Sock
 	}
 }
 
-func (t *dnsCryptTransport) Start(stage adapter.StartStage, _ *adapter.Scope) error {
+func (t *dnsCryptTransport) Start(stage adapter.StartStage, scope *adapter.Scope) error {
 	if stage != adapter.StartStateStart {
 		return nil
 	}
+	scope.Add(func() error { t.Reset(); return nil })
 	return dialer.InitializeDetour(t.dialer)
 }
 
@@ -116,7 +118,12 @@ func (t *dnsCryptTransport) Reset() {
 	t.access.Lock()
 	t.fetch = nil
 	t.session = nil
+	active := t.active
+	t.active = nil
 	t.access.Unlock()
+	for _, cancel := range active {
+		cancel()
+	}
 }
 
 func (t *dnsCryptTransport) ExchangeAsync(ctx context.Context, message *mDNS.Msg, callback func(*mDNS.Msg, error)) {
@@ -124,6 +131,19 @@ func (t *dnsCryptTransport) ExchangeAsync(ctx context.Context, message *mDNS.Msg
 }
 
 func (t *dnsCryptTransport) Exchange(ctx context.Context, message *mDNS.Msg) (*mDNS.Msg, error) {
+	ctx, cancel := context.WithCancel(ctx)
+	t.access.Lock()
+	if t.active == nil {
+		t.active = make(map[context.Context]context.CancelFunc)
+	}
+	t.active[ctx] = cancel
+	t.access.Unlock()
+	defer func() {
+		cancel()
+		t.access.Lock()
+		delete(t.active, ctx)
+		t.access.Unlock()
+	}()
 	session, err := t.currentSession(ctx)
 	if err != nil {
 		return nil, err

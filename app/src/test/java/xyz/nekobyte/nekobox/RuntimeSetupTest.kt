@@ -7,6 +7,7 @@ import android.content.Context
 import android.content.pm.PackageManager
 import android.net.LinkProperties
 import android.net.Network
+import android.net.NetworkCapabilities
 import android.os.Build
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
@@ -19,6 +20,8 @@ import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.shadows.ShadowNetwork
+import org.robolectric.shadows.ShadowNetworkCapabilities
+import xyz.nekobyte.nekobox.bg.captivePortalNetwork
 import xyz.nekobyte.nekobox.utils.DefaultNetworkListener
 
 @RunWith(RobolectricTestRunner::class)
@@ -77,6 +80,39 @@ class RuntimeSetupTest {
             context.packageManager.getServiceInfo(jobService, PackageManager.MATCH_DISABLED_COMPONENTS).processName,
             NekoBox().workManagerConfiguration.defaultProcessName,
         )
+    }
+
+    @Test
+    fun captivePortalUsesOnlyTheCurrentNetworksDeliveredCapabilities() {
+        val first = Any()
+        val second = Any()
+        val network = ShadowNetwork.newInstance(41)
+        val next = ShadowNetwork.newInstance(42)
+        val portal = ShadowNetworkCapabilities.newInstance()
+        shadowOf(portal).addCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN)
+        shadowOf(portal).addCapability(NetworkCapabilities.NET_CAPABILITY_CAPTIVE_PORTAL)
+        val validated = ShadowNetworkCapabilities.newInstance()
+        shadowOf(validated).addCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN)
+        shadowOf(validated).addCapability(NetworkCapabilities.NET_CAPABILITY_CAPTIVE_PORTAL)
+        shadowOf(validated).addCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
+        val seen = mutableListOf<Network?>()
+        try {
+            DefaultNetworkListener.start(first) {}
+            val callback = shadowOf(NekoBox.connectivity).networkCallbacks.single()
+            callback.onAvailable(network)
+            callback.onCapabilitiesChanged(network, portal)
+            DefaultNetworkListener.startWithCapabilities(second) { current, caps -> seen += captivePortalNetwork(current, caps) }
+            callback.onCapabilitiesChanged(network, validated)
+            callback.onLinkPropertiesChanged(network, LinkProperties())
+            callback.onAvailable(next)
+            callback.onCapabilitiesChanged(network, portal)
+            callback.onCapabilitiesChanged(next, portal)
+            callback.onLost(next)
+            assertEquals(listOf(network, null, null, null, next, null), seen)
+        } finally {
+            DefaultNetworkListener.stop(first)
+            DefaultNetworkListener.stop(second)
+        }
     }
 
     @Test

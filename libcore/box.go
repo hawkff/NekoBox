@@ -172,8 +172,8 @@ func NewVpnBoxInstance(config string, localTransport LocalDNSTransport, policyJS
 	}
 
 	// Intercept DNS registration before the route manager captures its router.
-	if filter != nil {
-		ctx = service.ContextWithRegistry(ctx, &dnsFilterRegistry{service.RegistryFromContext(ctx), filter})
+	if filter != nil || fw != nil && len(fw.isolated) != 0 {
+		ctx = service.ContextWithRegistry(ctx, &dnsFilterRegistry{service.RegistryFromContext(ctx), filter, fw})
 	}
 	instance, err := box.New(box.Options{
 		Options:           options,

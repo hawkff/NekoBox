@@ -1,6 +1,7 @@
 package xyz.nekobyte.nekobox.ui
 
 import android.content.Intent
+import android.os.Build
 import android.provider.Settings
 import android.widget.Toast
 import androidx.compose.foundation.layout.Column
@@ -28,6 +29,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import xyz.nekobyte.nekobox.Key
@@ -65,7 +67,7 @@ class FirewallFragment : ComposeToolbarFragment() {
             busy = true
             scope.launch {
                 try {
-                    check(withContext(Dispatchers.IO) { change() })
+                    check(withContext(NonCancellable + Dispatchers.IO) { change() })
                 } catch (e: CancellationException) {
                     throw e
                 } catch (_: Exception) {
@@ -139,6 +141,9 @@ private fun FirewallControls(
             { if (it) disclose = true else toggle(FirewallSwitch.BACKGROUND, false) },
             enabled = !busy,
         )
+        if (background && permission && Build.VERSION.SDK_INT < 33) {
+            SettingRow(stringResource(R.string.firewall_legacy_window), stringResource(R.string.firewall_legacy_window_hint), null, null)
+        }
         if (background && !permission) {
             SettingRow(stringResource(R.string.firewall_permission), stringResource(R.string.firewall_permission_missing), painterResource(R.drawable.ic_security), { disclose = true })
         }

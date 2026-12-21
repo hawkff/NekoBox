@@ -114,6 +114,17 @@ class LocalFirewallRulesTest {
     }
 
     @Test
+    fun replacingSniffAndResolveActionsPreservesOnlyMatchCriteria() {
+        replaceRules(
+            RuleEntity(domains = "a.example", outbound = -2, config = """{"action":"sniff","sniffer":["tls"],"timeout":"1s","override_destination":true}"""),
+            RuleEntity(network = "udp", outbound = -1, config = """{"action":"resolve","server":"other","strategy":"prefer_ipv4","disable_cache":true,"disable_optimistic_cache":true,"rewrite_ttl":7,"client_subnet":"192.0.2.0/24"}"""),
+        )
+        val rules = objects(local().getJSONObject("route").getJSONArray("rules"))
+        assertEquals(setOf("action", "domain_suffix"), rules[1].keys().asSequence().toSet())
+        assertEquals(setOf("network", "outbound"), rules[2].keys().asSequence().toSet())
+    }
+
+    @Test
     fun ruleSetsAreDeclaredAndRemoteOnesNeedHttpsAndTheCache() {
         replaceRules(RuleEntity(domains = "geosite:category-ads-all", ruleset = "rssite:https://rules.example/ads.srs", outbound = -2))
         val root = local()

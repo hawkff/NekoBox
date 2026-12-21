@@ -26,6 +26,47 @@ func (r fallbackTestRouter) ExchangeAsync(_ context.Context, message *dns.Msg, o
 	callback(r.exchange(message, options))
 }
 
+func TestIsolatedDNSOnlyForTrustedNames(t *testing.T) {
+	t.Chdir(t.TempDir())
+	for _, policy := range []string{"", `{"standalone":true,"allow":["private.example"]}`} {
+		box, err := NewVpnBoxInstance(firewallTestConfig, nil, policy, `{"isolated":[10042],"trusted":{"10042":["allowed.example","*.host.example"]}}`)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer box.Close()
+		router := service.FromContext[adapter.DNSRouter](box.ctx).(*filteredDNSRouter)
+		if router.filter != nil {
+			list, _ := compileDNSListFixture(t, "||alias.host.example^$dnsrewrite=private.example")
+			list.id, list.rewriteEnabled = "fixture", true
+			router.filter.lists = []dnsList{list}
+			router.filter.rewrites = true
+		}
+		calls := 0
+		router.DNSRouter = fallbackTestRouter{exchange: func(req *dns.Msg, _ adapter.DNSQueryOptions) (*dns.Msg, error) {
+			calls++
+			return new(dns.Msg).SetReply(req), nil
+		}}
+		ctx := adapter.WithContext(t.Context(), &adapter.InboundContext{InboundType: "tun", ProcessInfo: &adapter.ConnectionOwner{UserId: 10042}})
+		for _, async := range []bool{false, true} {
+			for _, name := range []string{"private.example.", "host.example.", "allowed.example.", "a.host.example.", "alias.host.example."} {
+				want := name == "allowed.example." || name == "a.host.example." || name == "alias.host.example." && policy == ""
+				req := new(dns.Msg).SetQuestion(name, dns.TypeA)
+				before := calls
+				check := func(res *dns.Msg, err error) {
+					if err != nil || res == nil || (res.Rcode == dns.RcodeRefused) == want || (calls != before) != want {
+						t.Fatalf("name=%s policy=%t async=%t forwarded=%d: %v", name, policy != "", async, calls-before, err)
+					}
+				}
+				if async {
+					router.ExchangeAsync(ctx, req, adapter.DNSQueryOptions{}, check)
+				} else {
+					check(router.Exchange(ctx, req, adapter.DNSQueryOptions{}))
+				}
+			}
+		}
+	}
+}
+
 func TestDNSFallback(t *testing.T) {
 	t.Chdir(t.TempDir())
 	const config = `{"log":{"disabled":true},"outbounds":[{"type":"direct","tag":"direct"}],"dns":{"final":"encrypted","servers":[

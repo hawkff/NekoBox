@@ -81,6 +81,11 @@ class DnsProtocolsTest {
     fun relayFieldsRoundTripAndOldEndpointsStayReadable() {
         DnsSettings.endpoint = odoh
         assertEquals(odoh, DnsSettings.endpoint)
+        val saved = JSONObject(DataStore.configurationStore.getString(DnsSettings.ENDPOINT)!!)
+        assertFalse(saved.has("url"))
+        assertEquals(odoh.url, saved.getString("odohTarget"))
+        saved.remove("relay")
+        assertNull(DnsSettings.decodeEndpoint(saved.toString()))
         assertEquals(DnsEndpoint("https://dns.quad9.net/dns-query", "9.9.9.9"), DnsSettings.decodeEndpoint("""{"url":"https://dns.quad9.net/dns-query","bootstrap":"9.9.9.9"}"""))
         DnsSettings.endpoint = DnsEndpoint(quad9, "9.9.9.9")
         assertFalse(JSONObject(DataStore.configurationStore.getString(DnsSettings.ENDPOINT)!!).has("relay"))

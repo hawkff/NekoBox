@@ -120,6 +120,8 @@ class BaseService {
         @Volatile var proxy: ProxyInstance? = null
         internal val dns = DnsSession()
 
+        @Volatile var firewallHistoryFailed = false
+
         internal suspend fun selectDnsMode(expected: String, target: String, consent: Boolean): Boolean {
             val mode = DnsMode.entries.singleOrNull { it.name == target } ?: return false
             if (selectingDnsMode || !vpnStoppedWithoutTunnel(state, restarting, stopGate) || DataStore.baseService != null) return false
@@ -481,6 +483,7 @@ class BaseService {
 
         override fun getDnsListRevision() = data?.dns?.listRevision
         override fun getDnsListDegraded() = data?.dns?.degraded == true
+        override fun getFirewallHistoryFailed() = data?.firewallHistoryFailed == true
 
         override fun checkEncryptedResolver(secondary: Boolean): Boolean {
             val session = data ?: return false

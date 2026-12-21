@@ -1,6 +1,7 @@
 package xyz.nekobyte.nekobox.ui
 
 import android.content.Intent
+import androidx.activity.compose.LocalActivity
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -26,6 +27,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
@@ -55,6 +57,7 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import xyz.nekobyte.nekobox.R
+import xyz.nekobyte.nekobox.database.DataStore
 import xyz.nekobyte.nekobox.firewall.FirewallEvent
 import xyz.nekobyte.nekobox.firewall.FirewallHistory
 import xyz.nekobyte.nekobox.ui.compose.ConfirmDialog
@@ -133,6 +136,21 @@ internal fun FirewallActivityLog() {
     var failed by remember { mutableStateOf(false) }
     var viewing by remember { mutableStateOf(false) }
     var clear by remember { mutableStateOf(false) }
+    val main = LocalActivity.current as? MainActivity
+    val owner = LocalLifecycleOwner.current
+    val state by DataStore.serviceStates.collectAsState()
+    var gap by remember(saved, state) { mutableStateOf(false) }
+
+    LaunchedEffect(owner, main, saved, state) {
+        if (saved != true || !state.connected || main == null) return@LaunchedEffect
+        owner.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+            while (isActive && !gap) {
+                val service = main.connection.service
+                gap = withContext(Dispatchers.IO) { runCatching { service?.firewallHistoryFailed == true }.getOrDefault(false) }
+                if (!gap) delay(5000)
+            }
+        }
+    }
 
     LaunchedEffect(busy) {
         if (busy) return@LaunchedEffect
@@ -194,9 +212,9 @@ internal fun FirewallActivityLog() {
                 enabled = !busy,
             )
         }
-        if (failed) {
+        if (failed || gap) {
             Text(
-                stringResource(R.string.firewall_history_unavailable),
+                stringResource(if (failed) R.string.firewall_history_unavailable else R.string.firewall_history_gap),
                 Modifier.padding(start = 56.dp, end = 16.dp, top = 8.dp),
                 color = MaterialTheme.colorScheme.error,
                 style = MaterialTheme.typography.bodyMedium,
@@ -209,11 +227,11 @@ internal fun FirewallActivityLog() {
             change { if (unreadable) FirewallHistory.setEnabled(false) else FirewallHistory.clear() }
         }
     }
-    if (viewing && saved == true) FirewallHistoryScreen(rule) { viewing = false }
+    if (viewing && saved == true) FirewallHistoryScreen(rule, gap) { viewing = false }
 }
 
 @Composable
-private fun FirewallHistoryScreen(rule: (String, String) -> Unit, close: () -> Unit) {
+private fun FirewallHistoryScreen(rule: (String, String) -> Unit, gap: Boolean, close: () -> Unit) {
     val owner = LocalLifecycleOwner.current
     var entries by remember { mutableStateOf<List<FirewallEvent>?>(null) }
     var failed by remember { mutableStateOf(false) }
@@ -248,7 +266,7 @@ private fun FirewallHistoryScreen(rule: (String, String) -> Unit, close: () -> U
                 Box(Modifier.fillMaxSize().padding(padding).imePadding()) {
                     val list = entries
                     when {
-                        list != null -> FirewallHistoryList(list, group, rule) { group = it }
+                        list != null -> FirewallHistoryList(list, group, rule, gap) { group = it }
                         failed -> Text(stringResource(R.string.firewall_history_unavailable), Modifier.padding(16.dp), color = MaterialTheme.colorScheme.error)
                         else -> CircularProgressIndicator(Modifier.align(Alignment.Center))
                     }
@@ -259,7 +277,7 @@ private fun FirewallHistoryScreen(rule: (String, String) -> Unit, close: () -> U
 }
 
 @Composable
-private fun FirewallHistoryList(entries: List<FirewallEvent>, group: FirewallHistoryGroup?, rule: (String, String) -> Unit, select: (FirewallHistoryGroup?) -> Unit) {
+private fun FirewallHistoryList(entries: List<FirewallEvent>, group: FirewallHistoryGroup?, rule: (String, String) -> Unit, gap: Boolean, select: (FirewallHistoryGroup?) -> Unit) {
     var query by remember { mutableStateOf("") }
     var view by remember { mutableStateOf(FirewallHistoryView.CONNECTIONS) }
     val reasons = FIREWALL_REASON_LABELS.mapValues { stringResource(it.value) }
@@ -277,6 +295,7 @@ private fun FirewallHistoryList(entries: List<FirewallEvent>, group: FirewallHis
     LazyColumn(Modifier.fillMaxSize()) {
         item {
             Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (gap) Text(stringResource(R.string.firewall_history_gap), color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodyMedium)
                 if (group != null) {
                     Text(group.label(reasons), style = MaterialTheme.typography.titleMedium)
                     group.ruleAction()?.let { (label, extra, value) -> TextButton({ rule(extra, value) }) { Text(stringResource(label)) } }

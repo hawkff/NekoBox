@@ -11,7 +11,6 @@ import libcore.BoxInstance
 import libcore.Libcore
 import xyz.nekobyte.nekobox.Action
 import xyz.nekobyte.nekobox.Key
-import xyz.nekobyte.nekobox.NekoBox
 import xyz.nekobyte.nekobox.R
 import xyz.nekobyte.nekobox.database.DataStore
 import xyz.nekobyte.nekobox.dns.DnsHistory
@@ -135,8 +134,8 @@ internal class DnsSession {
         if (local && DnsSettings.captivePortal && Build.VERSION.SDK_INT >= 29) {
             val key = Any()
             captiveListener = key
-            DefaultNetworkListener.start(key) { network ->
-                val portal = captivePortalNetwork(network, network?.let(NekoBox.connectivity::getNetworkCapabilities))
+            DefaultNetworkListener.startWithCapabilities(key) { network, capabilities ->
+                val portal = captivePortalNetwork(network, capabilities)
                 val active = runCatching { box.setCaptivePortalNetwork(portal?.networkHandle ?: 0) }.getOrDefault(false) && portal != null
                 if (active != captivePortal) {
                     captivePortal = active

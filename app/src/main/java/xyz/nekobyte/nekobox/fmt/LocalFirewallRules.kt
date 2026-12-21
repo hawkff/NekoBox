@@ -17,12 +17,13 @@ import xyz.nekobyte.nekobox.database.ProfileDatabase
 import xyz.nekobyte.nekobox.database.RuleEntity
 import xyz.nekobyte.nekobox.utils.PackageCache
 
-// The route action fields of sing-box's route and reject actions. Custom JSON may not keep one on a local rule: a
-// redirect or override would turn a direct exception into something else.
+// Keep only match criteria when replacing the action. The core rejects options from another action.
 private val routeActionKeys = setOf(
     "action", "outbound", "override_address", "override_port", "network_strategy", "fallback_delay",
     "udp_disable_domain_unmapping", "udp_connect", "udp_timeout", "tls_fragment", "tls_fragment_fallback_delay",
     "tls_record_fragment", "tls_spoof", "tls_spoof_method", "method", "no_drop",
+    "sniffer", "timeout", "override_destination", "server", "strategy", "disable_cache",
+    "disable_optimistic_cache", "rewrite_ttl", "client_subnet",
 )
 
 // The core's decoder matches keys ignoring case, with the Unicode folds of ASCII letters: K (Kelvin) and ſ (long s).

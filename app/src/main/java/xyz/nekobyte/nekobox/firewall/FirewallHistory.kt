@@ -23,7 +23,6 @@ import xyz.nekobyte.nekobox.ktx.app
 import xyz.nekobyte.nekobox.ktx.boolean
 import xyz.nekobyte.nekobox.ui.KeystoreAutoBackupKeyWrap
 import xyz.nekobyte.nekobox.ui.ServiceReload
-import xyz.nekobyte.nekobox.utils.PackageCache
 import java.io.Closeable
 import java.io.File
 import java.util.concurrent.TimeUnit
@@ -43,21 +42,13 @@ internal object FirewallHistory {
     // The cached settings may lag behind another process. Read the database itself off the main thread.
     private fun consent() = PublicDatabase.kvPairDao[KEY]?.boolean == true
 
-    private fun packages(uid: Int) = PackageCache.uidMap[uid]?.joinToString()?.take(512).orEmpty()
-
     /** Saves drained denials off the main thread until closed, or until history is turned off. */
-    fun start(box: BoxInstance): Closeable {
+    fun start(box: BoxInstance, onFailure: () -> Unit): Closeable {
         if (!enabled) return Closeable {}
-        val pump = FirewallHistoryPump(box::drainFirewallEvents, box::stopFirewallHistory)
+        val pump = FirewallHistoryPump(box::drainFirewallEvents, box::stopFirewallHistory, onFailure)
         val job = CoroutineScope(Dispatchers.IO).launch {
             while (isActive) {
-                val active = try {
-                    store.locked { pump.poll(this, ::consent, System.currentTimeMillis(), ::packages) }
-                } catch (_: Exception) {
-                    // Storage failures lose this batch only. Blocking never depends on history.
-                    true
-                }
-                if (!active) break
+                if (!pump.poll(store, ::consent)) break
                 delay(2000)
             }
         }
@@ -127,7 +118,7 @@ internal object FirewallHistory {
     }
 }
 
-internal class FirewallHistoryPump(private val drain: () -> String, private val stop: () -> Unit) : Closeable {
+internal class FirewallHistoryPump(private val drain: () -> String, private val stop: () -> Unit, private val onFailure: () -> Unit) : Closeable {
     private var closed = false
     private var nextPrune = 0L
 
@@ -142,18 +133,27 @@ internal class FirewallHistoryPump(private val drain: () -> String, private val 
     }
 
     /** False once consent is gone: the native queue is discarded and collection stops. */
-    fun poll(store: FirewallHistoryStore, consent: () -> Boolean, now: Long, packages: (Int) -> String): Boolean {
-        val epoch = store.activeEpoch(consent) ?: run {
-            close()
-            return false
+    fun poll(store: FirewallHistoryStore, consent: () -> Boolean, clock: () -> Long = System::currentTimeMillis): Boolean = try {
+        store.locked {
+            val epoch = activeEpoch(consent) ?: run {
+                this@FirewallHistoryPump.close()
+                return@locked false
+            }
+            val json = batch() ?: return@locked false
+            val now = clock()
+            if (SystemClock.elapsedRealtime() >= nextPrune) {
+                prune(epoch, now)
+                nextPrune = SystemClock.elapsedRealtime() + 60_000
+            }
+            append(epoch, parseFirewallEvents(json), now)
+            true
         }
-        val json = batch() ?: return false
-        if (SystemClock.elapsedRealtime() >= nextPrune) {
-            store.prune(epoch, now)
-            nextPrune = SystemClock.elapsedRealtime() + 60_000
-        }
-        store.append(epoch, parseFirewallEvents(json, packages), now)
-        return true
+    } catch (e: CancellationException) {
+        throw e
+    } catch (_: Exception) {
+        // Report the gap through the live service, even when the disk is full.
+        synchronized(this) { if (!closed) onFailure() }
+        true
     }
 }
 
@@ -161,7 +161,7 @@ private val FIREWALL_REASONS = setOf("app", "new", "wifi", "mobile", "isolate", 
 private val ADDRESS = Regex("[0-9A-Fa-f:.]{0,45}")
 
 // The core is a trust boundary for what reaches disk and the screen. Drop events outside the fixed contract.
-internal fun parseFirewallEvents(json: String, packages: (Int) -> String): List<FirewallEvent> {
+internal fun parseFirewallEvents(json: String): List<FirewallEvent> {
     if (json.isBlank()) return emptyList()
     val events = JSONArray(json)
     return List(events.length()) { events.optJSONObject(it) }.mapNotNull { event ->
@@ -173,6 +173,8 @@ internal fun parseFirewallEvents(json: String, packages: (Int) -> String): List<
         if (reason !in FIREWALL_REASONS || !ADDRESS.matches(ip) || domain.length > 255 || port !in 0..65535 || time <= 0) return@mapNotNull null
         val uid = event.optInt("uid", -1).coerceAtLeast(-1)
         val network = event.optString("network").takeIf { it == "tcp" || it == "udp" || it == "icmp" }.orEmpty()
-        FirewallEvent(time, uid, if (uid >= 0) packages(uid) else "", ip, domain, port, network, reason)
+        // Never reconstruct an owner from a UID that may have changed hands since the denial.
+        val packages = event.optString("packages").takeIf { uid >= 0 && it.length <= 512 && it.none(Char::isISOControl) }.orEmpty()
+        FirewallEvent(time, uid, packages, ip, domain, port, network, reason)
     }
 }

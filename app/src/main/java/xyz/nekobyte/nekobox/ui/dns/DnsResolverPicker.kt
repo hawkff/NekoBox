@@ -275,11 +275,12 @@ private fun CustomResolver(row: SettingItem, current: ResolverValue, onDismiss: 
     // A DNSCrypt stamp carries its address. Only a separate relay turns DoH into Oblivious DoH.
     val stamp = remember(text) { if (standalone) dnsCryptStamp(text.trim()) else null }
     val dnsCrypt = text.trim().startsWith(DNSCRYPT_SCHEME)
+    val relayUrl = relay.trim().takeUnless { dnsCrypt || it.isEmpty() }
     val candidate = DnsEndpoint(
         text.trim(),
         stamp?.host ?: bootstrap.trim(),
-        relay.trim().takeUnless { dnsCrypt || it.isEmpty() },
-        relayBootstrap.trim().takeUnless { dnsCrypt || it.isEmpty() },
+        relayUrl,
+        relayBootstrap.trim().takeUnless { relayUrl == null || it.isEmpty() },
     )
     val duplicate = row.key == DnsSettings.SECONDARY && candidate == DnsSettings.endpoint
     val valid = if (standalone) !duplicate && validStandaloneEndpoint(candidate) else invalidLine == null

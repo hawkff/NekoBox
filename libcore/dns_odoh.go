@@ -79,6 +79,13 @@ type odohTransport struct {
 	configAccess  sync.Mutex
 	config        *odoh.ObliviousDoHConfigContents
 	configExpires time.Time
+	fetch         *odohKeyFetch
+}
+
+type odohKeyFetch struct {
+	ready chan struct{}
+	key   odoh.ObliviousDoHConfigContents
+	err   error
 }
 
 func newODoHTransport(ctx context.Context, logger log.ContextLogger, tag string, options odohServerOptions) (adapter.DNSTransport, error) {
@@ -287,14 +294,39 @@ func readODoHBody(body io.Reader) ([]byte, error) {
 	return data, nil
 }
 
-// The target sees the device address here, never a query.
 func (t *odohTransport) targetKey(ctx context.Context) (odoh.ObliviousDoHConfigContents, error) {
 	t.configAccess.Lock()
-	defer t.configAccess.Unlock()
-	if t.config != nil && time.Now().Before(t.configExpires) {
-		return *t.config, nil
+	if key := t.config; key != nil && time.Now().Before(t.configExpires) {
+		t.configAccess.Unlock()
+		return *key, nil
 	}
+	if pending := t.fetch; pending != nil {
+		t.configAccess.Unlock()
+		select {
+		case <-ctx.Done():
+			return odoh.ObliviousDoHConfigContents{}, ctx.Err()
+		case <-pending.ready:
+			return pending.key, pending.err
+		}
+	}
+	pending := &odohKeyFetch{ready: make(chan struct{})}
+	t.fetch = pending
 	t.config = nil
+	t.configAccess.Unlock()
+
+	pending.key, pending.err = t.fetchKey(ctx)
+	t.configAccess.Lock()
+	if pending.err == nil {
+		t.config, t.configExpires = &pending.key, time.Now().Add(odohConfigLifetime)
+	}
+	t.fetch = nil
+	close(pending.ready)
+	t.configAccess.Unlock()
+	return pending.key, pending.err
+}
+
+// The target sees the device address here, never a query.
+func (t *odohTransport) fetchKey(ctx context.Context) (odoh.ObliviousDoHConfigContents, error) {
 	request, err := http.NewRequestWithContext(ctx, http.MethodGet, t.configURL, nil)
 	if err != nil {
 		return odoh.ObliviousDoHConfigContents{}, err
@@ -312,12 +344,7 @@ func (t *odohTransport) targetKey(ctx context.Context) (odoh.ObliviousDoHConfigC
 	if err != nil {
 		return odoh.ObliviousDoHConfigContents{}, err
 	}
-	key, err := parseODoHConfigs(data)
-	if err != nil {
-		return odoh.ObliviousDoHConfigContents{}, err
-	}
-	t.config, t.configExpires = &key, time.Now().Add(odohConfigLifetime)
-	return key, nil
+	return parseODoHConfigs(data)
 }
 
 // Take the first X25519 configuration. The HPKE library's NIST curves use generic, variable-time arithmetic.

@@ -88,10 +88,10 @@ class FirewallPolicyTest {
 
     @Test
     fun trustListRejectsAmbiguousAddressesAndMalformedWildcards() {
-        for (entry in listOf("*.example.org", "example.net", "192.0.2.1", "192.0.2.0/24", "2001:db8::/32")) {
+        for (entry in listOf("*.example.org", "example.net", "192.0.2.1", "192.0.2.0/24", "2001:db8::/32", "::ffff:c000:201/96")) {
             assertEquals(entry, trustedDestination(entry))
         }
-        for (entry in listOf("", "*", "*.invalid..tld", "https://example.org", "01.0.0.1", "192.0.2.1/33", "::1/129", ":::/8", "host/24")) {
+        for (entry in listOf("", "*", "*.invalid..tld", "https://example.org", "01.0.0.1", "192.0.2.1/33", "::1/129", ":::/8", "::ffff:c000:201/64", "0:0:0:0:0:ffff:c000:201/95", "host/24")) {
             assertNull(entry, trustedDestination(entry))
         }
     }

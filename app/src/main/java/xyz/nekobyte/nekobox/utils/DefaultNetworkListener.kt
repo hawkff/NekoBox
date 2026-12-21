@@ -18,20 +18,24 @@ import xyz.nekobyte.nekobox.ktx.Logs
  */
 object DefaultNetworkListener {
     private val lock = Any()
-    private val listeners = LinkedHashMap<Any, (Network?) -> Unit>()
+    private val listeners = LinkedHashMap<Any, (Network?, NetworkCapabilities?) -> Unit>()
     private var network: Network? = null
+    private var capabilities: NetworkCapabilities? = null
     private var fallback = false
     private val callbackRegistration = NetworkCallbackRegistration()
 
-    fun start(key: Any, listener: (Network?) -> Unit) {
+    fun start(key: Any, listener: (Network?) -> Unit) = startWithCapabilities(key) { value, _ -> listener(value) }
+
+    /** A null snapshot must never authorize the captive portal exception. */
+    fun startWithCapabilities(key: Any, listener: (Network?, NetworkCapabilities?) -> Unit) {
         synchronized(lock) {
             if (listeners.isEmpty()) register()
             listeners[key] = listener
             val current = network
             if (current != null) {
-                listener(current)
+                listener(current, capabilities)
             } else if (fallback) {
-                listener(NekoBox.connectivity.activeNetwork)
+                listener(NekoBox.connectivity.activeNetwork, null)
             }
         }
     }
@@ -40,18 +44,23 @@ object DefaultNetworkListener {
         synchronized(lock) {
             if (listeners.remove(key) != null && listeners.isEmpty()) {
                 network = null
+                capabilities = null
                 unregister()
             }
         }
     }
 
     // A listener may stop itself while being called, so iterate over a copy.
-    private fun dispatch(value: Network?) = listeners.values.toList().forEach { it(value) }
+    private fun dispatch(value: Network?) {
+        val snapshot = capabilities
+        listeners.values.toList().forEach { it(value, snapshot) }
+    }
 
     private object Callback : ConnectivityManager.NetworkCallback() {
         override fun onAvailable(network: Network) {
             synchronized(lock) {
                 DefaultNetworkListener.network = network
+                capabilities = null
                 dispatch(network)
             }
         }
@@ -59,7 +68,10 @@ object DefaultNetworkListener {
         // Capability changes on the current network are passed on so link properties get re-read.
         override fun onCapabilitiesChanged(network: Network, networkCapabilities: NetworkCapabilities) {
             synchronized(lock) {
-                if (DefaultNetworkListener.network == network) dispatch(network)
+                if (DefaultNetworkListener.network == network) {
+                    capabilities = networkCapabilities
+                    dispatch(network)
+                }
             }
         }
 
@@ -74,6 +86,7 @@ object DefaultNetworkListener {
             synchronized(lock) {
                 if (DefaultNetworkListener.network == network) {
                     DefaultNetworkListener.network = null
+                    capabilities = null
                     dispatch(null)
                 }
             }

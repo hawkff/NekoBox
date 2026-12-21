@@ -72,4 +72,5 @@ interface INekoBoxService {
   @nullable String getDnsListRevision();
   boolean getDnsListDegraded();
   boolean checkEncryptedResolver(boolean secondary);
+  boolean getFirewallHistoryFailed();
 }

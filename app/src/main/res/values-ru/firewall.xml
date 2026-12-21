@@ -44,4 +44,6 @@
     <string name="firewall_read_failed">Не удалось загрузить настройки брандмауэра или приложения.</string>
     <string name="firewall_save">Сохранить</string>
     <string name="firewall_save_failed">Не удалось сохранить изменения. Откройте брандмауэр заново и повторите попытку.</string>
+    <string name="firewall_legacy_window">Окна, открытые до включения блокировки</string>
+    <string name="firewall_legacy_window_hint">На Android 12 и старше коснитесь каждого видимого приложения или откройте его заново. Пока Android не сообщит о смене окна, брандмауэр может блокировать приложение.</string>
 </resources>

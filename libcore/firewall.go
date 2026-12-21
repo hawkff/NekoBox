@@ -81,13 +81,14 @@ type firewallFlow struct {
 }
 
 type firewallEvent struct {
-	Time    int64  `json:"time"`
-	UID     int32  `json:"uid"`
-	IP      string `json:"ip"`
-	Domain  string `json:"domain"`
-	Port    uint16 `json:"port"`
-	Network string `json:"network"`
-	Reason  string `json:"reason"`
+	Time     int64  `json:"time"`
+	UID      int32  `json:"uid"`
+	Packages string `json:"packages,omitempty"`
+	IP       string `json:"ip"`
+	Domain   string `json:"domain"`
+	Port     uint16 `json:"port"`
+	Network  string `json:"network"`
+	Reason   string `json:"reason"`
 }
 
 // firewall enforces the policy at the head of the route rules. The policy is fixed for the life
@@ -347,6 +348,9 @@ func (f *firewall) record(metadata *adapter.InboundContext, reason string) {
 	event := firewallEvent{
 		Time: time.Now().UnixMilli(), UID: firewallUID(metadata), Domain: metadata.Domain,
 		Port: metadata.Destination.Port, Network: metadata.Network, Reason: reason,
+	}
+	if owner := metadata.ProcessInfo; owner != nil && event.UID >= 0 {
+		event.Packages = strings.Join(owner.AndroidPackageNames, ", ")
 	}
 	if metadata.Destination.IsFqdn() {
 		event.Domain = metadata.Destination.Fqdn
