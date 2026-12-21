@@ -17,6 +17,7 @@ import android.util.LruCache
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityWindowInfo
 import androidx.core.content.getSystemService
+import androidx.core.util.size
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -264,7 +265,7 @@ class FirewallAccessibilityService : AccessibilityService() {
         val visible = runCatching {
             if (Build.VERSION.SDK_INT >= 30) {
                 val displays = windowsOnAllDisplays
-                buildList { for (index in 0 until displays.size()) addAll(displays.valueAt(index)) }
+                buildList { for (index in 0 until displays.size) addAll(displays.valueAt(index)) }
             } else {
                 windows
             }
