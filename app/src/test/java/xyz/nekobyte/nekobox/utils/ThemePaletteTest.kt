@@ -14,7 +14,7 @@ import org.robolectric.annotation.Config
 import xyz.nekobyte.nekobox.R
 import xyz.nekobyte.nekobox.ktx.getColorAttr
 
-// A floating action button's icon takes colorOnPrimary over fabColorBackground (Widget.NekoBox.FloatingActionButton).
+// A floating action button's icon takes colorOnPrimary over fabColorBackground.
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35], application = Application::class)
 class ThemePaletteTest {
