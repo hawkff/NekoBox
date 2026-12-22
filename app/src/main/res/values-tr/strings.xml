@@ -13,7 +13,6 @@
     <string name="speed">%s/s</string>
     <string name="speed_detail">Vekil Sunucu： %1$s↑ %2$s↓
 \nDirekt： %3$s↑ %4$s↓</string>
-    <string name="traffic">%1$s↑ %2$s↓</string>
     <string name="allow_insecure_sum">Sertifika doğrulamasını devre dışı bırakır, Etkinleştirildikten sonra yapılandırma düz metin olarak korunur</string>
     <string name="allow_insecure">Güvenliksiz Bağlantıyı Etkinleştir</string>
     <string name="security_settings">Güvenlik Ayarları</string>
@@ -206,7 +205,6 @@
     <string name="profile_empty">Lütfen bir profil seçin</string>
     <string name="reboot_required">VPN servisi oluşturma başarısız oldu. Cihazınızı yeniden başlatmanız gerekiyor olabilir.</string>
     <string name="vpn_permission_denied">VPN servisi oluşturabilmek için gereken izin isteği reddedildi</string>
-    <string name="vpn_error">%s</string>
     <string name="stopping">Kapatılıyor…</string>
     <string name="stop">Durdur</string>
     <string name="service_failed">Başarısız:</string>

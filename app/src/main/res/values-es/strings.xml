@@ -27,7 +27,6 @@
     <!-- misc --> 
     <string name="service_mode">Modo de servicio</string> 
     <string name="service_mode_proxy">Solo proxy</string> 
-    <string name="service_mode_vpn" translatable="false">VPN</string> 
     <string name="port_proxy">Puerto proxy SOCKS5</string> 
     <string name="allow_access">Permitir conexiones desde la LAN</string> 
     <string name="allow_access_sum">Vincular servidores entrantes a 0.0.0.0</string> 
@@ -40,7 +39,6 @@
     <string name="security_settings">Ajustes de seguridad</string> 
     <string name="allow_insecure">Permitir inseguro</string> 
     <string name="allow_insecure_sum">Desactiva la comprobación de certificados. Cuando está activada, esta configuración es tan segura como el texto sin formato</string> 
-    <string name="traffic" translatable="false">%1$s↑ %2$s↓</string> 
     <string name="speed_detail">Proxy： %1$s↑ %2$s↓\nDirecto： %3$s↑ %4$s↓</string> 
     <string name="speed">%s/s</string> 
     <string name="connection_test_testing">Probando…</string> 
@@ -131,7 +129,6 @@
     <string name="service_failed">Fallido:</string> 
     <string name="stop">Detener</string> 
     <string name="stopping">Apagando…</string> 
-    <string name="vpn_error">%s</string> 
     <string name="vpn_permission_denied">Permiso denegado para crear un servicio VPN</string> 
     <string name="reboot_required">No se pudo iniciar el servicio VPN. Es posible que deba reiniciar su dispositivo.</string> 
     <!-- alert category --> 
@@ -279,7 +276,6 @@
     <string name="stun_test">Descubrimiento de comportamiento NAT</string> 
     <string name="stun_test_summary">Determine el comportamiento de asignación de NAT del cliente y el comportamiento de filtrado de NAT definido en RFC 3478 mediante STUN.</string> 
     <string name="nat_stun_server_hint">Servidor Stun</string> 
-    <string name="mtu" translatable="false">MTU</string> 
  
     <string name="backup">Respaldo</string> 
     <string name="backup_groups_and_configurations">Grupos y configuraciones</string> 
