@@ -11,6 +11,16 @@ import androidx.activity.result.component1
 import androidx.activity.result.component2
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.annotation.VisibleForTesting
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.EaseInExpo
+import androidx.compose.animation.core.EaseOutExpo
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -54,6 +64,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TextField
 import androidx.compose.material3.TextFieldDefaults
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -62,6 +73,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
@@ -204,6 +216,7 @@ import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.ConcurrentLinkedQueue
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.zip.ZipInputStream
+import kotlin.math.abs
 
 /**
  * Home: the profiles of every group, a tab each. As a picker ([select]) it returns the profile tapped; as the
@@ -276,7 +289,7 @@ open class ConfigurationFragment @JvmOverloads constructor(
     private var shownTab by mutableIntStateOf(0)
     private var tabRequest by mutableStateOf<TabRequest?>(null)
 
-    private class TabRequest(val index: Int)
+    private class TabRequest(val index: Int, val tapped: Boolean)
 
     private fun openTab() = tabs.getOrNull(shownTab)
 
@@ -476,8 +489,8 @@ open class ConfigurationFragment @JvmOverloads constructor(
         if (groupId != FAVORITES_GROUP_ID && !select) openGroupId = groupId
     }
 
-    private fun showTab(index: Int) {
-        if (index in tabs.indices) tabRequest = TabRequest(index)
+    private fun showTab(index: Int, tapped: Boolean = false) {
+        if (index in tabs.indices) tabRequest = TabRequest(index, tapped)
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -569,7 +582,15 @@ open class ConfigurationFragment @JvmOverloads constructor(
         val local = dnsMode != DnsMode.PROFILE && !select
         ScreenBackHandler(searching) { closeSearch() }
         val pager = rememberPagerState(tabs.indexOfFirst { it.id == openGroupId }.coerceAtLeast(0)) { tabs.size }
-        LaunchedEffect(tabRequest) { tabRequest?.let { pager.scrollToPage(it.index) } }
+        LaunchedEffect(tabRequest) {
+            val request = tabRequest ?: return@LaunchedEffect
+            // A tapped tab next to the open one slides in, as a swipe brings it; every other move is made at once.
+            if (request.tapped && abs(request.index - pager.currentPage) == 1) {
+                pager.animateScrollToPage(request.index, animationSpec = tween(250, easing = EaseOutExpo))
+            } else {
+                pager.scrollToPage(request.index)
+            }
+        }
         LaunchedEffect(pager) { snapshotFlow { pager.settledPage }.collect { if (it in tabs.indices) onTabSettled(it) } }
         NekoScaffold(
             title = stringResource(title),
@@ -603,7 +624,6 @@ open class ConfigurationFragment @JvmOverloads constructor(
             },
             liveGlass = !select,
         ) { padding ->
-            val results = searchResults
             // A restored search must cover the grid even before the first results arrive.
             val covered = !search.query.isNullOrBlank()
             val cover = if (covered) {
@@ -631,10 +651,15 @@ open class ConfigurationFragment @JvmOverloads constructor(
                         awaitPointerEventScope { while (true) awaitPointerEvent() }
                     },
                 ) {
-                    if (results == null) {
-                        Box(Modifier.fillMaxSize().testTag(HOME_SEARCH_LOADING).padding(padding), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
-                    } else {
-                        SearchResults(results, padding)
+                    // The wait, nothing found or the results: each fades in over the one before.
+                    AnimatedContent(
+                        searchResults,
+                        Modifier.fillMaxSize(),
+                        transitionSpec = { fadeIn(tween(210, easing = EaseOutExpo)) togetherWith fadeOut(tween(90, easing = EaseInExpo)) },
+                        label = "search",
+                        contentKey = { it?.isEmpty() },
+                    ) { results ->
+                        if (results == null) SearchLoading(padding) else SearchResults(results, padding)
                     }
                 }
             }
@@ -679,6 +704,19 @@ open class ConfigurationFragment @JvmOverloads constructor(
             colors = TextFieldDefaults.colors(focusedContainerColor = Color.Transparent, unfocusedContainerColor = Color.Transparent),
         )
         LaunchedEffect(Unit) { focus.requestFocus() }
+    }
+
+    // A search that answers soon shows no indicator: it would only flash between two letters.
+    @Composable
+    private fun SearchLoading(padding: PaddingValues) {
+        var slow by remember { mutableStateOf(false) }
+        LaunchedEffect(Unit) {
+            delay(300)
+            slow = true
+        }
+        Box(Modifier.fillMaxSize().testTag(HOME_SEARCH_LOADING).padding(padding), contentAlignment = Alignment.Center) {
+            if (slow) CircularProgressIndicator()
+        }
     }
 
     @Composable
@@ -735,7 +773,14 @@ open class ConfigurationFragment @JvmOverloads constructor(
                     }
                 }
             }
-            updateBanner?.let { UpdateBanner(it) }
+            // It names the release it offered until it has gone.
+            var version by remember { mutableStateOf("") }
+            updateBanner?.let { version = it }
+            AnimatedVisibility(
+                updateBanner != null,
+                enter = expandVertically(tween(250, easing = EaseOutExpo)) + fadeIn(tween(200, 50, EaseOutExpo)),
+                exit = shrinkVertically(tween(200, easing = EaseInExpo)) + fadeOut(tween(100, easing = EaseInExpo)),
+            ) { UpdateBanner(version) }
         }
     }
 
@@ -753,7 +798,7 @@ open class ConfigurationFragment @JvmOverloads constructor(
                         onClickLabel = null,
                         onLongClickLabel = menuLabel.takeIf { !select && group.id != FAVORITES_GROUP_ID },
                         onLongClick = if (select || group.id == FAVORITES_GROUP_ID) null else ({ menu = true }),
-                    ) { showTab(index) }
+                    ) { showTab(index, tapped = true) }
                     .semantics {
                         role = Role.Tab
                         this.selected = selected
@@ -764,7 +809,7 @@ open class ConfigurationFragment @JvmOverloads constructor(
                 style = MaterialTheme.typography.titleSmall,
                 maxLines = 1,
             )
-            if (menu) GroupMenu(group) { menu = false }
+            GroupMenu(group, menu) { menu = false }
         }
     }
 
@@ -788,8 +833,25 @@ open class ConfigurationFragment @JvmOverloads constructor(
 
     // The group's menu, on its tab; Favorites is no group and has none.
     @Composable
-    private fun GroupMenu(group: ProxyGroup, close: () -> Unit) {
-        val entries = buildList<Pair<Int, () -> Unit>?> {
+    private fun GroupMenu(group: ProxyGroup, open: Boolean, close: () -> Unit) = DropdownMenu(open, close) {
+        // As the menu opened, so they stay as they are while it fades out.
+        val entries = remember(group) { groupActions(group) }
+        for (entry in entries) {
+            if (entry == null) {
+                HorizontalDivider()
+                continue
+            }
+            DropdownMenuItem({ Text(stringResource(entry.first)) }, {
+                if (open) {
+                    close()
+                    entry.second()
+                }
+            })
+        }
+    }
+
+    private fun groupActions(group: ProxyGroup): List<Pair<Int, () -> Unit>?> {
+        return buildList<Pair<Int, () -> Unit>?> {
             if (group.type == GroupType.PROXIES) {
                 add(
                     R.string.proxies_connect_through to {
@@ -820,18 +882,6 @@ open class ConfigurationFragment @JvmOverloads constructor(
                 // Removing comes last, apart from the rest.
                 add(null)
                 add((if (group.type == GroupType.PROXIES) R.string.proxies_delete_list else R.string.group_delete) to { confirmDeleteGroup(group) })
-            }
-        }
-        DropdownMenu(true, close) {
-            for (entry in entries) {
-                if (entry == null) {
-                    HorizontalDivider()
-                    continue
-                }
-                DropdownMenuItem({ Text(stringResource(entry.first)) }, {
-                    close()
-                    entry.second()
-                })
             }
         }
     }
@@ -1292,6 +1342,9 @@ open class ConfigurationFragment @JvmOverloads constructor(
     @Composable
     private fun AddSheet() {
         val close = { adding = false }
+        val sheet = rememberModalBottomSheetState()
+        val scope = rememberCoroutineScope()
+        var picked by remember { mutableStateOf(false) }
         val entries: List<Pair<Int, () -> Unit>> = if (proxies) {
             listOf(
                 R.string.proxies_paste to ::pasteProxies,
@@ -1309,14 +1362,23 @@ open class ConfigurationFragment @JvmOverloads constructor(
                 R.string.group_create to { dialog = HomeDialog.NewGroup },
             )
         }
-        ModalBottomSheet(close, Modifier.testTag(HOME_ADD_SHEET)) {
+        ModalBottomSheet(close, Modifier.testTag(HOME_ADD_SHEET), sheet) {
             Column(Modifier.navigationBarsPadding().padding(bottom = 16.dp)) {
                 for ((text, action) in entries) {
                     Text(
                         stringResource(text),
                         Modifier.fillMaxWidth().heightIn(min = 56.dp).clickable {
-                            close()
-                            action()
+                            if (picked) return@clickable
+                            picked = true
+                            scope.launch {
+                                // The sheet slides away first; a finger that stops it does not take the pick back.
+                                try {
+                                    sheet.hide()
+                                } finally {
+                                    close()
+                                    if (isAdded) action()
+                                }
+                            }
                         }.padding(horizontal = 24.dp, vertical = 16.dp),
                         style = MaterialTheme.typography.bodyLarge,
                     )
