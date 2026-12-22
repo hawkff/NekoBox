@@ -4,6 +4,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import xyz.nekobyte.nekobox.bg.NekoBoxConnection
 
 class TrafficPollingTest {
     @Test
@@ -12,6 +13,17 @@ class TrafficPollingTest {
         assertEquals(1_000L, trafficPollingInterval(-1))
         assertEquals(500L, trafficPollingInterval(500))
         assertEquals(2_000L, trafficPollingInterval(2_000))
+    }
+
+    // Rounds wait only while nothing shows the counters, and never in a group whose switches they follow.
+    @Test
+    fun roundsWaitOnlyWhileNobodyWatches() {
+        val hidden = listOf(NekoBoxConnection.CONNECTION_ID_TILE, NekoBoxConnection.CONNECTION_ID_MAIN_ACTIVITY_BACKGROUND)
+        assertTrue(trafficIdle(screenOn = false, selectorGroupId = -1L, connections = hidden))
+        assertFalse(trafficIdle(screenOn = true, selectorGroupId = -1L, connections = hidden))
+        assertFalse(trafficIdle(screenOn = false, selectorGroupId = 7L, connections = hidden))
+        assertFalse(trafficIdle(screenOn = false, selectorGroupId = -1L, connections = hidden + NekoBoxConnection.CONNECTION_ID_MAIN_ACTIVITY_FOREGROUND))
+        assertFalse(trafficIdle(screenOn = false, selectorGroupId = -1L, connections = hidden + NekoBoxConnection.CONNECTION_ID_LOCAL_API))
     }
 
     // The lists are sent the profiles this session counted traffic for; the rest they show from what is stored.

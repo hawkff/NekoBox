@@ -34,6 +34,7 @@ import xyz.nekobyte.nekobox.bg.proto.inertTailcatProfiles
 import xyz.nekobyte.nekobox.bg.proto.tailcatInterfaceRefresher
 import xyz.nekobyte.nekobox.bg.proto.tailcatStatesJson
 import xyz.nekobyte.nekobox.bg.proto.testRunningPath
+import xyz.nekobyte.nekobox.bg.proto.trafficDatabaseWork
 import xyz.nekobyte.nekobox.database.DataStore
 import xyz.nekobyte.nekobox.database.ProfileDatabase
 import xyz.nekobyte.nekobox.database.ProxyEntity
@@ -181,7 +182,7 @@ class BaseService {
                     }
                 }
 
-                Action.CLEAR_TRAFFIC -> runOnDefaultDispatcher { clearTraffic(intent.getLongExtra(Action.EXTRA_GROUP_ID, 0L)) }
+                Action.CLEAR_TRAFFIC -> runOnDefaultDispatcher { trafficDatabaseWork { clearTraffic(intent.getLongExtra(Action.EXTRA_GROUP_ID, 0L)) } }
 
                 // A redraw shows the speed the app's process read, which may be older than the one posted since.
                 Action.WIDGET_REDRAWN -> {
@@ -332,6 +333,7 @@ class BaseService {
                 if (!callbackIdMap.containsKey(cb.asBinder()) && !callbacks.register(cb)) return
                 callbackIdMap[cb.asBinder()] = id
             }
+            data?.proxy?.looper?.wake()
         }
 
         private val broadcastMutex = Mutex()

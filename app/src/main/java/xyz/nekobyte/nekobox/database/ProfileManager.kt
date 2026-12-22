@@ -319,7 +319,7 @@ object ProfileManager {
     }
 
     // Add a per-session DELTA (never absolute) into the profile's lifetime columns (schema v12).
-    suspend fun addLifetimeTraffic(profileId: Long, rxDelta: Long, txDelta: Long) {
+    fun addLifetimeTraffic(profileId: Long, rxDelta: Long, txDelta: Long) {
         ProfileDatabase.proxyDao.addLifetimeTraffic(profileId, rxDelta, txDelta)
     }
 

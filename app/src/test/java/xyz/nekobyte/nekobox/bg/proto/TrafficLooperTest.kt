@@ -2,13 +2,17 @@ package xyz.nekobyte.nekobox.bg.proto
 
 import android.app.Application
 import android.os.Binder
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withTimeout
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertSame
+import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -27,6 +31,7 @@ import xyz.nekobyte.nekobox.fmt.ConfigBuilderTestEnv
 import xyz.nekobyte.nekobox.fmt.TAG_PROXY
 import xyz.nekobyte.nekobox.fmt.socks.SOCKSBean
 import xyz.nekobyte.nekobox.ktx.Logs
+import java.io.IOException
 import java.lang.reflect.Proxy
 import java.util.concurrent.CopyOnWriteArrayList
 
@@ -42,6 +47,7 @@ class TrafficLooperTest {
     private lateinit var looper: TrafficLooper
     private lateinit var used: ProxyEntity
     private lateinit var idle: ProxyEntity
+    private lateinit var lists: INekoBoxServiceCallback
     private var group = 0L
 
     // What the lists are sent.
@@ -61,7 +67,7 @@ class TrafficLooperTest {
         created = BaseService.Data(service)
         data = created
         val binder = Binder()
-        val lists = Proxy.newProxyInstance(INekoBoxServiceCallback::class.java.classLoader, arrayOf(INekoBoxServiceCallback::class.java)) { _, method, args ->
+        lists = Proxy.newProxyInstance(INekoBoxServiceCallback::class.java.classLoader, arrayOf(INekoBoxServiceCallback::class.java)) { _, method, args ->
             when (method.name) {
                 "asBinder" -> binder
 
@@ -278,5 +284,41 @@ class TrafficLooperTest {
         looper.persist()
 
         assertEquals(listOf(0L, 0L, 50L, 80L), stored(used))
+    }
+
+    // The stop of a VPN waits for its last store, whose error would end the process and a tunnel the kill switch holds.
+    @Test
+    fun aStoreTheDatabaseRefuses_endsNothing_leavesNoHalf_andIsMadeUpForByTheNext() = test {
+        count()
+        carried(used, 50, 80)
+        val db = ProfileDatabase.instance.openHelper.writableDatabase
+        // The second write of the store, after the totals.
+        db.execSQL("CREATE TRIGGER refuse_lifetime BEFORE UPDATE OF lifetimeRx ON proxy_entities BEGIN SELECT RAISE(ABORT, 'disk full'); END")
+        try {
+            looper.persist()
+        } finally {
+            db.execSQL("DROP TRIGGER refuse_lifetime")
+        }
+        assertEquals(listOf(1_000L, 2_000L, 0L, 0L), stored(used))
+        assertTrue(sent.isEmpty())
+
+        carried(used, 5, 7)
+        looper.stop()
+
+        assertEquals(listOf(1_055L, 2_087L, 55L, 87L), stored(used))
+        assertEquals(listOf(TrafficData(id = used.id, rx = 1_055, tx = 2_087)), sent.last())
+    }
+
+    @Test
+    fun onlyAFailureIsCaught_neverACancellation() {
+        assertNull(trafficDatabaseWork<Unit> { throw IOException("disk full") })
+        assertThrows(CancellationException::class.java) { trafficDatabaseWork<Unit> { throw CancellationException() } }
+    }
+
+    @Test
+    fun aScreenThatConnects_endsTheWaitOfARoundNobodyWatched() = test {
+        count()
+        data.binder.registerCallback(lists, NekoBoxConnection.CONNECTION_ID_MAIN_ACTIVITY_FOREGROUND)
+        withTimeout(5_000) { looper.awaitListener() }
     }
 }
