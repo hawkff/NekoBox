@@ -83,6 +83,8 @@ fun broadcastReceiverWithSelf(
 
 fun Context.listenForPackageChanges(onetime: Boolean = true, callback: () -> Unit) = object : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
+        // The first half of an update: the package is added again right after.
+        if (intent.action == Intent.ACTION_PACKAGE_REMOVED && intent.getBooleanExtra(Intent.EXTRA_REPLACING, false)) return
         callback()
         if (onetime) context.unregisterReceiver(this)
     }
