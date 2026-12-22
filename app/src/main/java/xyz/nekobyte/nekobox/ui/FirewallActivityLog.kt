@@ -357,10 +357,11 @@ private fun DenialRow(row: FirewallEvent, reasons: Map<String, String>, date: Da
         row.domain.ifEmpty { row.ip.ifEmpty { stringResource(R.string.firewall_history_no_address) } },
         listOf(reasons[row.reason] ?: row.reason, port).filter { it.isNotEmpty() }.joinToString(" · "),
         horizonColors().marked,
-        "${date.format(Date(row.time))} · ${app.label(reasons)}",
+        "${date.format(Date(row.time))} · ${row.packages.ifEmpty { app.label(reasons) }}",
         reasonIcon(row.reason),
         modifier,
     ) {
+        if (row.packages.isNotEmpty()) Text(app.label(reasons), style = MaterialTheme.typography.bodyMedium)
         if (row.domain.isNotEmpty() && row.ip.isNotEmpty()) Text(row.ip, style = MaterialTheme.typography.bodyMedium)
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             for (target in listOf(app, FirewallHistoryGroup(FirewallHistoryView.DOMAINS, row.domain), FirewallHistoryGroup(FirewallHistoryView.ADDRESSES, row.ip))) {

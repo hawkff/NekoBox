@@ -13,6 +13,7 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -191,10 +192,22 @@ private fun HistoryGroup.label() = when {
 @Composable
 private fun Outcomes(counts: LongArray, selected: HistoryFilter?, select: (HistoryFilter) -> Unit) = FlowRow(Modifier.fillMaxWidth().selectableGroup(), Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally)) {
     for (option in HistoryFilter.entries) {
-        FilterChip(selected == option, { select(option) }, {
-            Text(stringResource(option.label))
-            Text(counts[option.ordinal].toString(), Modifier.padding(start = 6.dp), fontWeight = FontWeight.Bold)
-        }, enabled = selected != null)
+        val tone = when (option) {
+            HistoryFilter.ALL -> MaterialTheme.colorScheme.primary
+            HistoryFilter.BLOCKED -> horizonColors().marked
+            HistoryFilter.ERRORS -> MaterialTheme.colorScheme.error
+        }
+        FilterChip(
+            selected == option,
+            { select(option) },
+            {
+                Text(stringResource(option.label))
+                Text(counts[option.ordinal].toString(), Modifier.padding(start = 6.dp), fontWeight = FontWeight.Bold)
+            },
+            enabled = selected != null,
+            colors = FilterChipDefaults.filterChipColors(selectedContainerColor = tone.copy(alpha = 0.14f), selectedLabelColor = tone),
+            border = FilterChipDefaults.filterChipBorder(selected != null, selected == option, selectedBorderColor = tone, selectedBorderWidth = 1.dp),
+        )
     }
 }
 
@@ -206,7 +219,9 @@ private fun QueryRow(row: DnsHistoryEntry, list: String?, date: DateFormat, modi
         row.blocked -> Triple(R.string.dns_history_blocked, R.drawable.ic_block, horizonColors().marked)
         else -> Triple(R.string.dns_history_allowed, R.drawable.ic_check, MaterialTheme.colorScheme.onSurfaceVariant)
     }
-    HistoryRow(row.domain, "${stringResource(decision)} · ${row.type}", tone, "${date.format(Date(row.time))} · ${row.group(HistoryView.APPS).label()}", icon, modifier) {
+    val owner = row.group(HistoryView.APPS).label()
+    HistoryRow(row.domain, "${stringResource(decision)} · ${row.type}", tone, "${date.format(Date(row.time))} · ${row.packages.ifEmpty { owner }}", icon, modifier) {
+        if (row.packages.isNotEmpty()) Text(owner, style = MaterialTheme.typography.bodyMedium)
         if (row.failed) {
             FailureDetails(row.failure, date)
         } else {

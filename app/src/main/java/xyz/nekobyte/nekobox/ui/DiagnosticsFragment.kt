@@ -2,23 +2,28 @@ package xyz.nekobyte.nekobox.ui
 
 import android.app.Activity
 import android.content.Intent
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import xyz.nekobyte.nekobox.R
 import xyz.nekobyte.nekobox.ui.compose.HorizonCard
 import xyz.nekobyte.nekobox.ui.compose.NekoScaffold
-import xyz.nekobyte.nekobox.ui.compose.SettingRow
+import xyz.nekobyte.nekobox.ui.compose.Plate
 import xyz.nekobyte.nekobox.ui.dns.DnsActivityCard
 import xyz.nekobyte.nekobox.ui.dns.rememberDnsActivity
 
@@ -45,10 +50,22 @@ class DiagnosticsFragment : ComposeToolbarFragment() {
 fun DiagnosticsHub(padding: PaddingValues, onOpen: (Class<out Activity>) -> Unit, onShow: (Destination) -> Unit, blocked: @Composable () -> Unit = {}) {
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(padding).padding(vertical = 8.dp).testTag(DIAGNOSTICS_HUB)) {
         blocked()
-        SettingRow(stringResource(R.string.connection_check), stringResource(R.string.connection_check_summary), painterResource(R.drawable.ic_security), { onOpen(ConnectionCheckActivity::class.java) })
-        SettingRow(stringResource(R.string.stun_test), stringResource(R.string.stun_test_summary), painterResource(R.drawable.ic_nat), { onOpen(StunActivity::class.java) })
-        SettingRow(stringResource(R.string.menu_connections), stringResource(R.string.diagnostics_connections_summary), painterResource(R.drawable.ic_swap_horiz), { onShow(Destination.Connections) })
-        SettingRow(stringResource(R.string.menu_log), stringResource(R.string.diagnostics_logs_summary), painterResource(R.drawable.ic_bug_report), { onShow(Destination.Logs) })
+        Tool(R.string.connection_check, R.string.connection_check_summary, R.drawable.ic_security) { onOpen(ConnectionCheckActivity::class.java) }
+        Tool(R.string.stun_test, R.string.stun_test_summary, R.drawable.ic_nat) { onOpen(StunActivity::class.java) }
+        Tool(R.string.menu_connections, R.string.diagnostics_connections_summary, R.drawable.ic_swap_horiz) { onShow(Destination.Connections) }
+        Tool(R.string.menu_log, R.string.diagnostics_logs_summary, R.drawable.ic_bug_report) { onShow(Destination.Logs) }
+    }
+}
+
+@Composable
+private fun Tool(title: Int, summary: Int, icon: Int, onClick: () -> Unit) = Row(
+    Modifier.fillMaxWidth().clickable(onClick = onClick).padding(horizontal = 16.dp, vertical = 12.dp),
+    verticalAlignment = Alignment.CenterVertically,
+) {
+    Plate(icon, MaterialTheme.colorScheme.primary)
+    Column(Modifier.padding(start = 16.dp)) {
+        Text(stringResource(title), style = MaterialTheme.typography.titleMedium)
+        Text(stringResource(summary), color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium)
     }
 }
 

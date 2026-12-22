@@ -18,7 +18,6 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.text.TextAutoSize
 import androidx.compose.material3.MaterialTheme
@@ -33,6 +32,7 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.scale
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
@@ -151,7 +151,7 @@ internal class HorizonColors(val dark: Boolean) {
     val warm = disk[1]
     val hot = if (dark) disk[2] else disk[1]
     val marked = if (dark) warm else deep
-    val rest = Color(if (dark) BlackHole.BLUE_MID else BlackHole.BLUE_EDGE).copy(alpha = 0.42f)
+    val rest = Color(if (dark) BlackHole.BLUE_MID else BlackHole.BLUE_EDGE).copy(alpha = if (dark) 0.6f else 0.45f)
 }
 
 @Composable
@@ -321,7 +321,9 @@ internal fun HorizonGlyph(share: Float?, modifier: Modifier = Modifier) {
     val colors = horizonColors()
     val shown by animateFloatAsState(share ?: 0f, tween(700, easing = EaseOutExpo), label = "share")
     Box(modifier) {
-        Hole(share, colors, Modifier.fillMaxSize().padding(3.dp))
+        // Enlarged so that the disk reaches the arc, or the edge without one.
+        val zoom = if (share == null) 1.4f else 1.2f
+        Hole(share, colors, Modifier.fillMaxSize().scale(zoom))
         if (share != null) {
             Canvas(Modifier.matchParentSize()) {
                 val stroke = Stroke(size.minDimension * 0.05f, cap = StrokeCap.Round)
