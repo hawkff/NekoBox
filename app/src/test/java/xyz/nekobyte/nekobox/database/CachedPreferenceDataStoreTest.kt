@@ -17,6 +17,7 @@ import org.junit.Test
 import xyz.nekobyte.nekobox.database.preference.KeyValuePair
 import xyz.nekobyte.nekobox.database.preference.OnPreferenceDataStoreChangeListener
 import xyz.nekobyte.nekobox.database.preference.RoomPreferenceDataStore
+import xyz.nekobyte.nekobox.ktx.Logs
 import java.util.concurrent.Executor
 import java.util.concurrent.LinkedBlockingQueue
 
@@ -264,6 +265,51 @@ class CachedPreferenceDataStoreTest {
             store.refreshBlocking()
             assertEquals("original", store.getString("kept"))
         }
+    }
+
+    // Runs [block] without the log, which goes through the native core.
+    private fun withoutLog(block: () -> Unit) {
+        val sink = Logs.sink
+        Logs.sink = {}
+        try {
+            block()
+        } finally {
+            Logs.sink = sink
+        }
+    }
+
+    // Nothing waits for the refresh another process's write asks for: its error would end the process.
+    @Test
+    fun aFailedBackgroundRefresh_keepsTheSettings_andTheNextOneTriesAgain() = withoutLog {
+        val rows = FakeDao().apply { put(KeyValuePair("k").put("old")) }
+        var failing = false
+        val dao = object : KeyValuePair.Dao by rows {
+            override fun all() = if (failing) error("disk I/O error") else rows.all()
+        }
+        val store = RoomPreferenceDataStore(dao, cached = true, diskExecutor = directExecutor)
+        store.prime()
+        rows.put(KeyValuePair("k").put("new"))
+
+        failing = true
+        store.scheduleRefresh()
+        assertEquals("old", store.getString("k", null))
+
+        failing = false
+        store.scheduleRefresh()
+        assertEquals("new", store.getString("k", null))
+    }
+
+    @Test
+    fun aFailedReset_isTheWaitersToHandle() = withoutLog {
+        val dao = object : KeyValuePair.Dao by FakeDao() {
+            override fun reset(): Int = error("disk full")
+        }
+        val store = RoomPreferenceDataStore(dao, cached = true, diskExecutor = directExecutor)
+        store.prime()
+        store.reset()
+        assertThrows(IllegalStateException::class.java) { runBlocking { store.awaitWrites() } }
+        // Told once: a later write is not blamed for it.
+        runBlocking { store.awaitWrites() }
     }
 
     @Test

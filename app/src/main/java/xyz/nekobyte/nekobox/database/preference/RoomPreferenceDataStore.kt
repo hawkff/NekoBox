@@ -1,5 +1,6 @@
 package xyz.nekobyte.nekobox.database.preference
 
+import androidx.annotation.VisibleForTesting
 import androidx.room.InvalidationTracker
 import androidx.room.RoomDatabase
 import kotlinx.coroutines.Dispatchers
@@ -10,6 +11,7 @@ import kotlinx.coroutines.flow.conflate
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.withContext
+import xyz.nekobyte.nekobox.ktx.Logs
 import java.io.IOException
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executor
@@ -88,6 +90,9 @@ open class RoomPreferenceDataStore(
     // Captures the most recent write-through failure from persist(); surfaced (and cleared) by
     // awaitWrites() so a caller does not trigger a cross-process reload off a failed commit.
     private val writeThroughError = AtomicReference<Throwable?>(null)
+
+    // A failed reset() of the database; surfaced (and cleared) by awaitWrites() too.
+    private val resetError = AtomicReference<Throwable?>(null)
 
     private val refreshScheduled = AtomicBoolean(false)
 
@@ -189,7 +194,8 @@ open class RoomPreferenceDataStore(
     }
 
     /** Coalesce a single full refresh + atomic swap (refresh+swap, not clear-and-miss). */
-    private fun scheduleRefresh() {
+    @VisibleForTesting
+    internal fun scheduleRefresh() {
         if (!cached) return
         if (!refreshScheduled.compareAndSet(false, true)) return
         // Capture the reset generation and enqueue the refresh task under writeLock so the submit
@@ -198,7 +204,13 @@ open class RoomPreferenceDataStore(
             val resetGenAtSchedule = resetGeneration.get()
             diskExecutor.execute {
                 refreshScheduled.set(false)
-                doRefresh(resetGenAtSchedule)
+                // Nobody waits for this refresh: an error that left this thread would end the process, and the VPN with
+                // it. The snapshot stays as it is until the next one.
+                try {
+                    doRefresh(resetGenAtSchedule)
+                } catch (e: Exception) {
+                    Logs.w("settings not refreshed", e)
+                }
             }
         }
     }
@@ -263,6 +275,7 @@ open class RoomPreferenceDataStore(
         }
         withContext(Dispatchers.IO) {
             latch.await()
+            resetError.getAndSet(null)?.let { throw it }
             val leftover = synchronized(pendingLock) {
                 pendingWrites.values.any { it.gen <= awaitGen }
             }
@@ -521,7 +534,15 @@ open class RoomPreferenceDataStore(
                 synchronized(pendingLock) { pendingWrites.clear() }
                 // Enqueue the DB reset while holding writeLock so a refresh task cannot capture a
                 // resetGenAtSchedule that slips between the cache clear and the reset commit.
-                diskExecutor.execute { kvPairDao.reset() }
+                diskExecutor.execute {
+                    try {
+                        kvPairDao.reset()
+                        resetError.set(null)
+                    } catch (e: Exception) {
+                        Logs.w("settings not reset", e)
+                        resetError.set(e)
+                    }
+                }
             }
         } else {
             kvPairDao.reset()
