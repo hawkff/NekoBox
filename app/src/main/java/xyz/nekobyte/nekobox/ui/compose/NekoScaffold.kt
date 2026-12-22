@@ -32,7 +32,6 @@ import androidx.compose.foundation.layout.systemBars
 import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
-import androidx.compose.foundation.layout.wrapContentHeight
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LocalContentColor
@@ -42,15 +41,13 @@ import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.nestedscroll.nestedScroll
-import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.layout.SubcomposeLayout
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.rememberNestedScrollInteropConnection
@@ -60,6 +57,7 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import xyz.nekobyte.nekobox.R
@@ -111,22 +109,28 @@ fun NekoScaffold(
         }
         return
     }
-    val density = LocalDensity.current
-    var pinnedHeight by remember { mutableStateOf(0.dp) }
     val statusBar = top.asPaddingValues().calculateTopPadding()
     val fade = dimensionResource(R.dimen.glass_edge_fade)
-    val solid = statusBar + barHeight + if (pinned != null) pinnedHeight else 0.dp
     // The bar's panes and the pinned ones lie in the band, which draws their frost with its own.
     val band = remember(glass) { glass.withBandPanes() }
-    Box(Modifier.fillMaxSize()) {
+    val bar = @Composable {
+        Column(Modifier.fillMaxWidth().glassBand(band, fade).testTag(GLASS_BAR).padding(top = statusBar, bottom = fade)) {
+            // Floating, the bar keeps its button's pane off the screen edge.
+            TopBar(title, onOpenDrawer, onUp, upIcon, upDescription, titleContent, actions, colors, band, Modifier.height(barHeight).padding(horizontal = 8.dp))
+            pinned?.invoke(band)
+        }
+    }
+    val page = @Composable { solid: Dp ->
         Box(scrolling.fillMaxSize().glassContent(glass, reach = solid + fade)) { content(PaddingValues(top = solid, bottom = bottom)) }
-        Box(Modifier.fillMaxWidth().height(solid + fade).glassBand(band, solid = solid).testTag(GLASS_BAR)) {
-            // Unbounded, so the pinned part is measured whole and the band grows to it.
-            Column(Modifier.wrapContentHeight(Alignment.Top, unbounded = true).padding(top = statusBar)) {
-                // Floating, the bar keeps its button's pane off the screen edge.
-                TopBar(title, onOpenDrawer, onUp, upIcon, upDescription, titleContent, actions, colors, band, Modifier.height(barHeight).padding(horizontal = 8.dp))
-                if (pinned != null) Box(Modifier.onSizeChanged { pinnedHeight = with(density) { it.height.toDp() } }) { pinned(band) }
-            }
+    }
+    // The bar is measured first, whole however tall the pinned part is, so the content keeps clear of it in the same pass.
+    SubcomposeLayout(Modifier.fillMaxSize()) { constraints ->
+        val barPlaced = subcompose(GLASS_BAR, bar).single().measure(Constraints(maxWidth = constraints.maxWidth))
+        val solid = (barPlaced.height - fade.roundToPx()).toDp()
+        val pagePlaced = subcompose(SCREEN_PAGE) { page(solid) }.single().measure(constraints)
+        layout(constraints.maxWidth, constraints.maxHeight) {
+            pagePlaced.place(0, 0)
+            barPlaced.place(0, 0)
         }
     }
 }
@@ -197,6 +201,9 @@ private fun Context.actionBarSize(): Int {
     theme.resolveAttribute(R.attr.actionBarSize, value, true)
     return TypedValue.complexToDimensionPixelSize(value.data, resources.displayMetrics)
 }
+
+// The slot of the content under the glass bar.
+private const val SCREEN_PAGE = "page"
 
 private val OVERSHOOT = OvershootInterpolator(2.5f)
 private val DECELERATE = DecelerateInterpolator(1.5f)
