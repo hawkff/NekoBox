@@ -13,6 +13,7 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.withContext
 import xyz.nekobyte.nekobox.ktx.Logs
 import java.io.IOException
+import java.util.concurrent.CopyOnWriteArraySet
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.ExecutionException
 import java.util.concurrent.Executor
@@ -575,33 +576,25 @@ open class RoomPreferenceDataStore(
         fireChangeListener(key)
     }
 
-    private val listeners = HashSet<OnPreferenceDataStoreChangeListener>()
+    private val listeners = CopyOnWriteArraySet<OnPreferenceDataStoreChangeListener>()
     private fun fireChangeListener(key: String) {
-        val listeners = synchronized(listeners) {
-            listeners.toList()
-        }
-        listeners.forEach { it.onPreferenceDataStoreChanged(this, key) }
+        for (listener in listeners) listener.onPreferenceDataStoreChanged(this, key)
     }
 
     fun registerChangeListener(listener: OnPreferenceDataStoreChangeListener) {
-        synchronized(listeners) {
-            listeners.add(listener)
-        }
+        listeners.add(listener)
     }
 
     fun unregisterChangeListener(listener: OnPreferenceDataStoreChangeListener) {
-        synchronized(listeners) {
-            listeners.remove(listener)
-        }
+        listeners.remove(listener)
     }
 
-    private val replacedListeners = HashSet<() -> Unit>()
+    private val replacedListeners = CopyOnWriteArraySet<() -> Unit>()
 
     // Any key may have changed: the store was read again from the database (another process wrote) or replaced as a
     // whole (a restore, a reset). Per-key listeners hear none of these.
     private fun fireReplaced() {
-        val listeners = synchronized(replacedListeners) { replacedListeners.toList() }
-        listeners.forEach { it() }
+        for (listener in replacedListeners) listener()
     }
 
     /**
@@ -617,11 +610,11 @@ open class RoomPreferenceDataStore(
         }
         val replaced: () -> Unit = { trySend(Unit) }
         registerChangeListener(changed)
-        synchronized(replacedListeners) { replacedListeners += replaced }
+        replacedListeners += replaced
         send(Unit)
         awaitClose {
             unregisterChangeListener(changed)
-            synchronized(replacedListeners) { replacedListeners -= replaced }
+            replacedListeners -= replaced
         }
     }.conflate().map { read() }.distinctUntilChanged()
 }

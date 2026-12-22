@@ -23,6 +23,7 @@ import java.io.IOException
 import java.sql.SQLException
 import java.util.*
 import java.util.concurrent.Callable
+import java.util.concurrent.CopyOnWriteArrayList
 
 internal class ProfileTestResult(val profile: ProxyEntity) {
     private class Snapshot(profile: ProxyEntity) {
@@ -108,48 +109,31 @@ object ProfileManager {
         suspend fun onCleared()
     }
 
-    private val listeners = ArrayList<Listener>()
-    private val ruleListeners = ArrayList<RuleListener>()
+    private val listeners = CopyOnWriteArrayList<Listener>()
+    private val ruleListeners = CopyOnWriteArrayList<RuleListener>()
 
     suspend fun iterator(what: suspend Listener.() -> Unit) {
-        synchronized(listeners) {
-            listeners.toList()
-        }.forEach { listener ->
-            what(listener)
-        }
+        for (listener in listeners) what(listener)
     }
 
     suspend fun ruleIterator(what: suspend RuleListener.() -> Unit) {
-        val ruleListeners = synchronized(ruleListeners) {
-            ruleListeners.toList()
-        }
-        for (listener in ruleListeners) {
-            what(listener)
-        }
+        for (listener in ruleListeners) what(listener)
     }
 
     fun addListener(listener: Listener) {
-        synchronized(listeners) {
-            listeners.add(listener)
-        }
+        listeners.add(listener)
     }
 
     fun removeListener(listener: Listener) {
-        synchronized(listeners) {
-            listeners.remove(listener)
-        }
+        listeners.remove(listener)
     }
 
     fun addListener(listener: RuleListener) {
-        synchronized(ruleListeners) {
-            ruleListeners.add(listener)
-        }
+        ruleListeners.add(listener)
     }
 
     fun removeListener(listener: RuleListener) {
-        synchronized(ruleListeners) {
-            ruleListeners.remove(listener)
-        }
+        ruleListeners.remove(listener)
     }
 
     suspend fun createProfile(groupId: Long, bean: AbstractBean): ProxyEntity {
