@@ -345,6 +345,12 @@ func (f *firewall) record(metadata *adapter.InboundContext, reason string) {
 	if !f.history || f.historyStopped.Load() {
 		return
 	}
+	f.eventAccess.Lock()
+	full := len(f.events) >= firewallEventLimit
+	f.eventAccess.Unlock()
+	if full {
+		return
+	}
 	event := firewallEvent{
 		Time: time.Now().UnixMilli(), UID: firewallUID(metadata), Domain: metadata.Domain,
 		Port: metadata.Destination.Port, Network: metadata.Network, Reason: reason,
