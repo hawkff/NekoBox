@@ -30,7 +30,7 @@ class TailscaleProfileStoreTest {
     fun exitCasPreservesMetadataBeanFieldsAndOtherRows() = ConfigBuilderTestEnv.io {
         val a = node()
         val b = node()
-        val saved = TailscaleProfileStore.compareAndSetExit(a.id, a.uuid, "100.64.0.1", "100.64.0.2")
+        val saved = TailscaleProfileStore.compareAndSetRuntimeExit(a.id, a.uuid, "100.64.0.1", "100.64.0.2", null)
         assertEquals(a.copy(tailscaleBean = saved.tailscaleBean), saved)
         assertEquals("host", saved.tailscaleBean!!.hostname)
         assertEquals(true, saved.tailscaleBean!!.acceptRoutes)
@@ -40,17 +40,17 @@ class TailscaleProfileStoreTest {
     @Test
     fun competingChoiceAndIdentityMismatchDoNotOverwrite() = ConfigBuilderTestEnv.io {
         val a = node()
-        TailscaleProfileStore.compareAndSetExit(a.id, a.uuid, "100.64.0.1", "100.64.0.2")
+        TailscaleProfileStore.compareAndSetRuntimeExit(a.id, a.uuid, "100.64.0.1", "100.64.0.2", null)
         assertEquals(
             "tailscale:conflict",
             runCatching {
-                TailscaleProfileStore.compareAndSetExit(a.id, a.uuid, "100.64.0.1", "100.64.0.3")
+                TailscaleProfileStore.compareAndSetRuntimeExit(a.id, a.uuid, "100.64.0.1", "100.64.0.3", null)
             }.exceptionOrNull()?.message,
         )
         assertEquals(
             "tailscale:conflict",
             runCatching {
-                TailscaleProfileStore.compareAndSetExit(a.id, "replaced", "100.64.0.2", "")
+                TailscaleProfileStore.compareAndSetRuntimeExit(a.id, "replaced", "100.64.0.2", "", null)
             }.exceptionOrNull()?.message,
         )
         assertEquals("100.64.0.2", TailscaleProfileStore.read(a.id).tailscaleBean!!.exitNode)
@@ -63,7 +63,7 @@ class TailscaleProfileStoreTest {
         val choices = listOf("100.64.0.2", "100.64.0.3").map { value ->
             async(Dispatchers.IO) {
                 begin.await()
-                runCatching { TailscaleProfileStore.compareAndSetExit(a.id, a.uuid, "100.64.0.1", value) }
+                runCatching { TailscaleProfileStore.compareAndSetRuntimeExit(a.id, a.uuid, "100.64.0.1", value, null) }
             }
         }
         begin.complete(Unit)
@@ -77,7 +77,7 @@ class TailscaleProfileStoreTest {
     @Test
     fun staleWholeRowPreservesLatestExitAndIdentity() = ConfigBuilderTestEnv.io {
         val a = node()
-        TailscaleProfileStore.compareAndSetExit(a.id, a.uuid, "100.64.0.1", "")
+        TailscaleProfileStore.compareAndSetRuntimeExit(a.id, a.uuid, "100.64.0.1", "", null)
         ProfileDatabase.proxyDao.setTailscaleMarker(a.id, "fresh")
         ProfileDatabase.proxyDao.updateProxy(a)
         val saved = TailscaleProfileStore.read(a.id)
@@ -89,7 +89,7 @@ class TailscaleProfileStoreTest {
     fun editorKeepsConcurrentExitUnlessExplicitlyEdited() = ConfigBuilderTestEnv.io {
         val a = node()
         val draft = a.tailscaleBean!!.clone().apply { hostname = "draft-host" }
-        TailscaleProfileStore.compareAndSetExit(a.id, a.uuid, "100.64.0.1", "100.64.0.2")
+        TailscaleProfileStore.compareAndSetRuntimeExit(a.id, a.uuid, "100.64.0.1", "100.64.0.2", null)
         val saved = TailscaleProfileStore.saveEditor(a.id, a.uuid, "100.64.0.1", draft, false)
         assertEquals("100.64.0.2", saved.tailscaleBean!!.exitNode)
         assertEquals("draft-host", saved.tailscaleBean!!.hostname)

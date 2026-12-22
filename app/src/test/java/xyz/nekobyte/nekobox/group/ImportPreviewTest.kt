@@ -171,7 +171,7 @@ class ImportPreviewTest {
         val both = config + links
         assertEquals(config.acceptedCount + links.acceptedCount, both.acceptedCount)
         assertEquals((config.accepted.keys + links.accepted.keys), both.accepted.keys)
-        assertEquals(config.skipped.values.sum() + links.skipped.values.sum(), both.skippedCount)
+        assertEquals(config.skipped.values.sum() + links.skipped.values.sum(), both.skipped.values.sum())
         assertEquals(setOf(Section.DNS, Section.RULES), both.dropped.toSet())
         assertEquals(both.dropped.distinct(), both.dropped)
         assertEquals(config.failed + links.failed, both.failed)
