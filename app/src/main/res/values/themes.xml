@@ -63,7 +63,6 @@
              change it. -->
         <item name="colorControlActivated">?attr/colorAccent</item>
         <item name="colorOnPrimary">@color/white</item>
-        <item name="cardElevatedSurfaceColor">@color/card_elevated_pink</item>
 
         <!-- Material 3 color roles derived from the palette, so M3 widgets resolve a
              real role instead of the library's generated tones. Containers are a 24%
@@ -90,11 +89,9 @@
         <item name="colorPrimaryText">?colorPrimaryDark</item>
         <item name="primaryOrTextPrimary">?attr/colorPrimaryText</item>
         <item name="chipCheckedTextColor">?attr/primaryOrTextPrimary</item>
-        <item name="primaryOrTextSecondary">?attr/colorPrimaryText</item>
         <item name="protocolColor">?attr/colorPrimaryText</item>
 
         <!-- Semantic defaults; themes with their own status colors override. -->
-        <item name="profileNameColor">?android:attr/textColorPrimary</item>
         <item name="statusConnectedColor">?attr/colorOnPrimary</item>
         <item name="statusStoppedColor">?attr/colorOnPrimary</item>
         <item name="statusConnectingColor">?attr/colorOnPrimary</item>
@@ -136,7 +133,6 @@
         <item name="colorPrimaryDark">@color/dhc_primary_dark</item>
         <item name="colorAccent">@color/dhc_primary</item>
         <item name="colorOnPrimary">@color/dhc_on_primary</item>
-        <item name="cardElevatedSurfaceColor">@color/card_elevated_dhc</item>
         <item name="colorSurface">@color/dhc_surface</item>
         <item name="colorOnSurface">@color/dhc_on_surface</item>
         <item name="android:colorBackground">@color/dhc_background</item>
@@ -158,10 +154,8 @@
         <item name="colorOnSurfaceVariant">@color/dhc_on_surface_variant</item>
         <item name="colorOutline">@color/dhc_outline</item>
         <item name="colorOutlineVariant">@color/dhc_outline_variant</item>
-        <item name="primaryOrTextSecondary">@color/dhc_primary</item>
         <item name="primaryOrTextPrimary">@color/dhc_primary</item>
         <item name="protocolColor">@color/dhc_green</item>
-        <item name="profileNameColor">@color/dhc_on_surface</item>
         <item name="statusConnectedColor">@color/dhc_green</item>
         <item name="statusStoppedColor">@color/dhc_red</item>
         <item name="statusConnectingColor">@color/dhc_yellow</item>
@@ -188,7 +182,6 @@
         <item name="colorOnPrimary">@color/amoled_on_primary</item>
         <!-- The accent gray is darker than an unchecked switch thumb; checked controls take the primary. -->
         <item name="colorControlActivated">@color/amoled_primary</item>
-        <item name="cardElevatedSurfaceColor">@color/amoled_background</item>
         <!-- No primary tint over raised surfaces: the app bar on black stays black, dialogs stay at their tone. -->
         <item name="elevationOverlayEnabled">false</item>
         <item name="colorSurface">@color/amoled_background</item>
@@ -221,10 +214,8 @@
         <item name="colorOnSurfaceVariant">@color/amoled_on_surface_variant</item>
         <item name="colorOutline">@color/amoled_outline</item>
         <item name="colorOutlineVariant">@color/card_stroke</item>
-        <item name="primaryOrTextSecondary">@color/amoled_primary</item>
         <item name="primaryOrTextPrimary">@color/amoled_primary</item>
         <item name="protocolColor">@color/dhc_green</item>
-        <item name="profileNameColor">@color/amoled_on_surface</item>
         <item name="statusConnectedColor">@color/dhc_green</item>
         <item name="statusStoppedColor">@color/dhc_red</item>
         <item name="statusConnectingColor">@color/dhc_yellow</item>
@@ -247,7 +238,6 @@
         <item name="colorPrimaryDark">@color/draculam3_primary_dark</item>
         <item name="colorAccent">@color/draculam3_accent</item>
         <item name="colorOnPrimary">@color/draculam3_on_primary</item>
-        <item name="cardElevatedSurfaceColor">@color/card_elevated_draculam3</item>
         <item name="colorSurface">@color/draculam3_surface</item>
         <item name="colorOnSurface">@color/draculam3_on_surface</item>
         <item name="android:colorBackground">@color/draculam3_background</item>
@@ -269,12 +259,10 @@
         <item name="colorOnSurfaceVariant">@color/draculam3_on_surface_variant</item>
         <item name="colorOutline">@color/draculam3_outline</item>
         <item name="colorOutlineVariant">@color/draculam3_outline_variant</item>
-        <item name="primaryOrTextSecondary">@color/draculam3_primary</item>
         <item name="primaryOrTextPrimary">@color/draculam3_primary</item>
         <!-- The purple reaches 3.3:1 on its own 24% tint; the text color reaches 4.5:1 and more. -->
         <item name="chipCheckedTextColor">@color/draculam3_on_surface</item>
         <item name="protocolColor">@color/draculam3_green</item>
-        <item name="profileNameColor">@color/draculam3_yellow</item>
         <item name="statusConnectedColor">@color/draculam3_green</item>
         <item name="statusStoppedColor">@color/draculam3_red</item>
         <item name="statusConnectingColor">@color/draculam3_yellow</item>
@@ -296,7 +284,6 @@
         <item name="colorPrimaryDark">@color/nord_primary_dark</item>
         <item name="colorAccent">@color/nord_accent</item>
         <item name="colorOnPrimary">@color/nord_on_primary</item>
-        <item name="cardElevatedSurfaceColor">@color/card_elevated_nord</item>
         <item name="colorSurface">@color/nord_surface</item>
         <item name="colorOnSurface">@color/nord_on_surface</item>
         <item name="android:colorBackground">@color/nord_background</item>
@@ -318,12 +305,10 @@
         <item name="colorOnSurfaceVariant">@color/nord_on_surface_variant</item>
         <item name="colorOutline">@color/nord_outline</item>
         <item name="colorOutlineVariant">@color/nord_outline_variant</item>
-        <item name="primaryOrTextSecondary">@color/nord_primary</item>
         <item name="primaryOrTextPrimary">@color/nord_primary</item>
         <!-- Frost reaches 3.2:1 on its own 24% tint; the text color reaches 4.5:1 and more. -->
         <item name="chipCheckedTextColor">@color/nord_on_surface</item>
         <item name="protocolColor">@color/nord_green</item>
-        <item name="profileNameColor">@color/nord_on_surface</item>
         <item name="statusConnectedColor">@color/nord_green</item>
         <item name="statusStoppedColor">@color/nord_red</item>
         <item name="statusConnectingColor">@color/nord_yellow</item>
@@ -345,7 +330,6 @@
         <item name="colorPrimaryDark">@color/monokai_primary_dark</item>
         <item name="colorAccent">@color/monokai_accent</item>
         <item name="colorOnPrimary">@color/monokai_on_primary</item>
-        <item name="cardElevatedSurfaceColor">@color/card_elevated_monokai</item>
         <item name="colorSurface">@color/monokai_surface</item>
         <item name="colorOnSurface">@color/monokai_on_surface</item>
         <item name="android:colorBackground">@color/monokai_background</item>
@@ -367,10 +351,8 @@
         <item name="colorOnSurfaceVariant">@color/monokai_on_surface_variant</item>
         <item name="colorOutline">@color/monokai_outline</item>
         <item name="colorOutlineVariant">@color/monokai_outline_variant</item>
-        <item name="primaryOrTextSecondary">@color/monokai_primary</item>
         <item name="primaryOrTextPrimary">@color/monokai_primary</item>
         <item name="protocolColor">@color/monokai_green</item>
-        <item name="profileNameColor">@color/monokai_on_surface</item>
         <item name="statusConnectedColor">@color/monokai_green</item>
         <item name="statusStoppedColor">@color/monokai_red</item>
         <item name="statusConnectingColor">@color/monokai_yellow</item>
@@ -392,7 +374,6 @@
         <item name="colorPrimaryDark">@color/ayu_primary_dark</item>
         <item name="colorAccent">@color/ayu_accent</item>
         <item name="colorOnPrimary">@color/ayu_on_primary</item>
-        <item name="cardElevatedSurfaceColor">@color/card_elevated_ayu</item>
         <item name="colorSurface">@color/ayu_surface</item>
         <item name="colorOnSurface">@color/ayu_on_surface</item>
         <item name="android:colorBackground">@color/ayu_background</item>
@@ -414,10 +395,8 @@
         <item name="colorOnSurfaceVariant">@color/ayu_on_surface_variant</item>
         <item name="colorOutline">@color/ayu_outline</item>
         <item name="colorOutlineVariant">@color/ayu_outline_variant</item>
-        <item name="primaryOrTextSecondary">@color/ayu_primary</item>
         <item name="primaryOrTextPrimary">@color/ayu_primary</item>
         <item name="protocolColor">@color/ayu_green</item>
-        <item name="profileNameColor">@color/ayu_on_surface</item>
         <item name="statusConnectedColor">@color/ayu_green</item>
         <item name="statusStoppedColor">@color/ayu_red</item>
         <item name="statusConnectingColor">@color/ayu_yellow</item>
@@ -440,7 +419,6 @@
         <item name="colorPrimaryDark">@color/catppuccin_primary_dark</item>
         <item name="colorAccent">@color/catppuccin_accent</item>
         <item name="colorOnPrimary">@color/catppuccin_on_primary</item>
-        <item name="cardElevatedSurfaceColor">@color/card_elevated_catppuccin</item>
         <item name="colorSurface">@color/catppuccin_surface</item>
         <item name="colorOnSurface">@color/catppuccin_on_surface</item>
         <item name="android:colorBackground">@color/catppuccin_background</item>
@@ -462,10 +440,8 @@
         <item name="colorOnSurfaceVariant">@color/catppuccin_on_surface_variant</item>
         <item name="colorOutline">@color/catppuccin_outline</item>
         <item name="colorOutlineVariant">@color/catppuccin_outline_variant</item>
-        <item name="primaryOrTextSecondary">@color/catppuccin_primary</item>
         <item name="primaryOrTextPrimary">@color/catppuccin_primary</item>
         <item name="protocolColor">@color/catppuccin_green</item>
-        <item name="profileNameColor">@color/catppuccin_on_surface</item>
         <item name="statusConnectedColor">@color/catppuccin_green</item>
         <item name="statusStoppedColor">@color/catppuccin_red</item>
         <item name="statusConnectingColor">@color/catppuccin_yellow</item>

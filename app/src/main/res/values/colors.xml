@@ -41,9 +41,6 @@
          surface-variant fills need a real tone, not the surface itself. -->
     <color name="m3_surface_variant">#E7E0EC</color>
 
-    <!-- Elevated-card tonal surface colors (light: white base + ~8% primary tint);
-         see values-night/colors.xml for the dark equivalents. -->
-    <color name="card_elevated_pink">#FDEDF3</color>
 
 
     <!-- Dark High Contrast (OLED): a full Material 3 dark-only theme on a true
@@ -67,7 +64,6 @@
     <color name="dhc_green">#3FB950</color>
     <color name="dhc_red">#F85149</color>
     <color name="dhc_yellow">#D29922</color>
-    <color name="card_elevated_dhc">#0D0D0D</color>
 
     <!-- AMOLED: pure black canvas, bars and cards, neutral gray accents. Sheets and menus sit
          a step above black and dialogs two, so they keep an edge on the black screen. -->
@@ -105,7 +101,6 @@
     <color name="draculam3_green">#50FA7B</color>
     <color name="draculam3_red">#FF5555</color>
     <color name="draculam3_yellow">#F1FA8C</color>
-    <color name="card_elevated_draculam3">#343746</color>
 
     <!-- Nord (official palette). -->
     <color name="nord_primary">#88C0D0</color>             <!-- frost cyan -->
@@ -124,7 +119,6 @@
     <color name="nord_green">#A3BE8C</color>
     <color name="nord_red">#BF616A</color>
     <color name="nord_yellow">#EBCB8B</color>
-    <color name="card_elevated_nord">#3B4252</color>
 
     <!-- Monokai (classic palette). -->
     <color name="monokai_primary">#A6E22E</color>          <!-- green -->
@@ -143,7 +137,6 @@
     <color name="monokai_green">#A6E22E</color>
     <color name="monokai_red">#F92672</color>            <!-- pink/red -->
     <color name="monokai_yellow">#E6DB74</color>
-    <color name="card_elevated_monokai">#31322B</color>
 
     <!-- Ayu Mirage (official palette). -->
     <color name="ayu_primary">#FFCC66</color>             <!-- amber accent -->
@@ -162,7 +155,6 @@
     <color name="ayu_green">#BAE67E</color>
     <color name="ayu_red">#FF6666</color>
     <color name="ayu_yellow">#FFD580</color>
-    <color name="card_elevated_ayu">#232834</color>
 
     <!-- Catppuccin Mocha (official palette: https://catppuccin.com/palette). -->
     <color name="catppuccin_primary">#CBA6F7</color>       <!-- mauve -->
@@ -181,7 +173,6 @@
     <color name="catppuccin_green">#A6E3A1</color>
     <color name="catppuccin_red">#F38BA8</color>
     <color name="catppuccin_yellow">#F9E2AF</color>
-    <color name="card_elevated_catppuccin">#181825</color>
 
     <!-- The subscription QR card keeps its own colors on every palette: the rest live in widget/SubscriptionQr.kt. -->
     <color name="neon_text">#F2F2F7</color>

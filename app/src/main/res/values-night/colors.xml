@@ -17,6 +17,4 @@
     <color name="test_available">@color/material_green_400</color>
     <color name="test_fail">@color/material_red_400</color>
 
-    <!-- Elevated-card tonal surface colors (dark: #121212 base + ~11% primary tint). -->
-    <color name="card_elevated_pink">#2A131B</color>
 </resources>

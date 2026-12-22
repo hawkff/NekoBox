@@ -8,14 +8,10 @@
     <attr name="primaryOrTextPrimary" format="color" />
     <!-- A selected choice chip's text: the accent where it reads on the chip's tint, plain text where it does not. -->
     <attr name="chipCheckedTextColor" format="color" />
-    <!-- Same, secondary weight: the connect-FAB progress ring. -->
-    <attr name="primaryOrTextSecondary" format="color" />
     <attr name="fabColorBackground" format="color" />
     <!-- Text color for the protocol/type label on a profile row. Defaults to the
          text-safe primary (day) or the accent (night); dark schemes use their green. -->
     <attr name="protocolColor" format="color" />
-    <!-- Profile name label color. Defaults to primary text; Dracula = yellow. -->
-    <attr name="profileNameColor" format="color" />
     <!-- Service status / connect-button colors. Default to primary text so non-
          Dracula themes are unchanged; Dracula tints connected=green, stopped=red. -->
     <attr name="statusConnectedColor" format="color" />
@@ -44,9 +40,6 @@
     <!-- Selected nav-drawer item color (fill tint + icon/text). Default primary;
          Dracula uses its accent (pink) to match the toggle-on color. -->
     <attr name="navSelectedColor" format="color" />
-    <!-- Tonal "elevated surface" color for cards (route / group); each theme
-         variant tints toward its own primary. -->
-    <attr name="cardElevatedSurfaceColor" format="color" />
     <!-- Background for the top app bar / toolbar and tab strips. Each theme sets
          this to a CONCRETE @color (the dark canvas for full M3 dark themes, the
          system surface tone for Dynamic). It must not be an attr
