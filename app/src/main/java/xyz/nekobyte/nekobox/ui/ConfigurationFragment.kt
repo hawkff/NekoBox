@@ -1332,12 +1332,13 @@ open class ConfigurationFragment @JvmOverloads constructor(
             try {
                 val parsed = RawUpdater.parseImport(text)
                 if (parsed == null) {
-                    onMainDispatcher { snackbar(getString(R.string.no_proxies_found_in_clipboard)).show() }
+                    onMainDispatcher { if (isAdded) snackbar(getString(R.string.no_proxies_found_in_clipboard)).show() }
                 } else {
                     confirmImport(ImportPreview.of(parsed), parsed.proxies)
                 }
             } catch (e: SubscriptionFoundException) {
                 onMainDispatcher {
+                    if (!isAdded) return@onMainDispatcher
                     if (e.link.startsWith("sn://")) {
                         (requireActivity() as MainActivity).importSubscription(e.link.toUri())
                     } else {
@@ -1347,7 +1348,7 @@ open class ConfigurationFragment @JvmOverloads constructor(
                 }
             } catch (e: Exception) {
                 Logs.w(e)
-                onMainDispatcher { snackbar(e.readableMessage).show() }
+                onMainDispatcher { if (isAdded) snackbar(e.readableMessage).show() }
             }
         }
     }
@@ -1636,10 +1637,12 @@ open class ConfigurationFragment @JvmOverloads constructor(
     private val importFile =
         registerForActivityResult(ActivityResultContracts.GetContent()) { file ->
             if (file != null) {
+                // The screen can be gone before the file is read.
+                val context = requireContext()
                 runOnDefaultDispatcher {
                     try {
                         val fileName =
-                            requireContext().contentResolver.query(file, null, null, null, null)
+                            context.contentResolver.query(file, null, null, null, null)
                                 ?.use { cursor ->
                                     cursor.moveToFirst()
                                     cursor.getColumnIndexOrThrow(OpenableColumns.DISPLAY_NAME)
@@ -1652,7 +1655,7 @@ open class ConfigurationFragment @JvmOverloads constructor(
                             // try parse wireguard zip (bounded per-entry + cumulative to stop
                             // a decompression bomb from exhausting memory)
                             ZipInputStream(
-                                requireContext().contentResolver.openInputStream(file)!!,
+                                context.contentResolver.openInputStream(file)!!,
                             ).use { zip ->
                                 var remaining = MAX_IMPORT_BYTES
                                 while (true) {
@@ -1670,14 +1673,14 @@ open class ConfigurationFragment @JvmOverloads constructor(
                                         throw e
                                     } catch (e: Exception) {
                                         // One config that cannot be imported does not stop the others; it is named.
-                                        skippedEntries += getString(R.string.import_entry_failed, entry.name, e.readableMessage)
+                                        skippedEntries += context.getString(R.string.import_entry_failed, entry.name, e.readableMessage)
                                     }
                                     zip.closeEntry()
                                 }
                             }
                         } else {
                             val fileText =
-                                requireContext().contentResolver.openInputStream(file)!!.use {
+                                context.contentResolver.openInputStream(file)!!.use {
                                     it.readTextBounded()
                                 }
                             RawUpdater.parseImport(fileText, fileName ?: "")?.let { parsed ->
@@ -1697,17 +1700,17 @@ open class ConfigurationFragment @JvmOverloads constructor(
                         }
                         if (proxies.isEmpty()) {
                             onMainDispatcher {
-                                snackbar(getString(R.string.no_proxies_found_in_file)).show()
+                                if (isAdded) snackbar(getString(R.string.no_proxies_found_in_file)).show()
                             }
                         } else {
                             confirmImport(preview, proxies)
                         }
                     } catch (e: SubscriptionFoundException) {
-                        (requireActivity() as MainActivity).importSubscription(e.link.toUri())
+                        (activity as? MainActivity)?.importSubscription(e.link.toUri())
                     } catch (e: Exception) {
                         Logs.w(e)
                         onMainDispatcher {
-                            snackbar(e.readableMessage).show()
+                            if (isAdded) snackbar(e.readableMessage).show()
                         }
                     }
                 }
@@ -1719,7 +1722,7 @@ open class ConfigurationFragment @JvmOverloads constructor(
      * configs). Runs off the main thread: the preview's profiles are written for it first.
      */
     private suspend fun confirmImport(preview: ImportPreview?, proxies: List<AbstractBean>) {
-        val context = requireContext()
+        val context = context ?: app
         val intent = ImportPreviewActivity.intent(context, proxies, preview?.let { ImportPreviewActivity.describe(context, it) })
         onMainDispatcher { ImportPreviewActivity.launch(reviewImport, intent, isAdded) }
     }
@@ -1751,10 +1754,10 @@ open class ConfigurationFragment @JvmOverloads constructor(
             runOnDefaultDispatcher {
                 try {
                     val chain = addExitProxy(baseId, exitId)
-                    onMainDispatcher { snackbar(getString(R.string.exit_proxy_added, chain.displayName())).show() }
+                    onMainDispatcher { if (isAdded) snackbar(getString(R.string.exit_proxy_added, chain.displayName())).show() }
                 } catch (e: Exception) {
                     Logs.w(e)
-                    onMainDispatcher { snackbar(e.readableMessage).show() }
+                    onMainDispatcher { if (isAdded) snackbar(e.readableMessage).show() }
                 }
             }
         }
