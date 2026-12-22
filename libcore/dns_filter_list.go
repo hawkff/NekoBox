@@ -13,8 +13,6 @@ import (
 	"sort"
 	"strings"
 	"unicode/utf8"
-
-	"github.com/miekg/dns"
 )
 
 const (
@@ -294,11 +292,6 @@ func readDNSList(path string, remaining int) (dnsList, error) {
 		return dnsList{}, errDNSList
 	}
 	return list, nil
-}
-
-func (l *dnsList) match(name string) byte {
-	rank, _ := l.matchQuery(name, dns.TypeA)
-	return rank
 }
 
 // matchQuery expects a canonical DNS name and returns the winning pattern

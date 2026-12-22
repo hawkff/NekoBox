@@ -374,20 +374,12 @@ func invalidDNSRewrite() (dnsDecision, *dns.Msg, string) {
 	return dnsDecision{Source: "resolver_error"}, &dns.Msg{MsgHdr: dns.MsgHdr{Rcode: dns.RcodeServerFailure}}, ""
 }
 
-func CheckDnsFilter(policyJSON, domain string, uid int32) (string, error) {
-	return inspectDNSFilter(policyJSON, domain, uid, dns.TypeA, false)
-}
-
 // InspectDnsFilter evaluates saved rules without contacting a resolver or recording activity.
 func InspectDnsFilter(policyJSON, domain string, uid int32, recordType string) (string, error) {
 	qtype, ok := dns.StringToType[recordType]
 	if !ok {
 		return "", errDNSPolicy
 	}
-	return inspectDNSFilter(policyJSON, domain, uid, qtype, true)
-}
-
-func inspectDNSFilter(policyJSON, domain string, uid int32, qtype uint16, details bool) (string, error) {
 	name := dnsFilterName(strings.TrimSpace(domain))
 	if name == "" {
 		return "", errors.New("invalid DNS filter domain")
@@ -399,9 +391,7 @@ func inspectDNSFilter(policyJSON, domain string, uid int32, qtype uint16, detail
 			return "", err
 		}
 		decision, _, _ = f.resolve(name, qtype, dnsAppUID(uid))
-		if !details {
-			decision.Rule = ""
-		} else if decision.Source == "" && f.protected(name, qtype) {
+		if decision.Source == "" && f.protected(name, qtype) {
 			decision.Source = "reserved"
 		}
 	}

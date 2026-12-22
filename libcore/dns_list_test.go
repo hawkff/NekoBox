@@ -29,6 +29,11 @@ func compileDNSListFixture(t *testing.T, rules string) (dnsList, string) {
 	return list, counts
 }
 
+func (l *dnsList) match(name string) byte {
+	rank, _ := l.matchQuery(name, dns.TypeA)
+	return rank
+}
+
 func TestDNSListMatchQuery(t *testing.T) {
 	list, _ := compileDNSListFixture(t, `||types.test^$dnstype=A|aaaa
 @@||types.test^$dnstype=AAAA

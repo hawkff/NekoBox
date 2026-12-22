@@ -68,8 +68,6 @@ func ResetAllConnections(system bool) {
 	if system {
 		conntrack.Close()
 		log.Println("Reset system connections done")
-	} else {
-		log.Println("TODO: Reset user connections")
 	}
 }
 

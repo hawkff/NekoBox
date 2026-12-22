@@ -47,11 +47,6 @@ const (
 	NATRestricted
 	NATPortRestricted
 	SymmetricUDPFirewall
-
-	// Deprecated spellings of these constants
-	NATSymetric             = NATSymmetric
-	NATSymetricUDPFirewall  = SymmetricUDPFirewall
-	NATSymmetricUDPFirewall = SymmetricUDPFirewall
 )
 
 const (
@@ -115,108 +110,22 @@ func (natBehavior NATBehavior) NormalType() string {
 }
 
 const (
-	errorTryAlternate                 = 300
-	errorBadRequest                   = 400
-	errorUnauthorized                 = 401
-	errorUnassigned402                = 402
-	errorForbidden                    = 403
-	errorUnknownAttribute             = 420
-	errorAllocationMismatch           = 437
-	errorStaleNonce                   = 438
-	errorUnassigned439                = 439
-	errorAddressFamilyNotSupported    = 440
-	errorWrongCredentials             = 441
-	errorUnsupportedTransportProtocol = 442
-	errorPeerAddressFamilyMismatch    = 443
-	errorConnectionAlreadyExists      = 446
-	errorConnectionTimeoutOrFailure   = 447
-	errorAllocationQuotaReached       = 486
-	errorRoleConflict                 = 487
-	errorServerError                  = 500
-	errorInsufficientCapacity         = 508
-)
-const (
 	attributeFamilyIPv4 = 0x01
 	attributeFamilyIPV6 = 0x02
 )
 
 const (
-	attributeMappedAddress          = 0x0001
-	attributeResponseAddress        = 0x0002
-	attributeChangeRequest          = 0x0003
-	attributeSourceAddress          = 0x0004
-	attributeChangedAddress         = 0x0005
-	attributeUsername               = 0x0006
-	attributePassword               = 0x0007
-	attributeMessageIntegrity       = 0x0008
-	attributeErrorCode              = 0x0009
-	attributeUnknownAttributes      = 0x000a
-	attributeReflectedFrom          = 0x000b
-	attributeChannelNumber          = 0x000c
-	attributeLifetime               = 0x000d
-	attributeBandwidth              = 0x0010
-	attributeXorPeerAddress         = 0x0012
-	attributeData                   = 0x0013
-	attributeRealm                  = 0x0014
-	attributeNonce                  = 0x0015
-	attributeXorRelayedAddress      = 0x0016
-	attributeRequestedAddressFamily = 0x0017
-	attributeEvenPort               = 0x0018
-	attributeRequestedTransport     = 0x0019
-	attributeDontFragment           = 0x001a
-	attributeXorMappedAddress       = 0x0020
-	attributeTimerVal               = 0x0021
-	attributeReservationToken       = 0x0022
-	attributePriority               = 0x0024
-	attributeUseCandidate           = 0x0025
-	attributePadding                = 0x0026
-	attributeResponsePort           = 0x0027
-	attributeConnectionID           = 0x002a
-	attributeXorMappedAddressExp    = 0x8020
-	attributeSoftware               = 0x8022
-	attributeAlternateServer        = 0x8023
-	attributeCacheTimeout           = 0x8027
-	attributeFingerprint            = 0x8028
-	attributeIceControlled          = 0x8029
-	attributeIceControlling         = 0x802a
-	attributeResponseOrigin         = 0x802b
-	attributeOtherAddress           = 0x802c
-	attributeEcnCheckStun           = 0x802d
-	attributeCiscoFlowdata          = 0xc000
+	attributeMappedAddress       = 0x0001
+	attributeChangeRequest       = 0x0003
+	attributeChangedAddress      = 0x0005
+	attributeXorMappedAddress    = 0x0020
+	attributeXorMappedAddressExp = 0x8020
+	attributeSoftware            = 0x8022
+	attributeFingerprint         = 0x8028
+	attributeOtherAddress        = 0x802c
 )
 
 const (
-	typeBindingRequest                 = 0x0001
-	typeBindingResponse                = 0x0101
-	typeBindingErrorResponse           = 0x0111
-	typeSharedSecretRequest            = 0x0002
-	typeSharedSecretResponse           = 0x0102
-	typeSharedErrorResponse            = 0x0112
-	typeAllocate                       = 0x0003
-	typeAllocateResponse               = 0x0103
-	typeAllocateErrorResponse          = 0x0113
-	typeRefresh                        = 0x0004
-	typeRefreshResponse                = 0x0104
-	typeRefreshErrorResponse           = 0x0114
-	typeSend                           = 0x0006
-	typeSendResponse                   = 0x0106
-	typeSendErrorResponse              = 0x0116
-	typeData                           = 0x0007
-	typeDataResponse                   = 0x0107
-	typeDataErrorResponse              = 0x0117
-	typeCreatePermisiion               = 0x0008
-	typeCreatePermisiionResponse       = 0x0108
-	typeCreatePermisiionErrorResponse  = 0x0118
-	typeChannelBinding                 = 0x0009
-	typeChannelBindingResponse         = 0x0109
-	typeChannelBindingErrorResponse    = 0x0119
-	typeConnect                        = 0x000a
-	typeConnectResponse                = 0x010a
-	typeConnectErrorResponse           = 0x011a
-	typeConnectionBind                 = 0x000b
-	typeConnectionBindResponse         = 0x010b
-	typeConnectionBindErrorResponse    = 0x011b
-	typeConnectionAttempt              = 0x000c
-	typeConnectionAttemptResponse      = 0x010c
-	typeConnectionAttemptErrorResponse = 0x011c
+	typeBindingRequest  = 0x0001
+	typeBindingResponse = 0x0101
 )

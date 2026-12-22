@@ -1,7 +1,6 @@
 name: Preview Build
 on:
   workflow_dispatch:
-    inputs:
 permissions:
   contents: read
 jobs:
@@ -127,8 +126,6 @@ jobs:
           path: ~/.gradle
           key: gradle-oss-${{ hashFiles('**/*.gradle.kts') }}
       - name: Gradle Build
-        env:
-          BUILD_PLUGIN: none
         run: |
           echo "sdk.dir=${ANDROID_HOME}" > local.properties
           export LOCAL_PROPERTIES="${{ secrets.LOCAL_PROPERTIES }}"

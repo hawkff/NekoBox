@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"libcore/procfs"
-	"log"
 	"net/netip"
 	"os"
 	"strings"
@@ -233,18 +232,6 @@ func (w *boxPlatformInterfaceWrapper) CreateBridge(options adapter.BridgeOptions
 }
 
 var _ adapter.PlatformInterface = (*boxPlatformInterfaceWrapper)(nil)
-
-// io.Writer
-
-var disableSingBoxLog = false
-
-func (w *boxPlatformInterfaceWrapper) Write(p []byte) (n int, err error) {
-	// use neko_log
-	if !disableSingBoxLog {
-		log.Print(string(p))
-	}
-	return len(p), nil
-}
 
 // logging
 

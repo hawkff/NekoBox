@@ -136,7 +136,6 @@ jobs:
           key: gradle-oss-${{ hashFiles('**/*.gradle.kts') }}
       - name: Gradle Build
         env:
-          BUILD_PLUGIN: none
           # POSTHOG_HOST stays unset: an empty value would replace the build default.
           POSTHOG_PROJECT_TOKEN: ${{ secrets.POSTHOG_PROJECT_TOKEN }}
           SENTRY_DSN: ${{ secrets.SENTRY_DSN }}
