@@ -36,9 +36,9 @@ class ArchivedProfileTest {
             assertArrayEquals(payload, KryoConverters.serialize(fromLink))
             val parcel = Parcel.obtain()
             try {
-                bean.writeToParcel(parcel, 0)
+                profile.writeToParcel(parcel, 0)
                 parcel.setDataPosition(0)
-                val restored = ArchivedBean.CREATOR.createFromParcel(parcel)
+                val restored = ProxyEntity.CREATOR.createFromParcel(parcel).requireBean() as ArchivedBean
                 assertEquals(type, restored.originalType)
                 assertArrayEquals(payload, KryoConverters.serialize(restored))
             } finally {

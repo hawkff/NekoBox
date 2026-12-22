@@ -1,11 +1,9 @@
 package xyz.nekobyte.nekobox.fmt.tuic
 
-import android.os.Parcelable
 import com.esotericsoftware.kryo.io.ByteBufferInput
 import com.esotericsoftware.kryo.io.ByteBufferOutput
 import xyz.nekobyte.nekobox.fmt.AbstractBean
 import xyz.nekobyte.nekobox.fmt.KryoConverters
-import xyz.nekobyte.nekobox.fmt.Serializable
 import xyz.nekobyte.nekobox.fmt.canonicalEchConfig
 
 class TuicBean : AbstractBean() {
@@ -139,12 +137,4 @@ class TuicBean : AbstractBean() {
     override fun canTCPing(): Boolean = false
 
     override fun clone(): TuicBean = KryoConverters.deserialize(TuicBean(), KryoConverters.serialize(this))
-
-    companion object {
-        @JvmField
-        val CREATOR: Parcelable.Creator<TuicBean> = object : Serializable.CREATOR<TuicBean>() {
-            override fun newInstance() = TuicBean()
-            override fun newArray(size: Int): Array<TuicBean?> = arrayOfNulls(size)
-        }
-    }
 }

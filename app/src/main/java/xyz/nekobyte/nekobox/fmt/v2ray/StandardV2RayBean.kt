@@ -2,11 +2,11 @@ package xyz.nekobyte.nekobox.fmt.v2ray
 
 import com.esotericsoftware.kryo.io.ByteBufferInput
 import com.esotericsoftware.kryo.io.ByteBufferOutput
-import xyz.nekobyte.nekobox.fmt.AbstractBean
+import xyz.nekobyte.nekobox.fmt.MuxBean
 import xyz.nekobyte.nekobox.fmt.trojan.TrojanBean
 import java.util.Locale
 
-abstract class StandardV2RayBean : AbstractBean() {
+abstract class StandardV2RayBean : MuxBean() {
     @JvmField var uuid: String? = null
 
     @JvmField var encryption: String? = null
@@ -66,26 +66,6 @@ abstract class StandardV2RayBean : AbstractBean() {
 
     @JvmField var echConfig: String? = null
 
-    @JvmField var enableMux: Boolean? = null
-
-    @JvmField var muxPadding: Boolean? = null
-
-    @JvmField var muxType: Int? = null
-
-    @JvmField var muxConcurrency: Int? = null
-
-    @JvmField var muxMode: Int? = null
-
-    @JvmField var muxMaxConnections: Int? = null
-
-    @JvmField var muxMinStreams: Int? = null
-
-    @JvmField var muxBrutal: Boolean? = null
-
-    @JvmField var muxBrutalUpMbps: Int? = null
-
-    @JvmField var muxBrutalDownMbps: Int? = null
-
     @JvmField var packetEncoding: Int? = null
 
     // Split the TLS ClientHello into TCP segments, REALITY's too, whatever the global setting says.
@@ -116,16 +96,6 @@ abstract class StandardV2RayBean : AbstractBean() {
         realityShortId = realityShortId ?: ""
         enableECH = enableECH ?: false
         echConfig = echConfig?.takeIf { it.isNotBlank() } ?: ""
-        enableMux = enableMux ?: false
-        muxPadding = muxPadding ?: false
-        muxType = muxType ?: 0
-        muxConcurrency = muxConcurrency ?: 8
-        muxMode = muxMode ?: 0
-        muxMaxConnections = muxMaxConnections ?: 4
-        muxMinStreams = muxMinStreams ?: 4
-        muxBrutal = muxBrutal ?: false
-        muxBrutalUpMbps = muxBrutalUpMbps ?: 100
-        muxBrutalDownMbps = muxBrutalDownMbps ?: 100
         xhttpMode = xhttpMode?.takeIf { it.isNotBlank() } ?: "auto"
         xhttpExtra = xhttpExtra?.takeIf { it.isNotBlank() } ?: ""
         mKcpSeed = mKcpSeed?.takeIf { it.isNotBlank() } ?: ""
@@ -194,16 +164,7 @@ abstract class StandardV2RayBean : AbstractBean() {
         output.writeBoolean(enableECH!!)
         output.writeString(echConfig)
         output.writeInt(packetEncoding!!)
-        output.writeBoolean(enableMux!!)
-        output.writeBoolean(muxPadding!!)
-        output.writeInt(muxType!!)
-        output.writeInt(muxConcurrency!!)
-        output.writeInt(muxMode!!)
-        output.writeInt(muxMaxConnections!!)
-        output.writeInt(muxMinStreams!!)
-        output.writeBoolean(muxBrutal!!)
-        output.writeInt(muxBrutalUpMbps!!)
-        output.writeInt(muxBrutalDownMbps!!)
+        writeMux(output)
         if (version >= 12) output.writeBoolean(tlsFragment == true)
         if (version >= 13) {
             output.writeString(pinnedPeerCertSha256)
@@ -292,22 +253,7 @@ abstract class StandardV2RayBean : AbstractBean() {
             }
         }
         packetEncoding = input.readInt()
-        if (version >= 2) {
-            enableMux = input.readBoolean()
-            muxPadding = input.readBoolean()
-            muxType = input.readInt()
-            muxConcurrency = input.readInt()
-        }
-        if (version >= 7) {
-            muxMode = input.readInt()
-            muxMaxConnections = input.readInt()
-            muxMinStreams = input.readInt()
-        }
-        if (version >= 8) {
-            muxBrutal = input.readBoolean()
-            muxBrutalUpMbps = input.readInt()
-            muxBrutalDownMbps = input.readInt()
-        }
+        if (version >= 2) readMux(input, hasLimits = version >= 7, hasBrutal = version >= 8)
         if (version >= 12) tlsFragment = input.readBoolean()
         if (version >= 13) {
             pinnedPeerCertSha256 = input.readString()

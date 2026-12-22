@@ -1,5 +1,6 @@
 package xyz.nekobyte.nekobox.fmt
 
+import com.google.gson.JsonParser
 import org.json.JSONObject
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
@@ -11,6 +12,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import xyz.nekobyte.nekobox.SingBoxOptions
 import xyz.nekobyte.nekobox.database.DataStore
 import xyz.nekobyte.nekobox.database.ProfileDatabase
 import xyz.nekobyte.nekobox.database.ProtocolRegistry
@@ -391,6 +393,33 @@ class ProtocolRegistryDispatchTest {
     @Test
     fun everyBean_proxyEntityDispatchParity() {
         for ((bean, type) in allBeans) dispatchParity(bean, type)
+    }
+
+    @Test
+    fun onlyShadowsocksVMessAndTrojanProfilesMultiplex() {
+        for (bean in listOf(ss(), vmess(), trojan())) {
+            bean.enableMux = true
+            bean.initializeDefaultValues()
+            fun options() = SingBoxOptions.toJsonTree(ProxyEntity().putBean(bean).singMux()!!)
+            assertEquals(JsonParser.parseString("""{"enabled":true,"protocol":"h2mux","max_streams":8,"padding":false}"""), options())
+            bean.muxType = 2
+            bean.muxMode = 1
+            bean.muxMaxConnections = 5
+            bean.muxMinStreams = 6
+            bean.muxPadding = true
+            bean.muxBrutal = true
+            bean.muxBrutalUpMbps = 20
+            bean.muxBrutalDownMbps = 30
+            val brutal = """{"enabled":true,"up_mbps":20,"down_mbps":30}"""
+            assertEquals(
+                JsonParser.parseString("""{"enabled":true,"protocol":"yamux","max_connections":5,"min_streams":6,"padding":true,"brutal":$brutal}"""),
+                options(),
+            )
+        }
+        for (bean in listOf(http(), shadowTls())) {
+            bean.enableMux = true
+            assertNull(ProxyEntity().putBean(bean).singMux())
+        }
     }
 
     @Test

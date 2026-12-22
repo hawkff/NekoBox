@@ -1,13 +1,11 @@
 package xyz.nekobyte.nekobox.fmt.internal
 
-import android.os.Parcelable
 import com.esotericsoftware.kryo.io.ByteBufferInput
 import com.esotericsoftware.kryo.io.ByteBufferOutput
 import xyz.nekobyte.nekobox.R
 import xyz.nekobyte.nekobox.database.ProfileDatabase
 import xyz.nekobyte.nekobox.database.ProxyEntity
 import xyz.nekobyte.nekobox.fmt.KryoConverters
-import xyz.nekobyte.nekobox.fmt.Serializable
 import xyz.nekobyte.nekobox.fmt.tailcat.TailcatBean
 import xyz.nekobyte.nekobox.ktx.app
 import xyz.nekobyte.nekobox.proxy.config.ConfigBean
@@ -97,12 +95,4 @@ class ChainBean : InternalBean() {
     }
 
     override fun clone(): ChainBean = KryoConverters.deserialize(ChainBean(), KryoConverters.serialize(this))
-
-    companion object {
-        @JvmField
-        val CREATOR: Parcelable.Creator<ChainBean> = object : Serializable.CREATOR<ChainBean>() {
-            override fun newInstance() = ChainBean()
-            override fun newArray(size: Int): Array<ChainBean?> = arrayOfNulls(size)
-        }
-    }
 }

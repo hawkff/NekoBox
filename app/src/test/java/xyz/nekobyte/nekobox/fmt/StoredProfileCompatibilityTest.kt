@@ -14,6 +14,9 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import xyz.nekobyte.nekobox.GroupType
+import xyz.nekobyte.nekobox.database.ProxyEntity
+import xyz.nekobyte.nekobox.database.ProxyGroup
 import xyz.nekobyte.nekobox.database.SubscriptionBean
 import java.lang.reflect.Modifier
 
@@ -61,7 +64,7 @@ class StoredProfileCompatibilityTest {
     }
 
     @Test
-    fun publicParcelableCreatorsPreserveFrozenProfiles() {
+    fun parcelsOfRowsPreserveFrozenProfiles() {
         for (entry in JsonParser.parseString(resource("profiles.json")).asJsonArray) {
             val fixture = entry.asJsonObject
             val name = fixture["name"].asString
@@ -71,15 +74,22 @@ class StoredProfileCompatibilityTest {
             } else {
                 KryoConverters.deserialize(bean(fixture["class"].asString), fixture["hex"].asString.bytes())
             }
-            val creator = instance.javaClass.getField("CREATOR").get(null) as Parcelable.Creator<*>
+            val row = when (instance) {
+                is AbstractBean -> ProxyEntity().putBean(instance)
+                else -> ProxyGroup(type = GroupType.SUBSCRIPTION, subscription = instance as SubscriptionBean)
+            }
+            val creator = row.javaClass.getField("CREATOR").get(null) as Parcelable.Creator<*>
             val array = creator.newArray(2)
             assertEquals(name, 2, array.size)
             assertTrue(name, array.all { it == null })
             val parcel = Parcel.obtain()
             try {
-                instance.writeToParcel(parcel, 0)
+                row.writeToParcel(parcel, 0)
                 parcel.setDataPosition(0)
-                val restored = creator.createFromParcel(parcel) as Serializable
+                val restored = when (val read = creator.createFromParcel(parcel)) {
+                    is ProxyEntity -> read.requireBean()
+                    else -> (read as ProxyGroup).subscription!!
+                }
                 if (archivedType != null) {
                     assertEquals(name, archivedType, (restored as ArchivedBean).originalType)
                     assertArrayEquals(name, fixture["hex"].asString.bytes(), KryoConverters.serialize(restored))

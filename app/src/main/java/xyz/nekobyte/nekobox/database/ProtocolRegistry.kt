@@ -1,7 +1,6 @@
 package xyz.nekobyte.nekobox.database
 
 import android.app.Activity
-import xyz.nekobyte.nekobox.R
 import xyz.nekobyte.nekobox.fmt.AbstractBean
 import xyz.nekobyte.nekobox.fmt.KryoConverters
 import xyz.nekobyte.nekobox.fmt.amneziawg.AmneziaWGBean
@@ -33,7 +32,6 @@ import xyz.nekobyte.nekobox.fmt.v2ray.VMessBean
 import xyz.nekobyte.nekobox.fmt.v2ray.isTLS
 import xyz.nekobyte.nekobox.fmt.v2ray.toUriVMessVLESSTrojan
 import xyz.nekobyte.nekobox.fmt.wireguard.WireGuardBean
-import xyz.nekobyte.nekobox.ktx.app
 import xyz.nekobyte.nekobox.proxy.anytls.AnyTLSBean
 import xyz.nekobyte.nekobox.proxy.anytls.AnyTLSSettingsActivity
 import xyz.nekobyte.nekobox.proxy.anytls.toUri
@@ -42,6 +40,7 @@ import xyz.nekobyte.nekobox.proxy.config.ConfigSettingActivity
 import xyz.nekobyte.nekobox.proxy.shadowtls.ShadowTLSBean
 import xyz.nekobyte.nekobox.proxy.shadowtls.ShadowTLSSettingsActivity
 import xyz.nekobyte.nekobox.ui.profile.*
+import kotlin.reflect.KMutableProperty1
 
 /**
  * Single source of truth for per-protocol type dispatch on [ProxyEntity].
@@ -53,10 +52,8 @@ import xyz.nekobyte.nekobox.ui.profile.*
  *
  * WIRE-FORMAT INVARIANT (device-data critical): the registry only changes *how* dispatch is
  * expressed. It MUST NOT change the on-disk Kryo wire format or the persisted [ProxyEntity.type]
- * ids - existing device profiles deserialize by exactly those bytes + ids. Each descriptor's
- * [deserialize] references the same `KryoConverters.*Deserialize` the old `putByteArray` ladder
- * used, and [getBean]/[setBean] read/write the same typed field. The [ProtocolRegistryDispatchTest]
- * golden net (all bean types) guards this.
+ * ids - existing device profiles deserialize by exactly those bytes + ids. The
+ * [ProtocolRegistryDispatchTest] golden net (all bean types) guards this.
  *
  * TO ADD A PROTOCOL: add its `TYPE_*` id, its typed field on [ProxyEntity], and ONE descriptor
  * entry below. The `init` sanity check fails fast if a descriptor references a duplicate id.
@@ -64,14 +61,9 @@ import xyz.nekobyte.nekobox.ui.profile.*
 class ProtocolDescriptor(
     /** Persisted type id. NEVER change an existing value - it is stored in every profile row. */
     val type: Int,
-    /** Deserialize the Kryo blob into this protocol's bean (same converter as the old ladder). */
-    val deserialize: (ByteArray) -> AbstractBean?,
-    /** The bean subtype this protocol stores (for putBean dispatch by instance). */
-    val beanClass: Class<out AbstractBean>,
-    /** Read the typed bean field off the entity (for requireBean). */
-    val getBean: (ProxyEntity) -> AbstractBean?,
-    /** Write the typed bean field on the entity (for putBean; null clears it). */
-    val setBean: (ProxyEntity, AbstractBean?) -> Unit,
+    /** The typed bean field on the entity. */
+    bean: KMutableProperty1<ProxyEntity, out AbstractBean?>,
+    private val newBean: () -> AbstractBean,
     /** Human-readable protocol label (may branch on bean state, e.g. VMess vs VLESS). */
     val displayType: (ProxyEntity) -> String,
     /** Whether this protocol needs an external process (may branch on bean state). */
@@ -85,7 +77,19 @@ class ProtocolDescriptor(
     val toStandardLink: ((AbstractBean) -> String)? = null,
     /** Whether the profile may be the selected one, the server the service connects to. */
     val selectable: Boolean = true,
-)
+) {
+    @Suppress("UNCHECKED_CAST")
+    private val field = bean as KMutableProperty1<ProxyEntity, AbstractBean?>
+
+    /** The bean subtype this protocol stores (for putBean dispatch by instance). */
+    val beanClass: Class<out AbstractBean> = newBean().javaClass
+
+    fun getBean(entity: ProxyEntity): AbstractBean? = field.get(entity)
+    fun setBean(entity: ProxyEntity, bean: AbstractBean?) = field.set(entity, bean)
+
+    /** The Kryo blob as this protocol's bean; an empty blob is no bean. */
+    fun deserialize(bytes: ByteArray): AbstractBean? = if (bytes.isEmpty()) null else KryoConverters.deserialize(newBean(), bytes)
+}
 
 object ProtocolRegistry {
 
@@ -93,80 +97,64 @@ object ProtocolRegistry {
     private val descriptors: List<ProtocolDescriptor> = listOf(
         ProtocolDescriptor(
             type = ProxyEntity.TYPE_SOCKS,
-            deserialize = { KryoConverters.socksDeserialize(it) },
-            beanClass = SOCKSBean::class.java,
-            getBean = { it.socksBean },
-            setBean = { e, b -> e.socksBean = b as SOCKSBean? },
+            bean = ProxyEntity::socksBean,
+            newBean = ::SOCKSBean,
             displayType = { it.socksBean!!.protocolName() },
             settingsActivityClass = SocksSettingsActivity::class.java,
             toStandardLink = { (it as SOCKSBean).toUri() },
         ),
         ProtocolDescriptor(
             type = ProxyEntity.TYPE_HTTP,
-            deserialize = { KryoConverters.httpDeserialize(it) },
-            beanClass = HttpBean::class.java,
-            getBean = { it.httpBean },
-            setBean = { e, b -> e.httpBean = b as HttpBean? },
+            bean = ProxyEntity::httpBean,
+            newBean = ::HttpBean,
             displayType = { if (it.httpBean!!.isTLS()) "HTTPS" else "HTTP" },
             settingsActivityClass = HttpSettingsActivity::class.java,
             toStandardLink = { (it as HttpBean).toUri() },
         ),
         ProtocolDescriptor(
             type = ProxyEntity.TYPE_SS,
-            deserialize = { KryoConverters.shadowsocksDeserialize(it) },
-            beanClass = ShadowsocksBean::class.java,
-            getBean = { it.ssBean },
-            setBean = { e, b -> e.ssBean = b as ShadowsocksBean? },
+            bean = ProxyEntity::ssBean,
+            newBean = ::ShadowsocksBean,
             displayType = { "Shadowsocks" },
             settingsActivityClass = ShadowsocksSettingsActivity::class.java,
             toStandardLink = { (it as ShadowsocksBean).toUri() },
         ),
         ProtocolDescriptor(
             type = ProxyEntity.TYPE_SSR,
-            deserialize = { KryoConverters.shadowsocksrDeserialize(it) },
-            beanClass = ShadowsocksRBean::class.java,
-            getBean = { it.ssrBean },
-            setBean = { e, b -> e.ssrBean = b as ShadowsocksRBean? },
+            bean = ProxyEntity::ssrBean,
+            newBean = ::ShadowsocksRBean,
             displayType = { "ShadowsocksR" },
             settingsActivityClass = ShadowsocksRSettingsActivity::class.java,
             toStandardLink = { (it as ShadowsocksRBean).toUri() },
         ),
         ProtocolDescriptor(
             type = ProxyEntity.TYPE_VMESS,
-            deserialize = { KryoConverters.vmessDeserialize(it) },
-            beanClass = VMessBean::class.java,
-            getBean = { it.vmessBean },
-            setBean = { e, b -> e.vmessBean = b as VMessBean? },
+            bean = ProxyEntity::vmessBean,
+            newBean = ::VMessBean,
             displayType = { if (it.vmessBean!!.isVLESS) "VLESS" else "VMess" },
             settingsActivityClass = VMessSettingsActivity::class.java,
             toStandardLink = { (it as VMessBean).toUriVMessVLESSTrojan(false) },
         ),
         ProtocolDescriptor(
             type = ProxyEntity.TYPE_TROJAN,
-            deserialize = { KryoConverters.trojanDeserialize(it) },
-            beanClass = TrojanBean::class.java,
-            getBean = { it.trojanBean },
-            setBean = { e, b -> e.trojanBean = b as TrojanBean? },
+            bean = ProxyEntity::trojanBean,
+            newBean = ::TrojanBean,
             displayType = { "Trojan" },
             settingsActivityClass = TrojanSettingsActivity::class.java,
             toStandardLink = { (it as TrojanBean).toUriVMessVLESSTrojan(true) },
         ),
         ProtocolDescriptor(
             type = ProxyEntity.TYPE_MIERU,
-            deserialize = { KryoConverters.mieruDeserialize(it) },
-            beanClass = MieruBean::class.java,
-            getBean = { it.mieruBean },
-            setBean = { e, b -> e.mieruBean = b as MieruBean? },
+            bean = ProxyEntity::mieruBean,
+            newBean = ::MieruBean,
             displayType = { "Mieru" },
             needExternal = { true },
             settingsActivityClass = MieruSettingsActivity::class.java,
         ),
         ProtocolDescriptor(
             type = ProxyEntity.TYPE_NAIVE,
-            deserialize = { KryoConverters.naiveDeserialize(it) },
-            beanClass = NaiveBean::class.java,
-            getBean = { it.naiveBean },
-            setBean = { e, b -> e.naiveBean = b as NaiveBean? },
+            bean = ProxyEntity::naiveBean,
+            newBean = ::NaiveBean,
             displayType = { "Naïve" },
             needExternal = { true },
             settingsActivityClass = NaiveSettingsActivity::class.java,
@@ -174,129 +162,103 @@ object ProtocolRegistry {
         ),
         ProtocolDescriptor(
             type = ProxyEntity.TYPE_HYSTERIA,
-            deserialize = { KryoConverters.hysteriaDeserialize(it) },
-            beanClass = HysteriaBean::class.java,
-            getBean = { it.hysteriaBean },
-            setBean = { e, b -> e.hysteriaBean = b as HysteriaBean? },
+            bean = ProxyEntity::hysteriaBean,
+            newBean = ::HysteriaBean,
             displayType = { "Hysteria" + it.hysteriaBean!!.protocolVersion },
             settingsActivityClass = HysteriaSettingsActivity::class.java,
             toStandardLink = { (it as HysteriaBean).toUri() },
         ),
         ProtocolDescriptor(
             type = ProxyEntity.TYPE_SSH,
-            deserialize = { KryoConverters.sshDeserialize(it) },
-            beanClass = SSHBean::class.java,
-            getBean = { it.sshBean },
-            setBean = { e, b -> e.sshBean = b as SSHBean? },
+            bean = ProxyEntity::sshBean,
+            newBean = ::SSHBean,
             displayType = { "SSH" },
             settingsActivityClass = SSHSettingsActivity::class.java,
             hasStandardLink = false,
         ),
         ProtocolDescriptor(
             type = ProxyEntity.TYPE_WG,
-            deserialize = { KryoConverters.wireguardDeserialize(it) },
-            beanClass = WireGuardBean::class.java,
-            getBean = { it.wgBean },
-            setBean = { e, b -> e.wgBean = b as WireGuardBean? },
+            bean = ProxyEntity::wgBean,
+            newBean = ::WireGuardBean,
             displayType = { "WireGuard" },
             settingsActivityClass = WireGuardSettingsActivity::class.java,
             hasStandardLink = false,
         ),
         ProtocolDescriptor(
             type = ProxyEntity.TYPE_TUIC,
-            deserialize = { KryoConverters.tuicDeserialize(it) },
-            beanClass = TuicBean::class.java,
-            getBean = { it.tuicBean },
-            setBean = { e, b -> e.tuicBean = b as TuicBean? },
+            bean = ProxyEntity::tuicBean,
+            newBean = ::TuicBean,
             displayType = { "TUIC" },
             settingsActivityClass = TuicSettingsActivity::class.java,
             toStandardLink = { (it as TuicBean).toUri() },
         ),
         ProtocolDescriptor(
             type = ProxyEntity.TYPE_JUICITY,
-            deserialize = { KryoConverters.juicityDeserialize(it) },
-            beanClass = JuicityBean::class.java,
-            getBean = { it.juicityBean },
-            setBean = { e, b -> e.juicityBean = b as JuicityBean? },
+            bean = ProxyEntity::juicityBean,
+            newBean = ::JuicityBean,
             displayType = { "Juicity" },
             settingsActivityClass = JuicitySettingsActivity::class.java,
             toStandardLink = { (it as JuicityBean).toUri() },
         ),
         ProtocolDescriptor(
             type = ProxyEntity.TYPE_SHADOWTLS,
-            deserialize = { KryoConverters.shadowTLSDeserialize(it) },
-            beanClass = ShadowTLSBean::class.java,
-            getBean = { it.shadowTLSBean },
-            setBean = { e, b -> e.shadowTLSBean = b as ShadowTLSBean? },
+            bean = ProxyEntity::shadowTLSBean,
+            newBean = ::ShadowTLSBean,
             displayType = { "ShadowTLS" },
             settingsActivityClass = ShadowTLSSettingsActivity::class.java,
             hasStandardLink = false,
         ),
         ProtocolDescriptor(
             type = ProxyEntity.TYPE_ANYTLS,
-            deserialize = { KryoConverters.anyTLSDeserialize(it) },
-            beanClass = AnyTLSBean::class.java,
-            getBean = { it.anyTLSBean },
-            setBean = { e, b -> e.anyTLSBean = b as AnyTLSBean? },
+            bean = ProxyEntity::anyTLSBean,
+            newBean = ::AnyTLSBean,
             displayType = { "AnyTLS" },
             settingsActivityClass = AnyTLSSettingsActivity::class.java,
             toStandardLink = { (it as AnyTLSBean).toUri() },
         ),
         ProtocolDescriptor(
             type = ProxyEntity.TYPE_CHAIN,
-            deserialize = { KryoConverters.chainDeserialize(it) },
-            beanClass = ChainBean::class.java,
-            getBean = { it.chainBean },
-            setBean = { e, b -> e.chainBean = b as ChainBean? },
+            bean = ProxyEntity::chainBean,
+            newBean = ::ChainBean,
             displayType = { ProxyEntity.chainName },
             settingsActivityClass = ChainSettingsActivity::class.java,
         ),
         ProtocolDescriptor(
             type = ProxyEntity.TYPE_CONFIG,
-            deserialize = { KryoConverters.configDeserialize(it) },
-            beanClass = ConfigBean::class.java,
-            getBean = { it.configBean },
-            setBean = { e, b -> e.configBean = b as ConfigBean? },
+            bean = ProxyEntity::configBean,
+            newBean = ::ConfigBean,
             displayType = { it.configBean!!.displayType() },
             settingsActivityClass = ConfigSettingActivity::class.java,
             hasStandardLink = false,
         ),
         ProtocolDescriptor(
             type = ProxyEntity.TYPE_SNELL,
-            deserialize = { KryoConverters.snellDeserialize(it) },
-            beanClass = SnellBean::class.java,
-            getBean = { it.snellBean },
-            setBean = { e, b -> e.snellBean = b as SnellBean? },
+            bean = ProxyEntity::snellBean,
+            newBean = ::SnellBean,
             displayType = { "Snell" },
             settingsActivityClass = SnellSettingsActivity::class.java,
             toStandardLink = { (it as SnellBean).toUri() },
         ),
         ProtocolDescriptor(
             type = ProxyEntity.TYPE_AWG,
-            deserialize = { KryoConverters.amneziaWGDeserialize(it) },
-            beanClass = AmneziaWGBean::class.java,
-            getBean = { it.awgBean },
-            setBean = { e, b -> e.awgBean = b as AmneziaWGBean? },
+            bean = ProxyEntity::awgBean,
+            newBean = ::AmneziaWGBean,
             displayType = { "AmneziaWG" },
             settingsActivityClass = AmneziaWGSettingsActivity::class.java,
             hasStandardLink = false,
         ),
         ProtocolDescriptor(
             type = ProxyEntity.TYPE_TAILSCALE,
-            deserialize = { KryoConverters.tailscaleDeserialize(it) },
-            beanClass = TailscaleBean::class.java,
-            getBean = { it.tailscaleBean },
-            setBean = { e, b -> e.tailscaleBean = b as TailscaleBean? },
+            bean = ProxyEntity::tailscaleBean,
+            newBean = ::TailscaleBean,
             displayType = { "Tailscale" },
             settingsActivityClass = TailscaleSettingsActivity::class.java,
             hasStandardLink = false,
         ),
         ProtocolDescriptor(
             type = ProxyEntity.TYPE_TAILCAT,
-            deserialize = { KryoConverters.tailcatDeserialize(it) },
-            beanClass = TailcatBean::class.java,
-            getBean = { it.tailcatBean },
-            setBean = { e, b -> e.tailcatBean = b as TailcatBean? },
+            bean = ProxyEntity::tailcatBean,
+            newBean = ::TailcatBean,
             displayType = { "Tailcat" },
             settingsActivityClass = TailcatSettingsActivity::class.java,
             // The address itself is the link tailcat prints; never the device key or the app list.

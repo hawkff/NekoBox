@@ -25,6 +25,7 @@ import xyz.nekobyte.nekobox.bg.throughRunningProxy
 import xyz.nekobyte.nekobox.database.*
 import xyz.nekobyte.nekobox.fmt.AbstractBean
 import xyz.nekobyte.nekobox.fmt.KryoConverters
+import xyz.nekobyte.nekobox.fmt.MuxBean
 import xyz.nekobyte.nekobox.fmt.amneziawg.AmneziaWGBean
 import xyz.nekobyte.nekobox.fmt.canonicalEchConfig
 import xyz.nekobyte.nekobox.fmt.http.HttpBean
@@ -47,6 +48,7 @@ import xyz.nekobyte.nekobox.fmt.v2ray.isTLS
 import xyz.nekobyte.nekobox.fmt.v2ray.setTLS
 import xyz.nekobyte.nekobox.fmt.v2ray.standardEch
 import xyz.nekobyte.nekobox.fmt.validEchName
+import xyz.nekobyte.nekobox.fmt.wireguard.BaseWireGuardBean
 import xyz.nekobyte.nekobox.fmt.wireguard.WireGuardBean
 import xyz.nekobyte.nekobox.fmt.wireguard.checkWireGuardLimits
 import xyz.nekobyte.nekobox.fmt.wireguard.dnsServerHost
@@ -57,7 +59,6 @@ import xyz.nekobyte.nekobox.fmt.wireguard.parseKeepalive
 import xyz.nekobyte.nekobox.fmt.wireguard.parseWireGuardEndpoint
 import xyz.nekobyte.nekobox.fmt.wireguard.splitWireGuardDns
 import xyz.nekobyte.nekobox.fmt.wireguard.wireGuardPeerSection
-import xyz.nekobyte.nekobox.fmt.wireguard.wireGuardSettings
 import xyz.nekobyte.nekobox.ktx.*
 import xyz.nekobyte.nekobox.proxy.anytls.AnyTLSBean
 import xyz.nekobyte.nekobox.proxy.anytls.requireEchCompatible
@@ -208,16 +209,9 @@ object RawUpdater : GroupUpdater() {
             customOutboundJson = ""
             customConfigJson = ""
             // Provider DNS can change with a remark without changing the WireGuard connection's identity.
-            when (this) {
-                is WireGuardBean -> {
-                    importedDnsServers = ""
-                    importedDnsDomains = ""
-                }
-
-                is AmneziaWGBean -> {
-                    importedDnsServers = ""
-                    importedDnsDomains = ""
-                }
+            if (this is BaseWireGuardBean) {
+                importedDnsServers = ""
+                importedDnsDomains = ""
             }
             if (this is ConfigBean) {
                 // sing-box outbounds carry the remark as their tag.
@@ -711,10 +705,9 @@ object RawUpdater : GroupUpdater() {
         val insertedRaw = proxies.filterNot { it.displayName() in toReplace }.mapTo(HashSet()) { it is ConfigBean }
         // Older imports stored an extra peer as its own profile; consolidation must not erase its history silently.
         val consolidatedPeers = proxies.flatMap { bean ->
-            val settings = bean.wireGuardSettings() ?: return@flatMap emptyList()
-            if (settings.extraPeers.isBlank()) return@flatMap emptyList()
-            settings.orderedPeers().mapIndexedNotNull { index, peer ->
-                if (index == settings.serverPeerPosition) {
+            if (bean !is BaseWireGuardBean || bean.extraPeers!!.isBlank()) return@flatMap emptyList()
+            bean.orderedPeers().mapIndexedNotNull { index, peer ->
+                if (index == bean.serverPeerPosition) {
                     null
                 } else {
                     peer.server?.let { server ->
@@ -725,9 +718,8 @@ object RawUpdater : GroupUpdater() {
         }.toSet()
         val consolidatedIds = unmatched.filter { stored ->
             val bean = stored.requireBean()
-            val settings = bean.wireGuardSettings() ?: return@filter false
-            settings.allowedIPs.isBlank() && settings.extraPeers.isBlank() &&
-                Triple(bean.javaClass, settings.publicKey, settings.server.unwrapIPV6Host() to settings.port) in consolidatedPeers
+            bean is BaseWireGuardBean && bean.allowedIPs!!.isBlank() && bean.extraPeers!!.isBlank() &&
+                Triple(bean.javaClass, bean.peerPublicKey, bean.serverAddress!!.unwrapIPV6Host() to bean.serverPort) in consolidatedPeers
         }.mapTo(HashSet()) { it.id }
         val converted = unmatched.filter { stored ->
             !stored.isHysteria1() && stored.id !in referenced && selected(stored.displayName()) &&
@@ -1295,18 +1287,7 @@ object RawUpdater : GroupUpdater() {
                                         method = clashCipher(proxy["cipher"] as String)
                                         plugin = ssPlugin.joinToString(";")
                                         name = proxy["name"]?.toString()
-                                        mux?.let {
-                                            enableMux = true
-                                            muxType = it.protocol
-                                            muxPadding = it.padding
-                                            muxMode = if (it.limitsConnections) 1 else 0
-                                            it.maxStreams?.let { value -> muxConcurrency = value }
-                                            it.maxConnections?.let { value -> muxMaxConnections = value }
-                                            it.minStreams?.let { value -> muxMinStreams = value }
-                                            muxBrutal = it.brutalUpMbps != null
-                                            it.brutalUpMbps?.let { value -> muxBrutalUpMbps = value }
-                                            it.brutalDownMbps?.let { value -> muxBrutalDownMbps = value }
-                                        }
+                                        mux?.let { applyClashMux(it) }
                                     },
                                 )
                             }
@@ -1551,18 +1532,7 @@ object RawUpdater : GroupUpdater() {
                                             (opt.value as? Map<String, Any?>)?.also { parseClashXhttpOptions(bean, it) }
                                         }
 
-                                        "smux" -> (opt.value as? Map<*, *>)?.let { parseClashMux(it) }?.let {
-                                            bean.enableMux = true
-                                            bean.muxType = it.protocol
-                                            bean.muxPadding = it.padding
-                                            bean.muxMode = if (it.limitsConnections) 1 else 0
-                                            it.maxStreams?.let { value -> bean.muxConcurrency = value }
-                                            it.maxConnections?.let { value -> bean.muxMaxConnections = value }
-                                            it.minStreams?.let { value -> bean.muxMinStreams = value }
-                                            bean.muxBrutal = it.brutalUpMbps != null
-                                            it.brutalUpMbps?.let { value -> bean.muxBrutalUpMbps = value }
-                                            it.brutalDownMbps?.let { value -> bean.muxBrutalDownMbps = value }
-                                        }
+                                        "smux" -> (opt.value as? Map<*, *>)?.let { parseClashMux(it) }?.let { bean.applyClashMux(it) }
                                     }
                                 }
                                 proxies.add(bean)
@@ -1969,7 +1939,11 @@ object RawUpdater : GroupUpdater() {
         val ini = IniConfig.parse(conf)
         val iface = ini["Interface"] ?: error("Missing 'Interface' section")
         val parsed = WireGuardConf(iface, ini.getAll("Peer") ?: error("Missing 'Peer' sections"))
-        val bean = if (isAmneziaWGConf(iface)) parseAmneziaWG(iface, parsed) else parseWireGuard(parsed)
+        val bean = if (isAmneziaWGConf(iface)) {
+            AmneziaWGBean().readConf(parsed).apply { readObfuscation { iface[it] } }
+        } else {
+            WireGuardBean().readConf(parsed)
+        }
         val remark = conf.lines().zipWithNext().singleOrNull { (_, section) -> section.trim().equals("[Peer]", ignoreCase = true) }
             ?.first?.takeIf { it.trimStart().startsWith("#") }?.trimStart('#', ' ')?.trim()
         if (!remark.isNullOrEmpty()) bean.name = remark
@@ -2035,7 +2009,7 @@ object RawUpdater : GroupUpdater() {
         val keepalive: Int,
     )
 
-    private fun parseWireGuard(conf: WireGuardConf) = WireGuardBean().applyDefaultValues().apply {
+    private fun <T : BaseWireGuardBean> T.readConf(conf: WireGuardConf): T = applyDefaultValues().apply {
         localAddress = conf.localAddress
         privateKey = conf.privateKey
         conf.mtu?.let { mtu = it }
@@ -2100,23 +2074,6 @@ object RawUpdater : GroupUpdater() {
         "on", "true", "1" -> true
         else -> error("Invalid switch value")
     }
-
-    private fun parseAmneziaWG(iface: IniConfig.Section, conf: WireGuardConf) = AmneziaWGBean().applyDefaultValues().apply {
-        localAddress = conf.localAddress
-        privateKey = conf.privateKey
-        conf.mtu?.let { mtu = it }
-        serverAddress = conf.server
-        serverPort = conf.port
-        peerPublicKey = conf.publicKey
-        peerPreSharedKey = conf.preSharedKey
-        allowedIPs = conf.allowedIPs
-        persistentKeepalive = conf.keepalive
-        extraPeers = conf.extraPeers
-        serverPeerPosition = conf.serverPeerPosition
-        importedDnsServers = conf.dns.first.joinToString("\n")
-        importedDnsDomains = conf.dns.second.joinToString("\n")
-        readObfuscation { iface[it] }
-    }.applyDefaultValues()
 
     /** The obfuscation parameters, read by their .conf key names. */
     private fun AmneziaWGBean.readObfuscation(value: (String) -> String?) {
@@ -2303,6 +2260,19 @@ object RawUpdater : GroupUpdater() {
             }
         }
         return ClashMux(protocol, clashBoolean(options["padding"] ?: false), maxStreams == null && (maxConnections != null || minStreams != null), maxStreams, maxConnections, minStreams, up, down)
+    }
+
+    private fun MuxBean.applyClashMux(mux: ClashMux) {
+        enableMux = true
+        muxType = mux.protocol
+        muxPadding = mux.padding
+        muxMode = if (mux.limitsConnections) 1 else 0
+        mux.maxStreams?.let { muxConcurrency = it }
+        mux.maxConnections?.let { muxMaxConnections = it }
+        mux.minStreams?.let { muxMinStreams = it }
+        muxBrutal = mux.brutalUpMbps != null
+        mux.brutalUpMbps?.let { muxBrutalUpMbps = it }
+        mux.brutalDownMbps?.let { muxBrutalDownMbps = it }
     }
 
     /** A bandwidth in Mbps: a number, or "N", "N Mbps" or "N Gbps". */

@@ -171,78 +171,39 @@ internal fun wireGuardPeerSection(
     }
 }
 
-/** The settings WireGuard and AmneziaWG profiles share. */
-internal class WireGuardSettings(
-    val name: String,
-    val server: String,
-    val port: Int,
-    val publicKey: String,
-    val preSharedKey: String,
-    val reserved: String,
-    val allowedIPs: String,
-    val keepalive: Int,
-    val extraPeers: String,
-    val importedDnsServers: String,
-    val importedDnsDomains: String,
-    val dnsMode: Int,
-    val customDnsServers: String,
-    val customDnsDomains: String,
-    val serverPeerPosition: Int,
-) {
-    // Blank overrides follow the imported values.
-    val dnsServers get() = customDnsServers.ifBlank { importedDnsServers }
-    val dnsDomains get() = customDnsDomains.ifBlank { importedDnsDomains }
-}
-
-internal fun AbstractBean.wireGuardSettings(): WireGuardSettings? = when (this) {
-    is WireGuardBean -> WireGuardSettings(
-        displayName(), serverAddress!!, serverPort!!, peerPublicKey!!, peerPreSharedKey!!, reserved!!,
-        allowedIPs!!, persistentKeepalive!!, extraPeers!!, importedDnsServers!!, importedDnsDomains!!,
-        dnsMode!!, customDnsServers!!, customDnsDomains!!, serverPeerPosition!!,
-    )
-
-    is AmneziaWGBean -> WireGuardSettings(
-        displayName(), serverAddress!!, serverPort!!, peerPublicKey!!, peerPreSharedKey!!, reserved!!,
-        allowedIPs!!, persistentKeepalive!!, extraPeers!!, importedDnsServers!!, importedDnsDomains!!,
-        dnsMode!!, customDnsServers!!, customDnsDomains!!, serverPeerPosition!!,
-    )
-
-    else -> null
-}
-
 private fun string(id: Int, vararg args: Any) = NekoBox.application.getString(id, *args)
 
-private fun WireGuardSettings.extraSections(): List<IniConfig.Section> {
-    if (extraPeers.isBlank()) return emptyList()
-    val ini = IniConfig.parse(extraPeers)
+private fun BaseWireGuardBean.extraSections(): List<IniConfig.Section> {
+    if (extraPeers!!.isBlank()) return emptyList()
+    val ini = IniConfig.parse(extraPeers!!)
     // Text outside a [Peer] section would otherwise drop out without a word.
     require(!ini.hasUnrecognizedLines && ini.sectionNames().all { it.equals("Peer", ignoreCase = true) }) {
-        string(R.string.wireguard_invalid_extra_peers, name)
+        string(R.string.wireguard_invalid_extra_peers, displayName())
     }
-    return ini.getAll("Peer") ?: throw IllegalArgumentException(string(R.string.wireguard_invalid_extra_peers, name))
+    return ini.getAll("Peer") ?: throw IllegalArgumentException(string(R.string.wireguard_invalid_extra_peers, displayName()))
 }
 
-private fun WireGuardSettings.serverPeer(number: Int) = SingBoxOptions.WireGuardPeer().apply {
-    server = this@serverPeer.server
-    server_port = port
-    public_key = publicKey
-    pre_shared_key = preSharedKey
-    allowed_ips = if (this@serverPeer.allowedIPs.isBlank()) {
+private fun BaseWireGuardBean.serverPeer(number: Int) = SingBoxOptions.WireGuardPeer().apply {
+    server = serverAddress
+    server_port = serverPort
+    public_key = peerPublicKey
+    pre_shared_key = peerPreSharedKey
+    allowed_ips = if (allowedIPs!!.isBlank()) {
         fullTunnel
     } else {
-        parseAllowedIPs(listOf(this@serverPeer.allowedIPs))?.takeIf { it.isNotEmpty() }
-            ?: throw IllegalArgumentException(string(R.string.wireguard_invalid_allowed_ips, name, number))
+        parseAllowedIPs(listOf(allowedIPs!!))?.takeIf { it.isNotEmpty() }
+            ?: throw IllegalArgumentException(string(R.string.wireguard_invalid_allowed_ips, displayName(), number))
     }
-    require(keepalive in 0..65535) { string(R.string.wireguard_invalid_keepalive, name) }
-    persistent_keepalive_interval = keepalive.takeIf { it > 0 }
-    if (this@serverPeer.reserved.isNotBlank()) {
-        reserved = normalizeReserved(this@serverPeer.reserved)
-            ?: throw IllegalArgumentException(string(R.string.wireguard_invalid_peer, name, number))
+    require(persistentKeepalive in 0..65535) { string(R.string.wireguard_invalid_keepalive, displayName()) }
+    persistent_keepalive_interval = persistentKeepalive?.takeIf { it > 0 }
+    if (this@serverPeer.reserved!!.isNotBlank()) {
+        reserved = normalizeReserved(this@serverPeer.reserved!!)
+            ?: throw IllegalArgumentException(string(R.string.wireguard_invalid_peer, displayName(), number))
     }
 }
 
-private fun WireGuardSettings.extraPeer(section: IniConfig.Section, number: Int) = SingBoxOptions.WireGuardPeer().apply {
-    val invalid = { IllegalArgumentException(string(R.string.wireguard_invalid_peer, name, number)) }
+private fun BaseWireGuardBean.extraPeer(section: IniConfig.Section, number: Int) = SingBoxOptions.WireGuardPeer().apply {
+    val invalid = { IllegalArgumentException(string(R.string.wireguard_invalid_peer, displayName(), number)) }
     public_key = section["PublicKey"]?.takeIf { it.isNotBlank() } ?: throw invalid()
     pre_shared_key = section["PresharedKey"]?.takeIf { it.isNotBlank() }
     section["Endpoint"]?.let { value ->
@@ -251,34 +212,35 @@ private fun WireGuardSettings.extraPeer(section: IniConfig.Section, number: Int)
         server_port = port
     }
     allowed_ips = parseAllowedIPs(section.getAll("AllowedIPs").orEmpty())
-        ?.also { require(it.isNotEmpty()) { string(R.string.wireguard_peer_without_allowed_ips, name, number) } }
-        ?: throw IllegalArgumentException(string(R.string.wireguard_invalid_allowed_ips, name, number))
+        ?.also { require(it.isNotEmpty()) { string(R.string.wireguard_peer_without_allowed_ips, displayName(), number) } }
+        ?: throw IllegalArgumentException(string(R.string.wireguard_invalid_allowed_ips, displayName(), number))
     persistent_keepalive_interval = section["PersistentKeepalive"]?.let { parseKeepalive(it) ?: throw invalid() }?.takeIf { it > 0 }
     section["Reserved"]?.let { reserved = normalizeReserved(it) ?: throw invalid() }
 }
 
 /**
  * Every peer in configuration order: the additional peers keep their order, and the server peer
- * sits after the first [WireGuardSettings.serverPeerPosition] of them. Peer numbers in errors
+ * sits after the first [BaseWireGuardBean.serverPeerPosition] of them. Peer numbers in errors
  * count in this order, from 1.
  */
-internal fun WireGuardSettings.orderedPeers(): List<SingBoxOptions.WireGuardPeer> {
+internal fun BaseWireGuardBean.orderedPeers(): List<SingBoxOptions.WireGuardPeer> {
     val sections = extraSections()
-    require(serverPeerPosition in 0..sections.size) {
-        string(R.string.wireguard_invalid_server_peer_position, name, sections.size)
+    val position = serverPeerPosition!!
+    require(position in 0..sections.size) {
+        string(R.string.wireguard_invalid_server_peer_position, displayName(), sections.size)
     }
     val extras = sections.mapIndexed { index, section ->
-        extraPeer(section, if (index < serverPeerPosition) index + 1 else index + 2)
+        extraPeer(section, if (index < position) index + 1 else index + 2)
     }
-    return extras.take(serverPeerPosition) + serverPeer(serverPeerPosition + 1) + extras.drop(serverPeerPosition)
+    return extras.take(position) + serverPeer(position + 1) + extras.drop(position)
 }
 
 /**
  * The peers list, or null while the profile uses none of AllowedIPs, keepalive, further peers or
  * a peer position: such profiles keep the single-peer options they always generated.
  */
-internal fun WireGuardSettings.buildPeers(): List<SingBoxOptions.WireGuardPeer>? {
-    if (allowedIPs.isBlank() && keepalive == 0 && extraPeers.isBlank() && serverPeerPosition == 0) return null
+internal fun BaseWireGuardBean.buildPeers(): List<SingBoxOptions.WireGuardPeer>? {
+    if (allowedIPs!!.isBlank() && persistentKeepalive == 0 && extraPeers!!.isBlank() && serverPeerPosition == 0) return null
     return orderedPeers()
 }
 
@@ -287,16 +249,16 @@ internal fun WireGuardSettings.buildPeers(): List<SingBoxOptions.WireGuardPeer>?
  * editor and the config builder all call it, so no path keeps or runs what another refuses.
  */
 internal fun AbstractBean.checkWireGuardLimits() {
-    val settings = wireGuardSettings() ?: return
-    val name = settings.name
+    if (this !is BaseWireGuardBean) return
+    val name = displayName()
     require(KryoConverters.serialize(this).size <= MAX_WIREGUARD_PROFILE_BYTES) { string(R.string.wireguard_too_large, name) }
-    val peers = settings.orderedPeers()
+    val peers = orderedPeers()
     require(peers.size <= MAX_WIREGUARD_PEERS) { string(R.string.wireguard_too_many_peers, name, MAX_WIREGUARD_PEERS) }
     require(peers.sumOf { it.allowed_ips.orEmpty().size } <= MAX_WIREGUARD_ALLOWED_IPS) {
         string(R.string.wireguard_too_many_allowed_ips, name, MAX_WIREGUARD_ALLOWED_IPS)
     }
-    for (list in listOf(settings.importedDnsServers, settings.importedDnsDomains, settings.customDnsServers, settings.customDnsDomains)) {
-        require(list.listByLineOrComma().size <= MAX_WIREGUARD_DNS_ENTRIES) {
+    for (list in listOf(importedDnsServers, importedDnsDomains, customDnsServers, customDnsDomains)) {
+        require(list!!.listByLineOrComma().size <= MAX_WIREGUARD_DNS_ENTRIES) {
             string(R.string.wireguard_too_many_dns_entries, name, MAX_WIREGUARD_DNS_ENTRIES)
         }
     }
@@ -362,12 +324,12 @@ internal class WireGuardProfileDns(
  * a silent detour around it.
  */
 internal fun AbstractBean.wireGuardProfileDns(profileId: Long, tag: String): WireGuardProfileDns? {
-    val settings = wireGuardSettings() ?: return null
-    if (settings.dnsMode == WireGuardDnsMode.APP) return null
-    val name = settings.name
-    val servers = settings.dnsServers.listByLineOrComma()
+    if (this !is BaseWireGuardBean || dnsMode == WireGuardDnsMode.APP) return null
+    val name = displayName()
+    // Blank overrides follow the imported values.
+    val servers = customDnsServers!!.ifBlank { importedDnsServers!! }.listByLineOrComma()
     require(servers.isNotEmpty()) { string(R.string.wireguard_dns_missing, name) }
-    val allowed = settings.orderedPeers().flatMap { it.allowed_ips.orEmpty() }
+    val allowed = orderedPeers().flatMap { it.allowed_ips.orEmpty() }
     for (server in servers) {
         // The address may carry a DoH path or query; errors name the profile, never the address.
         val host = dnsServerHost(server) ?: throw IllegalArgumentException(string(R.string.wireguard_dns_invalid, name))
@@ -375,14 +337,14 @@ internal fun AbstractBean.wireGuardProfileDns(profileId: Long, tag: String): Wir
             require(allowed.any { prefixContains(it, host) }) { string(R.string.wireguard_dns_outside, name, host) }
         }
     }
-    val domains = if (settings.dnsMode == WireGuardDnsMode.DOMAINS) {
-        settings.dnsDomains.listByLineOrComma().map {
+    val domains = if (dnsMode == WireGuardDnsMode.DOMAINS) {
+        customDnsDomains!!.ifBlank { importedDnsDomains!! }.listByLineOrComma().map {
             parseHostsDomain(it.removePrefix(".")) ?: throw IllegalArgumentException(string(R.string.wireguard_dns_invalid_domain, name))
         }.distinct().also { require(it.isNotEmpty()) { string(R.string.wireguard_dns_domains_missing, name) } }
     } else {
         emptyList()
     }
-    return WireGuardProfileDns(profileId, name, tag, settings.dnsMode, servers.first(), domains)
+    return WireGuardProfileDns(profileId, name, tag, dnsMode!!, servers.first(), domains)
 }
 
 fun buildSingBoxOutboundWireguardBean(bean: WireGuardBean): SingBoxOptions.Outbound_WireGuardOptions = SingBoxOptions.Outbound_WireGuardOptions().apply {
@@ -393,7 +355,7 @@ fun buildSingBoxOutboundWireguardBean(bean: WireGuardBean): SingBoxOptions.Outbo
     local_address = bean.localAddress!!.listByLineOrComma()
     private_key = bean.privateKey
     mtu = bean.mtu
-    peers = bean.wireGuardSettings()!!.buildPeers()
+    peers = bean.buildPeers()
     if (peers == null) {
         server = bean.serverAddress
         server_port = bean.serverPort
