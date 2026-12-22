@@ -127,7 +127,7 @@ class ConnectionCheckActivity : ThemedActivity() {
     private fun Page() {
         val secondary = MaterialTheme.colorScheme.onSurfaceVariant
         // Waits by its ramen, runs while the check runs. The button says the same in words.
-        CheckCatView(pose)
+        CheckCatView(pose, Modifier.padding(bottom = 8.dp))
         shown?.let { PathLabel(it.label, it.icon) }
         Text(stringResource(R.string.connection_check_note), Modifier.padding(top = 8.dp), secondary, style = MaterialTheme.typography.bodyMedium)
         CheckButton(running, stringResource(buttonLabel), R.drawable.ic_security, ::start, Modifier.padding(top = 20.dp))

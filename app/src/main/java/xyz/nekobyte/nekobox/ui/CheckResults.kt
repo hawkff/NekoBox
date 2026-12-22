@@ -133,7 +133,7 @@ fun Reveal(order: Int, content: @Composable () -> Unit) {
 
 /** The cat of the network checks, in [pose]; TalkBack passes it by, as the button says the same in words. */
 @Composable
-fun CheckCatView(pose: CheckCat.Pose, modifier: Modifier = Modifier.padding(bottom = 8.dp)) {
+fun CheckCatView(pose: CheckCat.Pose, modifier: Modifier = Modifier) {
     var showing by remember { mutableStateOf(true) }
     AndroidView(
         { CheckCat(it).apply { importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO } },

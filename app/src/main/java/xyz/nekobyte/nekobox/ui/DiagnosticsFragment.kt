@@ -45,11 +45,11 @@ class DiagnosticsFragment : ComposeToolbarFragment() {
     }
 }
 
-/** [blocked] leads; then the diagnostics, one row each: a tap opens a test's screen with [onOpen], or the connections or the logs with [onShow]. */
+/** [content] leads; then the diagnostics, one row each: a tap opens a test's screen with [onOpen], or the connections or the logs with [onShow]. */
 @Composable
-fun DiagnosticsHub(padding: PaddingValues, onOpen: (Class<out Activity>) -> Unit, onShow: (Destination) -> Unit, blocked: @Composable () -> Unit = {}) {
+fun DiagnosticsHub(padding: PaddingValues, onOpen: (Class<out Activity>) -> Unit, onShow: (Destination) -> Unit, content: @Composable () -> Unit = {}) {
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(padding).padding(vertical = 8.dp).testTag(DIAGNOSTICS_HUB)) {
-        blocked()
+        content()
         Tool(R.string.connection_check, R.string.connection_check_summary, R.drawable.ic_security) { onOpen(ConnectionCheckActivity::class.java) }
         Tool(R.string.stun_test, R.string.stun_test_summary, R.drawable.ic_nat) { onOpen(StunActivity::class.java) }
         Tool(R.string.menu_connections, R.string.diagnostics_connections_summary, R.drawable.ic_swap_horiz) { onShow(Destination.Connections) }

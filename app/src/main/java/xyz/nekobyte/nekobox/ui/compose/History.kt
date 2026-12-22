@@ -101,14 +101,14 @@ internal fun HistoryTabs(labels: List<Int>, selected: Int, onSelect: (Int) -> Un
     }
 }
 
-/** One app, domain, address or reason with its [count], a bar as long as its share of the [most] any of them has. */
+/** One app, domain, address or reason with its [count], a bar as long as its share of the [most] any of them has, after its icon ([content]). */
 @Composable
-internal fun HistoryGroupRow(label: String, count: Int, most: Int, onClick: () -> Unit, modifier: Modifier = Modifier, icon: @Composable () -> Unit) {
+internal fun HistoryGroupRow(label: String, count: Int, most: Int, onClick: () -> Unit, modifier: Modifier = Modifier, content: @Composable () -> Unit) {
     val colors = horizonColors()
     val track = MaterialTheme.colorScheme.outlineVariant
     val share = animateFloatAsState(count / most.coerceAtLeast(1).toFloat(), tween(420, easing = EaseOutExpo), label = "share")
     Row(modifier.fillMaxWidth().clickable(onClick = onClick).heightIn(min = 64.dp).padding(horizontal = 16.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
-        icon()
+        content()
         Column(Modifier.weight(1f).padding(start = 16.dp)) {
             Row {
                 Text(label, Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
@@ -125,9 +125,9 @@ internal fun HistoryGroupRow(label: String, count: Int, most: Int, onClick: () -
     }
 }
 
-/** One saved entry: what it was for, what happened to it ([outcome] in [tone]) and when; a tap opens [details]. */
+/** One saved entry: what it was for, what happened to it ([outcome] in [tone]) and when; a tap opens [content]. */
 @Composable
-internal fun HistoryRow(title: String, outcome: String, tone: Color, note: String, icon: Int, modifier: Modifier = Modifier, details: @Composable ColumnScope.() -> Unit) {
+internal fun HistoryRow(title: String, outcome: String, tone: Color, note: String, icon: Int, modifier: Modifier = Modifier, content: @Composable ColumnScope.() -> Unit) {
     var expanded by remember { mutableStateOf(false) }
     val status = stringResource(if (expanded) R.string.group_expanded else R.string.group_collapsed)
     val action = stringResource(if (expanded) R.string.section_collapse else R.string.section_expand)
@@ -144,7 +144,7 @@ internal fun HistoryRow(title: String, outcome: String, tone: Color, note: Strin
                 expanded,
                 enter = expandVertically(tween(250, easing = EaseOutExpo)) + fadeIn(tween(200, 50)),
                 exit = fadeOut(tween(100, easing = EaseInExpo)) + shrinkVertically(tween(250, easing = EaseOutExpo)),
-            ) { Column(Modifier.padding(top = 6.dp), content = details) }
+            ) { Column(Modifier.padding(top = 6.dp), content = content) }
         }
         Icon(painterResource(R.drawable.ic_expand_more), null, Modifier.padding(start = 8.dp).graphicsLayer { rotationZ = turn.value }, MaterialTheme.colorScheme.onSurfaceVariant)
     }

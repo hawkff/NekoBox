@@ -102,6 +102,7 @@ class StunActivity : ThemedActivity() {
                 is NatTest.State.Done -> if (state.result.problem.isEmpty() && type(state.result) != NatBehavior.Type.UNKNOWN) CheckCat.Pose.CONTENT else CheckCat.Pose.ALERT
                 is NatTest.State.Failed -> CheckCat.Pose.ALERT
             },
+            Modifier.padding(bottom = 8.dp),
         )
         // This app stays inside the VPN, so its UDP takes the path other apps take; the local proxy carries none of it.
         Row(verticalAlignment = Alignment.CenterVertically) {
