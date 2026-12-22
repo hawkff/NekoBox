@@ -21,7 +21,9 @@ import (
 	"time"
 
 	"github.com/cloudflare/odoh-go"
+	"github.com/sagernet/sing-box/adapter"
 	"github.com/sagernet/sing-box/option"
+	"github.com/sagernet/sing/service"
 
 	mDNS "github.com/miekg/dns"
 )
@@ -57,6 +59,7 @@ type odohFixture struct {
 	relayed       atomic.Int32
 	targetQueries atomic.Int32
 	rejectNext    atomic.Bool
+	holdFirstKey  chan struct{} // closed by the first key request, which then gets no answer
 	relay, target *httptest.Server
 	certificate   string
 }
@@ -72,7 +75,11 @@ func newODoHFixture(t *testing.T) *odohFixture {
 	f.certificate = certificate
 	f.target = httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method == http.MethodGet && r.URL.Path == odohConfigPath && r.TLS.ServerName == "target.example" {
-			f.keyFetches.Add(1)
+			if f.keyFetches.Add(1) == 1 && f.holdFirstKey != nil {
+				close(f.holdFirstKey)
+				<-r.Context().Done()
+				return
+			}
 			_, _ = w.Write(odoh.CreateObliviousDoHConfigs([]odoh.ObliviousDoHConfig{f.keys.Config}).Marshal())
 			return
 		}
@@ -190,6 +197,34 @@ func TestODoHKeyWaitFollowsCancellation(t *testing.T) {
 	close(pending.ready)
 	if _, err := transport.targetKey(t.Context()); err != errODoHKey {
 		t.Fatal("canceling one waiter discarded the shared result", err)
+	}
+}
+
+// The query that fetches the key is canceled; another one that waits for it still gets the key.
+func TestODoHKeyWaitOutlivesTheQueryThatFetchesIt(t *testing.T) {
+	t.Chdir(t.TempDir())
+	f := newODoHFixture(t)
+	f.holdFirstKey = make(chan struct{})
+	instance := startedCore(t, f.settings())
+	server, _ := service.FromContext[adapter.DNSTransportManager](instance.ctx).Transport("encrypted")
+	transport := server.(*odohTransport)
+	first, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	canceled, answered := make(chan error, 1), make(chan error, 1)
+	fetch := func(ctx context.Context, done chan<- error) {
+		_, err := transport.targetKey(ctx)
+		done <- err
+	}
+	go fetch(first, canceled)
+	<-f.holdFirstKey
+	go fetch(t.Context(), answered)
+	time.Sleep(100 * time.Millisecond) // until the second one waits
+	cancel()
+	if err := <-canceled; err == nil {
+		t.Fatal("the canceled query got a key")
+	}
+	if err := <-answered; err != nil {
+		t.Fatal("the waiting query failed with the canceled one:", err)
 	}
 }
 

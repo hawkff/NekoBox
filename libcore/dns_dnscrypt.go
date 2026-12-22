@@ -22,6 +22,7 @@ import (
 	"github.com/sagernet/sing-box/dns"
 	"github.com/sagernet/sing-box/log"
 	"github.com/sagernet/sing-box/option"
+	"github.com/sagernet/sing/common/buf"
 	E "github.com/sagernet/sing/common/exceptions"
 	M "github.com/sagernet/sing/common/metadata"
 	N "github.com/sagernet/sing/common/network"
@@ -67,6 +68,8 @@ type dnsCryptFetch struct {
 	ready   chan struct{}
 	session *dnsCryptSession
 	err     error
+	// The query that ran the fetch gave up, which says nothing about the server.
+	abandoned bool
 }
 
 type dnsCryptSession struct {
@@ -167,23 +170,31 @@ func (t *dnsCryptTransport) Exchange(ctx context.Context, message *mDNS.Msg) (*m
 // Share a certificate fetch without holding up network changes or canceled queries.
 func (t *dnsCryptTransport) currentSession(ctx context.Context) (*dnsCryptSession, error) {
 	t.access.Lock()
-	if session := t.session; session != nil && session.cert.VerifyDate() {
-		t.access.Unlock()
-		return session, nil
-	}
-	if pending := t.fetch; pending != nil {
+	for {
+		if session := t.session; session != nil && session.cert.VerifyDate() {
+			t.access.Unlock()
+			return session, nil
+		}
+		pending := t.fetch
+		if pending == nil {
+			break
+		}
 		t.access.Unlock()
 		select {
 		case <-ctx.Done():
 			return nil, ctx.Err()
 		case <-pending.ready:
-			return pending.session, pending.err
+			if !pending.abandoned {
+				return pending.session, pending.err
+			}
 		}
+		t.access.Lock()
 	}
 	pending := &dnsCryptFetch{ready: make(chan struct{})}
 	t.fetch = pending
 	t.access.Unlock()
 	pending.session, pending.err = t.openSession(ctx)
+	pending.abandoned = pending.err != nil && ctx.Err() != nil
 	t.access.Lock()
 	if t.fetch == pending {
 		t.session = pending.session
@@ -350,12 +361,13 @@ func (t *dnsCryptTransport) roundTrip(ctx context.Context, network string, paylo
 	if _, err = conn.Write(payload); err != nil {
 		return nil, err
 	}
-	buffer := make([]byte, dnsCryptMaxPayload)
+	buffer := buf.Get(dnsCryptMaxPayload)
+	defer buf.Put(buffer)
 	n, err := conn.Read(buffer)
 	if err != nil {
 		return nil, err
 	}
-	return buffer[:n], nil
+	return bytes.Clone(buffer[:n]), nil
 }
 
 func dnsCryptTCPRoundTrip(conn net.Conn, payload []byte) ([]byte, error) {
