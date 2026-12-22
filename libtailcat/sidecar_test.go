@@ -368,6 +368,33 @@ func TestUDPOverTCPPerDatagram(t *testing.T) {
 	}
 }
 
+// A destination that fails to open is not tried again for each datagram: every try holds up the other flows.
+func TestUDPOverTCPRemembersAFailedDestination(t *testing.T) {
+	var lookups atomic.Int32
+	lookup := func(ctx context.Context, name string) (netip.Addr, error) {
+		lookups.Add(1)
+		return testNames(ctx, name)
+	}
+	path := startSidecar(t, &sidecar{tunnel: &fakeTunnel{udpTarget: echoUDP(t)}, exitNode: true, lookup: lookup})
+	conn, reader := uotStream(t, path, false, "0.0.0.0", 0)
+	for range 3 {
+		conn.Write(uotFrame(false, "missing.example", 9, []byte("dropped")))
+	}
+	conn.Write(uotFrame(false, "192.0.2.1", 7, []byte("kept")))
+	if host, _, payload := readUoT(t, reader, false); host != "192.0.2.1" || string(payload) != "echo:kept" {
+		t.Fatalf("reply from %s %q", host, payload)
+	}
+	if lookups.Load() != 1 {
+		t.Fatalf("looked the failed name up %d times", lookups.Load())
+	}
+	// Another port is another destination.
+	conn.Write(uotFrame(false, "missing.example", 10, []byte("dropped")))
+	conn.Write(uotFrame(false, "192.0.2.1", 7, []byte("again")))
+	if _, _, payload := readUoT(t, reader, false); string(payload) != "echo:again" || lookups.Load() != 2 {
+		t.Fatalf("%q after %d lookups", payload, lookups.Load())
+	}
+}
+
 // bigThenSmallUDP answers every datagram with one over the payload limit, then "small".
 func bigThenSmallUDP(t *testing.T) string {
 	t.Helper()
