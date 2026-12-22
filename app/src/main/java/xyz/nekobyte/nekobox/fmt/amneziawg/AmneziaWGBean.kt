@@ -9,12 +9,10 @@
 
 package xyz.nekobyte.nekobox.fmt.amneziawg
 
-import android.os.Parcelable
 import com.esotericsoftware.kryo.io.ByteBufferInput
 import com.esotericsoftware.kryo.io.ByteBufferOutput
 import xyz.nekobyte.nekobox.fmt.AbstractBean
 import xyz.nekobyte.nekobox.fmt.KryoConverters
-import xyz.nekobyte.nekobox.fmt.Serializable
 import xyz.nekobyte.nekobox.fmt.wireguard.WireGuardDnsMode
 
 class AmneziaWGBean : AbstractBean() {
@@ -317,12 +315,4 @@ class AmneziaWGBean : AbstractBean() {
     override fun canTCPing(): Boolean = false
 
     override fun clone(): AmneziaWGBean = KryoConverters.deserialize(AmneziaWGBean(), KryoConverters.serialize(this))
-
-    companion object {
-        @JvmField
-        val CREATOR: Parcelable.Creator<AmneziaWGBean> = object : Serializable.CREATOR<AmneziaWGBean>() {
-            override fun newInstance() = AmneziaWGBean()
-            override fun newArray(size: Int): Array<AmneziaWGBean?> = arrayOfNulls(size)
-        }
-    }
 }

@@ -1,11 +1,9 @@
 package xyz.nekobyte.nekobox.fmt.naive
 
-import android.os.Parcelable
 import com.esotericsoftware.kryo.io.ByteBufferInput
 import com.esotericsoftware.kryo.io.ByteBufferOutput
 import xyz.nekobyte.nekobox.fmt.AbstractBean
 import xyz.nekobyte.nekobox.fmt.KryoConverters
-import xyz.nekobyte.nekobox.fmt.Serializable
 
 class NaiveBean : AbstractBean() {
     @JvmField
@@ -78,12 +76,4 @@ class NaiveBean : AbstractBean() {
     }
 
     override fun clone(): NaiveBean = KryoConverters.deserialize(NaiveBean(), KryoConverters.serialize(this))
-
-    companion object {
-        @JvmField
-        val CREATOR: Parcelable.Creator<NaiveBean> = object : Serializable.CREATOR<NaiveBean>() {
-            override fun newInstance() = NaiveBean()
-            override fun newArray(size: Int): Array<NaiveBean?> = arrayOfNulls(size)
-        }
-    }
 }

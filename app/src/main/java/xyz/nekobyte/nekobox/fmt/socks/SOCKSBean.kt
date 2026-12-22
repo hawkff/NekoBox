@@ -1,11 +1,9 @@
 package xyz.nekobyte.nekobox.fmt.socks
 
-import android.os.Parcelable
 import com.esotericsoftware.kryo.io.ByteBufferInput
 import com.esotericsoftware.kryo.io.ByteBufferOutput
 import xyz.nekobyte.nekobox.fmt.AbstractBean
 import xyz.nekobyte.nekobox.fmt.KryoConverters
-import xyz.nekobyte.nekobox.fmt.Serializable
 
 class SOCKSBean : AbstractBean() {
     @JvmField
@@ -107,11 +105,5 @@ class SOCKSBean : AbstractBean() {
         const val PROTOCOL_SOCKS4 = 0
         const val PROTOCOL_SOCKS4A = 1
         const val PROTOCOL_SOCKS5 = 2
-
-        @JvmField
-        val CREATOR: Parcelable.Creator<SOCKSBean> = object : Serializable.CREATOR<SOCKSBean>() {
-            override fun newInstance() = SOCKSBean()
-            override fun newArray(size: Int): Array<SOCKSBean?> = arrayOfNulls(size)
-        }
     }
 }

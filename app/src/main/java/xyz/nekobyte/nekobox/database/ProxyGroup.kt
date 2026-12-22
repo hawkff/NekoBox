@@ -6,7 +6,7 @@ import com.esotericsoftware.kryo.io.ByteBufferOutput
 import xyz.nekobyte.nekobox.GroupOrder
 import xyz.nekobyte.nekobox.GroupType
 import xyz.nekobyte.nekobox.R
-import xyz.nekobyte.nekobox.fmt.Serializable
+import xyz.nekobyte.nekobox.fmt.ParcelableRow
 import xyz.nekobyte.nekobox.ktx.app
 import xyz.nekobyte.nekobox.ktx.applyDefaultValues
 
@@ -24,7 +24,7 @@ data class ProxyGroup(
     var landingProxy: Long = -1L,
     // With isSelector: let sing-box urltest pick the member instead of the user.
     @ColumnInfo(defaultValue = "0") var autoSelect: Boolean = false,
-) : Serializable() {
+) : ParcelableRow() {
 
     @Transient
     var export = false
@@ -128,7 +128,7 @@ data class ProxyGroup(
 
     companion object {
         @JvmField
-        val CREATOR = object : Serializable.CREATOR<ProxyGroup>() {
+        val CREATOR = object : ParcelableRow.CREATOR<ProxyGroup>() {
 
             override fun newInstance(): ProxyGroup = ProxyGroup()
 

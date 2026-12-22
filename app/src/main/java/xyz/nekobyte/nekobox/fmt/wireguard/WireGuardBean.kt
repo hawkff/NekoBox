@@ -1,11 +1,9 @@
 package xyz.nekobyte.nekobox.fmt.wireguard
 
-import android.os.Parcelable
 import com.esotericsoftware.kryo.io.ByteBufferInput
 import com.esotericsoftware.kryo.io.ByteBufferOutput
 import xyz.nekobyte.nekobox.fmt.AbstractBean
 import xyz.nekobyte.nekobox.fmt.KryoConverters
-import xyz.nekobyte.nekobox.fmt.Serializable
 
 class WireGuardBean : AbstractBean() {
     @JvmField
@@ -141,12 +139,4 @@ class WireGuardBean : AbstractBean() {
     override fun canTCPing(): Boolean = false
 
     override fun clone(): WireGuardBean = KryoConverters.deserialize(WireGuardBean(), KryoConverters.serialize(this))
-
-    companion object {
-        @JvmField
-        val CREATOR: Parcelable.Creator<WireGuardBean> = object : Serializable.CREATOR<WireGuardBean>() {
-            override fun newInstance() = WireGuardBean()
-            override fun newArray(size: Int): Array<WireGuardBean?> = arrayOfNulls(size)
-        }
-    }
 }

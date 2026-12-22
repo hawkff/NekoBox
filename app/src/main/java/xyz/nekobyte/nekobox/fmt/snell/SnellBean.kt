@@ -1,11 +1,9 @@
 package xyz.nekobyte.nekobox.fmt.snell
 
-import android.os.Parcelable
 import com.esotericsoftware.kryo.io.ByteBufferInput
 import com.esotericsoftware.kryo.io.ByteBufferOutput
 import xyz.nekobyte.nekobox.fmt.AbstractBean
 import xyz.nekobyte.nekobox.fmt.KryoConverters
-import xyz.nekobyte.nekobox.fmt.Serializable
 
 class SnellBean : AbstractBean() {
     @JvmField
@@ -66,12 +64,4 @@ class SnellBean : AbstractBean() {
     override fun displayName(): String = name!!
 
     override fun displayAddress(): String = serverAddress!!
-
-    companion object {
-        @JvmField
-        val CREATOR: Parcelable.Creator<SnellBean> = object : Serializable.CREATOR<SnellBean>() {
-            override fun newInstance() = SnellBean()
-            override fun newArray(size: Int): Array<SnellBean?> = arrayOfNulls(size)
-        }
-    }
 }

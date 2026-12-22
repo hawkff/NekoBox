@@ -1,11 +1,9 @@
 package xyz.nekobyte.nekobox.fmt.shadowsocks
 
-import android.os.Parcelable
 import com.esotericsoftware.kryo.io.ByteBufferInput
 import com.esotericsoftware.kryo.io.ByteBufferOutput
 import xyz.nekobyte.nekobox.fmt.AbstractBean
 import xyz.nekobyte.nekobox.fmt.KryoConverters
-import xyz.nekobyte.nekobox.fmt.Serializable
 
 class ShadowsocksBean : AbstractBean() {
     @JvmField
@@ -116,12 +114,4 @@ class ShadowsocksBean : AbstractBean() {
     }
 
     override fun clone(): ShadowsocksBean = KryoConverters.deserialize(ShadowsocksBean(), KryoConverters.serialize(this))
-
-    companion object {
-        @JvmField
-        val CREATOR: Parcelable.Creator<ShadowsocksBean> = object : Serializable.CREATOR<ShadowsocksBean>() {
-            override fun newInstance() = ShadowsocksBean()
-            override fun newArray(size: Int): Array<ShadowsocksBean?> = arrayOfNulls(size)
-        }
-    }
 }

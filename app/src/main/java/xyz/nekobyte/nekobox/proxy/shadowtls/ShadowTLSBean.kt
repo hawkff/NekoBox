@@ -1,10 +1,8 @@
 package xyz.nekobyte.nekobox.proxy.shadowtls
 
-import android.os.Parcelable
 import com.esotericsoftware.kryo.io.ByteBufferInput
 import com.esotericsoftware.kryo.io.ByteBufferOutput
 import xyz.nekobyte.nekobox.fmt.KryoConverters
-import xyz.nekobyte.nekobox.fmt.Serializable
 import xyz.nekobyte.nekobox.fmt.v2ray.StandardV2RayBean
 
 class ShadowTLSBean : StandardV2RayBean() {
@@ -36,12 +34,4 @@ class ShadowTLSBean : StandardV2RayBean() {
     }
 
     override fun clone(): ShadowTLSBean = KryoConverters.deserialize(ShadowTLSBean(), KryoConverters.serialize(this))
-
-    companion object {
-        @JvmField
-        val CREATOR: Parcelable.Creator<ShadowTLSBean> = object : Serializable.CREATOR<ShadowTLSBean>() {
-            override fun newInstance() = ShadowTLSBean()
-            override fun newArray(size: Int): Array<ShadowTLSBean?> = arrayOfNulls(size)
-        }
-    }
 }

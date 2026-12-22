@@ -90,7 +90,7 @@ data class ProxyEntity(
     var tailscaleBean: TailscaleBean? = null,
     var tailcatBean: TailcatBean? = null,
     var archivedData: ByteArray? = null,
-) : Serializable() {
+) : ParcelableRow() {
 
     companion object {
         const val TYPE_SOCKS = 0
@@ -564,6 +564,4 @@ data class ProxyEntity(
         @Query("DELETE FROM proxy_entities")
         fun reset()
     }
-
-    override fun describeContents(): Int = 0
 }

@@ -1,11 +1,9 @@
 package xyz.nekobyte.nekobox.fmt.juicity
 
-import android.os.Parcelable
 import com.esotericsoftware.kryo.io.ByteBufferInput
 import com.esotericsoftware.kryo.io.ByteBufferOutput
 import xyz.nekobyte.nekobox.fmt.AbstractBean
 import xyz.nekobyte.nekobox.fmt.KryoConverters
-import xyz.nekobyte.nekobox.fmt.Serializable
 
 class JuicityBean : AbstractBean() {
     @JvmField
@@ -55,12 +53,4 @@ class JuicityBean : AbstractBean() {
     override fun canTCPing(): Boolean = false
 
     override fun clone(): JuicityBean = KryoConverters.deserialize(JuicityBean(), KryoConverters.serialize(this))
-
-    companion object {
-        @JvmField
-        val CREATOR: Parcelable.Creator<JuicityBean> = object : Serializable.CREATOR<JuicityBean>() {
-            override fun newInstance() = JuicityBean()
-            override fun newArray(size: Int): Array<JuicityBean?> = arrayOfNulls(size)
-        }
-    }
 }
