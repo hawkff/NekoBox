@@ -1368,15 +1368,9 @@ open class ConfigurationFragment @JvmOverloads constructor(
                         Modifier.fillMaxWidth().heightIn(min = 56.dp).clickable {
                             if (picked) return@clickable
                             picked = true
-                            scope.launch {
-                                // The sheet slides away first; a finger that stops it does not take the pick back.
-                                try {
-                                    sheet.hide()
-                                } finally {
-                                    close()
-                                    if (isAdded) action()
-                                }
-                            }
+                            // At once: the sheet slides away meanwhile.
+                            action()
+                            scope.launch { sheet.hide() }.invokeOnCompletion { close() }
                         }.padding(horizontal = 24.dp, vertical = 16.dp),
                         style = MaterialTheme.typography.bodyLarge,
                     )

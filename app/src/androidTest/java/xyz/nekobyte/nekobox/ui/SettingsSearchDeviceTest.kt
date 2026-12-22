@@ -131,10 +131,16 @@ class SettingsSearchDeviceTest {
         openSearch()
         val title = context.getString(R.string.dns_hosts)
         search.performTextInput(title)
+        // Frame by frame: the page's black hole turns longer than the flash lasts, and idling would run past both.
+        compose.mainClock.autoAdvance = false
         compose.onAllNodes(inList(title))[0].performClick()
         val flashing = SemanticsMatcher.expectValue(Highlighted, true) and hasText(title)
-        compose.waitUntil(5_000) { compose.onAllNodes(flashing).fetchSemanticsNodes().isNotEmpty() }
+        compose.waitUntil(5_000) {
+            compose.mainClock.advanceTimeByFrame()
+            compose.onAllNodes(flashing).fetchSemanticsNodes().isNotEmpty()
+        }
         compose.onNode(flashing).assertIsDisplayed()
+        compose.mainClock.autoAdvance = true
         scenario.onActivity {
             assertTrue(it.currentScreen() is DnsFragment)
             assertEquals(listOf(Destination.Home, Destination.Settings, Destination.Dns), it.backStack.toList())
