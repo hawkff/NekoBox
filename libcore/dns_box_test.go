@@ -112,10 +112,6 @@ func (t *successfulLookupTransport) Lookup(ctx *ExchangeContext, network string,
 	return nil
 }
 
-func (t *successfulLookupTransport) Exchange(ctx *ExchangeContext, message []byte) error {
-	return nil
-}
-
 func exchangeLookupResponse(t *testing.T, queryType uint16, result string) *mDNS.Msg {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
