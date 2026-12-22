@@ -7,7 +7,6 @@ import com.esotericsoftware.kryo.io.ByteBufferInput
 import com.esotericsoftware.kryo.io.ByteBufferOutput
 import kotlinx.coroutines.flow.Flow
 import xyz.nekobyte.nekobox.R
-import xyz.nekobyte.nekobox.SingBoxOptions.BrutalOptions
 import xyz.nekobyte.nekobox.SingBoxOptions.MultiplexOptions
 import xyz.nekobyte.nekobox.fmt.*
 import xyz.nekobyte.nekobox.fmt.amneziawg.AmneziaWGBean
@@ -278,78 +277,9 @@ data class ProxyEntity(
     fun needExternal(): Boolean = descriptor()?.needExternal?.invoke(this) ?: false
 
     fun singMux(): MultiplexOptions? = when (type) {
-        TYPE_VMESS -> MultiplexOptions().apply {
-            enabled = vmessBean!!.enableMux
-            padding = vmessBean!!.muxPadding
-            protocol = when (vmessBean!!.muxType) {
-                1 -> "smux"
-                2 -> "yamux"
-                else -> "h2mux"
-            }
-            // muxMode 0: max_streams mode, 1: connections mode
-            if (vmessBean!!.muxMode == 1) {
-                max_connections = vmessBean!!.muxMaxConnections
-                min_streams = vmessBean!!.muxMinStreams
-            } else {
-                max_streams = vmessBean!!.muxConcurrency
-            }
-            if (vmessBean!!.muxBrutal == true) {
-                brutal = BrutalOptions().apply {
-                    enabled = true
-                    up_mbps = vmessBean!!.muxBrutalUpMbps
-                    down_mbps = vmessBean!!.muxBrutalDownMbps
-                }
-            }
-        }
-
-        TYPE_TROJAN -> MultiplexOptions().apply {
-            enabled = trojanBean!!.enableMux
-            padding = trojanBean!!.muxPadding
-            protocol = when (trojanBean!!.muxType) {
-                1 -> "smux"
-                2 -> "yamux"
-                else -> "h2mux"
-            }
-            // muxMode 0: max_streams mode, 1: connections mode
-            if (trojanBean!!.muxMode == 1) {
-                max_connections = trojanBean!!.muxMaxConnections
-                min_streams = trojanBean!!.muxMinStreams
-            } else {
-                max_streams = trojanBean!!.muxConcurrency
-            }
-            if (trojanBean!!.muxBrutal == true) {
-                brutal = BrutalOptions().apply {
-                    enabled = true
-                    up_mbps = trojanBean!!.muxBrutalUpMbps
-                    down_mbps = trojanBean!!.muxBrutalDownMbps
-                }
-            }
-        }
-
-        TYPE_SS -> MultiplexOptions().apply {
-            enabled = ssBean!!.enableMux
-            padding = ssBean!!.muxPadding
-            protocol = when (ssBean!!.muxType) {
-                1 -> "smux"
-                2 -> "yamux"
-                else -> "h2mux"
-            }
-            // muxMode 0: max_streams mode, 1: connections mode
-            if (ssBean!!.muxMode == 1) {
-                max_connections = ssBean!!.muxMaxConnections
-                min_streams = ssBean!!.muxMinStreams
-            } else {
-                max_streams = ssBean!!.muxConcurrency
-            }
-            if (ssBean!!.muxBrutal == true) {
-                brutal = BrutalOptions().apply {
-                    enabled = true
-                    up_mbps = ssBean!!.muxBrutalUpMbps
-                    down_mbps = ssBean!!.muxBrutalDownMbps
-                }
-            }
-        }
-
+        TYPE_VMESS -> vmessBean!!.singMux()
+        TYPE_TROJAN -> trojanBean!!.singMux()
+        TYPE_SS -> ssBean!!.singMux()
         else -> null
     }
 

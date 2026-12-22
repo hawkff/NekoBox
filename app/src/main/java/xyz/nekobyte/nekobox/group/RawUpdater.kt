@@ -25,6 +25,7 @@ import xyz.nekobyte.nekobox.bg.throughRunningProxy
 import xyz.nekobyte.nekobox.database.*
 import xyz.nekobyte.nekobox.fmt.AbstractBean
 import xyz.nekobyte.nekobox.fmt.KryoConverters
+import xyz.nekobyte.nekobox.fmt.MuxBean
 import xyz.nekobyte.nekobox.fmt.amneziawg.AmneziaWGBean
 import xyz.nekobyte.nekobox.fmt.canonicalEchConfig
 import xyz.nekobyte.nekobox.fmt.http.HttpBean
@@ -1286,18 +1287,7 @@ object RawUpdater : GroupUpdater() {
                                         method = clashCipher(proxy["cipher"] as String)
                                         plugin = ssPlugin.joinToString(";")
                                         name = proxy["name"]?.toString()
-                                        mux?.let {
-                                            enableMux = true
-                                            muxType = it.protocol
-                                            muxPadding = it.padding
-                                            muxMode = if (it.limitsConnections) 1 else 0
-                                            it.maxStreams?.let { value -> muxConcurrency = value }
-                                            it.maxConnections?.let { value -> muxMaxConnections = value }
-                                            it.minStreams?.let { value -> muxMinStreams = value }
-                                            muxBrutal = it.brutalUpMbps != null
-                                            it.brutalUpMbps?.let { value -> muxBrutalUpMbps = value }
-                                            it.brutalDownMbps?.let { value -> muxBrutalDownMbps = value }
-                                        }
+                                        mux?.let { applyClashMux(it) }
                                     },
                                 )
                             }
@@ -1542,18 +1532,7 @@ object RawUpdater : GroupUpdater() {
                                             (opt.value as? Map<String, Any?>)?.also { parseClashXhttpOptions(bean, it) }
                                         }
 
-                                        "smux" -> (opt.value as? Map<*, *>)?.let { parseClashMux(it) }?.let {
-                                            bean.enableMux = true
-                                            bean.muxType = it.protocol
-                                            bean.muxPadding = it.padding
-                                            bean.muxMode = if (it.limitsConnections) 1 else 0
-                                            it.maxStreams?.let { value -> bean.muxConcurrency = value }
-                                            it.maxConnections?.let { value -> bean.muxMaxConnections = value }
-                                            it.minStreams?.let { value -> bean.muxMinStreams = value }
-                                            bean.muxBrutal = it.brutalUpMbps != null
-                                            it.brutalUpMbps?.let { value -> bean.muxBrutalUpMbps = value }
-                                            it.brutalDownMbps?.let { value -> bean.muxBrutalDownMbps = value }
-                                        }
+                                        "smux" -> (opt.value as? Map<*, *>)?.let { parseClashMux(it) }?.let { bean.applyClashMux(it) }
                                     }
                                 }
                                 proxies.add(bean)
@@ -2281,6 +2260,19 @@ object RawUpdater : GroupUpdater() {
             }
         }
         return ClashMux(protocol, clashBoolean(options["padding"] ?: false), maxStreams == null && (maxConnections != null || minStreams != null), maxStreams, maxConnections, minStreams, up, down)
+    }
+
+    private fun MuxBean.applyClashMux(mux: ClashMux) {
+        enableMux = true
+        muxType = mux.protocol
+        muxPadding = mux.padding
+        muxMode = if (mux.limitsConnections) 1 else 0
+        mux.maxStreams?.let { muxConcurrency = it }
+        mux.maxConnections?.let { muxMaxConnections = it }
+        mux.minStreams?.let { muxMinStreams = it }
+        muxBrutal = mux.brutalUpMbps != null
+        mux.brutalUpMbps?.let { muxBrutalUpMbps = it }
+        mux.brutalDownMbps?.let { muxBrutalDownMbps = it }
     }
 
     /** A bandwidth in Mbps: a number, or "N", "N Mbps" or "N Gbps". */
