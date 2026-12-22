@@ -145,8 +145,11 @@ class FirewallHistoryTest {
             prune(epoch, now + 10)
             assertEquals(before.drop(1), stamp())
             assertTrue(last.exists())
-            assertEquals(100, prune(epoch, now + 10, collect = true).size)
-            assertFalse(last.exists())
+            append(epoch, listOf(event.copy(domain = "recovered.example")), now)
+            val saved = prune(epoch, now + 10, collect = true)
+            assertEquals(101, saved.size)
+            assertEquals("recovered.example", saved.first().domain)
+            assertEquals(101, saved.map { it.rowId }.toSet().size)
         }
     }
 

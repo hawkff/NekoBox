@@ -14,6 +14,10 @@ class EventHorizonTest {
         assertEquals(35, DayDial.slot(noon, TimeZone.getTimeZone("GMT+05:30")))
         assertEquals(0, DayDial.slot(noon, TimeZone.getTimeZone("GMT+12:00")))
         assertEquals(47, DayDial.slot(noon - 1, TimeZone.getTimeZone("GMT+12:00")))
+        val nepal = TimeZone.getTimeZone("GMT+05:45")
+        assertEquals(35, DayDial.slot(noon, nepal))
+        // 17:30 there.
+        assertEquals(noon - 15 * 60_000L, slotStart(35, noon, nepal).time)
     }
 
     @Test

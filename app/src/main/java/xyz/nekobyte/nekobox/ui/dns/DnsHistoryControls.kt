@@ -48,8 +48,7 @@ internal class DnsActivity {
     /** The open history, over the screen that holds this. */
     @Composable
     fun Screen() {
-        // The totals are here at once; until the names are read too, the history shows that it is loading.
-        inspect?.let { request -> DnsHistoryScreen(snapshot?.takeIf { it.epochId != null || it.hours == null }, request) { inspect = null } }
+        inspect?.let { request -> DnsHistoryScreen(snapshot?.takeIf { it.complete }, request) { inspect = null } }
     }
 }
 

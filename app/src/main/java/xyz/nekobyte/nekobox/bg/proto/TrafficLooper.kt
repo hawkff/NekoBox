@@ -271,10 +271,7 @@ class TrafficLooper(
                 val updater = trafficDatabaseWork {
                     if (trafficUpdater == null) {
                         begin(proxy.config)
-                        trafficUpdater = TrafficUpdater(
-                            box = proxy.box,
-                            items = idMap.values.toList(),
-                        )
+                        trafficUpdater = TrafficUpdater(idMap.values.toList(), proxy.box::queryStats)
                     }
                     if (proxy.config.selectorGroupId >= 0L) followGroupSelection(proxy)
                     trafficUpdater

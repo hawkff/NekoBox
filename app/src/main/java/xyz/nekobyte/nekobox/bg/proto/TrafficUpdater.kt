@@ -1,8 +1,9 @@
 package xyz.nekobyte.nekobox.bg.proto
 
 class TrafficUpdater(
-    private val box: libcore.BoxInstance,
     val items: List<TrafficLooperData>, // contain "bypass"
+    // What the core counted for a tag and direction since it was last asked.
+    private val query: (tag: String, link: String) -> Long,
 ) {
 
     class TrafficLooperData(
@@ -41,22 +42,17 @@ class TrafficUpdater(
         val now = System.currentTimeMillis()
         val interval = now - item.lastUpdate
         item.lastUpdate = now
-        if (interval <= 0) {
-            return item.apply {
-                rxRate = 0
-                txRate = 0
-            }
-        }
 
         // query
-        val tx = box.queryStats(item.tag, "uplink")
-        val rx = box.queryStats(item.tag, "downlink")
+        val tx = query(item.tag, "uplink")
+        val rx = query(item.tag, "downlink")
 
         // add diff
         item.rx += rx
         item.tx += tx
-        item.rxRate = rx * 1000 / interval
-        item.txRate = tx * 1000 / interval
+        // Two rounds can share a millisecond, and the clock can step back: such a round has traffic but no speed.
+        item.rxRate = if (interval > 0) rx * 1000 / interval else 0
+        item.txRate = if (interval > 0) tx * 1000 / interval else 0
 
         // return diff
         return TrafficLooperData(

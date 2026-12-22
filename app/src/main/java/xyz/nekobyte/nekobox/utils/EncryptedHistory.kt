@@ -135,6 +135,19 @@ internal abstract class EncryptedHistory<T : HistoryEntry<T>, E : EncryptedHisto
         return DataInputStream(ByteArrayInputStream(cipher.doFinal(data, 12, data.size - 12))).readRows(number)
     }
 
+    /** Null for a page no one can read any more, which is deleted. Transient I/O errors are left for a retry. */
+    private fun readOrRemove(number: Long, key: SecretKeySpec): List<T>? = try {
+        read(number, key)
+    } catch (_: AEADBadTagException) {
+        // Damaged.
+        page(number).remove()
+        null
+    } catch (_: IllegalArgumentException) {
+        // An authentic page in a format this version cannot read, after a downgrade.
+        page(number).remove()
+        null
+    }
+
     private fun write(number: Long, key: SecretKeySpec, entries: List<T>) {
         val bytes = ByteArrayOutputStream()
         DataOutputStream(bytes).writeRows(entries)
@@ -153,7 +166,9 @@ internal abstract class EncryptedHistory<T : HistoryEntry<T>, E : EncryptedHisto
         val key = key(epoch)
         check(pages.isDirectory || pages.mkdir())
         val numbers = pageNumbers().toMutableList()
-        val tail = numbers.lastOrNull()?.let { read(it, key) }.orEmpty()
+        // A damaged tail must not stop recording: the page before it, if any, takes its place.
+        var tail = emptyList<T>()
+        while (tail.isEmpty() && numbers.isNotEmpty()) tail = readOrRemove(numbers.last(), key) ?: emptyList<T>().also { numbers.removeAt(numbers.lastIndex) }
         // Keep the key with its encrypted row, even when earlier pages expire or the tail is compacted.
         var lastId = tail.lastOrNull()?.rowId ?: 0L
         val fresh = recent.takeLast(LIMIT).map { it.numbered(++lastId) }
@@ -177,17 +192,7 @@ internal abstract class EncryptedHistory<T : HistoryEntry<T>, E : EncryptedHisto
         val key = key(epoch)
         val result = mutableListOf<T>()
         for (number in pageNumbers()) {
-            val rows = try {
-                read(number, key)
-            } catch (_: AEADBadTagException) {
-                // A damaged page must not prevent expiry on the rest. Leave transient I/O errors for retry.
-                page(number).remove()
-                continue
-            } catch (_: IllegalArgumentException) {
-                // An authentic page in a format this version cannot read, after a downgrade.
-                page(number).remove()
-                continue
-            }
+            val rows = readOrRemove(number, key) ?: continue
             val kept = rows.filter { it.time > cutoff && it.time <= now }
             when {
                 kept.isEmpty() -> page(number).remove()

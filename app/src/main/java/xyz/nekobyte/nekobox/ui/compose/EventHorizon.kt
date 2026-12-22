@@ -164,7 +164,7 @@ internal fun horizonColors(): HorizonColors {
 @Composable
 private fun Hole(wake: Any?, colors: HorizonColors, modifier: Modifier = Modifier) {
     val spin = remember { Animatable(0f) }
-    LaunchedEffect(wake) { spin.animateTo(spin.value % 360f + TURN, tween(TURNING, easing = EaseOutExpo)) }
+    LaunchedEffect(wake) { spin.animateTo(spin.value + TURN, tween(TURNING, easing = EaseOutExpo)) }
     Box(modifier) {
         Canvas(Modifier.matchParentSize()) {
             val radius = size.minDimension / 2
@@ -344,7 +344,8 @@ internal fun slotAt(touch: Offset, radius: Float): Int? {
     return Math.floorMod(floor(turn * DayDial.SLOTS).toInt(), DayDial.SLOTS)
 }
 
-private fun slotStart(slot: Int, now: Long) = Date(now + (slot - DayDial.slot(now)) * 1_800_000L - now % 1_800_000L)
+// From the start of the local half hour, which a zone such as UTC+05:45 does not share with UTC.
+internal fun slotStart(slot: Int, now: Long, zone: TimeZone = TimeZone.getDefault()) = Date(now - Math.floorMod(now + zone.getOffset(now), 1_800_000L) + (slot - DayDial.slot(now, zone)) * 1_800_000L)
 
 private fun slotLabel(slot: Int, now: Long, time: java.text.DateFormat) = "${time.format(slotStart(slot, now))}–${time.format(slotStart(slot + 1, now))}"
 
