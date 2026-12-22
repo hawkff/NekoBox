@@ -40,6 +40,12 @@ class ProxyPortTest {
     }
 
     @Test
+    fun aPortTakenOnAnotherAddress_letsTheCoreStart() = runBlocking {
+        // All of 127/8 is local on Linux.
+        taken("127.0.0.2").use { awaitProxyPort(it.localPort, timeoutMillis = 200) }
+    }
+
+    @Test
     fun aPortThatStaysTaken_namesItselfAndItsSetting() = runBlocking {
         for (address in listOf(LOCALHOST, "0.0.0.0")) {
             taken(address).use { other ->

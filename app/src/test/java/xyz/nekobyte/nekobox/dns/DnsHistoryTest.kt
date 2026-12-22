@@ -190,6 +190,13 @@ class DnsHistoryTest {
     }
 
     @Test
+    fun aHistoryThatCannotBeReadIsNotStillLoading() {
+        fun snapshot(unavailable: Boolean) = DnsHistory.Snapshot(DnsHistoryCounts(unavailable = unavailable), 24, emptyList(), emptyMap())
+        assertFalse(snapshot(unavailable = false).complete)
+        assertTrue(snapshot(unavailable = true).complete)
+    }
+
+    @Test
     fun truncatedCountersDoNotBlockDeletionOrReenablingHistory() {
         ui.locked {
             create(24)
