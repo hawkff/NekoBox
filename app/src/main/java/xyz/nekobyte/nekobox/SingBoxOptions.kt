@@ -8,6 +8,7 @@ import com.google.gson.JsonSerializer
 import com.google.gson.ToNumberPolicy
 import com.google.gson.annotations.SerializedName
 import com.google.gson.reflect.TypeToken
+import xyz.nekobyte.nekobox.utils.JavaUtil.gson
 import xyz.nekobyte.nekobox.utils.Util
 import java.lang.reflect.Modifier
 import java.lang.reflect.Type
@@ -17,13 +18,6 @@ class SingBoxOptions {
     companion object {
         private val gsonSingbox = GsonBuilder()
             .registerTypeHierarchyAdapter(SingBoxOption::class.java, SingBoxOptionSerializer())
-            .setPrettyPrinting()
-            .setNumberToNumberStrategy(ToNumberPolicy.LONG_OR_DOUBLE)
-            .setObjectToNumberStrategy(ToNumberPolicy.LONG_OR_DOUBLE)
-            .setLenient()
-            .disableHtmlEscaping()
-            .create()
-        private val gsonSingboxPlain = GsonBuilder()
             .setPrettyPrinting()
             .setNumberToNumberStrategy(ToNumberPolicy.LONG_OR_DOUBLE)
             .setObjectToNumberStrategy(ToNumberPolicy.LONG_OR_DOUBLE)
@@ -55,7 +49,7 @@ class SingBoxOptions {
 
     class SingBoxOptionSerializer : JsonSerializer<SingBoxOption> {
         override fun serialize(src: SingBoxOption, typeOfSrc: Type, context: JsonSerializationContext): JsonElement {
-            val tree = gsonSingboxPlain.toJsonTree(if (src is CustomSingBoxOption) src.getBasicMap() else src)
+            val tree = gson.toJsonTree(if (src is CustomSingBoxOption) src.getBasicMap() else src)
             applyHackConfig(src, tree)
             return tree
         }
@@ -66,19 +60,19 @@ class SingBoxOptions {
                 val obj = tree.asJsonObject
                 if (src is CustomSingBoxOption) {
                     obj.entrySet().clear()
-                    gsonSingboxPlain.toJsonTree(src.getBasicMap()).asJsonObject.entrySet().forEach { (key, value) -> obj.add(key, value) }
+                    gson.toJsonTree(src.getBasicMap()).asJsonObject.entrySet().forEach { (key, value) -> obj.add(key, value) }
                 }
                 src._hack_config_map?.takeIf { it.isNotEmpty() }?.let { overrides ->
-                    val map: MutableMap<String, Any?> = gsonSingboxPlain.fromJson(obj, mapType)
+                    val map: MutableMap<String, Any?> = gson.fromJson(obj, mapType)
                     Util.mergeMap(map, overrides)
                     obj.entrySet().clear()
-                    gsonSingboxPlain.toJsonTree(map).asJsonObject.entrySet().forEach { (key, value) -> obj.add(key, value) }
+                    gson.toJsonTree(map).asJsonObject.entrySet().forEach { (key, value) -> obj.add(key, value) }
                 }
                 src._hack_custom_config?.takeIf { it.isNotBlank() }?.let { overrides ->
-                    val map: MutableMap<String, Any?> = gsonSingboxPlain.fromJson(obj, mapType)
+                    val map: MutableMap<String, Any?> = gson.fromJson(obj, mapType)
                     Util.mergeJSON(map, overrides)
                     obj.entrySet().clear()
-                    gsonSingboxPlain.toJsonTree(map).asJsonObject.entrySet().forEach { (key, value) -> obj.add(key, value) }
+                    gson.toJsonTree(map).asJsonObject.entrySet().forEach { (key, value) -> obj.add(key, value) }
                 }
             }
             if (!tree.isJsonObject) return
