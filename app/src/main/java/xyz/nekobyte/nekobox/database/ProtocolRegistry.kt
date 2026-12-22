@@ -1,7 +1,6 @@
 package xyz.nekobyte.nekobox.database
 
 import android.app.Activity
-import xyz.nekobyte.nekobox.R
 import xyz.nekobyte.nekobox.fmt.AbstractBean
 import xyz.nekobyte.nekobox.fmt.KryoConverters
 import xyz.nekobyte.nekobox.fmt.amneziawg.AmneziaWGBean
@@ -33,7 +32,6 @@ import xyz.nekobyte.nekobox.fmt.v2ray.VMessBean
 import xyz.nekobyte.nekobox.fmt.v2ray.isTLS
 import xyz.nekobyte.nekobox.fmt.v2ray.toUriVMessVLESSTrojan
 import xyz.nekobyte.nekobox.fmt.wireguard.WireGuardBean
-import xyz.nekobyte.nekobox.ktx.app
 import xyz.nekobyte.nekobox.proxy.anytls.AnyTLSBean
 import xyz.nekobyte.nekobox.proxy.anytls.AnyTLSSettingsActivity
 import xyz.nekobyte.nekobox.proxy.anytls.toUri
