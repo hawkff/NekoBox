@@ -5,6 +5,7 @@ import android.app.Application
 import android.content.ComponentName
 import android.os.Bundle
 import androidx.compose.ui.test.hasClickAction
+import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.v2.createEmptyComposeRule
 import androidx.compose.ui.test.performClick
@@ -83,6 +84,8 @@ class SettingsScreenshotTest {
             compose.waitForIdle()
             activity.window.decorView.captureRoboImage("src/test/screenshots/settings-$name.png")
             compose.onNode(hasText(app.getString(R.string.settings_appearance)) and hasClickAction()).performClick()
+            // The app icon is read and drawn off the main thread, outside Compose's idle check.
+            compose.waitUntil(10_000) { compose.onAllNodes(hasTestTag(LAUNCHER_ICON_IN_USE), useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty() }
             compose.waitForIdle()
             activity.window.decorView.captureRoboImage("src/test/screenshots/settings-appearance-$name.png")
         } finally {

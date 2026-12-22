@@ -14,7 +14,21 @@ internal data class SettingsSearchEntry(
     val key: String?,
     val title: String,
     val summary: String?,
-)
+) {
+    // One letter to the next, the same language: worked out once.
+    @Volatile
+    private var normalized: Normalized? = null
+
+    /** The entry as [matchSettings] compares it in [locale]. */
+    fun normalized(locale: Locale): Normalized = normalized?.takeIf { it.locale == locale } ?: Normalized(
+        locale,
+        normalizeForSearch(title, locale),
+        listOfNotNull(summary, page).map { normalizeForSearch(it, locale) },
+    ).also { normalized = it }
+
+    /** The title, and the summary and the page's name as [rest], in [locale]. */
+    class Normalized(val locale: Locale, val title: String, val rest: List<String>)
+}
 
 private val combiningMarks = Regex("\\p{Mn}+")
 private val whitespace = Regex("\\s+")
@@ -32,11 +46,10 @@ internal fun matchSettings(entries: List<SettingsSearchEntry>, query: String, lo
     val inTitle = mutableListOf<SettingsSearchEntry>()
     val elsewhere = mutableListOf<SettingsSearchEntry>()
     for (entry in entries) {
-        val title = normalizeForSearch(entry.title, locale)
-        val rest = listOfNotNull(entry.summary, entry.page).map { normalizeForSearch(it, locale) }
+        val text = entry.normalized(locale)
         when {
-            words.all { it in title } -> inTitle += entry
-            words.all { word -> word in title || rest.any { word in it } } -> elsewhere += entry
+            words.all { it in text.title } -> inTitle += entry
+            words.all { word -> word in text.title || text.rest.any { word in it } } -> elsewhere += entry
         }
     }
     return inTitle + elsewhere

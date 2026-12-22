@@ -74,6 +74,8 @@ class NebulaScreenDeviceTest {
 
     private val switch get() = compose.onNode(hasText(context.getString(R.string.nebula_enabled)) and isToggleable())
 
+    private fun awaitText(text: String) = compose.waitUntil(5_000) { compose.onAllNodes(hasText(text, substring = true)).fetchSemanticsNodes().isNotEmpty() }
+
     private fun open(scenario: ActivityScenario<MainActivity>) {
         settle()
         runBlocking { ApiUi.navigate("nebula") }
@@ -97,7 +99,8 @@ class NebulaScreenDeviceTest {
         ActivityScenario.launch(MainActivity::class.java).use { scenario ->
             open(scenario)
             val date = DateFormat.getDateInstance().format(Date(INFO.expires))
-            compose.onNodeWithText(context.getString(R.string.nebula_config_summary, INFO.name, INFO.address, date)).assertExists()
+            // The stored config is read off the main thread.
+            awaitText(context.getString(R.string.nebula_config_summary, INFO.name, INFO.address, date))
             compose.onNodeWithText("10.42.0.0/16, 192.168.50.0/24").assertExists()
             switch.assertIsOff().assertIsEnabled().performClick()
             compose.waitForIdle()
@@ -115,7 +118,7 @@ class NebulaScreenDeviceTest {
         DataStore.nebulaEnabled = true
         ActivityScenario.launch(MainActivity::class.java).use { scenario ->
             open(scenario)
-            compose.onNodeWithText(context.getString(R.string.nebula_config_none)).assertExists()
+            awaitText(context.getString(R.string.nebula_config_none))
             switch.assertIsOn().assertIsEnabled().performClick()
             compose.waitForIdle()
             assertFalse(DataStore.nebulaEnabled)
@@ -139,7 +142,7 @@ class NebulaScreenDeviceTest {
             await("the config stored") { DataStore.nebulaConfig == USABLE }
             assertTrue(DataStore.nebulaEnabled)
             compose.waitUntil(5_000) { runCatching { switch.assertIsOn() }.isSuccess }
-            compose.onNodeWithText(INFO.name, substring = true).assertExists()
+            awaitText(INFO.name)
         }
     }
 

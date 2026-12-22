@@ -10,6 +10,7 @@ import android.os.Build
 import android.provider.Settings
 import android.widget.Toast
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.size
@@ -28,6 +29,8 @@ import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.painter.ColorPainter
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
@@ -348,7 +351,7 @@ internal class SettingsBehavior(private val fragment: Fragment) {
 
     @Composable
     private fun summary(item: SettingItem, value: Any?): String? {
-        if (item.kind == SettingKind.LAUNCHER_ICON) return stringResource(remember(iconChanges) { LauncherIcon.current(context).label })
+        if (item.kind == SettingKind.LAUNCHER_ICON) return launcherIcon()?.let { stringResource(it.label) }.orEmpty()
         when (item.key) {
             Key.NIGHT_THEME -> if (Theme.darkOnly(appTheme())) return stringResource(R.string.night_mode_dark_only)
 
@@ -445,6 +448,13 @@ internal class SettingsBehavior(private val fragment: Fragment) {
         }
     }
 
+    // The icon in use, which a file and the package manager tell: read off the main thread, null until the first read.
+    @Composable
+    private fun launcherIcon(): LauncherIcon? {
+        val context = LocalContext.current
+        return produceState<LauncherIcon?>(null, iconChanges) { value = withContext(Dispatchers.IO) { LauncherIcon.current(context) } }.value
+    }
+
     // What ends a row besides a switch: the theme's color, the app icon in use.
     private fun trailing(item: SettingItem): (@Composable () -> Unit)? = when (item.kind) {
         SettingKind.THEME -> {
@@ -452,7 +462,12 @@ internal class SettingsBehavior(private val fragment: Fragment) {
         }
 
         SettingKind.LAUNCHER_ICON -> {
-            { Image(drawablePainter(remember(iconChanges) { LauncherIcon.current(context).icon }, 48.dp), null, Modifier.size(48.dp)) }
+            {
+                // Its room is kept while it is read and drawn.
+                Box(Modifier.size(48.dp)) {
+                    launcherIcon()?.let { drawablePainter(it.icon, 48.dp) }?.let { Image(it, null, Modifier.fillMaxSize().testTag(LAUNCHER_ICON_IN_USE)) }
+                }
+            }
         }
 
         else -> null
@@ -543,9 +558,10 @@ internal class SettingsBehavior(private val fragment: Fragment) {
     @Composable
     private fun LauncherIconDialog(key: String, title: String) {
         val icons = LauncherIcon.entries
-        val current = remember { LauncherIcon.current(context) }
-        val rows = icons.map { ChoiceRow(stringResource(it.label), it.summary?.let { summary -> stringResource(summary) }, drawablePainter(it.icon, 48.dp)) }
-        ChoiceDialog(title, rows, icons.indexOf(current), dismiss) { index ->
+        val current = launcherIcon()
+        // Clear until its icon is drawn, so each row keeps the room.
+        val rows = icons.map { ChoiceRow(stringResource(it.label), it.summary?.let { summary -> stringResource(summary) }, drawablePainter(it.icon, 48.dp) ?: ColorPainter(Color.Transparent)) }
+        ChoiceDialog(title, rows, icons.indexOfFirst { it == current }, dismiss) { index ->
             val picked = icons[index]
             // Picking the icon shown again puts every alias back as it should be.
             if (picked == current) return@ChoiceDialog applyLauncherIcon(picked)
@@ -837,3 +853,6 @@ internal class SettingsBehavior(private val fragment: Fragment) {
         }
     }
 }
+
+/** Test tag of the picture on the App icon row, once it is drawn. */
+internal const val LAUNCHER_ICON_IN_USE = "launcher_icon_in_use"

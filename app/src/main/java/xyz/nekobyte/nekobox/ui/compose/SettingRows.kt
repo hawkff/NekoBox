@@ -22,7 +22,7 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.remember
+import androidx.compose.runtime.produceState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -42,6 +42,8 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.core.graphics.drawable.toBitmap
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 /**
  * A row of a settings list: [icon] (its room kept when there is none, so titles line up), [title], [summary] under it,
@@ -156,10 +158,15 @@ private var SemanticsPropertyReceiver.highlighted by Highlighted
 private val ICON_ROOM = 40.dp
 private const val DISABLED = 0.38f
 
-/** A drawable of any kind, adaptive icons too (which painterResource refuses), drawn at [size]. */
+/**
+ * A drawable of any kind, adaptive icons too (which painterResource refuses), drawn at [size] off the main thread; null
+ * until then.
+ */
 @Composable
-fun drawablePainter(@AnyRes id: Int, size: Dp): Painter {
+fun drawablePainter(@AnyRes id: Int, size: Dp): Painter? {
     val context = LocalContext.current
     val px = with(LocalDensity.current) { size.roundToPx() }
-    return remember(id, px) { BitmapPainter(AppCompatResources.getDrawable(context, id)!!.toBitmap(px, px).asImageBitmap()) }
+    return produceState<Painter?>(null, context, id, px) {
+        value = withContext(Dispatchers.Default) { BitmapPainter(AppCompatResources.getDrawable(context, id)!!.toBitmap(px, px).asImageBitmap()) }
+    }.value
 }
