@@ -139,14 +139,6 @@ class ProfileListStateTest {
     }
 
     @Test
-    fun findItemById_usesCurrentPosition() {
-        val items = mapOf(1L to "one", 2L to "two", 3L to "three")
-
-        assertEquals(1 to "one", findItemById(listOf(3L, 1L, 2L), items, 1L))
-        assertNull(findItemById(listOf(3L, 2L), items, 1L))
-    }
-
-    @Test
     fun partialStampUpdate_onlyVisitsAffectedRowAndKeepsPairing() {
         val ids = (1L..10_000L).toList()
         val visited = mutableSetOf<Long>()

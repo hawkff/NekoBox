@@ -13,6 +13,7 @@ import xyz.nekobyte.nekobox.database.DataStore
 import xyz.nekobyte.nekobox.database.ProfileDatabase
 import xyz.nekobyte.nekobox.database.RuleEntity
 import xyz.nekobyte.nekobox.database.preference.KeyValuePair
+import xyz.nekobyte.nekobox.database.preference.PublicDatabase
 
 internal object ConfigBuilderTestEnv {
     private var installed = false
@@ -25,7 +26,9 @@ internal object ConfigBuilderTestEnv {
                 ProfileDatabase.proxyDao.reset()
                 ProfileDatabase.groupDao.reset()
                 ProfileDatabase.rulesDao.reset()
-                DataStore.configurationStore.replaceAllDurable(
+                DataStore.configurationStore.reset()
+                DataStore.configurationStore.awaitWrites()
+                PublicDatabase.kvPairDao.insert(
                     listOf(
                         KeyValuePair(Key.SERVICE_MODE).put(Key.MODE_PROXY),
                         KeyValuePair(Key.REMOTE_DNS).put("https://resolver.example/dns-query"),
@@ -41,6 +44,7 @@ internal object ConfigBuilderTestEnv {
                         KeyValuePair(Key.GLOBAL_MODE).put(false),
                     ),
                 )
+                DataStore.configurationStore.refreshBlocking()
             }
         }
     }

@@ -42,6 +42,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import libcore.HTTPClient
 import libcore.Libcore
 import org.json.JSONObject
 import xyz.nekobyte.nekobox.R
@@ -357,7 +358,7 @@ class AssetsActivity : ThemedActivity() {
         }
 
         try {
-            var response = client.newRequest().apply {
+            val response = client.newRequest().apply {
                 setURL("https://api.github.com/repos/$repo/releases/latest")
             }.execute()
 
@@ -380,40 +381,7 @@ class AssetsActivity : ThemedActivity() {
             val browserDownloadUrl = assetToDownload.getStr("browser_download_url")
                 ?: error("Release asset $downloadName is missing a download URL")
 
-            response = client.newRequest().apply {
-                setURL(browserDownloadUrl)
-            }.execute()
-
-            val cacheFile = File(file.parentFile, fileName + ".tmp")
-            cacheFile.parentFile?.mkdirs()
-
-            try {
-                response.writeToLimited(cacheFile.canonicalPath, MAX_RULE_ASSET_BYTES)
-
-                if (downloadName.endsWith(".xz")) {
-                    val unpackedFile = File(file.parentFile, file.nameWithoutExtension + ".unxz.tmp")
-                    try {
-                        // Libcore.unxz enforces the same 256 MB cap (defaultUnxzFileLimit)
-                        // and fails before writing if exceeded, so no extra size check here.
-                        Libcore.unxz(cacheFile.absolutePath, unpackedFile.absolutePath)
-                        replaceAssetFile(unpackedFile, file)
-                    } finally {
-                        if (unpackedFile.exists()) unpackedFile.delete()
-                    }
-                } else {
-                    replaceAssetFile(cacheFile, file)
-                }
-
-                versionFile.writeText(tagName)
-            } finally {
-                if (cacheFile.exists()) cacheFile.delete()
-            }
-
-            reloadAssets()
-
-            onMainDispatcher {
-                snackbar(R.string.route_asset_updated).show()
-            }
+            installAsset(client, browserDownloadUrl, file, versionFile, unpack = downloadName.endsWith(".xz")) { tagName }
         } finally {
             client.close()
         }
@@ -433,30 +401,47 @@ class AssetsActivity : ThemedActivity() {
             throughRunningProxy()
         }
         try {
-            val response = client.newRequest().apply {
-                setURL(url)
-            }.execute()
-            val cacheFile = File(file.parentFile, fileName + ".tmp")
-            cacheFile.parentFile?.mkdirs()
-            try {
-                response.writeToLimited(cacheFile.canonicalPath, MAX_RULE_ASSET_BYTES)
-                replaceAssetFile(cacheFile, file)
-
-                val currentDate = java.text.SimpleDateFormat("yyyyMMdd", Locale.US).format(Date())
-                versionFile.writeText(currentDate)
-            } finally {
-                if (cacheFile.exists()) cacheFile.delete()
-            }
-
-            reloadAssets()
-            onMainDispatcher {
-                snackbar(R.string.route_asset_updated).show()
-            }
+            installAsset(client, url, file, versionFile, unpack = false) { java.text.SimpleDateFormat("yyyyMMdd", Locale.US).format(Date()) }
         } finally {
             client.close()
             // if (versionFile.isFile) {
             //     versionFile.delete()
             // }
+        }
+    }
+
+    // Downloads [url] in place of [file], notes [version] once it is there and tells the screen.
+    private suspend fun installAsset(client: HTTPClient, url: String, file: File, versionFile: File, unpack: Boolean, version: () -> String) {
+        val response = client.newRequest().apply {
+            setURL(url)
+        }.execute()
+        val cacheFile = File(file.parentFile, file.name + ".tmp")
+        cacheFile.parentFile?.mkdirs()
+        try {
+            response.writeToLimited(cacheFile.canonicalPath, MAX_RULE_ASSET_BYTES)
+
+            if (unpack) {
+                val unpackedFile = File(file.parentFile, file.nameWithoutExtension + ".unxz.tmp")
+                try {
+                    // Libcore.unxz enforces the same 256 MB cap (defaultUnxzFileLimit)
+                    // and fails before writing if exceeded, so no extra size check here.
+                    Libcore.unxz(cacheFile.absolutePath, unpackedFile.absolutePath)
+                    replaceAssetFile(unpackedFile, file)
+                } finally {
+                    if (unpackedFile.exists()) unpackedFile.delete()
+                }
+            } else {
+                replaceAssetFile(cacheFile, file)
+            }
+
+            versionFile.writeText(version())
+        } finally {
+            if (cacheFile.exists()) cacheFile.delete()
+        }
+
+        reloadAssets()
+        onMainDispatcher {
+            snackbar(R.string.route_asset_updated).show()
         }
     }
 

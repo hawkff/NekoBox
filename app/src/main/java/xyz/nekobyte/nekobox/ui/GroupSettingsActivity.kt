@@ -1,7 +1,6 @@
 package xyz.nekobyte.nekobox.ui
 
 import android.app.Activity
-import android.content.DialogInterface
 import android.content.Intent
 import android.os.Bundle
 import android.os.Parcelable
@@ -323,7 +322,7 @@ class GroupSettingsActivity : ThemedActivity() {
         onBackPressedDispatcher.addCallback(this) {
             settled {
                 if (needSave()) {
-                    UnsavedChangesDialogFragment().apply { key() }.showAllowingStateLoss(supportFragmentManager)
+                    UnsavedChangesDialogFragment().showAllowingStateLoss(supportFragmentManager)
                 } else {
                     finish()
                 }
@@ -779,8 +778,8 @@ class GroupSettingsActivity : ThemedActivity() {
         return ProfileDatabase.proxyDao.getEntities(outbounds).any { it.groupId == groupId }
     }
 
-    class UnsavedChangesDialogFragment : AlertDialogFragment<Empty, Empty>() {
-        override fun AlertDialog.Builder.prepare(listener: DialogInterface.OnClickListener) {
+    class UnsavedChangesDialogFragment : AlertDialogFragment<Empty>() {
+        override fun AlertDialog.Builder.prepare() {
             setTitle(R.string.unsaved_changes_prompt)
             setPositiveButton(R.string.yes) { _, _ ->
                 val activity = requireActivity() as GroupSettingsActivity
@@ -796,8 +795,8 @@ class GroupSettingsActivity : ThemedActivity() {
 
     @Parcelize
     data class GroupIdArg(val groupId: Long) : Parcelable
-    class DeleteConfirmationDialogFragment : AlertDialogFragment<GroupIdArg, Empty>() {
-        override fun AlertDialog.Builder.prepare(listener: DialogInterface.OnClickListener) {
+    class DeleteConfirmationDialogFragment : AlertDialogFragment<GroupIdArg>() {
+        override fun AlertDialog.Builder.prepare() {
             setTitle(R.string.delete_group_prompt)
             setPositiveButton(R.string.yes) { _, _ -> (requireActivity() as GroupSettingsActivity).delete(arg.groupId) }
             setNegativeButton(R.string.no, null)
@@ -807,7 +806,6 @@ class GroupSettingsActivity : ThemedActivity() {
     private fun confirmDelete() {
         DeleteConfirmationDialogFragment().apply {
             arg(GroupIdArg(editingId))
-            key()
         }.show(supportFragmentManager, null)
     }
 

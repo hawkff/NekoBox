@@ -246,22 +246,27 @@ class BackupFragment : ComposeToolbarFragment() {
             return@registerForActivityResult
         }
         val contentResolver = requireActivity().contentResolver
-        backupJob = viewLifecycleOwner.lifecycleScope.launch {
-            try {
-                withContext(Dispatchers.IO) {
-                    contentResolver.openOutputStream(data)!!.use { os ->
-                        os.write(exportData)
-                    }
+        backupJob = launchReporting({ snackbar(it.readableMessage).show() }, { isBackupInProgress = false }) {
+            withContext(Dispatchers.IO) {
+                contentResolver.openOutputStream(data)!!.use { os ->
+                    os.write(exportData)
                 }
-                snackbar(getString(R.string.action_export_msg)).show()
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                Logs.w(e)
-                snackbar(e.readableMessage).show()
-            } finally {
-                isBackupInProgress = false
             }
+            snackbar(getString(R.string.action_export_msg)).show()
+        }
+    }
+
+    /** Runs [block] with the screen: a failure is logged and goes to [report], a cancellation does not; [finish] runs last. */
+    private fun launchReporting(report: (Exception) -> Unit, finish: () -> Unit, block: suspend () -> Unit) = viewLifecycleOwner.lifecycleScope.launch {
+        try {
+            block()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Logs.w(e)
+            report(e)
+        } finally {
+            finish()
         }
     }
 
@@ -273,28 +278,22 @@ class BackupFragment : ComposeToolbarFragment() {
             return
         }
         isBackupInProgress = true
-        backupJob = viewLifecycleOwner.lifecycleScope.launch {
-            var destinationPending = false
-            try {
-                val protection = askNewPassword(R.string.backup_export_title, allowUnencrypted = true) ?: return@launch
-                val exportData = withContext(Dispatchers.IO) { doBackup(sections, protection) }
-                pendingExportData = exportData
-                startFilesForResult(
-                    exportSettings,
-                    backupFileName(),
-                )
-                destinationPending = true
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                Logs.w(e)
-                snackbar(e.readableMessage).show()
-            } finally {
-                if (!destinationPending) {
-                    pendingExportData = null
-                    isBackupInProgress = false
-                }
+        var destinationPending = false
+        fun finish() {
+            if (!destinationPending) {
+                pendingExportData = null
+                isBackupInProgress = false
             }
+        }
+        backupJob = launchReporting({ snackbar(it.readableMessage).show() }, ::finish) {
+            val protection = askNewPassword(R.string.backup_export_title, allowUnencrypted = true) ?: return@launchReporting
+            val exportData = withContext(Dispatchers.IO) { doBackup(sections, protection) }
+            pendingExportData = exportData
+            startFilesForResult(
+                exportSettings,
+                backupFileName(),
+            )
+            destinationPending = true
         }
     }
 
@@ -304,40 +303,31 @@ class BackupFragment : ComposeToolbarFragment() {
             return
         }
         isBackupInProgress = true
-        backupJob = viewLifecycleOwner.lifecycleScope.launch {
-            try {
-                val protection = askNewPassword(R.string.backup_export_title, allowUnencrypted = true) ?: return@launch
-                val cacheFile = withContext(Dispatchers.IO) {
-                    val shareData = doBackup(sections, protection)
-                    val shareDir = File(app.cacheDir, "share").apply { mkdirs() }
-                    File(
-                        shareDir,
-                        backupFileName(),
-                    ).also { it.writeBytes(shareData) }
-                }
-                startActivity(
-                    Intent.createChooser(
-                        Intent(Intent.ACTION_SEND).setType("application/json")
-                            .setFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                            .putExtra(
-                                Intent.EXTRA_STREAM,
-                                FileProvider.getUriForFile(
-                                    app,
-                                    BuildConfig.APPLICATION_ID + ".cache",
-                                    cacheFile,
-                                ),
-                            ),
-                        app.getString(R.string.abc_shareactionprovider_share_with),
-                    ),
-                )
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                Logs.w(e)
-                snackbar(e.readableMessage).show()
-            } finally {
-                isBackupInProgress = false
+        backupJob = launchReporting({ snackbar(it.readableMessage).show() }, { isBackupInProgress = false }) {
+            val protection = askNewPassword(R.string.backup_export_title, allowUnencrypted = true) ?: return@launchReporting
+            val cacheFile = withContext(Dispatchers.IO) {
+                val shareData = doBackup(sections, protection)
+                val shareDir = File(app.cacheDir, "share").apply { mkdirs() }
+                File(
+                    shareDir,
+                    backupFileName(),
+                ).also { it.writeBytes(shareData) }
             }
+            startActivity(
+                Intent.createChooser(
+                    Intent(Intent.ACTION_SEND).setType("application/json")
+                        .setFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                        .putExtra(
+                            Intent.EXTRA_STREAM,
+                            FileProvider.getUriForFile(
+                                app,
+                                BuildConfig.APPLICATION_ID + ".cache",
+                                cacheFile,
+                            ),
+                        ),
+                    app.getString(R.string.abc_shareactionprovider_share_with),
+                ),
+            )
         }
     }
 
@@ -432,38 +422,20 @@ class BackupFragment : ComposeToolbarFragment() {
 
     private fun setKeep(keep: Int) {
         val activity = requireActivity()
-        viewLifecycleOwner.lifecycleScope.launch {
-            try {
-                withContext(Dispatchers.IO) { AutoBackups.of(activity).setKeep(keep) }
-                AutoBackupWorker.runNow(activity, force = false)
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                // The state could not be read or saved: Keep stays as it was.
-                Logs.w(e)
-                MessageStore.showMessage(activity, e.readableMessage)
-            } finally {
-                showAutoBackup()
-            }
+        // The state could not be read or saved: Keep stays as it was.
+        launchReporting({ MessageStore.showMessage(activity, it.readableMessage) }, ::showAutoBackup) {
+            withContext(Dispatchers.IO) { AutoBackups.of(activity).setKeep(keep) }
+            AutoBackupWorker.runNow(activity, force = false)
         }
     }
 
     private fun changePassword() {
         val activity = requireActivity()
-        viewLifecycleOwner.lifecycleScope.launch {
-            try {
-                val protection = askNewPassword(R.string.auto_backup_password_title, allowUnencrypted = false) as? ExportProtection.Password ?: return@launch
-                withProgress(R.string.auto_backup_password_title) { AutoBackups.of(activity).changePassword(protection.password) }
-                AutoBackupWorker.runNow(activity, force = false)
-                showMessage(R.string.auto_backup_password_changed)
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                Logs.w(e)
-                MessageStore.showMessage(activity, e.readableMessage)
-            } finally {
-                showAutoBackup()
-            }
+        launchReporting({ MessageStore.showMessage(activity, it.readableMessage) }, ::showAutoBackup) {
+            val protection = askNewPassword(R.string.auto_backup_password_title, allowUnencrypted = false) as? ExportProtection.Password ?: return@launchReporting
+            withProgress(R.string.auto_backup_password_title) { AutoBackups.of(activity).changePassword(protection.password) }
+            AutoBackupWorker.runNow(activity, force = false)
+            showMessage(R.string.auto_backup_password_changed)
         }
     }
 
@@ -488,24 +460,15 @@ class BackupFragment : ComposeToolbarFragment() {
         }
         isBackupInProgress = true
         val activity = requireActivity()
-        backupJob = viewLifecycleOwner.lifecycleScope.launch {
-            try {
-                val protection = askNewPassword(R.string.backup_export_title, allowUnencrypted = true) ?: return@launch
-                withContext(Dispatchers.IO) {
-                    val (endpoint, document) = webdavBackup()
-                    // Encrypted backups are JSON; unencrypted uploads stay zipped.
-                    val name = if (protection is ExportProtection.Password) backupFileName() else backupFileName().removeSuffix(".json") + ".zip"
-                    webdav.upload(endpoint, name, backupFile(document, protection, BackupArchiveFormat.ZIP))
-                }
-                MessageStore.showMessage(activity, R.string.webdav_backup_success)
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                Logs.w(e)
-                MessageStore.showMessage(activity, activity.getString(R.string.webdav_backup_failed, e.readableMessage))
-            } finally {
-                isBackupInProgress = false
+        backupJob = launchReporting({ MessageStore.showMessage(activity, activity.getString(R.string.webdav_backup_failed, it.readableMessage)) }, { isBackupInProgress = false }) {
+            val protection = askNewPassword(R.string.backup_export_title, allowUnencrypted = true) ?: return@launchReporting
+            withContext(Dispatchers.IO) {
+                val (endpoint, document) = webdavBackup()
+                // Encrypted backups are JSON; unencrypted uploads stay zipped.
+                val name = if (protection is ExportProtection.Password) backupFileName() else backupFileName().removeSuffix(".json") + ".zip"
+                webdav.upload(endpoint, name, backupFile(document, protection, BackupArchiveFormat.ZIP))
             }
+            MessageStore.showMessage(activity, R.string.webdav_backup_success)
         }
     }
 
@@ -517,25 +480,16 @@ class BackupFragment : ComposeToolbarFragment() {
         }
         isRestoreInProgress = true
         val activity = requireActivity()
-        restoreJob = viewLifecycleOwner.lifecycleScope.launch {
-            try {
-                val endpoint = withContext(Dispatchers.IO) { WebDAVEndpoint.current() }
-                val names = withContext(Dispatchers.IO) { webdav.list(endpoint) }
-                if (names.isEmpty()) {
-                    showMessage(R.string.webdav_no_backups)
-                    return@launch
-                }
-                val name = ask<String> { answer -> BackupPickDialog(stringResource(R.string.webdav_pick_backup), names, answer) } ?: return@launch
-                val content = withContext(Dispatchers.IO) { decodeBackupArchive(webdav.download(endpoint, name).inputStream(), name) }
-                withContext(Dispatchers.Default) { confirmRestore(content) }
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                Logs.w(e)
-                MessageStore.showMessage(activity, e.readableMessage)
-            } finally {
-                isRestoreInProgress = false
+        restoreJob = launchReporting({ MessageStore.showMessage(activity, it.readableMessage) }, { isRestoreInProgress = false }) {
+            val endpoint = withContext(Dispatchers.IO) { WebDAVEndpoint.current() }
+            val names = withContext(Dispatchers.IO) { webdav.list(endpoint) }
+            if (names.isEmpty()) {
+                showMessage(R.string.webdav_no_backups)
+                return@launchReporting
             }
+            val name = ask<String> { answer -> BackupPickDialog(stringResource(R.string.webdav_pick_backup), names, answer) } ?: return@launchReporting
+            val content = withContext(Dispatchers.IO) { decodeBackupArchive(webdav.download(endpoint, name).inputStream(), name) }
+            withContext(Dispatchers.Default) { confirmRestore(content) }
         }
     }
 

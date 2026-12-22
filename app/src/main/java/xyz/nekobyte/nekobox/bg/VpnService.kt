@@ -46,7 +46,6 @@ class VpnService :
         const val FAKEDNS_VLAN4_CLIENT = "198.18.0.0"
         const val FAKEDNS_VLAN6_CLIENT = "fc00::"
         const val PRIVATE_VLAN6_CLIENT = "fdfe:dcba:9876::1"
-        const val PRIVATE_VLAN6_ROUTER = "fdfe:dcba:9876::2"
     }
 
     // Replaced by startVpn on the thread that starts the core, else changed by the main thread and the teardown, which

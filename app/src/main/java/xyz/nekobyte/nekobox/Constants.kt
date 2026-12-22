@@ -160,8 +160,6 @@ object Key {
     const val SERVER_METHOD = "serverMethod"
     const val SERVER_PASSWORD1 = "serverPassword1"
 
-    const val PROTOCOL_VERSION = "protocolVersion"
-
     const val SERVER_PROTOCOL = "serverProtocol"
     const val SERVER_OBFS = "serverObfs"
 
@@ -177,8 +175,6 @@ object Key {
     const val SERVER_CUSTOM = "serverCustom"
     const val SERVER_CUSTOM_OUTBOUND = "serverCustomOutbound"
 
-    const val SERVER_SECURITY_CATEGORY = "serverSecurityCategory"
-    const val SERVER_TLS_CAMOUFLAGE_CATEGORY = "serverTlsCamouflageCategory"
     const val SERVER_ECH_CATEORY = "serverECHCategory"
     const val SERVER_WS_CATEGORY = "serverWsCategory"
     const val SERVER_HEADERS = "serverHeaders"

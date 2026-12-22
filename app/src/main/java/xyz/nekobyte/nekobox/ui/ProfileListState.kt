@@ -75,9 +75,3 @@ internal fun patchedRows(rows: List<PageRow>, profiles: Set<Long>, remake: (Prof
         fresh.copy(middle = row.middle, countrySlot = row.countrySlot, draggable = row.draggable, sectionKey = row.sectionKey)
     }
 }
-
-internal fun <T> findItemById(ids: List<Long>, items: Map<Long, T>, id: Long): Pair<Int, T>? {
-    val index = ids.indexOf(id)
-    if (index < 0) return null
-    return index to (items[id] ?: return null)
-}
