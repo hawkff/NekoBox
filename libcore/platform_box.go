@@ -173,15 +173,16 @@ func (w *boxPlatformInterfaceWrapper) FindConnectionOwner(request *adapter.FindC
 		}
 
 		uid = procfs.ResolveSocketByProcSearch(network, source, destination)
-		if uid == -1 {
-			return nil, E.New("procfs: not found")
-		}
 	} else {
 		var err error
 		uid, err = intfBox.FindConnectionOwner(request.IpProtocol, request.SourceAddress, request.SourcePort, request.DestinationAddress, request.DestinationPort)
 		if err != nil {
 			return nil, err
 		}
+	}
+	// Android answers -1 for an unknown owner too, and the app calls every UID up to 1000 "android".
+	if uid < 0 {
+		return nil, E.New("connection owner not found")
 	}
 	owner := &adapter.ConnectionOwner{
 		UserId: uid,
