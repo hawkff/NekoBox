@@ -12,9 +12,11 @@ import (
 	"syscall"
 
 	"github.com/sagernet/sing-box/adapter"
+	"github.com/sagernet/sing-box/experimental/clashmode"
 	sblog "github.com/sagernet/sing-box/log"
 	"github.com/sagernet/sing-box/option"
 	tun "github.com/sagernet/sing-tun"
+	"github.com/sagernet/sing/common"
 	E "github.com/sagernet/sing/common/exceptions"
 	"github.com/sagernet/sing/common/logger"
 )
@@ -246,13 +248,28 @@ func (w *boxPlatformInterfaceWrapper) Write(p []byte) (n int, err error) {
 // logging
 
 type boxPlatformLogWriterWrapper struct {
+	level sblog.Level
 }
 
-var boxPlatformLogWriter sblog.PlatformWriter = &boxPlatformLogWriterWrapper{}
+// platformLogWriter returns the writer that takes a core's log to the app's, or nil with logging off, which
+// spares the core formatting every line and running a connection tracker of its own. A core with neither a
+// writer nor an API has no Clash mode either, so one whose rules ask for the mode gets a writer all the same.
+func platformLogWriter(options option.Options) sblog.PlatformWriter {
+	if nekoLogDisable && len(clashmode.CalculateModeList(options)) == 0 {
+		return nil
+	}
+	// No level, or one that box.New refuses, reads as trace.
+	level, _ := sblog.ParseLevel(common.PtrValueOrDefault(options.Log).Level)
+	return &boxPlatformLogWriterWrapper{level}
+}
 
 func (w *boxPlatformLogWriterWrapper) DisableColors() bool { return true }
 
+// WriteMessage gets the lines of every level: the core applies its own only to what it prints itself.
 func (w *boxPlatformLogWriterWrapper) WriteMessage(level uint8, message string) {
+	if level > w.level {
+		return
+	}
 	if !strings.HasSuffix(message, "\n") {
 		message += "\n"
 	}
