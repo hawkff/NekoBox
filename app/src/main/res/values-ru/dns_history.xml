@@ -36,4 +36,6 @@
     <string name="dns_history_confirm">Удалить все сохранённые запросы? Счётчики сеанса не изменятся.</string>
     <string name="dns_history_unavailable">Зашифрованный журнал недоступен или не удалось применить изменения. Проверьте свободное место и повторите попытку. Фильтрация не зависит от журнала.</string>
     <string name="dns_history_error">Ошибка DNS</string>
+    <string name="dns_history_blocked_queries">Заблокированные запросы</string>
+    <string name="dns_history_none">Фильтр ещё не проверил ни одного запроса.</string>
 </resources>

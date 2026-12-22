@@ -36,4 +36,6 @@
     <string name="dns_history_confirm">Delete all saved queries? Session counts will stay.</string>
     <string name="dns_history_unavailable">Encrypted history is unavailable or a change failed. Check device storage and try again. Filtering does not depend on history.</string>
     <string name="dns_history_error">DNS lookup failed</string>
+    <string name="dns_history_blocked_queries">Blocked queries</string>
+    <string name="dns_history_none">No filtered queries yet.</string>
 </resources>

@@ -60,9 +60,22 @@ internal object FirewallHistory {
 
     suspend fun saved(): Boolean = withContext(Dispatchers.IO) { store.locked { activeEpoch(::consent) != null } }
 
-    /** Saved denials, newest first, or null while history is off. */
-    suspend fun entries(): List<FirewallEvent>? = withContext(Dispatchers.IO) {
-        store.locked { activeEpoch(::consent)?.let { prune(it, System.currentTimeMillis(), collect = true) } }
+    /** What was read, and the pages it was read from. */
+    class Saved(val entries: List<FirewallEvent>, val epochId: String, val pages: Any)
+
+    /** Saved denials, newest first, or null while history is off; [previous] again while nothing changed or expired. */
+    suspend fun entries(previous: Saved?): Saved? = withContext(Dispatchers.IO) {
+        store.locked {
+            val epoch = activeEpoch(::consent) ?: return@locked null
+            val now = System.currentTimeMillis()
+            if (previous != null && previous.epochId == epoch.id && previous.pages == stamp() &&
+                previous.entries.all { it.time <= now && it.time > now - FirewallHistoryStore.RETENTION_MS }
+            ) {
+                previous
+            } else {
+                Saved(prune(epoch, now, collect = true), epoch.id, stamp())
+            }
+        }
     }
 
     // Prune even while disconnected. Reads enforce the exact cutoff if Android defers this job.

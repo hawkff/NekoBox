@@ -79,11 +79,11 @@ class FirewallDeviceTest {
                     socket.send(DatagramPacket(byteArrayOf(1), 1, InetAddress.getByName("192.0.2.44"), 5012))
                 }
                 await("blocked packet") {
-                    runBlocking { FirewallHistory.entries()?.any { it.reason == "udp" && it.ip == "192.0.2.44" && it.port == 5012 } == true }
+                    runBlocking { FirewallHistory.entries(null)?.entries?.any { it.reason == "udp" && it.ip == "192.0.2.44" && it.port == 5012 } == true }
                 }
                 runBlocking {
                     FirewallHistory.setEnabled(false)
-                    assertNull(FirewallHistory.entries())
+                    assertNull(FirewallHistory.entries(null))
                 }
                 assertTrue(DataStore.serviceState.connected)
                 scenario.onActivity { it.connectOrStop() }
