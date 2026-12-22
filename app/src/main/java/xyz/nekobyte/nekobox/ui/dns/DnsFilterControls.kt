@@ -36,6 +36,7 @@ import xyz.nekobyte.nekobox.ui.compose.SectionHeader
 import xyz.nekobyte.nekobox.ui.compose.SettingRow
 import xyz.nekobyte.nekobox.ui.compose.SwitchRow
 import xyz.nekobyte.nekobox.ui.profile.ConfigEditActivity
+import xyz.nekobyte.nekobox.ui.profile.TextMateSetup
 
 @Composable
 private fun <T> stored(key: String, read: () -> T): T = remember(key) { DataStore.configurationStore.flow(key, read) }.collectAsState(remember(key) { read() }).value
@@ -79,6 +80,8 @@ internal fun DnsFilterControls(highlighted: Boolean) {
         }
     }
     val selectedLists = sources?.count { it.enabled }
+    // The rules open in the code editor.
+    LaunchedEffect(Unit) { TextMateSetup.preload(context) }
     Column {
         SectionHeader(stringResource(R.string.dns_filter_section))
         SwitchRow(
