@@ -348,85 +348,6 @@ open class RoomPreferenceDataStore(
         return HashSet(merged)
     }
 
-    /**
-     * Replace every preference row through the same ordering boundary as cached writes and
-     * durable string-set merges. The database transaction commits before the snapshot swap.
-     */
-    suspend fun replaceAllDurable(values: List<KeyValuePair>) {
-        val copies = values.map { value ->
-            KeyValuePair(value.key).also {
-                it.valueType = value.valueType
-                it.value = value.value.copyOf()
-                it.validateValue()
-            }
-        }
-        if (!cached) {
-            withContext(Dispatchers.IO) {
-                synchronized(writeLock) { replaceRows(copies) }
-            }
-            fireReplaced()
-            return
-        }
-
-        ensureLoadedSuspend()
-        val latch = CountDownLatch(1)
-        val error = arrayOfNulls<Throwable>(1)
-        synchronized(writeLock) {
-            val replacementGeneration = generation.incrementAndGet()
-            val resetGenAtSchedule = resetGeneration.incrementAndGet()
-            diskExecutor.execute {
-                try {
-                    if (resetGeneration.get() != resetGenAtSchedule) {
-                        throw IOException("preference reset interrupted durable replacement")
-                    }
-                    val replacement = HashMap<String, CachedValue>(copies.size)
-                    for (value in copies) {
-                        value.toCached()?.let { replacement[value.key] = it }
-                    }
-                    replaceRows(copies)
-                    synchronized(writeLock) {
-                        if (resetGeneration.get() == resetGenAtSchedule) {
-                            synchronized(pendingLock) {
-                                val iterator = pendingWrites.iterator()
-                                while (iterator.hasNext()) {
-                                    val (key, pending) = iterator.next()
-                                    if (pending.gen <= replacementGeneration) {
-                                        iterator.remove()
-                                    } else if (pending.value == null) {
-                                        replacement.remove(key)
-                                    } else {
-                                        replacement[key] = pending.value
-                                    }
-                                }
-                            }
-                            snapshot = replacement
-                        }
-                    }
-                } catch (t: Throwable) {
-                    error[0] = t
-                } finally {
-                    latch.countDown()
-                }
-            }
-        }
-        withContext(Dispatchers.IO) { latch.await() }
-        error[0]?.let { throw it }
-        fireReplaced()
-    }
-
-    private fun replaceRows(values: List<KeyValuePair>) {
-        val replace = {
-            kvPairDao.reset()
-            kvPairDao.insert(values)
-        }
-        val roomDatabase = database
-        if (roomDatabase == null) {
-            replace()
-        } else {
-            roomDatabase.runInTransaction { replace() }
-        }
-    }
-
     private suspend fun ensureLoadedSuspend() {
         if (primed) return
         withContext(Dispatchers.IO) { prime() }
@@ -644,8 +565,8 @@ open class RoomPreferenceDataStore(
 
     /**
      * [putStrings], only while the stored values of [expected]'s keys still are [expected]. Checked against the database and
-     * committed in one transaction on the ordered disk executor, after every write and durable replacement scheduled
-     * before it, and only then made visible; a failed commit is rethrown and changes nothing. False saves nothing.
+     * committed in one transaction on the ordered disk executor, after every write scheduled before it, and only then made
+     * visible; a failed commit is rethrown and changes nothing. False saves nothing.
      */
     suspend fun putStringsIf(expected: Map<String, String?>, values: Map<String, String?>): Boolean = writeDurable { stored ->
         values.takeIf { expected.all { (key, value) -> stored(key) == value } }

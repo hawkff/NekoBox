@@ -19,7 +19,6 @@ import xyz.nekobyte.nekobox.bg.TailscaleSessionController
 import xyz.nekobyte.nekobox.bg.VpnService
 import xyz.nekobyte.nekobox.database.DataStore
 import xyz.nekobyte.nekobox.database.ProxyEntity
-import xyz.nekobyte.nekobox.database.preference.KeyValuePair
 import xyz.nekobyte.nekobox.fmt.ConfigBuilderTestEnv
 import xyz.nekobyte.nekobox.fmt.tailscale.TailscaleBean
 import java.time.Duration
@@ -148,7 +147,7 @@ class ApiRuntimeTest {
         val runtime = ApiRuntime(fixture.context)
         try {
             runtime.connect()
-            DataStore.configurationStore.replaceAllDurable(listOf(KeyValuePair(Key.SERVICE_MODE).put(Key.MODE_VPN)))
+            DataStore.configurationStore.reset() // VPN mode is the default
             assertEquals(BaseService.State.Idle, runtime.serviceState())
             runCurrent()
             assertEquals(VpnService::class.java.name, fixture.bindings.last().className)
