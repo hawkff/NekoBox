@@ -1,7 +1,6 @@
 package xyz.nekobyte.nekobox.ui.compose
 
 import android.app.Activity
-import android.content.DialogInterface
 import android.content.Intent
 import android.os.Build
 import android.os.Bundle
@@ -319,7 +318,7 @@ abstract class ProfileEditorActivity<B : AbstractBean>(@XmlRes private val schem
         super.onCreate(savedInstanceState)
         onBackPressedDispatcher.addCallback(this) {
             afterLoad {
-                if (needSave()) UnsavedChangesDialogFragment().apply { key() }.showAllowingStateLoss(supportFragmentManager) else finish()
+                if (needSave()) UnsavedChangesDialogFragment().showAllowingStateLoss(supportFragmentManager) else finish()
             }
         }
         setComposeContent {
@@ -753,7 +752,6 @@ abstract class ProfileEditorActivity<B : AbstractBean>(@XmlRes private val schem
         val entity = stored ?: return
         DeleteDialogFragment().apply {
             arg(ProfileIdArg(entity.id, entity.groupId, tailscaleTarget))
-            key()
         }.show(supportFragmentManager, null)
     }
 
@@ -889,16 +887,16 @@ abstract class ProfileEditorActivity<B : AbstractBean>(@XmlRes private val schem
         return null
     }
 
-    class DeleteDialogFragment : AlertDialogFragment<ProfileIdArg, Empty>() {
-        override fun AlertDialog.Builder.prepare(listener: DialogInterface.OnClickListener) {
+    class DeleteDialogFragment : AlertDialogFragment<ProfileIdArg>() {
+        override fun AlertDialog.Builder.prepare() {
             setTitle(R.string.delete_confirm_prompt)
             setPositiveButton(R.string.yes) { _, _ -> (requireActivity() as ProfileEditorActivity<*>).deleteConfirmed(arg) }
             setNegativeButton(R.string.no, null)
         }
     }
 
-    class UnsavedChangesDialogFragment : AlertDialogFragment<Empty, Empty>() {
-        override fun AlertDialog.Builder.prepare(listener: DialogInterface.OnClickListener) {
+    class UnsavedChangesDialogFragment : AlertDialogFragment<Empty>() {
+        override fun AlertDialog.Builder.prepare() {
             setTitle(R.string.unsaved_changes_prompt)
             setPositiveButton(R.string.yes) { _, _ ->
                 val activity = requireActivity() as ProfileEditorActivity<*>
