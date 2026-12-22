@@ -130,17 +130,6 @@
     </issue>
 
     <issue
-        id="Overdraw"
-        message="Possible overdraw: Root element paints background `?attr/appBarBackgroundColor` with a theme that also paints a background (inferred theme is `@style/Theme.Start`)"
-        errorLine1="    android:background=&quot;?attr/appBarBackgroundColor&quot;"
-        errorLine2="    ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~">
-        <location
-            file="src/main/res/layout/layout_appbar.xml"
-            line="7"
-            column="5"/>
-    </issue>
-
-    <issue
         id="TypographyDashes"
         message="Replace &quot;-&quot; with an &quot;en dash&quot; character (–, &amp;#8211;) ?"
         errorLine1="        &lt;item>rc4-md5-6&lt;/item>"
@@ -338,17 +327,6 @@
             file="src/main/java/xyz/nekobyte/nekobox/ui/ConfigurationFragment.kt"
             line="413"
             column="56"/>
-    </issue>
-
-    <issue
-        id="UseKtx"
-        message="Use the KTX extension function `ViewGroup.isEmpty` instead?"
-        errorLine1="        if (widgetFrame.childCount == 0) {"
-        errorLine2="            ~~~~~~~~~~~~~~~~~~~~~~~~~~~">
-        <location
-            file="src/main/java/xyz/nekobyte/nekobox/ui/ThemePickerPreference.kt"
-            line="61"
-            column="13"/>
     </issue>
 
 </issues>
