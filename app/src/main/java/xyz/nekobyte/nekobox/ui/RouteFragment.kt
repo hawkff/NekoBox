@@ -4,9 +4,16 @@ import android.content.Context
 import android.content.Intent
 import android.os.Bundle
 import androidx.annotation.ColorInt
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.ContentTransform
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.EaseInExpo
+import androidx.compose.animation.core.EaseOutExpo
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -64,7 +71,6 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
@@ -117,6 +123,8 @@ import xyz.nekobyte.nekobox.ktx.onMainDispatcher
 import xyz.nekobyte.nekobox.ktx.runOnDefaultDispatcher
 import xyz.nekobyte.nekobox.ui.compose.BarButton
 import xyz.nekobyte.nekobox.ui.compose.ConfirmDialog
+import xyz.nekobyte.nekobox.ui.compose.DETAILS_IN
+import xyz.nekobyte.nekobox.ui.compose.DETAILS_OUT
 import xyz.nekobyte.nekobox.ui.compose.GlassHost
 import xyz.nekobyte.nekobox.ui.compose.HighlightCard
 import xyz.nekobyte.nekobox.ui.compose.NekoScaffold
@@ -124,6 +132,7 @@ import xyz.nekobyte.nekobox.ui.compose.SettingRow
 import xyz.nekobyte.nekobox.ui.compose.SwipeAway
 import xyz.nekobyte.nekobox.ui.compose.SwitchRow
 import xyz.nekobyte.nekobox.ui.compose.glassPane
+import xyz.nekobyte.nekobox.ui.compose.lastShown
 import xyz.nekobyte.nekobox.ui.compose.lifted
 import xyz.nekobyte.nekobox.ui.compose.rememberListReorder
 import xyz.nekobyte.nekobox.widget.UndoSnackbarManager
@@ -287,19 +296,21 @@ class RouteFragment : ComposeToolbarFragment() {
                 }
             },
         ) { padding ->
-            if (options) {
-                behavior.Page(ROUTING_OPTIONS, highlight, padding, onHighlighted = { highlight = null }) {
-                    SwitchRow(stringResource(R.string.global_mode), stringResource(R.string.global_mode_summary), painterResource(R.drawable.ic_public), globalMode, ::setGlobalMode, Modifier.testTag(ROUTE_TRAFFIC))
-                    SettingRow(
-                        stringResource(R.string.routing_profiles),
-                        stringResource(R.string.routing_profiles_summary),
-                        painterResource(R.drawable.ic_layers),
-                        { startActivity(Intent(requireContext(), RoutingProfilesActivity::class.java)) },
-                    )
-                }
-            } else {
-                RoutingRules(padding, current, rulesList, ::onRulesEvent) {
-                    RoutingTop(globalMode, ::setGlobalMode)
+            AnimatedContent(options, Modifier.fillMaxSize(), transitionSpec = { pageFade() }, label = "page") { settings ->
+                if (settings) {
+                    behavior.Page(ROUTING_OPTIONS, highlight, padding, onHighlighted = { highlight = null }) {
+                        SwitchRow(stringResource(R.string.global_mode), stringResource(R.string.global_mode_summary), painterResource(R.drawable.ic_public), globalMode, ::setGlobalMode, Modifier.testTag(ROUTE_TRAFFIC))
+                        SettingRow(
+                            stringResource(R.string.routing_profiles),
+                            stringResource(R.string.routing_profiles_summary),
+                            painterResource(R.drawable.ic_layers),
+                            { startActivity(Intent(requireContext(), RoutingProfilesActivity::class.java)) },
+                        )
+                    }
+                } else {
+                    RoutingRules(padding, current, rulesList, ::onRulesEvent) {
+                        RoutingTop(globalMode, ::setGlobalMode)
+                    }
                 }
             }
             behavior.Dialog()
@@ -879,7 +890,8 @@ fun RoutingTester(ui: RoutingUi, probe: String, glass: GlassHost?, onEvent: (Tes
                 keyboardActions = actions,
             )
         }
-        ui.tested?.let { Answer(it, onEvent) }
+        val answer = lastShown(ui.tested)
+        AnimatedVisibility(ui.tested != null, enter = DETAILS_IN, exit = DETAILS_OUT) { answer?.let { Answer(it, onEvent) } }
     }
 }
 
@@ -944,29 +956,32 @@ fun RoutingRules(padding: PaddingValues, ui: RoutingUi, list: LazyListState, onE
         item(key = "notice", contentType = "notice") { if (ui.loaded && !ui.editable) RulesNotice(ui, onEvent) }
         itemsIndexed(ui.rows, { index, row -> keyOf(index, row) }, { _, _ -> RULE }) { index, row ->
             val key = keyOf(index, row)
-            val drag = if (ui.editable) {
-                Modifier.pointerInput(key) {
-                    detectDragGesturesAfterLongPress(
-                        onDragStart = { reorder.start(key) },
-                        onDrag = { change, amount ->
-                            change.consume()
-                            reorder.dragBy(amount.y)
-                        },
-                        onDragEnd = {
-                            reorder.stop()
-                            event(RulesEvent.MoveDone)
-                        },
-                        onDragCancel = {
-                            reorder.stop()
-                            event(RulesEvent.MoveDone)
-                        },
-                    )
+            // Kept from one composition to the next, so a change elsewhere in the list leaves this card alone.
+            val drag = remember(key, ui.editable, reorder) {
+                if (ui.editable) {
+                    Modifier.pointerInput(key) {
+                        detectDragGesturesAfterLongPress(
+                            onDragStart = { reorder.start(key) },
+                            onDrag = { change, amount ->
+                                change.consume()
+                                reorder.dragBy(amount.y)
+                            },
+                            onDragEnd = {
+                                reorder.stop()
+                                event(RulesEvent.MoveDone)
+                            },
+                            onDragCancel = {
+                                reorder.stop()
+                                event(RulesEvent.MoveDone)
+                            },
+                        )
+                    }
+                } else {
+                    Modifier
                 }
-            } else {
-                Modifier
             }
             val place = if (reorder.dragged == key) Modifier.lifted(reorder) else Modifier.animateItem()
-            RuleCard(index, row, ui, place.then(drag), onEvent)
+            RuleCard(index, row, ui.tested, ui.editable, ui.listed, ui.used, ui.rows.getOrNull(index - 1)?.rule?.id, ui.rows.getOrNull(index + 1)?.rule?.id, place.then(drag), onEvent)
         }
         item(key = "end", contentType = "end") { RulesEnd(ui, onEvent) }
     }
@@ -1004,16 +1019,30 @@ private fun RulesNotice(ui: RoutingUi, onEvent: (RulesEvent) -> Unit) {
 /**
  * A rule: its place in the order, what it catches, where that goes, and its switch. Against the tester's answer the
  * rules it passes fade, one after another down the list as the core reads them, and the one that catches it lights up.
- * A screen reader hears it whole, and moves or removes it through actions where a finger drags or swipes it.
+ * A screen reader hears it whole, and moves it to the place of the rule [up] or [down] or removes it through actions
+ * where a finger drags or swipes it.
  */
 @Composable
-private fun RuleCard(index: Int, row: RuleRow, ui: RoutingUi, modifier: Modifier, onEvent: (RulesEvent) -> Unit) {
-    val tested = ui.tested?.takeIf { it.answer != null }
+private fun RuleCard(
+    index: Int,
+    row: RuleRow,
+    answered: Tested?,
+    editable: Boolean,
+    listed: Long?,
+    used: Long,
+    up: Long?,
+    down: Long?,
+    modifier: Modifier,
+    onEvent: (RulesEvent) -> Unit,
+) {
+    val tested = answered?.takeIf { it.answer != null }
     val decision = tested?.answer?.decision
     val matched = decision is RouteDecision.Rule && decision.index == index
     val verdict = tested?.verdicts?.getOrNull(index)
     val delay = (index - (tested?.firstVisible ?: 0)).coerceIn(0, MAX_STAGGER) * STAGGER
-    val alpha by animateFloatAsState(if (tested == null || matched || verdict != null) 1f else PASSED_ALPHA, tween(FADE, delay), label = "passed")
+    val strength = animateFloatAsState(if (tested == null || matched || verdict != null) 1f else PASSED_ALPHA, tween(FADE, delay), label = "passed")
+    // Read as the card is drawn: the fade draws it again without composing it.
+    val fade = Modifier.graphicsLayer { alpha = strength.value }
     val secondary = MaterialTheme.colorScheme.onSurfaceVariant
     val off = stringResource(R.string.route_rule_off)
     val spoken = when {
@@ -1032,17 +1061,17 @@ private fun RuleCard(index: Int, row: RuleRow, ui: RoutingUi, modifier: Modifier
     val moveUp = stringResource(R.string.move_up)
     val moveDown = stringResource(R.string.move_down)
     val remove = stringResource(R.string.delete)
-    val actions = if (ui.editable) {
-        fun moveTo(label: String, neighbor: RuleRow?) = neighbor?.let {
+    val actions = if (editable) {
+        fun moveTo(label: String, neighbor: Long?) = neighbor?.let {
             CustomAccessibilityAction(label) {
-                onEvent(RulesEvent.Move(row.rule.id, it.rule.id))
+                onEvent(RulesEvent.Move(row.rule.id, it))
                 onEvent(RulesEvent.MoveDone)
                 true
             }
         }
         listOfNotNull(
-            moveTo(moveUp, ui.rows.getOrNull(index - 1)),
-            moveTo(moveDown, ui.rows.getOrNull(index + 1)),
+            moveTo(moveUp, up),
+            moveTo(moveDown, down),
             CustomAccessibilityAction(remove) {
                 onEvent(RulesEvent.Remove(row.rule.id))
                 true
@@ -1051,7 +1080,7 @@ private fun RuleCard(index: Int, row: RuleRow, ui: RoutingUi, modifier: Modifier
     } else {
         emptyList()
     }
-    SwipeAway(ui.editable, { onEvent(RulesEvent.Remove(row.rule.id)) }, modifier) {
+    SwipeAway(editable, { onEvent(RulesEvent.Remove(row.rule.id)) }, modifier) {
         HighlightCard(
             Modifier.testTag(ROUTE_RULE).semantics {
                 contentDescription = description
@@ -1059,16 +1088,16 @@ private fun RuleCard(index: Int, row: RuleRow, ui: RoutingUi, modifier: Modifier
             },
             lit = matched,
             delay = delay,
-            onClick = { onEvent(RulesEvent.Open(index, row.rule, ui.listed, ui.used)) },
+            onClick = { onEvent(RulesEvent.Open(index, row.rule, listed, used)) },
         ) {
             Column(Modifier.padding(start = 16.dp, top = 8.dp, end = 12.dp, bottom = 12.dp)) {
                 Row(Modifier.heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Box(Modifier.alpha(alpha).size(28.dp).border(1.dp, MaterialTheme.colorScheme.outline, CircleShape).clearAndSetSemantics {}, contentAlignment = Alignment.Center) {
+                    Box(fade.size(28.dp).border(1.dp, MaterialTheme.colorScheme.outline, CircleShape).clearAndSetSemantics {}, contentAlignment = Alignment.Center) {
                         Text((index + 1).toString(), color = secondary, style = MaterialTheme.typography.labelMedium, maxLines = 1)
                     }
                     Text(
                         row.title,
-                        Modifier.weight(1f).padding(start = 16.dp).alpha(alpha).clearAndSetSemantics {},
+                        Modifier.weight(1f).padding(start = 16.dp).then(fade).clearAndSetSemantics {},
                         style = MaterialTheme.typography.titleMedium,
                         maxLines = 2,
                         overflow = TextOverflow.Ellipsis,
@@ -1077,10 +1106,10 @@ private fun RuleCard(index: Int, row: RuleRow, ui: RoutingUi, modifier: Modifier
                         row.rule.enabled,
                         { onEvent(RulesEvent.Enable(row.rule.id, it)) },
                         Modifier.padding(start = 8.dp).semantics { contentDescription = row.title },
-                        enabled = ui.editable,
+                        enabled = editable,
                     )
                 }
-                Row(Modifier.padding(start = 44.dp).alpha(alpha).clearAndSetSemantics {}, verticalAlignment = Alignment.CenterVertically) {
+                Row(Modifier.padding(start = 44.dp).then(fade).clearAndSetSemantics {}, verticalAlignment = Alignment.CenterVertically) {
                     Text(row.summary, Modifier.weight(1f), secondary, style = MaterialTheme.typography.bodyMedium, maxLines = 3, overflow = TextOverflow.Ellipsis)
                     Spacer(Modifier.width(8.dp))
                     // An off rule still says where it would send traffic, in gray beside Off, so the colored labels are the
@@ -1096,7 +1125,7 @@ private fun RuleCard(index: Int, row: RuleRow, ui: RoutingUi, modifier: Modifier
                 verdict?.let {
                     Text(
                         it,
-                        Modifier.padding(start = 44.dp, top = 6.dp).alpha(alpha).clearAndSetSemantics {},
+                        Modifier.padding(start = 44.dp, top = 6.dp).then(fade).clearAndSetSemantics {},
                         if (matched) MaterialTheme.colorScheme.primary else secondary,
                         style = MaterialTheme.typography.bodySmall,
                     )
@@ -1165,6 +1194,9 @@ private fun DestinationLabel(text: String, color: Color, modifier: Modifier = Mo
         Text(text, color = color, style = if (large) MaterialTheme.typography.labelLarge else MaterialTheme.typography.labelMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
 }
+
+// The settings and the rules give way to each other as the drawer's screens do (MainShell), without the scale.
+private fun pageFade() = ContentTransform(fadeIn(tween(140, 60, EaseOutExpo)), fadeOut(tween(60, easing = EaseInExpo)), sizeTransform = null)
 
 // Items above the rules: the top (RoutingTop) and the notice.
 private const val HEAD = 2
