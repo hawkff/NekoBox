@@ -397,6 +397,20 @@ class DnsSourcesTest {
         skip()
     }
 
+    // Each connect asks for every list's file: its up to 24 MB are read once in a process, until the file changes.
+    @Test
+    fun aListFoundWholeIsNotHashedAgainUntilItsFileChanges() = runBlocking {
+        install(content = "first")
+        val path = DnsSources.file(source)
+        assertTrue(path.setLastModified(1_000_000_000_000L))
+        assertEquals(path, DnsSources.file(source))
+        path.writeText("other")
+        assertTrue(path.setLastModified(1_000_000_000_000L))
+        assertEquals(path, DnsSources.file(source))
+        assertTrue(path.setLastModified(1_000_000_001_000L))
+        assertFalse(DnsSources.file(source).exists())
+    }
+
     @Test
     fun rejectsInvalidUrlsFirst304AndTooManySources() {
         for (bad in listOf("http://lists.example", "https://private@lists.example", "", "file:///private")) {

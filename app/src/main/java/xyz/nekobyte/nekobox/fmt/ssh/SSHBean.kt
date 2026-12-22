@@ -1,11 +1,9 @@
 package xyz.nekobyte.nekobox.fmt.ssh
 
-import android.os.Parcelable
 import com.esotericsoftware.kryo.io.ByteBufferInput
 import com.esotericsoftware.kryo.io.ByteBufferOutput
 import xyz.nekobyte.nekobox.fmt.AbstractBean
 import xyz.nekobyte.nekobox.fmt.KryoConverters
-import xyz.nekobyte.nekobox.fmt.Serializable
 
 class SSHBean : AbstractBean() {
     @JvmField
@@ -85,11 +83,5 @@ class SSHBean : AbstractBean() {
         const val AUTH_TYPE_NONE = 0
         const val AUTH_TYPE_PASSWORD = 1
         const val AUTH_TYPE_PRIVATE_KEY = 2
-
-        @JvmField
-        val CREATOR: Parcelable.Creator<SSHBean> = object : Serializable.CREATOR<SSHBean>() {
-            override fun newInstance() = SSHBean()
-            override fun newArray(size: Int): Array<SSHBean?> = arrayOfNulls(size)
-        }
     }
 }

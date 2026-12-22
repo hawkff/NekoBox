@@ -63,6 +63,7 @@ import xyz.nekobyte.nekobox.ktx.byteCount
 import xyz.nekobyte.nekobox.ui.compose.BarButton
 import xyz.nekobyte.nekobox.ui.compose.GlassHost
 import xyz.nekobyte.nekobox.ui.compose.NekoScaffold
+import xyz.nekobyte.nekobox.ui.compose.lastShown
 import xyz.nekobyte.nekobox.utils.PackageCache
 
 /** One routed connection as reported by libcore's tracker (see libcore/connections.go). */
@@ -126,6 +127,10 @@ class ConnectionsFragment : ComposeToolbarFragment() {
     // Null while the service is not connected.
     private var list by mutableStateOf<ConnectionList?>(null)
 
+    // Whether [list] is what a read brought: until the first, the screen does not say that the service is off.
+    private var loaded by mutableStateOf(false)
+    private var reads = 0
+
     // The connection whose rule menu is open, as it was when the menu opened; null for none.
     private var ruleMenu by mutableStateOf<ConnectionEntry?>(null)
 
@@ -141,7 +146,7 @@ class ConnectionsFragment : ComposeToolbarFragment() {
         // As stored: the local API or a restore can change it while the screen shows.
         val diagnostics by remember { DataStore.configurationStore.flow(Key.CONNECTION_DIAGNOSTICS) { DataStore.connectionDiagnostics } }.collectAsState(DataStore.connectionDiagnostics)
         NekoScaffold(stringResource(title), ::openDrawer, bottomRoom, actions = { glass -> Options(glass, diagnostics) }) { padding ->
-            ConnectionsScreen(padding, list, diagnostics, ruleMenu, ::showDetails, { ruleMenu = it }, ::newRule)
+            if (loaded) ConnectionsScreen(padding, list, diagnostics, ruleMenu, ::showDetails, { ruleMenu = it }, ::newRule)
         }
     }
 
@@ -154,6 +159,7 @@ class ConnectionsFragment : ComposeToolbarFragment() {
                 CheckItem(R.string.connections_show_closed, showClosed) {
                     open = false
                     showClosed = !showClosed
+                    viewLifecycleOwner.lifecycleScope.launch { refresh() }
                 }
                 CheckItem(R.string.connection_diagnostics, diagnostics) {
                     open = false
@@ -192,7 +198,8 @@ class ConnectionsFragment : ComposeToolbarFragment() {
     private suspend fun refresh() {
         val activity = activity as? MainActivity ?: return
         val closed = showClosed
-        list = withContext(Dispatchers.IO) {
+        val turn = ++reads
+        val fresh = withContext(Dispatchers.IO) {
             // A report that cannot be read, not a list or a connection without a field it must have, shows as unreadable
             // until the next.
             try {
@@ -203,6 +210,10 @@ class ConnectionsFragment : ComposeToolbarFragment() {
                 ConnectionList(emptyList(), unreadable = true)
             }
         }
+        // One begun before Show closed connections was picked can end after the read the pick began.
+        if (turn != reads) return
+        list = fresh
+        loaded = true
     }
 
     private fun label(entry: ConnectionEntry): String = when {
@@ -329,7 +340,7 @@ fun ConnectionsScreen(
             Text(status, Modifier.padding(start = 8.dp, top = 12.dp, end = 8.dp).testTag(CONNECTIONS_STATUS), secondary, style = MaterialTheme.typography.bodyMedium)
         }
         items(list.rows, key = { it.entry.id }) { row ->
-            OutlinedCard({ onDetails(row) }, Modifier.fillMaxWidth().alpha(if (row.entry.closed) 0.6f else 1f).testTag(CONNECTION_ROW), shape = RoundedCornerShape(16.dp)) {
+            OutlinedCard({ onDetails(row) }, Modifier.animateItem().fillMaxWidth().alpha(if (row.entry.closed) 0.6f else 1f).testTag(CONNECTION_ROW), shape = RoundedCornerShape(16.dp)) {
                 Row(Modifier.padding(start = 16.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f).padding(vertical = 12.dp)) {
                         Text(row.title, style = MaterialTheme.typography.titleMedium)
@@ -346,8 +357,10 @@ fun ConnectionsScreen(
 private fun RuleMenu(entry: ConnectionEntry, open: ConnectionEntry?, onRuleMenu: (ConnectionEntry?) -> Unit, onRule: (ConnectionEntry, RuleFrom) -> Unit) {
     Box {
         IconButton({ onRuleMenu(entry) }) { Icon(painterResource(R.drawable.ic_more_vert), stringResource(R.string.more_options)) }
+        // Closing, the menu fades with the choices it had; a tap on one of them then does nothing.
+        val shown = lastShown(open)
         DropdownMenu(open != null, { onRuleMenu(null) }) {
-            if (open != null) for (rule in RuleFrom.entries) if (rule.offered(open)) DropdownMenuItem({ Text(stringResource(rule.title)) }, { onRule(open, rule) })
+            if (shown != null) for (rule in RuleFrom.entries) if (rule.offered(shown)) DropdownMenuItem({ Text(stringResource(rule.title)) }, { if (open != null) onRule(open, rule) })
         }
     }
 }

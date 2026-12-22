@@ -84,11 +84,6 @@ class NativeInterface :
         error("unknown uid $uid")
     }
 
-    override fun uidByPackageName(packageName: String): Int {
-        PackageCache.awaitLoadSync()
-        return PackageCache[packageName] ?: 0
-    }
-
     // TODO: 'getter for connectionInfo: WifiInfo!' is deprecated
     override fun wifiState(): String {
         val wifiManager =

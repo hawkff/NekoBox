@@ -11,7 +11,6 @@ import android.view.ContextThemeWrapper
 import android.view.LayoutInflater
 import android.view.Window
 import androidx.appcompat.app.AppCompatDelegate
-import androidx.core.content.res.ResourcesCompat
 import androidx.core.graphics.ColorUtils
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -182,8 +181,8 @@ class ThemeSmokeTest {
 
     /**
      * AMOLED's floating windows stand off its black screen as drawn: a dialog activity's frame (the profile switcher),
-     * an alert dialog, a glass alert dialog (layered as Theme.apply does where cross-window blur is on, still
-     * translucent) and a popup menu. Another palette's dialog activity keeps its surface color.
+     * an alert dialog and a glass alert dialog (layered as Theme.apply does where cross-window blur is on, still
+     * translucent). Another palette's dialog activity keeps its surface color.
      */
     @Test
     fun amoledFloatingWindowsStandOffTheBlackScreen() {
@@ -216,10 +215,6 @@ class ThemeSmokeTest {
                         assertTrue("glass alert %08X".format(fill), near(raised, fill) && Color.alpha(fill) < 0xFF)
                         glass.dismiss()
                     }
-                    val popup = ResourcesCompat.getDrawable(activity.resources, R.drawable.bg_popup_menu, activity.theme)!!
-                    val bitmap = Bitmap.createBitmap(100, 100, Bitmap.Config.ARGB_8888)
-                    popup.apply { setBounds(0, 0, 100, 100) }.draw(Canvas(bitmap))
-                    assertEquals("popup menu", app.getColor(R.color.amoled_surface_low), bitmap.getPixel(50, 50))
                 }
             }
         } finally {

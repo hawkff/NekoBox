@@ -22,7 +22,7 @@ import kotlin.math.min
  * runs, and sits back when the answer is in, its eyes closed when all is well. A tap on a sitting cat
  * opens its eyes for a moment, or shuts them if they were open, and makes it hop and flick its tail;
  * with animations off only the eyes answer. Flat shapes in the theme's colors; still when animations
- * are off, and paused while hidden.
+ * are off, and paused while hidden or scrolled out of view ([showing]).
  */
 class CheckCat @JvmOverloads constructor(context: Context, attrs: AttributeSet? = null) : View(context, attrs) {
 
@@ -45,6 +45,14 @@ class CheckCat @JvmOverloads constructor(context: Context, attrs: AttributeSet? 
                 invalidate()
                 animate().alpha(1f).setDuration(160).setInterpolator(EaseOut).start()
             }.start()
+        }
+
+    /** Whether any of the cat is in view: a page that scrolls it away still counts it as shown. */
+    var showing = true
+        set(value) {
+            if (field == value) return
+            field = value
+            updateClock()
         }
 
     // The pose on screen, which follows [pose] after the cross-fade.
@@ -117,7 +125,7 @@ class CheckCat @JvmOverloads constructor(context: Context, attrs: AttributeSet? 
     }
 
     private fun updateClock() {
-        val run = motion && isAttachedToWindow && isShown && windowVisibility == VISIBLE
+        val run = motion && isAttachedToWindow && isShown && showing && windowVisibility == VISIBLE
         if (run && !clock.isStarted) {
             clock.start()
         } else if (!run && clock.isStarted) {

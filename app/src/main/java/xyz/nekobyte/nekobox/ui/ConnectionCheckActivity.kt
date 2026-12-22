@@ -3,6 +3,7 @@ package xyz.nekobyte.nekobox.ui
 import android.os.Bundle
 import androidx.activity.compose.setContent
 import androidx.annotation.StringRes
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -51,6 +52,8 @@ import xyz.nekobyte.nekobox.ktx.readableMessage
 import xyz.nekobyte.nekobox.net.AddressReputation
 import xyz.nekobyte.nekobox.net.ConnectionProbes
 import xyz.nekobyte.nekobox.net.DnsLeakTest
+import xyz.nekobyte.nekobox.ui.compose.DETAILS_IN
+import xyz.nekobyte.nekobox.ui.compose.DETAILS_OUT
 import xyz.nekobyte.nekobox.ui.compose.NekoScaffold
 import xyz.nekobyte.nekobox.ui.compose.NekoTheme
 import xyz.nekobyte.nekobox.widget.CheckCat
@@ -124,7 +127,7 @@ class ConnectionCheckActivity : ThemedActivity() {
     private fun Page() {
         val secondary = MaterialTheme.colorScheme.onSurfaceVariant
         // Waits by its ramen, runs while the check runs. The button says the same in words.
-        CheckCatView(pose)
+        CheckCatView(pose, Modifier.padding(bottom = 8.dp))
         shown?.let { PathLabel(it.label, it.icon) }
         Text(stringResource(R.string.connection_check_note), Modifier.padding(top = 8.dp), secondary, style = MaterialTheme.typography.bodyMedium)
         CheckButton(running, stringResource(buttonLabel), R.drawable.ic_security, ::start, Modifier.padding(top = 20.dp))
@@ -184,10 +187,17 @@ class ConnectionCheckActivity : ThemedActivity() {
         var open by remember { mutableStateOf(false) }
         if (addresses.isEmpty()) Address(stringResource(R.string.connection_check_none), "")
         // Folding away a single address would save nothing.
-        val shown = if (!open && addresses.size > FOLDED + 1) addresses.take(FOLDED) else addresses
-        for (address in shown) Address(address.ip, listOf(address.place, address.asn).filter { it.isNotEmpty() }.joinToString(" · "))
-        if (shown.size < addresses.size) TextButton({ open = true }) { Text(stringResource(R.string.connection_check_show_more, addresses.size - shown.size)) }
+        val folded = if (addresses.size > FOLDED + 1) addresses.drop(FOLDED) else emptyList()
+        for (address in addresses.dropLast(folded.size)) Address(address)
+        if (folded.isEmpty()) return
+        AnimatedVisibility(open, enter = DETAILS_IN, exit = DETAILS_OUT) { Column { for (address in folded) Address(address) } }
+        AnimatedVisibility(!open, enter = DETAILS_IN, exit = DETAILS_OUT) {
+            TextButton({ open = true }) { Text(stringResource(R.string.connection_check_show_more, folded.size)) }
+        }
     }
+
+    @Composable
+    private fun Address(address: DnsLeakTest.Address) = Address(address.ip, listOf(address.place, address.asn).filter { it.isNotEmpty() }.joinToString(" · "))
 
     @Composable
     private fun Address(ip: String, detail: String) {

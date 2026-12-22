@@ -1,10 +1,10 @@
 package xyz.nekobyte.nekobox.group
 
 import kotlinx.coroutines.runBlocking
-import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertThrows
 import org.junit.Before
+import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
@@ -14,26 +14,21 @@ import xyz.nekobyte.nekobox.database.ProfileDatabase
 import xyz.nekobyte.nekobox.database.ProxyGroup
 import xyz.nekobyte.nekobox.database.SubscriptionBean
 import xyz.nekobyte.nekobox.fmt.ConfigBuilderTestEnv
-import xyz.nekobyte.nekobox.ktx.Logs
 import xyz.nekobyte.nekobox.ktx.applyDefaultValues
+import xyz.nekobyte.nekobox.support.MuteLogs
 
 /** The subscription_import outcome updateFromContent reports, for imports that apply and for ones that fail. */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35], application = android.app.Application::class)
 class RawUpdaterImportOutcomeTest {
-    private lateinit var originalLogSink: (String) -> Unit
+    @get:Rule
+    val muteLogs = MuteLogs()
+
     private val reported = mutableListOf<Pair<ImportFormat?, ImportPreview>>()
 
     @Before
     fun setUp() {
         ConfigBuilderTestEnv.reset()
-        originalLogSink = Logs.sink
-        Logs.sink = {}
-    }
-
-    @After
-    fun tearDown() {
-        Logs.sink = originalLogSink
     }
 
     private fun update(text: String, httpMeta: Map<String, String> = emptyMap()) = ConfigBuilderTestEnv.io {

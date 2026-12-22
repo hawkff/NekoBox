@@ -31,7 +31,7 @@ class TailscaleEditorBaselineTest {
             name = "unsaved name"
             acceptRoutes = true
         }
-        TailscaleProfileStore.compareAndSetExit(original.id, original.uuid, "100.64.0.2", "100.64.0.3")
+        TailscaleProfileStore.compareAndSetRuntimeExit(original.id, original.uuid, "100.64.0.2", "100.64.0.3", null)
         val saved = TailscaleProfileStore.saveEditor(original.id, original.uuid, "100.64.0.2", draft, false)
         assertEquals("100.64.0.3", saved.tailscaleBean!!.exitNode)
         assertEquals("unsaved name", saved.tailscaleBean!!.name)
@@ -45,7 +45,7 @@ class TailscaleEditorBaselineTest {
             name = "keep this draft"
             exitNode = "100.64.0.4"
         }
-        TailscaleProfileStore.compareAndSetExit(original.id, original.uuid, "100.64.0.2", "100.64.0.3")
+        TailscaleProfileStore.compareAndSetRuntimeExit(original.id, original.uuid, "100.64.0.2", "100.64.0.3", null)
         val failure = runCatching {
             TailscaleProfileStore.saveEditor(original.id, original.uuid, "100.64.0.2", draft, true)
         }.exceptionOrNull()

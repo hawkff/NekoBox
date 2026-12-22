@@ -6,6 +6,7 @@ import org.json.JSONObject
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Before
@@ -22,6 +23,7 @@ import xyz.nekobyte.nekobox.database.ProfileDatabase
 import xyz.nekobyte.nekobox.database.ProxyEntity
 import xyz.nekobyte.nekobox.database.ProxyGroup
 import xyz.nekobyte.nekobox.database.RuleEntity
+import xyz.nekobyte.nekobox.fmt.ConfigBuilderTestEnv.rules
 import xyz.nekobyte.nekobox.fmt.internal.ChainBean
 import xyz.nekobyte.nekobox.fmt.socks.SOCKSBean
 import xyz.nekobyte.nekobox.ktx.Logs
@@ -340,6 +342,21 @@ class ProxyRuleSafetyTest {
         assertEquals("main", server.getString("detour"))
     }
 
+    // A connect in a new process would wait for the list of all packages.
+    @Test
+    fun aRuleWithoutApps_doesNotLoadThePackageList() {
+        rules(RuleEntity(domains = "bank.example", outbound = 0))
+        val loaded = PackageCache::class.java.getDeclaredField("packageMap").apply { isAccessible = true }
+        val before = loaded.get(null)
+        loaded.set(null, null)
+        try {
+            assertTrue(build().getJSONObject("route").getJSONArray("rules").toString().contains("bank.example"))
+            assertNull(loaded.get(null))
+        } finally {
+            loaded.set(null, before)
+        }
+    }
+
     @Test
     fun globalMode_continuesToIgnoreUserRules() {
         DataStore.globalMode = true
@@ -349,14 +366,6 @@ class ProxyRuleSafetyTest {
     }
 
     private fun save(profile: ProxyEntity) = profile.also { it.id = ProfileDatabase.proxyDao.addProxy(it) }
-    private fun rules(vararg rules: RuleEntity) = ConfigBuilderTestEnv.io {
-        ProfileDatabase.rulesDao.reset()
-        rules.forEachIndexed { index, rule ->
-            rule.enabled = true
-            rule.userOrder = index.toLong()
-            ProfileDatabase.rulesDao.createRule(rule)
-        }
-    }
     private fun build() = ConfigBuilderTestEnv.io { JSONObject(buildConfig(main).config) }
     private fun JSONArray.objects() = (0 until length()).map(::getJSONObject)
     private fun appRoutes(config: JSONObject) = config.getJSONObject("route").getJSONArray("rules").objects().filter { it.has("user_id") }

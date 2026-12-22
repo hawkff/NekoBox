@@ -1,22 +1,26 @@
 package xyz.nekobyte.nekobox.ui.compose
 
+import android.view.animation.OvershootInterpolator
+import androidx.compose.animation.core.EaseOutExpo
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
-import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.lazy.LazyListLayoutInfo
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Stable
+import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -27,15 +31,24 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.compose.currentStateAsState
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import xyz.nekobyte.nekobox.ktx.animationsOn
+import kotlin.math.ceil
 
 /**
  * Dragging rows of a lazy list into new places. The row whose key is [dragged] follows the finger by [offset]; it takes
@@ -137,7 +150,7 @@ fun rememberListReorder(list: LazyListState, rowType: Any, onMove: (Long, Long) 
  * A card of a list, drawn as Home's profile cards are: an outline over the surface; [lit], a thicker outline in the
  * primary color over a faint tint of it, faded in after [delay] ms. While [breathing], as while work is under way for
  * it, the lit outline fades slowly to faint and back; with animations off it holds at the faint end. [onClick], read
- * out as [onClickLabel], taps it.
+ * out as [onClickLabel], taps it; the card gives a little under the finger, as the check button does.
  */
 @Composable
 fun HighlightCard(
@@ -149,28 +162,55 @@ fun HighlightCard(
     onClickLabel: String? = null,
     content: @Composable () -> Unit,
 ) {
-    val light by animateFloatAsState(if (lit) 1f else 0f, tween(LIGHT, delay), label = "lit")
-    val strength = if (breathing) breath() else 1f
+    val light = animateFloatAsState(if (lit) 1f else 0f, tween(LIGHT, delay, EaseOutExpo), label = "lit")
+    val strength = if (breathing) breath() else null
     val colors = MaterialTheme.colorScheme
-    val fill = lerp(colors.surface, lerp(colors.surface, colors.primary, TINT), light)
+    val litFill = lerp(colors.surface, colors.primary, TINT)
+    val interaction = remember { MutableInteractionSource() }
+    val pressed by interaction.collectIsPressedAsState()
+    val squeeze = animateFloatAsState(if (pressed) PRESSED else 1f, if (pressed) tween(100) else tween(240) { OVERSHOOT.getInterpolation(it) }, label = "squeeze")
     Box(
         modifier.fillMaxWidth()
-            .background(fill, CARD_SHAPE)
-            .border((1 + light).dp, lerp(colors.outlineVariant, colors.primary, light * strength), CARD_SHAPE)
-            .then(if (onClick != null) Modifier.clip(CARD_SHAPE).clickable(onClickLabel = onClickLabel, onClick = onClick) else Modifier),
+            .graphicsLayer {
+                scaleX = squeeze.value
+                scaleY = squeeze.value
+            }
+            // The light is read here alone: while it changes, the card is drawn again, not composed.
+            .drawWithContent {
+                val lightNow = light.value
+                val corner = CARD_CORNER.toPx()
+                drawRoundRect(lerp(colors.surface, litFill, lightNow), cornerRadius = CornerRadius(corner))
+                drawContent()
+                // As Modifier.border draws it: whole pixels, inside the edge.
+                val stroke = ceil((1 + lightNow).dp.toPx())
+                drawRoundRect(
+                    lerp(colors.outlineVariant, colors.primary, lightNow * (strength?.value ?: 1f)),
+                    Offset(stroke / 2, stroke / 2),
+                    Size(size.width - stroke, size.height - stroke),
+                    CornerRadius(corner - stroke / 2),
+                    Stroke(stroke),
+                )
+            }
+            .then(if (onClick != null) Modifier.clip(CARD_SHAPE).clickable(interaction, ripple(), onClickLabel = onClickLabel, onClick = onClick) else Modifier),
     ) { content() }
 }
 
-// How strong a breathing outline is now: full to faint and back, one way in BREATH ms.
+// How strong a breathing outline is now: full to faint and back, one way in BREATH ms. It holds while another screen
+// covers this one, whose composition lives on.
 @Composable
-private fun breath(): Float {
+private fun breath(): State<Float>? {
     val context = LocalContext.current
-    if (!remember(context) { context.animationsOn() }) return FAINT
+    val lifecycle by LocalLifecycleOwner.current.lifecycle.currentStateAsState()
+    if (!remember(context) { context.animationsOn() }) return remember { mutableFloatStateOf(FAINT) }
+    if (lifecycle != Lifecycle.State.RESUMED) return null
     val breath = rememberInfiniteTransition(label = "breath")
-    return breath.animateFloat(1f, FAINT, infiniteRepeatable(tween(BREATH), RepeatMode.Reverse), label = "strength").value
+    return breath.animateFloat(1f, FAINT, infiniteRepeatable(tween(BREATH), RepeatMode.Reverse), label = "strength")
 }
 
-private val CARD_SHAPE = RoundedCornerShape(10.dp)
+private val CARD_CORNER = 10.dp
+private val CARD_SHAPE = RoundedCornerShape(CARD_CORNER)
+private const val PRESSED = 0.98f
+private val OVERSHOOT = OvershootInterpolator()
 private const val LIGHT = 220
 private const val TINT = 26 / 255f
 private const val BREATH = 900

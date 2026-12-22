@@ -130,17 +130,6 @@
     </issue>
 
     <issue
-        id="Overdraw"
-        message="Possible overdraw: Root element paints background `?attr/appBarBackgroundColor` with a theme that also paints a background (inferred theme is `@style/Theme.Start`)"
-        errorLine1="    android:background=&quot;?attr/appBarBackgroundColor&quot;"
-        errorLine2="    ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~">
-        <location
-            file="src/main/res/layout/layout_appbar.xml"
-            line="7"
-            column="5"/>
-    </issue>
-
-    <issue
         id="TypographyDashes"
         message="Replace &quot;-&quot; with an &quot;en dash&quot; character (–, &amp;#8211;) ?"
         errorLine1="        &lt;item>rc4-md5-6&lt;/item>"
@@ -212,72 +201,6 @@
         errorLine1="    &lt;string name=&quot;vless_encryption_hint&quot;>mlkem768x25519plus.native.0rtt.KEY1.KEY2...&lt;/string>"
         errorLine2="                                         ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~">
         <location
-            file="src/main/res/values-ko/strings.xml"
-            line="558"
-            column="42"/>
-    </issue>
-
-    <issue
-        id="TypographyEllipsis"
-        message="Replace &quot;...&quot; with ellipsis character (…, &amp;#8230;) ?"
-        errorLine1="    &lt;string name=&quot;vless_encryption_hint&quot;>mlkem768x25519plus.native.0rtt.KEY1.KEY2...&lt;/string>"
-        errorLine2="                                         ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~">
-        <location
-            file="src/main/res/values-ja/strings.xml"
-            line="564"
-            column="42"/>
-    </issue>
-
-    <issue
-        id="TypographyEllipsis"
-        message="Replace &quot;...&quot; with ellipsis character (…, &amp;#8230;) ?"
-        errorLine1="    &lt;string name=&quot;vless_encryption_hint&quot;>mlkem768x25519plus.native.0rtt.KEY1.KEY2...&lt;/string>"
-        errorLine2="                                         ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~">
-        <location
-            file="src/main/res/values-zh-rTW/strings.xml"
-            line="580"
-            column="42"/>
-    </issue>
-
-    <issue
-        id="TypographyEllipsis"
-        message="Replace &quot;...&quot; with ellipsis character (…, &amp;#8230;) ?"
-        errorLine1="    &lt;string name=&quot;vless_encryption_hint&quot;>mlkem768x25519plus.native.0rtt.KEY1.KEY2...&lt;/string>"
-        errorLine2="                                         ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~">
-        <location
-            file="src/main/res/values-zh-rCN/strings.xml"
-            line="582"
-            column="42"/>
-    </issue>
-
-    <issue
-        id="TypographyEllipsis"
-        message="Replace &quot;...&quot; with ellipsis character (…, &amp;#8230;) ?"
-        errorLine1="    &lt;string name=&quot;vless_encryption_hint&quot;>mlkem768x25519plus.native.0rtt.KEY1.KEY2...&lt;/string>"
-        errorLine2="                                         ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~">
-        <location
-            file="src/main/res/values-ru/strings.xml"
-            line="625"
-            column="42"/>
-    </issue>
-
-    <issue
-        id="TypographyEllipsis"
-        message="Replace &quot;...&quot; with ellipsis character (…, &amp;#8230;) ?"
-        errorLine1="    &lt;string name=&quot;vless_encryption_hint&quot;>mlkem768x25519plus.native.0rtt.KEY1.KEY2...&lt;/string>"
-        errorLine2="                                         ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~">
-        <location
-            file="src/main/res/values-fa/strings.xml"
-            line="629"
-            column="42"/>
-    </issue>
-
-    <issue
-        id="TypographyEllipsis"
-        message="Replace &quot;...&quot; with ellipsis character (…, &amp;#8230;) ?"
-        errorLine1="    &lt;string name=&quot;vless_encryption_hint&quot;>mlkem768x25519plus.native.0rtt.KEY1.KEY2...&lt;/string>"
-        errorLine2="                                         ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~">
-        <location
             file="src/main/res/values/strings.xml"
             line="723"
             column="42"/>
@@ -338,17 +261,6 @@
             file="src/main/java/xyz/nekobyte/nekobox/ui/ConfigurationFragment.kt"
             line="413"
             column="56"/>
-    </issue>
-
-    <issue
-        id="UseKtx"
-        message="Use the KTX extension function `ViewGroup.isEmpty` instead?"
-        errorLine1="        if (widgetFrame.childCount == 0) {"
-        errorLine2="            ~~~~~~~~~~~~~~~~~~~~~~~~~~~">
-        <location
-            file="src/main/java/xyz/nekobyte/nekobox/ui/ThemePickerPreference.kt"
-            line="61"
-            column="13"/>
     </issue>
 
 </issues>

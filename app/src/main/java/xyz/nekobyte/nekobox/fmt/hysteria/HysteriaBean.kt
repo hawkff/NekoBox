@@ -1,11 +1,9 @@
 package xyz.nekobyte.nekobox.fmt.hysteria
 
-import android.os.Parcelable
 import com.esotericsoftware.kryo.io.ByteBufferInput
 import com.esotericsoftware.kryo.io.ByteBufferOutput
 import xyz.nekobyte.nekobox.fmt.AbstractBean
 import xyz.nekobyte.nekobox.fmt.KryoConverters
-import xyz.nekobyte.nekobox.fmt.Serializable
 import xyz.nekobyte.nekobox.ktx.wrapIPV6Host
 
 class HysteriaBean : AbstractBean() {
@@ -203,11 +201,5 @@ class HysteriaBean : AbstractBean() {
         const val OBFS_NONE = 0
         const val OBFS_SALAMANDER = 1
         const val OBFS_GECKO = 2
-
-        @JvmField
-        val CREATOR: Parcelable.Creator<HysteriaBean> = object : Serializable.CREATOR<HysteriaBean>() {
-            override fun newInstance() = HysteriaBean()
-            override fun newArray(size: Int): Array<HysteriaBean?> = arrayOfNulls(size)
-        }
     }
 }

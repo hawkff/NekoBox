@@ -35,13 +35,6 @@ object NGUtil {
         return null
     }
 
-    fun encode(text: String): String = try {
-        Base64.encodeToString(text.toByteArray(charset("UTF-8")), Base64.NO_WRAP)
-    } catch (e: Exception) {
-        e.printStackTrace()
-        ""
-    }
-
     // Compiled once: rows ask for every server address on each bind.
     private val regV4 =
         Regex(

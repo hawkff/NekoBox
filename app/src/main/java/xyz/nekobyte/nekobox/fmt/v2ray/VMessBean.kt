@@ -1,8 +1,6 @@
 package xyz.nekobyte.nekobox.fmt.v2ray
 
-import android.os.Parcelable
 import xyz.nekobyte.nekobox.fmt.KryoConverters
-import xyz.nekobyte.nekobox.fmt.Serializable
 
 class VMessBean : StandardV2RayBean() {
     @JvmField
@@ -21,12 +19,4 @@ class VMessBean : StandardV2RayBean() {
     }
 
     override fun clone(): VMessBean = KryoConverters.deserialize(VMessBean(), KryoConverters.serialize(this))
-
-    companion object {
-        @JvmField
-        val CREATOR: Parcelable.Creator<VMessBean> = object : Serializable.CREATOR<VMessBean>() {
-            override fun newInstance() = VMessBean()
-            override fun newArray(size: Int): Array<VMessBean?> = arrayOfNulls(size)
-        }
-    }
 }

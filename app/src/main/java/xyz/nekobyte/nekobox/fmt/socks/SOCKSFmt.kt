@@ -6,7 +6,7 @@ import xyz.nekobyte.nekobox.SingBoxOptions
 import xyz.nekobyte.nekobox.ktx.decodeBase64UrlSafe
 import xyz.nekobyte.nekobox.ktx.toLink
 import xyz.nekobyte.nekobox.ktx.urlSafe
-import xyz.nekobyte.nekobox.utils.NGUtil
+import xyz.nekobyte.nekobox.utils.Util
 
 fun parseSOCKS(link: String): SOCKSBean {
     val url = ("http://" + link.substringAfter("://")).toHttpUrlOrNull()
@@ -49,7 +49,7 @@ fun SOCKSBean.toV2rayN(): String {
         link += username!!.urlSafe() + ":" + password!!.urlSafe() + "@"
     }
     link += "$serverAddress:$serverPort"
-    link = "socks://" + NGUtil.encode(link)
+    link = "socks://" + Util.b64EncodeOneLine(link.toByteArray())
     if (name!!.isNotBlank()) {
         link += "#" + name!!.urlSafe()
     }

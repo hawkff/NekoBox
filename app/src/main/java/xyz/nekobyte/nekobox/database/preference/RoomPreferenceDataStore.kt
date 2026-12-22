@@ -1,5 +1,6 @@
 package xyz.nekobyte.nekobox.database.preference
 
+import androidx.annotation.VisibleForTesting
 import androidx.room.InvalidationTracker
 import androidx.room.RoomDatabase
 import kotlinx.coroutines.Dispatchers
@@ -10,9 +11,13 @@ import kotlinx.coroutines.flow.conflate
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.withContext
+import xyz.nekobyte.nekobox.ktx.Logs
 import java.io.IOException
+import java.util.concurrent.CopyOnWriteArraySet
 import java.util.concurrent.CountDownLatch
+import java.util.concurrent.ExecutionException
 import java.util.concurrent.Executor
+import java.util.concurrent.FutureTask
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
 import java.util.concurrent.atomic.AtomicReference
@@ -89,6 +94,9 @@ open class RoomPreferenceDataStore(
     // awaitWrites() so a caller does not trigger a cross-process reload off a failed commit.
     private val writeThroughError = AtomicReference<Throwable?>(null)
 
+    // A failed reset() of the database; surfaced (and cleared) by awaitWrites() too.
+    private val resetError = AtomicReference<Throwable?>(null)
+
     private val refreshScheduled = AtomicBoolean(false)
 
     // Generation of the most recent reset(). A refresh that started before this reset must not
@@ -129,27 +137,8 @@ open class RoomPreferenceDataStore(
             // that lands between the SELECT and observer registration still schedules a refresh
             // (otherwise that write would be silently missed until the next local write/refresh).
             registerObserver()
-            val latch = CountDownLatch(1)
-            val holder = arrayOfNulls<Map<String, CachedValue>>(1)
-            val error = arrayOfNulls<Throwable>(1)
-            // Capture resetGen + submit the SELECT under writeLock so it is ordered consistently
-            // with concurrent writes/resets (all of which submit under writeLock).
-            val resetGenAtSchedule: Long
-            synchronized(writeLock) {
-                resetGenAtSchedule = resetGeneration.get()
-                diskExecutor.execute {
-                    try {
-                        holder[0] = buildSnapshot()
-                    } catch (t: Throwable) {
-                        error[0] = t
-                    } finally {
-                        latch.countDown()
-                    }
-                }
-            }
-            latch.await()
-            error[0]?.let { throw it } // do not mark primed on a failed load (no silent empty cache)
-            val dbRows = holder[0] ?: emptyMap()
+            // A failed load does not mark the store primed (no silent empty cache).
+            val (resetGenAtSchedule, dbRows) = onDisk { it to buildSnapshot() }.result()
             // Apply the same reset-generation + pending-overlay logic as doRefresh under writeLock.
             // The reset re-check MUST be inside the lock so a reset() that takes writeLock after
             // the SELECT but before the swap is detected here (otherwise we'd resurrect cleared
@@ -167,6 +156,22 @@ open class RoomPreferenceDataStore(
             }
         }
     }
+
+    // [work] on the disk executor, given the reset generation at its submission. Both happen under writeLock, so it is
+    // ordered consistently with concurrent writes/resets (all of which submit under writeLock).
+    private fun <T> onDisk(work: (resetGenAtSchedule: Long) -> T): FutureTask<T> = synchronized(writeLock) {
+        val resetGenAtSchedule = resetGeneration.get()
+        FutureTask { work(resetGenAtSchedule) }.also { diskExecutor.execute(it) }
+    }
+
+    // Waits for the task; an error is rethrown as the task threw it.
+    private fun <T> FutureTask<T>.result(): T = try {
+        get()
+    } catch (e: ExecutionException) {
+        throw checkNotNull(e.cause)
+    }
+
+    private suspend fun <T> FutureTask<T>.await(): T = withContext(Dispatchers.IO) { runCatching { result() } }.getOrThrow()
 
     private fun ensureLoaded() {
         if (primed) return
@@ -189,7 +194,8 @@ open class RoomPreferenceDataStore(
     }
 
     /** Coalesce a single full refresh + atomic swap (refresh+swap, not clear-and-miss). */
-    private fun scheduleRefresh() {
+    @VisibleForTesting
+    internal fun scheduleRefresh() {
         if (!cached) return
         if (!refreshScheduled.compareAndSet(false, true)) return
         // Capture the reset generation and enqueue the refresh task under writeLock so the submit
@@ -198,7 +204,13 @@ open class RoomPreferenceDataStore(
             val resetGenAtSchedule = resetGeneration.get()
             diskExecutor.execute {
                 refreshScheduled.set(false)
-                doRefresh(resetGenAtSchedule)
+                // Nobody waits for this refresh: an error that left this thread would end the process, and the VPN with
+                // it. The snapshot stays as it is until the next one.
+                try {
+                    doRefresh(resetGenAtSchedule)
+                } catch (e: Exception) {
+                    Logs.w("settings not refreshed", e)
+                }
             }
         }
     }
@@ -263,6 +275,7 @@ open class RoomPreferenceDataStore(
         }
         withContext(Dispatchers.IO) {
             latch.await()
+            resetError.getAndSet(null)?.let { throw it }
             val leftover = synchronized(pendingLock) {
                 pendingWrites.values.any { it.gen <= awaitGen }
             }
@@ -299,119 +312,25 @@ open class RoomPreferenceDataStore(
         }
 
         ensureLoadedSuspend()
-        val latch = CountDownLatch(1)
-        val result = arrayOfNulls<Set<String>>(1)
-        val error = arrayOfNulls<Throwable>(1)
-        synchronized(writeLock) {
-            val resetGenAtSchedule = resetGeneration.get()
-            diskExecutor.execute {
-                try {
-                    if (resetGeneration.get() != resetGenAtSchedule) {
-                        throw IOException("preference reset interrupted durable merge")
-                    }
-                    val merged = HashSet(kvPairDao[key]?.stringSet.orEmpty()).apply {
-                        addAll(additionsCopy)
-                    }
-                    kvPairDao.put(KeyValuePair(key).put(merged))
-                    synchronized(writeLock) {
-                        if (resetGeneration.get() == resetGenAtSchedule) {
-                            val next = HashMap(snapshot)
-                            next[key] = CachedValue.StrSet(HashSet(merged))
-                            snapshot = next
-                        }
-                    }
-                    result[0] = HashSet(merged)
-                } catch (t: Throwable) {
-                    error[0] = t
-                } finally {
-                    latch.countDown()
+        val merged = onDisk { resetGenAtSchedule ->
+            if (resetGeneration.get() != resetGenAtSchedule) {
+                throw IOException("preference reset interrupted durable merge")
+            }
+            val union = HashSet(kvPairDao[key]?.stringSet.orEmpty()).apply {
+                addAll(additionsCopy)
+            }
+            kvPairDao.put(KeyValuePair(key).put(union))
+            synchronized(writeLock) {
+                if (resetGeneration.get() == resetGenAtSchedule) {
+                    val next = HashMap(snapshot)
+                    next[key] = CachedValue.StrSet(HashSet(union))
+                    snapshot = next
                 }
             }
-        }
-        withContext(Dispatchers.IO) { latch.await() }
-        error[0]?.let { throw it }
-        val merged = result[0] ?: throw IOException("durable preference merge returned no result")
+            union
+        }.await()
         fireChangeListener(key)
         return HashSet(merged)
-    }
-
-    /**
-     * Replace every preference row through the same ordering boundary as cached writes and
-     * durable string-set merges. The database transaction commits before the snapshot swap.
-     */
-    suspend fun replaceAllDurable(values: List<KeyValuePair>) {
-        val copies = values.map { value ->
-            KeyValuePair(value.key).also {
-                it.valueType = value.valueType
-                it.value = value.value.copyOf()
-                it.validateValue()
-            }
-        }
-        if (!cached) {
-            withContext(Dispatchers.IO) {
-                synchronized(writeLock) { replaceRows(copies) }
-            }
-            fireReplaced()
-            return
-        }
-
-        ensureLoadedSuspend()
-        val latch = CountDownLatch(1)
-        val error = arrayOfNulls<Throwable>(1)
-        synchronized(writeLock) {
-            val replacementGeneration = generation.incrementAndGet()
-            val resetGenAtSchedule = resetGeneration.incrementAndGet()
-            diskExecutor.execute {
-                try {
-                    if (resetGeneration.get() != resetGenAtSchedule) {
-                        throw IOException("preference reset interrupted durable replacement")
-                    }
-                    val replacement = HashMap<String, CachedValue>(copies.size)
-                    for (value in copies) {
-                        value.toCached()?.let { replacement[value.key] = it }
-                    }
-                    replaceRows(copies)
-                    synchronized(writeLock) {
-                        if (resetGeneration.get() == resetGenAtSchedule) {
-                            synchronized(pendingLock) {
-                                val iterator = pendingWrites.iterator()
-                                while (iterator.hasNext()) {
-                                    val (key, pending) = iterator.next()
-                                    if (pending.gen <= replacementGeneration) {
-                                        iterator.remove()
-                                    } else if (pending.value == null) {
-                                        replacement.remove(key)
-                                    } else {
-                                        replacement[key] = pending.value
-                                    }
-                                }
-                            }
-                            snapshot = replacement
-                        }
-                    }
-                } catch (t: Throwable) {
-                    error[0] = t
-                } finally {
-                    latch.countDown()
-                }
-            }
-        }
-        withContext(Dispatchers.IO) { latch.await() }
-        error[0]?.let { throw it }
-        fireReplaced()
-    }
-
-    private fun replaceRows(values: List<KeyValuePair>) {
-        val replace = {
-            kvPairDao.reset()
-            kvPairDao.insert(values)
-        }
-        val roomDatabase = database
-        if (roomDatabase == null) {
-            replace()
-        } else {
-            roomDatabase.runInTransaction { replace() }
-        }
     }
 
     private suspend fun ensureLoadedSuspend() {
@@ -424,24 +343,7 @@ open class RoomPreferenceDataStore(
     fun refreshBlocking() {
         if (!cached) return
         ensureLoaded()
-        val latch = CountDownLatch(1)
-        val error = arrayOfNulls<Throwable>(1)
-        // Capture resetGen + submit under writeLock so the refresh is ordered consistently with
-        // concurrent writes/resets (all of which submit under writeLock).
-        synchronized(writeLock) {
-            val resetGenAtSchedule = resetGeneration.get()
-            diskExecutor.execute {
-                try {
-                    doRefresh(resetGenAtSchedule)
-                } catch (t: Throwable) {
-                    error[0] = t
-                } finally {
-                    latch.countDown()
-                }
-            }
-        }
-        latch.await()
-        error[0]?.let { throw it }
+        onDisk { doRefresh(it) }.result()
     }
 
     // Apply a local write to the snapshot + pending overlay AND enqueue the off-main DB persist,
@@ -521,7 +423,15 @@ open class RoomPreferenceDataStore(
                 synchronized(pendingLock) { pendingWrites.clear() }
                 // Enqueue the DB reset while holding writeLock so a refresh task cannot capture a
                 // resetGenAtSchedule that slips between the cache clear and the reset commit.
-                diskExecutor.execute { kvPairDao.reset() }
+                diskExecutor.execute {
+                    try {
+                        kvPairDao.reset()
+                        resetError.set(null)
+                    } catch (e: Exception) {
+                        Logs.w("settings not reset", e)
+                        resetError.set(e)
+                    }
+                }
             }
         } else {
             kvPairDao.reset()
@@ -544,64 +454,27 @@ open class RoomPreferenceDataStore(
 
     fun putLong(key: String, value: Long?) = if (value == null) remove(key) else putLong(key, value)
 
-    fun putBoolean(key: String, value: Boolean) {
-        if (cached) {
-            writeThrough(key, CachedValue.Bool(value), KeyValuePair(key).put(value))
-        } else {
-            kvPairDao.put(KeyValuePair(key).put(value))
-        }
-        fireChangeListener(key)
-    }
+    fun putBoolean(key: String, value: Boolean) = store(key, CachedValue.Bool(value), KeyValuePair(key).put(value))
 
-    fun putFloat(key: String, value: Float) {
-        if (cached) {
-            writeThrough(key, CachedValue.Flt(value), KeyValuePair(key).put(value))
-        } else {
-            kvPairDao.put(KeyValuePair(key).put(value))
-        }
-        fireChangeListener(key)
-    }
+    fun putFloat(key: String, value: Float) = store(key, CachedValue.Flt(value), KeyValuePair(key).put(value))
 
-    fun putInt(key: String, value: Int) {
-        if (cached) {
-            writeThrough(key, CachedValue.Lng(value.toLong()), KeyValuePair(key).put(value.toLong()))
-        } else {
-            kvPairDao.put(KeyValuePair(key).put(value.toLong()))
-        }
-        fireChangeListener(key)
-    }
+    fun putInt(key: String, value: Int) = putLong(key, value.toLong())
 
-    fun putLong(key: String, value: Long) {
-        if (cached) {
-            writeThrough(key, CachedValue.Lng(value), KeyValuePair(key).put(value))
-        } else {
-            kvPairDao.put(KeyValuePair(key).put(value))
-        }
-        fireChangeListener(key)
-    }
+    fun putLong(key: String, value: Long) = store(key, CachedValue.Lng(value), KeyValuePair(key).put(value))
 
-    fun putString(key: String, value: String?) = if (value == null) {
-        remove(key)
-    } else {
-        if (cached) {
-            writeThrough(key, CachedValue.Str(value), KeyValuePair(key).put(value))
-        } else {
-            kvPairDao.put(KeyValuePair(key).put(value))
-        }
-        fireChangeListener(key)
-    }
+    fun putString(key: String, value: String?) = if (value == null) remove(key) else store(key, CachedValue.Str(value), KeyValuePair(key).put(value))
 
     fun putStringSet(key: String, values: Set<String>?) = if (values == null) {
         remove(key)
     } else {
-        if (cached) {
-            // One defensive copy reused for both the cached snapshot value and the DB write, so
-            // neither aliases the caller's mutable set.
-            val copy = HashSet(values)
-            writeThrough(key, CachedValue.StrSet(copy), KeyValuePair(key).put(copy))
-        } else {
-            kvPairDao.put(KeyValuePair(key).put(values))
-        }
+        // One defensive copy reused for both the cached snapshot value and the DB write, so
+        // neither aliases the caller's mutable set.
+        val copy = HashSet(values)
+        store(key, CachedValue.StrSet(copy), KeyValuePair(key).put(copy))
+    }
+
+    private fun store(key: String, value: CachedValue, row: KeyValuePair) {
+        if (cached) writeThrough(key, value, row) else kvPairDao.put(row)
         fireChangeListener(key)
     }
 
@@ -623,8 +496,8 @@ open class RoomPreferenceDataStore(
 
     /**
      * [putStrings], only while the stored values of [expected]'s keys still are [expected]. Checked against the database and
-     * committed in one transaction on the ordered disk executor, after every write and durable replacement scheduled
-     * before it, and only then made visible; a failed commit is rethrown and changes nothing. False saves nothing.
+     * committed in one transaction on the ordered disk executor, after every write scheduled before it, and only then made
+     * visible; a failed commit is rethrown and changes nothing. False saves nothing.
      */
     suspend fun putStringsIf(expected: Map<String, String?>, values: Map<String, String?>): Boolean = writeDurable { stored ->
         values.takeIf { expected.all { (key, value) -> stored(key) == value } }
@@ -658,40 +531,27 @@ open class RoomPreferenceDataStore(
             withContext(Dispatchers.IO) { synchronized(writeLock) { inTransaction() } }
         } else {
             ensureLoadedSuspend()
-            val latch = CountDownLatch(1)
-            val result = arrayOfNulls<Boolean>(1)
-            val error = arrayOfNulls<Throwable>(1)
             synchronized(writeLock) {
-                val resetGenAtSchedule = resetGeneration.get()
                 val genAtSchedule = generation.get()
-                diskExecutor.execute {
-                    try {
-                        if (resetGeneration.get() != resetGenAtSchedule) throw IOException("preference reset interrupted a conditional write")
-                        val committed = inTransaction()
-                        if (committed) {
-                            synchronized(writeLock) {
-                                if (resetGeneration.get() == resetGenAtSchedule) {
-                                    val next = HashMap(snapshot)
-                                    for ((key, value) in values) {
-                                        // A write of the key made after this one was scheduled keeps its value.
-                                        if (synchronized(pendingLock) { pendingWrites[key]?.gen ?: 0 } > genAtSchedule) continue
-                                        if (value == null) next.remove(key) else next[key] = CachedValue.Str(value)
-                                    }
-                                    snapshot = next
+                onDisk { resetGenAtSchedule ->
+                    if (resetGeneration.get() != resetGenAtSchedule) throw IOException("preference reset interrupted a conditional write")
+                    val committed = inTransaction()
+                    if (committed) {
+                        synchronized(writeLock) {
+                            if (resetGeneration.get() == resetGenAtSchedule) {
+                                val next = HashMap(snapshot)
+                                for ((key, value) in values) {
+                                    // A write of the key made after this one was scheduled keeps its value.
+                                    if (synchronized(pendingLock) { pendingWrites[key]?.gen ?: 0 } > genAtSchedule) continue
+                                    if (value == null) next.remove(key) else next[key] = CachedValue.Str(value)
                                 }
+                                snapshot = next
                             }
                         }
-                        result[0] = committed
-                    } catch (t: Throwable) {
-                        error[0] = t
-                    } finally {
-                        latch.countDown()
                     }
+                    committed
                 }
-            }
-            withContext(Dispatchers.IO) { latch.await() }
-            error[0]?.let { throw it }
-            result[0] == true
+            }.await()
         }
         if (written) values.keys.forEach(::fireChangeListener)
         return written
@@ -716,33 +576,25 @@ open class RoomPreferenceDataStore(
         fireChangeListener(key)
     }
 
-    private val listeners = HashSet<OnPreferenceDataStoreChangeListener>()
+    private val listeners = CopyOnWriteArraySet<OnPreferenceDataStoreChangeListener>()
     private fun fireChangeListener(key: String) {
-        val listeners = synchronized(listeners) {
-            listeners.toList()
-        }
-        listeners.forEach { it.onPreferenceDataStoreChanged(this, key) }
+        for (listener in listeners) listener.onPreferenceDataStoreChanged(this, key)
     }
 
     fun registerChangeListener(listener: OnPreferenceDataStoreChangeListener) {
-        synchronized(listeners) {
-            listeners.add(listener)
-        }
+        listeners.add(listener)
     }
 
     fun unregisterChangeListener(listener: OnPreferenceDataStoreChangeListener) {
-        synchronized(listeners) {
-            listeners.remove(listener)
-        }
+        listeners.remove(listener)
     }
 
-    private val replacedListeners = HashSet<() -> Unit>()
+    private val replacedListeners = CopyOnWriteArraySet<() -> Unit>()
 
     // Any key may have changed: the store was read again from the database (another process wrote) or replaced as a
     // whole (a restore, a reset). Per-key listeners hear none of these.
     private fun fireReplaced() {
-        val listeners = synchronized(replacedListeners) { replacedListeners.toList() }
-        listeners.forEach { it() }
+        for (listener in replacedListeners) listener()
     }
 
     /**
@@ -758,11 +610,11 @@ open class RoomPreferenceDataStore(
         }
         val replaced: () -> Unit = { trySend(Unit) }
         registerChangeListener(changed)
-        synchronized(replacedListeners) { replacedListeners += replaced }
+        replacedListeners += replaced
         send(Unit)
         awaitClose {
             unregisterChangeListener(changed)
-            synchronized(replacedListeners) { replacedListeners -= replaced }
+            replacedListeners -= replaced
         }
     }.conflate().map { read() }.distinctUntilChanged()
 }

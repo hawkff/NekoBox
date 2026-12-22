@@ -2,7 +2,6 @@ package xyz.nekobyte.nekobox.fmt
 
 import kotlinx.coroutines.runBlocking
 import org.json.JSONObject
-import org.junit.After
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -11,6 +10,7 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Before
+import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
@@ -26,28 +26,24 @@ import xyz.nekobyte.nekobox.fmt.hysteria.HysteriaBean
 import xyz.nekobyte.nekobox.fmt.internal.ChainBean
 import xyz.nekobyte.nekobox.group.ImportPreview
 import xyz.nekobyte.nekobox.group.RawUpdater
-import xyz.nekobyte.nekobox.ktx.Logs
 import xyz.nekobyte.nekobox.ktx.applyDefaultValues
 import xyz.nekobyte.nekobox.ktx.parseProxies
 import xyz.nekobyte.nekobox.proxy.config.ConfigBean
+import xyz.nekobyte.nekobox.support.MuteLogs
 import java.util.Base64
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35], application = android.app.Application::class)
 class HysteriaRetirementTest {
-    private val logSink = Logs.sink
+    @get:Rule
+    val muteLogs = MuteLogs()
+
     private val v1 = "hysteria://192.0.2.1:443?auth=example&upmbps=10&downmbps=50#legacy"
     private val v2 = "hy2://example@192.0.2.2:443#current"
 
     @Before
     fun setUp() {
-        Logs.sink = {}
         ConfigBuilderTestEnv.reset()
-    }
-
-    @After
-    fun tearDown() {
-        Logs.sink = logSink
     }
 
     private fun legacy(transport: Int = HysteriaBean.PROTOCOL_UDP) = HysteriaBean().apply {

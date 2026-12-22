@@ -1,11 +1,9 @@
 package xyz.nekobyte.nekobox.proxy.config
 
-import android.os.Parcelable
 import com.esotericsoftware.kryo.io.ByteBufferInput
 import com.esotericsoftware.kryo.io.ByteBufferOutput
 import com.google.gson.JsonObject
 import xyz.nekobyte.nekobox.fmt.KryoConverters
-import xyz.nekobyte.nekobox.fmt.Serializable
 import xyz.nekobyte.nekobox.fmt.internal.InternalBean
 import xyz.nekobyte.nekobox.utils.JavaUtil
 
@@ -58,12 +56,4 @@ class ConfigBean : InternalBean() {
     }
 
     override fun clone(): ConfigBean = KryoConverters.deserialize(ConfigBean(), KryoConverters.serialize(this))
-
-    companion object {
-        @JvmField
-        val CREATOR: Parcelable.Creator<ConfigBean> = object : Serializable.CREATOR<ConfigBean>() {
-            override fun newInstance() = ConfigBean()
-            override fun newArray(size: Int): Array<ConfigBean?> = arrayOfNulls(size)
-        }
-    }
 }

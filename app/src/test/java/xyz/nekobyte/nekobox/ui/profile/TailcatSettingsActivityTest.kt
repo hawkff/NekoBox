@@ -50,6 +50,7 @@ import xyz.nekobyte.nekobox.fmt.tailcat.TailcatBean
 import xyz.nekobyte.nekobox.fmt.tailcat.TailcatTools
 import xyz.nekobyte.nekobox.ktx.Logs
 import xyz.nekobyte.nekobox.ktx.app
+import xyz.nekobyte.nekobox.support.await
 import xyz.nekobyte.nekobox.ui.RouteSettingsActivity
 import xyz.nekobyte.nekobox.ui.compose.ProfileEditorActivity
 import xyz.nekobyte.nekobox.utils.PackageCache
@@ -323,14 +324,4 @@ class TailcatSettingsActivityTest {
     private fun shown() = controller.get().findViewById<TextView>(com.google.android.material.R.id.snackbar_text)?.text?.toString()
 
     private fun idle() = shadowOf(Looper.getMainLooper()).idle()
-
-    private fun await(what: String, condition: () -> Boolean) {
-        val deadline = System.currentTimeMillis() + 10_000
-        while (true) {
-            idle()
-            if (condition()) return
-            check(System.currentTimeMillis() < deadline) { "timed out waiting for $what" }
-            Thread.sleep(10)
-        }
-    }
 }

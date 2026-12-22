@@ -1,6 +1,5 @@
 package xyz.nekobyte.nekobox.database
 
-import android.os.Parcelable
 import com.esotericsoftware.kryo.io.ByteBufferInput
 import com.esotericsoftware.kryo.io.ByteBufferOutput
 import xyz.nekobyte.nekobox.fmt.Serializable
@@ -253,11 +252,5 @@ class SubscriptionBean : Serializable() {
 
     companion object {
         private val EXPIRE = "expire=([0-9]+)".toRegex()
-
-        @JvmField
-        val CREATOR: Parcelable.Creator<SubscriptionBean> = object : Serializable.CREATOR<SubscriptionBean>() {
-            override fun newInstance() = SubscriptionBean()
-            override fun newArray(size: Int): Array<SubscriptionBean?> = arrayOfNulls(size)
-        }
     }
 }

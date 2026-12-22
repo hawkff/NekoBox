@@ -10,6 +10,34 @@ import (
 	M "github.com/sagernet/sing/common/metadata"
 )
 
+type countedRule struct {
+	adapter.Rule
+	texts *int
+}
+
+func (r countedRule) String() string {
+	*r.texts++
+	return "rule"
+}
+
+// The text of a rule can name every app it covers, so a connection takes the one the router made.
+func TestConnectionTrackerReusesTheRoutersRuleText(t *testing.T) {
+	tracker := newConnectionTracker()
+	texts := 0
+	rule := countedRule{texts: &texts}
+	client, server := net.Pipe()
+	defer client.Close()
+	conn := tracker.RoutedConnection(context.Background(), server, adapter.InboundContext{RouteRule: "rule"}, rule, nil)
+	defer conn.Close()
+	if live := tracker.list(false); texts != 0 || len(live) != 1 || live[0].Rule != "rule" {
+		t.Fatalf("made the text %d times: %+v", texts, live)
+	}
+	tracker.RoutedFlow(context.Background(), adapter.InboundContext{}, rule, nil)
+	if live := tracker.list(false); texts != 1 || len(live) != 2 || live[0].Rule != "rule" || live[1].Rule != "rule" {
+		t.Fatalf("made the text of a flow's rule %d times: %+v", texts, live)
+	}
+}
+
 func TestConnectionTrackerCountsClosesAndBoundsHistory(t *testing.T) {
 	tracker := newConnectionTracker()
 	metadata := adapter.InboundContext{

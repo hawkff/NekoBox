@@ -1,8 +1,5 @@
 package xyz.nekobyte.nekobox.ui
 
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.runBlocking
-import kotlinx.coroutines.withContext
 import org.junit.Assert.assertEquals
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -26,7 +23,7 @@ class SettingsDefaultsTest {
     @Test
     fun aRowShowsForAMissingKeyTheValueTheAppReads() {
         ConfigBuilderTestEnv.reset()
-        runBlocking { withContext(Dispatchers.IO) { DataStore.configurationStore.replaceAllDurable(emptyList()) } }
+        DataStore.configurationStore.reset()
         val context = RuntimeEnvironment.getApplication()
         val rows = SettingsPages.files.flatMap { readSettingsSchema(context, it) }.filter { it.key != null && settingValue(it) != null }
         val readers = settingReaders()

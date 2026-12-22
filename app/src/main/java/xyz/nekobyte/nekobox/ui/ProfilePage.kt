@@ -200,7 +200,6 @@ internal class ProfilePage(
     private val reloadGeneration = AtomicLong()
     private var disposed = false
     private var dragging = false
-    private var submitAfterDrag = false
     private var pendingScrollId = 0L
     private var batching: Job? = null
 
@@ -292,10 +291,7 @@ internal class ProfilePage(
     /** Puts the rows together from the profiles, in sections or the tree, with Recent above. */
     private fun submit() {
         if (disposed) return
-        if (dragging) {
-            submitAfterDrag = true
-            return
-        }
+        if (dragging) return
         // A removal waiting for its Undo stays out, whichever read or change brought its row here last.
         if (masterIds.any(::gone)) {
             masterIds.removeAll(::gone)
@@ -684,7 +680,6 @@ internal class ProfilePage(
         updated.clear()
         val origin = dragOrigin
         dragOrigin = emptyMap()
-        submitAfterDrag = false
         val groupId = group.id
         // One drop after another, in their order; a failed write does not stop the next drop.
         val previous = writes
@@ -809,20 +804,32 @@ internal class ProfilePage(
         try {
             onMainDispatcher {
                 if (disposed) return@onMainDispatcher
-                var changed = false
+                val changed = HashSet<Long>()
                 for (traffic in data) {
                     val profile = masterProfiles[traffic.id] ?: continue
                     if (profile.rx == traffic.rx && profile.tx == traffic.tx) continue
                     profile.rx = traffic.rx
                     profile.tx = traffic.tx
                     forget(traffic.id)
-                    changed = true
+                    changed += traffic.id
                 }
-                if (changed) submit()
+                if (changed.isNotEmpty()) showTraffic(changed)
             }
         } catch (e: Exception) {
             Logs.w(e)
         }
+    }
+
+    // Traffic comes every second and moves no row: only its own rows are made again, unless the list has to be.
+    private fun showTraffic(profiles: Set<Long>) {
+        val patched = if (dragging || ServerCountries.answers.get() != countriesSeen) {
+            null
+        } else {
+            patchedRows(rows, profiles) { row ->
+                makeRow(masterProfiles.getValue(row.id), row.key, row.name.takeIf { row.line }).also { made[row.key] = it }
+            }
+        }
+        if (patched == null) submit() else rows = patched
     }
 
     override suspend fun onRemoved(groupId: Long, profileId: Long) {

@@ -6,6 +6,7 @@ import xyz.nekobyte.nekobox.fmt.tailscale.acquireTailscaleState
 import xyz.nekobyte.nekobox.fmt.tailscale.pruneTailscaleState
 import xyz.nekobyte.nekobox.ktx.applyDefaultValues
 import java.util.concurrent.Callable
+import java.util.concurrent.CopyOnWriteArrayList
 
 object GroupManager {
 
@@ -34,27 +35,19 @@ object GroupManager {
         suspend fun onUpdateFailure(group: ProxyGroup, message: String)
     }
 
-    private val listeners = ArrayList<Listener>()
+    private val listeners = CopyOnWriteArrayList<Listener>()
     var userInterface: Interface? = null
 
     suspend fun iterator(what: suspend Listener.() -> Unit) {
-        synchronized(listeners) {
-            listeners.toList()
-        }.forEach { listener ->
-            what(listener)
-        }
+        for (listener in listeners) what(listener)
     }
 
     fun addListener(listener: Listener) {
-        synchronized(listeners) {
-            listeners.add(listener)
-        }
+        listeners.add(listener)
     }
 
     fun removeListener(listener: Listener) {
-        synchronized(listeners) {
-            listeners.remove(listener)
-        }
+        listeners.remove(listener)
     }
 
     suspend fun clearGroup(groupId: Long) {

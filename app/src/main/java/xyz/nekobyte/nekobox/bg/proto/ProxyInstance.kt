@@ -6,8 +6,10 @@ import android.content.Intent
 import android.content.IntentFilter
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.GlobalScope
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.plus
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withContext
 import libcore.Libcore
 import xyz.nekobyte.nekobox.R
 import xyz.nekobyte.nekobox.bg.BaseService
@@ -18,6 +20,7 @@ import xyz.nekobyte.nekobox.bg.runRequiredCompletion
 import xyz.nekobyte.nekobox.database.DataStore
 import xyz.nekobyte.nekobox.database.ProfileDatabase
 import xyz.nekobyte.nekobox.database.ProxyEntity
+import xyz.nekobyte.nekobox.fmt.LOCALHOST
 import xyz.nekobyte.nekobox.fmt.buildConfig
 import xyz.nekobyte.nekobox.fmt.tailcat.TailcatBean
 import xyz.nekobyte.nekobox.fmt.wireguard.WireGuardIdentities
@@ -29,6 +32,34 @@ import xyz.nekobyte.nekobox.net.LocalResolverImpl
 import xyz.nekobyte.nekobox.proxy.config.ConfigBean
 import xyz.nekobyte.nekobox.utils.PackageCache
 import java.io.Closeable
+import java.io.IOException
+import java.net.BindException
+import java.net.InetSocketAddress
+import java.net.ServerSocket
+
+/**
+ * Waits up to [timeoutMillis] until the proxy port [port] can be listened on: an app this VPN took over
+ * from, or this app's other service after a change of the service mode, may still be closing. One that stays taken
+ * fails the start with the setting to change; another port would send the apps set to this one to whoever has it.
+ */
+internal suspend fun awaitProxyPort(port: Int, timeoutMillis: Long = 3_000L) = withContext(Dispatchers.IO) {
+    val deadline = System.nanoTime() + timeoutMillis * 1_000_000
+    while (true) {
+        try {
+            // On loopback only, which a listener on all addresses holds too: a profile may narrow where the core listens.
+            ServerSocket().use {
+                it.reuseAddress = true
+                it.bind(InetSocketAddress(LOCALHOST, port))
+            }
+            break
+        } catch (e: BindException) {
+            if (System.nanoTime() >= deadline) {
+                throw IOException(app.getString(R.string.proxy_port_in_use, port, app.getString(R.string.inbound_settings), app.getString(R.string.port_proxy)), e)
+            }
+        }
+        delay(100)
+    }
+}
 
 class ProxyInstance(profile: ProxyEntity, var service: BaseService.Interface? = null) : BoxInstance(profile) {
 
@@ -39,6 +70,7 @@ class ProxyInstance(profile: ProxyEntity, var service: BaseService.Interface? = 
     var displayProfileName = ServiceNotification.genTitle(profile)
 
     // for TrafficLooper
+    @Volatile
     var looper: TrafficLooper? = null
 
     // Whether the core holds the socket it listens with on the local port of its config, for the app's own
@@ -115,20 +147,24 @@ class ProxyInstance(profile: ProxyEntity, var service: BaseService.Interface? = 
         val vpn = service as? VpnService ?: return super.loadConfig()
         // A complete custom configuration owns its own DNS routing and coverage.
         val blocks = vpn.blockPolicy(config)
-        val custom = profile.type == ProxyEntity.TYPE_CONFIG && (profile.requireBean() as? ConfigBean)?.type == 0
-        val filtered = if (custom) null else vpn.data.dns.filteredBox(config.config, blocks)
+        val filtered = if (fullConfig) null else vpn.data.dns.filteredBox(config.config, blocks)
         box = filtered ?: Libcore.newVpnBoxInstance(config.config, LocalResolverImpl, "", blocks)
     }
+
+    // Runs as written, with ports of its own.
+    private val fullConfig get() = profile.type == ProxyEntity.TYPE_CONFIG && (profile.requireBean() as? ConfigBean)?.type == 0
 
     override suspend fun launch() {
         box.setAsMain()
         // The core keeps the server a group was last switched to as it ran, and would start with that one again.
         // This start is for the profile it was given, which its config names: what the core kept goes first, so
         // no connection is ever taken through the other server.
-        if (config.selectorGroupId >= 0L && !config.autoSelect) box.forgetSelected()
+        if (config.selectorGroupId >= 0L && !config.autoSelect) withContext(Dispatchers.IO) { box.forgetSelected() }
         // The core counts only connections routed after the counter is in, and adding it to a running core
         // races the routing of others.
         if (service != null) box.setV2rayStats(statsTags(config).joinToString("\n"))
+        val port = DataStore.mixedPort
+        if (config.localProxy?.port == port && !fullConfig) awaitProxyPort(port)
         super.launch() // start box
         // Without it the service reports no local port, and the app's own requests go out without the proxy.
         holdsPort = config.localProxy?.let { local -> box.holdPort(local.port).also { if (!it) Logs.w("No listener of this start was found on local port ${local.port}") } } == true

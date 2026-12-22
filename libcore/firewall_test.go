@@ -353,6 +353,9 @@ func TestFirewallEventsAreBounded(t *testing.T) {
 	for range firewallEventLimit + 10 {
 		b.firewall.record(&metadata, "lockdown")
 	}
+	if allocated := testing.AllocsPerRun(10, func() { b.firewall.record(&metadata, "lockdown") }); allocated != 0 {
+		t.Fatalf("an event there is no room for makes %v allocations", allocated)
+	}
 	metadata.ProcessInfo.AndroidPackageNames[0] = "example.newowner"
 	var events []firewallEvent
 	if err := json.Unmarshal([]byte(b.DrainFirewallEvents()), &events); err != nil || len(events) != firewallEventLimit {

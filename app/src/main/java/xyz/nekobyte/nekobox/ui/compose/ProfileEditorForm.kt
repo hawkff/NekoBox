@@ -1,7 +1,6 @@
 package xyz.nekobyte.nekobox.ui.compose
 
 import android.app.Activity
-import android.content.DialogInterface
 import android.content.Intent
 import android.os.Build
 import android.os.Bundle
@@ -18,6 +17,7 @@ import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
@@ -41,6 +41,7 @@ import kotlinx.coroutines.DelicateCoroutinesApi
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.GlobalScope
 import kotlinx.coroutines.async
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.parcelize.Parcelize
@@ -70,6 +71,7 @@ import xyz.nekobyte.nekobox.ui.SettingItem
 import xyz.nekobyte.nekobox.ui.SettingKind
 import xyz.nekobyte.nekobox.ui.ThemedActivity
 import xyz.nekobyte.nekobox.ui.profile.ConfigEditActivity
+import xyz.nekobyte.nekobox.ui.profile.TextMateSetup
 import xyz.nekobyte.nekobox.ui.readSettingsSchema
 import xyz.nekobyte.nekobox.ui.setComposeContent
 import java.util.UUID
@@ -297,6 +299,7 @@ abstract class ProfileEditorActivity<B : AbstractBean>(@XmlRes private val schem
     private var loaded: B? = null
     private var original: Map<String, String> = emptyMap()
     private var draft by mutableStateOf<Map<String, String>?>(null)
+    private var shownSentence by mutableStateOf<String?>(null)
     private var more by mutableStateOf(false)
 
     // Secrets changed before the process ended, which were not kept: each asks to be entered again until edited.
@@ -317,20 +320,27 @@ abstract class ProfileEditorActivity<B : AbstractBean>(@XmlRes private val schem
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        if (offersCustomJson) TextMateSetup.preload(this)
         onBackPressedDispatcher.addCallback(this) {
             afterLoad {
-                if (needSave()) UnsavedChangesDialogFragment().apply { key() }.showAllowingStateLoss(supportFragmentManager) else finish()
+                if (needSave()) UnsavedChangesDialogFragment().showAllowingStateLoss(supportFragmentManager) else finish()
             }
         }
         setComposeContent {
             NekoTheme {
                 val shown = draft
+                // The first sentence comes with the draft; from then on it follows a moment after typing stops.
+                LaunchedEffect(shown) {
+                    if (shown == null) return@LaunchedEffect
+                    delay(WORDS)
+                    shownSentence = withContext(Dispatchers.Default) { sentence(shown) }
+                }
                 EditorForm(
                     stringResource(editorTitle),
                     onBackPressedDispatcher::onBackPressed,
                     R.drawable.ic_close,
                     stringResource(R.string.close),
-                    shown?.let { remember(it) { sentence(it)?.let(::AnnotatedString) } },
+                    shownSentence?.let(::AnnotatedString),
                     actions = { glass ->
                         if (shown != null) {
                             // A profile not saved yet has nothing to delete; closing discards it. While a save runs,
@@ -340,6 +350,7 @@ abstract class ProfileEditorActivity<B : AbstractBean>(@XmlRes private val schem
                             stored?.takeIf { !saving }?.let { StoredMenu(it, glass) }
                         }
                     },
+                    loaded = shown != null,
                 ) { shown?.let { Form(it) } }
             }
         }
@@ -468,6 +479,7 @@ abstract class ProfileEditorActivity<B : AbstractBean>(@XmlRes private val schem
         this@ProfileEditorActivity.stored = entity
         loaded(bean)
         if (isFinishing) return@launch
+        shownSentence = sentence(held.draft)
         draft = held.draft
         drain()
     }
@@ -564,7 +576,7 @@ abstract class ProfileEditorActivity<B : AbstractBean>(@XmlRes private val schem
         return keys
     }
 
-    /** The sentence on top: the protocol, as the profile list names it, and the server; null for none. */
+    /** The sentence on top: the protocol, as the profile list names it, and the server; null for none. From any thread. */
     open fun sentence(values: Map<String, String>): String? {
         val preview = preview(values) ?: return null
         return getString(R.string.profile_editor_sentence, ProxyEntity().putBean(preview).displayType(), preview.displayAddress())
@@ -753,7 +765,6 @@ abstract class ProfileEditorActivity<B : AbstractBean>(@XmlRes private val schem
         val entity = stored ?: return
         DeleteDialogFragment().apply {
             arg(ProfileIdArg(entity.id, entity.groupId, tailscaleTarget))
-            key()
         }.show(supportFragmentManager, null)
     }
 
@@ -889,16 +900,16 @@ abstract class ProfileEditorActivity<B : AbstractBean>(@XmlRes private val schem
         return null
     }
 
-    class DeleteDialogFragment : AlertDialogFragment<ProfileIdArg, Empty>() {
-        override fun AlertDialog.Builder.prepare(listener: DialogInterface.OnClickListener) {
+    class DeleteDialogFragment : AlertDialogFragment<ProfileIdArg>() {
+        override fun AlertDialog.Builder.prepare() {
             setTitle(R.string.delete_confirm_prompt)
             setPositiveButton(R.string.yes) { _, _ -> (requireActivity() as ProfileEditorActivity<*>).deleteConfirmed(arg) }
             setNegativeButton(R.string.no, null)
         }
     }
 
-    class UnsavedChangesDialogFragment : AlertDialogFragment<Empty, Empty>() {
-        override fun AlertDialog.Builder.prepare(listener: DialogInterface.OnClickListener) {
+    class UnsavedChangesDialogFragment : AlertDialogFragment<Empty>() {
+        override fun AlertDialog.Builder.prepare() {
             setTitle(R.string.unsaved_changes_prompt)
             setPositiveButton(R.string.yes) { _, _ ->
                 val activity = requireActivity() as ProfileEditorActivity<*>
@@ -930,6 +941,7 @@ abstract class ProfileEditorActivity<B : AbstractBean>(@XmlRes private val schem
         private const val OPEN_KEY = "openKey"
         private const val LOST = "lostFields"
         private const val KIND = "kind"
+        private const val WORDS = 120L
 
         // A value longer than this, about 64 KiB as the state's UTF-16, is not put in saved state.
         private const val MAX_SAVED_CHARS = 32 * 1024

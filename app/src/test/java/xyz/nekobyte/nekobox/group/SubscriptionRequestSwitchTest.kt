@@ -6,12 +6,12 @@ import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.withContext
-import org.junit.After
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertTrue
 import org.junit.Before
+import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
@@ -33,10 +33,10 @@ import xyz.nekobyte.nekobox.group.SubscriptionFormat.CLASH
 import xyz.nekobyte.nekobox.group.SubscriptionFormat.DEFAULT
 import xyz.nekobyte.nekobox.group.SubscriptionFormat.LINKS
 import xyz.nekobyte.nekobox.group.SubscriptionFormat.UNKNOWN
-import xyz.nekobyte.nekobox.ktx.Logs
 import xyz.nekobyte.nekobox.ktx.USER_AGENT
 import xyz.nekobyte.nekobox.ktx.app
 import xyz.nekobyte.nekobox.ktx.applyDefaultValues
+import xyz.nekobyte.nekobox.support.MuteLogs
 import xyz.nekobyte.nekobox.ui.GroupDraft
 
 /**
@@ -47,7 +47,9 @@ import xyz.nekobyte.nekobox.ui.GroupDraft
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35], application = android.app.Application::class)
 class SubscriptionRequestSwitchTest {
-    private lateinit var originalLogSink: (String) -> Unit
+    @get:Rule
+    val muteLogs = MuteLogs()
+
     private lateinit var group: ProxyGroup
     private lateinit var subscription: SubscriptionBean
     private val linksAgent = SubscriptionFormat.plan(AUTO, 0, false, "").first.single { it.format == LINKS }.userAgent
@@ -56,18 +58,11 @@ class SubscriptionRequestSwitchTest {
     @Before
     fun setUp() {
         ConfigBuilderTestEnv.reset()
-        originalLogSink = Logs.sink
-        Logs.sink = {}
         ConfigBuilderTestEnv.io {
             subscription = SubscriptionBean().applyDefaultValues().apply { link = "https://subscription.example/list" }
             group = ProxyGroup(name = "Provider", type = GroupType.SUBSCRIPTION, subscription = subscription)
                 .also { it.id = ProfileDatabase.groupDao.createGroup(it) }
         }
-    }
-
-    @After
-    fun tearDown() {
-        Logs.sink = originalLogSink
     }
 
     // Quota left is part of each remark, as 3x-ui panels write it.

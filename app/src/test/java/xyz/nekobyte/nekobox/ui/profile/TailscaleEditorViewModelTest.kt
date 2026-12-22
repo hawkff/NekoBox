@@ -7,7 +7,7 @@ import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
-import org.junit.Before
+import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
@@ -18,7 +18,7 @@ import xyz.nekobyte.nekobox.bg.proto.LeaseBusyException
 import xyz.nekobyte.nekobox.database.TailscaleDeleteIncomplete
 import xyz.nekobyte.nekobox.database.TailscaleTarget
 import xyz.nekobyte.nekobox.fmt.tailscale.TailscaleResetIncomplete
-import xyz.nekobyte.nekobox.ktx.Logs
+import xyz.nekobyte.nekobox.support.MuteLogs
 import java.io.IOException
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
@@ -30,20 +30,16 @@ import java.util.concurrent.atomic.AtomicInteger
 class TailscaleEditorViewModelTest {
     private val bundledReset = TailscaleEditorViewModel.reset
     private val bundledDelete = TailscaleEditorViewModel.delete
-    private val originalLogSink = Logs.sink
-    private val node = TailscaleTarget(7L, 3L, "A")
 
-    @Before
-    fun setUp() {
-        // The default sink writes through the native core, which JVM tests do not load.
-        Logs.sink = {}
-    }
+    @get:Rule
+    val muteLogs = MuteLogs()
+
+    private val node = TailscaleTarget(7L, 3L, "A")
 
     @After
     fun tearDown() {
         TailscaleEditorViewModel.reset = bundledReset
         TailscaleEditorViewModel.delete = bundledDelete
-        Logs.sink = originalLogSink
     }
 
     private fun model() = TailscaleEditorViewModel(SavedStateHandle()).apply { target = node }

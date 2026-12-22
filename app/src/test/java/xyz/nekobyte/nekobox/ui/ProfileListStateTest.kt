@@ -4,6 +4,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -19,6 +20,35 @@ class ProfileListStateTest {
         assertEquals(listOf(3L, 4L), recentRows(listOf(42L, 3L, 4L), 99L, list, 3))
         // A list of three or fewer already shows them all.
         assertTrue(recentRows(listOf(1L), 1L, listOf(1L, 2L, 3L), 3).isEmpty())
+    }
+
+    @Test
+    fun traffic_changesItsRowAndTheRecentCopy_inTheirPlaces() {
+        val header = HeaderRow(-100L, "s", "Section", 2, folded = false)
+        val recent = row(1L + RECENT_ROW, "1 kB").copy(sectionKey = "recent")
+        val own = row(1L, "1 kB").copy(draggable = true, sectionKey = "s", countrySlot = Slot.RESERVED)
+        val other = row(2L, "7 kB")
+        // As ProfilePage makes a row: without its place in the list.
+        val patched = patchedRows(listOf(recent, header, own, other), setOf(1L)) { row(it.key, "2 kB") }!!
+        assertEquals(listOf(recent.copy(traffic = "2 kB"), header, own.copy(traffic = "2 kB"), other), patched)
+        assertSame(other, patched[3])
+    }
+
+    @Test
+    fun traffic_onARowKeptEmptyBesideItsNeighbor_keepsItsRoom() {
+        val kept = row(1L, "").copy(middle = Slot.RESERVED)
+        assertEquals(listOf(kept.copy(status = "2 kB")), patchedRows(listOf(kept), setOf(1L)) { row(it.key, "").copy(status = "2 kB") })
+    }
+
+    @Test
+    fun traffic_thatBringsOrTakesALine_putsTheListTogetherAgain() {
+        for (slot in listOf(Slot.GONE, Slot.RESERVED)) {
+            assertNull(patchedRows(listOf(row(1L, "").copy(middle = slot)), setOf(1L)) { row(it.key, "2 kB") })
+        }
+        // Cleared traffic takes the line away again.
+        assertNull(patchedRows(listOf(row(1L, "2 kB")), setOf(1L)) { row(it.key, "") })
+        // A country read since the list was made.
+        assertNull(patchedRows(listOf(row(1L, "1 kB")), setOf(1L)) { row(it.key, "2 kB").copy(country = "Japan") })
     }
 
     @Test
@@ -109,14 +139,6 @@ class ProfileListStateTest {
     }
 
     @Test
-    fun findItemById_usesCurrentPosition() {
-        val items = mapOf(1L to "one", 2L to "two", 3L to "three")
-
-        assertEquals(1 to "one", findItemById(listOf(3L, 1L, 2L), items, 1L))
-        assertNull(findItemById(listOf(3L, 2L), items, 1L))
-    }
-
-    @Test
     fun partialStampUpdate_onlyVisitsAffectedRowAndKeepsPairing() {
         val ids = (1L..10_000L).toList()
         val visited = mutableSetOf<Long>()
@@ -136,6 +158,34 @@ class ProfileListStateTest {
         assertFalse(partial.getValue(4L).reserveMiddleRow)
         assertTrue(buildProfileRowStamps(ids, emptyMap(), 2, emptyList()) { error("No rows should be visited") }.isEmpty())
     }
+
+    // A row whose second line holds its traffic alone.
+    private fun row(key: Long, traffic: String) = ProfileRow(
+        key = key,
+        id = profileOf(key),
+        name = "Server",
+        spokenName = "Server",
+        favorite = false,
+        type = "SOCKS5",
+        details = "",
+        middle = if (traffic.isEmpty()) Slot.GONE else Slot.SHOWN,
+        country = "",
+        countrySlot = Slot.GONE,
+        traffic = traffic,
+        lifetime = null,
+        status = "",
+        tone = StatusTone.NOTE,
+        statusOpens = false,
+        canShare = true,
+        canEdit = true,
+        selected = false,
+        running = false,
+        connecting = false,
+        line = false,
+        recent = key >= RECENT_ROW,
+        draggable = false,
+        sectionKey = null,
+    )
 
     private fun stamps(ids: List<Long>, middleRows: Map<Long, Boolean>, spanCount: Int) = buildProfileRowStamps(
         ids = ids,

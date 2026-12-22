@@ -7,6 +7,12 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sagernet/sing-box/adapter"
+	"github.com/sagernet/sing-box/common/trafficcontrol"
+	"github.com/sagernet/sing-box/experimental/clashmode"
+	sblog "github.com/sagernet/sing-box/log"
+	"github.com/sagernet/sing-box/option"
+	"github.com/sagernet/sing/service"
 	"golang.org/x/sys/unix"
 )
 
@@ -166,5 +172,64 @@ func TestACoreThatLogsToStderrLogsThroughTheApp(t *testing.T) {
 	}
 	if info, err := logFile.Stat(); err != nil || info.Size() == 0 {
 		t.Fatalf("the core's log did not reach the app's: %v, %v", info, err)
+	}
+}
+
+// With logging off a core runs without a log writer. What sing-box otherwise starts only next to one stays:
+// the cache file always, the Clash mode when a rule asks for it.
+func TestACoreWithLoggingOffKeepsItsCacheFileAndClashMode(t *testing.T) {
+	disabled := nekoLogDisable
+	nekoLogDisable = true
+	t.Cleanup(func() { nekoLogDisable = disabled })
+	for _, c := range []struct {
+		name, options string
+		clashMode     bool
+	}{
+		{"no cache file", ``, false},
+		{"cache file off with a path", `"experimental":{"cache_file":{"path":"named.db"}},`, false},
+		{"cache file", `"experimental":{"cache_file":{"enabled":true,"store_fakeip":true}},`, false},
+		{"mode rule", `"route":{"rules":[{"clash_mode":"rule","outbound":"direct"}]},`, true},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			t.Chdir(t.TempDir())
+			instance, err := NewSingBoxInstance(`{"log":{"level":"panic"},`+c.options+`"outbounds":[{"type":"direct","tag":"direct"}]}`, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { instance.Close() })
+			if err := instance.PreStart(); err != nil {
+				t.Fatal(err)
+			}
+			if service.FromContext[adapter.CacheFile](instance.ctx) == nil {
+				t.Fatal("no cache file")
+			}
+			if mode := service.PtrFromContext[clashmode.Manager](instance.ctx); (mode != nil) != c.clashMode {
+				t.Fatalf("Clash mode: %v, want %v", mode != nil, c.clashMode)
+			}
+			if tracker := service.PtrFromContext[trafficcontrol.Manager](instance.ctx); (tracker != nil) != c.clashMode {
+				t.Fatalf("the core's own connection tracker: %v, want %v", tracker != nil, c.clashMode)
+			}
+		})
+	}
+}
+
+// The app's log takes the lines up to the level the config names, and all of them when it names none.
+func TestTheAppsLogKeepsToTheConfigsLevel(t *testing.T) {
+	logFile, err := os.CreateTemp(t.TempDir(), "log")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer logFile.Close()
+	log, limit, disabled := nekoLog, nekoLogMax, nekoLogDisable
+	nekoLog, nekoLogMax, nekoLogDisable = logFile, 1<<20, false
+	defer func() { nekoLog, nekoLogMax, nekoLogDisable = log, limit, disabled }()
+	for _, options := range []option.Options{{Log: &option.LogOptions{Level: "warn"}}, {}} {
+		writer := platformLogWriter(options)
+		writer.WriteMessage(sblog.LevelError, "error")
+		writer.WriteMessage(sblog.LevelWarn, "warn")
+		writer.WriteMessage(sblog.LevelInfo, "info")
+	}
+	if logged, err := os.ReadFile(logFile.Name()); err != nil || string(logged) != "error\nwarn\nerror\nwarn\ninfo\n" {
+		t.Fatalf("logged %q, %v", logged, err)
 	}
 }

@@ -46,6 +46,8 @@ import androidx.navigation3.scene.SinglePaneSceneStrategy
 import androidx.navigation3.scene.rememberNavigationEventState
 import androidx.navigation3.scene.rememberSceneState
 import androidx.navigation3.ui.NavDisplay
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import xyz.nekobyte.nekobox.Key
 import xyz.nekobyte.nekobox.R
 import xyz.nekobyte.nekobox.database.DataStore
@@ -136,6 +138,11 @@ class SettingsFragment : ComposeToolbarFragment() {
         fun Content(target: String) {
             // Keep the query with the search entry until its exit finishes, including a canceled Back.
             val query = if (target == SEARCH) rememberSaveable { mutableStateOf("") } else null
+            if (query != null) {
+                // Every page's file is read as the search opens, so the first letter finds the entries ready or waits for the rest.
+                val locale = LocalConfiguration.current.locales[0]
+                LaunchedEffect(searchEntries, locale) { withContext(Dispatchers.Default) { for (entry in searchEntries.value) entry.normalized(locale) } }
+            }
             val host = LocalGlassHost.current.takeIf { current == target }
             CompositionLocalProvider(LocalGlassHost provides host) {
                 Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {

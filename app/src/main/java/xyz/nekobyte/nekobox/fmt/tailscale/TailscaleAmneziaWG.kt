@@ -16,7 +16,7 @@ import xyz.nekobyte.nekobox.fmt.amneziawg.amneziaSignatureValid
  * node that this one reaches directly or over DERP needs the same settings.
  */
 internal object TailscaleAmneziaWG {
-    private val INTEGERS = mapOf<String, SingBoxOptions.AmneziaWGObfuscationOptions.(Int) -> Unit>(
+    private val INTEGERS = mapOf<String, SingBoxOptions.Outbound_AmneziaWGOptions.(Int) -> Unit>(
         "JC" to { jc = it },
         "JMin" to { jmin = it },
         "JMax" to { jmax = it },
@@ -25,7 +25,7 @@ internal object TailscaleAmneziaWG {
         "S3" to { s3 = it },
         "S4" to { s4 = it },
     )
-    private val RANGES = mapOf<String, SingBoxOptions.AmneziaWGObfuscationOptions.(String) -> Unit>(
+    private val RANGES = mapOf<String, SingBoxOptions.Outbound_AmneziaWGOptions.(String) -> Unit>(
         "H1" to { h1 = it },
         "H2" to { h2 = it },
         "H3" to { h3 = it },
@@ -37,7 +37,7 @@ internal object TailscaleAmneziaWG {
         "KeepaliveTimeout" to { keepalive_timeout = it },
         "MaxHandshakeAttempts" to { max_handshake_attempts = it },
     )
-    private val SIGNATURES = mapOf<String, SingBoxOptions.AmneziaWGObfuscationOptions.(String) -> Unit>(
+    private val SIGNATURES = mapOf<String, SingBoxOptions.Outbound_AmneziaWGOptions.(String) -> Unit>(
         "I1" to { i1 = it },
         "I2" to { i2 = it },
         "I3" to { i3 = it },
@@ -46,10 +46,10 @@ internal object TailscaleAmneziaWG {
     )
 
     /** The settings in [text], or null for an empty profile, which keeps plain WireGuard. */
-    fun parse(text: String?): SingBoxOptions.AmneziaWGObfuscationOptions? {
+    fun parse(text: String?): SingBoxOptions.Outbound_AmneziaWGOptions? {
         if (text.isNullOrBlank()) return null
         val json = JSONObject(text)
-        val options = SingBoxOptions.AmneziaWGObfuscationOptions()
+        val options = SingBoxOptions.Outbound_AmneziaWGOptions()
         var set = false
         for (key in json.keys()) {
             val value = json.get(key)

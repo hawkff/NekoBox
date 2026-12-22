@@ -88,9 +88,13 @@ class ServiceNotification(
     }
 
     // Speed updates only while someone can see them; a start with the screen off begins without.
-    var listenPostSpeed = NekoBox.power.isInteractive
+    @Volatile var listenPostSpeed = NekoBox.power.isInteractive
+
+    // The speed this notification shows. Set once Android took it: a post it refused is tried again.
+    private var postedSpeed: SpeedDisplayData? = null
 
     suspend fun postNotificationSpeedUpdate(stats: SpeedDisplayData) {
+        if (stats == postedSpeed) return
         useBuilder {
             if (showDirectSpeed) {
                 val speedDetail = (service as Context).getString(
@@ -136,7 +140,7 @@ class ServiceNotification(
                 ),
             )
         }
-        update()
+        if (update()) postedSpeed = stats
     }
 
     // Guarded by buildLock: the last speed line, and one line per Tailcat profile that does not serve its apps.
@@ -270,6 +274,7 @@ class ServiceNotification(
 
     override fun onReceive(context: Context, intent: Intent) {
         listenPostSpeed = intent.action == Intent.ACTION_SCREEN_ON
+        if (listenPostSpeed) service.data.proxy?.looper?.wake()
     }
 
     private suspend fun show() = useBuilder {
@@ -297,22 +302,31 @@ class ServiceNotification(
     @Volatile
     private var destroyed = false
 
-    private suspend fun update() = useBuilder {
-        if (destroyed) return@useBuilder
+    /** Whether the notification was posted. */
+    private suspend fun update(): Boolean {
+        var posted = false
+        useBuilder { posted = post(it) }
+        return posted
+    }
+
+    private fun post(builder: NotificationCompat.Builder): Boolean {
+        if (destroyed) return false
         val serviceContext = service as Service
         val notificationManager = NotificationManagerCompat.from(serviceContext)
-        if (!notificationManager.areNotificationsEnabled()) return@useBuilder
+        if (!notificationManager.areNotificationsEnabled()) return false
         if (
             Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
             ContextCompat.checkSelfPermission(serviceContext, POST_NOTIFICATIONS) !=
             PackageManager.PERMISSION_GRANTED
         ) {
-            return@useBuilder
+            return false
         }
-        try {
-            notificationManager.notify(notificationId, it.build())
+        return try {
+            notificationManager.notify(notificationId, builder.build())
+            true
         } catch (e: SecurityException) {
             Logs.w("service notification update skipped", e)
+            false
         }
     }
 

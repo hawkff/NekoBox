@@ -1,7 +1,6 @@
 package xyz.nekobyte.nekobox.ui
 
 import android.app.Activity
-import android.content.DialogInterface
 import android.content.Intent
 import android.os.Bundle
 import android.os.Parcelable
@@ -9,6 +8,7 @@ import androidx.activity.addCallback
 import androidx.activity.result.ActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AlertDialog
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -73,6 +73,8 @@ import xyz.nekobyte.nekobox.ktx.readableMessage
 import xyz.nekobyte.nekobox.ktx.runOnDefaultDispatcher
 import xyz.nekobyte.nekobox.ktx.showAllowingStateLoss
 import xyz.nekobyte.nekobox.ui.compose.BarButton
+import xyz.nekobyte.nekobox.ui.compose.DETAILS_IN
+import xyz.nekobyte.nekobox.ui.compose.DETAILS_OUT
 import xyz.nekobyte.nekobox.ui.compose.EditorChips
 import xyz.nekobyte.nekobox.ui.compose.EditorField
 import xyz.nekobyte.nekobox.ui.compose.EditorForm
@@ -320,7 +322,7 @@ class GroupSettingsActivity : ThemedActivity() {
         onBackPressedDispatcher.addCallback(this) {
             settled {
                 if (needSave()) {
-                    UnsavedChangesDialogFragment().apply { key() }.showAllowingStateLoss(supportFragmentManager)
+                    UnsavedChangesDialogFragment().showAllowingStateLoss(supportFragmentManager)
                 } else {
                     finish()
                 }
@@ -342,6 +344,7 @@ class GroupSettingsActivity : ThemedActivity() {
                             BarButton(R.drawable.ic_check, stringResource(R.string.apply), { settled(::save) }, glass = glass)
                         }
                     },
+                    loaded = shown != null,
                 ) { shown?.let { Form(it) } }
             }
         }
@@ -471,44 +474,48 @@ class GroupSettingsActivity : ThemedActivity() {
             { (it == 0) == draft.subscription },
             { edit { copy(type = if (it == 0) GroupType.SUBSCRIPTION else GroupType.BASIC) } },
         )
-        if (draft.subscription) {
-            // A line break never belongs in a link and blocks saving; a cleartext link is allowed, and the help line
-            // says what it risks.
-            EditorField(
-                draft.link,
-                {
-                    linkError = null
-                    edit { copy(link = it) }
-                },
-                stringResource(R.string.group_editor_link),
-                Modifier.testTag(GROUP_EDITOR_LINK),
-                helper = stringResource(if (draft.link.startsWith("http://", ignoreCase = true)) R.string.cleartext_http_warning else R.string.group_editor_link_help),
-                error = if ("\n" in draft.link) stringResource(R.string.group_editor_link_line) else linkError,
-                multiline = true,
-                keyboardType = KeyboardType.Uri,
-                clearable = true,
-            )
-            EditorSwitch(stringResource(R.string.group_editor_auto_update), draft.autoUpdate, { on -> edit { copy(autoUpdate = on) } })
-            if (draft.autoUpdate) {
-                EditorChips(
-                    INTERVALS.map { GroupWords.interval(context, it) },
-                    { draft.interval.toIntOrNull() == INTERVALS[it] },
-                    { index ->
-                        intervalError = null
-                        edit { withInterval(INTERVALS[index].toString()) }
-                    },
-                )
+        AnimatedVisibility(draft.subscription, enter = DETAILS_IN, exit = DETAILS_OUT) {
+            Column {
+                // A line break never belongs in a link and blocks saving; a cleartext link is allowed, and the help line
+                // says what it risks.
                 EditorField(
-                    draft.interval,
+                    draft.link,
                     {
-                        intervalError = null
-                        edit { withInterval(it) }
+                        linkError = null
+                        edit { copy(link = it) }
                     },
-                    stringResource(R.string.group_editor_interval),
-                    helper = stringResource(R.string.group_editor_interval_help),
-                    error = intervalError,
-                    keyboardType = KeyboardType.Number,
+                    stringResource(R.string.group_editor_link),
+                    Modifier.testTag(GROUP_EDITOR_LINK),
+                    helper = stringResource(if (draft.link.startsWith("http://", ignoreCase = true)) R.string.cleartext_http_warning else R.string.group_editor_link_help),
+                    error = if ("\n" in draft.link) stringResource(R.string.group_editor_link_line) else linkError,
+                    multiline = true,
+                    keyboardType = KeyboardType.Uri,
+                    clearable = true,
                 )
+                EditorSwitch(stringResource(R.string.group_editor_auto_update), draft.autoUpdate, { on -> edit { copy(autoUpdate = on) } })
+                AnimatedVisibility(draft.autoUpdate, enter = DETAILS_IN, exit = DETAILS_OUT) {
+                    Column {
+                        EditorChips(
+                            INTERVALS.map { GroupWords.interval(context, it) },
+                            { draft.interval.toIntOrNull() == INTERVALS[it] },
+                            { index ->
+                                intervalError = null
+                                edit { withInterval(INTERVALS[index].toString()) }
+                            },
+                        )
+                        EditorField(
+                            draft.interval,
+                            {
+                                intervalError = null
+                                edit { withInterval(it) }
+                            },
+                            stringResource(R.string.group_editor_interval),
+                            helper = stringResource(R.string.group_editor_interval_help),
+                            error = intervalError,
+                            keyboardType = KeyboardType.Number,
+                        )
+                    }
+                }
             }
         }
 
@@ -525,7 +532,7 @@ class GroupSettingsActivity : ThemedActivity() {
             EditorNote(stringResource(R.string.auto_select_sum))
             Chain(R.string.group_editor_first, draft.frontProxy, front = true)
             Chain(R.string.group_editor_last, draft.landingProxy, front = false)
-            if (draft.subscription) SubscriptionDetails(draft)
+            AnimatedVisibility(draft.subscription, enter = DETAILS_IN, exit = DETAILS_OUT) { Column { SubscriptionDetails(draft) } }
         }
     }
 
@@ -658,7 +665,7 @@ class GroupSettingsActivity : ThemedActivity() {
             { filters[it] == draft.filterMode || (it == 0 && draft.filterMode !in filters) },
             { edit { copy(filterMode = filters[it]) } },
         )
-        if (draft.filterMode != SubscriptionFilterMode.DISABLED) {
+        AnimatedVisibility(draft.filterMode != SubscriptionFilterMode.DISABLED, enter = DETAILS_IN, exit = DETAILS_OUT) {
             EditorField(draft.filterRegex, { edit { copy(filterRegex = it) } }, stringResource(R.string.filter_regex))
         }
         EditorField(
@@ -771,8 +778,8 @@ class GroupSettingsActivity : ThemedActivity() {
         return ProfileDatabase.proxyDao.getEntities(outbounds).any { it.groupId == groupId }
     }
 
-    class UnsavedChangesDialogFragment : AlertDialogFragment<Empty, Empty>() {
-        override fun AlertDialog.Builder.prepare(listener: DialogInterface.OnClickListener) {
+    class UnsavedChangesDialogFragment : AlertDialogFragment<Empty>() {
+        override fun AlertDialog.Builder.prepare() {
             setTitle(R.string.unsaved_changes_prompt)
             setPositiveButton(R.string.yes) { _, _ ->
                 val activity = requireActivity() as GroupSettingsActivity
@@ -788,8 +795,8 @@ class GroupSettingsActivity : ThemedActivity() {
 
     @Parcelize
     data class GroupIdArg(val groupId: Long) : Parcelable
-    class DeleteConfirmationDialogFragment : AlertDialogFragment<GroupIdArg, Empty>() {
-        override fun AlertDialog.Builder.prepare(listener: DialogInterface.OnClickListener) {
+    class DeleteConfirmationDialogFragment : AlertDialogFragment<GroupIdArg>() {
+        override fun AlertDialog.Builder.prepare() {
             setTitle(R.string.delete_group_prompt)
             setPositiveButton(R.string.yes) { _, _ -> (requireActivity() as GroupSettingsActivity).delete(arg.groupId) }
             setNegativeButton(R.string.no, null)
@@ -799,7 +806,6 @@ class GroupSettingsActivity : ThemedActivity() {
     private fun confirmDelete() {
         DeleteConfirmationDialogFragment().apply {
             arg(GroupIdArg(editingId))
-            key()
         }.show(supportFragmentManager, null)
     }
 

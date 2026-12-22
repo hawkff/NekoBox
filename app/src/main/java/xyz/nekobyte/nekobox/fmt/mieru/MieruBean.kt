@@ -18,12 +18,10 @@
 
 package xyz.nekobyte.nekobox.fmt.mieru
 
-import android.os.Parcelable
 import com.esotericsoftware.kryo.io.ByteBufferInput
 import com.esotericsoftware.kryo.io.ByteBufferOutput
 import xyz.nekobyte.nekobox.fmt.AbstractBean
 import xyz.nekobyte.nekobox.fmt.KryoConverters
-import xyz.nekobyte.nekobox.fmt.Serializable
 
 class MieruBean : AbstractBean() {
     @JvmField
@@ -69,12 +67,4 @@ class MieruBean : AbstractBean() {
     }
 
     override fun clone(): MieruBean = KryoConverters.deserialize(MieruBean(), KryoConverters.serialize(this))
-
-    companion object {
-        @JvmField
-        val CREATOR: Parcelable.Creator<MieruBean> = object : Serializable.CREATOR<MieruBean>() {
-            override fun newInstance() = MieruBean()
-            override fun newArray(size: Int): Array<MieruBean?> = arrayOfNulls(size)
-        }
-    }
 }

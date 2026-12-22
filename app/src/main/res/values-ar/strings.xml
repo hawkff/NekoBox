@@ -69,7 +69,6 @@
 \n\t%1$s↑ %2$s↓
 \nمباشر:
 \n\t%3$s↑ %4$s↓</string>
-    <string name="traffic">%1$s↑ %2$s↓</string>
     <string name="allow_insecure_sum">تعطيل فحص الشهادة. عند التمكين ، يكون هذا التكوين آمنًا مثل النص العادي</string>
     <string name="allow_insecure">السماح بعدم الأمان</string>
     <string name="security_settings">اعدادات الامان</string>
@@ -138,7 +137,6 @@
     <string name="profile_empty">الرجاء تحديد ملف تعريف</string>
     <string name="reboot_required">فشل بدء تشغيل خدمة VPN. قد تحتاج إلى إعادة تشغيل جهازك.</string>
     <string name="vpn_permission_denied">تم رفض الإذن لإنشاء خدمة VPN</string>
-    <string name="vpn_error">%s</string>
     <string name="stopping">جارٍ إيقاف التشغيل…</string>
     <string name="stop">قف</string>
     <string name="service_failed">باءت بالفشل:</string>

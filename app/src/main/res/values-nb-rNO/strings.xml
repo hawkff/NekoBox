@@ -63,7 +63,6 @@
     <string name="clipboard_empty">Utklippstavlen er tom</string>
     <string name="connect">Koble til</string>
     <string name="profile_empty">Velg en profil</string>
-    <string name="vpn_error">%s</string>
     <string name="invalid_server">Ugyldig tjenernavn</string>
     <string name="service_proxy">Mellomtjener-tjeneste</string>
     <string name="service_vpn">VPN-tjeneste</string>
@@ -227,7 +226,6 @@
     <string name="standard">Standard</string>
     <string name="obfs">Obfs</string>
     <string name="speed">%s/s</string>
-    <string name="traffic">%1$s↑ %2$s↓</string>
     <string name="hysteria_obfs">Tilsløringspassord</string>
     <string name="hysteria_download_mbps">Maks. nedlastingshastighet (i Mbps)</string>
     <string name="hysteria_upload_mbps">Maks. opplastingshastighet (i Mbps)</string>

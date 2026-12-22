@@ -1,10 +1,9 @@
 package xyz.nekobyte.nekobox.group
 
 import kotlinx.coroutines.test.runTest
-import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
-import org.junit.Before
+import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
@@ -15,7 +14,7 @@ import xyz.nekobyte.nekobox.fmt.ConfigBuilderTestEnv
 import xyz.nekobyte.nekobox.fmt.buildConfig
 import xyz.nekobyte.nekobox.fmt.v2ray.VMessBean
 import xyz.nekobyte.nekobox.fmt.v2ray.buildSingBoxOutboundStreamSettings
-import xyz.nekobyte.nekobox.ktx.Logs
+import xyz.nekobyte.nekobox.support.MuteLogs
 import java.io.File
 import java.net.URLEncoder
 
@@ -27,18 +26,8 @@ import java.net.URLEncoder
 @Config(sdk = [35], application = android.app.Application::class)
 class SubscriptionCoreConfigTest {
 
-    private lateinit var originalLogSink: (String) -> Unit
-
-    @Before
-    fun setUp() {
-        originalLogSink = Logs.sink
-        Logs.sink = {}
-    }
-
-    @After
-    fun tearDown() {
-        Logs.sink = originalLogSink
-    }
+    @get:Rule
+    val muteLogs = MuteLogs()
 
     @Test
     fun clashXhttpNodesBuildConfigsWithTheCoreSchemaTypes() = runTest {

@@ -1,6 +1,7 @@
 package xyz.nekobyte.nekobox.bg.proto
 
 import kotlinx.coroutines.*
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.sync.withLock
 import xyz.nekobyte.nekobox.NekoBox
 import xyz.nekobyte.nekobox.aidl.SpeedDisplayData
@@ -20,6 +21,30 @@ import xyz.nekobyte.nekobox.ui.ConnectWidgets
 
 internal fun trafficPollingInterval(notificationInterval: Int) = notificationInterval.takeIf { it > 0 }?.toLong() ?: 1_000L
 
+// Between two rounds that nobody watches. The core counts on, so a later round misses no bytes.
+private const val IDLE_POLLING_MS = 30_000L
+
+/**
+ * Whether the rounds can wait: the screen is off, so neither the notification nor a widget shows the speed, and no
+ * screen or local API is connected, by the ids of the [connections]. Never in a group that picks its server
+ * ([selectorGroupId]): the rounds follow its switches, and credit what was counted to the right server.
+ */
+internal fun trafficIdle(screenOn: Boolean, selectorGroupId: Long, connections: Collection<Int>) = !screenOn && selectorGroupId < 0L &&
+    NekoBoxConnection.CONNECTION_ID_MAIN_ACTIVITY_FOREGROUND !in connections && NekoBoxConnection.CONNECTION_ID_LOCAL_API !in connections
+
+/**
+ * Runs [work] on the stored traffic totals; null when it failed. The counting runs where nothing catches an error, which
+ * would end the process and the tunnel with it: a database that is full, locked or damaged costs totals instead.
+ */
+internal inline fun <T> trafficDatabaseWork(work: () -> T): T? = try {
+    work()
+} catch (e: CancellationException) {
+    throw e
+} catch (e: Exception) {
+    Logs.w("traffic totals unavailable", e)
+    null
+}
+
 /** The outbound tags whose traffic the core counts in a config: the selected path, direct, and each profile's own. */
 internal fun statsTags(config: ConfigBuildResult) = setOf(TAG_PROXY, TAG_BYPASS) + config.trafficMap.keys
 
@@ -37,6 +62,19 @@ class TrafficLooper(
 
     // for display
     private val itemBypass = TrafficUpdater.TrafficLooperData(tag = TAG_BYPASS)
+
+    // Asks the core for the items' traffic; null until they count. Read and set under data.traffic.
+    private var trafficUpdater: TrafficUpdater? = null
+
+    private val listenerCame = Channel<Unit>(Channel.CONFLATED)
+
+    /** Someone may see the counters from now on: a round that waits for that runs at once. */
+    fun wake() {
+        listenerCame.trySend(Unit)
+    }
+
+    /** Waits for the next round while nobody watches, until [wake] at most. */
+    internal suspend fun awaitListener() = withTimeoutOrNull(IDLE_POLLING_MS) { listenerCame.receive() }
 
     // The last totals are stored. Read and set under data.traffic.
     private var stopped = false
@@ -68,14 +106,9 @@ class TrafficLooper(
     // data.traffic.
     private suspend fun store() {
         if (!DataStore.profileTrafficStatistics) return
-        reconcile()
-        val traffic = ArrayList<TrafficData>()
-        for ((id, item) in idMap) {
-            if (item === itemBypass || !item.counted) continue
-            val stored = put(id, item)
-            flushLifetimeDelta(id, item)
-            if (stored) traffic.add(TrafficData(id = id, rx = item.rx, tx = item.tx))
-        }
+        // What the core counted since the last round, which can be IDLE_POLLING_MS ago. A closed core still tells.
+        trafficUpdater?.updateAll()
+        val traffic = write(idMap.keys) ?: return
         data.binder.broadcast { b ->
             b.cbTrafficUpdateList(traffic)
         }
@@ -83,21 +116,32 @@ class TrafficLooper(
     }
 
     /**
-     * Add this session's not-yet-persisted delta into the profile's lifetime columns, advancing
-     * the flushed marker only AFTER the DB write completes so a failed/incomplete write does not
-     * silently drop bytes. Idempotent: a second call before more traffic flows adds nothing, so a
-     * repeated store / a selector switch never double-counts. The caller holds data.traffic, so no
-     * two of them add the same delta. Gated by profileTrafficStatistics like its callers.
+     * Stores the totals of the profiles [ids] that counted, and adds each one's not-yet-persisted session delta to its
+     * lifetime columns, in one transaction. The flushed markers advance only AFTER it committed, so a failed write
+     * neither drops bytes nor counts them twice, and a second call before more traffic flows adds nothing. Returns the
+     * totals stored; null when the database failed, and a later store has them all again. The caller holds data.traffic,
+     * so no two of them add the same delta. Gated by profileTrafficStatistics by its callers.
      */
-    private suspend fun flushLifetimeDelta(id: Long, item: TrafficUpdater.TrafficLooperData) {
-        val rxDelta = (item.rx - item.rxBase) - item.lifetimeFlushedRx
-        val txDelta = (item.tx - item.txBase) - item.lifetimeFlushedTx
-        val rxAdd = if (rxDelta > 0) rxDelta else 0
-        val txAdd = if (txDelta > 0) txDelta else 0
-        if (rxAdd == 0L && txAdd == 0L) return
-        ProfileManager.addLifetimeTraffic(id, rxAdd, txAdd)
-        item.lifetimeFlushedRx += rxAdd
-        item.lifetimeFlushedTx += txAdd
+    private fun write(ids: Collection<Long>): List<TrafficData>? = trafficDatabaseWork {
+        val items = ArrayList<TrafficUpdater.TrafficLooperData>()
+        val stored = ArrayList<TrafficData>()
+        ProfileDatabase.instance.runInTransaction {
+            reconcile()
+            for (id in ids) {
+                val item = idMap[id] ?: continue
+                if (item === itemBypass || !item.counted) continue
+                items.add(item)
+                if (put(id, item)) stored.add(TrafficData(id = id, rx = item.rx, tx = item.tx))
+                val rxAdd = maxOf(0L, item.rx - item.rxBase - item.lifetimeFlushedRx)
+                val txAdd = maxOf(0L, item.tx - item.txBase - item.lifetimeFlushedTx)
+                if (rxAdd != 0L || txAdd != 0L) ProfileManager.addLifetimeTraffic(id, rxAdd, txAdd)
+            }
+        }
+        for (item in items) {
+            item.lifetimeFlushedRx = maxOf(item.lifetimeFlushedRx, item.rx - item.rxBase)
+            item.lifetimeFlushedTx = maxOf(item.lifetimeFlushedTx, item.tx - item.txBase)
+        }
+        stored
     }
 
     fun start() {
@@ -132,7 +176,7 @@ class TrafficLooper(
      * The config's profiles start counting, from the totals their rows hold now: the config read them when it was
      * built, and a screen may have cleared them since. The caller holds data.traffic.
      */
-    internal suspend fun begin(config: ConfigBuildResult) {
+    internal fun begin(config: ConfigBuildResult) {
         idMap.clear()
         idMap[-1] = itemBypass
         val stored = ProfileDatabase.proxyDao.getTraffic().associateBy { it.id }
@@ -165,7 +209,7 @@ class TrafficLooper(
     }
 
     // The caller holds data.traffic.
-    private suspend fun applySelect(id: Long) {
+    private fun applySelect(id: Long) {
         Logs.d("select traffic count $TAG_PROXY to $id, old id is $selectorNowId")
         val oldData = idMap[selectorNowId]
         val newData = idMap[id] ?: return
@@ -175,11 +219,8 @@ class TrafficLooper(
             // The profile switched away from stores its totals now, and the round waits for that: a write left to
             // finish on its own could land after a clear, or after the last totals were stored at a stop. This item
             // counts for that profile alone, while its tag can list more of them, such as the hops of a chain.
-            if (DataStore.profileTrafficStatistics) {
-                reconcile()
-                put(selectorNowId, this)
-                flushLifetimeDelta(selectorNowId, this)
-            }
+            // A write that failed is made up for by the last store, which has every item that counted.
+            if (DataStore.profileTrafficStatistics) write(listOf(selectorNowId))
         }
         selectorNowFakeTag = newData.tag
         selectorNowId = id
@@ -198,8 +239,10 @@ class TrafficLooper(
         val id = proxy.config.profileTagMap.entries.firstOrNull { it.value == nowTag }?.key ?: return
         if (id == selectorNowId) return
         val ent = ProfileManager.getProfile(id) ?: return
+        // Read before the switch: when the database fails, the next round follows the pick as a whole.
+        val title = ServiceNotification.genTitle(ent)
         applySelect(id)
-        proxy.displayProfileName = ServiceNotification.genTitle(ent)
+        proxy.displayProfileName = title
         data.notification?.postNotificationTitle(data.dns.title(proxy.displayProfileName))
         data.binder.broadcast { it.cbSelectorUpdate(id) }
         ConnectWidgets.requestRefresh()
@@ -210,8 +253,6 @@ class TrafficLooper(
         val delayMs = trafficPollingInterval(notificationInterval)
         val showDirectSpeed = DataStore.showDirectSpeed
         val profileTrafficStatistics = DataStore.profileTrafficStatistics
-
-        var trafficUpdater: TrafficUpdater? = null
 
         while (sc.isActive) {
             val proxy = data.proxy
@@ -226,15 +267,15 @@ class TrafficLooper(
             // One round of counting. A clear from a screen and a store at shutdown wait for it, and it for them. The
             // lists are told within the round, so its totals never reach them after the zeros of a later clear.
             val speed = data.traffic.withLock {
-                val updater = trafficUpdater ?: run {
-                    begin(proxy.config)
-                    TrafficUpdater(
-                        box = proxy.box,
-                        items = idMap.values.toList(),
-                    ).also { trafficUpdater = it }
-                }
-
-                if (proxy.config.selectorGroupId >= 0L) followGroupSelection(proxy)
+                // Without the database this round counts nothing: the core keeps its counts for the next one.
+                val updater = trafficDatabaseWork {
+                    if (trafficUpdater == null) {
+                        begin(proxy.config)
+                        trafficUpdater = TrafficUpdater(idMap.values.toList(), proxy.box::queryStats)
+                    }
+                    if (proxy.config.selectorGroupId >= 0L) followGroupSelection(proxy)
+                    trafficUpdater
+                } ?: return@withLock null
 
                 updater.updateAll()
                 if (!sc.isActive) return
@@ -280,17 +321,21 @@ class TrafficLooper(
                 }
                 speed
             }
-            latestSpeed = speed
+            if (speed != null) {
+                latestSpeed = speed
 
-            // ServiceNotification
-            data.notification?.apply {
-                if (notificationInterval > 0 && listenPostSpeed) {
-                    postNotificationSpeedUpdate(speed)
-                    if (data.state == BaseService.State.Connected) ConnectWidgets.postSpeed(NekoBox.application, speed)
+                // ServiceNotification
+                data.notification?.apply {
+                    if (notificationInterval > 0 && listenPostSpeed) {
+                        postNotificationSpeedUpdate(speed)
+                        if (data.state == BaseService.State.Connected) ConnectWidgets.postSpeed(NekoBox.application, speed)
+                    }
                 }
             }
 
-            delay(delayMs)
+            // A listener sets its mark before it wakes the loop, so none is missed between the look and the wait.
+            val screenOn = data.notification?.listenPostSpeed != false
+            if (trafficIdle(screenOn, proxy.config.selectorGroupId, data.binder.callbackIdMap.values)) awaitListener() else delay(delayMs)
         }
     }
 }

@@ -30,7 +30,6 @@
 <string name="alter_id">Alter ID</string>
 <string name="always_show_address">Всегда показывать адрес</string>
 <string name="always_show_address_sum">Под названием профиля на главном экране</string>
-<string name="app_name">NekoBox</string>
 <string name="app_tls_version">Минимальная версия TLS протокола</string>
 <string name="app_version">Версия</string>
 <string name="append_http_proxy">Добавить HTTP-прокси к VPN</string>
@@ -383,6 +382,7 @@
 <string name="server_address">Сервер</string>
 <string name="server_port">Удаленный порт</string>
 <string name="service_failed">Не удалось:</string>
+<string name="proxy_port_in_use">Порт %1$d занят другим приложением. Измените его: Настройки &gt; %2$s &gt; %3$s.</string>
 <string name="service_mode">Сервисный режим</string>
 <string name="service_mode_proxy">Только прокси</string>
 <string name="service_proxy">Прокси-сервис</string>
@@ -487,9 +487,7 @@
     <string name="group_menu">Меню группы</string>
     <string name="clean_up">Очистка</string>
     <string name="profile_new">Новый профиль…</string>
-    <string name="profile_family_v2ray">V2Ray</string>
     <string name="profile_family_shadowsocks">Shadowsocks и родственные</string>
-    <string name="profile_family_quic">QUIC</string>
     <string name="profile_family_tls">Туннели TLS и HTTP</string>
     <string name="profile_family_plain">Простые прокси</string>
     <string name="profile_family_vpn">VPN-туннели</string>
@@ -498,8 +496,6 @@
     <string name="favorites_layout">Макет избранного</string>
     <string name="kcp_seed">mKCP Seed</string>
     <string name="kcp_header_type">Тип заголовка</string>
-    <string name="kcp_mtu">mKCP MTU</string>
-    <string name="kcp_tti">mKCP TTI</string>
     <string name="kcp_cwnd_multiplier">Множитель CWND</string>
     <string name="mux_mode">Режим</string>
     <string name="mux_mode_max_streams">Макс. потоков</string>
@@ -509,7 +505,6 @@
     <string name="mux_brutal">TCP Brutal</string>
     <string name="mux_brutal_up_mbps">Отдача (Мбит/с)</string>
     <string name="mux_brutal_down_mbps">Загрузка (Мбит/с)</string>
-    <string name="vpn_error">%s</string>
     <string name="confirm_profile_delete">Подтверждение удаления профиля</string>
     <string name="language">Язык</string>
     <string name="connection_test">Проверка соединения</string>
@@ -562,7 +557,6 @@
     <string name="backup_in_progress">Резервное копирование уже выполняется</string>
     <string name="restore_in_progress">Восстановление уже выполняется</string>
     <string name="restore_cancelled">Операция восстановления отменена</string>
-    <string name="backup_section_size">%1$s (%2$s)</string>
     <string name="backup_profiles_in_groups">%1$s в %2$s</string>
     <plurals name="backup_groups">
         <item quantity="one">%d группе</item>
@@ -595,13 +589,11 @@
     <string name="xhttp_extra">XHTTP Extra</string>
     <string name="xhttp_settings">Настройки XHTTP</string>
     <string name="vless_encryption">Шифрование</string>
-    <string name="vless_encryption_hint">mlkem768x25519plus.native.0rtt.KEY1.KEY2...</string>
     <string name="app_list_permission_denied">Не удалось прочитать установленные приложения.\nОбычно это связано с тем, что система ограничила разрешение на чтение приложений.\nПожалуйста, предоставьте разрешения в настройках системы.</string>
 <string name="app_list_empty">Нет приложений для показа.</string>
 <string name="app_list_no_match">Ни одно приложение не подходит под «%1$s».</string>
 <string name="app_list_system_hidden">Чтобы увидеть результаты, включите «Показать системные приложения».</string>
     <string name="open_app_settings">Открыть настройки системы</string>
-    <string name="action_snell">Snell</string>
     <string name="snell_psk">Ключ</string>
     <string name="snell_version">Версия</string>
     <string name="snell_network">Протокол</string>
@@ -612,11 +604,6 @@
     <string name="theme_dynamic">Динамическая (Material You)</string>
     <string name="theme_dark_high_contrast">Тёмная контрастная</string>
     <string name="theme_amoled">AMOLED (чистый чёрный)</string>
-    <string name="theme_dracula_m3">Dracula</string>
-    <string name="theme_nord">Nord</string>
-    <string name="theme_monokai">Monokai</string>
-    <string name="theme_ayu">Ayu</string>
-    <string name="theme_catppuccin">Catppuccin</string>
     <string name="require_proxy_in_vpn">Локальный прокси в режиме VPN</string>
     <string name="require_proxy_in_vpn_sum">Порт SOCKS/HTTP остаётся открытым в режиме VPN. Другие приложения на этом устройстве могут им пользоваться.</string>
     <string name="proxy_mode_inbound_auth">Авторизация локального прокси в режиме прокси</string>
@@ -766,7 +753,6 @@
     <string name="network_rule_mobile">Мобильные данные</string>
     <string name="network_rule_wifi">Любая Wi-Fi</string>
     <string name="network_rule_ssid">Wi-Fi с именем</string>
-    <string name="network_rule_ethernet">Ethernet</string>
     <string name="network_rule_ssid_hint">Имя сети (SSID)</string>
     <string name="network_rule_wifi_named">Wi-Fi «%s»</string>
     <string name="network_rule_action">Действие</string>
@@ -897,7 +883,6 @@
     <string name="tailscale_accept_routes">Использовать маршруты подсетей tailnet</string>
     <string name="tailscale_accept_routes_sum">Доступ к подсетям, которые объявляют другие узлы</string>
     <string name="tailscale_only_tcp_443">Всегда через DERP</string>
-    <string name="tailscale_amnezia_wg">AmneziaWG</string>
     <string name="tailscale_amnezia_wg_sum">Вставьте JSON, который выводит tailscale awg get на узле этого tailnet. Всем узлам, с которыми связывается этот узел, нужны те же настройки. Если пусто, используется обычный WireGuard.</string>
     <string name="tailscale_only_tcp_443_sum">Передавать весь трафик между узлами через ретранслятор по TCP 443 без UDP. Нужно для цепочки перед Tailscale, иначе прямые соединения с узлами уходят с этого устройства.</string>
     <string name="tailcat_not_selectable">Tailcat работает рядом с выбранным профилем. Его приложения подключаются к нему сами.</string>
@@ -906,7 +891,6 @@
     <string name="tailcat_full_config">Профили Tailcat не работают рядом с полной пользовательской конфигурацией.</string>
     <string name="tailcat_app_conflict">%1$s уже есть в приложениях профиля %2$s.</string>
     <string name="tailcat_key_shared">Ключ этого устройства уже использует профиль %s.</string>
-    <string name="tailcat_inert_line">Tailcat %1$s: %2$s</string>
     <string name="tailcat_sidecar_missing">В этой сборке нет поддержки Tailcat.</string>
     <string name="tailcat_sidecar_down">Tailcat не запущен, поэтому его приложения не могут подключиться к компьютеру.</string>
     <string name="tailcat_key_busy">Ключ этого устройства занят проверкой. Переподключитесь, чтобы использовать профиль.</string>
@@ -981,7 +965,6 @@
     </plurals>
     <string name="tailcat_restore_archived">Архивные профили Tailcat теряют ключи устройства и списки приложений в каждой резервной копии и при каждом экспорте, включая копию, которая делается перед этим восстановлением.</string>
     <string name="restore_tailcat_stored_invalid">Профиль Tailcat %1$s на этом устройстве не проходит текущую проверку, и копия, сделанная перед восстановлением, не смогла бы его вернуть: %2$s Исправьте или удалите его, затем повторите восстановление.</string>
-    <string name="kill_switch">Kill switch</string>
     <string name="kill_switch_summary">Блокировать трафик, пока VPN подключается, перезапускается или не работает. Со следующего запуска.</string>
     <string name="problem_report_title">Проверьте отчёт перед отправкой</string>
     <string name="problem_report_note">Серверы, имена профилей и групп, ключи, UUID, IP-адреса и имена хостов заменены метками. Отправляется только этот текст.</string>
@@ -1005,7 +988,6 @@
     <string name="auto_select">Автоматический выбор</string>
     <string name="auto_select_active">В этой группе включён автоматический выбор. Чтобы выбрать участника вручную, выключите его в настройках группы.</string>
     <string name="auto_select_sum">Направлять трафик через участника с наименьшей задержкой по проверке соединения и переключаться, если он перестаёт работать или восстанавливается более быстрый. Пока включено, ручной выбор в этой группе недоступен.</string>
-    <string name="amneziawg_31">AmneziaWG 3.1</string>
     <string name="amneziawg_header_protection_key">Ключ защиты заголовков</string>
     <string name="amneziawg_content_padding">Дополнение содержимого</string>
     <string name="amneziawg_rekey_after_time">Смена ключей через (с)</string>
@@ -1042,15 +1024,12 @@
     <string name="dns_leak_found">Возможна утечка DNS</string>
     <string name="connection_check_failed">Проверка не удалась: %1$s</string>
     <string name="connection_check_service_error">Ответ bash.ws: %1$s</string>
-    <string name="connection_check_ipv4">IPv4</string>
     <string name="connection_check_ipv4_none">Нет IPv4-соединения</string>
-    <string name="connection_check_ipv6">IPv6</string>
     <string name="connection_check_ipv6_none">Нет IPv6-соединения</string>
     <string name="connection_check_ipv6_connected">IPv6 подключён</string>
     <string name="connection_check_ipv6_same">Выход IPv6 в той же сети, что и выход IPv4</string>
     <string name="connection_check_ipv6_uncompared">IPv6 подключён, но его сеть не удалось сравнить с сетью IPv4</string>
     <string name="connection_check_ipv6_other">Выход IPv6 в другой сети, не той, что выход IPv4</string>
-    <string name="connection_check_udp">UDP</string>
     <string name="connection_check_udp_same_address">UDP выходит с того же адреса, что и TCP</string>
     <string name="connection_check_udp_same">UDP выходит с другого адреса в сети выхода TCP</string>
     <string name="connection_check_udp_other">Выход UDP в другой сети, не той, что выход TCP</string>
@@ -1102,7 +1081,6 @@
     <string name="connection_check_kind_vpn">VPN-провайдер</string>
     <string name="connection_check_kind_datacenter">дата-центр</string>
     <string name="connection_check_kind_tor">выход Tor</string>
-    <string name="connection_check_dnssec">DNSSEC</string>
     <string name="connection_check_dnssec_validated">Поддельные ответы отклоняются</string>
     <string name="connection_check_dnssec_not_validated">Поддельное тестовое имя разрешилось: ответы не проверяются</string>
     <string name="connection_check_unchecked">Не удалось проверить</string>
@@ -1117,9 +1095,7 @@
     <string name="connection_check_proxycheck_found">Обнаружено: %1$s</string>
     <string name="connection_check_proxycheck_operator">Оператор: %1$s</string>
     <string name="connection_check_proxycheck_failed">proxycheck.io не ответил: %1$s</string>
-    <string name="connection_check_flag_vpn">VPN</string>
     <string name="connection_check_flag_proxy">прокси</string>
-    <string name="connection_check_flag_tor">Tor</string>
     <string name="connection_check_flag_hosting">хостинг</string>
 <!-- Route list and tester -->
 <string name="route_words_sites_in">Сайты (%s)</string>
@@ -1171,7 +1147,6 @@
 <string name="route_answer_global">Глобальный режим включён, поэтому правила пропускаются</string>
 <string name="route_answer_local">Ни одно правило не подходит, а локальные адреса идут напрямую</string>
 <string name="route_destination_outside_vpn">Вне VPN</string>
-<string name="route_destination_dns">DNS</string>
 <string name="route_answer_udp_rule">По UDP: %1$s, правило %2$d</string>
 <string name="route_answer_udp">По UDP: %s</string>
 <plurals name="route_answer_doubts">
@@ -1211,7 +1186,6 @@
 <string name="route_editor_sites_and_apps">Сайты и приложения</string>
 <string name="route_editor_sites_and_apps_note">Достаточно одного сайта или адреса. Выбранные приложения ограничивают правило своим трафиком; без сайтов и адресов оно ловит весь их трафик.</string>
 <string name="route_editor_more_note">Загружаемые списки работают как сайты. Сеть, порты и остальное должны совпасть все.</string>
-<string name="route_editor_sentence">%1$s → %2$s</string>
 <string name="route_editor_order">Правила проверяются сверху вниз, и куда пойдёт трафик, решает первое сработавшее.</string>
 <string name="route_editor_name">Название (необязательно)</string>
 <string name="route_editor_name_help">Если оставить пустым, вместо названия будет видно, что ловит правило</string>

@@ -12,38 +12,12 @@ import org.junit.rules.TemporaryFolder
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
-import xyz.nekobyte.nekobox.ui.AutoBackupKeyWrap
-import javax.crypto.Cipher
-import javax.crypto.KeyGenerator
-import javax.crypto.SecretKey
-import javax.crypto.spec.GCMParameterSpec
+import xyz.nekobyte.nekobox.utils.DeviceKeys
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35], application = Application::class)
 class DnsHistoryTest {
     @get:Rule val temporary = TemporaryFolder()
-
-    private class DeviceKeys : AutoBackupKeyWrap {
-        var deviceKey: SecretKey? = null
-        override fun wrap(alias: String, key: ByteArray, aad: ByteArray): Pair<ByteArray, ByteArray> {
-            deviceKey = KeyGenerator.getInstance("AES").generateKey()
-            val cipher = Cipher.getInstance("AES/GCM/NoPadding")
-            cipher.init(Cipher.ENCRYPT_MODE, deviceKey)
-            cipher.updateAAD(aad)
-            return cipher.iv to cipher.doFinal(key)
-        }
-
-        override fun unwrap(alias: String, iv: ByteArray, wrapped: ByteArray, aad: ByteArray): ByteArray {
-            val cipher = Cipher.getInstance("AES/GCM/NoPadding")
-            cipher.init(Cipher.DECRYPT_MODE, checkNotNull(deviceKey), GCMParameterSpec(128, iv))
-            cipher.updateAAD(aad)
-            return cipher.doFinal(wrapped)
-        }
-
-        override fun delete(alias: String) {
-            deviceKey = null
-        }
-    }
 
     private val keys = DeviceKeys()
     private val service by lazy { DnsHistoryStore(temporary.root, keys) }
@@ -213,6 +187,13 @@ class DnsHistoryTest {
             purge()
             assertFalse(counts().unavailable)
         }
+    }
+
+    @Test
+    fun aHistoryThatCannotBeReadIsNotStillLoading() {
+        fun snapshot(unavailable: Boolean) = DnsHistory.Snapshot(DnsHistoryCounts(unavailable = unavailable), 24, emptyList(), emptyMap())
+        assertFalse(snapshot(unavailable = false).complete)
+        assertTrue(snapshot(unavailable = true).complete)
     }
 
     @Test

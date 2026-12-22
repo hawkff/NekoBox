@@ -7,7 +7,6 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import org.json.JSONArray
 import org.json.JSONObject
-import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
@@ -27,6 +26,7 @@ import xyz.nekobyte.nekobox.fmt.ConfigBuildResult.TailcatSidecar
 import xyz.nekobyte.nekobox.fmt.ConfigBuilderTestEnv
 import xyz.nekobyte.nekobox.ktx.Logs
 import xyz.nekobyte.nekobox.networkInterfaceList
+import xyz.nekobyte.nekobox.support.MuteLogs
 import java.io.File
 import java.net.ProtocolFamily
 import java.net.SocketAddress
@@ -46,19 +46,15 @@ class TailcatSidecarProcessTest {
     @get:Rule
     val folder = TemporaryFolder()
 
-    private val logSink = Logs.sink
+    @get:Rule
+    val muteLogs = MuteLogs()
+
     private val sidecar = TailcatSidecar("Mac", "tailcat/7-test.sock", """{"v":1,"address":"tcEXAMPLEonlyNOTaREALaddress"}""", null)
 
     @Before
     fun setUp() {
         assumeTrue(File("/bin/sh").canExecute() && File("/proc/self/environ").exists())
         ConfigBuilderTestEnv.reset()
-        Logs.sink = {}
-    }
-
-    @After
-    fun tearDown() {
-        Logs.sink = logSink
     }
 
     @Test

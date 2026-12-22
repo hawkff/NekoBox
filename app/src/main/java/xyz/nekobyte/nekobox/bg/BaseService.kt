@@ -5,6 +5,7 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
+import android.net.Network
 import android.os.*
 import android.widget.Toast
 import kotlinx.coroutines.*
@@ -33,6 +34,7 @@ import xyz.nekobyte.nekobox.bg.proto.inertTailcatProfiles
 import xyz.nekobyte.nekobox.bg.proto.tailcatInterfaceRefresher
 import xyz.nekobyte.nekobox.bg.proto.tailcatStatesJson
 import xyz.nekobyte.nekobox.bg.proto.testRunningPath
+import xyz.nekobyte.nekobox.bg.proto.trafficDatabaseWork
 import xyz.nekobyte.nekobox.database.DataStore
 import xyz.nekobyte.nekobox.database.ProfileDatabase
 import xyz.nekobyte.nekobox.database.ProxyEntity
@@ -180,7 +182,7 @@ class BaseService {
                     }
                 }
 
-                Action.CLEAR_TRAFFIC -> runOnDefaultDispatcher { clearTraffic(intent.getLongExtra(Action.EXTRA_GROUP_ID, 0L)) }
+                Action.CLEAR_TRAFFIC -> runOnDefaultDispatcher { trafficDatabaseWork { clearTraffic(intent.getLongExtra(Action.EXTRA_GROUP_ID, 0L)) } }
 
                 // A redraw shows the speed the app's process read, which may be older than the one posted since.
                 Action.WIDGET_REDRAWN -> {
@@ -331,6 +333,7 @@ class BaseService {
                 if (!callbackIdMap.containsKey(cb.asBinder()) && !callbacks.register(cb)) return
                 callbackIdMap[cb.asBinder()] = id
             }
+            data?.proxy?.looper?.wake()
         }
 
         private val broadcastMutex = Mutex()
@@ -582,9 +585,9 @@ class BaseService {
                         // A switch to a profile that is never the selected one (Tailcat) leaves the service as it is.
                         NamedProfile.REFUSE -> return@runOnDefaultDispatcher
 
-                        NamedProfile.SELECT -> DataStore.selectedProxy = profileId
+                        NamedProfile.SELECT -> selectProfile(profileId)
 
-                        NamedProfile.NONE -> if (profileId == 0L) DataStore.selectedProxy = 0L
+                        NamedProfile.NONE -> if (profileId == 0L) selectProfile(0L)
                     }
                     // Compute the in-place selector decision here (off the main thread) so
                     // reloadInner() does no DAO reads on the UI thread. null tag =>
@@ -615,6 +618,11 @@ class BaseService {
                     }
                 }
             }
+        }
+
+        // Only a new selection: each write makes every process read all settings again. The settings were just refreshed.
+        private fun selectProfile(profileId: Long) {
+            if (DataStore.selectedProxy != profileId) DataStore.selectedProxy = profileId
         }
 
         private fun reloadInner(reloadStopGeneration: Long, selectorTag: String?) {
@@ -865,6 +873,8 @@ class BaseService {
         var upstreamInterfaceName: String?
 
         suspend fun preInit() {
+            // The network the VPN was told last. Android reports each signal change of the same one too.
+            var told: Network? = null
             DefaultNetworkListener.start(this) {
                 if (data.dns.local) {
                     (this as VpnService).updateLocalNetwork(it)
@@ -874,7 +884,11 @@ class BaseService {
                 val link = NekoBox.connectivity.getLinkProperties(it)
                 if (link != null) {
                     NekoBox.underlyingNetwork = it
-                    DataStore.vpnService?.updateUnderlyingNetwork()
+                    val vpn = DataStore.vpnService
+                    if (vpn != null && told != it) {
+                        vpn.updateUnderlyingNetwork()
+                        told = it
+                    }
                     //
                     val oldName = upstreamInterfaceName
                     if (oldName != link.interfaceName) {
@@ -1013,10 +1027,8 @@ class BaseService {
                     }
                     // A named profile that can be selected becomes the selection; a refused one never got here.
                     when {
-                        ipcProfileId == 0L -> DataStore.selectedProxy = 0L
-
-                        ipcProfileId > 0L && namedProfile(ipcProfileId, ProfileDatabase.proxyDao.getById(ipcProfileId)) == NamedProfile.SELECT ->
-                            DataStore.selectedProxy = ipcProfileId
+                        ipcProfileId == 0L -> selectProfile(0L)
+                        ipcProfileId > 0L && namedProfile(ipcProfileId, ProfileDatabase.proxyDao.getById(ipcProfileId)) == NamedProfile.SELECT -> selectProfile(ipcProfileId)
                     }
                     val proxy = ProfileDatabase.proxyDao.getById(DataStore.selectedProxy)?.let {
                         ProxyInstance(it, this@Interface)
@@ -1115,7 +1127,7 @@ class BaseService {
                         // removed. init() is suspend and does not touch the UI.
                         attempt.kind = profileKind(proxy.profile)
                         onDefaultDispatcher { proxy.init() }
-                        DataStore.currentProfile = proxy.profile.id
+                        if (DataStore.currentProfile != proxy.profile.id) DataStore.currentProfile = proxy.profile.id
 
                         proxy.processes = GuardedProcessPool {
                             Logs.w(it)
@@ -1151,6 +1163,9 @@ class BaseService {
                     // Carries a message so the kill switch treats it as a failure and holds the tun.
                     stopRunner(false, e.readableMessage)
                 } catch (exc: Throwable) {
+                    // A stop also fails the core it catches starting, which loses its service: that error is not a
+                    // second stop, which would cancel the restart the first one may be for.
+                    if (!isActive) return@runOnMainDispatcher
                     if (proxy == null) {
                         stopRunner(false, getString(R.string.dns_service_invalid))
                         return@runOnMainDispatcher

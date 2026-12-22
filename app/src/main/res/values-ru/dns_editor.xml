@@ -3,7 +3,6 @@
     <string name="dns_editor_allow">Разрешить</string>
     <string name="dns_editor_block">Блокировать</string>
     <string name="dns_editor_help">Как работают личные правила</string>
-    <string name="dns_editor_problem">%1$s · %2$s</string>
     <string name="dns_editor_collision">Строка %1$d: это правило есть и на вкладке «Разрешить». Оставьте его только на одной вкладке.</string>
     <string name="dns_editor_changed">Правила изменились. Скопируйте нужные правки и откройте редактор заново.</string>
     <string name="dns_editor_save_failed">Не удалось сохранить правила. Ваши правки остались в редакторе. Попробуйте ещё раз.</string>

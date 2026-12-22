@@ -7,6 +7,7 @@ import androidx.activity.compose.setContent
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
@@ -27,6 +28,7 @@ import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 import xyz.nekobyte.nekobox.database.DataStore
 import xyz.nekobyte.nekobox.fmt.ConfigBuilderTestEnv
+import xyz.nekobyte.nekobox.ui.compose.GlassHost
 import xyz.nekobyte.nekobox.ui.compose.NekoScaffold
 import xyz.nekobyte.nekobox.ui.compose.NekoTheme
 import xyz.nekobyte.nekobox.utils.Theme
@@ -39,7 +41,7 @@ import xyz.nekobyte.nekobox.utils.Theme
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 @Config(sdk = [35], application = Application::class, qualifiers = "w411dp-h891dp-night-xxhdpi")
-abstract class PaletteScreenshots(private val name: String, private val title: String) {
+abstract class PaletteScreenshots(private val name: String, private val title: String, private val actions: @Composable RowScope.(GlassHost?) -> Unit = {}) {
     @get:Rule
     val compose = createEmptyComposeRule()
 
@@ -66,7 +68,7 @@ abstract class PaletteScreenshots(private val name: String, private val title: S
                 activity.setContent {
                     NekoTheme {
                         Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
-                            NekoScaffold(title, {}, 0.dp) { content(it) }
+                            NekoScaffold(title, {}, 0.dp, actions = actions) { content(it) }
                         }
                     }
                 }

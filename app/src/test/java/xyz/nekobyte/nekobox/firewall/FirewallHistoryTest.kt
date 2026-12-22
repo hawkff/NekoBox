@@ -12,38 +12,12 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import xyz.nekobyte.nekobox.ui.AutoBackupKeyLostException
-import xyz.nekobyte.nekobox.ui.AutoBackupKeyWrap
-import javax.crypto.Cipher
-import javax.crypto.KeyGenerator
-import javax.crypto.SecretKey
-import javax.crypto.spec.GCMParameterSpec
+import xyz.nekobyte.nekobox.utils.DeviceKeys
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35], application = Application::class)
 class FirewallHistoryTest {
     @get:Rule val temporary = TemporaryFolder()
-
-    private class DeviceKeys : AutoBackupKeyWrap {
-        var deviceKey: SecretKey? = null
-        override fun wrap(alias: String, key: ByteArray, aad: ByteArray): Pair<ByteArray, ByteArray> {
-            deviceKey = KeyGenerator.getInstance("AES").generateKey()
-            val cipher = Cipher.getInstance("AES/GCM/NoPadding")
-            cipher.init(Cipher.ENCRYPT_MODE, deviceKey)
-            cipher.updateAAD(aad)
-            return cipher.iv to cipher.doFinal(key)
-        }
-
-        override fun unwrap(alias: String, iv: ByteArray, wrapped: ByteArray, aad: ByteArray): ByteArray {
-            val cipher = Cipher.getInstance("AES/GCM/NoPadding")
-            cipher.init(Cipher.DECRYPT_MODE, deviceKey ?: throw AutoBackupKeyLostException(null), GCMParameterSpec(128, iv))
-            cipher.updateAAD(aad)
-            return cipher.doFinal(wrapped)
-        }
-
-        override fun delete(alias: String) {
-            deviceKey = null
-        }
-    }
 
     private val keys = DeviceKeys()
     private val service by lazy { FirewallHistoryStore(temporary.root, keys) }
@@ -154,6 +128,29 @@ class FirewallHistoryTest {
         enqueue("new.example", time = now)
         poll()
         assertEquals(listOf("new.example"), rows().map { it.domain })
+    }
+
+    @Test
+    fun routineCleanupStopsAtTheFirstPageWithNothingToDelete() {
+        val now = System.currentTimeMillis()
+        ui.locked {
+            create(now - 2 * FirewallHistoryStore.RETENTION_MS)
+            val epoch = checkNotNull(epoch())
+            val event = FirewallEvent(now, 1, "", "192.0.2.1", "kept.example", 1, "tcp", "app")
+            val expiring = event.copy(time = now - FirewallHistoryStore.RETENTION_MS + 10)
+            append(epoch, List(100) { expiring } + List(200) { event }, now)
+            // Unreadable, so any visit would delete it.
+            val last = temporary.root.resolve("pages/2").apply { writeBytes(ByteArray(64)) }
+            val before = stamp()
+            prune(epoch, now + 10)
+            assertEquals(before.drop(1), stamp())
+            assertTrue(last.exists())
+            append(epoch, listOf(event.copy(domain = "recovered.example")), now)
+            val saved = prune(epoch, now + 10, collect = true)
+            assertEquals(101, saved.size)
+            assertEquals("recovered.example", saved.first().domain)
+            assertEquals(101, saved.map { it.rowId }.toSet().size)
+        }
     }
 
     @Test

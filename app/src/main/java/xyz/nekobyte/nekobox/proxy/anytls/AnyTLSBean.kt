@@ -1,11 +1,9 @@
 package xyz.nekobyte.nekobox.proxy.anytls
 
-import android.os.Parcelable
 import com.esotericsoftware.kryo.io.ByteBufferInput
 import com.esotericsoftware.kryo.io.ByteBufferOutput
 import xyz.nekobyte.nekobox.fmt.AbstractBean
 import xyz.nekobyte.nekobox.fmt.KryoConverters
-import xyz.nekobyte.nekobox.fmt.Serializable
 import xyz.nekobyte.nekobox.fmt.canonicalEchConfig
 
 class AnyTLSBean : AbstractBean() {
@@ -101,12 +99,4 @@ class AnyTLSBean : AbstractBean() {
     }
 
     override fun clone(): AnyTLSBean = KryoConverters.deserialize(AnyTLSBean(), KryoConverters.serialize(this))
-
-    companion object {
-        @JvmField
-        val CREATOR: Parcelable.Creator<AnyTLSBean> = object : Serializable.CREATOR<AnyTLSBean>() {
-            override fun newInstance() = AnyTLSBean()
-            override fun newArray(size: Int): Array<AnyTLSBean?> = arrayOfNulls(size)
-        }
-    }
 }

@@ -4,6 +4,7 @@ import android.os.Bundle
 import android.widget.EditText
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -29,13 +30,10 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.layout.onSizeChanged
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.lifecycleScope
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
@@ -52,6 +50,8 @@ import xyz.nekobyte.nekobox.ktx.readTextBounded
 import xyz.nekobyte.nekobox.ktx.readableMessage
 import xyz.nekobyte.nekobox.ktx.runOnDefaultDispatcher
 import xyz.nekobyte.nekobox.ui.compose.BarButton
+import xyz.nekobyte.nekobox.ui.compose.LOADED_IN
+import xyz.nekobyte.nekobox.ui.compose.LOADED_OUT
 import xyz.nekobyte.nekobox.ui.compose.NekoScaffold
 import xyz.nekobyte.nekobox.ui.compose.NekoTheme
 
@@ -103,17 +103,10 @@ class RoutingProfilesActivity : ThemedActivity() {
                     },
                 ) { padding ->
                     // Apply stays in view under the top bar while changes are pending and the VPN runs, as on Split tunneling.
-                    val offered = rememberApplyOffered()
-                    var barHeight by remember { mutableStateOf(0.dp) }
-                    val top = padding.calculateTopPadding()
-                    Box(Modifier.fillMaxSize()) {
-                        profiles?.let { ProfileList(it, top + if (offered) barHeight else 0.dp, padding.calculateBottomPadding()) }
-                        if (offered) {
-                            val density = LocalDensity.current
-                            ApplyReloadBar(Modifier.padding(top = top).testTag(APPLY_BAR).onSizeChanged { barHeight = with(density) { it.height.toDp() } }) {
-                                if (!isFinishing && !isDestroyed) snackbar(R.string.service_failed).show()
-                            }
-                        }
+                    Column(Modifier.fillMaxSize()) {
+                        PinnedApplyBar(padding.calculateTopPadding())
+                        val read = profiles
+                        AnimatedVisibility(read != null, enter = LOADED_IN, exit = LOADED_OUT) { read?.let { ProfileList(it, padding) } }
                     }
                 }
             }
@@ -140,12 +133,9 @@ class RoutingProfilesActivity : ThemedActivity() {
     }
 
     @Composable
-    private fun ProfileList(profiles: List<RoutingProfiles.Profile>, top: Dp, bottom: Dp) {
+    private fun ProfileList(profiles: List<RoutingProfiles.Profile>, padding: PaddingValues) {
         val active = RoutingProfiles.activeId
-        LazyColumn(
-            Modifier.fillMaxSize().testTag(ROUTING_PROFILES_LIST),
-            contentPadding = PaddingValues(top = top, bottom = bottom),
-        ) {
+        LazyColumn(Modifier.fillMaxSize().testTag(ROUTING_PROFILES_LIST), contentPadding = padding) {
             if (profiles.isEmpty()) {
                 item {
                     Column(Modifier.fillMaxWidth().padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally) {
@@ -154,13 +144,13 @@ class RoutingProfilesActivity : ThemedActivity() {
                     }
                 }
             }
-            items(profiles, { it.id }) { ProfileRow(it, it.id == active) }
+            items(profiles, { it.id }) { ProfileRow(it, it.id == active, Modifier.animateItem()) }
         }
     }
 
     // A tap anywhere on the row opens its menu, as the button at its end does.
     @Composable
-    private fun ProfileRow(profile: RoutingProfiles.Profile, active: Boolean) {
+    private fun ProfileRow(profile: RoutingProfiles.Profile, active: Boolean, modifier: Modifier) {
         var open by remember { mutableStateOf(false) }
         val summary = listOfNotNull(
             pluralStringResource(R.plurals.routing_profile_rules, profile.ruleCount, profile.ruleCount),
@@ -168,7 +158,7 @@ class RoutingProfilesActivity : ThemedActivity() {
             stringResource(R.string.routing_profile_from_subscription).takeIf { profile.source.isNotEmpty() },
         ).joinToString(" · ")
         Row(
-            Modifier.fillMaxWidth().heightIn(min = 64.dp).clickable { open = true }.padding(start = 16.dp, end = 4.dp).testTag(ROUTING_PROFILE),
+            modifier.fillMaxWidth().heightIn(min = 64.dp).clickable { open = true }.padding(start = 16.dp, end = 4.dp).testTag(ROUTING_PROFILE),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Column(Modifier.weight(1f).padding(vertical = 8.dp)) {

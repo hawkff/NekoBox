@@ -223,7 +223,7 @@ class TailscaleSessionControllerTest {
                     override fun commit() = Unit
                     override fun rollback() = Unit
                 }
-            }, { TailscaleProfileStore.compareAndSetExit(profile.id, profile.uuid, "", it) }, {}, {})
+            }, { TailscaleProfileStore.compareAndSetRuntimeExit(profile.id, profile.uuid, "", it, null) }, {}, {})
         }
         var startup: Deferred<String>? = null
         try {
@@ -343,7 +343,7 @@ class TailscaleSessionControllerTest {
                 }
             }, {
                 if (failSave) error("disk")
-                TailscaleProfileStore.compareAndSetExit(profile.id, profile.uuid, "", it)
+                TailscaleProfileStore.compareAndSetRuntimeExit(profile.id, profile.uuid, "", it, null)
             }, {}, {}, completed = { publish(session, 13, exitJson(it)) })
         }
         try {
@@ -504,7 +504,7 @@ class TailscaleSessionControllerTest {
                         override fun rollback() = Unit
                     }
                 },
-                { TailscaleProfileStore.compareAndSetExit(profile.id, profile.uuid, "", it) },
+                { TailscaleProfileStore.compareAndSetRuntimeExit(profile.id, profile.uuid, "", it, null) },
                 {},
                 {},
                 completed = { publish(session, 15, exitJson(it)) },

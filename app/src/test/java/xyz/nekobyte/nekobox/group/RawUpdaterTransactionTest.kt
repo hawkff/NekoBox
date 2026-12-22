@@ -10,7 +10,6 @@ import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
-import org.junit.After
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -20,6 +19,7 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Before
+import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
@@ -49,6 +49,7 @@ import xyz.nekobyte.nekobox.ktx.Logs
 import xyz.nekobyte.nekobox.ktx.app
 import xyz.nekobyte.nekobox.ktx.applyDefaultValues
 import xyz.nekobyte.nekobox.proxy.config.ConfigBean
+import xyz.nekobyte.nekobox.support.MuteLogs
 import xyz.nekobyte.nekobox.ui.BackupFormatV2
 import java.net.Inet4Address
 import java.net.InetAddress
@@ -59,13 +60,13 @@ import java.util.Base64
 class RawUpdaterTransactionTest {
     private lateinit var group: ProxyGroup
     private lateinit var subscription: SubscriptionBean
-    private lateinit var originalLogSink: (String) -> Unit
+
+    @get:Rule
+    val muteLogs = MuteLogs()
 
     @Before
     fun setUp() {
         ConfigBuilderTestEnv.reset()
-        originalLogSink = Logs.sink
-        Logs.sink = {}
         ConfigBuilderTestEnv.io {
             subscription = SubscriptionBean().applyDefaultValues().apply {
                 link = "https://subscription.example/list"
@@ -106,11 +107,6 @@ class RawUpdaterTransactionTest {
                 )
             }
         }
-    }
-
-    @After
-    fun tearDown() {
-        Logs.sink = originalLogSink
     }
 
     @Test

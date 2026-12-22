@@ -46,10 +46,11 @@ class VpnService :
         const val FAKEDNS_VLAN4_CLIENT = "198.18.0.0"
         const val FAKEDNS_VLAN6_CLIENT = "fc00::"
         const val PRIVATE_VLAN6_CLIENT = "fdfe:dcba:9876::1"
-        const val PRIVATE_VLAN6_ROUTER = "fdfe:dcba:9876::2"
     }
 
-    var conn: ParcelFileDescriptor? = null
+    // Replaced by startVpn on the thread that starts the core, else changed by the main thread and the teardown, which
+    // waits for that start first.
+    @Volatile var conn: ParcelFileDescriptor? = null
 
     override var upstreamInterfaceName: String? = null
 
@@ -125,6 +126,8 @@ class VpnService :
             signals?.start()
         }
         super.startProcesses()
+        // The network may have changed while the core built the tunnel on its own thread, with the one before.
+        updateUnderlyingNetwork()
         data.firewallHistoryFailed = false
         if (blocks.history) {
             firewallHistory = runCatching { FirewallHistory.start(box) { data.firewallHistoryFailed = true } }

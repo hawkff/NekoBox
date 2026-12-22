@@ -267,6 +267,8 @@
     <string name="forward_success">Proxy started.</string>
     <string name="invalid_server">Invalid server name</string>
     <string name="service_failed">Failed: </string>
+    <!-- The port, then the labels of the Settings page and of the setting on it. -->
+    <string name="proxy_port_in_use">Port %1$d is used by another app. Change it in Settings &gt; %2$s &gt; %3$s.</string>
     <string name="stop">Stop</string>
     <string name="stopping">Shutting down…</string>
     <string name="vpn_error">%s</string>

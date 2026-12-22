@@ -1,6 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="app_name" translatable="false">NekoBox</string>
     <string name="github">کد منبع</string>
     <string name="app_version">نسخه برنامه</string>
     <string name="logcat">صدور اطلاعات عیب‌یابی</string>
@@ -29,7 +28,6 @@
     <!-- misc -->
     <string name="service_mode">حالت سرویس</string>
     <string name="service_mode_proxy">فقط به حالت پراکسی</string>
-    <string name="service_mode_vpn" translatable="false">VPN</string>
     <string name="port_proxy">پورت پراکسی</string>
     <string name="allow_access">اجازه اتصال از شبکه محلی</string>
     <string name="allow_access_sum">اجازه اتصال سرورهای ورودی به 0.0.0.0</string>
@@ -42,7 +40,6 @@
     <string name="security_settings">تنظیمات امنیت TLS</string>
     <string name="allow_insecure">اتصال محافظت نشده</string>
     <string name="allow_insecure_sum">اگر بررسی گواهی‌ها غیرفعال باشد، اتصال بدون رمزنگاری خواهد بود.</string>
-    <string name="traffic" translatable="false">%1$s↑ %2$s↓</string>
     <string name="speed_detail">سرعت： %1$s↑ %2$s↓\nمستقیم： %3$s↑ %4$s↓</string>
     <string name="speed">%s/s</string>
     <string name="connection_test_testing">در حال آزمایش</string>
@@ -136,7 +133,6 @@
     <string name="service_failed">ناموفق: </string>
     <string name="stop">توقف</string>
     <string name="stopping">خاموش کردن...</string>
-    <string name="vpn_error">%s</string>
     <string name="vpn_permission_denied">اجازه ایجاد سرویس VPN داده نشد.</string>
     <string name="reboot_required">راه‌اندازی VPN ناموفق بود، بهتر است یک‌بار دستگاهتان را خاموش و راه‌اندازی مجدد کنید.</string>
     <!-- alert category -->
@@ -149,17 +145,6 @@
     <string name="share">اشتراک‌گذاری</string>
     <string name="add_profile">اضافه‌کردن پراکسی جدید</string>
     <string name="select_profile">انتخاب پراکسی</string>
-    <string name="action_socks" translatable="false">SOCKS</string>
-    <string name="action_http" translatable="false">HTTP</string>
-    <string name="action_shadowsocks" translatable="false">Shadowsocks</string>
-    <string name="action_shadowsocksr" translatable="false">ShadowsocksR</string>
-    <string name="action_vmess" translatable="false">VMess</string>
-    <string name="action_trojan" translatable="false">Trojan</string>
-    <string name="action_mieru" translatable="false">Mieru</string>
-    <string name="action_naive" translatable="false">Naïve</string>
-    <string name="action_ssh" translatable="false">SSH</string>
-    <string name="action_wireguard" translatable="false">WireGuard</string>
-    <string name="action_tuic" translatable="false">TUIC</string>
     <string name="proxy_chain">زنجیره پراکسی</string>
     <string name="custom_config">پیکربندی اختصاصی</string>
     <string name="chain_settings">تنظیمات زنجیره</string>
@@ -305,7 +290,6 @@
     <string name="stun_test">کشف رفتار NAT</string>
     <string name="stun_test_summary">تعیین رفتار NAT و رفتار فیلتر NAT تعریف‌شده در RFC 3478 با استفاده از STUN.</string>
     <string name="nat_stun_server_hint">سرور STUN</string>
-    <string name="mtu" translatable="false">MTU</string>
 
     <string name="backup">پشتیبان‌گیری</string>
     <string name="backup_groups_and_configurations">گروه‌ها و پیکربندی‌ها</string>
@@ -345,7 +329,6 @@
     <string name="bypass_lan_in_core">دورزدن شبکه محلی در هسته برنامه</string>
     <string name="need_restart">برای اجرای تغییرات، برنامه را دوباره راه‌اندازی کنید</string>
     <string name="use_selector">استفاده از انتخاب‌گر</string>
-    <string name="action_shadowtls" translatable="false">ShadowTLS</string>
     <string name="protocol_version">نسخه پروتکل</string>
     <string name="show_group_in_notification">نمایش نام گروه در نوار اعلان</string>
     <string name="reset_connections">بازنشانی اتصالات</string>
@@ -373,8 +356,6 @@
     <string name="sort_and_layout">مرتب‌سازی و چیدمان</string>
     <string name="kcp_seed">mKCP Seed</string>
     <string name="kcp_header_type">نوع هدر</string>
-    <string name="kcp_mtu">mKCP MTU</string>
-    <string name="kcp_tti">mKCP TTI</string>
     <string name="kcp_cwnd_multiplier">ضریب CWND</string>
     <string name="mux_mode">حالت</string>
     <string name="mux_mode_max_streams">حداکثر جریان‌ها</string>
@@ -448,10 +429,8 @@
     <string name="xhttp_extra">XHTTP Extra</string>
     <string name="xhttp_settings">تنظیمات XHTTP</string>
     <string name="vless_encryption">رمزنگاری</string>
-    <string name="vless_encryption_hint">mlkem768x25519plus.native.0rtt.KEY1.KEY2...</string>
     <string name="app_list_permission_denied">خواندن برنامه‌های نصب‌شده ممکن نیست.\nاین معمولاً به این دلیل است که سیستم دسترسی خواندن برنامه‌ها را محدود کرده است.\nلطفاً در تنظیمات سیستم دسترسی بدهید.</string>
     <string name="open_app_settings">باز کردن تنظیمات سیستم</string>
-    <string name="action_snell">Snell</string>
     <string name="snell_psk">کلید</string>
     <string name="snell_version">نسخه</string>
     <string name="snell_network">پروتکل</string>

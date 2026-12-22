@@ -1,11 +1,10 @@
 package xyz.nekobyte.nekobox.group
 
 import kotlinx.coroutines.test.runTest
-import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertThrows
-import org.junit.Before
+import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
@@ -17,9 +16,8 @@ import xyz.nekobyte.nekobox.fmt.wireguard.MAX_WIREGUARD_PEERS
 import xyz.nekobyte.nekobox.fmt.wireguard.WireGuardBean
 import xyz.nekobyte.nekobox.fmt.wireguard.WireGuardDnsMode
 import xyz.nekobyte.nekobox.fmt.wireguard.orderedPeers
-import xyz.nekobyte.nekobox.fmt.wireguard.wireGuardSettings
-import xyz.nekobyte.nekobox.ktx.Logs
 import xyz.nekobyte.nekobox.ktx.parseProxies
+import xyz.nekobyte.nekobox.support.MuteLogs
 import java.net.URLEncoder
 import java.util.Base64
 
@@ -27,18 +25,8 @@ import java.util.Base64
 @Config(sdk = [35], application = android.app.Application::class)
 class WireGuardImportTest {
 
-    private lateinit var originalLogSink: (String) -> Unit
-
-    @Before
-    fun setUp() {
-        originalLogSink = Logs.sink
-        Logs.sink = {}
-    }
-
-    @After
-    fun tearDown() {
-        Logs.sink = originalLogSink
-    }
+    @get:Rule
+    val muteLogs = MuteLogs()
 
     private fun conf(vararg peers: String, dns: String = "") = buildString {
         appendLine("[Interface]")
@@ -126,7 +114,7 @@ class WireGuardImportTest {
         assertEquals("192.0.2.1", bean.serverAddress)
         assertEquals(KEY_C, bean.peerPublicKey)
         assertEquals(1, bean.serverPeerPosition)
-        val peers = bean.wireGuardSettings()!!.orderedPeers()
+        val peers = bean.orderedPeers()
         assertEquals(listOf(KEY_B, KEY_C, KEY_D), peers.map { it.public_key })
         assertEquals(listOf(listOf("10.1.0.0/16"), listOf("0.0.0.0/0"), listOf("0.0.0.0/0")), peers.map { it.allowed_ips })
     }
@@ -179,7 +167,7 @@ class WireGuardImportTest {
         val tooManyPeers = conf(*Array(MAX_WIREGUARD_PEERS + 1) { peer(KEY_B, "10.${it / 256}.${it % 256}.0/24", "192.0.2.1:51820") })
         assertEquals(true, failure(tooManyPeers)?.contains("more than $MAX_WIREGUARD_PEERS peers"))
         val atPeerLimit = parse(conf(*Array(MAX_WIREGUARD_PEERS) { peer(KEY_B, "10.${it / 256}.${it % 256}.0/24", "192.0.2.1:51820") }))
-        assertEquals(MAX_WIREGUARD_PEERS, atPeerLimit.wireGuardSettings()!!.orderedPeers().size)
+        assertEquals(MAX_WIREGUARD_PEERS, (atPeerLimit as WireGuardBean).orderedPeers().size)
 
         val manyRoutes = (0..MAX_WIREGUARD_ALLOWED_IPS).joinToString(", ") { "10.${it / 256 % 256}.${it % 256}.${it / 65536}/32" }
         assertEquals(true, failure(conf(peer(KEY_B, manyRoutes, "192.0.2.1:51820")))?.contains("more than $MAX_WIREGUARD_ALLOWED_IPS"))
@@ -277,7 +265,7 @@ class WireGuardImportTest {
         // Mihomo reads every dns entry as a name server.
         assertEquals("10.9.0.1\nhttps://dns.example/dns-query\ndns.example", bean.importedDnsServers)
         assertEquals("", bean.importedDnsDomains)
-        val peers = bean.wireGuardSettings()!!.orderedPeers()
+        val peers = bean.orderedPeers()
         assertEquals(listOf(KEY_B, KEY_C, KEY_D), peers.map { it.public_key })
         // The top-level keepalive and reserved bytes apply to every peer without its own.
         assertEquals(listOf(20, 20, 20), peers.map { it.persistent_keepalive_interval })
@@ -303,7 +291,7 @@ class WireGuardImportTest {
         val bean = RawUpdater.parseRaw(yaml)!!.single() as WireGuardBean
 
         assertEquals("", bean.allowedIPs)
-        assertEquals(listOf("0.0.0.0/0", "::/0"), bean.wireGuardSettings()!!.orderedPeers().single().allowed_ips)
+        assertEquals(listOf("0.0.0.0/0", "::/0"), bean.orderedPeers().single().allowed_ips)
     }
 
     private fun clashWithSecondPeer(topLevel: List<String> = emptyList(), secondPeer: List<String>) = buildString {
@@ -352,14 +340,13 @@ class WireGuardImportTest {
         val beans = listOf(
             parse(conf(peer(KEY_B, "0.0.0.0/0", "192.0.2.1:51820"), dns = "10.0.0.1, corp.example")),
             parseProxies("wireguard://${encode(KEY_A)}@198.51.100.7:51820?publickey=${encode(KEY_B)}&address=10.0.0.2&dns=10.0.0.1").single(),
-        )
+        ).map { it as WireGuardBean }
         for (bean in beans) {
-            val settings = bean.wireGuardSettings()!!
-            assertEquals(WireGuardDnsMode.APP, settings.dnsMode)
-            assertEquals("", settings.customDnsServers)
-            assertEquals("", settings.customDnsDomains)
+            assertEquals(WireGuardDnsMode.APP, bean.dnsMode)
+            assertEquals("", bean.customDnsServers)
+            assertEquals("", bean.customDnsDomains)
         }
-        assertFalse(beans.any { it.wireGuardSettings()!!.importedDnsServers.isEmpty() })
+        assertFalse(beans.any { it.importedDnsServers!!.isEmpty() })
     }
 
     private fun encode(value: String) = URLEncoder.encode(value, "UTF-8")

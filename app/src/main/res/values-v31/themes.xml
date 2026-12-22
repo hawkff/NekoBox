@@ -10,7 +10,6 @@
         <item name="colorAccent">?attr/colorPrimary</item>
         <item name="bottomAppBarStyle">@style/Widget.NekoBox.BottomAppBar.Surface</item>
         <item name="primaryOrTextPrimary">?attr/colorPrimary</item>
-        <item name="primaryOrTextSecondary">?attr/colorPrimary</item>
         <item name="protocolColor">?attr/colorPrimary</item>
         <item name="statusConnectedColor">?attr/colorPrimary</item>
         <item name="statusStoppedColor">?attr/colorError</item>
@@ -19,12 +18,10 @@
         <item name="statusDetailColor">?attr/colorOnSurfaceVariant</item>
         <item name="speedTextColor">?attr/colorOnSurfaceVariant</item>
         <item name="testFailColor">?attr/colorError</item>
-        <item name="navSelectedColor">?attr/colorPrimary</item>
     </style>
 
     <style name="ThemeOverlay.NekoBox.Palette.Dynamic" parent="Base.ThemeOverlay.NekoBox.Palette.Dynamic">
         <item name="appBarBackgroundColor">@android:color/system_neutral1_10</item>
-        <item name="cardElevatedSurfaceColor">@android:color/system_neutral1_50</item>
     </style>
 
     <!-- Material You on a dark-only theme: the wallpaper's dark accent tones replace the theme's
@@ -47,7 +44,6 @@
         <item name="colorAccent">?attr/colorPrimary</item>
         <item name="colorControlActivated">?attr/colorPrimary</item>
         <item name="primaryOrTextPrimary">?attr/colorPrimary</item>
-        <item name="primaryOrTextSecondary">?attr/colorPrimary</item>
     </style>
 
     <style name="ThemeOverlay.NekoBox.DynamicAccents" parent="Base.ThemeOverlay.NekoBox.DynamicAccents" />

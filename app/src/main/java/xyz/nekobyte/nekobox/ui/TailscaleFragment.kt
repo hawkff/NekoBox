@@ -1,6 +1,7 @@
 package xyz.nekobyte.nekobox.ui
 
 import android.content.Intent
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -67,6 +68,8 @@ import xyz.nekobyte.nekobox.ktx.app
 import xyz.nekobyte.nekobox.ktx.onMainDispatcher
 import xyz.nekobyte.nekobox.ktx.runOnDefaultDispatcher
 import xyz.nekobyte.nekobox.ui.compose.BarButton
+import xyz.nekobyte.nekobox.ui.compose.LOADED_IN
+import xyz.nekobyte.nekobox.ui.compose.LOADED_OUT
 import xyz.nekobyte.nekobox.ui.compose.NekoScaffold
 import xyz.nekobyte.nekobox.ui.compose.ProfileEditorActivity
 import xyz.nekobyte.nekobox.ui.profile.TailscaleSettingsActivity
@@ -182,7 +185,11 @@ sealed interface TailscaleEvent {
 /** The Tailscale screen: [cards] (null while they load), or a line and Add when there are none. */
 @Composable
 fun TailscaleScreen(padding: PaddingValues, cards: List<TailscaleCard>?, onEvent: (TailscaleEvent) -> Unit) {
-    if (cards == null) return
+    AnimatedVisibility(cards != null, enter = LOADED_IN, exit = LOADED_OUT) { cards?.let { NodeCards(padding, it, onEvent) } }
+}
+
+@Composable
+private fun NodeCards(padding: PaddingValues, cards: List<TailscaleCard>, onEvent: (TailscaleEvent) -> Unit) {
     LazyColumn(
         Modifier.fillMaxSize().testTag(TAILSCALE_LIST),
         contentPadding = PaddingValues(start = 16.dp, top = padding.calculateTopPadding() + 8.dp, end = 16.dp, bottom = padding.calculateBottomPadding() + 16.dp),
@@ -196,18 +203,18 @@ fun TailscaleScreen(padding: PaddingValues, cards: List<TailscaleCard>?, onEvent
                 }
             }
         }
-        items(cards, key = { it.id }, contentType = { TAILSCALE_CARD }) { NodeCard(it, onEvent) }
+        items(cards, key = { it.id }, contentType = { TAILSCALE_CARD }) { NodeCard(it, Modifier.animateItem(), onEvent) }
     }
 }
 
 @Composable
-private fun NodeCard(card: TailscaleCard, onEvent: (TailscaleEvent) -> Unit) {
+private fun NodeCard(card: TailscaleCard, modifier: Modifier, onEvent: (TailscaleEvent) -> Unit) {
     val fill = MaterialTheme.colorScheme.surface
     val edge = MaterialTheme.colorScheme.outlineVariant
     // An outlined card drawn on the canvas, not a Surface: no clipping layer per card, which every scrolled frame, and
     // with liquid glass its recording too, would draw again. The press ripple stays inside the rounded corners.
     Column(
-        Modifier.fillMaxWidth().testTag(TAILSCALE_CARD)
+        modifier.fillMaxWidth().testTag(TAILSCALE_CARD)
             .drawWithCache {
                 val outline = Path().apply { addOutline(CARD_SHAPE.createOutline(size, layoutDirection, this@drawWithCache)) }
                 val stroke = Stroke(2 * 1.dp.toPx())

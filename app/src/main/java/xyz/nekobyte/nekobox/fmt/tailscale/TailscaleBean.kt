@@ -1,11 +1,9 @@
 package xyz.nekobyte.nekobox.fmt.tailscale
 
-import android.os.Parcelable
 import com.esotericsoftware.kryo.io.ByteBufferInput
 import com.esotericsoftware.kryo.io.ByteBufferOutput
 import xyz.nekobyte.nekobox.fmt.AbstractBean
 import xyz.nekobyte.nekobox.fmt.KryoConverters
-import xyz.nekobyte.nekobox.fmt.Serializable
 
 // A node in a tailnet. There is no server to dial: the control plane and DERP
 // relays come from the control URL, so serverAddress/serverPort keep their
@@ -88,12 +86,4 @@ class TailscaleBean : AbstractBean() {
     override fun canMapping(): Boolean = false
 
     override fun clone(): TailscaleBean = KryoConverters.deserialize(TailscaleBean(), KryoConverters.serialize(this))
-
-    companion object {
-        @JvmField
-        val CREATOR: Parcelable.Creator<TailscaleBean> = object : Serializable.CREATOR<TailscaleBean>() {
-            override fun newInstance() = TailscaleBean()
-            override fun newArray(size: Int): Array<TailscaleBean?> = arrayOfNulls(size)
-        }
-    }
 }

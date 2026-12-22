@@ -50,6 +50,7 @@ import xyz.nekobyte.nekobox.fmt.tuic.TuicBean
 import xyz.nekobyte.nekobox.fmt.tuic.buildSingBoxOutboundTuicBean
 import xyz.nekobyte.nekobox.fmt.v2ray.StandardV2RayBean
 import xyz.nekobyte.nekobox.fmt.v2ray.buildSingBoxOutboundStandardV2RayBean
+import xyz.nekobyte.nekobox.fmt.wireguard.BaseWireGuardBean
 import xyz.nekobyte.nekobox.fmt.wireguard.WireGuardBean
 import xyz.nekobyte.nekobox.fmt.wireguard.WireGuardDnsMode
 import xyz.nekobyte.nekobox.fmt.wireguard.WireGuardIdentities
@@ -246,6 +247,12 @@ internal fun RuleEntity.appUids(packageUids: Map<String, Int>): List<Int> = pack
     packageUids[it]?.takeIf { uid -> uid >= 1000 }
 }.toHashSet().filterNotNull()
 
+/** The `from:to` ranges and the single ports of a rule; an entry that is neither is dropped. */
+private fun splitPorts(entries: String): Pair<List<String>, List<Int>> {
+    val (ranges, ports) = entries.listByLineOrComma().partition { it.contains(":") }
+    return ranges to ports.mapNotNull { it.toIntOrNull() }
+}
+
 /**
  * Sets the match conditions of a user [rule] for its app [uids], custom JSON included, as profile configs and the
  * standalone full local tunnel both route them. Adds the rule sets it names to [ruleSets] and returns the tags of the
@@ -268,26 +275,14 @@ internal fun Rule_DefaultOptions.matchUserRule(rule: RuleEntity, uids: List<Int>
         rule_set = combinedRuleSets.takeIf { it.isNotEmpty() }
     }
     if (rule.port.isNotBlank()) {
-        val ports = mutableListOf<Int>().also { port = it }
-        val ranges = mutableListOf<String>().also { port_range = it }
-        rule.port.listByLineOrComma().forEach {
-            if (it.contains(":")) {
-                ranges.add(it)
-            } else {
-                it.toIntOrNull()?.let { value -> ports.add(value) }
-            }
-        }
+        val (ranges, ports) = splitPorts(rule.port)
+        port = ports
+        port_range = ranges
     }
     if (rule.sourcePort.isNotBlank()) {
-        val ports = mutableListOf<Int>().also { source_port = it }
-        val ranges = mutableListOf<String>().also { source_port_range = it }
-        rule.sourcePort.listByLineOrComma().forEach {
-            if (it.contains(":")) {
-                ranges.add(it)
-            } else {
-                it.toIntOrNull()?.let { value -> ports.add(value) }
-            }
-        }
+        val (ranges, ports) = splitPorts(rule.sourcePort)
+        source_port = ports
+        source_port_range = ranges
     }
     if (rule.network.isNotBlank()) {
         network = listOf(rule.network)
@@ -1289,7 +1284,7 @@ fun buildConfig(
                         changes.put(hopCustomFields, tagOut, fields.toSet())
                     }
                 }
-                if (bean is WireGuardBean || bean is AmneziaWGBean) {
+                if (bean is BaseWireGuardBean) {
                     chainWireGuard += proxyEntity.id to ConfigBuildResult.WireGuardInstance(tagOut, entity.id)
                     if (!forTest) bean.wireGuardProfileDns(proxyEntity.id, tagOut)?.let { chainProfileDns += it }
                 }
@@ -1629,7 +1624,8 @@ fun buildConfig(
                         }
                     }
                 }
-                val uidList = rule.appUids(packageUids)
+                // A rule without apps does not wait for the package list, which takes long in a new process.
+                val uidList = if (rule.packages.isEmpty()) emptyList() else rule.appUids(packageUids)
                 // Dropping an unresolved app condition would turn an app rule into a broader rule.
                 if (rule.packages.isNotEmpty() && uidList.isEmpty()) {
                     runOnMainDispatcher {

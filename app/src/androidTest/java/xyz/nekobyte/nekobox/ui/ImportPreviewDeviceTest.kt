@@ -400,12 +400,6 @@ class ImportPreviewDeviceTest {
         return text
     }
 
-    private fun <T> onMain(read: () -> T): T {
-        var value: Result<T>? = null
-        instrumentation.runOnMainSync { value = runCatching(read) }
-        return value!!.getOrThrow()
-    }
-
     private fun shoot(name: String) {
         compose.waitForIdle()
         settle()

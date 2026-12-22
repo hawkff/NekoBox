@@ -201,7 +201,7 @@ class RouteApplyDeviceTest {
         // Its switch on the Settings hub.
         val split = compose.onNode(hasContentDescription(context.getString(R.string.split_tunneling)) and isToggleable() and hasAnyAncestor(hasTestTag(SETTINGS_LIST)))
         tapAndApply(scenario, split, on = true) { DataStore.proxyApps }
-        await("the new tunnel to leave the app out", 30_000) { leftOuts().drop(start).any { leftOut in it } }
+        await("the new tunnel to leave the app out", 30_000) { leftOuts().drop(start).any { it.toInt() > 0 } }
 
         val before = leftOuts().size
         tapAndApply(scenario, split, on = false) { DataStore.proxyApps }
@@ -266,7 +266,7 @@ class RouteApplyDeviceTest {
     /** The size of every config the service built since it started, oldest first. */
     private fun configs() = read().mapNotNull { CONFIG.find(it)?.groupValues?.get(1)?.toInt() }
 
-    /** The apps each tunnel left out, of those that leave some out, oldest first. */
+    /** How many apps each tunnel left out, of those that leave some out, oldest first. */
     private fun leftOuts() = read().mapNotNull { LEFT_OUT.find(it)?.groupValues?.get(1) }
 
     // Reads the log for [ms], so a line cut back meanwhile is still counted.
@@ -306,6 +306,6 @@ class RouteApplyDeviceTest {
     private companion object {
         // The whole line, its time stamp too: two configs of one size are two lines.
         val CONFIG = Regex("^.*config_bytes=(\\d+).*$", RegexOption.MULTILINE)
-        val LEFT_OUT = Regex("^.*Add bypass: (.*)$", RegexOption.MULTILINE)
+        val LEFT_OUT = Regex("^.*VPN app routing: bypass (\\d+) packages.*$", RegexOption.MULTILINE)
     }
 }

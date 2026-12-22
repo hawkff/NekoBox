@@ -27,4 +27,5 @@
     <string name="firewall_reason_udp">UDP blocked</string>
     <string name="firewall_reason_route">Routing rule</string>
     <string name="firewall_history_gap">Some blocked connections may be missing from this session. Check device storage. The firewall is still active.</string>
+    <string name="firewall_history_card">What the firewall stopped in the last 24 hours.</string>
 </resources>

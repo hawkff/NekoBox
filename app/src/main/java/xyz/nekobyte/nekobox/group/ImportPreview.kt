@@ -89,7 +89,6 @@ data class ImportPreview(
     }
 
     val acceptedCount get() = accepted.values.sum()
-    val skippedCount get() = skipped.values.sum()
 
     /** Source entries that describe nodes but did not import. */
     val unparsedCount get() = skipped[Reason.UNPARSED] ?: 0

@@ -9,8 +9,6 @@ internal object TailscaleProfileStore {
         ?.takeIf { it.type == ProxyEntity.TYPE_TAILSCALE && it.tailscaleBean != null }
         ?: error("tailscale:conflict")
 
-    fun compareAndSetExit(profileId: Long, expectedIdentity: String, expectedExit: String, newExit: String): ProxyEntity = compareAndSetRuntimeExit(profileId, expectedIdentity, expectedExit, newExit, null)
-
     internal fun compareAndSetRuntimeExit(
         profileId: Long,
         expectedIdentity: String,

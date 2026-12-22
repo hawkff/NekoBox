@@ -60,6 +60,7 @@ import xyz.nekobyte.nekobox.fmt.ssh.SSHBean
 import xyz.nekobyte.nekobox.fmt.trojan.TrojanBean
 import xyz.nekobyte.nekobox.fmt.v2ray.VMessBean
 import xyz.nekobyte.nekobox.ktx.app
+import xyz.nekobyte.nekobox.support.await
 import xyz.nekobyte.nekobox.ui.compose.EDITOR_SENTENCE
 import xyz.nekobyte.nekobox.ui.compose.ProfileEditorActivity
 import java.util.concurrent.CountDownLatch
@@ -357,6 +358,14 @@ class ProfileEditorsTest {
         await("the conflict") { second.findViewById<TextView>(com.google.android.material.R.id.snackbar_text)?.text?.toString() == conflict }
         assertFalse(second.isFinishing)
         assertEquals("Lab", bean(id).name)
+    }
+
+    // The sentence on top is made anew off the main thread, a moment after typing stops.
+    @Test
+    fun theSentenceFollowsAnEdit() {
+        open(SocksSettingsActivity::class.java, store(cases.first().bean()))
+        compose.onNode(hasText(app.getString(R.string.server_address)) and hasSetTextAction()).performTextReplacement("198.51.100.9")
+        compose.waitUntil(10_000) { compose.onAllNodes(hasTestTag(EDITOR_SENTENCE) and hasText("198.51.100.9", substring = true)).fetchSemanticsNodes().isNotEmpty() }
     }
 
     // A port typed with a leading zero is the port another screen stored meanwhile: no conflict.
@@ -768,16 +777,6 @@ class ProfileEditorsTest {
     private fun idle() {
         repeat(20) {
             shadowOf(Looper.getMainLooper()).idle()
-            Thread.sleep(10)
-        }
-    }
-
-    private fun await(what: String, condition: () -> Boolean) {
-        val deadline = System.currentTimeMillis() + 10_000
-        while (true) {
-            shadowOf(Looper.getMainLooper()).idle()
-            if (condition()) return
-            check(System.currentTimeMillis() < deadline) { "timed out waiting for $what" }
             Thread.sleep(10)
         }
     }

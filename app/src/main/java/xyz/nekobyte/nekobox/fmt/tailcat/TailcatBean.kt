@@ -1,11 +1,9 @@
 package xyz.nekobyte.nekobox.fmt.tailcat
 
-import android.os.Parcelable
 import com.esotericsoftware.kryo.io.ByteBufferInput
 import com.esotericsoftware.kryo.io.ByteBufferOutput
 import xyz.nekobyte.nekobox.fmt.AbstractBean
 import xyz.nekobyte.nekobox.fmt.KryoConverters
-import xyz.nekobyte.nekobox.fmt.Serializable
 import java.security.MessageDigest
 
 /**
@@ -115,11 +113,5 @@ class TailcatBean : AbstractBean() {
 
     companion object {
         const val SERVER_NAME = "server.tailcat"
-
-        @JvmField
-        val CREATOR: Parcelable.Creator<TailcatBean> = object : Serializable.CREATOR<TailcatBean>() {
-            override fun newInstance() = TailcatBean()
-            override fun newArray(size: Int): Array<TailcatBean?> = arrayOfNulls(size)
-        }
     }
 }

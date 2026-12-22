@@ -5,16 +5,17 @@ import (
 	"encoding/json"
 	"fmt"
 	"libcore/procfs"
-	"log"
 	"net/netip"
 	"os"
 	"strings"
 	"syscall"
 
 	"github.com/sagernet/sing-box/adapter"
+	"github.com/sagernet/sing-box/experimental/clashmode"
 	sblog "github.com/sagernet/sing-box/log"
 	"github.com/sagernet/sing-box/option"
 	tun "github.com/sagernet/sing-tun"
+	"github.com/sagernet/sing/common"
 	E "github.com/sagernet/sing/common/exceptions"
 	"github.com/sagernet/sing/common/logger"
 )
@@ -171,15 +172,16 @@ func (w *boxPlatformInterfaceWrapper) FindConnectionOwner(request *adapter.FindC
 		}
 
 		uid = procfs.ResolveSocketByProcSearch(network, source, destination)
-		if uid == -1 {
-			return nil, E.New("procfs: not found")
-		}
 	} else {
 		var err error
 		uid, err = intfBox.FindConnectionOwner(request.IpProtocol, request.SourceAddress, request.SourcePort, request.DestinationAddress, request.DestinationPort)
 		if err != nil {
 			return nil, err
 		}
+	}
+	// Android answers -1 for an unknown owner too, and the app calls every UID up to 1000 "android".
+	if uid < 0 {
+		return nil, E.New("connection owner not found")
 	}
 	owner := &adapter.ConnectionOwner{
 		UserId: uid,
@@ -231,28 +233,31 @@ func (w *boxPlatformInterfaceWrapper) CreateBridge(options adapter.BridgeOptions
 
 var _ adapter.PlatformInterface = (*boxPlatformInterfaceWrapper)(nil)
 
-// io.Writer
-
-var disableSingBoxLog = false
-
-func (w *boxPlatformInterfaceWrapper) Write(p []byte) (n int, err error) {
-	// use neko_log
-	if !disableSingBoxLog {
-		log.Print(string(p))
-	}
-	return len(p), nil
-}
-
 // logging
 
 type boxPlatformLogWriterWrapper struct {
+	level sblog.Level
 }
 
-var boxPlatformLogWriter sblog.PlatformWriter = &boxPlatformLogWriterWrapper{}
+// platformLogWriter returns the writer that takes a core's log to the app's, or nil with logging off, which
+// spares the core formatting every line and running a connection tracker of its own. A core with neither a
+// writer nor an API has no Clash mode either, so one whose rules ask for the mode gets a writer all the same.
+func platformLogWriter(options option.Options) sblog.PlatformWriter {
+	if nekoLogDisable && len(clashmode.CalculateModeList(options)) == 0 {
+		return nil
+	}
+	// No level, or one that box.New refuses, reads as trace.
+	level, _ := sblog.ParseLevel(common.PtrValueOrDefault(options.Log).Level)
+	return &boxPlatformLogWriterWrapper{level}
+}
 
 func (w *boxPlatformLogWriterWrapper) DisableColors() bool { return true }
 
+// WriteMessage gets the lines of every level: the core applies its own only to what it prints itself.
 func (w *boxPlatformLogWriterWrapper) WriteMessage(level uint8, message string) {
+	if level > w.level {
+		return
+	}
 	if !strings.HasSuffix(message, "\n") {
 		message += "\n"
 	}

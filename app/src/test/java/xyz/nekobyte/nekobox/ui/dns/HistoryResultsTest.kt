@@ -5,6 +5,7 @@ import org.junit.Test
 import xyz.nekobyte.nekobox.dns.DnsHistory
 import xyz.nekobyte.nekobox.dns.DnsHistoryCounts
 import xyz.nekobyte.nekobox.dns.DnsHistoryEntry
+import xyz.nekobyte.nekobox.ui.compose.DayDial
 
 class HistoryResultsTest {
     @Test
@@ -28,5 +29,22 @@ class HistoryResultsTest {
         for (term in listOf("AD.example", "*.example", " Tracking ")) {
             assertEquals(listOf(block, unknown, reused), results(HistoryView.QUERIES, query = term).rows)
         }
+    }
+
+    @Test
+    fun aHalfHourNarrowsTheRowsButNotTheDial() {
+        val hour = 3_600_000L
+        val early = DnsHistoryEntry(0, "early.example", "A", -1, true, "list", "", "")
+        val late = early.copy(time = hour, blocked = false)
+        val failed = early.copy(time = hour + 1, blocked = false, source = "resolver_error")
+        val state = DnsHistory.Snapshot(DnsHistoryCounts(3, 1), 24, listOf(failed, late, early), emptyMap())
+        val slot = DayDial.slot(hour)
+        val all = HistoryResults(state, "", HistoryFilter.ALL, HistoryView.QUERIES, null, slot)
+        assertEquals(listOf(failed, late), all.rows)
+        assertEquals(0L, all.blocked)
+        assertEquals(3, all.dial.all.sum())
+        assertEquals(1, all.dial.marked[DayDial.slot(0)])
+        val errors = HistoryResults(state, "", HistoryFilter.ERRORS, HistoryView.QUERIES, null)
+        assertEquals(listOf(2, 1), listOf(errors.dial.all[slot], errors.dial.marked[slot]))
     }
 }

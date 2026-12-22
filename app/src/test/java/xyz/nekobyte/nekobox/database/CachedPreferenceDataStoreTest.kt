@@ -17,6 +17,7 @@ import org.junit.Test
 import xyz.nekobyte.nekobox.database.preference.KeyValuePair
 import xyz.nekobyte.nekobox.database.preference.OnPreferenceDataStoreChangeListener
 import xyz.nekobyte.nekobox.database.preference.RoomPreferenceDataStore
+import xyz.nekobyte.nekobox.ktx.Logs
 import java.util.concurrent.Executor
 import java.util.concurrent.LinkedBlockingQueue
 
@@ -226,44 +227,49 @@ class CachedPreferenceDataStoreTest {
         assertEquals(setOf("first", "second"), store.getStringSet("approvals", null))
     }
 
+    // Runs [block] without the log, which goes through the native core.
+    private fun withoutLog(block: () -> Unit) {
+        val sink = Logs.sink
+        Logs.sink = {}
+        try {
+            block()
+        } finally {
+            Logs.sink = sink
+        }
+    }
+
+    // Nothing waits for the refresh another process's write asks for: its error would end the process.
     @Test
-    fun durableReplacement_clearsOmittedRowsAndSwapsCommittedSnapshot() {
-        val dao = FakeDao().apply {
-            put(KeyValuePair("approval").put(setOf("local")))
-            put(KeyValuePair("ordinary").put("old"))
+    fun aFailedBackgroundRefresh_keepsTheSettings_andTheNextOneTriesAgain() = withoutLog {
+        val rows = FakeDao().apply { put(KeyValuePair("k").put("old")) }
+        var failing = false
+        val dao = object : KeyValuePair.Dao by rows {
+            override fun all() = if (failing) error("disk I/O error") else rows.all()
         }
-        val store = newStore(dao)
+        val store = RoomPreferenceDataStore(dao, cached = true, diskExecutor = directExecutor)
         store.prime()
+        rows.put(KeyValuePair("k").put("new"))
 
-        runBlocking {
-            store.addToStringSetDurable("approval", setOf("new"))
-            store.replaceAllDurable(listOf(KeyValuePair("ordinary").put("restored")))
-        }
+        failing = true
+        store.scheduleRefresh()
+        assertEquals("old", store.getString("k", null))
 
-        assertNull(dao.get("approval"))
-        assertNull(store.getStringSet("approval", null))
-        assertEquals("restored", dao.get("ordinary")?.string)
-        assertEquals("restored", store.getString("ordinary", null))
+        failing = false
+        store.scheduleRefresh()
+        assertEquals("new", store.getString("k", null))
     }
 
     @Test
-    fun malformedReplacementNeverChangesRowsOrSnapshot() {
-        for (cached in listOf(false, true)) {
-            val dao = FakeDao().apply { put(KeyValuePair("kept").put("original")) }
-            val store = RoomPreferenceDataStore(dao, cached = cached, diskExecutor = directExecutor)
-            store.prime()
-            val malformed = KeyValuePair("broken").apply {
-                valueType = KeyValuePair.TYPE_LONG
-                value = byteArrayOf()
-            }
-            assertThrows(IllegalArgumentException::class.java) {
-                runBlocking { store.replaceAllDurable(listOf(malformed)) }
-            }
-            assertEquals(listOf("kept"), dao.all().map { it.key })
-            assertEquals("original", store.getString("kept"))
-            store.refreshBlocking()
-            assertEquals("original", store.getString("kept"))
+    fun aFailedReset_isTheWaitersToHandle() = withoutLog {
+        val dao = object : KeyValuePair.Dao by FakeDao() {
+            override fun reset(): Int = error("disk full")
         }
+        val store = RoomPreferenceDataStore(dao, cached = true, diskExecutor = directExecutor)
+        store.prime()
+        store.reset()
+        assertThrows(IllegalStateException::class.java) { runBlocking { store.awaitWrites() } }
+        // Told once: a later write is not blamed for it.
+        runBlocking { store.awaitWrites() }
     }
 
     @Test
@@ -366,7 +372,7 @@ class CachedPreferenceDataStoreTest {
     }
 
     @Test
-    fun putStringsIf_commitsBeforeItIsSeenAndWaitsForAReplacementScheduledFirst() = runBlocking {
+    fun putStringsIf_commitsBeforeItIsSeenAndWaitsForAWriteScheduledFirst() = runBlocking {
         val dao = FakeDao().apply { put(KeyValuePair("server").put("A")) }
         val queued = LinkedBlockingQueue<Runnable>()
         var hold = false
@@ -378,15 +384,14 @@ class CachedPreferenceDataStoreTest {
         assertEquals("A2", dao.get("server")?.string)
         assertEquals(mapOf("server" to "A2", "password" to "a"), store.getStrings(listOf("server", "password")))
 
-        // A durable replacement scheduled first decides: the conditional write sees B and saves nothing.
+        // A write scheduled first decides: the conditional write sees B and saves nothing.
         hold = true
-        val replace = async(Dispatchers.IO) { store.replaceAllDurable(listOf(KeyValuePair("server").put("B"))) }
-        while (queued.isEmpty()) delay(10)
+        store.putString("server", "B")
+        assertEquals("A2", dao.get("server")?.string)
         val conditional = async(Dispatchers.IO) { store.putStringsIf(mapOf("server" to "A2"), mapOf("server" to "A3")) }
         while (queued.size < 2) delay(10)
         hold = false
         while (queued.isNotEmpty()) queued.poll()!!.run()
-        replace.await()
         assertFalse(conditional.await())
         assertEquals("B", dao.get("server")?.string)
         assertEquals("B", store.getString("server", null))
@@ -421,9 +426,9 @@ class CachedPreferenceDataStoreTest {
         assertEquals("restored+new", dao.get("rules")?.string)
     }
 
-    /** A screen showing a setting sees each change of it, whoever made it: this process, another one, a restore, a reset. */
+    /** A screen showing a setting sees each change of it, whoever made it: this process, another one, a reset. */
     @Test
-    fun flow_followsItsKeyAndEveryRefreshOrReplacement() = runBlocking {
+    fun flow_followsItsKeyAndEveryRefreshOrReset() = runBlocking {
         val dao = FakeDao().apply { put(KeyValuePair("k").put("old")) }
         val store = newStore(dao)
         store.prime()
@@ -436,8 +441,6 @@ class CachedPreferenceDataStoreTest {
         dao.put(KeyValuePair("k").put("there"))
         withContext(Dispatchers.IO) { store.refreshBlocking() }
         assertEquals("there", seen.receive())
-        store.replaceAllDurable(listOf(KeyValuePair("k").put("restored")))
-        assertEquals("restored", seen.receive())
         store.reset()
         assertNull(seen.receive())
         // Neither another key nor the same value repeats it.

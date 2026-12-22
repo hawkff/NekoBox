@@ -248,7 +248,7 @@ internal class BlackHole {
 
     companion object {
         // Edge, middle and core of each disk; the blue is the light of a connected orb.
-        private val ORANGE = intArrayOf(Color.rgb(176, 58, 22), Color.rgb(255, 152, 56), Color.rgb(255, 240, 200))
+        val ORANGE = intArrayOf(Color.rgb(176, 58, 22), Color.rgb(255, 152, 56), Color.rgb(255, 240, 200))
         private val BLUE = intArrayOf(Color.rgb(38, 72, 206), Color.rgb(92, 182, 255), Color.rgb(232, 246, 255))
         val BLUE_EDGE = BLUE[0]
         val BLUE_MID = BLUE[1]

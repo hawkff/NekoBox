@@ -3,11 +3,13 @@ package procfs
 import (
 	"bufio"
 	"encoding/binary"
-	"encoding/hex"
 	"fmt"
+	"io"
+	"io/fs"
 	"net"
 	"net/netip"
 	"os"
+	"slices"
 	"strconv"
 	"strings"
 	"unsafe"
@@ -34,56 +36,80 @@ func ResolveSocketByProcSearch(network string, source, _ netip.AddrPort) int32 {
 	if netIndexOfLocal < 0 || netIndexOfUid < 0 {
 		return -1
 	}
+	return searchTables(os.DirFS("/proc/net"), network, source)
+}
 
-	path := "/proc/net/"
-
-	if network == N.NetworkTCP {
-		path += "tcp"
-	} else {
-		path += "udp"
-	}
-
-	if source.Addr().Is6() {
-		path += "6"
-	}
-
-	sIP := source.Addr().AsSlice()
-	if len(sIP) == 0 {
+// searchTables returns the UID that owns the socket source sends from, or -1. An app's IPv4 connection is
+// usually made on a dual-stack socket, which only the IPv6 table lists, under the IPv4-mapped address.
+func searchTables(tables fs.FS, network string, source netip.AddrPort) int32 {
+	address := source.Addr().Unmap()
+	if !address.IsValid() {
 		return -1
 	}
+	table := "tcp"
+	if network != N.NetworkTCP {
+		table = "udp"
+	}
+	var exact, wildcard []int32
+	search := func(table string, ip []byte) {
+		file, err := tables.Open(table)
+		if err != nil {
+			return
+		}
+		defer file.Close()
+		bound, everywhere := matchRows(file, ip, source.Port())
+		exact = append(exact, bound...)
+		wildcard = append(wildcard, everywhere...)
+	}
+	mapped := address.As16()
+	search(table+"6", mapped[:])
+	if address.Is4() {
+		search(table, address.AsSlice())
+	}
+	// An unconnected UDP socket is bound to its port on every address.
+	if len(exact) == 0 && network != N.NetworkTCP {
+		return soleOwner(wildcard)
+	}
+	return soleOwner(exact)
+}
 
-	var bytes [2]byte
-	binary.BigEndian.PutUint16(bytes[:], source.Port())
-	local := fmt.Sprintf("%s:%s", hex.EncodeToString(nativeEndianIP(sIP)), hex.EncodeToString(bytes[:]))
-
-	file, err := os.Open(path)
-	if err != nil {
+// soleOwner returns the UID all sockets share, or -1: the firewall acts on the owner, and a wrong one is
+// worse than none.
+func soleOwner(uids []int32) int32 {
+	if len(uids) == 0 || slices.Min(uids) != slices.Max(uids) {
 		return -1
 	}
+	return uids[0]
+}
 
-	defer file.Close()
-
-	reader := bufio.NewReader(file)
-
+// matchRows returns the UIDs of the sockets bound to ip and port in the rows of a /proc/net table, and of
+// those bound to port on every address.
+func matchRows(table io.Reader, ip []byte, port uint16) (exact, wildcard []int32) {
+	local := fmt.Sprintf("%X:%04X", nativeEndianIP(ip), port)
+	anyLocal := fmt.Sprintf("%X:%04X", make([]byte, len(ip)), port)
+	reader := bufio.NewReader(table)
 	for {
 		row, _, err := reader.ReadLine()
 		if err != nil {
-			return -1
+			return exact, wildcard
 		}
-
 		fields := strings.Fields(string(row))
-
-		if len(fields) <= netIndexOfLocal || len(fields) <= netIndexOfUid {
+		if len(fields) <= netIndexOfUid+2 {
 			continue
 		}
-
-		if strings.EqualFold(local, fields[netIndexOfLocal]) {
-			uid, err := strconv.Atoi(fields[netIndexOfUid])
-			if err != nil {
-				return -1
-			}
-
-			return int32(uid)
+		address := fields[netIndexOfLocal]
+		// A socket the app has closed has no inode, and in TIME_WAIT lists UID 0 instead of its owner.
+		if address != local && address != anyLocal || fields[netIndexOfUid+2] == "0" {
+			continue
+		}
+		uid, err := strconv.ParseInt(fields[netIndexOfUid], 10, 32)
+		if err != nil {
+			continue
+		}
+		if address == local {
+			exact = append(exact, int32(uid))
+		} else {
+			wildcard = append(wildcard, int32(uid))
 		}
 	}
 }

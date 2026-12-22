@@ -2,9 +2,9 @@ package xyz.nekobyte.nekobox.bg.proto
 
 import android.app.Application
 import org.json.JSONObject
-import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Before
+import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
@@ -21,20 +21,21 @@ import xyz.nekobyte.nekobox.fmt.ConfigBuilderTestEnv
 import xyz.nekobyte.nekobox.fmt.buildConfig
 import xyz.nekobyte.nekobox.fmt.socks.SOCKSBean
 import xyz.nekobyte.nekobox.fmt.tailcat.TailcatBean
-import xyz.nekobyte.nekobox.ktx.Logs
 import xyz.nekobyte.nekobox.ktx.app
+import xyz.nekobyte.nekobox.support.MuteLogs
 import xyz.nekobyte.nekobox.utils.PackageCache
 
 /** Plan 4.6: the reason each Tailcat profile of the running config gives its row and the notification. */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35], application = Application::class)
 class TailcatInertTest {
-    private val logSink = Logs.sink
+    @get:Rule
+    val muteLogs = MuteLogs()
+
     private var groupId = 0L
 
     @Before
     fun setUp() {
-        Logs.sink = {}
         ConfigBuilderTestEnv.reset()
         DataStore.serviceMode = Key.MODE_VPN
         PackageCache.packageMap = mapOf("test.ssh" to 10001, "test.term" to 10003, "test.other" to 10002)
@@ -47,11 +48,6 @@ class TailcatInertTest {
                 protocol = 2
             },
         )
-    }
-
-    @After
-    fun tearDown() {
-        Logs.sink = logSink
     }
 
     private fun add(bean: AbstractBean) = ConfigBuilderTestEnv.io {

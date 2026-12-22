@@ -1,7 +1,6 @@
 package xyz.nekobyte.nekobox.ui.profile
 
 import android.content.Context
-import android.content.DialogInterface
 import android.content.Intent
 import android.graphics.Typeface
 import android.os.Build
@@ -93,8 +92,8 @@ class ConfigEditActivity : ThemedActivity() {
     var key = Key.SERVER_CONFIG
     var useConfigStore = false
 
-    class UnsavedChangesDialogFragment : AlertDialogFragment<Empty, Empty>() {
-        override fun AlertDialog.Builder.prepare(listener: DialogInterface.OnClickListener) {
+    class UnsavedChangesDialogFragment : AlertDialogFragment<Empty>() {
+        override fun AlertDialog.Builder.prepare() {
             setTitle(R.string.unsaved_changes_prompt)
             setPositiveButton(R.string.yes) { _, _ ->
                 (requireActivity() as ConfigEditActivity).saveAndExit()
@@ -131,7 +130,7 @@ class ConfigEditActivity : ThemedActivity() {
             val rules = draft.rules
             if (rules?.saving == true || rules?.saved == true) return@addCallback
             if (dirty) {
-                UnsavedChangesDialogFragment().apply { key() }.show(supportFragmentManager, null)
+                UnsavedChangesDialogFragment().show(supportFragmentManager, null)
             } else {
                 finish()
             }

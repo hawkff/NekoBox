@@ -98,6 +98,7 @@ class NetworkAutomationActivity : ThemedActivity() {
                     val stored by remember { DataStore.configurationStore.flow(Key.NETWORK_AUTOMATION_RULES, NetworkAutomation::rules) }.collectAsState(NetworkAutomation.rules())
                     // The rules as this composition shows them, which a removal checks against.
                     val rules = stored
+                    val keys = remember(rules) { ruleKeys(rules) }
                     LazyColumn(Modifier.fillMaxSize().testTag(NETWORK_RULES), contentPadding = padding) {
                         item("explanation") {
                             val explanation = stringResource(R.string.network_automation_explanation)
@@ -107,8 +108,7 @@ class NetworkAutomationActivity : ThemedActivity() {
                                 style = MaterialTheme.typography.bodyMedium,
                             )
                         }
-                        // A rule's place and content name it: the list holds no ids, and the same rule can be listed twice.
-                        itemsIndexed(rules, { index, rule -> "$index:$rule" }) { index, rule ->
+                        itemsIndexed(rules, { index, _ -> keys[index] }) { index, rule ->
                             SwipeAway(true, { remove(rules, index) }, Modifier.animateItem()) { RuleRow(rule) { remove(rules, index) } }
                         }
                     }
@@ -257,5 +257,18 @@ class NetworkAutomationActivity : ThemedActivity() {
         const val NETWORK_RULE = "network_rule"
 
         private const val DRAFT = "draft"
+    }
+}
+
+/**
+ * What names each of [rules] in the list, which holds no ids: its content and how many equal ones came by then, so
+ * removing one leaves the others their names, also where the same rule is listed twice.
+ */
+internal fun ruleKeys(rules: List<Rule>): List<String> {
+    val seen = HashMap<Rule, Int>()
+    return rules.map { rule ->
+        val nth = (seen[rule] ?: 0) + 1
+        seen[rule] = nth
+        "$nth:$rule"
     }
 }
