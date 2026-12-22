@@ -1,14 +1,27 @@
 package libcore
 
 import (
-	"context"
+	"fmt"
+	"net"
 	"testing"
-
-	box "github.com/sagernet/sing-box"
-	"github.com/sagernet/sing-box/adapter/certificate"
-	"github.com/sagernet/sing-box/option"
-	"github.com/sagernet/sing/service"
+	"time"
 )
+
+func startedCore(t *testing.T, config string) *BoxInstance {
+	t.Helper()
+	previous := intfBox
+	intfBox = socketProtectionPlatform{}
+	t.Cleanup(func() { intfBox = previous })
+	core, err := NewSingBoxInstance(config, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { core.Close() })
+	if err := core.Start(); err != nil {
+		t.Fatal(err)
+	}
+	return core
+}
 
 func TestServerAddresses(t *testing.T) {
 	t.Chdir(t.TempDir())
@@ -26,21 +39,7 @@ func TestServerAddresses(t *testing.T) {
 			{"type": "direct", "tag": "direct"}
 		]
 	}`
-	ctx := box.Context(context.Background(), nekoboxAndroidInboundRegistry(), nekoboxAndroidOutboundRegistry(), nekoboxAndroidEndpointRegistry(), nekoboxAndroidDNSTransportRegistry(nil), nekoboxAndroidServiceRegistry(), certificate.NewRegistry())
-	ctx = service.ContextWithDefaultRegistry(ctx)
-	var options option.Options
-	if err := options.UnmarshalJSONContext(ctx, []byte(config)); err != nil {
-		t.Fatal(err)
-	}
-	instance, err := box.New(box.Options{Options: options, Context: ctx})
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { instance.Close() })
-	if err := instance.PreStart(); err != nil {
-		t.Fatal(err)
-	}
-	core := &BoxInstance{Box: instance, ctx: ctx, outbounds: options.Outbounds}
+	core := startedCore(t, config)
 	for _, query := range []struct{ tag, name, want string }{
 		{"proxy", "node.example", "192.0.2.5"},
 		{"subscription", "node.example", "198.51.100.7"},
@@ -58,5 +57,51 @@ func TestServerAddresses(t *testing.T) {
 	}
 	if _, err := ResolveServer(core, "missing", "node.example"); err == nil {
 		t.Fatal("missing: want an error")
+	}
+}
+
+// A lookup is core work: Close ends it and waits for it before it closes the core.
+func TestClosingEndsAServerLookup(t *testing.T) {
+	t.Chdir(t.TempDir())
+	silent, err := net.ListenPacket("udp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer silent.Close()
+	core := startedCore(t, fmt.Sprintf(`{
+		"dns": {"servers": [{"type": "udp", "tag": "silent", "server": "127.0.0.1", "server_port": %d}]},
+		"route": {"default_domain_resolver": "silent"},
+		"outbounds": [{"type": "direct", "tag": "direct"}]
+	}`, silent.LocalAddr().(*net.UDPAddr).Port))
+	looked := make(chan error, 1)
+	go func() {
+		_, err := ResolveServer(core, "direct", "node.example")
+		looked <- err
+	}()
+	silent.SetReadDeadline(time.Now().Add(5 * time.Second))
+	if _, _, err := silent.ReadFrom(make([]byte, 512)); err != nil {
+		t.Fatal("the lookup asked nothing:", err)
+	}
+	idle := make(chan struct{})
+	go func() {
+		core.coreWork.Wait()
+		close(idle)
+	}()
+	select {
+	case <-idle:
+		t.Fatal("the core does not know of the lookup")
+	case <-time.After(100 * time.Millisecond):
+	}
+	core.Close()
+	select {
+	case err := <-looked:
+		if err == nil {
+			t.Fatal("an unanswered lookup succeeded")
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("the lookup outlived the core")
+	}
+	if _, err := ResolveServer(core, "direct", "node.example"); err == nil {
+		t.Fatal("a closed core looked a server up")
 	}
 }
