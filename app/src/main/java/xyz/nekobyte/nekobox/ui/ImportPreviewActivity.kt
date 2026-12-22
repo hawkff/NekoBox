@@ -10,6 +10,7 @@ import androidx.activity.result.ActivityResultLauncher
 import androidx.activity.result.contract.ActivityResultContract
 import androidx.activity.viewModels
 import androidx.annotation.VisibleForTesting
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -76,6 +77,8 @@ import xyz.nekobyte.nekobox.ktx.Logs
 import xyz.nekobyte.nekobox.ktx.app
 import xyz.nekobyte.nekobox.ktx.applyDefaultValues
 import xyz.nekobyte.nekobox.ktx.readableMessage
+import xyz.nekobyte.nekobox.ui.compose.LOADED_IN
+import xyz.nekobyte.nekobox.ui.compose.LOADED_OUT
 import xyz.nekobyte.nekobox.ui.compose.NekoScaffold
 import xyz.nekobyte.nekobox.ui.compose.NekoTheme
 import java.io.DataInputStream
@@ -320,40 +323,45 @@ private fun ImportPreviewScreen(model: ImportPreviewActivity.Model, close: () ->
         upDescription = stringResource(android.R.string.cancel),
         liveGlass = false,
     ) { padding ->
-        val rows = model.rows ?: return@NekoScaffold
-        val ticked = model.ticked
-        val count = ticked.count { it }
-        val storing = model.storing
-        val duplicates = rows.indices.count { rows[it].duplicate != null && !ticked[it] }
-        Column(Modifier.fillMaxSize()) {
-            LazyColumn(Modifier.weight(1f).testTag(IMPORT_LIST), contentPadding = PaddingValues(top = padding.calculateTopPadding() + 8.dp, bottom = 8.dp)) {
-                model.summary?.let { item { Text(it, Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp), style = MaterialTheme.typography.bodyMedium) } }
-                if (duplicates > 0) {
-                    item {
-                        Text(
-                            pluralStringResource(R.plurals.import_preview_duplicates, duplicates, duplicates),
-                            Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
-                            MaterialTheme.colorScheme.primary,
-                            style = MaterialTheme.typography.titleSmall,
-                        )
-                    }
-                }
+        val read = model.rows
+        AnimatedVisibility(read != null, enter = LOADED_IN, exit = LOADED_OUT) { read?.let { ImportEntries(model, it, padding) } }
+    }
+}
+
+@Composable
+private fun ImportEntries(model: ImportPreviewActivity.Model, rows: List<ImportPreviewActivity.Entry>, padding: PaddingValues) {
+    val ticked = model.ticked
+    val count = ticked.count { it }
+    val storing = model.storing
+    val duplicates = rows.indices.count { rows[it].duplicate != null && !ticked[it] }
+    Column(Modifier.fillMaxSize()) {
+        LazyColumn(Modifier.weight(1f).testTag(IMPORT_LIST), contentPadding = PaddingValues(top = padding.calculateTopPadding() + 8.dp, bottom = 8.dp)) {
+            model.summary?.let { item { Text(it, Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp), style = MaterialTheme.typography.bodyMedium) } }
+            if (duplicates > 0) {
                 item {
-                    Row(Modifier.padding(horizontal = 8.dp)) {
-                        TextButton({ model.tickAll(true) }, enabled = !storing) { Text(stringResource(R.string.import_preview_select_all)) }
-                        TextButton({ model.tickAll(false) }, enabled = !storing) { Text(stringResource(R.string.import_preview_select_none)) }
-                    }
+                    Text(
+                        pluralStringResource(R.plurals.import_preview_duplicates, duplicates, duplicates),
+                        Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
+                        MaterialTheme.colorScheme.primary,
+                        style = MaterialTheme.typography.titleSmall,
+                    )
                 }
-                itemsIndexed(rows, key = { index, _ -> index }) { index, row -> ImportRow(row, model.groupName, ticked[index], !storing) { model.toggle(index) } }
             }
-            Button(
-                model::store,
-                Modifier.fillMaxWidth().padding(start = 16.dp, top = 8.dp, end = 16.dp, bottom = padding.calculateBottomPadding() + 16.dp)
-                    .semantics { liveRegion = LiveRegionMode.Polite }.testTag(IMPORT_CONFIRM),
-                enabled = count > 0 && !storing,
-                shape = RoundedCornerShape(12.dp),
-            ) { Text(pluralStringResource(R.plurals.import_preview_import, count, count)) }
+            item {
+                Row(Modifier.padding(horizontal = 8.dp)) {
+                    TextButton({ model.tickAll(true) }, enabled = !storing) { Text(stringResource(R.string.import_preview_select_all)) }
+                    TextButton({ model.tickAll(false) }, enabled = !storing) { Text(stringResource(R.string.import_preview_select_none)) }
+                }
+            }
+            itemsIndexed(rows, key = { index, _ -> index }) { index, row -> ImportRow(row, model.groupName, ticked[index], !storing) { model.toggle(index) } }
         }
+        Button(
+            model::store,
+            Modifier.fillMaxWidth().padding(start = 16.dp, top = 8.dp, end = 16.dp, bottom = padding.calculateBottomPadding() + 16.dp)
+                .semantics { liveRegion = LiveRegionMode.Polite }.testTag(IMPORT_CONFIRM),
+            enabled = count > 0 && !storing,
+            shape = RoundedCornerShape(12.dp),
+        ) { Text(pluralStringResource(R.plurals.import_preview_import, count, count)) }
     }
 }
 

@@ -4,14 +4,14 @@ import android.content.Context
 import android.content.Intent
 import android.os.Bundle
 import android.view.KeyEvent
-import androidx.compose.foundation.layout.Box
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.selection.selectable
@@ -34,8 +34,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.layout.onSizeChanged
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
@@ -44,9 +42,11 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.zIndex
 import xyz.nekobyte.nekobox.Key
 import xyz.nekobyte.nekobox.NekoBox
 import xyz.nekobyte.nekobox.R
@@ -57,6 +57,8 @@ import xyz.nekobyte.nekobox.ui.compose.AppListMenu
 import xyz.nekobyte.nekobox.ui.compose.AppPicker
 import xyz.nekobyte.nekobox.ui.compose.AppSelection
 import xyz.nekobyte.nekobox.ui.compose.ConfirmDialog
+import xyz.nekobyte.nekobox.ui.compose.DETAILS_IN
+import xyz.nekobyte.nekobox.ui.compose.DETAILS_OUT
 import xyz.nekobyte.nekobox.ui.compose.NekoScaffold
 import xyz.nekobyte.nekobox.ui.compose.NekoTheme
 import xyz.nekobyte.nekobox.ui.compose.copiedAppList
@@ -142,15 +144,9 @@ class SplitTunnelingActivity : ThemedActivity() {
         ) { padding ->
             // Apply stays in view, under the top bar, while changes are pending and the VPN runs: no message or keyboard at
             // the bottom covers it.
-            val offered = rememberApplyOffered()
-            var barHeight by remember { mutableStateOf(0.dp) }
-            val top = padding.calculateTopPadding()
-            Box(Modifier.fillMaxSize()) {
-                AppPicker(
-                    selection,
-                    appsOnly = false,
-                    contentPadding = PaddingValues(top = top + if (offered) barHeight else 0.dp, bottom = padding.calculateBottomPadding()),
-                ) {
+            Column(Modifier.fillMaxSize()) {
+                PinnedApplyBar(padding.calculateTopPadding())
+                AppPicker(selection, appsOnly = false, contentPadding = padding) {
                     item(key = "mode") {
                         val count = selection.selectedCount
                         Column(Modifier.fillMaxWidth().padding(vertical = 8.dp)) {
@@ -173,12 +169,6 @@ class SplitTunnelingActivity : ThemedActivity() {
                                 style = MaterialTheme.typography.titleSmall,
                             )
                         }
-                    }
-                }
-                if (offered) {
-                    val density = LocalDensity.current
-                    ApplyReloadBar(Modifier.padding(top = top).testTag(APPLY_BAR).onSizeChanged { barHeight = with(density) { it.height.toDp() } }) {
-                        if (!isFinishing && !isDestroyed) snackbar(R.string.service_failed).show()
                     }
                 }
             }
@@ -233,5 +223,18 @@ class SplitTunnelingActivity : ThemedActivity() {
         snackbar(R.string.action_import_msg).show()
         DataStore.bypass = bypass
         selection.replace(packages)
+    }
+}
+
+/**
+ * Apply under the top bar of a screen in its own window, above the list that follows it in a column: it takes its room
+ * from the list as it opens. [top] is the room the list keeps for a bar it scrolls beneath, which this one stays clear of.
+ */
+@Composable
+internal fun ThemedActivity.PinnedApplyBar(top: Dp) {
+    AnimatedVisibility(rememberApplyOffered(), Modifier.zIndex(1f).offset(y = top), enter = DETAILS_IN, exit = DETAILS_OUT) {
+        ApplyReloadBar(Modifier.testTag(APPLY_BAR)) {
+            if (!isFinishing && !isDestroyed) snackbar(R.string.service_failed).show()
+        }
     }
 }

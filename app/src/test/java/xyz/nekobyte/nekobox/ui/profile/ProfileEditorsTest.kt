@@ -360,6 +360,14 @@ class ProfileEditorsTest {
         assertEquals("Lab", bean(id).name)
     }
 
+    // The sentence on top is made anew off the main thread, a moment after typing stops.
+    @Test
+    fun theSentenceFollowsAnEdit() {
+        open(SocksSettingsActivity::class.java, store(cases.first().bean()))
+        compose.onNode(hasText(app.getString(R.string.server_address)) and hasSetTextAction()).performTextReplacement("198.51.100.9")
+        compose.waitUntil(10_000) { compose.onAllNodes(hasTestTag(EDITOR_SENTENCE) and hasText("198.51.100.9", substring = true)).fetchSemanticsNodes().isNotEmpty() }
+    }
+
     // A port typed with a leading zero is the port another screen stored meanwhile: no conflict.
     @Test
     fun aNumberTypedWithALeadingZeroIsThatNumber() {

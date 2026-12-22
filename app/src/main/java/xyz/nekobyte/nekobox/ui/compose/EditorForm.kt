@@ -64,7 +64,8 @@ import com.google.android.material.R as MaterialR
 /**
  * The house editor (DESIGN's Editor form) in an editor activity: [sentence] on top says what the thing being edited
  * does and is read out when it changes; the fields follow and scroll above the keyboard. The bar's [closeIcon], named
- * [closeDescription], runs [onClose], which asks before dropping changes; [actions] hold Save and Delete.
+ * [closeDescription], runs [onClose], which asks before dropping changes; [actions] hold Save and Delete. The form fades
+ * in once it is [loaded].
  */
 @Composable
 fun EditorForm(
@@ -74,6 +75,7 @@ fun EditorForm(
     closeDescription: String,
     sentence: AnnotatedString?,
     actions: @Composable RowScope.(GlassHost?) -> Unit = {},
+    loaded: Boolean = true,
     content: @Composable ColumnScope.() -> Unit,
 ) {
     NekoScaffold(title, {}, 0.dp, onUp = onClose, upIcon = closeIcon, upDescription = closeDescription, actions = actions, liveGlass = false) { padding ->
@@ -85,10 +87,14 @@ fun EditorForm(
                 .padding(start = 16.dp, top = padding.calculateTopPadding() + 8.dp, end = 16.dp, bottom = 24.dp)
                 .testTag(EDITOR_FORM),
         ) {
-            sentence?.let {
-                Text(it, Modifier.fillMaxWidth().semantics { liveRegion = LiveRegionMode.Polite }.testTag(EDITOR_SENTENCE), style = MaterialTheme.typography.titleLarge)
+            AnimatedVisibility(loaded, enter = LOADED_IN, exit = LOADED_OUT) {
+                Column(Modifier.fillMaxWidth()) {
+                    sentence?.let {
+                        Text(it, Modifier.fillMaxWidth().semantics { liveRegion = LiveRegionMode.Polite }.testTag(EDITOR_SENTENCE), style = MaterialTheme.typography.titleLarge)
+                    }
+                    content()
+                }
             }
-            content()
         }
     }
 }
@@ -222,7 +228,7 @@ fun MoreOptions(open: Boolean, onToggle: (Boolean) -> Unit, more: String, fewer:
         Spacer(Modifier.width(8.dp))
         Text(if (open) fewer else more)
     }
-    AnimatedVisibility(open) { Column(content = content) }
+    AnimatedVisibility(open, enter = DETAILS_IN, exit = DETAILS_OUT) { Column(content = content) }
 }
 
 /** Test tags of an editor: the form, its sentence and its More options button. */

@@ -4,6 +4,7 @@ import android.content.Intent
 import android.os.Bundle
 import android.provider.OpenableColumns
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -37,6 +38,7 @@ import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedCard
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.collectAsState
@@ -44,6 +46,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -92,6 +95,8 @@ import xyz.nekobyte.nekobox.ktx.readTextBounded
 import xyz.nekobyte.nekobox.ktx.runOnDefaultDispatcher
 import xyz.nekobyte.nekobox.ktx.showAllowingStateLoss
 import xyz.nekobyte.nekobox.ui.compose.BarButton
+import xyz.nekobyte.nekobox.ui.compose.LOADED_IN
+import xyz.nekobyte.nekobox.ui.compose.LOADED_OUT
 import xyz.nekobyte.nekobox.ui.compose.NekoScaffold
 import xyz.nekobyte.nekobox.ui.compose.ProfileEditorActivity
 import xyz.nekobyte.nekobox.ui.profile.TailcatSettingsActivity
@@ -157,10 +162,7 @@ class TailcatFragment : ComposeToolbarFragment() {
         val state by (requireActivity() as MainActivity).serviceStates.collectAsState()
         TailcatScreen(padding, cards, state.connected, reasons, ::onEvent)
         if (adding) {
-            AddSheet({ adding = false }) {
-                adding = false
-                onEvent(it)
-            }
+            AddSheet({ adding = false }, ::onEvent)
         }
     }
 
@@ -364,7 +366,11 @@ sealed interface TailcatEvent {
  */
 @Composable
 fun TailcatScreen(padding: PaddingValues, cards: List<TailcatCard>?, vpnOn: Boolean, reasons: Map<Long, String>, onEvent: (TailcatEvent) -> Unit) {
-    if (cards == null) return
+    AnimatedVisibility(cards != null, enter = LOADED_IN, exit = LOADED_OUT) { cards?.let { TailcatCards(padding, it, vpnOn, reasons, onEvent) } }
+}
+
+@Composable
+private fun TailcatCards(padding: PaddingValues, cards: List<TailcatCard>, vpnOn: Boolean, reasons: Map<Long, String>, onEvent: (TailcatEvent) -> Unit) {
     LazyColumn(
         Modifier.fillMaxSize().testTag(TAILCAT_LIST),
         contentPadding = PaddingValues(start = 16.dp, top = padding.calculateTopPadding() + 8.dp, end = 16.dp, bottom = padding.calculateBottomPadding() + 16.dp),
@@ -385,9 +391,9 @@ fun TailcatScreen(padding: PaddingValues, cards: List<TailcatCard>?, vpnOn: Bool
                 }
             }
         }
-        items(cards, key = { it.id }) { TailcatProfileCard(it, vpnOn, reasons[it.id], onEvent) }
-        item {
-            Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+        items(cards, key = { it.id }) { TailcatProfileCard(it, vpnOn, reasons[it.id], Modifier.animateItem(), onEvent) }
+        item(key = "guide") {
+            Box(Modifier.animateItem().fillMaxWidth(), contentAlignment = Alignment.Center) {
                 val guide = stringResource(R.string.tailcat_guide)
                 val opens = stringResource(R.string.about_opens_browser, guide)
                 TextButton({ onEvent(TailcatEvent.Guide) }, Modifier.semantics { contentDescription = opens }) {
@@ -401,9 +407,9 @@ fun TailcatScreen(padding: PaddingValues, cards: List<TailcatCard>?, vpnOn: Bool
 }
 
 @Composable
-private fun TailcatProfileCard(card: TailcatCard, vpnOn: Boolean, reason: String?, onEvent: (TailcatEvent) -> Unit) {
+private fun TailcatProfileCard(card: TailcatCard, vpnOn: Boolean, reason: String?, modifier: Modifier, onEvent: (TailcatEvent) -> Unit) {
     val secondary = MaterialTheme.colorScheme.onSurfaceVariant
-    OutlinedCard({ onEvent(TailcatEvent.Edit(card.id)) }, Modifier.fillMaxWidth().testTag(TAILCAT_CARD), shape = RoundedCornerShape(16.dp)) {
+    OutlinedCard({ onEvent(TailcatEvent.Edit(card.id)) }, modifier.fillMaxWidth().testTag(TAILCAT_CARD), shape = RoundedCornerShape(16.dp)) {
         Row(Modifier.padding(start = 16.dp, top = 4.dp), verticalAlignment = Alignment.CenterVertically) {
             Text(card.name, Modifier.weight(1f), style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
             CardMenu(card, onEvent)
@@ -492,11 +498,20 @@ private fun AppIcon(packageName: String) {
     app?.let { (icon, label) -> Image(icon, label, Modifier.padding(start = 4.dp).size(24.dp)) }
 }
 
-/** The ways to add a Tailcat profile. */
+/** The ways to add a Tailcat profile: a tap picks one at once, and the sheet slides away meanwhile. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun AddSheet(onDismiss: () -> Unit, onPick: (TailcatEvent) -> Unit) {
-    ModalBottomSheet(onDismiss) {
+    val sheet = rememberModalBottomSheetState()
+    val scope = rememberCoroutineScope()
+    var picked by remember { mutableStateOf(false) }
+    fun pick(event: TailcatEvent) {
+        if (picked) return
+        picked = true
+        onPick(event)
+        scope.launch { sheet.hide() }.invokeOnCompletion { onDismiss() }
+    }
+    ModalBottomSheet(onDismiss, sheetState = sheet) {
         Column(Modifier.navigationBarsPadding().padding(bottom = 8.dp)) {
             for ((label, event) in listOf(
                 R.string.add_profile_methods_scan_qr_code to TailcatEvent.Scan,
@@ -504,7 +519,7 @@ private fun AddSheet(onDismiss: () -> Unit, onPick: (TailcatEvent) -> Unit) {
                 R.string.action_import_file to TailcatEvent.File,
                 R.string.add_profile_methods_manual_settings to TailcatEvent.Manual,
             )) {
-                ListItem({ Text(stringResource(label)) }, Modifier.clickable { onPick(event) }, colors = ListItemDefaults.colors(containerColor = Color.Transparent))
+                ListItem({ Text(stringResource(label)) }, Modifier.clickable { pick(event) }, colors = ListItemDefaults.colors(containerColor = Color.Transparent))
             }
         }
     }

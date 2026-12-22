@@ -6,6 +6,8 @@ import android.system.Os
 import android.text.format.DateFormat
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -56,6 +58,8 @@ import xyz.nekobyte.nekobox.ktx.runOnDefaultDispatcher
 import xyz.nekobyte.nekobox.ktx.tryToShow
 import xyz.nekobyte.nekobox.ktx.use
 import xyz.nekobyte.nekobox.ui.compose.BarButton
+import xyz.nekobyte.nekobox.ui.compose.MARK_IN
+import xyz.nekobyte.nekobox.ui.compose.MARK_OUT
 import xyz.nekobyte.nekobox.ui.compose.NekoScaffold
 import xyz.nekobyte.nekobox.ui.compose.NekoTheme
 import xyz.nekobyte.nekobox.ui.compose.SwipeAway
@@ -153,7 +157,7 @@ class AssetsActivity : ThemedActivity() {
                             Modifier.fillMaxSize().testTag(RULE_SETS_LIST),
                             contentPadding = PaddingValues(top = padding.calculateTopPadding(), bottom = padding.calculateBottomPadding()),
                         ) {
-                            items(assets, { it.file.name }) { AssetRow(it) }
+                            items(assets, { it.file.name }) { AssetRow(it, Modifier.animateItem(fadeOutSpec = null)) }
                         }
                     }
                 }
@@ -161,12 +165,13 @@ class AssetsActivity : ThemedActivity() {
         }
     }
 
-    // The two the app updates have an Update button; the others go with a swipe, or with Remove for a screen reader.
+    // The two the app updates have an Update button; the others go with a swipe, which has already taken the row out of
+    // view, so it does not fade, or with Remove for a screen reader.
     @Composable
-    private fun AssetRow(asset: RuleSetFile) {
+    private fun AssetRow(asset: RuleSetFile, modifier: Modifier) {
         val builtIn = asset.file.name in assetNames
         val removeLabel = stringResource(R.string.delete)
-        val removable = Modifier.semantics {
+        val removable = modifier.semantics {
             customActions = listOf(
                 CustomAccessibilityAction(removeLabel) {
                     remove(asset.file)
@@ -174,9 +179,8 @@ class AssetsActivity : ThemedActivity() {
                 },
             )
         }
-        SwipeAway(!builtIn, { remove(asset.file) }, if (builtIn) Modifier else removable) {
-            Column(Modifier.fillMaxWidth().testTag(RULE_SET)) {
-                if (asset.file.name in updating) LinearProgressIndicator(Modifier.fillMaxWidth())
+        SwipeAway(!builtIn, { remove(asset.file) }, if (builtIn) modifier else removable) {
+            Box(Modifier.fillMaxWidth().testTag(RULE_SET)) {
                 Row(Modifier.fillMaxWidth().heightIn(min = 64.dp).padding(start = 16.dp, end = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f).padding(vertical = 8.dp)) {
                         Text(asset.file.name, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleMedium)
@@ -184,9 +188,14 @@ class AssetsActivity : ThemedActivity() {
                     }
                     if (builtIn && asset.file.name !in updating) TextButton({ update(asset) }) { Text(stringResource(R.string.group_update)) }
                 }
+                UpdateBar(asset.file.name in updating)
             }
         }
     }
+
+    // Over the row's top edge, where it takes no room.
+    @Composable
+    private fun UpdateBar(shown: Boolean) = AnimatedVisibility(shown, enter = MARK_IN, exit = MARK_OUT) { LinearProgressIndicator(Modifier.fillMaxWidth()) }
 
     // By file: a row swiped away can have moved meanwhile.
     private fun remove(file: File) {

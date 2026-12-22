@@ -105,8 +105,8 @@ enum class LauncherIcon(
 
         /**
          * The icon the launcher should show: a pick still under way, else the one alias shown, else Classic. Changes
-         * nothing, so the picker reads it on the main thread without waiting for a switch; [reconcile] reads it under
-         * the lock.
+         * nothing, so the picker reads it without waiting for a switch; [reconcile] reads it under the lock. It reads a
+         * file and asks the package manager: not on the main thread.
          */
         fun current(context: Context): LauncherIcon = pending(context) ?: entries.filter { it.shown(context) }.singleOrNull() ?: CLASSIC
 

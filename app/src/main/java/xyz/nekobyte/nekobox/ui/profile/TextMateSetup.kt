@@ -9,6 +9,8 @@ import io.github.rosemoe.sora.langs.textmate.registry.model.ThemeModel
 import io.github.rosemoe.sora.langs.textmate.registry.provider.AssetsFileResolver
 import io.github.rosemoe.sora.widget.CodeEditor
 import org.eclipse.tm4e.core.registry.IThemeSource
+import xyz.nekobyte.nekobox.ktx.Logs
+import xyz.nekobyte.nekobox.ktx.runOnDefaultDispatcher
 
 /**
  * One-time, process-wide setup of the TextMate engine used by the JSON config editor
@@ -28,6 +30,16 @@ object TextMateSetup {
 
     @Volatile
     private var initialized = false
+
+    /**
+     * [ensureInitialized] off the main thread, on a screen the code editor opens from: the editor then finds it done, or
+     * waits for the rest. A failure is left to that editor, which tries again.
+     */
+    fun preload(context: Context) {
+        if (initialized) return
+        val app = context.applicationContext
+        runOnDefaultDispatcher { runCatching { ensureInitialized(app) }.onFailure { Logs.w(it) } }
+    }
 
     /** Loads the file resolver, both themes, and the JSON grammar. Safe to call repeatedly. */
     @Synchronized

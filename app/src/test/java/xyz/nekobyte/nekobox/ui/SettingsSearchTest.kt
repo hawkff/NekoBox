@@ -39,6 +39,16 @@ class SettingsSearchTest {
         assertEquals(listOf("cafe"), match("CAFÉ"))
     }
 
+    // An entry keeps its text as last compared: another language compares it anew.
+    @Test
+    fun theSameEntryIsSearchedInAnotherLanguage() {
+        val title = listOf(SettingsSearchEntry("screen_advanced", "Advanced", "wifi", "WIFI", null))
+        assertEquals(1, matchSettings(title, "wifi", Locale.ENGLISH).size)
+        // Turkish lowers I to ı, in the query as in the title.
+        assertEquals(0, matchSettings(title, "wifi", Locale.forLanguageTag("tr")).size)
+        assertEquals(1, matchSettings(title, "WIFI", Locale.forLanguageTag("tr")).size)
+    }
+
     @Test
     fun titleMatchesComeFirstThenTheRestInFileOrder() {
         assertEquals(

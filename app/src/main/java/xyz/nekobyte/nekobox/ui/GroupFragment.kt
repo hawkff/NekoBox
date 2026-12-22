@@ -5,12 +5,14 @@ import android.content.Intent
 import android.os.Bundle
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.EaseInExpo
+import androidx.compose.animation.core.EaseOutExpo
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
-import androidx.compose.animation.expandVertically
+import androidx.compose.animation.expandHorizontally
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
-import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.shrinkHorizontally
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
@@ -57,6 +59,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChange
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
@@ -86,10 +89,9 @@ import xyz.nekobyte.nekobox.database.GroupManager
 import xyz.nekobyte.nekobox.database.ProfileDatabase
 import xyz.nekobyte.nekobox.database.ProxyEntity
 import xyz.nekobyte.nekobox.database.ProxyGroup
+import xyz.nekobyte.nekobox.database.SubscriptionBean
 import xyz.nekobyte.nekobox.fmt.toUniversalLink
 import xyz.nekobyte.nekobox.group.GroupUpdater
-import xyz.nekobyte.nekobox.ktx.EaseIn
-import xyz.nekobyte.nekobox.ktx.EaseOut
 import xyz.nekobyte.nekobox.ktx.Logs
 import xyz.nekobyte.nekobox.ktx.app
 import xyz.nekobyte.nekobox.ktx.launchCustomTab
@@ -99,12 +101,17 @@ import xyz.nekobyte.nekobox.ktx.runOnDefaultDispatcher
 import xyz.nekobyte.nekobox.ktx.showAllowingStateLoss
 import xyz.nekobyte.nekobox.ui.compose.BarButton
 import xyz.nekobyte.nekobox.ui.compose.ConfirmDialog
+import xyz.nekobyte.nekobox.ui.compose.DETAILS_IN
+import xyz.nekobyte.nekobox.ui.compose.DETAILS_OUT
 import xyz.nekobyte.nekobox.ui.compose.DialogButton
 import xyz.nekobyte.nekobox.ui.compose.HighlightCard
 import xyz.nekobyte.nekobox.ui.compose.ListReorder
+import xyz.nekobyte.nekobox.ui.compose.MARK_IN
+import xyz.nekobyte.nekobox.ui.compose.MARK_OUT
 import xyz.nekobyte.nekobox.ui.compose.NekoDialog
 import xyz.nekobyte.nekobox.ui.compose.NekoScaffold
 import xyz.nekobyte.nekobox.ui.compose.SwipeAway
+import xyz.nekobyte.nekobox.ui.compose.lastShown
 import xyz.nekobyte.nekobox.ui.compose.lifted
 import xyz.nekobyte.nekobox.ui.compose.rememberListReorder
 import xyz.nekobyte.nekobox.widget.SubscriptionQrDialog
@@ -718,9 +725,12 @@ fun GroupsList(padding: PaddingValues, ui: GroupsUi, list: LazyListState, onEven
     ) {
         itemsIndexed(ui.rows, { _, row -> row.group.id }, { _, _ -> GROUP }) { index, row ->
             val id = row.group.id
-            val hold = if (row.removable) Modifier.holdToDrag(id, reorder, { event(GroupsEvent.Select(id)) }) { event(GroupsEvent.MoveDone) } else Modifier
+            // Kept from one composition to the next, so a change elsewhere in the list leaves this card alone.
+            val hold = remember(id, row.removable, reorder) {
+                if (row.removable) Modifier.holdToDrag(id, reorder, { event(GroupsEvent.Select(id)) }) { event(GroupsEvent.MoveDone) } else Modifier
+            }
             val place = if (reorder.dragged == id) Modifier.lifted(reorder) else Modifier.animateItem()
-            GroupCard(index, row, ui, place.then(hold), onEvent)
+            GroupCard(row, ui.open == id, id in ui.selected, ui.selecting, ui.rows.getOrNull(index - 1)?.group?.id, ui.rows.getOrNull(index + 1)?.group?.id, place.then(hold), onEvent)
         }
     }
 }
@@ -759,29 +769,39 @@ private fun Modifier.holdToDrag(key: Long, reorder: ListReorder, onSelect: () ->
     }
 }
 
+/** What the provider of [subscription] reports, in the words its card shows. */
+private class ReportedWords(context: Context, subscription: SubscriptionBean?) {
+    private val now = System.currentTimeMillis()
+    private val quota = GroupWords.quota(subscription)
+    val left = quota?.daysLeft(now)
+    val used = quota?.let { q -> q.total?.let { ((q.used * 100) / it).toInt().coerceIn(if (q.used > 0) 1 else 0, 100) / 100f } }
+    val low = quota?.low(now) == true
+    val traffic = GroupWords.traffic(context, quota)
+    val ends = GroupWords.ends(context, quota, now)
+    val updated = subscription?.let { GroupWords.updated(context, it, now) }
+}
+
 /**
- * A group: its name, how many profiles, the quota as a small meter and the days left, and an update button; open, what
- * the provider reports and every action. A screen reader hears it whole, selects it with its long press, and moves or
- * removes it through actions where a finger drags or swipes it.
+ * A group: its name, how many profiles, the quota as a small meter and the days left, and an update button; [open], what
+ * the provider reports and every action. [picked], it is selected; [selecting], some group is. A screen reader hears it
+ * whole, selects it with its long press, and moves it to the place of the group [up] or [down] or removes it through
+ * actions where a finger drags or swipes it.
  */
 @Composable
-private fun GroupCard(index: Int, row: GroupRow, ui: GroupsUi, modifier: Modifier, onEvent: (GroupsEvent) -> Unit) {
+private fun GroupCard(row: GroupRow, open: Boolean, picked: Boolean, selecting: Boolean, up: Long?, down: Long?, modifier: Modifier, onEvent: (GroupsEvent) -> Unit) {
     val context = LocalContext.current
     val group = row.group
     val id = group.id
-    val open = ui.open == id
-    val picked = id in ui.selected
     val count = row.count.toInt()
     val profiles = pluralStringResource(R.plurals.group_profiles, count, count)
     val subscription = group.subscription.takeIf { group.type == GroupType.SUBSCRIPTION }
-    val now = remember(row) { System.currentTimeMillis() }
-    val quota = GroupWords.quota(subscription)
-    val left = quota?.daysLeft(now)
-    val used = quota?.let { q -> q.total?.let { ((q.used * 100) / it).toInt().coerceIn(if (q.used > 0) 1 else 0, 100) / 100f } }
-    val meterColor = if (quota?.low(now) == true) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary
-    val traffic = GroupWords.traffic(context, quota)
-    val updated = subscription?.let { GroupWords.updated(context, it, now) }
-    val facts = listOfNotNull(profiles, GroupWords.ends(context, quota, now), updated).joinToString(" · ")
+    // Dates and patterns, worked out once per row, and again in another language.
+    val words = remember(row, LocalConfiguration.current) { ReportedWords(context, subscription) }
+    val left = words.left
+    val used = words.used
+    val meterColor = if (words.low) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary
+    val traffic = words.traffic
+    val facts = listOfNotNull(profiles, words.ends, words.updated).joinToString(" · ")
     val announce = subscription?.announce?.takeIf { it.isNotBlank() }
     val secondary = MaterialTheme.colorScheme.onSurfaceVariant
 
@@ -790,13 +810,12 @@ private fun GroupCard(index: Int, row: GroupRow, ui: GroupsUi, modifier: Modifie
         profiles,
         traffic,
         left?.let { days -> pluralStringResource(R.plurals.group_days_left, days.coerceAtLeast(0), days.coerceAtLeast(0)) },
-        updated,
+        words.updated,
     ).joinToString(". ")
     val state = stringResource(if (open) R.string.group_expanded else R.string.group_collapsed)
-    val selecting = ui.selecting && row.removable
     val tapLabel = stringResource(
         when {
-            selecting -> if (picked) R.string.group_deselect else R.string.group_select
+            selecting && row.removable -> if (picked) R.string.group_deselect else R.string.group_select
             open -> R.string.group_hide_details
             else -> R.string.group_show_details
         },
@@ -806,16 +825,16 @@ private fun GroupCard(index: Int, row: GroupRow, ui: GroupsUi, modifier: Modifie
     val moveDown = stringResource(R.string.move_down)
     val remove = stringResource(R.string.delete)
     val actions = if (row.removable) {
-        fun moveTo(label: String, neighbor: GroupRow?) = neighbor?.let {
+        fun moveTo(label: String, neighbor: Long?) = neighbor?.let {
             CustomAccessibilityAction(label) {
-                onEvent(GroupsEvent.Move(id, it.group.id))
+                onEvent(GroupsEvent.Move(id, it))
                 onEvent(GroupsEvent.MoveDone)
                 true
             }
         }
         listOfNotNull(
-            moveTo(moveUp, ui.rows.getOrNull(index - 1)),
-            moveTo(moveDown, ui.rows.getOrNull(index + 1)),
+            moveTo(moveUp, up),
+            moveTo(moveDown, down),
             CustomAccessibilityAction(remove) {
                 onEvent(GroupsEvent.Remove(id))
                 true
@@ -833,7 +852,7 @@ private fun GroupCard(index: Int, row: GroupRow, ui: GroupsUi, modifier: Modifie
                 selected = picked
                 customActions = actions
                 // Holding the row selects it; screen readers get that as its long press.
-                if (row.removable && !ui.selecting) {
+                if (row.removable && !selecting) {
                     onLongClick(selectLabel) {
                         onEvent(GroupsEvent.Select(id))
                         true
@@ -845,11 +864,6 @@ private fun GroupCard(index: Int, row: GroupRow, ui: GroupsUi, modifier: Modifie
             onClickLabel = tapLabel,
         ) {
             Column {
-                // The update under way: a bar along the top, real progress when the updater knows it.
-                if (row.updating) {
-                    val bar = Modifier.fillMaxWidth().testTag(GROUP_UPDATE_PROGRESS)
-                    row.progress?.let { LinearProgressIndicator({ it }, bar) } ?: LinearProgressIndicator(bar)
-                }
                 Row(Modifier.fillMaxWidth().heightIn(min = 56.dp).padding(start = 12.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                     Icon(
                         painterResource(
@@ -872,8 +886,10 @@ private fun GroupCard(index: Int, row: GroupRow, ui: GroupsUi, modifier: Modifie
                     )
                     Text(count.toString(), Modifier.padding(start = 8.dp).testTag(GROUP_COUNT).clearAndSetSemantics {}, secondary, style = MaterialTheme.typography.bodyMedium)
                     // The quota: a small meter in the row, the full bar when it opens.
-                    if (used != null && !open) {
-                        Meter(used, meterColor, Modifier.padding(start = 10.dp).width(36.dp).height(4.dp).testTag(GROUP_METER))
+                    if (used != null) {
+                        AnimatedVisibility(!open, enter = METER_IN, exit = METER_OUT) {
+                            Meter(used, meterColor, Modifier.padding(start = 10.dp).width(36.dp).height(4.dp).testTag(GROUP_METER))
+                        }
                     }
                     left?.let { days ->
                         Text(
@@ -896,6 +912,26 @@ private fun GroupCard(index: Int, row: GroupRow, ui: GroupsUi, modifier: Modifie
                 }
                 AnimatedVisibility(open, enter = DETAILS_IN, exit = DETAILS_OUT) { Details(row, used, meterColor, traffic, facts, announce, onEvent) }
             }
+            UpdateBar(row)
+        }
+    }
+}
+
+/**
+ * The update of [row] under way: a bar over the card's top edge, which takes no room, with real progress when the updater
+ * knows it. It leaves as it last was.
+ */
+@Composable
+private fun UpdateBar(row: GroupRow) {
+    val shown = lastShown(row.takeIf { it.updating })
+    AnimatedVisibility(row.updating, enter = MARK_IN, exit = MARK_OUT) {
+        val bar = Modifier.fillMaxWidth().testTag(GROUP_UPDATE_PROGRESS)
+        val progress = shown?.progress
+        if (progress == null) {
+            LinearProgressIndicator(bar)
+        } else {
+            val reached = animateFloatAsState(progress, tween(FILL, easing = EaseOutExpo), label = "progress")
+            LinearProgressIndicator({ reached.value }, bar)
         }
     }
 }
@@ -996,9 +1032,9 @@ private fun Meter(fraction: Float, color: Color, modifier: Modifier) {
 private const val GROUP = "group"
 private const val FILL = 200
 
-// Keep the facts against the header while the actions below them come into view.
-private val DETAILS_IN = expandVertically(tween(250) { EaseOut.getInterpolation(it) }, Alignment.Top) + fadeIn(tween(FILL, 50) { EaseOut.getInterpolation(it) })
-private val DETAILS_OUT = shrinkVertically(tween(250) { EaseIn.getInterpolation(it) }, Alignment.Top) + fadeOut(tween(100) { EaseIn.getInterpolation(it) })
+// The small meter gives its room to the name as the row opens, and takes it back.
+private val METER_IN = expandHorizontally(tween(250, easing = EaseOutExpo)) + fadeIn(tween(FILL, 50, EaseOutExpo))
+private val METER_OUT = shrinkHorizontally(tween(250, easing = EaseInExpo)) + fadeOut(tween(100, easing = EaseInExpo))
 
 /** Test tags of the Groups screen. */
 const val GROUP_LIST = "group_list"

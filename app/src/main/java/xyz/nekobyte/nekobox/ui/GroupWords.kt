@@ -8,6 +8,10 @@ import xyz.nekobyte.nekobox.utils.toBytesString
 
 /** What providers report about subscriptions, in the words the group list and editor share. */
 object GroupWords {
+    private val UPLOAD = Regex("upload=([0-9]+)")
+    private val DOWNLOAD = Regex("download=([0-9]+)")
+    private val TOTAL = Regex("total=([0-9]+)")
+
     /** Bytes used, the total when the provider sets one, and when the subscription ends, in milliseconds. */
     class Quota(val used: Long, val total: Long?, val ends: Long?) {
         /** Whether little is left: a tenth of the traffic, or three days. */
@@ -21,9 +25,9 @@ object GroupWords {
         subscription ?: return null
         val ends = subscription.expiry()?.times(1000)
         val info = subscription.subscriptionUserinfo.orEmpty()
-        fun field(name: String) = Regex("$name=([0-9]+)").find(info)?.groupValues?.get(1)?.toLongOrNull() ?: 0
-        val used = field("upload") + field("download")
-        val total = field("total")
+        fun field(pattern: Regex) = pattern.find(info)?.groupValues?.get(1)?.toLongOrNull() ?: 0
+        val used = field(UPLOAD) + field(DOWNLOAD)
+        val total = field(TOTAL)
         if (used <= 0 && total <= 0 && ends == null) return null
         return Quota(used, total.takeIf { it > 0 }, ends)
     }

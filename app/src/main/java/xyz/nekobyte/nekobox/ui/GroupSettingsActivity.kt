@@ -9,6 +9,7 @@ import androidx.activity.addCallback
 import androidx.activity.result.ActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AlertDialog
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -73,6 +74,8 @@ import xyz.nekobyte.nekobox.ktx.readableMessage
 import xyz.nekobyte.nekobox.ktx.runOnDefaultDispatcher
 import xyz.nekobyte.nekobox.ktx.showAllowingStateLoss
 import xyz.nekobyte.nekobox.ui.compose.BarButton
+import xyz.nekobyte.nekobox.ui.compose.DETAILS_IN
+import xyz.nekobyte.nekobox.ui.compose.DETAILS_OUT
 import xyz.nekobyte.nekobox.ui.compose.EditorChips
 import xyz.nekobyte.nekobox.ui.compose.EditorField
 import xyz.nekobyte.nekobox.ui.compose.EditorForm
@@ -342,6 +345,7 @@ class GroupSettingsActivity : ThemedActivity() {
                             BarButton(R.drawable.ic_check, stringResource(R.string.apply), { settled(::save) }, glass = glass)
                         }
                     },
+                    loaded = shown != null,
                 ) { shown?.let { Form(it) } }
             }
         }
@@ -471,44 +475,48 @@ class GroupSettingsActivity : ThemedActivity() {
             { (it == 0) == draft.subscription },
             { edit { copy(type = if (it == 0) GroupType.SUBSCRIPTION else GroupType.BASIC) } },
         )
-        if (draft.subscription) {
-            // A line break never belongs in a link and blocks saving; a cleartext link is allowed, and the help line
-            // says what it risks.
-            EditorField(
-                draft.link,
-                {
-                    linkError = null
-                    edit { copy(link = it) }
-                },
-                stringResource(R.string.group_editor_link),
-                Modifier.testTag(GROUP_EDITOR_LINK),
-                helper = stringResource(if (draft.link.startsWith("http://", ignoreCase = true)) R.string.cleartext_http_warning else R.string.group_editor_link_help),
-                error = if ("\n" in draft.link) stringResource(R.string.group_editor_link_line) else linkError,
-                multiline = true,
-                keyboardType = KeyboardType.Uri,
-                clearable = true,
-            )
-            EditorSwitch(stringResource(R.string.group_editor_auto_update), draft.autoUpdate, { on -> edit { copy(autoUpdate = on) } })
-            if (draft.autoUpdate) {
-                EditorChips(
-                    INTERVALS.map { GroupWords.interval(context, it) },
-                    { draft.interval.toIntOrNull() == INTERVALS[it] },
-                    { index ->
-                        intervalError = null
-                        edit { withInterval(INTERVALS[index].toString()) }
-                    },
-                )
+        AnimatedVisibility(draft.subscription, enter = DETAILS_IN, exit = DETAILS_OUT) {
+            Column {
+                // A line break never belongs in a link and blocks saving; a cleartext link is allowed, and the help line
+                // says what it risks.
                 EditorField(
-                    draft.interval,
+                    draft.link,
                     {
-                        intervalError = null
-                        edit { withInterval(it) }
+                        linkError = null
+                        edit { copy(link = it) }
                     },
-                    stringResource(R.string.group_editor_interval),
-                    helper = stringResource(R.string.group_editor_interval_help),
-                    error = intervalError,
-                    keyboardType = KeyboardType.Number,
+                    stringResource(R.string.group_editor_link),
+                    Modifier.testTag(GROUP_EDITOR_LINK),
+                    helper = stringResource(if (draft.link.startsWith("http://", ignoreCase = true)) R.string.cleartext_http_warning else R.string.group_editor_link_help),
+                    error = if ("\n" in draft.link) stringResource(R.string.group_editor_link_line) else linkError,
+                    multiline = true,
+                    keyboardType = KeyboardType.Uri,
+                    clearable = true,
                 )
+                EditorSwitch(stringResource(R.string.group_editor_auto_update), draft.autoUpdate, { on -> edit { copy(autoUpdate = on) } })
+                AnimatedVisibility(draft.autoUpdate, enter = DETAILS_IN, exit = DETAILS_OUT) {
+                    Column {
+                        EditorChips(
+                            INTERVALS.map { GroupWords.interval(context, it) },
+                            { draft.interval.toIntOrNull() == INTERVALS[it] },
+                            { index ->
+                                intervalError = null
+                                edit { withInterval(INTERVALS[index].toString()) }
+                            },
+                        )
+                        EditorField(
+                            draft.interval,
+                            {
+                                intervalError = null
+                                edit { withInterval(it) }
+                            },
+                            stringResource(R.string.group_editor_interval),
+                            helper = stringResource(R.string.group_editor_interval_help),
+                            error = intervalError,
+                            keyboardType = KeyboardType.Number,
+                        )
+                    }
+                }
             }
         }
 
@@ -525,7 +533,7 @@ class GroupSettingsActivity : ThemedActivity() {
             EditorNote(stringResource(R.string.auto_select_sum))
             Chain(R.string.group_editor_first, draft.frontProxy, front = true)
             Chain(R.string.group_editor_last, draft.landingProxy, front = false)
-            if (draft.subscription) SubscriptionDetails(draft)
+            AnimatedVisibility(draft.subscription, enter = DETAILS_IN, exit = DETAILS_OUT) { Column { SubscriptionDetails(draft) } }
         }
     }
 
@@ -658,7 +666,7 @@ class GroupSettingsActivity : ThemedActivity() {
             { filters[it] == draft.filterMode || (it == 0 && draft.filterMode !in filters) },
             { edit { copy(filterMode = filters[it]) } },
         )
-        if (draft.filterMode != SubscriptionFilterMode.DISABLED) {
+        AnimatedVisibility(draft.filterMode != SubscriptionFilterMode.DISABLED, enter = DETAILS_IN, exit = DETAILS_OUT) {
             EditorField(draft.filterRegex, { edit { copy(filterRegex = it) } }, stringResource(R.string.filter_regex))
         }
         EditorField(

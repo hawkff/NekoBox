@@ -12,7 +12,10 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
@@ -46,7 +49,12 @@ class NebulaFragment : ComposeToolbarFragment() {
         val store = DataStore.configurationStore
         val enabled by remember { store.flow(Key.NEBULA_ENABLED) { DataStore.nebulaEnabled } }.collectAsState(DataStore.nebulaEnabled)
         val config by remember { store.flow(Key.NEBULA_CONFIG) { DataStore.nebulaConfig } }.collectAsState(DataStore.nebulaConfig)
-        val info = remember(config) { config.takeIf { it.isNotBlank() }?.let { runCatching { read(it) }.getOrNull() } }
+        // Reading a config checks its certificates, off the main thread; until the first is read, the screen says nothing of it.
+        var reading by remember { mutableStateOf(config.isNotBlank()) }
+        val info by produceState<NebulaInfo?>(null, config) {
+            value = withContext(Dispatchers.Default) { config.takeIf { it.isNotBlank() }?.let { runCatching { read(it) }.getOrNull() } }
+            reading = false
+        }
         NebulaScreen(
             padding,
             enabled,
@@ -57,6 +65,7 @@ class NebulaFragment : ComposeToolbarFragment() {
             },
             // YAML has no registered type; the picker shows every file.
             onPickConfig = { import.launch(arrayOf("*/*")) },
+            reading = reading,
         )
     }
 
@@ -102,10 +111,10 @@ data class NebulaInfo(val name: String, val address: String, val expires: Long, 
 
 /**
  * The Nebula screen: whether to join, the config ([info], null when there is none or it does not read; tapping picks a
- * file) and the networks it reaches.
+ * file) and the networks it reaches. While a stored config is still [reading], its line is empty.
  */
 @Composable
-fun NebulaScreen(padding: PaddingValues, enabled: Boolean, info: NebulaInfo?, onEnabled: (Boolean) -> Unit, onPickConfig: () -> Unit) {
+fun NebulaScreen(padding: PaddingValues, enabled: Boolean, info: NebulaInfo?, onEnabled: (Boolean) -> Unit, onPickConfig: () -> Unit, reading: Boolean = false) {
     Column(Modifier.fillMaxSize().testTag(NEBULA_PAGE).verticalScroll(rememberScrollState()).padding(padding)) {
         SwitchRow(
             stringResource(R.string.nebula_enabled),
@@ -121,9 +130,9 @@ fun NebulaScreen(padding: PaddingValues, enabled: Boolean, info: NebulaInfo?, on
                 if (it.expires < System.currentTimeMillis()) R.string.nebula_config_expired else R.string.nebula_config_summary,
                 it.name,
                 it.address,
-                DateFormat.getDateInstance().format(Date(it.expires)),
+                remember(it.expires) { DateFormat.getDateInstance().format(Date(it.expires)) },
             )
-        } ?: stringResource(R.string.nebula_config_none)
+        } ?: if (reading) "" else stringResource(R.string.nebula_config_none)
         SettingRow(stringResource(R.string.nebula_config), summary, null, onPickConfig)
         if (info != null) SettingRow(stringResource(R.string.nebula_networks), info.networks.joinToString(", "), null, null)
     }
