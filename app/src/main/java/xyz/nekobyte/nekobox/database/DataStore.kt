@@ -532,56 +532,10 @@ object DataStore : OnPreferenceDataStoreChangeListener {
     var dirty by profileCacheStore.boolean(Key.PROFILE_DIRTY)
     var editingId by profileCacheStore.long(Key.PROFILE_ID)
     var editingGroup by profileCacheStore.long(Key.PROFILE_GROUP)
-    var profileName by profileCacheStore.string(Key.PROFILE_NAME)
-    var serverAddress by profileCacheStore.string(Key.SERVER_ADDRESS)
-    var serverPort by profileCacheStore.stringToInt(Key.SERVER_PORT)
-    var serverPorts by profileCacheStore.string("serverPorts")
-    var serverUsername by profileCacheStore.string(Key.SERVER_USERNAME)
-    var serverPassword by profileCacheStore.string(Key.SERVER_PASSWORD)
-    var serverPassword1 by profileCacheStore.string(Key.SERVER_PASSWORD1)
-    var serverMethod by profileCacheStore.string(Key.SERVER_METHOD)
-
-    var serverProtocol by profileCacheStore.string(Key.SERVER_PROTOCOL)
-    var serverObfs by profileCacheStore.string(Key.SERVER_OBFS)
-    var serverProtocolParam by profileCacheStore.string(Key.SERVER_PROTOCOL_PARAM)
-    var serverObfsParam by profileCacheStore.string(Key.SERVER_OBFS_PARAM)
-
-    var serverSNI by profileCacheStore.string(Key.SERVER_SNI)
-    var serverALPN by profileCacheStore.string(Key.SERVER_ALPN)
-    var serverCertificates by profileCacheStore.string(Key.SERVER_CERTIFICATES)
-    var serverMTU by profileCacheStore.stringToInt(Key.SERVER_MTU)
-    var serverHeaders by profileCacheStore.string(Key.SERVER_HEADERS)
-    var serverAllowInsecure by profileCacheStore.boolean(Key.SERVER_ALLOW_INSECURE)
-
-    var serverAuthType by profileCacheStore.stringToInt(Key.SERVER_AUTH_TYPE)
-    var serverUploadSpeed by profileCacheStore.stringToInt(Key.SERVER_UPLOAD_SPEED)
-    var serverDownloadSpeed by profileCacheStore.stringToInt(Key.SERVER_DOWNLOAD_SPEED)
-    var serverHopInterval by profileCacheStore.stringToInt(Key.SERVER_HOP_INTERVAL) { 10 }
-
-    var serverHy2ObfsType by profileCacheStore.stringToInt(Key.SERVER_HY2_OBFS_TYPE)
-    var serverHy2GeckoMinPacket by profileCacheStore.stringToInt(Key.SERVER_HY2_GECKO_MIN_PACKET) { 512 }
-    var serverHy2GeckoMaxPacket by profileCacheStore.stringToInt(Key.SERVER_HY2_GECKO_MAX_PACKET) { 1200 }
-    var serverHy2EchEnabled by profileCacheStore.boolean(Key.SERVER_HY2_ECH_ENABLED)
-    var serverHy2EchConfig by profileCacheStore.string(Key.SERVER_HY2_ECH_CONFIG)
-
-    var protocolVersion by profileCacheStore.stringToInt(Key.PROTOCOL_VERSION) { 2 } // default is SOCKS5
-
-    var serverProtocolInt by profileCacheStore.stringToInt(Key.SERVER_PROTOCOL)
-    var serverPrivateKey by profileCacheStore.string(Key.SERVER_PRIVATE_KEY)
-    var serverInsecureConcurrency by profileCacheStore.stringToInt(Key.SERVER_INSECURE_CONCURRENCY)
-
-    var serverUDPRelayMode by profileCacheStore.string(Key.SERVER_UDP_RELAY_MODE)
-    var serverCongestionController by profileCacheStore.string(Key.SERVER_CONGESTION_CONTROLLER)
-    var serverDisableSNI by profileCacheStore.boolean(Key.SERVER_DISABLE_SNI)
-    var serverReduceRTT by profileCacheStore.boolean(Key.SERVER_REDUCE_RTT)
-
-    var serverUserId by profileCacheStore.string(Key.SERVER_USER_ID)
-    var serverPinnedCertChainSha256 by profileCacheStore.string(Key.SERVER_PINNED_CERT_CHAIN_SHA256)
 
     var routePackages by profileCacheStore.string(Key.ROUTE_PACKAGES)
 
     var serverConfig by profileCacheStore.string(Key.SERVER_CONFIG)
-    var serverCustom by profileCacheStore.string(Key.SERVER_CUSTOM)
     var serverCustomOutbound by profileCacheStore.string(Key.SERVER_CUSTOM_OUTBOUND)
 
     var subscriptionDeviceId by configurationStore.string(Key.SUBSCRIPTION_DEVICE_ID)
