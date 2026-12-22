@@ -26,7 +26,7 @@ class ProxyPortTest {
     @Before
     fun setUp() = ConfigBuilderTestEnv.reset()
 
-    private fun taken() = ServerSocket(0, 1, InetAddress.getByName(LOCALHOST))
+    private fun taken(address: String = LOCALHOST) = ServerSocket(0, 1, InetAddress.getByName(address))
 
     @Test
     fun aPortFreedDuringTheWait_letsTheCoreStart() = runBlocking {
@@ -35,15 +35,15 @@ class ProxyPortTest {
             delay(300)
             other.close()
         }
-        awaitProxyPort(LOCALHOST, other.localPort, timeoutMillis = 10_000)
+        awaitProxyPort(other.localPort, timeoutMillis = 10_000)
         assertTrue(other.isClosed)
     }
 
     @Test
     fun aPortThatStaysTaken_namesItselfAndItsSetting() = runBlocking {
-        taken().use { other ->
-            for (address in listOf(LOCALHOST, "0.0.0.0")) {
-                val failure = runCatching { awaitProxyPort(address, other.localPort, timeoutMillis = 200) }.exceptionOrNull()!!
+        for (address in listOf(LOCALHOST, "0.0.0.0")) {
+            taken(address).use { other ->
+                val failure = runCatching { awaitProxyPort(other.localPort, timeoutMillis = 200) }.exceptionOrNull()!!
                 assertEquals("Port ${other.localPort} is used by another app. Change it in Settings > Inbound > Proxy port.", failure.message)
                 assertEquals(FailureCategory.PORT_IN_USE, failureCategory(failure))
             }

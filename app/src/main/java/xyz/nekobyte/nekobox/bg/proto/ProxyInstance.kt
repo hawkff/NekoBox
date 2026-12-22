@@ -38,17 +38,18 @@ import java.net.InetSocketAddress
 import java.net.ServerSocket
 
 /**
- * Waits up to [timeoutMillis] until the proxy port [port] of [address] can be listened on: an app this VPN took over
+ * Waits up to [timeoutMillis] until the proxy port [port] can be listened on: an app this VPN took over
  * from, or this app's other service after a change of the service mode, may still be closing. One that stays taken
  * fails the start with the setting to change; another port would send the apps set to this one to whoever has it.
  */
-internal suspend fun awaitProxyPort(address: String, port: Int, timeoutMillis: Long = 3_000L) = withContext(Dispatchers.IO) {
+internal suspend fun awaitProxyPort(port: Int, timeoutMillis: Long = 3_000L) = withContext(Dispatchers.IO) {
     val deadline = System.nanoTime() + timeoutMillis * 1_000_000
     while (true) {
         try {
+            // On loopback only, which a listener on all addresses holds too: a profile may narrow where the core listens.
             ServerSocket().use {
                 it.reuseAddress = true
-                it.bind(InetSocketAddress(address, port))
+                it.bind(InetSocketAddress(LOCALHOST, port))
             }
             break
         } catch (e: BindException) {
@@ -163,7 +164,7 @@ class ProxyInstance(profile: ProxyEntity, var service: BaseService.Interface? = 
         // races the routing of others.
         if (service != null) box.setV2rayStats(statsTags(config).joinToString("\n"))
         val port = DataStore.mixedPort
-        if (config.localProxy?.port == port && !fullConfig) awaitProxyPort(if (DataStore.allowAccess) "0.0.0.0" else LOCALHOST, port)
+        if (config.localProxy?.port == port && !fullConfig) awaitProxyPort(port)
         super.launch() // start box
         // Without it the service reports no local port, and the app's own requests go out without the proxy.
         holdsPort = config.localProxy?.let { local -> box.holdPort(local.port).also { if (!it) Logs.w("No listener of this start was found on local port ${local.port}") } } == true
