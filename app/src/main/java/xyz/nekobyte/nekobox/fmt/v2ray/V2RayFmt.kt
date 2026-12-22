@@ -21,6 +21,7 @@ import xyz.nekobyte.nekobox.fmt.validEchName
 import xyz.nekobyte.nekobox.group.UnsupportedEntryException
 import xyz.nekobyte.nekobox.ktx.*
 import xyz.nekobyte.nekobox.utils.NGUtil
+import xyz.nekobyte.nekobox.utils.Util
 import xyz.nekobyte.nekobox.utils.listByLineOrComma
 import java.net.URI
 import java.net.URISyntaxException
@@ -873,7 +874,7 @@ fun VMessBean.toV2rayN(): String {
             vcn = bean.verifyPeerCertByName!!.ifBlank { null }
         }
     }.let {
-        NGUtil.encode(Gson().toJson(it))
+        Util.b64EncodeOneLine(Gson().toJson(it).toByteArray())
     }
 }
 

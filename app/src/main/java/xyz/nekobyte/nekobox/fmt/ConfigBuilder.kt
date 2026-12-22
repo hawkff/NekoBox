@@ -247,6 +247,12 @@ internal fun RuleEntity.appUids(packageUids: Map<String, Int>): List<Int> = pack
     packageUids[it]?.takeIf { uid -> uid >= 1000 }
 }.toHashSet().filterNotNull()
 
+/** The `from:to` ranges and the single ports of a rule; an entry that is neither is dropped. */
+private fun splitPorts(entries: String): Pair<List<String>, List<Int>> {
+    val (ranges, ports) = entries.listByLineOrComma().partition { it.contains(":") }
+    return ranges to ports.mapNotNull { it.toIntOrNull() }
+}
+
 /**
  * Sets the match conditions of a user [rule] for its app [uids], custom JSON included, as profile configs and the
  * standalone full local tunnel both route them. Adds the rule sets it names to [ruleSets] and returns the tags of the
@@ -269,26 +275,14 @@ internal fun Rule_DefaultOptions.matchUserRule(rule: RuleEntity, uids: List<Int>
         rule_set = combinedRuleSets.takeIf { it.isNotEmpty() }
     }
     if (rule.port.isNotBlank()) {
-        val ports = mutableListOf<Int>().also { port = it }
-        val ranges = mutableListOf<String>().also { port_range = it }
-        rule.port.listByLineOrComma().forEach {
-            if (it.contains(":")) {
-                ranges.add(it)
-            } else {
-                it.toIntOrNull()?.let { value -> ports.add(value) }
-            }
-        }
+        val (ranges, ports) = splitPorts(rule.port)
+        port = ports
+        port_range = ranges
     }
     if (rule.sourcePort.isNotBlank()) {
-        val ports = mutableListOf<Int>().also { source_port = it }
-        val ranges = mutableListOf<String>().also { source_port_range = it }
-        rule.sourcePort.listByLineOrComma().forEach {
-            if (it.contains(":")) {
-                ranges.add(it)
-            } else {
-                it.toIntOrNull()?.let { value -> ports.add(value) }
-            }
-        }
+        val (ranges, ports) = splitPorts(rule.sourcePort)
+        source_port = ports
+        source_port_range = ranges
     }
     if (rule.network.isNotBlank()) {
         network = listOf(rule.network)
