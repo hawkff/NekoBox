@@ -43,7 +43,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.layout
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
@@ -131,12 +133,16 @@ fun Reveal(order: Int, content: @Composable () -> Unit) {
 
 /** The cat of the network checks, in [pose]; TalkBack passes it by, as the button says the same in words. */
 @Composable
-fun CheckCatView(pose: CheckCat.Pose) {
+fun CheckCatView(pose: CheckCat.Pose, modifier: Modifier = Modifier.padding(bottom = 8.dp)) {
+    var showing by remember { mutableStateOf(true) }
     AndroidView(
         { CheckCat(it).apply { importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO } },
         // Its own layer: the cat redraws while it moves, and only the cat needs drawing again, not the page.
-        Modifier.padding(bottom = 8.dp).fillMaxWidth().height(120.dp).graphicsLayer(),
-    ) { it.pose = pose }
+        modifier.fillMaxWidth().height(120.dp).onGloballyPositioned { showing = !it.boundsInWindow().isEmpty }.graphicsLayer(),
+    ) {
+        it.pose = pose
+        it.showing = showing
+    }
 }
 
 /**

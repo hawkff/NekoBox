@@ -261,16 +261,16 @@ fun Modifier.glassContent(host: GlassHost?, reach: Dp): Modifier {
 
 /**
  * The scroll edge band below the top bar: the content passing under it frosts (live) and fades into the canvas, so
- * the bar's text reads over anything. Solid down to [solid], then fading out over the rest of the height. Live, the
- * band is one layer that also draws the frost of the panes inside it whose host is [host] ([GlassHost.withBandPanes]).
+ * the bar's text reads over anything. Solid but for its last [fade], where it fades out. Live, the band is one layer that
+ * also draws the frost of the panes inside it whose host is [host] ([GlassHost.withBandPanes]).
  */
-fun Modifier.glassBand(host: GlassHost, solid: Dp, bottom: Boolean = false): Modifier {
+fun Modifier.glassBand(host: GlassHost, fade: Dp, bottom: Boolean = false): Modifier {
     // From the band's screen edge: the top for a top band, the bottom for one at the bottom ([bottom]).
     fun gradient(vararg stops: Pair<Float, Color>) = if (bottom) Brush.verticalGradient(*stops.map { (at, color) -> 1f - at to color }.reversed().toTypedArray()) else Brush.verticalGradient(*stops)
     val frost = host.frost
     if (frost == null || Build.VERSION.SDK_INT < 33) {
         return drawBehind {
-            val end = solid.toPx() / size.height
+            val end = 1f - fade.toPx() / size.height
             drawRect(gradient(0f to host.canvas.copy(alpha = SHARP_BAND_EDGE), end to host.canvas.copy(alpha = SHARP_BAND_SOLID), 1f to Color.Transparent))
         }
     }
@@ -280,7 +280,7 @@ fun Modifier.glassBand(host: GlassHost, solid: Dp, bottom: Boolean = false): Mod
         val end = solidPx / size.height
         drawRect(gradient(0f to host.canvas.copy(alpha = edge), end to host.canvas.copy(alpha = inner), 1f to host.canvas.copy(alpha = inner)))
     }
-    return this then GlassBandElement(frost, host.band, tint, solid, bottom, host.bezel, host.refraction)
+    return this then GlassBandElement(frost, host.band, tint, fade, bottom, host.bezel, host.refraction)
 }
 
 /**
@@ -303,7 +303,7 @@ private data class GlassBandElement(
     // The canvas over the frost, drawn as paint, not by the shader: the system's dark override for light themes
     // ("Make more apps dark") recolors paint but not a shader's own colors.
     val tint: DrawScope.(solid: Float) -> Unit,
-    val solid: Dp,
+    val fade: Dp,
     val bottom: Boolean,
     val bezel: Dp,
     val refraction: Dp,
@@ -369,7 +369,7 @@ private class GlassBandNode(private var band: GlassBandElement) :
         val at = coordinates?.takeIf { it.isAttached }
         if (layer != null && at != null && size.width >= 1f && size.height >= 1f) {
             val count = placePanes(at)
-            val solid = band.solid.toPx()
+            val solid = size.height - band.fade.toPx()
             floatArrayOf(size.width, size.height, solid, if (band.bottom) 1f else 0f, count.toFloat()).copyInto(uniforms)
             boxes.copyInto(uniforms, PANES_AT)
             radii.copyInto(uniforms, PANES_AT + boxes.size)

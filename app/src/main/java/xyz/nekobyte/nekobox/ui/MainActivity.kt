@@ -16,6 +16,14 @@ import android.view.View
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
 import androidx.appcompat.app.AlertDialog
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.EaseInExpo
+import androidx.compose.animation.core.EaseOutExpo
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.DrawerState
@@ -952,7 +960,12 @@ class MainActivity :
         bar.consumeWindowInsets = false
         bar.setContent {
             NekoTheme {
-                if (rememberApplyOffered()) {
+                // It slides and fades at its full height, so lists and messages make room for it once each way.
+                AnimatedVisibility(
+                    rememberApplyOffered(),
+                    enter = slideInVertically(tween(250, easing = EaseOutExpo)) { it } + fadeIn(tween(200, easing = EaseOutExpo)),
+                    exit = slideOutVertically(tween(150, easing = EaseInExpo)) { it } + fadeOut(tween(150, easing = EaseInExpo)),
+                ) {
                     ApplyReloadBar(Modifier.testTag(HOME_APPLY_BAR)) {
                         if (!isFinishing && !isDestroyed) snackbar(getString(R.string.service_failed)).show()
                     }

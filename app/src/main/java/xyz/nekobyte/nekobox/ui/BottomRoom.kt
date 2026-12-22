@@ -41,14 +41,13 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Rect
-import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.Outline
 import androidx.compose.ui.graphics.Path
-import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.PointerIcon
 import androidx.compose.ui.input.pointer.pointerHoverIcon
@@ -56,7 +55,6 @@ import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
@@ -73,9 +71,7 @@ import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.Constraints
-import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
-import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
@@ -284,16 +280,17 @@ internal fun BottomRoom(room: BottomRoomState, glass: GlassHost?, onConnect: () 
         tween(if (room.statsDismissed) 400 else 500, easing = EMPHASIZED),
         label = "stats",
     )
-    val orbScale by animateFloatAsState(if (room.orbShown) 1f else 0f, tween(if (room.orbShown) 200 else 150), label = "orb")
-    val slide by remember { derivedStateOf { barHeight * (1f - barFraction * orbScale) } }
+    // Read as the button and the bar are placed and drawn, never here: a scroll moves it twice.
+    val orbScale = animateFloatAsState(if (room.orbShown) 1f else 0f, tween(if (room.orbShown) 200 else 150), label = "orb")
+    val slide by remember { derivedStateOf { barHeight * (1f - barFraction * orbScale.value) } }
     // Slid away whole, the bar is not drawn, and the button does not show it: off screen, its glass would still be
     // rendered on every frame that moves the frost.
     val statsAway by remember { derivedStateOf { slide >= barHeight } }
     val export = if (glass?.live == true) rememberGlassExport() else null
     Layout(
         {
-            StatsBar(room, glass, export, nav, cradle = orbScale, Modifier.onSizeChanged { barHeight = it.height }.drawWithContent { if (!statsAway) drawContent() })
-            Orb(room, glass, export.takeUnless { statsAway }, orbScale, onConnect)
+            StatsBar(room, glass, export, nav, cradle = { orbScale.value }, Modifier.onSizeChanged { barHeight = it.height }.drawWithContent { if (!statsAway) drawContent() })
+            Orb(room, glass, export.takeUnless { statsAway }, { orbScale.value }, onConnect)
         },
         modifier.fillMaxWidth(),
     ) { (bar, orb), constraints ->
@@ -309,7 +306,7 @@ internal fun BottomRoom(room: BottomRoomState, glass: GlassHost?, onConnect: () 
             orbPlaced.place((constraints.maxWidth - size) / 2, orbAt.roundToInt())
             // Told where they are as placed, in the frame that shows them there.
             val top = coordinates?.positionInRoot()?.y ?: return@layout
-            val orbVisible = orbScale > 0f
+            val orbVisible = orbScale.value > 0f
             val away = slide >= barPlaced.height
             glass?.frost?.bottomFrom = when {
                 orbVisible -> top + min(orbAt, rise + slide)
@@ -333,7 +330,7 @@ internal fun shownDockTop(bottom: Float, statsTop: Float, statsSlide: Float, orb
 }
 
 @Composable
-private fun StatsBar(room: BottomRoomState, glass: GlassHost?, export: GlassExport?, nav: Dp, cradle: Float, modifier: Modifier) {
+private fun StatsBar(room: BottomRoomState, glass: GlassHost?, export: GlassExport?, nav: Dp, cradle: () -> Float, modifier: Modifier) {
     val connected = room.state == BaseService.State.Connected && !DnsSettings.local
     val inset = CAPSULE_INSET
     val check = stringResource(R.string.connection_check)
@@ -350,18 +347,16 @@ private fun StatsBar(room: BottomRoomState, glass: GlassHost?, export: GlassExpo
 }
 
 @Composable
-private fun StatsBarContent(room: BottomRoomState, glass: GlassHost?, export: GlassExport?, nav: Dp, cradle: Float, inset: Dp, modifier: Modifier) {
+private fun StatsBarContent(room: BottomRoomState, glass: GlassHost?, export: GlassExport?, nav: Dp, cradle: () -> Float, inset: Dp, modifier: Modifier) {
     val context = LocalContext.current
     Box(modifier) {
         if (glass != null) {
-            var height by remember { mutableIntStateOf(0) }
-            val solid = with(LocalDensity.current) { height.toDp() } - inset
             // The screen fades out under the capsule, so its status reads over anything.
-            Box(Modifier.matchParentSize().onSizeChanged { height = it.height }.glassBand(glass, solid = solid, bottom = true))
+            Box(Modifier.matchParentSize().glassBand(glass, fade = inset, bottom = true))
             Box(Modifier.matchParentSize().padding(start = inset, top = inset, end = inset, bottom = nav + inset).glassPane(glass, RoundedCornerShape(inset * 2), export = export) { 0f })
         } else {
             val fill = remember(context) { Color(context.statsBarColor()) }
-            Box(Modifier.matchParentSize().background(fill, CradleShape(cradle)))
+            Box(Modifier.matchParentSize().drawBehind { drawPath(cradlePath(cradle()), fill) })
         }
         // With glass the words keep clear of the capsule's round ends.
         val side = BAR_PADDING + if (glass != null) inset * 2 else 0.dp
@@ -392,7 +387,7 @@ private fun StatsBarContent(room: BottomRoomState, glass: GlassHost?, export: Gl
 }
 
 @Composable
-private fun Orb(room: BottomRoomState, glass: GlassHost?, over: GlassExport?, scale: Float, onConnect: () -> Unit) {
+private fun Orb(room: BottomRoomState, glass: GlassHost?, over: GlassExport?, scale: () -> Float, onConnect: () -> Unit) {
     val context = LocalContext.current
     val interaction = remember { MutableInteractionSource() }
     val pressed by interaction.collectIsPressedAsState()
@@ -427,11 +422,11 @@ private fun Orb(room: BottomRoomState, glass: GlassHost?, over: GlassExport?, sc
             // Only the artwork shrinks to zero. A zero-scale layer can't map touches back to the button.
             Box(
                 Modifier.matchParentSize()
-                    .drawWithContent { if (scale > 0f) drawContent() }
+                    .drawWithContent { if (scale() > 0f) drawContent() }
                     .graphicsLayer {
-                        scaleX = scale
-                        scaleY = scale
-                        alpha = scale
+                        scaleX = scale()
+                        scaleY = scale()
+                        alpha = scale()
                     }
                     .then(plate)
                     .clip(CircleShape),
@@ -465,38 +460,28 @@ private fun Tooltip(text: String, modifier: Modifier = Modifier, enabled: Boolea
  * The stats bar's fill with the button's cradle cut into its top edge, as Material's BottomAppBar draws it for a round
  * button (BottomAppBarTopEdgeTreatment): [depth] 1 cuts it whole, 0 leaves the edge straight, as the button shrinks away.
  */
-private class CradleShape(private val depth: Float) : Shape {
-    override fun createOutline(size: Size, layoutDirection: LayoutDirection, density: Density): Outline {
-        val path = Path()
-        with(density) {
-            val radius = (ORB_SIZE.toPx() + 2 * CRADLE_MARGIN.toPx()) / 2
-            val corner = depth * CRADLE_CORNER.toPx()
-            val middle = size.width / 2
-            // The cradle's middle sits above the edge as far as the button's does, and sinks to a straight edge with it.
-            val offset = depth * CRADLE_OFFSET.toPx() + (1 - depth) * radius
-            path.moveTo(0f, 0f)
-            if (offset < radius) {
-                val between = radius + corner
-                val dy = offset + corner
-                val dx = sqrt(between * between - dy * dy)
-                val cornerArc = Math.toDegrees(atan(dx / dy).toDouble()).toFloat()
-                val cutoutArc = 90 - cornerArc
-                path.lineTo(middle - dx, 0f)
-                path.arcTo(Rect(middle - dx - corner, 0f, middle - dx + corner, 2 * corner), 270f, cornerArc, false)
-                path.arcTo(Rect(middle - radius, -radius - offset, middle + radius, radius - offset), 180 - cutoutArc, cutoutArc * 2 - 180, false)
-                path.arcTo(Rect(middle + dx - corner, 0f, middle + dx + corner, 2 * corner), 270 - cornerArc, cornerArc, false)
-            }
-            path.lineTo(size.width, 0f)
-            path.lineTo(size.width, size.height)
-            path.lineTo(0f, size.height)
-            path.close()
-        }
-        return Outline.Generic(path)
+private fun DrawScope.cradlePath(depth: Float) = Path().apply {
+    val radius = (ORB_SIZE.toPx() + 2 * CRADLE_MARGIN.toPx()) / 2
+    val corner = depth * CRADLE_CORNER.toPx()
+    val middle = size.width / 2
+    // The cradle's middle sits above the edge as far as the button's does, and sinks to a straight edge with it.
+    val offset = depth * CRADLE_OFFSET.toPx() + (1 - depth) * radius
+    moveTo(0f, 0f)
+    if (offset < radius) {
+        val between = radius + corner
+        val dy = offset + corner
+        val dx = sqrt(between * between - dy * dy)
+        val cornerArc = Math.toDegrees(atan(dx / dy).toDouble()).toFloat()
+        val cutoutArc = 90 - cornerArc
+        lineTo(middle - dx, 0f)
+        arcTo(Rect(middle - dx - corner, 0f, middle - dx + corner, 2 * corner), 270f, cornerArc, false)
+        arcTo(Rect(middle - radius, -radius - offset, middle + radius, radius - offset), 180 - cutoutArc, cutoutArc * 2 - 180, false)
+        arcTo(Rect(middle + dx - corner, 0f, middle + dx + corner, 2 * corner), 270 - cornerArc, cornerArc, false)
     }
-
-    override fun equals(other: Any?) = other is CradleShape && other.depth == depth
-
-    override fun hashCode() = depth.hashCode()
+    lineTo(size.width, 0f)
+    lineTo(size.width, size.height)
+    lineTo(0f, size.height)
+    close()
 }
 
 /** The View stats bar's fill: its style's tint, with the elevation overlay dark themes put on surfaces. */

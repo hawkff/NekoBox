@@ -77,7 +77,7 @@ class GlassBandDeviceTest {
                 val band = remember(glass) { glass.withBandPanes() }
                 Box(Modifier.size(200.dp, 300.dp).testTag(ROOT)) {
                     Box(Modifier.fillMaxSize().glassContent(glass, reach = 100.dp).background(CONTENT))
-                    Box(Modifier.fillMaxWidth().height(100.dp).glassBand(band, solid = 60.dp)) {
+                    Box(Modifier.fillMaxWidth().height(100.dp).glassBand(band, fade = 40.dp)) {
                         Box(Modifier.offset(20.dp, 6.dp).size(48.dp).glassPane(band, CircleShape) { 0f })
                     }
                 }
@@ -132,7 +132,7 @@ class GlassBandDeviceTest {
                             }
                         },
                     )
-                    Box(Modifier.fillMaxWidth().height(100.dp).glassBand(band, solid = 60.dp)) {
+                    Box(Modifier.fillMaxWidth().height(100.dp).glassBand(band, fade = 40.dp)) {
                         Box(Modifier.offset(20.dp, 6.dp).size(48.dp).glassPane(band, CircleShape) { press })
                     }
                 }

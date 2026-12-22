@@ -3,6 +3,8 @@ package xyz.nekobyte.nekobox.ui
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.ExitTransition
+import androidx.compose.animation.core.EaseInExpo
+import androidx.compose.animation.core.EaseOutExpo
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
@@ -52,11 +54,13 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -125,6 +129,13 @@ internal fun ProfileList(
         val request = page.scrollRequest ?: return@LaunchedEffect
         if (request.animate) grid.animateScrollToItem(request.index) else grid.scrollToItem(request.index)
     }
+    // The first rows are there at once; those that come later fade in.
+    var filled by remember(page) { mutableStateOf(false) }
+    LaunchedEffect(page, page.loaded) {
+        if (!page.loaded) return@LaunchedEffect
+        withFrameNanos {}
+        filled = true
+    }
     Box(Modifier.fillMaxSize()) {
         LazyVerticalGrid(
             GridCells.Fixed(if (twoColumns) 2 else 1),
@@ -138,15 +149,17 @@ internal fun ProfileList(
                 span = { _, row -> GridItemSpan(if (row is HeaderRow || (row as ProfileRow).line) maxLineSpan else 1) },
                 contentType = { _, row -> if (row is HeaderRow) HEADER else CARD },
             ) { index, row ->
+                val arrival = remember { ROW_IN.takeIf { filled } }
+                val glide = Modifier.animateItem(arrival, ROW_MOVE, ROW_OUT)
                 when (row) {
-                    is HeaderRow -> SectionHeader(row, proxies) { page.toggleSection(row) }
+                    is HeaderRow -> SectionHeader(row, proxies, glide) { page.toggleSection(row) }
 
                     is ProfileRow -> {
-                        val moves = if (row.draggable) moveActions(rows, index, page) else emptyList()
+                        val moves = if (row.draggable) moveActions(row, rows.getOrNull(index - 1), rows.getOrNull(index + 1), page) else emptyList()
                         val place = if (reorder.dragged == row.key) {
                             Modifier.lifted(reorder)
                         } else {
-                            Modifier.animateItem()
+                            glide
                         }
                         val hold = if (row.draggable) {
                             Modifier.pointerInput(row.key) {
@@ -237,21 +250,24 @@ private fun FastScroll(grid: LazyGridState, top: Dp, bottom: Dp) {
 
 private val THUMB_HEIGHT = 48.dp
 
-// Move up and Move down for screen readers, where a finger drags: the same move and drop.
+// Move up and Move down for screen readers, where a finger drags: the same move and drop. The list stays the same object
+// until a neighbor changes, or its card would be composed again with every change to the rows.
 @Composable
-private fun moveActions(rows: List<PageRow>, index: Int, page: ProfilePage): List<CustomAccessibilityAction> {
+private fun moveActions(row: ProfileRow, above: PageRow?, below: PageRow?, page: ProfilePage): List<CustomAccessibilityAction> {
     val up = stringResource(R.string.move_up)
     val down = stringResource(R.string.move_down)
-    val row = rows[index] as ProfileRow
-    fun moveTo(label: String, neighbor: PageRow?) = (neighbor as? ProfileRow)?.takeIf { it.draggable && it.sectionKey == row.sectionKey }?.let { other ->
-        CustomAccessibilityAction(label) {
+    fun place(neighbor: PageRow?) = (neighbor as? ProfileRow)?.takeIf { it.draggable && it.sectionKey == row.sectionKey }?.key
+    val higher = place(above)
+    val lower = place(below)
+    return remember(page, row.key, higher, lower, up, down) {
+        fun moveTo(label: String, other: Long) = CustomAccessibilityAction(label) {
             page.beginDrag()
-            val moved = page.move(row.key, other.key)
+            val moved = page.move(row.key, other)
             page.commitMove()
             moved
         }
+        listOfNotNull(higher?.let { moveTo(up, it) }, lower?.let { moveTo(down, it) })
     }
-    return listOfNotNull(moveTo(up, rows.getOrNull(index - 1)), moveTo(down, rows.getOrNull(index + 1)))
 }
 
 /**
@@ -259,7 +275,7 @@ private fun moveActions(rows: List<PageRow>, index: Int, page: ProfilePage): Lis
  * open, set in by its level, with what a check found: the best latency, and how many answered when some did not.
  */
 @Composable
-private fun SectionHeader(row: HeaderRow, proxies: Boolean, onToggle: () -> Unit) {
+private fun SectionHeader(row: HeaderRow, proxies: Boolean, modifier: Modifier, onToggle: () -> Unit) {
     val colors = MaterialTheme.colorScheme
     val secondary = colors.onSurfaceVariant
     val spoken = listOfNotNull(
@@ -278,8 +294,10 @@ private fun SectionHeader(row: HeaderRow, proxies: Boolean, onToggle: () -> Unit
     } else {
         Modifier.padding(start = 12.dp, top = 16.dp, end = 12.dp, bottom = 4.dp)
     }
+    // Down while folded, up while open.
+    val turn = animateFloatAsState(if (row.folded) 0f else 180f, tween(MOVE, easing = EaseOutExpo), label = "chevron")
     Row(
-        Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag(PROFILE_SECTION)
+        modifier.fillMaxWidth().heightIn(min = 48.dp).testTag(PROFILE_SECTION)
             .clickable(onClickLabel = label, onClick = onToggle)
             .semantics(mergeDescendants = true) {
                 heading()
@@ -305,7 +323,7 @@ private fun SectionHeader(row: HeaderRow, proxies: Boolean, onToggle: () -> Unit
             if (row.tree && row.answered == 0) colors.error else secondary,
             style = MaterialTheme.typography.labelLarge,
         )
-        Icon(painterResource(if (row.folded) R.drawable.ic_expand_more else R.drawable.ic_expand_less), null, Modifier.padding(start = 8.dp).size(24.dp), secondary)
+        Icon(painterResource(R.drawable.ic_expand_more), null, Modifier.padding(start = 8.dp).size(24.dp).graphicsLayer { rotationZ = turn.value }, secondary)
     }
 }
 
@@ -455,71 +473,64 @@ private fun RowButton(icon: Int, description: Int, shown: Boolean, enabled: Bool
 @Composable
 private fun ShareButton(row: ProfileRow, menuOf: (Long) -> RowMenu?, onEvent: (ProfileEvent) -> Unit) {
     if (!row.canShare) return Spacer(Modifier.size(48.dp))
-    var menu by remember { mutableStateOf<RowMenu?>(null) }
-    Box {
-        IconButton({ menu = menuOf(row.id) }) { Icon(painterResource(R.drawable.ic_share), stringResource(R.string.share)) }
-        menu?.let { ShareMenu(row.id, it, { menu = null }, onEvent) }
-    }
+    MenuButton(row.id, R.drawable.ic_share, R.string.share, Modifier, true, menuOf, onEvent)
 }
 
 // ⋮ and its menu; Share in it opens the Share menu in its place.
 @Composable
-private fun More(row: ProfileRow, menuOf: (Long) -> RowMenu?, onEvent: (ProfileEvent) -> Unit) {
+private fun More(row: ProfileRow, menuOf: (Long) -> RowMenu?, onEvent: (ProfileEvent) -> Unit) = MenuButton(row.id, R.drawable.ic_more_vert, R.string.more_options, Modifier.testTag(PROFILE_MORE), false, menuOf, onEvent)
+
+// A button and its menu, which starts at Share with [share].
+@Composable
+private fun MenuButton(id: Long, icon: Int, description: Int, modifier: Modifier, share: Boolean, menuOf: (Long) -> RowMenu?, onEvent: (ProfileEvent) -> Unit) {
+    var open by remember { mutableStateOf(false) }
     var menu by remember { mutableStateOf<RowMenu?>(null) }
-    var sharing by remember { mutableStateOf(false) }
+    var sharing by remember { mutableStateOf(share) }
     Box {
         IconButton({
-            sharing = false
-            menu = menuOf(row.id)
-        }, Modifier.testTag(PROFILE_MORE)) { Icon(painterResource(R.drawable.ic_more_vert), stringResource(R.string.more_options)) }
+            sharing = share
+            menu = menuOf(id)
+            open = menu != null
+        }, modifier) { Icon(painterResource(icon), stringResource(description)) }
+        // It keeps its entries while it fades out, when a second tap picks nothing more.
         val shown = menu ?: return@Box
-        if (sharing) return@Box ShareMenu(row.id, shown, { menu = null }, onEvent)
-        DropdownMenu(true, { menu = null }) {
-            for ((action, title) in shown.more) {
-                if (action == null) {
-                    HorizontalDivider()
-                    continue
-                }
-                DropdownMenuItem({ Text(title) }, {
-                    if (action == RowAction.Share) {
-                        sharing = true
+        val pick = { action: RowAction ->
+            if (open) {
+                open = false
+                onEvent(ProfileEvent.Action(id, action))
+            }
+        }
+        DropdownMenu(open, { open = false }) {
+            if (sharing) {
+                ShareEntries(shown, pick)
+            } else {
+                for ((action, title) in shown.more) {
+                    if (action == null) {
+                        HorizontalDivider()
                     } else {
-                        menu = null
-                        onEvent(ProfileEvent.Action(row.id, action))
+                        DropdownMenuItem({ Text(title) }, { if (action == RowAction.Share) sharing = true else pick(action) }, enabled = action !in shown.disabled)
                     }
-                }, enabled = action !in shown.disabled)
+                }
             }
         }
     }
 }
 
-// The Share menu: its titled parts open one at a time, in its place.
+// The Share menu's entries: its titled parts open one at a time, in its place.
 @Composable
-private fun ShareMenu(id: Long, menu: RowMenu, close: () -> Unit, onEvent: (ProfileEvent) -> Unit) {
-    var part by remember { mutableStateOf<Int?>(null) }
-    DropdownMenu(true, close) {
-        val open = part?.let(menu.share::getOrNull)
-        if (open == null) {
-            menu.share.forEachIndexed { index, (title, entries) ->
-                if (title == null) {
-                    for ((action, name) in entries) {
-                        DropdownMenuItem({ Text(name) }, {
-                            close()
-                            onEvent(ProfileEvent.Action(id, action))
-                        })
-                    }
-                } else {
-                    DropdownMenuItem({ Text(title) }, { part = index })
-                }
-            }
-        } else {
-            for ((action, name) in open.second) {
-                DropdownMenuItem({ Text(name) }, {
-                    close()
-                    onEvent(ProfileEvent.Action(id, action))
-                })
+private fun ShareEntries(menu: RowMenu, pick: (RowAction) -> Unit) {
+    var part by remember(menu) { mutableStateOf<Int?>(null) }
+    val open = part?.let(menu.share::getOrNull)
+    if (open == null) {
+        menu.share.forEachIndexed { index, (title, entries) ->
+            if (title == null) {
+                for ((action, name) in entries) DropdownMenuItem({ Text(name) }, { pick(action) })
+            } else {
+                DropdownMenuItem({ Text(title) }, { part = index })
             }
         }
+    } else {
+        for ((action, name) in open.second) DropdownMenuItem({ Text(name) }, { pick(action) })
     }
 }
 
@@ -541,6 +552,12 @@ private fun attrColor(attr: Int): Color {
 private const val HEADER = "header"
 private const val CARD = "card"
 private const val ROW_FADE = 150
+
+// Rows as a fold opens or closes: what goes fades out, the rest moves, what comes fades in as its room opens.
+private const val MOVE = 250
+private val ROW_IN = tween<Float>(200, 50, EaseOutExpo)
+private val ROW_MOVE = tween<IntOffset>(MOVE, easing = EaseOutExpo)
+private val ROW_OUT = tween<Float>(100, easing = EaseInExpo)
 
 /** Test tags of Home's lists. */
 const val PROFILE_LIST = "profile_list"
