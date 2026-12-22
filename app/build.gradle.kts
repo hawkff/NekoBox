@@ -102,8 +102,8 @@ dependencies {
     compileOnly("org.eclipse.jdt:org.eclipse.jdt.annotation:2.4.100")
 
     // Minimal SDK modules; automatic capture is configured explicitly.
-    implementation("com.posthog:posthog:7.4.9")
-    implementation("io.sentry:sentry-android-core:8.69.0")
+    implementation("com.posthog:posthog:7.5.0")
+    implementation("io.sentry:sentry-android-core:8.69.1")
     implementation("com.squareup.okhttp3:okhttp:5.5.1")
     implementation("org.yaml:snakeyaml:2.7")
     implementation("com.jakewharton:process-phoenix:3.0.0")
