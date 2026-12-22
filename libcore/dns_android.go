@@ -26,9 +26,9 @@ static int call_android_res_nresult(void* sym, int fd, int* rcode, uint8_t* resp
 import "C"
 
 import (
-	"context"
 	"errors"
 	"os"
+	"time"
 	"unsafe"
 
 	"golang.org/x/sys/unix"
@@ -89,15 +89,9 @@ func init() {
 		}
 
 		// wait for response (timeout 5000 ms)
-		pfds := []unix.PollFd{{Fd: int32(fd), Events: unix.POLLIN | unix.POLLERR}}
-		nReady, err := unix.Poll(pfds, 5000)
-		if err != nil {
+		if err := pollReadable(fd, 5*time.Second); err != nil {
 			unix.Close(fd)
 			return nil, err
-		}
-		if nReady == 0 {
-			unix.Close(fd)
-			return nil, context.DeadlineExceeded
 		}
 
 		// read response into buffer

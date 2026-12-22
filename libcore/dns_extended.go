@@ -137,7 +137,7 @@ func dnsExtendedPattern(text string) (pattern, options string, cost int) {
 	if !strings.HasPrefix(pattern, "|") {
 		return "", "", 0
 	}
-	parsed, reason := parseDNSListLine(pattern)
+	parsed, reason := parseDNSListLine(nil, pattern)
 	if reason != "" || len(parsed) != 1 || !parsed[0].anchored {
 		return "", "", 0
 	}

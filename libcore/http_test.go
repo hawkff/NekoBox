@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"runtime"
 	"strconv"
 	"strings"
 	"sync"
@@ -471,6 +472,52 @@ func TestRaceHTTPRequestsWorkerPanicIsReturned(t *testing.T) {
 	}
 	if err == nil || !strings.Contains(err.Error(), "panicked: http panic: worker panic") {
 		t.Fatalf("panic error = %v, want labeled worker panic", err)
+	}
+}
+
+func TestExecuteReturnsAPanicAsAnError(t *testing.T) {
+	client := NewHttpClient()
+	defer client.Close()
+	client.TryH3Direct()
+	// With no URL set.
+	if response, err := client.NewRequest().Execute(); response != nil || err == nil {
+		t.Fatalf("got %v, %v; want an error", response, err)
+	}
+}
+
+// quicListeners counts the goroutines that read the sockets of QUIC transports.
+func quicListeners() int {
+	stacks := make([]byte, 4<<20)
+	return strings.Count(string(stacks[:runtime.Stack(stacks, true)]), "quic-go.(*Transport).listen(")
+}
+
+func TestAFailedDirectHTTP3RequestClosesItsSocket(t *testing.T) {
+	// A bound socket that never answers, and no TCP listener on its port.
+	silent, err := net.ListenPacket("udp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer silent.Close()
+	before := quicListeners()
+	client := NewHttpClient()
+	defer client.Close()
+	client.TryH3Direct()
+	if err := client.SetTimeoutMs(500); err != nil {
+		t.Fatal(err)
+	}
+	request := client.NewRequest()
+	if err := request.SetURL("https://" + silent.LocalAddr().String()); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := request.Execute(); err == nil {
+		t.Fatal("a request nothing answers succeeded")
+	}
+	_ = silent.SetReadDeadline(time.Now().Add(time.Second))
+	if _, _, err := silent.ReadFrom(make([]byte, 2048)); err != nil {
+		t.Fatal("no HTTP/3 attempt was made:", err)
+	}
+	if after := quicListeners(); after > before {
+		t.Fatalf("%d QUIC sockets are still read, %d before the request", after, before)
 	}
 }
 

@@ -276,8 +276,8 @@ func effectivePort(u *url.URL) string {
 	return ""
 }
 
-func (r *httpRequest) Execute() (HTTPResponse, error) {
-	defer deferPanicToError("http execute", func(err error) { log.Println(err) })
+func (r *httpRequest) Execute() (result HTTPResponse, err error) {
+	defer deferPanicToError("http execute", func(err_ error) { err = err_ })
 	awaitTrustedRoots(r.request.Context())
 	// Only a client that goes through no proxy: the direct paths would go around one.
 	if r.tryH3Direct && !r.throughSocks5 {
@@ -477,17 +477,25 @@ func (r *httpRequest) doH3Direct() (HTTPResponse, error) {
 			label: "h3",
 			request: func(ctx context.Context) (response *http.Response, err error) {
 				request := r.request.Clone(ctx)
+				// The transport keeps a UDP socket and its reader until it is closed, also after a failed dial.
+				h3Transport := &http3.Transport{
+					TLSClientConfig: r.tls.Clone(),
+					QUICConfig: &quic.Config{
+						MaxIdleTimeout: time.Second,
+					},
+				}
 				h3Client := &http.Client{
 					Timeout:       r.h1h2Client.Timeout,
 					CheckRedirect: r.checkRedirect,
-					Transport: &http3.Transport{
-						TLSClientConfig: r.tls.Clone(),
-						QUICConfig: &quic.Config{
-							MaxIdleTimeout: time.Second,
-						},
-					},
+					Transport:     h3Transport,
 				}
-				return h3Client.Do(request)
+				response, err = h3Client.Do(request)
+				if err != nil {
+					_ = h3Transport.Close()
+					return response, err
+				}
+				response.Body = &cancelOnCloseBody{response.Body, func() { _ = h3Transport.Close() }}
+				return response, nil
 			},
 		},
 	}

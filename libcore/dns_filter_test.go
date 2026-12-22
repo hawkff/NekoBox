@@ -82,7 +82,7 @@ bücher.test
 	}
 }
 
-func TestCheckDnsFilter(t *testing.T) {
+func TestInspectDnsFilter(t *testing.T) {
 	var db bytes.Buffer
 	if err := geosites.Write(&db, map[string][]geosites.Item{"category-ads-all": {{Type: geosites.RuleTypeDomainSuffix, Value: "ads.test"}}}); err != nil {
 		t.Fatal(err)
@@ -103,15 +103,15 @@ func TestCheckDnsFilter(t *testing.T) {
 		{"ADS.test.", -1, true, "builtin"}, {"two.ads.test", 10101, false, "allow"},
 		{"one.ads.test", 10100, false, "app"}, {"one.ads.test", 110100, true, "deny"},
 		{"one.ads.test", 1000, true, "deny"}, {"x.bad.ads.test", 101000, true, "deny"},
-		{"host.test", -1, false, ""}, {"server.tailcat", 10101, false, ""},
+		{"host.test", -1, false, "reserved"}, {"server.tailcat", 10101, false, "reserved"},
 	} {
-		got, err := CheckDnsFilter(policy, tc.name, tc.uid)
-		if err != nil || got != fmt.Sprintf(`{"blocked":%t,"source":%q}`, tc.blocked, tc.source) {
+		got, err := InspectDnsFilter(policy, tc.name, tc.uid, "A")
+		if err != nil || !strings.HasSuffix(got, fmt.Sprintf(`"blocked":%t,"source":%q}`, tc.blocked, tc.source)) {
 			t.Errorf("%s, uid %d: %s %v", tc.name, tc.uid, got, err)
 		}
 	}
 	for _, invalid := range []string{`null`, `{"deny":["*."]}`, `{"allow":["BÜCHER.test."],"deny":["xn--bcher-kva.test"]}`, `{"sources":[{"id":"https://invalid","path":"/tmp"}]}`} {
-		if _, err := CheckDnsFilter(invalid, "example.test", -1); err == nil {
+		if _, err := InspectDnsFilter(invalid, "example.test", -1, "A"); err == nil {
 			t.Error("invalid policy accepted")
 		}
 	}

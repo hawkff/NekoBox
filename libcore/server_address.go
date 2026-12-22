@@ -38,13 +38,18 @@ func ResolveServer(i *BoxInstance, tag string, name string) (addresses string, e
 	if dialOptions != nil {
 		resolver = dialOptions.TakeDialerOptions().DomainResolver
 	}
-	queryOptions, err := dialer.NewDNSQueryOptions(i.ctx, resolver, false)
+	lifetime, release, err := i.admitCoreWork()
 	if err != nil {
 		return "", err
 	}
-	ctx, cancel := context.WithTimeout(i.ctx, C.DNSTimeout)
+	defer release()
+	queryOptions, err := dialer.NewDNSQueryOptions(lifetime, resolver, false)
+	if err != nil {
+		return "", err
+	}
+	ctx, cancel := context.WithTimeout(lifetime, C.DNSTimeout)
 	defer cancel()
-	answers, err := service.FromContext[adapter.DNSRouter](i.ctx).Lookup(ctx, name, queryOptions)
+	answers, err := service.FromContext[adapter.DNSRouter](lifetime).Lookup(ctx, name, queryOptions)
 	if err != nil {
 		return "", err
 	}

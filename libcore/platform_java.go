@@ -16,7 +16,6 @@ type BoxPlatformInterface interface {
 	UseProcFS() bool
 	FindConnectionOwner(ipProtocol int32, sourceAddress string, sourcePort int32, destinationAddress string, destinationPort int32) (int32, error)
 	PackageNameByUid(uid int32) (string, error)
-	UIDByPackageName(packageName string) (int32, error)
 	WIFIState() string
 	// Notifications the core asks for, e.g. a Tailscale login URL; openURL may be empty.
 	SendNotification(identifier string, typeID int32, title string, body string, openURL string) error

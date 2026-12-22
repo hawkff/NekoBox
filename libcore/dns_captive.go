@@ -33,26 +33,13 @@ func exchangeCaptiveDNS(ctx context.Context, networkHandle int64, message *dns.M
 	if err != nil {
 		return nil, err
 	}
-	type result struct {
-		packet []byte
-		err    error
+	packet, err := queryRaw(ctx, networkHandle, packed)
+	if err != nil {
+		return nil, err
 	}
-	done := make(chan result, 1)
-	go func() {
-		packet, err := rawQueryFunc(networkHandle, packed)
-		done <- result{packet, err}
-	}()
-	select {
-	case <-ctx.Done():
-		return nil, ctx.Err()
-	case r := <-done:
-		if r.err != nil {
-			return nil, r.err
-		}
-		response := new(dns.Msg)
-		if response.Unpack(r.packet) != nil || response.Id != message.Id || !response.Response {
-			return nil, errCaptiveDNS
-		}
-		return response, nil
+	response := new(dns.Msg)
+	if response.Unpack(packet) != nil || response.Id != message.Id || !response.Response {
+		return nil, errCaptiveDNS
 	}
+	return response, nil
 }

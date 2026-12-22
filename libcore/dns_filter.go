@@ -181,28 +181,34 @@ func dnsFilterName(raw string) string {
 	return name
 }
 
-func validDNSFilterName(name string) bool {
+// Takes bytes too, so that loading a list does not copy each of its names.
+func validDNSFilterName[T string | []byte](name T) bool {
 	if len(name) == 0 || len(name) > 253 {
 		return false
 	}
-	for label := range strings.SplitSeq(name, ".") {
-		if len(label) == 0 || len(label) > 63 || label[0] == '-' || label[len(label)-1] == '-' {
-			return false
-		}
-		for i := range len(label) {
-			c := label[i]
+	start := 0
+	for end := 0; end <= len(name); end++ {
+		if end < len(name) && name[end] != '.' {
+			c := name[end]
 			if !(c >= 'a' && c <= 'z' || c >= '0' && c <= '9' || c == '-' || c == '_') {
 				return false
 			}
+			continue
 		}
-		if strings.HasPrefix(label, "xn--") {
-			if ascii, err := idna.Lookup.ToASCII(label); err != nil || label != ascii {
+		label := name[start:end]
+		if len(label) == 0 || len(label) > 63 || label[0] == '-' || label[len(label)-1] == '-' {
+			return false
+		}
+		if len(label) > 4 && string(label[:4]) == "xn--" {
+			text := string(label)
+			if ascii, err := idna.Lookup.ToASCII(text); err != nil || text != ascii {
 				return false
 			}
 		}
+		start = end + 1
 	}
 	if name[0] >= '0' && name[0] <= '9' {
-		_, err := netip.ParseAddr(name)
+		_, err := netip.ParseAddr(string(name))
 		return err != nil
 	}
 	return true
@@ -374,20 +380,12 @@ func invalidDNSRewrite() (dnsDecision, *dns.Msg, string) {
 	return dnsDecision{Source: "resolver_error"}, &dns.Msg{MsgHdr: dns.MsgHdr{Rcode: dns.RcodeServerFailure}}, ""
 }
 
-func CheckDnsFilter(policyJSON, domain string, uid int32) (string, error) {
-	return inspectDNSFilter(policyJSON, domain, uid, dns.TypeA, false)
-}
-
 // InspectDnsFilter evaluates saved rules without contacting a resolver or recording activity.
 func InspectDnsFilter(policyJSON, domain string, uid int32, recordType string) (string, error) {
 	qtype, ok := dns.StringToType[recordType]
 	if !ok {
 		return "", errDNSPolicy
 	}
-	return inspectDNSFilter(policyJSON, domain, uid, qtype, true)
-}
-
-func inspectDNSFilter(policyJSON, domain string, uid int32, qtype uint16, details bool) (string, error) {
 	name := dnsFilterName(strings.TrimSpace(domain))
 	if name == "" {
 		return "", errors.New("invalid DNS filter domain")
@@ -399,9 +397,7 @@ func inspectDNSFilter(policyJSON, domain string, uid int32, qtype uint16, detail
 			return "", err
 		}
 		decision, _, _ = f.resolve(name, qtype, dnsAppUID(uid))
-		if !details {
-			decision.Rule = ""
-		} else if decision.Source == "" && f.protected(name, qtype) {
+		if decision.Source == "" && f.protected(name, qtype) {
 			decision.Source = "reserved"
 		}
 	}

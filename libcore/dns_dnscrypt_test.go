@@ -92,6 +92,50 @@ func TestDNSCryptCertificateWaitFollowsCancellation(t *testing.T) {
 	}
 }
 
+// firstDialHangs holds the first dial until its context ends.
+type firstDialHangs struct {
+	N.Dialer
+	hanging chan struct{}
+	once    sync.Once
+}
+
+func (d *firstDialHangs) DialContext(ctx context.Context, network string, destination M.Socksaddr) (net.Conn, error) {
+	d.once.Do(func() {
+		close(d.hanging)
+		<-ctx.Done()
+	})
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	return d.Dialer.DialContext(ctx, network, destination)
+}
+
+// The query that fetches the certificate is canceled; another one that waits for it still gets an answer.
+func TestDNSCryptCertificateWaitOutlivesTheQueryThatFetchesIt(t *testing.T) {
+	_, stamp := dnsCryptFixture(t)
+	transport := testDNSCryptTransport(stamp)
+	dialer := &firstDialHangs{Dialer: N.SystemDialer, hanging: make(chan struct{})}
+	transport.dialer = dialer
+	first, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	canceled, answered := make(chan error, 1), make(chan error, 1)
+	exchange := func(ctx context.Context, done chan<- error) {
+		_, err := transport.Exchange(ctx, new(mDNS.Msg).SetQuestion("example.", mDNS.TypeNS))
+		done <- err
+	}
+	go exchange(first, canceled)
+	<-dialer.hanging
+	go exchange(t.Context(), answered)
+	time.Sleep(100 * time.Millisecond) // until the second one waits
+	cancel()
+	if err := <-canceled; err == nil {
+		t.Fatal("the canceled query succeeded")
+	}
+	if err := <-answered; err != nil {
+		t.Fatal("the waiting query failed with the canceled one:", err)
+	}
+}
+
 func TestDNSCryptResetCancelsOutstandingExchange(t *testing.T) {
 	sink, err := net.ListenUDP("udp", &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1)})
 	if err != nil {

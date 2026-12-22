@@ -68,8 +68,6 @@ func ResetAllConnections(system bool) {
 	if system {
 		conntrack.Close()
 		log.Println("Reset system connections done")
-	} else {
-		log.Println("TODO: Reset user connections")
 	}
 }
 
@@ -160,8 +158,8 @@ func NewVpnBoxInstance(config string, localTransport LocalDNSTransport, policyJS
 		options.Log.Output = ""
 	}
 
-	// sing-box opens a cache file for every core with a platform log writer, at cache.db in the working
-	// directory unless the config names one. Cores running side by side, as URL tests do, then queue for
+	// Every core has a cache file, whether or not it has a log writer: sing-box opens one at cache.db in the
+	// working directory unless the config names one. Cores running side by side, as URL tests do, then queue for
 	// its lock and fail with "initialize cache-file: timeout". A core whose config keeps no cache file of
 	// its own gets one in its own directory, removed when it closes.
 	// shortcut: a process killed while a test runs leaves its directory behind; sweep them at start if they pile up.
@@ -170,6 +168,7 @@ func NewVpnBoxInstance(config string, localTransport LocalDNSTransport, policyJS
 		cancel()
 		return nil, fmt.Errorf("cache file: %v", err)
 	}
+	options.Experimental.CacheFile.Enabled = true
 
 	// Intercept DNS registration before the route manager captures its router.
 	if filter != nil || fw != nil && len(fw.isolated) != 0 {
@@ -178,7 +177,7 @@ func NewVpnBoxInstance(config string, localTransport LocalDNSTransport, policyJS
 	instance, err := box.New(box.Options{
 		Options:           options,
 		Context:           ctx,
-		PlatformLogWriter: boxPlatformLogWriter,
+		PlatformLogWriter: platformLogWriter(options),
 	})
 	if err != nil {
 		cancel()

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"crypto/rand"
 	"encoding/binary"
@@ -8,6 +9,7 @@ import (
 	"io"
 	"net"
 	"net/netip"
+	"sync"
 	"time"
 
 	"golang.org/x/net/dns/dnsmessage"
@@ -164,6 +166,8 @@ func exitExchange(t tunnel, server netip.Addr) dnsExchange {
 	}
 }
 
+var answerBuffers = sync.Pool{New: func() any { return new([maxDNSMessage]byte) }}
+
 func udpExchange(ctx context.Context, t tunnel, destination netip.AddrPort, query []byte) ([]byte, error) {
 	conn, err := t.DialUDP(ctx, destination)
 	if err != nil {
@@ -175,9 +179,10 @@ func udpExchange(ctx context.Context, t tunnel, destination netip.AddrPort, quer
 	if _, err := conn.Write(query); err != nil {
 		return nil, err
 	}
-	answer := make([]byte, maxDNSMessage)
-	n, err := conn.Read(answer)
-	return answer[:n], err
+	answer := answerBuffers.Get().(*[maxDNSMessage]byte)
+	defer answerBuffers.Put(answer)
+	n, err := conn.Read(answer[:])
+	return bytes.Clone(answer[:n]), err
 }
 
 const (

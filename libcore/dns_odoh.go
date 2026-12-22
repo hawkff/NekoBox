@@ -86,6 +86,8 @@ type odohKeyFetch struct {
 	ready chan struct{}
 	key   odoh.ObliviousDoHConfigContents
 	err   error
+	// The query that ran the fetch gave up, which says nothing about the target.
+	abandoned bool
 }
 
 func newODoHTransport(ctx context.Context, logger log.ContextLogger, tag string, options odohServerOptions) (adapter.DNSTransport, error) {
@@ -296,18 +298,25 @@ func readODoHBody(body io.Reader) ([]byte, error) {
 
 func (t *odohTransport) targetKey(ctx context.Context) (odoh.ObliviousDoHConfigContents, error) {
 	t.configAccess.Lock()
-	if key := t.config; key != nil && time.Now().Before(t.configExpires) {
-		t.configAccess.Unlock()
-		return *key, nil
-	}
-	if pending := t.fetch; pending != nil {
+	for {
+		if key := t.config; key != nil && time.Now().Before(t.configExpires) {
+			t.configAccess.Unlock()
+			return *key, nil
+		}
+		pending := t.fetch
+		if pending == nil {
+			break
+		}
 		t.configAccess.Unlock()
 		select {
 		case <-ctx.Done():
 			return odoh.ObliviousDoHConfigContents{}, ctx.Err()
 		case <-pending.ready:
-			return pending.key, pending.err
+			if !pending.abandoned {
+				return pending.key, pending.err
+			}
 		}
+		t.configAccess.Lock()
 	}
 	pending := &odohKeyFetch{ready: make(chan struct{})}
 	t.fetch = pending
@@ -315,6 +324,7 @@ func (t *odohTransport) targetKey(ctx context.Context) (odoh.ObliviousDoHConfigC
 	t.configAccess.Unlock()
 
 	pending.key, pending.err = t.fetchKey(ctx)
+	pending.abandoned = pending.err != nil && ctx.Err() != nil
 	t.configAccess.Lock()
 	if pending.err == nil {
 		t.config, t.configExpires = &pending.key, time.Now().Add(odohConfigLifetime)

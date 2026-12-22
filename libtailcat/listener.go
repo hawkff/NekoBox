@@ -47,6 +47,11 @@ const (
 	maxDatagram     = tailcat.MaxUDPPayload
 	udpIdleTimeout  = tailcat.DefaultUDPIdleTimeout
 
+	// How long datagrams to a destination that failed to open are dropped before it is tried again, and how
+	// many such destinations a stream remembers.
+	udpRetryDelay = 5 * time.Second
+	maxFailedUDP  = 64
+
 	replySucceeded          = 0x00
 	replyGeneralFailure     = 0x01
 	replyNotAllowed         = 0x02
@@ -338,11 +343,16 @@ func appendUDPAddr(b []byte, host string, port uint16) []byte {
 	return binary.BigEndian.AppendUint16(b, port)
 }
 
+// udpDestination is a destination as the peer names it.
+type udpDestination struct {
+	host string
+	port uint16
+}
+
 // udpFlow is one destination of a UDP over TCP stream: a connected datagram socket through the tunnel.
 type udpFlow struct {
+	udpDestination
 	conn       tailcat.ConnPacketConn
-	host       string
-	port       uint16
 	lastActive atomic.Int64
 }
 
@@ -396,7 +406,8 @@ func (s *sidecar) serveUDP(conn net.Conn) {
 	stream := &udpStream{conn: conn, frame: s.limit().frame}
 	stream.touch()
 	var flowsMu sync.Mutex
-	flows := map[string]*udpFlow{}
+	flows := map[udpDestination]*udpFlow{}
+	retryAt := map[udpDestination]time.Time{} // of the destinations that failed; only this goroutine uses it
 	defer func() {
 		flowsMu.Lock()
 		defer flowsMu.Unlock()
@@ -404,21 +415,28 @@ func (s *sidecar) serveUDP(conn net.Conn) {
 			flow.conn.Close()
 		}
 	}()
-	open := func(host string, port uint16) *udpFlow {
-		key := net.JoinHostPort(host, fmt.Sprint(port))
+	open := func(key udpDestination) *udpFlow {
 		flowsMu.Lock()
 		flow := flows[key]
 		flowsMu.Unlock()
 		if flow != nil {
 			return flow
 		}
-		ctx, cancel := context.WithTimeout(context.Background(), dialTimeout)
-		flowConn, err := s.dialUDP(ctx, host, port)
-		cancel()
-		if err != nil {
+		// Opening holds up every flow of the stream, for as long as dialTimeout.
+		if time.Now().Before(retryAt[key]) {
 			return nil
 		}
-		flow = &udpFlow{conn: flowConn, host: host, port: port}
+		ctx, cancel := context.WithTimeout(context.Background(), dialTimeout)
+		flowConn, err := s.dialUDP(ctx, key.host, key.port)
+		cancel()
+		if err != nil {
+			if len(retryAt) >= maxFailedUDP {
+				clear(retryAt)
+			}
+			retryAt[key] = time.Now().Add(udpRetryDelay)
+			return nil
+		}
+		flow = &udpFlow{udpDestination: key, conn: flowConn}
 		flow.touch()
 		flowsMu.Lock()
 		flows[key] = flow
@@ -434,7 +452,7 @@ func (s *sidecar) serveUDP(conn net.Conn) {
 		}()
 		return flow
 	}
-	if connect != 0 && open(requestHost, requestPort) == nil {
+	if connect != 0 && open(udpDestination{requestHost, requestPort}) == nil {
 		return
 	}
 	datagram := make([]byte, 65535)
@@ -465,7 +483,7 @@ func (s *sidecar) serveUDP(conn net.Conn) {
 			s.oversize.Add(1)
 			continue
 		}
-		flow := open(host, port)
+		flow := open(udpDestination{host, port})
 		if flow == nil {
 			if connect != 0 {
 				return
@@ -481,10 +499,16 @@ func (s *sidecar) serveUDP(conn net.Conn) {
 // udpIdleTimeout in both directions or fails. A reply over maxDatagram is counted and dropped, like a request.
 func (s *sidecar) copyReplies(stream *udpStream, flow *udpFlow, connect bool) {
 	defer flow.conn.Close()
-	datagram := make([]byte, maxDatagram+1)
+	var header []byte
+	if !connect {
+		header = appendUDPAddr(nil, flow.host, flow.port)
+	}
+	// One frame for every reply: the address, the length and the datagram.
+	start := len(header) + 2
+	frame := append(header, make([]byte, 2+maxDatagram+1)...)
 	for {
 		flow.conn.SetReadDeadline(time.Now().Add(udpIdleTimeout))
-		n, err := flow.conn.Read(datagram)
+		n, err := flow.conn.Read(frame[start:])
 		if err != nil {
 			if isTimeout(err) && time.Since(time.Unix(0, flow.lastActive.Load())) < udpIdleTimeout {
 				continue
@@ -497,12 +521,8 @@ func (s *sidecar) copyReplies(stream *udpStream, flow *udpFlow, connect bool) {
 			s.oversize.Add(1)
 			continue
 		}
-		var frame []byte
-		if !connect {
-			frame = appendUDPAddr(frame, flow.host, flow.port)
-		}
-		frame = binary.BigEndian.AppendUint16(frame, uint16(n))
-		if stream.write(append(frame, datagram[:n]...)) != nil {
+		binary.BigEndian.PutUint16(frame[start-2:], uint16(n))
+		if stream.write(frame[:start+n]) != nil {
 			return
 		}
 	}

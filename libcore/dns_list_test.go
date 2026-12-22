@@ -11,7 +11,7 @@ import (
 	"github.com/miekg/dns"
 )
 
-func compileDNSListFixture(t *testing.T, rules string) (dnsList, string) {
+func compileDNSListFixture(t testing.TB, rules string) (dnsList, string) {
 	t.Helper()
 	dir := t.TempDir()
 	input, output := filepath.Join(dir, "rules"), filepath.Join(dir, "snapshot")
@@ -27,6 +27,11 @@ func compileDNSListFixture(t *testing.T, rules string) (dnsList, string) {
 		t.Fatal(err)
 	}
 	return list, counts
+}
+
+func (l *dnsList) match(name string) byte {
+	rank, _ := l.matchQuery(name, dns.TypeA)
+	return rank
 }
 
 func TestDNSListMatchQuery(t *testing.T) {
@@ -78,6 +83,68 @@ func TestDNSListMatchQuery(t *testing.T) {
 	} {
 		if rank, matched := list.matchQuery(tc.name, tc.qtype); rank != tc.rank || matched != tc.matched {
 			t.Errorf("%s/%d: got (%d, %q), want (%d, %q)", tc.name, tc.qtype, rank, matched, tc.rank, tc.matched)
+		}
+	}
+}
+
+// Names of 40 bytes, which do not fit the buffer Go keeps for short conversions.
+func longNameRules(n int) string {
+	var rules strings.Builder
+	for i := range n {
+		fmt.Fprintf(&rules, "||a%06d.%s.example.test^\n", i, strings.Repeat("b", 19))
+	}
+	return rules.String()
+}
+
+func BenchmarkDNSListMatchQuery(b *testing.B) {
+	list, _ := compileDNSListFixture(b, longNameRules(10_000))
+	name := "cdn.a005000." + strings.Repeat("b", 19) + ".example.test"
+	b.ReportAllocs()
+	for b.Loop() {
+		if rank, _ := list.matchQuery(name, dns.TypeA); rank != dnsBlock {
+			b.Fatal("no match")
+		}
+	}
+}
+
+func TestDNSListAllocations(t *testing.T) {
+	const names = 2000
+	list, _ := compileDNSListFixture(t, longNameRules(names))
+	name := "cdn.a001000." + strings.Repeat("b", 19) + ".example.test"
+	if allocated := testing.AllocsPerRun(20, func() { list.matchQuery(name, dns.TypeA) }); allocated > 1 {
+		t.Errorf("a lookup makes %v allocations", allocated)
+	}
+	path := filepath.Join(t.TempDir(), "snapshot")
+	if err := os.WriteFile(path, list.data, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if allocated := testing.AllocsPerRun(5, func() {
+		if _, err := readDNSList(path, dnsListBytes); err != nil {
+			t.Error(err)
+		}
+	}); allocated > names/10 {
+		t.Errorf("loading %d names makes %v allocations", names, allocated)
+	}
+}
+
+// A hosts line that turns out invalid halfway leaves none of its names.
+func TestDNSListDropsAnInvalidHostsLineWhole(t *testing.T) {
+	list, counts := compileDNSListFixture(t, "first.test\n0.0.0.0 good.test -bad-.test\nlast.test")
+	if counts != `{"accepted":2,"ignored":1,"reasons":{"syntax":1}}` || list.match("good.test") != 0 ||
+		list.match("first.test") != dnsBlock || list.match("last.test") != dnsBlock {
+		t.Fatal(counts)
+	}
+}
+
+func TestValidDNSFilterName(t *testing.T) {
+	for name, valid := range map[string]bool{
+		"a.test": true, "a_b.1-c.test": true, "xn--bcher-kva.test": true, "1.2.3.4.test": true, "test": true,
+		"": false, ".": false, "a..test": false, "a.test.": false, ".a.test": false, "-a.test": false, "a-.test": false,
+		"A.test": false, "a b.test": false, "xn--0.test": false, "xn--.test": false, "192.0.2.1": false,
+		strings.Repeat("a", 63) + ".test": true, strings.Repeat("a", 64) + ".test": false, strings.Repeat("a.", 127): false,
+	} {
+		if validDNSFilterName(name) != valid || validDNSFilterName([]byte(name)) != valid {
+			t.Errorf("%q: want %v", name, valid)
 		}
 	}
 }

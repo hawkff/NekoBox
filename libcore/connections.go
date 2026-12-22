@@ -140,9 +140,13 @@ func (t *connectionTracker) list(includeClosed bool) []ConnectionEntry {
 	return entries
 }
 
-func ruleString(rule adapter.Rule) string {
+// ruleString takes the text the router has already made of the rule, which it does for connections, not for flows.
+func ruleString(routed string, rule adapter.Rule) string {
 	if rule == nil {
 		return ""
+	}
+	if routed != "" {
+		return routed
 	}
 	return rule.String()
 }
@@ -155,7 +159,7 @@ func outboundTag(outbound adapter.Outbound) string {
 }
 
 func (t *connectionTracker) RoutedConnection(ctx context.Context, conn net.Conn, metadata adapter.InboundContext, matchedRule adapter.Rule, matchOutbound adapter.Outbound) net.Conn {
-	entry := t.open(metadata, ruleString(matchedRule), outboundTag(matchOutbound))
+	entry := t.open(metadata, ruleString(metadata.RouteRule, matchedRule), outboundTag(matchOutbound))
 	return &trackedConn{
 		CounterConn: bufio.NewInt64CounterConn(conn, []*atomic.Int64{entry.upload}, []*atomic.Int64{entry.download}),
 		tracker:     t,
@@ -164,7 +168,7 @@ func (t *connectionTracker) RoutedConnection(ctx context.Context, conn net.Conn,
 }
 
 func (t *connectionTracker) RoutedPacketConnection(ctx context.Context, conn N.PacketConn, metadata adapter.InboundContext, matchedRule adapter.Rule, matchOutbound adapter.Outbound) N.PacketConn {
-	entry := t.open(metadata, ruleString(matchedRule), outboundTag(matchOutbound))
+	entry := t.open(metadata, ruleString(metadata.RouteRule, matchedRule), outboundTag(matchOutbound))
 	return &trackedPacketConn{
 		CounterPacketConn: bufio.NewInt64CounterPacketConn(conn, []*atomic.Int64{entry.upload}, nil, []*atomic.Int64{entry.download}, nil),
 		tracker:           t,
@@ -173,7 +177,7 @@ func (t *connectionTracker) RoutedPacketConnection(ctx context.Context, conn N.P
 }
 
 func (t *connectionTracker) RoutedFlow(ctx context.Context, metadata adapter.InboundContext, matchedRule adapter.Rule, matchOutbound adapter.Outbound) tun.FlowTracker {
-	return &trackedFlow{tracker: t, entry: t.open(metadata, ruleString(matchedRule), outboundTag(matchOutbound))}
+	return &trackedFlow{tracker: t, entry: t.open(metadata, ruleString(metadata.RouteRule, matchedRule), outboundTag(matchOutbound))}
 }
 
 type trackedConn struct {

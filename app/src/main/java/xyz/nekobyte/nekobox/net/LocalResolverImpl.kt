@@ -4,7 +4,6 @@ import android.net.DnsResolver
 import android.os.Build
 import android.os.CancellationSignal
 import android.system.ErrnoException
-import androidx.annotation.RequiresApi
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.asExecutor
 import libcore.ExchangeContext
@@ -28,37 +27,6 @@ object LocalResolverImpl : LocalDNSTransport {
             return NekoBox.underlyingNetwork?.networkHandle ?: 0
         }
         return 0
-    }
-
-    @RequiresApi(Build.VERSION_CODES.Q)
-    override fun exchange(ctx: ExchangeContext, message: ByteArray) {
-        val signal = CancellationSignal()
-        ctx.onCancel(signal::cancel)
-
-        val callback = object : DnsResolver.Callback<ByteArray> {
-            override fun onAnswer(answer: ByteArray, rcode: Int) {
-                ctx.rawSuccess(answer)
-            }
-
-            override fun onError(error: DnsResolver.DnsException) {
-                val cause = error.cause
-                if (cause is ErrnoException) {
-                    ctx.errnoCode(cause.errno)
-                } else {
-                    Logs.w(error)
-                    ctx.errnoCode(114514)
-                }
-            }
-        }
-
-        DnsResolver.getInstance().rawQuery(
-            NekoBox.underlyingNetwork,
-            message,
-            DnsResolver.FLAG_NO_RETRY,
-            Dispatchers.IO.asExecutor(),
-            signal,
-            callback,
-        )
     }
 
     override fun lookup(ctx: ExchangeContext, network: String, domain: String) {
