@@ -1,0 +1,107 @@
+package xyz.nekobyte.nekobox.bg
+
+import android.app.Application
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.runBlocking
+import org.json.JSONObject
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.TemporaryFolder
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+import xyz.nekobyte.nekobox.database.DataStore
+import xyz.nekobyte.nekobox.database.ProfileDatabase
+import xyz.nekobyte.nekobox.database.RuleEntity
+import xyz.nekobyte.nekobox.fmt.ConfigBuilderTestEnv
+import java.io.IOException
+import java.util.concurrent.TimeUnit
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [35], application = Application::class)
+class RuleSetUpdatesTest {
+    @get:Rule val folder = TemporaryFolder()
+
+    private val file by lazy { folder.root.resolve(RuleSetUpdates.GEOSITE).apply { writeText("old") } }
+    private val version by lazy { RuleSetUpdates.versionFile(file) }
+    private val fetched = mutableListOf<String>()
+
+    @Before
+    fun setUp() = ConfigBuilderTestEnv.reset()
+
+    private fun install(verify: (Boolean, String, String, String) -> Unit = { _, _, _, _ -> }) = runBlocking(Dispatchers.IO) {
+        RuleSetUpdates.install(file, verify) { url, to, _ ->
+            fetched += url
+            to.writeText(if (url.startsWith("https://api.github.com/")) RELEASE else "new")
+        }
+    }
+
+    @Test
+    fun aNewReleaseReplacesTheFileOnceItIsChecked() {
+        version.writeText("1")
+        runBlocking(Dispatchers.IO) { ProfileDatabase.rulesDao.createRule(RuleEntity(name = "off", enabled = false, domains = "geosite:cn\ndomain:example.org", ip = "geoip:ru")) }
+        var lists = ""
+        assertTrue(
+            install { site, fresh, current, used ->
+                assertTrue(site)
+                assertEquals(listOf("new", "old"), listOf(java.io.File(fresh).readText(), java.io.File(current).readText()))
+                lists = used
+            },
+        )
+        assertEquals("cn", lists)
+        assertEquals(listOf("new", "2"), listOf(file.readText(), version.readText()))
+        assertEquals(listOf("https://api.github.com/repos/SagerNet/sing-geosite/releases/latest", "https://example.org/geosite.db"), fetched)
+        assertEquals(setOf(file.name, version.name), folder.root.list()!!.toSet())
+    }
+
+    @Test
+    fun aRefusedFileLeavesTheOldOne() {
+        version.writeText("1")
+        assertTrue(runCatching { install { _, _, _, _ -> throw IOException("lacks a list") } }.exceptionOrNull() is IOException)
+        assertEquals(listOf("old", "1"), listOf(file.readText(), version.readText()))
+        assertEquals(setOf(file.name, version.name), folder.root.list()!!.toSet())
+    }
+
+    @Test
+    fun theSameReleaseIsNotFetchedAgainAndCountsAsChecked() {
+        version.writeText("2")
+        version.setLastModified(System.currentTimeMillis() - TimeUnit.DAYS.toMillis(8))
+        assertTrue(RuleSetUpdates.due(file))
+        assertFalse(install())
+        assertEquals(1, fetched.size)
+        assertFalse(RuleSetUpdates.due(file))
+    }
+
+    @Test
+    fun aFileImportedByHandIsNeverDue() {
+        version.writeText(RuleSetUpdates.IMPORTED)
+        version.setLastModified(1)
+        assertFalse(RuleSetUpdates.due(file))
+        version.writeText("1")
+        version.setLastModified(1)
+        assertTrue(RuleSetUpdates.due(file))
+    }
+
+    @Test
+    fun aCustomProviderUsesItsOwnAddress() {
+        DataStore.rulesProvider = 4
+        DataStore.rulesGeositeUrl = "https://example.net/mine.db"
+        assertTrue(install())
+        assertEquals(listOf("https://example.net/mine.db"), fetched)
+    }
+
+    @Test
+    fun packedReleasesAndListsInStoredProfilesAreFound() {
+        val packed = RuleSetUpdates.latest(JSONObject(RELEASE.replace("\"geosite.db\"", "\"geosite.db.xz\"")), RuleSetUpdates.GEOSITE)
+        assertTrue(packed.packed)
+        assertEquals("cn\ncategory-ads-all\ngeolocation-!cn", RuleSetUpdates.listsIn("geosite", listOf("""{"domains":"geosite:cn\ngeosite:category-ads-all","ip":"geoip:ru"}""", null, "geosite:geolocation-!cn,geosite:cn")))
+    }
+
+    private companion object {
+        const val RELEASE = """{"tag_name":"2","assets":[{"name":"geosite.db","browser_download_url":"https://example.org/geosite.db"}]}"""
+    }
+}

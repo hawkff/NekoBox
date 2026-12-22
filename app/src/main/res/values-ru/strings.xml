@@ -356,6 +356,8 @@
 <string name="route_asset_updated">Обновлено</string>
 <string name="route_assets">Наборы правил</string>
 <string name="route_assets_summary">Списки сайтов и адресов на устройстве</string>
+<string name="route_assets_auto">Обновлять раз в неделю</string>
+<string name="route_assets_auto_summary">Загружает новые файлы GeoIP и GeoSite через VPN NekoBox, когда подключён Wi-Fi или другая безлимитная сеть. Они начнут действовать при следующем подключении. Импортированный вами файл не заменяется.</string>
 <string name="route_options_local">Локальная сеть</string>
 <string name="route_options_addresses">Обработка адресов</string>
 <string name="route_options_lists">Списки правил</string>

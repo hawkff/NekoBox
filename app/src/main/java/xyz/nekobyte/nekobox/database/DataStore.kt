@@ -388,6 +388,7 @@ object DataStore : OnPreferenceDataStoreChangeListener {
     var enableFakeDns by configurationStore.boolean(Key.ENABLE_FAKEDNS) { true }
 
     var rulesProvider by configurationStore.stringToInt(Key.RULES_PROVIDER)
+    var rulesAutoUpdate by configurationStore.boolean(Key.RULES_AUTO_UPDATE) { false }
 
     // Off until the user answers the prompt on first launch.
     var helpToImprove by configurationStore.boolean(Key.HELP_TO_IMPROVE) { false }
