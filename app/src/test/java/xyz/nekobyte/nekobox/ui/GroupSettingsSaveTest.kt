@@ -48,6 +48,7 @@ import xyz.nekobyte.nekobox.fmt.ConfigBuilderTestEnv
 import xyz.nekobyte.nekobox.fmt.socks.SOCKSBean
 import xyz.nekobyte.nekobox.ktx.app
 import xyz.nekobyte.nekobox.ktx.applyDefaultValues
+import xyz.nekobyte.nekobox.support.await
 import xyz.nekobyte.nekobox.ui.compose.EDITOR_MORE
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
@@ -355,16 +356,6 @@ class GroupSettingsSaveTest {
         return {
             release.countDown()
             holder.join()
-        }
-    }
-
-    private fun await(what: String, condition: () -> Boolean) {
-        val deadline = System.currentTimeMillis() + 10_000
-        while (true) {
-            shadowOf(Looper.getMainLooper()).idle()
-            if (condition()) return
-            check(System.currentTimeMillis() < deadline) { "timed out waiting for $what" }
-            Thread.sleep(10)
         }
     }
 }

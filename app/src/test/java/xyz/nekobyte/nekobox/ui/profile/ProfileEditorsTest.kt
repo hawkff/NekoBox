@@ -60,6 +60,7 @@ import xyz.nekobyte.nekobox.fmt.ssh.SSHBean
 import xyz.nekobyte.nekobox.fmt.trojan.TrojanBean
 import xyz.nekobyte.nekobox.fmt.v2ray.VMessBean
 import xyz.nekobyte.nekobox.ktx.app
+import xyz.nekobyte.nekobox.support.await
 import xyz.nekobyte.nekobox.ui.compose.EDITOR_SENTENCE
 import xyz.nekobyte.nekobox.ui.compose.ProfileEditorActivity
 import java.util.concurrent.CountDownLatch
@@ -768,16 +769,6 @@ class ProfileEditorsTest {
     private fun idle() {
         repeat(20) {
             shadowOf(Looper.getMainLooper()).idle()
-            Thread.sleep(10)
-        }
-    }
-
-    private fun await(what: String, condition: () -> Boolean) {
-        val deadline = System.currentTimeMillis() + 10_000
-        while (true) {
-            shadowOf(Looper.getMainLooper()).idle()
-            if (condition()) return
-            check(System.currentTimeMillis() < deadline) { "timed out waiting for $what" }
             Thread.sleep(10)
         }
     }

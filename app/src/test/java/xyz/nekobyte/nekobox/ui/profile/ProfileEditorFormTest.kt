@@ -66,6 +66,7 @@ import xyz.nekobyte.nekobox.proxy.config.ConfigBean
 import xyz.nekobyte.nekobox.proxy.config.ConfigSettingActivity
 import xyz.nekobyte.nekobox.proxy.shadowtls.ShadowTLSBean
 import xyz.nekobyte.nekobox.proxy.shadowtls.ShadowTLSSettingsActivity
+import xyz.nekobyte.nekobox.support.await
 import xyz.nekobyte.nekobox.ui.compose.ProfileEditorActivity
 import xyz.nekobyte.nekobox.utils.PackageCache
 import com.google.android.material.R as MaterialR
@@ -852,14 +853,4 @@ class ProfileEditorFormTest {
     }
 
     private fun idle() = shadowOf(Looper.getMainLooper()).idle()
-
-    private fun await(what: String, condition: () -> Boolean) {
-        val deadline = System.currentTimeMillis() + 10_000
-        while (true) {
-            idle()
-            if (condition()) return
-            check(System.currentTimeMillis() < deadline) { "timed out waiting for $what" }
-            Thread.sleep(10)
-        }
-    }
 }

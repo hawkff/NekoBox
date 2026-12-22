@@ -5,7 +5,6 @@ import android.app.Application
 import android.content.ComponentName
 import android.content.Intent
 import android.os.Bundle
-import android.os.Looper
 import android.os.Parcel
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
@@ -31,6 +30,7 @@ import xyz.nekobyte.nekobox.fmt.ConfigBuilderTestEnv
 import xyz.nekobyte.nekobox.fmt.socks.SOCKSBean
 import xyz.nekobyte.nekobox.group.ImportPreview
 import xyz.nekobyte.nekobox.support.MuteLogs
+import xyz.nekobyte.nekobox.support.await
 import java.io.File
 
 /**
@@ -204,16 +204,6 @@ class ImportPreviewActivityTest {
         unmarshall(bytes, 0, bytes.size)
         setDataPosition(0)
         readBundle(ImportPreviewActivity::class.java.classLoader)!!.also { recycle() }
-    }
-
-    private fun await(what: String, condition: () -> Boolean) {
-        val deadline = System.currentTimeMillis() + 10_000
-        while (true) {
-            shadowOf(Looper.getMainLooper()).idle()
-            if (condition()) return
-            check(System.currentTimeMillis() < deadline) { "timed out waiting for $what" }
-            Thread.sleep(10)
-        }
     }
 
     private companion object {
