@@ -1,11 +1,7 @@
 package xyz.nekobyte.nekobox.ui
 
 import android.Manifest
-import android.app.Activity
-import android.app.Instrumentation
-import android.content.Intent
 import android.os.Build
-import android.os.SystemClock
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasClickAction
@@ -78,30 +74,7 @@ class DiagnosticsHubDeviceTest {
     }
 
     // The intent of the first activity [act] starts, which the test answers instead of starting it; null for none.
-    private fun started(act: () -> Unit): Intent? {
-        var intent: Intent? = null
-        val monitor = object : Instrumentation.ActivityMonitor() {
-            override fun onStartActivity(started: Intent): Instrumentation.ActivityResult? {
-                if (started.component?.packageName != context.packageName) return null
-                if (intent == null) intent = started
-                return Instrumentation.ActivityResult(Activity.RESULT_CANCELED, null)
-            }
-        }
-        instrumentation.addMonitor(monitor)
-        try {
-            act()
-            settle()
-        } finally {
-            instrumentation.removeMonitor(monitor)
-        }
-        return intent
-    }
+    private fun started(act: () -> Unit) = intentStartedBy({ settle() }, act)
 
-    private fun settle() {
-        // The rule's clock drives Compose: the shell shows a screen once it has caught up.
-        compose.waitForIdle()
-        instrumentation.waitForIdleSync()
-        SystemClock.sleep(1_200)
-        instrumentation.waitForIdleSync()
-    }
+    private fun settle() = compose.settle(1_200)
 }
