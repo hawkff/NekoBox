@@ -1,5 +1,6 @@
 package xyz.nekobyte.nekobox.ui
 
+import android.os.SystemClock
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.SemanticsNodeInteraction
 import androidx.compose.ui.test.isDisplayed
@@ -23,6 +24,9 @@ fun ComposeTestRule.countShown(matcher: SemanticsMatcher): Int {
 
 // The orb waits for a pause in scrolling before growing back; Compose can be idle during that pause.
 fun ComposeTestRule.awaitOrb() {
+    // The pause runs on the main looper's time, not on the rule's clock.
+    SystemClock.sleep(500)
+    waitForIdle()
     waitUntil(2_000) {
         val orb = onNodeWithTag(ORB, useUnmergedTree = true).fetchSemanticsNode()
         orb.size.height > 0 && orb.boundsInWindow.height >= orb.size.height - 1f
