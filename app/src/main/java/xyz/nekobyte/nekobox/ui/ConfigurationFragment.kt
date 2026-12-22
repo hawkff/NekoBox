@@ -850,39 +850,37 @@ open class ConfigurationFragment @JvmOverloads constructor(
         }
     }
 
-    private fun groupActions(group: ProxyGroup): List<Pair<Int, () -> Unit>?> {
-        return buildList<Pair<Int, () -> Unit>?> {
-            if (group.type == GroupType.PROXIES) {
-                add(
-                    R.string.proxies_connect_through to {
-                        throughListId = group.id
-                        selectThrough.launch(Intent(requireActivity(), ProfileSelectActivity::class.java))
-                    },
-                )
-                if (group.frontProxy > 0L) add(R.string.proxies_connect_directly to { setThrough(group.id, -1L) })
-            } else {
-                add(R.string.group_edit to { startActivity(Intent(requireContext(), GroupSettingsActivity::class.java).putExtra(GroupSettingsActivity.EXTRA_GROUP_ID, group.id)) })
-            }
-            if (group.type == GroupType.SUBSCRIPTION || MullvadRelays.isRelayList(group)) {
-                add(
-                    R.string.group_update to {
-                        if (MullvadRelays.isRelayList(group)) {
-                            syncMullvad(loadingMullvad()) { MullvadRelays.update(group.id) }
-                        } else {
-                            runOnDefaultDispatcher { ProfileDatabase.groupDao.getById(group.id)?.let { GroupUpdater.startUpdate(it, true) } }
-                        }
-                    },
-                )
-            }
-            if (group.subscriptionLink() != null) add(R.string.subscription_share to { shareSubscription(group.id) })
-            // The default group keeps its name and stays, as on the Groups screen. An update under way writes the group back
-            // when it ends, over a new name, so neither is offered meanwhile.
-            if (!group.ungrouped && group.id !in GroupUpdater.updating) {
-                add((if (group.type == GroupType.PROXIES) R.string.proxies_rename_list else R.string.group_rename) to { dialog = HomeDialog.Rename(group) })
-                // Removing comes last, apart from the rest.
-                add(null)
-                add((if (group.type == GroupType.PROXIES) R.string.proxies_delete_list else R.string.group_delete) to { confirmDeleteGroup(group) })
-            }
+    private fun groupActions(group: ProxyGroup): List<Pair<Int, () -> Unit>?> = buildList<Pair<Int, () -> Unit>?> {
+        if (group.type == GroupType.PROXIES) {
+            add(
+                R.string.proxies_connect_through to {
+                    throughListId = group.id
+                    selectThrough.launch(Intent(requireActivity(), ProfileSelectActivity::class.java))
+                },
+            )
+            if (group.frontProxy > 0L) add(R.string.proxies_connect_directly to { setThrough(group.id, -1L) })
+        } else {
+            add(R.string.group_edit to { startActivity(Intent(requireContext(), GroupSettingsActivity::class.java).putExtra(GroupSettingsActivity.EXTRA_GROUP_ID, group.id)) })
+        }
+        if (group.type == GroupType.SUBSCRIPTION || MullvadRelays.isRelayList(group)) {
+            add(
+                R.string.group_update to {
+                    if (MullvadRelays.isRelayList(group)) {
+                        syncMullvad(loadingMullvad()) { MullvadRelays.update(group.id) }
+                    } else {
+                        runOnDefaultDispatcher { ProfileDatabase.groupDao.getById(group.id)?.let { GroupUpdater.startUpdate(it, true) } }
+                    }
+                },
+            )
+        }
+        if (group.subscriptionLink() != null) add(R.string.subscription_share to { shareSubscription(group.id) })
+        // The default group keeps its name and stays, as on the Groups screen. An update under way writes the group back
+        // when it ends, over a new name, so neither is offered meanwhile.
+        if (!group.ungrouped && group.id !in GroupUpdater.updating) {
+            add((if (group.type == GroupType.PROXIES) R.string.proxies_rename_list else R.string.group_rename) to { dialog = HomeDialog.Rename(group) })
+            // Removing comes last, apart from the rest.
+            add(null)
+            add((if (group.type == GroupType.PROXIES) R.string.proxies_delete_list else R.string.group_delete) to { confirmDeleteGroup(group) })
         }
     }
 

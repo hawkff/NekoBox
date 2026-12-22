@@ -1028,7 +1028,6 @@ class BaseService {
                     // A named profile that can be selected becomes the selection; a refused one never got here.
                     when {
                         ipcProfileId == 0L -> selectProfile(0L)
-
                         ipcProfileId > 0L && namedProfile(ipcProfileId, ProfileDatabase.proxyDao.getById(ipcProfileId)) == NamedProfile.SELECT -> selectProfile(ipcProfileId)
                     }
                     val proxy = ProfileDatabase.proxyDao.getById(DataStore.selectedProxy)?.let {
