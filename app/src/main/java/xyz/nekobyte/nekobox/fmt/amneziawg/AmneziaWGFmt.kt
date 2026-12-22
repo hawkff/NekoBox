@@ -4,7 +4,6 @@ import xyz.nekobyte.nekobox.SingBoxOptions
 import xyz.nekobyte.nekobox.fmt.wireguard.buildPeers
 import xyz.nekobyte.nekobox.fmt.wireguard.checkWireGuardLimits
 import xyz.nekobyte.nekobox.fmt.wireguard.genReserved
-import xyz.nekobyte.nekobox.fmt.wireguard.wireGuardSettings
 import xyz.nekobyte.nekobox.utils.listByLineOrComma
 
 // The device sends at most one batch of 128 junk packets, and each junk and I1-I5 packet as one UDP datagram over IPv4.
@@ -76,7 +75,7 @@ fun buildSingBoxOutboundAmneziaWGBean(bean: AmneziaWGBean): SingBoxOptions.Outbo
     local_address = bean.localAddress!!.listByLineOrComma()
     private_key = bean.privateKey
     mtu = bean.mtu
-    peers = bean.wireGuardSettings()!!.buildPeers()
+    peers = bean.buildPeers()
     if (peers == null) {
         server = bean.serverAddress
         server_port = bean.serverPort

@@ -50,6 +50,7 @@ import xyz.nekobyte.nekobox.fmt.tuic.TuicBean
 import xyz.nekobyte.nekobox.fmt.tuic.buildSingBoxOutboundTuicBean
 import xyz.nekobyte.nekobox.fmt.v2ray.StandardV2RayBean
 import xyz.nekobyte.nekobox.fmt.v2ray.buildSingBoxOutboundStandardV2RayBean
+import xyz.nekobyte.nekobox.fmt.wireguard.BaseWireGuardBean
 import xyz.nekobyte.nekobox.fmt.wireguard.WireGuardBean
 import xyz.nekobyte.nekobox.fmt.wireguard.WireGuardDnsMode
 import xyz.nekobyte.nekobox.fmt.wireguard.WireGuardIdentities
@@ -1289,7 +1290,7 @@ fun buildConfig(
                         changes.put(hopCustomFields, tagOut, fields.toSet())
                     }
                 }
-                if (bean is WireGuardBean || bean is AmneziaWGBean) {
+                if (bean is BaseWireGuardBean) {
                     chainWireGuard += proxyEntity.id to ConfigBuildResult.WireGuardInstance(tagOut, entity.id)
                     if (!forTest) bean.wireGuardProfileDns(proxyEntity.id, tagOut)?.let { chainProfileDns += it }
                 }
