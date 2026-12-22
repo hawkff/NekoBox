@@ -75,6 +75,7 @@ import xyz.nekobyte.nekobox.ui.compose.EditorSection
 import xyz.nekobyte.nekobox.ui.compose.MoreOptions
 import xyz.nekobyte.nekobox.ui.compose.NekoTheme
 import xyz.nekobyte.nekobox.ui.profile.ConfigEditActivity
+import xyz.nekobyte.nekobox.ui.profile.TextMateSetup
 import xyz.nekobyte.nekobox.utils.PackageCache
 import xyz.nekobyte.nekobox.utils.listByLineOrComma
 import java.util.Locale
@@ -138,6 +139,7 @@ class RouteSettingsActivity : ThemedActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         val editingId = intent.getLongExtra(EXTRA_ROUTE_ID, 0L)
+        if (!reading) TextMateSetup.preload(this)
         val title = when {
             reading -> R.string.route_editor_view
             editingId == 0L -> R.string.route_editor_new
