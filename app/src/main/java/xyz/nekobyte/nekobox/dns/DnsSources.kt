@@ -24,6 +24,7 @@ import java.io.RandomAccessFile
 import java.net.URI
 import java.security.MessageDigest
 import java.util.UUID
+import java.util.concurrent.ConcurrentHashMap
 import kotlin.io.encoding.Base64
 
 internal enum class DnsSnapshot { CURRENT, PREVIOUS, MISSING }
@@ -185,7 +186,15 @@ internal object DnsSources {
 
     private fun DnsSource.snapshot(hash: String) = File(directory, "$id-$hash")
 
-    private fun DnsSource.valid(hash: String) = runCatching { snapshot(hash).digest() == hash }.getOrDefault(false)
+    // Snapshots found whole in this process, by path, with their size and time then: each connect checks every list.
+    // shortcut: damage that changes neither is missed until the process restarts; hash again if that is ever seen.
+    private val verified = ConcurrentHashMap<String, Pair<Long, Long>>()
+
+    private fun DnsSource.valid(hash: String) = runCatching {
+        val file = snapshot(hash)
+        val stamp = file.length() to file.lastModified()
+        verified[file.path] == stamp || (file.digest() == hash).also { if (it) verified[file.path] = stamp }
+    }.getOrDefault(false)
 
     // Only the metadata row publishes a version. The service never opens a staging file or waits for a fetch.
     fun file(id: String): File = file(read().firstOrNull { it.id == id })

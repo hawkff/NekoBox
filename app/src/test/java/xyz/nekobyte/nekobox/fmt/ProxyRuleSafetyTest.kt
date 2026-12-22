@@ -6,6 +6,7 @@ import org.json.JSONObject
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Before
@@ -338,6 +339,21 @@ class ProxyRuleSafetyTest {
         assertEquals("proxy", config.getJSONObject("route").getString("final"))
         val server = config.getJSONObject("dns").getJSONArray("servers").objects().single { it.getString("tag").startsWith("dns-rule-") }
         assertEquals("main", server.getString("detour"))
+    }
+
+    // A connect in a new process would wait for the list of all packages.
+    @Test
+    fun aRuleWithoutApps_doesNotLoadThePackageList() {
+        rules(RuleEntity(domains = "bank.example", outbound = 0))
+        val loaded = PackageCache::class.java.getDeclaredField("packageMap").apply { isAccessible = true }
+        val before = loaded.get(null)
+        loaded.set(null, null)
+        try {
+            assertTrue(build().getJSONObject("route").getJSONArray("rules").toString().contains("bank.example"))
+            assertNull(loaded.get(null))
+        } finally {
+            loaded.set(null, before)
+        }
     }
 
     @Test

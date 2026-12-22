@@ -299,8 +299,13 @@ abstract class BoxInstance(val profile: ProxyEntity) : Closeable {
                 }
             }
         }
-        box.start()
+        // Off the caller's thread, the service's main one: a start can take long, as while it downloads a rule set. A
+        // cancelled start is waited for all the same, so a close never overtakes it.
+        withContext(Dispatchers.IO) { startNative() }
     }
+
+    /** Starts the native core. */
+    internal open fun startNative() = box.start()
 
     private suspend fun pendingExternalPorts(ports: Collection<Int>, timeoutMillis: Long) = withContext(Dispatchers.IO) {
         val deadline = SystemClock.elapsedRealtime() + timeoutMillis
@@ -478,17 +483,22 @@ abstract class BoxInstance(val profile: ProxyEntity) : Closeable {
             tailcatClosed = true
             HashMap(tailcatReservations).also { tailcatReservations.clear() }
         }
-        val pending = ArrayList<Job>()
-        for ((id, process) in processes) {
-            val reservation = config.tailcatSidecars[id]?.identity?.let { reservations.remove(it) }
-            if (process.stopBlocking()) {
-                reservation?.close()
-            } else {
-                pending += GlobalScope.launch(Dispatchers.IO) {
-                    process.state.first { it == TailcatSidecarProcess.State.Stopped }
-                    reservation?.close()
+        // All at once: one that ignores the signal takes seconds, which the others need not wait for.
+        val pending = runBlocking {
+            processes.map { (id, process) ->
+                val reservation = config.tailcatSidecars[id]?.identity?.let { reservations.remove(it) }
+                async {
+                    if (process.stop()) {
+                        reservation?.close()
+                        null
+                    } else {
+                        GlobalScope.launch(Dispatchers.IO) {
+                            process.state.first { it == TailcatSidecarProcess.State.Stopped }
+                            reservation?.close()
+                        }
+                    }
                 }
-            }
+            }.awaitAll().filterNotNull()
         }
         // Identities whose sidecar was not started.
         reservations.values.forEach { it.close() }

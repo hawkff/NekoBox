@@ -10,18 +10,35 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import xyz.nekobyte.nekobox.ktx.app
 import xyz.nekobyte.nekobox.ktx.listenForPackageChanges
+import xyz.nekobyte.nekobox.ktx.runOnIoDispatcher
 import xyz.nekobyte.nekobox.plugin.Plugins
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
 
 object PackageCache {
 
+    @Volatile
     lateinit var installedPackages: Map<String, PackageInfo>
+
+    @Volatile
     lateinit var installedPluginPackages: Map<String, PackageInfo>
+
+    @Volatile
     lateinit var installedApps: Map<String, ApplicationInfo>
-    lateinit var packageMap: Map<String, Int>
 
     @Volatile
     var uidMap: Map<Int, Set<String>> = emptyMap()
+
+    // Set after the maps above: awaitLoadSync takes it for a finished load.
+    @Volatile
+    lateinit var packageMap: Map<String, Int>
+
+    // The package changes told so far, and how many of them the maps know: a reader that comes before the reload in the
+    // background reloads itself, so a VPN rebuilt for a new app finds it.
+    private val changes = AtomicInteger()
+
+    @Volatile
+    private var knownChanges = 0
     val loaded = Mutex(true)
     var registerd = AtomicBoolean(false)
 
@@ -31,8 +48,11 @@ object PackageCache {
         try {
             reload()
             app.listenForPackageChanges(false) {
-                reload()
-                labelMap.clear()
+                changes.incrementAndGet()
+                runOnIoDispatcher {
+                    reloadChanged()
+                    labelMap.clear()
+                }
             }
         } catch (e: Throwable) {
             // Never leave `loaded` permanently locked or block a later retry: on a
@@ -44,8 +64,16 @@ object PackageCache {
         }
     }
 
+    // Without the lock when nothing changed: the main thread does not wait for a reload it has no need of.
+    private fun reloadChanged() {
+        if (knownChanges == changes.get()) return
+        synchronized(this) { if (knownChanges != changes.get()) reload() }
+    }
+
+    @Synchronized
     @SuppressLint("InlinedApi")
     fun reload() {
+        val told = changes.get()
         val rawPackageInfo = app.packageManager.getInstalledPackages(
             PackageManager.MATCH_UNINSTALLED_PACKAGES
                 or PackageManager.GET_PERMISSIONS
@@ -66,12 +94,13 @@ object PackageCache {
 
         val installed = app.packageManager.getInstalledApplications(PackageManager.GET_META_DATA)
         installedApps = installed.associateBy { it.packageName }
-        packageMap = installed.associate { it.packageName to it.uid }
         val newUidMap = HashMap<Int, HashSet<String>>()
         for (info in installed) {
             newUidMap.getOrPut(info.uid) { HashSet() }.add(info.packageName)
         }
         uidMap = newUidMap
+        packageMap = installed.associate { it.packageName to it.uid }
+        knownChanges = told
     }
 
     private val PACKAGE_NAME = Regex("[A-Za-z][A-Za-z0-9_]*(\\.[A-Za-z][A-Za-z0-9_]*)+")
@@ -83,7 +112,7 @@ object PackageCache {
     operator fun get(packageName: String) = packageMap[packageName]
 
     fun awaitLoadSync() {
-        if (::packageMap.isInitialized) return
+        if (::packageMap.isInitialized) return reloadChanged()
         // Ensure registration has started exactly once; the winner unlocks `loaded`
         // after the first reload(). Losers fall through and await the mutex.
         if (!registerd.get()) {

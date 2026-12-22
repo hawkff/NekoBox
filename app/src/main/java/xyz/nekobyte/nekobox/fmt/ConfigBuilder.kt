@@ -1629,7 +1629,8 @@ fun buildConfig(
                         }
                     }
                 }
-                val uidList = rule.appUids(packageUids)
+                // A rule without apps does not wait for the package list, which takes long in a new process.
+                val uidList = if (rule.packages.isEmpty()) emptyList() else rule.appUids(packageUids)
                 // Dropping an unresolved app condition would turn an app rule into a broader rule.
                 if (rule.packages.isNotEmpty() && uidList.isEmpty()) {
                     runOnMainDispatcher {
