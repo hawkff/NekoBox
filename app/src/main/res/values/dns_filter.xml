@@ -18,14 +18,12 @@
     <string name="dns_filter_cname_hint">Checks aliases in real DNS answers. No extra lookups.</string>
     <string name="dns_filter_fakeip">FakeDNS checks names only. Aliases require real DNS answers.</string>
     <string name="dns_filter_limits">Coverage limits</string>
-    <string name="dns_filter_coverage">Only DNS that reaches NekoBox is filtered. Excluded apps, Android Private DNS, encrypted app DNS, system HTTP proxy requests, direct IP connections and ads from the site itself can bypass it. Custom configurations may skip filtering.</string>
 
     <string name="dns_filter_rule_hint">One per line: example.org for that name only, *.example.org for subdomains. Personal rules override lists. Allowing a name here does not override routing blocks.</string>
     <string name="dns_filter_allow">Always allow</string>
     <string name="dns_filter_deny">Always block</string>
     <string name="dns_filter_save">Save</string>
     <string name="dns_filter_invalid_line">Line %1$d: enter a domain or *.example.org.</string>
-    <string name="dns_filter_conflict">%1$s is also allowed. Keep it in only one field.</string>
     <string name="dns_filter_check">Check a domain</string>
     <string name="dns_filter_check_hint">Preview saved rules without sending a DNS request.</string>
     <string name="dns_filter_check_scope">Preview saved rules without a lookup. Choosing CNAME checks a target name, not whether the running filter inspects aliases.</string>
