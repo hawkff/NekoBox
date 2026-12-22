@@ -5,14 +5,15 @@ import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
-import org.junit.After
 import org.junit.Assert.assertEquals
-import org.junit.Before
+import org.junit.Rule
 import org.junit.Test
-import xyz.nekobyte.nekobox.ktx.Logs
+import xyz.nekobyte.nekobox.support.MuteLogs
 
 class TailcatGrantWatchTest {
-    private val originalSink = Logs.sink
+    @get:Rule
+    val muteLogs = MuteLogs()
+
     private var packages = mapOf("test.ssh" to 10001, "test.term" to 10003)
     private var reads = 0
     private var unreadable = 0
@@ -20,16 +21,6 @@ class TailcatGrantWatchTest {
     private val holds = mutableListOf<Pair<Set<Long>, TailcatHold>>()
     private val releases = mutableListOf<Set<Long>>()
     private var rebuilds = 0
-
-    @Before
-    fun setUp() {
-        Logs.sink = {}
-    }
-
-    @After
-    fun tearDown() {
-        Logs.sink = originalSink
-    }
 
     // Mac (7) has test.ssh; Term (8) has test.term and test.gone, which was not installed at the build.
     private fun TestScope.watch() = TailcatGrantWatch(

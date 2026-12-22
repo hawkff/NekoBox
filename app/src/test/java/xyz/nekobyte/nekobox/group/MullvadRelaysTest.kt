@@ -5,11 +5,11 @@ import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
-import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Before
+import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
@@ -23,25 +23,19 @@ import xyz.nekobyte.nekobox.database.ProxyGroup
 import xyz.nekobyte.nekobox.fmt.ConfigBuilderTestEnv
 import xyz.nekobyte.nekobox.fmt.socks.SOCKSBean
 import xyz.nekobyte.nekobox.fmt.wireguard.WireGuardBean
-import xyz.nekobyte.nekobox.ktx.Logs
 import xyz.nekobyte.nekobox.ktx.applyDefaultValues
+import xyz.nekobyte.nekobox.support.MuteLogs
 import java.util.Locale
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35], application = android.app.Application::class)
 class MullvadRelaysTest {
-    private lateinit var originalLogSink: (String) -> Unit
+    @get:Rule
+    val muteLogs = MuteLogs()
 
     @Before
     fun setUp() {
         ConfigBuilderTestEnv.reset()
-        originalLogSink = Logs.sink
-        Logs.sink = {}
-    }
-
-    @After
-    fun tearDown() {
-        Logs.sink = originalLogSink
     }
 
     // One entry of the server list, as Mullvad's API writes it.

@@ -8,7 +8,6 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
-import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -31,7 +30,7 @@ import xyz.nekobyte.nekobox.database.RuleEntity
 import xyz.nekobyte.nekobox.database.preference.KeyValuePair
 import xyz.nekobyte.nekobox.fmt.ConfigBuilderTestEnv
 import xyz.nekobyte.nekobox.fmt.socks.SOCKSBean
-import xyz.nekobyte.nekobox.ktx.Logs
+import xyz.nekobyte.nekobox.support.MuteLogs
 import java.io.File
 import java.io.IOException
 import java.security.MessageDigest
@@ -161,21 +160,15 @@ class AutoBackupsTest {
 
     private fun state() = JSONObject(stateFile.readText())
 
-    private val logSink = Logs.sink
+    @get:Rule
+    val muteLogs = MuteLogs()
 
     @Before
     fun setup() {
-        // Logs go to libcore, which JVM tests do not load.
-        Logs.sink = {}
         ConfigBuilderTestEnv.reset()
         folder = FakeFolder()
         keys = FakeKeys()
         stateFile = File(temporary.root, "auto-backup.json")
-    }
-
-    @After
-    fun cleanup() {
-        Logs.sink = logSink
     }
 
     @Test

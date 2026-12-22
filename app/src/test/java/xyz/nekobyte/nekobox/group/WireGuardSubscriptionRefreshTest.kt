@@ -5,12 +5,12 @@ import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
-import org.junit.After
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
+import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
@@ -28,8 +28,8 @@ import xyz.nekobyte.nekobox.fmt.KryoConverters
 import xyz.nekobyte.nekobox.fmt.amneziawg.AmneziaWGBean
 import xyz.nekobyte.nekobox.fmt.wireguard.WireGuardBean
 import xyz.nekobyte.nekobox.fmt.wireguard.WireGuardDnsMode
-import xyz.nekobyte.nekobox.ktx.Logs
 import xyz.nekobyte.nekobox.ktx.applyDefaultValues
+import xyz.nekobyte.nekobox.support.MuteLogs
 
 /**
  * Subscription refreshes of WireGuard profiles, through the real update path: the user's DNS choice
@@ -41,23 +41,18 @@ import xyz.nekobyte.nekobox.ktx.applyDefaultValues
 class WireGuardSubscriptionRefreshTest {
     private lateinit var group: ProxyGroup
     private lateinit var subscription: SubscriptionBean
-    private lateinit var originalLogSink: (String) -> Unit
+
+    @get:Rule
+    val muteLogs = MuteLogs()
 
     @Before
     fun setUp() {
         ConfigBuilderTestEnv.reset()
-        originalLogSink = Logs.sink
-        Logs.sink = {}
         ConfigBuilderTestEnv.io {
             subscription = SubscriptionBean().applyDefaultValues().apply { link = "https://subscription.example/wireguard" }
             group = ProxyGroup(name = "Subscription #1", type = GroupType.SUBSCRIPTION, subscription = subscription)
                 .also { it.id = ProfileDatabase.groupDao.createGroup(it) }
         }
-    }
-
-    @After
-    fun tearDown() {
-        Logs.sink = originalLogSink
     }
 
     private fun conf(dns: String, remark: String? = "office", vararg endpoints: String = arrayOf("192.0.2.1:51820")) = buildString {

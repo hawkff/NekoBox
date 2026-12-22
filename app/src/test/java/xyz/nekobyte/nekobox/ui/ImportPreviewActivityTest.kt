@@ -7,13 +7,13 @@ import android.content.Intent
 import android.os.Bundle
 import android.os.Looper
 import android.os.Parcel
-import org.junit.After
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
+import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.Robolectric
@@ -30,7 +30,7 @@ import xyz.nekobyte.nekobox.database.ProxyGroup
 import xyz.nekobyte.nekobox.fmt.ConfigBuilderTestEnv
 import xyz.nekobyte.nekobox.fmt.socks.SOCKSBean
 import xyz.nekobyte.nekobox.group.ImportPreview
-import xyz.nekobyte.nekobox.ktx.Logs
+import xyz.nekobyte.nekobox.support.MuteLogs
 import java.io.File
 
 /**
@@ -45,7 +45,9 @@ class ImportPreviewActivityTest {
     // Where PendingImports keeps them: the app's context, which ConfigBuilderTestEnv installs.
     private val pending get() = File(xyz.nekobyte.nekobox.ktx.app.noBackupFilesDir, "import-pending")
     private var groupId = 0L
-    private lateinit var originalLogSink: (String) -> Unit
+
+    @get:Rule
+    val muteLogs = MuteLogs()
 
     @Before
     fun setUp() {
@@ -53,14 +55,6 @@ class ImportPreviewActivityTest {
         shadowOf(app).declareComponentUnbindable(ComponentName(app, "androidx.room.MultiInstanceInvalidationService"))
         ConfigBuilderTestEnv.reset()
         pending.deleteRecursively()
-        // The core, which logs on the device, is not in a JVM test.
-        originalLogSink = Logs.sink
-        Logs.sink = {}
-    }
-
-    @After
-    fun tearDown() {
-        Logs.sink = originalLogSink
     }
 
     private fun socks(name: String, host: String) = SOCKSBean().apply {

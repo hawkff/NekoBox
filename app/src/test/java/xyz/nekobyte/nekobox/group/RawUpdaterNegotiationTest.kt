@@ -6,12 +6,11 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.runTest
 import org.json.JSONArray
 import org.json.JSONObject
-import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
-import org.junit.Before
+import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
@@ -22,15 +21,17 @@ import xyz.nekobyte.nekobox.group.SubscriptionFormat.CLASH
 import xyz.nekobyte.nekobox.group.SubscriptionFormat.DEFAULT
 import xyz.nekobyte.nekobox.group.SubscriptionFormat.LINKS
 import xyz.nekobyte.nekobox.group.SubscriptionFormat.SING_BOX
-import xyz.nekobyte.nekobox.ktx.Logs
 import xyz.nekobyte.nekobox.ktx.USER_AGENT
 import xyz.nekobyte.nekobox.ktx.app
 import xyz.nekobyte.nekobox.proxy.config.ConfigBean
+import xyz.nekobyte.nekobox.support.MuteLogs
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35], application = android.app.Application::class)
 class RawUpdaterNegotiationTest {
-    private lateinit var originalLogSink: (String) -> Unit
+    @get:Rule
+    val muteLogs = MuteLogs()
+
     private val main = "https://main.example/sub"
     private val backup = "https://backup.example/sub"
     private val one = "socks://192.0.2.1:1080#one"
@@ -45,17 +46,6 @@ class RawUpdaterNegotiationTest {
 
     // Stored profiles that are all native: raw sing-box outbounds would replace them.
     private val nativeOnly: (List<xyz.nekobyte.nekobox.fmt.AbstractBean>) -> Boolean = { proxies -> proxies.none { it is ConfigBean } }
-
-    @Before
-    fun setUp() {
-        originalLogSink = Logs.sink
-        Logs.sink = {}
-    }
-
-    @After
-    fun tearDown() {
-        Logs.sink = originalLogSink
-    }
 
     private fun response(text: String, title: String = "") = RawUpdater.FetchedResponse(text) { if (it == "Profile-Title") title else "" }
 

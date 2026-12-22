@@ -4,7 +4,6 @@ import android.os.Looper
 import com.google.gson.JsonParser
 import org.json.JSONArray
 import org.json.JSONObject
-import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
@@ -13,6 +12,7 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Before
+import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
@@ -36,9 +36,9 @@ import xyz.nekobyte.nekobox.fmt.socks.SOCKSBean
 import xyz.nekobyte.nekobox.fmt.tailcat.TailcatBean
 import xyz.nekobyte.nekobox.fmt.tailcat.TailcatConfig
 import xyz.nekobyte.nekobox.fmt.tailcat.TailcatIdentity
-import xyz.nekobyte.nekobox.ktx.Logs
 import xyz.nekobyte.nekobox.ktx.app
 import xyz.nekobyte.nekobox.proxy.config.ConfigBean
+import xyz.nekobyte.nekobox.support.MuteLogs
 import xyz.nekobyte.nekobox.utils.PackageCache
 import java.io.File
 
@@ -53,12 +53,11 @@ class ConfigBuilderTailcatTest {
     private lateinit var main: ProxyEntity
     private var groupId = 0L
 
-    private val originalLogSink = Logs.sink
+    @get:Rule
+    val muteLogs = MuteLogs()
 
     @Before
     fun setUp() {
-        // A rule target that cannot be built is logged; the default sink needs the native core.
-        Logs.sink = {}
         ShadowToast.reset()
         ConfigBuilderTestEnv.reset()
         DataStore.serviceMode = Key.MODE_VPN
@@ -66,11 +65,6 @@ class ConfigBuilderTailcatTest {
         PackageCache.packageMap = mapOf("test.ssh" to 10001, "test.other" to 10002, "test.term" to 10003, "test.shared" to 10001)
         groupId = ConfigBuilderTestEnv.io { ProfileDatabase.groupDao.createGroup(ProxyGroup()) }
         main = socks("main")
-    }
-
-    @After
-    fun tearDown() {
-        Logs.sink = originalLogSink
     }
 
     @Test

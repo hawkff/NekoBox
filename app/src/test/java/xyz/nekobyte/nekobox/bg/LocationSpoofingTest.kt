@@ -22,13 +22,13 @@ import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
-import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Before
+import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.Robolectric
@@ -40,7 +40,7 @@ import xyz.nekobyte.nekobox.NekoBox
 import xyz.nekobyte.nekobox.R
 import xyz.nekobyte.nekobox.database.DataStore
 import xyz.nekobyte.nekobox.fmt.ConfigBuilderTestEnv
-import xyz.nekobyte.nekobox.ktx.Logs
+import xyz.nekobyte.nekobox.support.MuteLogs
 import java.io.File
 import java.io.FileOutputStream
 import java.io.IOException
@@ -124,22 +124,17 @@ class LocationSpoofingTest {
     private val all = setOf(GPS_PROVIDER, NETWORK_PROVIDER, FUSED_PROVIDER)
     private val access by lazy { FakeAccess(context) }
 
-    private val logSink = Logs.sink
+    @get:Rule
+    val muteLogs = MuteLogs()
 
     @Before
     fun setUp() {
-        Logs.sink = {}
         ConfigBuilderTestEnv.reset()
         DataStore.baseService = null
         shadowOf(context).grantPermissions(Manifest.permission.POST_NOTIFICATIONS)
         Settings.Global.putInt(context.contentResolver, Settings.Global.BOOT_COUNT, 7)
         recordFile().delete()
         context.getSystemService(NotificationManager::class.java).cancelAll()
-    }
-
-    @After
-    fun restoreLogs() {
-        Logs.sink = logSink
     }
 
     private fun recordFile() = File(context.noBackupFilesDir, "mock-location-providers")
