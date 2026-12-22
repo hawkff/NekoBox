@@ -63,6 +63,19 @@ internal fun recentRows(picks: List<Long>, selected: Long, list: Collection<Long
     return (listOf(selected) + picks).filter(members::contains).distinct().take(count)
 }
 
+/**
+ * [rows] once new traffic reached the [profiles]: their rows, Recent's copies too, as [remake] gives them, each in its
+ * place. Null when one gains or loses a line, which the card beside it follows: the list is put together again then.
+ */
+internal fun patchedRows(rows: List<PageRow>, profiles: Set<Long>, remake: (ProfileRow) -> ProfileRow): List<PageRow>? {
+    return rows.map { row ->
+        if (row !is ProfileRow || row.id !in profiles) return@map row
+        val fresh = remake(row)
+        if ((fresh.middle == Slot.SHOWN) != (row.middle == Slot.SHOWN) || fresh.country.isEmpty() != row.country.isEmpty()) return null
+        fresh.copy(middle = row.middle, countrySlot = row.countrySlot, draggable = row.draggable, sectionKey = row.sectionKey)
+    }
+}
+
 internal fun <T> findItemById(ids: List<Long>, items: Map<Long, T>, id: Long): Pair<Int, T>? {
     val index = ids.indexOf(id)
     if (index < 0) return null
