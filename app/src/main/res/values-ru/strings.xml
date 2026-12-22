@@ -383,6 +383,7 @@
 <string name="server_address">Сервер</string>
 <string name="server_port">Удаленный порт</string>
 <string name="service_failed">Не удалось:</string>
+<string name="proxy_port_in_use">Порт %1$d занят другим приложением. Измените его: Настройки &gt; %2$s &gt; %3$s.</string>
 <string name="service_mode">Сервисный режим</string>
 <string name="service_mode_proxy">Только прокси</string>
 <string name="service_proxy">Прокси-сервис</string>
