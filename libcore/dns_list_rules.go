@@ -85,7 +85,8 @@ func dnsListTypeMatches(types []byte, qtype uint16) bool {
 
 // Plain names and hosts are exact; *.name excludes the apex. Only |name|
 // (exact) and ||name^ (label suffix) can carry globs, @@ or modifiers.
-func parseDNSListLine(line string) ([]dnsListRecord, string) {
+// Appends the line's records, or none and gives the reason.
+func parseDNSListLine(records []dnsListRecord, line string) ([]dnsListRecord, string) {
 	if i := strings.IndexByte(line, '#'); i > 0 && (line[i-1] == ' ' || line[i-1] == '\t') {
 		line = strings.TrimSpace(line[:i])
 	}
@@ -93,20 +94,20 @@ func parseDNSListLine(line string) ([]dnsListRecord, string) {
 		fields := strings.Fields(line)
 		address, err := netip.ParseAddr(fields[0])
 		if err != nil || !(address.IsUnspecified() || address.IsLoopback()) {
-			return nil, "syntax"
+			return records, "syntax"
 		}
-		records := make([]dnsListRecord, 0, len(fields)-1)
+		start := len(records)
 		for _, field := range fields[1:] {
 			name := dnsFilterName(field)
 			if name == "" {
-				return nil, "syntax"
+				return records[:start], "syntax"
 			}
 			if strings.Contains(name, ".") {
 				records = append(records, dnsListRecord{key: name, exact: dnsBlock})
 			}
 		}
-		if len(records) == 0 {
-			return nil, "syntax"
+		if len(records) == start {
+			return records, "syntax"
 		}
 		return records, ""
 	}
@@ -125,11 +126,11 @@ func parseDNSListLine(line string) ([]dnsListRecord, string) {
 			case strings.HasPrefix(mod, "dnstype=") && types == "":
 				types = dnsListTypeSet(mod[len("dnstype="):])
 				if types == "" {
-					return nil, "modifier"
+					return records, "modifier"
 				}
 			default:
 				// Never turn a conditional block or exception into a broader rule.
-				return nil, "modifier"
+				return records, "modifier"
 			}
 		}
 	}
@@ -156,25 +157,25 @@ func parseDNSListLine(line string) ([]dnsListRecord, string) {
 	case len(text) > 2 && strings.HasPrefix(text, "|") && strings.HasSuffix(text, "|"):
 		text, record.anchored = text[1:len(text)-1], true
 	case exception || modified:
-		return nil, "syntax"
+		return records, "syntax"
 	case strings.HasPrefix(text, "*."):
 		text, record.exact, record.children = text[2:], 0, rank
 	}
 	if strings.Contains(text, "*") {
 		record.key = strings.ToLower(strings.TrimSuffix(text, "."))
 		if !record.anchored || dnsListPatternLabel(record.key) == "" {
-			return nil, "pattern"
+			return records, "pattern"
 		}
 	} else {
 		record.key = dnsFilterName(text)
 		if !strings.Contains(record.key, ".") {
-			return nil, "syntax"
+			return records, "syntax"
 		}
 	}
 	if types != "" {
 		record.key += "\x00" + types
 	}
-	return []dnsListRecord{record}, ""
+	return append(records, record), ""
 }
 
 // Resolve badfilter within one name and type set before merging priorities.

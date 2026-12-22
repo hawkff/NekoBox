@@ -104,7 +104,8 @@ func CompileDnsList(inputPath, outputPath string) (string, error) {
 		if line == "" || line[0] == '#' || line[0] == '!' || strings.HasPrefix(line, "[Adblock") {
 			continue
 		}
-		parsed, reason := parseDNSListLine(line)
+		var reason string
+		records, reason = parseDNSListLine(records, line)
 		if reason != "" && isDNSExtendedLine(line) {
 			var limitErr error
 			reason, limitErr = advanced.add(line)
@@ -119,10 +120,9 @@ func CompileDnsList(inputPath, outputPath string) (string, error) {
 			counts.Reasons[reason]++
 			continue
 		}
-		if len(records)+len(parsed) > dnsListEntries {
+		if len(records) > dnsListEntries {
 			return "", errDNSList
 		}
-		records = append(records, parsed...)
 	}
 	if err != io.EOF || limited.N == 0 || len(records)+len(advanced.lines) > dnsListEntries {
 		return "", errDNSList
@@ -163,6 +163,7 @@ func CompileDnsList(inputPath, outputPath string) (string, error) {
 		}
 	}
 	compact := counts.Accepted
+	clear(records[compact:]) // Let go of the names merged away.
 	extra := advanced.snapshot(&counts)
 	if len(extra) > 0 {
 		size += 1 + len(extra)
@@ -239,7 +240,8 @@ func readDNSList(path string, remaining int) (dnsList, error) {
 	if !bytes.Equal(data[len(dnsListMagic):dnsListHeader], sum[:]) {
 		return dnsList{}, errDNSList
 	}
-	list := dnsList{data: data}
+	// A low guess of the names in it: most take fewer than 30 bytes, and the slice still grows.
+	list := dnsList{data: data, offsets: make([]uint32, 0, len(data)/32)}
 	var limits dnsListLimits
 	var previous, previousTypes []byte
 	for offset := dnsListHeader; offset < len(data); {
@@ -281,7 +283,7 @@ func readDNSList(path string, remaining int) (dnsList, error) {
 			}
 			list.patterns[label] = append(list.patterns[label], dnsListPattern{pattern, types, ranks >> 4, ranks & 15})
 		} else {
-			if !validDNSFilterName(string(name)) || !limits.accept(order == 0, "") {
+			if !validDNSFilterName(name) || !limits.accept(order == 0, "") {
 				return dnsList{}, errDNSList
 			}
 			list.offsets = append(list.offsets, uint32(offset))
@@ -300,10 +302,12 @@ func (l *dnsList) matchQuery(name string, qtype uint16) (best byte, matched stri
 	if len(name) > 253 {
 		return 0, ""
 	}
+	nameBytes := []byte(name)
 	for suffix := name; ; {
+		key := nameBytes[len(name)-len(suffix):]
 		index, found := sort.Find(len(l.offsets), func(i int) int {
 			offset := l.offsets[i]
-			return bytes.Compare([]byte(suffix), l.data[offset+2:offset+2+uint32(l.data[offset])])
+			return bytes.Compare(key, l.data[offset+2:offset+2+uint32(l.data[offset])])
 		})
 		if found {
 			for _, offset := range l.offsets[index:] {

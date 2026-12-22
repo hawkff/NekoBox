@@ -181,28 +181,34 @@ func dnsFilterName(raw string) string {
 	return name
 }
 
-func validDNSFilterName(name string) bool {
+// Takes bytes too, so that loading a list does not copy each of its names.
+func validDNSFilterName[T string | []byte](name T) bool {
 	if len(name) == 0 || len(name) > 253 {
 		return false
 	}
-	for label := range strings.SplitSeq(name, ".") {
-		if len(label) == 0 || len(label) > 63 || label[0] == '-' || label[len(label)-1] == '-' {
-			return false
-		}
-		for i := range len(label) {
-			c := label[i]
+	start := 0
+	for end := 0; end <= len(name); end++ {
+		if end < len(name) && name[end] != '.' {
+			c := name[end]
 			if !(c >= 'a' && c <= 'z' || c >= '0' && c <= '9' || c == '-' || c == '_') {
 				return false
 			}
+			continue
 		}
-		if strings.HasPrefix(label, "xn--") {
-			if ascii, err := idna.Lookup.ToASCII(label); err != nil || label != ascii {
+		label := name[start:end]
+		if len(label) == 0 || len(label) > 63 || label[0] == '-' || label[len(label)-1] == '-' {
+			return false
+		}
+		if len(label) > 4 && string(label[:4]) == "xn--" {
+			text := string(label)
+			if ascii, err := idna.Lookup.ToASCII(text); err != nil || text != ascii {
 				return false
 			}
 		}
+		start = end + 1
 	}
 	if name[0] >= '0' && name[0] <= '9' {
-		_, err := netip.ParseAddr(name)
+		_, err := netip.ParseAddr(string(name))
 		return err != nil
 	}
 	return true
