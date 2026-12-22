@@ -325,6 +325,30 @@ class TailcatBoxLifecycleTest {
     }
 
     @Test
+    fun aStopWaitsForAllItsSidecarsAtOnce() = runBlocking {
+        // Only the SIGKILL a second after the SIGTERM ends each.
+        val (stubborn, out) = folder.fakeChild(
+            """
+            read -r line
+            trap '' TERM
+            echo '{"event":"listening"}'
+            while read -r line; do :; done
+            read -r line < "${'$'}OUT/fifo"
+            """.trimIndent(),
+        )
+        assertEquals(0, ProcessBuilder("mkfifo", File(out, "fifo").path).start().waitFor())
+        val service = Probe(linkedMapOf(9L to keyed, 12L to other, 10L to keyless), stubborn, connectionTest = false)
+        service.init()
+        service.startTailcat()
+        val stopping = System.nanoTime()
+        service.close()
+        assertTrue(System.nanoTime() - stopping in 900_000_000L..2_500_000_000L)
+        assertTrue(service.started.all { it.state.value == TailcatSidecarProcess.State.Stopped })
+        free(keyed)
+        free(other)
+    }
+
+    @Test
     fun twoSidecarsWithOneKeyInOneConfigStartOnce() = runBlocking {
         val (script, out) = listeningChild()
         val probe = Probe(linkedMapOf(9L to keyed, 11L to TailcatSidecar("Copy", "tailcat/11-test.sock", """{"v":1}""", keyed.identity)), script)

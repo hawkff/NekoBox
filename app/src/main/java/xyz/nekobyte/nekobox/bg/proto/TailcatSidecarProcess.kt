@@ -9,7 +9,6 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONArray
 import org.json.JSONException
@@ -323,6 +322,4 @@ class TailcatSidecarProcess(
         mutableState.value = State.Stopped
         return true
     }
-
-    fun stopBlocking() = runBlocking { stop() }
 }

@@ -478,17 +478,22 @@ abstract class BoxInstance(val profile: ProxyEntity) : Closeable {
             tailcatClosed = true
             HashMap(tailcatReservations).also { tailcatReservations.clear() }
         }
-        val pending = ArrayList<Job>()
-        for ((id, process) in processes) {
-            val reservation = config.tailcatSidecars[id]?.identity?.let { reservations.remove(it) }
-            if (process.stopBlocking()) {
-                reservation?.close()
-            } else {
-                pending += GlobalScope.launch(Dispatchers.IO) {
-                    process.state.first { it == TailcatSidecarProcess.State.Stopped }
-                    reservation?.close()
+        // All at once: one that ignores the signal takes seconds, which the others need not wait for.
+        val pending = runBlocking {
+            processes.map { (id, process) ->
+                val reservation = config.tailcatSidecars[id]?.identity?.let { reservations.remove(it) }
+                async {
+                    if (process.stop()) {
+                        reservation?.close()
+                        null
+                    } else {
+                        GlobalScope.launch(Dispatchers.IO) {
+                            process.state.first { it == TailcatSidecarProcess.State.Stopped }
+                            reservation?.close()
+                        }
+                    }
                 }
-            }
+            }.awaitAll().filterNotNull()
         }
         // Identities whose sidecar was not started.
         reservations.values.forEach { it.close() }
