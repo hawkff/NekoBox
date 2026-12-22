@@ -11,6 +11,7 @@ import xyz.nekobyte.nekobox.Key
 import xyz.nekobyte.nekobox.NekoBox
 import xyz.nekobyte.nekobox.database.DataStore
 import xyz.nekobyte.nekobox.database.ProfileDatabase
+import xyz.nekobyte.nekobox.database.RuleEntity
 import xyz.nekobyte.nekobox.database.preference.KeyValuePair
 
 internal object ConfigBuilderTestEnv {
@@ -45,6 +46,16 @@ internal object ConfigBuilderTestEnv {
     }
 
     fun <T> io(block: () -> T): T = runBlocking { withContext(Dispatchers.IO) { block() } }
+
+    /** Puts [rules] in place of the stored ones, enabled and in this order. */
+    fun rules(vararg rules: RuleEntity) = io {
+        ProfileDatabase.rulesDao.reset()
+        rules.forEachIndexed { index, rule ->
+            rule.enabled = true
+            rule.userOrder = index.toLong()
+            ProfileDatabase.rulesDao.createRule(rule)
+        }
+    }
 
     private fun installApplication() {
         if (installed) return

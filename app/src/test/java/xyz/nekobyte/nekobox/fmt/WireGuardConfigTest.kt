@@ -18,6 +18,7 @@ import xyz.nekobyte.nekobox.database.ProfileDatabase
 import xyz.nekobyte.nekobox.database.ProxyEntity
 import xyz.nekobyte.nekobox.database.ProxyGroup
 import xyz.nekobyte.nekobox.database.RuleEntity
+import xyz.nekobyte.nekobox.fmt.ConfigBuilderTestEnv.rules
 import xyz.nekobyte.nekobox.fmt.amneziawg.AmneziaWGBean
 import xyz.nekobyte.nekobox.fmt.internal.ChainBean
 import xyz.nekobyte.nekobox.fmt.socks.SOCKSBean
@@ -72,15 +73,6 @@ class WireGuardConfigTest {
     private fun chain(name: String, vararg hops: ProxyEntity) = ChainBean().apply {
         this.name = name
         proxies = hops.map { it.id }
-    }
-
-    private fun rules(vararg rules: RuleEntity) = ConfigBuilderTestEnv.io {
-        ProfileDatabase.rulesDao.reset()
-        rules.forEachIndexed { index, rule ->
-            rule.enabled = true
-            rule.userOrder = index.toLong()
-            ProfileDatabase.rulesDao.createRule(rule)
-        }
     }
 
     private fun build(profile: ProxyEntity, forTest: Boolean = false) = ConfigBuilderTestEnv.io { buildConfig(profile, forTest = forTest) }

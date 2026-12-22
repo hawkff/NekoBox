@@ -22,6 +22,7 @@ import xyz.nekobyte.nekobox.database.ProfileDatabase
 import xyz.nekobyte.nekobox.database.ProxyEntity
 import xyz.nekobyte.nekobox.database.ProxyGroup
 import xyz.nekobyte.nekobox.database.RuleEntity
+import xyz.nekobyte.nekobox.fmt.ConfigBuilderTestEnv.rules
 import xyz.nekobyte.nekobox.fmt.internal.ChainBean
 import xyz.nekobyte.nekobox.fmt.socks.SOCKSBean
 import xyz.nekobyte.nekobox.ktx.Logs
@@ -349,14 +350,6 @@ class ProxyRuleSafetyTest {
     }
 
     private fun save(profile: ProxyEntity) = profile.also { it.id = ProfileDatabase.proxyDao.addProxy(it) }
-    private fun rules(vararg rules: RuleEntity) = ConfigBuilderTestEnv.io {
-        ProfileDatabase.rulesDao.reset()
-        rules.forEachIndexed { index, rule ->
-            rule.enabled = true
-            rule.userOrder = index.toLong()
-            ProfileDatabase.rulesDao.createRule(rule)
-        }
-    }
     private fun build() = ConfigBuilderTestEnv.io { JSONObject(buildConfig(main).config) }
     private fun JSONArray.objects() = (0 until length()).map(::getJSONObject)
     private fun appRoutes(config: JSONObject) = config.getJSONObject("route").getJSONArray("rules").objects().filter { it.has("user_id") }

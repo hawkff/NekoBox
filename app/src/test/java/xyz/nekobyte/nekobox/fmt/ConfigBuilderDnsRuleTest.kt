@@ -22,6 +22,7 @@ import xyz.nekobyte.nekobox.database.SubscriptionBean
 import xyz.nekobyte.nekobox.fmt.socks.SOCKSBean
 import xyz.nekobyte.nekobox.ktx.applyDefaultValues
 import xyz.nekobyte.nekobox.utils.PackageCache
+import xyz.nekobyte.nekobox.fmt.ConfigBuilderTestEnv.rules as replaceRules
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35], application = android.app.Application::class)
@@ -304,15 +305,6 @@ class ConfigBuilderDnsRuleTest {
         val root = build()
         assertFalse(objects(root.getJSONObject("dns").getJSONArray("servers")).any { it.optString("tag").startsWith("dns-sub-") })
         assertTrue(values(dnsRules(root).first().getJSONArray("domain")).contains("server.example"))
-    }
-
-    private fun replaceRules(vararg rules: RuleEntity) = ConfigBuilderTestEnv.io {
-        ProfileDatabase.rulesDao.reset()
-        rules.forEachIndexed { index, rule ->
-            rule.enabled = true
-            rule.userOrder = index.toLong()
-            ProfileDatabase.rulesDao.createRule(rule)
-        }
     }
 
     // Report hosts come from the build's telemetry settings and add a rule of their own; they have their own test.
