@@ -4,6 +4,8 @@ import android.app.Application
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.async
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.setMain
@@ -321,6 +323,38 @@ class BoxProbeLifecycleTest {
         }
 
         override suspend fun launch() = Unit
+    }
+
+    // The service launches its core on the main thread, which a slow start must not hold. A stop meanwhile still waits
+    // for the start to return before it closes the core.
+    @Test
+    fun theCoreStartsOffTheCallersThreadAndACanceledStartIsWaitedFor() = runBlocking {
+        val entered = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        val returned = AtomicBoolean(false)
+        val core = object : BoxInstance(ProxyEntity(id = 1, groupId = 1)) {
+            init {
+                config = ConfigBuildResult("{}", emptyList(), 1, emptyMap(), emptyMap(), -1)
+            }
+
+            override fun startNative() {
+                entered.countDown()
+                release.await(5, TimeUnit.SECONDS)
+                returned.set(true)
+            }
+        }
+        val starting = launch { core.launch() }
+        // This thread runs on while the core starts: held by the start, it would come back only after it returned.
+        while (entered.count != 0L) delay(10)
+        assertFalse(returned.get())
+
+        starting.cancel()
+        delay(100)
+        assertFalse(starting.isCompleted)
+        release.countDown()
+        starting.join()
+        assertTrue(returned.get())
+        assertTrue(starting.isCancelled)
     }
 
     private fun node() = ProxyEntity(groupId = 1).putBean(TailscaleBean().apply { initializeDefaultValues() }).also {

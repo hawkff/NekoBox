@@ -299,8 +299,13 @@ abstract class BoxInstance(val profile: ProxyEntity) : Closeable {
                 }
             }
         }
-        box.start()
+        // Off the caller's thread, the service's main one: a start can take long, as while it downloads a rule set. A
+        // cancelled start is waited for all the same, so a close never overtakes it.
+        withContext(Dispatchers.IO) { startNative() }
     }
+
+    /** Starts the native core. */
+    internal open fun startNative() = box.start()
 
     private suspend fun pendingExternalPorts(ports: Collection<Int>, timeoutMillis: Long) = withContext(Dispatchers.IO) {
         val deadline = SystemClock.elapsedRealtime() + timeoutMillis

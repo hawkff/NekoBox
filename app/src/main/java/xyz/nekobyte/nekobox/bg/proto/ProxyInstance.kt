@@ -8,6 +8,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.GlobalScope
 import kotlinx.coroutines.plus
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withContext
 import libcore.Libcore
 import xyz.nekobyte.nekobox.R
 import xyz.nekobyte.nekobox.bg.BaseService
@@ -126,7 +127,7 @@ class ProxyInstance(profile: ProxyEntity, var service: BaseService.Interface? = 
         // The core keeps the server a group was last switched to as it ran, and would start with that one again.
         // This start is for the profile it was given, which its config names: what the core kept goes first, so
         // no connection is ever taken through the other server.
-        if (config.selectorGroupId >= 0L && !config.autoSelect) box.forgetSelected()
+        if (config.selectorGroupId >= 0L && !config.autoSelect) withContext(Dispatchers.IO) { box.forgetSelected() }
         // The core counts only connections routed after the counter is in, and adding it to a running core
         // races the routing of others.
         if (service != null) box.setV2rayStats(statsTags(config).joinToString("\n"))
