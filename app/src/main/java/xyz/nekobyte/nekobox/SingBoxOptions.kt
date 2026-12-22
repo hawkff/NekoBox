@@ -118,8 +118,6 @@ class SingBoxOptions {
 
         @JvmField var dns: DNSOptions? = null
 
-        @JvmField var ntp: NTPOptions? = null
-
         @JvmField var inbounds: List<Inbound>? = null
 
         @JvmField var outbounds: List<SingBoxOption>? = null
@@ -132,31 +130,7 @@ class SingBoxOptions {
     }
 
     class LogOptions : SingBoxOption() {
-        @JvmField var disabled: Boolean? = null
-
         @JvmField var level: String? = null
-
-        @JvmField var output: String? = null
-
-        @JvmField var timestamp: Boolean? = null
-    }
-
-    class DebugOptions : SingBoxOption() {
-        @JvmField var listen: String? = null
-
-        @JvmField var gc_percent: Int? = null
-
-        @JvmField var max_stack: Int? = null
-
-        @JvmField var max_threads: Int? = null
-
-        @JvmField var panic_on_fault: Boolean? = null
-
-        @JvmField var trace_back: String? = null
-
-        @JvmField var memory_limit: Long? = null
-
-        @JvmField var oom_killer: Boolean? = null
     }
 
     class DNSOptions : SingBoxOption() {
@@ -171,12 +145,6 @@ class SingBoxOptions {
         @JvmField var reverse_mapping: Boolean? = null
 
         @JvmField var strategy: String? = null
-
-        @JvmField var disable_cache: Boolean? = null
-
-        @JvmField var disable_expire: Boolean? = null
-
-        @JvmField var independent_cache: Boolean? = null
     }
 
     class DomainResolveOptions : SingBoxOption() {
@@ -208,11 +176,7 @@ class SingBoxOptions {
     }
 
     class ExperimentalOptions : SingBoxOption() {
-        @JvmField var v2ray_api: V2RayAPIOptions? = null
-
         @JvmField var cache_file: CacheFile? = null
-
-        @JvmField var debug: DebugOptions? = null
     }
 
     class CacheFile : SingBoxOption() {
@@ -221,8 +185,6 @@ class SingBoxOptions {
         @JvmField var store_fakeip: Boolean? = null
 
         @JvmField var path: String? = null
-
-        @JvmField var cache_id: String? = null
     }
 
     class Hysteria2Obfs : SingBoxOption() {
@@ -240,44 +202,6 @@ class SingBoxOptions {
         @JvmField var type: String? = null
 
         @JvmField var tag: String? = null
-    }
-
-    class NTPOptions : SingBoxOption() {
-        @JvmField var enabled: Boolean? = null
-
-        @JvmField var interval: Long? = null
-
-        @JvmField var write_to_system: Boolean? = null
-
-        @JvmField var server: String? = null
-
-        @JvmField var server_port: Int? = null
-
-        @JvmField var detour: String? = null
-
-        @JvmField var bind_interface: String? = null
-
-        @JvmField var inet4_bind_address: String? = null
-
-        @JvmField var inet6_bind_address: String? = null
-
-        @JvmField var protect_path: String? = null
-
-        @JvmField var routing_mark: Int? = null
-
-        @JvmField var reuse_addr: Boolean? = null
-
-        @JvmField var connect_timeout: Long? = null
-
-        @JvmField var tcp_fast_open: Boolean? = null
-
-        @JvmField var tcp_multi_path: Boolean? = null
-
-        @JvmField var udp_fragment: Boolean? = null
-
-        @JvmField var domain_strategy: String? = null
-
-        @JvmField var fallback_delay: Long? = null
     }
 
     open class Outbound : SingBoxOption() {
@@ -325,10 +249,6 @@ class SingBoxOptions {
 
         @JvmField var override_android_vpn: Boolean? = null
 
-        @JvmField var default_interface: String? = null
-
-        @JvmField var default_mark: Int? = null
-
         @JvmField var default_domain_resolver: DomainResolveOptions? = null
     }
 
@@ -350,39 +270,7 @@ class SingBoxOptions {
         @JvmField var update_interval: String? = null
     }
 
-    open class DNSRule : SingBoxOption() {
-        @JvmField var type: String? = null
-    }
-
-    class InboundTLSOptions : SingBoxOption() {
-        @JvmField var enabled: Boolean? = null
-
-        @JvmField var server_name: String? = null
-
-        @JvmField var insecure: Boolean? = null
-
-        @JvmField var alpn: List<String>? = null
-
-        @JvmField var min_version: String? = null
-
-        @JvmField var max_version: String? = null
-
-        @JvmField var cipher_suites: List<String>? = null
-
-        @JvmField var certificate: List<String>? = null
-
-        @JvmField var certificate_path: String? = null
-
-        @JvmField var key: List<String>? = null
-
-        @JvmField var key_path: String? = null
-
-        @JvmField var acme: InboundACMEOptions? = null
-
-        @JvmField var ech: InboundECHOptions? = null
-
-        @JvmField var reality: InboundRealityOptions? = null
-    }
+    open class DNSRule : SingBoxOption()
 
     class OutboundTLSOptions : SingBoxOption() {
         @JvmField var enabled: Boolean? = null
@@ -395,15 +283,7 @@ class SingBoxOptions {
 
         @JvmField var alpn: List<String>? = null
 
-        @JvmField var min_version: String? = null
-
-        @JvmField var max_version: String? = null
-
-        @JvmField var cipher_suites: List<String>? = null
-
         @JvmField var certificate: String? = null
-
-        @JvmField var certificate_path: String? = null
 
         @JvmField var certificate_sha256: List<String>? = null
 
@@ -418,66 +298,12 @@ class SingBoxOptions {
         @JvmField var fragment: Boolean? = null
     }
 
-    class InboundRealityOptions : SingBoxOption() {
-        @JvmField var enabled: Boolean? = null
-
-        @JvmField var handshake: InboundRealityHandshakeOptions? = null
-
-        @JvmField var private_key: String? = null
-
-        @JvmField var short_id: List<String>? = null
-
-        @JvmField var max_time_difference: Long? = null
-    }
-
-    class InboundRealityHandshakeOptions : SingBoxOption() {
-        @JvmField var server: String? = null
-
-        @JvmField var server_port: Int? = null
-
-        @JvmField var detour: String? = null
-
-        @JvmField var bind_interface: String? = null
-
-        @JvmField var inet4_bind_address: String? = null
-
-        @JvmField var inet6_bind_address: String? = null
-
-        @JvmField var protect_path: String? = null
-
-        @JvmField var routing_mark: Int? = null
-
-        @JvmField var reuse_addr: Boolean? = null
-
-        @JvmField var connect_timeout: Long? = null
-
-        @JvmField var tcp_fast_open: Boolean? = null
-
-        @JvmField var tcp_multi_path: Boolean? = null
-
-        @JvmField var udp_fragment: Boolean? = null
-
-        @JvmField var domain_strategy: String? = null
-
-        @JvmField var fallback_delay: Long? = null
-    }
-
-    class InboundECHOptions : SingBoxOption() {
-        @JvmField var enabled: Boolean? = null
-
-        @JvmField var key: List<String>? = null
-
-        @JvmField var key_path: String? = null
-    }
-
     class OutboundECHOptions : SingBoxOption() {
         @JvmField var query_server_name: String? = null
 
         @JvmField var enabled: Boolean? = null
 
         @JvmField var config: List<String>? = null
-
-        @JvmField var config_path: String? = null
     }
 
     class OutboundUTLSOptions : SingBoxOption() {
@@ -492,68 +318,6 @@ class SingBoxOptions {
         @JvmField var public_key: String? = null
 
         @JvmField var short_id: String? = null
-    }
-
-    class InboundACMEOptions : SingBoxOption() {
-        @JvmField var domain: List<String>? = null
-
-        @JvmField var data_directory: String? = null
-
-        @JvmField var default_server_name: String? = null
-
-        @JvmField var email: String? = null
-
-        @JvmField var provider: String? = null
-
-        @JvmField var disable_http_challenge: Boolean? = null
-
-        @JvmField var disable_tls_alpn_challenge: Boolean? = null
-
-        @JvmField var alternative_http_port: Int? = null
-
-        @JvmField var alternative_tls_port: Int? = null
-
-        @JvmField var external_account: ACMEExternalAccountOptions? = null
-    }
-
-    class ACMEExternalAccountOptions : SingBoxOption() {
-        @JvmField var key_id: String? = null
-
-        @JvmField var mac_key: String? = null
-    }
-
-    class TunPlatformOptions : SingBoxOption() {
-        @JvmField var http_proxy: HTTPProxyOptions? = null
-    }
-
-    class HTTPProxyOptions : SingBoxOption() {
-        @JvmField var enabled: Boolean? = null
-
-        @JvmField var server: String? = null
-
-        @JvmField var server_port: Int? = null
-    }
-
-    class UDPOverTCPOptions : SingBoxOption() {
-        @JvmField var enabled: Boolean? = null
-
-        @JvmField var version: Int? = null
-    }
-
-    class V2RayAPIOptions : SingBoxOption() {
-        @JvmField var listen: String? = null
-
-        @JvmField var stats: V2RayStatsServiceOptions? = null
-    }
-
-    class V2RayStatsServiceOptions : SingBoxOption() {
-        @JvmField var enabled: Boolean? = null
-
-        @JvmField var inbounds: List<String>? = null
-
-        @JvmField var outbounds: List<String>? = null
-
-        @JvmField var users: List<String>? = null
     }
 
     open class V2RayTransportOptions : SingBoxOption() {
@@ -583,65 +347,19 @@ class SingBoxOptions {
 
         @JvmField var address: List<String>? = null
 
-        @JvmField var inet4_address: List<String>? = null
-
-        @JvmField var inet6_address: List<String>? = null
-
         @JvmField var auto_route: Boolean? = null
 
         @JvmField var strict_route: Boolean? = null
 
-        @JvmField var inet4_route_address: List<String>? = null
-
-        @JvmField var inet6_route_address: List<String>? = null
-
-        @JvmField var include_interface: List<String>? = null
-
-        @JvmField var exclude_interface: List<String>? = null
-
-        @JvmField var include_uid: List<Int>? = null
-
-        @JvmField var include_uid_range: List<String>? = null
-
-        @JvmField var exclude_uid: List<Int>? = null
-
-        @JvmField var exclude_uid_range: List<String>? = null
-
-        @JvmField var include_android_user: List<Int>? = null
-
-        @JvmField var include_package: List<String>? = null
-
-        @JvmField var exclude_package: List<String>? = null
-
         @JvmField var endpoint_independent_nat: Boolean? = null
 
-        @JvmField var udp_timeout: Long? = null
-
         @JvmField var stack: String? = null
-
-        @JvmField var platform: TunPlatformOptions? = null
     }
 
     class Inbound_DirectOptions : Inbound() {
         @JvmField var listen: String? = null
 
         @JvmField var listen_port: Int? = null
-
-        @JvmField var tcp_fast_open: Boolean? = null
-
-        @JvmField var tcp_multi_path: Boolean? = null
-
-        @JvmField var udp_fragment: Boolean? = null
-
-        @JvmField var udp_timeout: Long? = null
-
-        @JvmField var proxy_protocol: Boolean? = null
-
-        @JvmField var proxy_protocol_accept_no_header: Boolean? = null
-
-        @JvmField var detour: String? = null
-
-        @JvmField var network: String? = null
 
         @JvmField var override_address: String? = null
 
@@ -653,54 +371,10 @@ class SingBoxOptions {
 
         @JvmField var listen_port: Int? = null
 
-        @JvmField var tcp_fast_open: Boolean? = null
-
-        @JvmField var tcp_multi_path: Boolean? = null
-
-        @JvmField var udp_fragment: Boolean? = null
-
-        @JvmField var udp_timeout: Long? = null
-
-        @JvmField var proxy_protocol: Boolean? = null
-
-        @JvmField var proxy_protocol_accept_no_header: Boolean? = null
-
-        @JvmField var detour: String? = null
-
         @JvmField var users: List<User>? = null
-
-        @JvmField var set_system_proxy: Boolean? = null
-
-        @JvmField var tls: InboundTLSOptions? = null
     }
 
     class Outbound_SocksOptions : Outbound() {
-        @JvmField var detour: String? = null
-
-        @JvmField var bind_interface: String? = null
-
-        @JvmField var inet4_bind_address: String? = null
-
-        @JvmField var inet6_bind_address: String? = null
-
-        @JvmField var protect_path: String? = null
-
-        @JvmField var routing_mark: Int? = null
-
-        @JvmField var reuse_addr: Boolean? = null
-
-        @JvmField var connect_timeout: Long? = null
-
-        @JvmField var tcp_fast_open: Boolean? = null
-
-        @JvmField var tcp_multi_path: Boolean? = null
-
-        @JvmField var udp_fragment: Boolean? = null
-
-        @JvmField var domain_strategy: String? = null
-
-        @JvmField var fallback_delay: Long? = null
-
         @JvmField var server: String? = null
 
         @JvmField var server_port: Int? = null
@@ -710,39 +384,9 @@ class SingBoxOptions {
         @JvmField var username: String? = null
 
         @JvmField var password: String? = null
-
-        @JvmField var network: String? = null
-
-        @JvmField var udp_over_tcp: UDPOverTCPOptions? = null
     }
 
     class Outbound_HTTPOptions : Outbound() {
-        @JvmField var detour: String? = null
-
-        @JvmField var bind_interface: String? = null
-
-        @JvmField var inet4_bind_address: String? = null
-
-        @JvmField var inet6_bind_address: String? = null
-
-        @JvmField var protect_path: String? = null
-
-        @JvmField var routing_mark: Int? = null
-
-        @JvmField var reuse_addr: Boolean? = null
-
-        @JvmField var connect_timeout: Long? = null
-
-        @JvmField var tcp_fast_open: Boolean? = null
-
-        @JvmField var tcp_multi_path: Boolean? = null
-
-        @JvmField var udp_fragment: Boolean? = null
-
-        @JvmField var domain_strategy: String? = null
-
-        @JvmField var fallback_delay: Long? = null
-
         @JvmField var server: String? = null
 
         @JvmField var server_port: Int? = null
@@ -752,39 +396,9 @@ class SingBoxOptions {
         @JvmField var password: String? = null
 
         @JvmField var tls: OutboundTLSOptions? = null
-
-        @JvmField var path: String? = null
-
-        @JvmField var headers: Map<String, String>? = null
     }
 
     class Outbound_ShadowsocksOptions : Outbound() {
-        @JvmField var detour: String? = null
-
-        @JvmField var bind_interface: String? = null
-
-        @JvmField var inet4_bind_address: String? = null
-
-        @JvmField var inet6_bind_address: String? = null
-
-        @JvmField var protect_path: String? = null
-
-        @JvmField var routing_mark: Int? = null
-
-        @JvmField var reuse_addr: Boolean? = null
-
-        @JvmField var connect_timeout: Long? = null
-
-        @JvmField var tcp_fast_open: Boolean? = null
-
-        @JvmField var tcp_multi_path: Boolean? = null
-
-        @JvmField var udp_fragment: Boolean? = null
-
-        @JvmField var domain_strategy: String? = null
-
-        @JvmField var fallback_delay: Long? = null
-
         @JvmField var server: String? = null
 
         @JvmField var server_port: Int? = null
@@ -796,41 +410,9 @@ class SingBoxOptions {
         @JvmField var plugin: String? = null
 
         @JvmField var plugin_opts: String? = null
-
-        @JvmField var network: String? = null
-
-        @JvmField var udp_over_tcp: UDPOverTCPOptions? = null
-
-        @JvmField var multiplex: MultiplexOptions? = null
     }
 
     class Outbound_VMessOptions : Outbound() {
-        @JvmField var detour: String? = null
-
-        @JvmField var bind_interface: String? = null
-
-        @JvmField var inet4_bind_address: String? = null
-
-        @JvmField var inet6_bind_address: String? = null
-
-        @JvmField var protect_path: String? = null
-
-        @JvmField var routing_mark: Int? = null
-
-        @JvmField var reuse_addr: Boolean? = null
-
-        @JvmField var connect_timeout: Long? = null
-
-        @JvmField var tcp_fast_open: Boolean? = null
-
-        @JvmField var tcp_multi_path: Boolean? = null
-
-        @JvmField var udp_fragment: Boolean? = null
-
-        @JvmField var domain_strategy: String? = null
-
-        @JvmField var fallback_delay: Long? = null
-
         @JvmField var server: String? = null
 
         @JvmField var server_port: Int? = null
@@ -841,93 +423,27 @@ class SingBoxOptions {
 
         @JvmField var alter_id: Int? = null
 
-        @JvmField var global_padding: Boolean? = null
-
-        @JvmField var authenticated_length: Boolean? = null
-
-        @JvmField var network: String? = null
-
         @JvmField var tls: OutboundTLSOptions? = null
 
         @JvmField var packet_encoding: String? = null
-
-        @JvmField var multiplex: MultiplexOptions? = null
 
         @JvmField var transport: V2RayTransportOptions? = null
     }
 
     class Outbound_TrojanOptions : Outbound() {
-        @JvmField var detour: String? = null
-
-        @JvmField var bind_interface: String? = null
-
-        @JvmField var inet4_bind_address: String? = null
-
-        @JvmField var inet6_bind_address: String? = null
-
-        @JvmField var protect_path: String? = null
-
-        @JvmField var routing_mark: Int? = null
-
-        @JvmField var reuse_addr: Boolean? = null
-
-        @JvmField var connect_timeout: Long? = null
-
-        @JvmField var tcp_fast_open: Boolean? = null
-
-        @JvmField var tcp_multi_path: Boolean? = null
-
-        @JvmField var udp_fragment: Boolean? = null
-
-        @JvmField var domain_strategy: String? = null
-
-        @JvmField var fallback_delay: Long? = null
-
         @JvmField var server: String? = null
 
         @JvmField var server_port: Int? = null
 
         @JvmField var password: String? = null
 
-        @JvmField var network: String? = null
-
         @JvmField var tls: OutboundTLSOptions? = null
-
-        @JvmField var multiplex: MultiplexOptions? = null
 
         @JvmField var transport: V2RayTransportOptions? = null
     }
 
     class Outbound_WireGuardOptions : Outbound() {
-        @JvmField var detour: String? = null
-
-        @JvmField var bind_interface: String? = null
-
-        @JvmField var inet4_bind_address: String? = null
-
-        @JvmField var inet6_bind_address: String? = null
-
-        @JvmField var protect_path: String? = null
-
-        @JvmField var routing_mark: Int? = null
-
-        @JvmField var reuse_addr: Boolean? = null
-
-        @JvmField var connect_timeout: Long? = null
-
-        @JvmField var tcp_fast_open: Boolean? = null
-
-        @JvmField var tcp_multi_path: Boolean? = null
-
         @JvmField var udp_fragment: Boolean? = null
-
-        @JvmField var domain_strategy: String? = null
-
-        @JvmField var fallback_delay: Long? = null
-
-        @JvmField var system_interface: Boolean? = null
-
-        @JvmField var interface_name: String? = null
 
         @JvmField var local_address: List<String>? = null
 
@@ -945,43 +461,11 @@ class SingBoxOptions {
 
         @JvmField var reserved: String? = null
 
-        @JvmField var workers: Int? = null
-
         @JvmField var mtu: Int? = null
-
-        @JvmField var network: String? = null
     }
 
     class Outbound_AmneziaWGOptions : Outbound() {
-        @JvmField var detour: String? = null
-
-        @JvmField var bind_interface: String? = null
-
-        @JvmField var inet4_bind_address: String? = null
-
-        @JvmField var inet6_bind_address: String? = null
-
-        @JvmField var protect_path: String? = null
-
-        @JvmField var routing_mark: Int? = null
-
-        @JvmField var reuse_addr: Boolean? = null
-
-        @JvmField var connect_timeout: Long? = null
-
-        @JvmField var tcp_fast_open: Boolean? = null
-
-        @JvmField var tcp_multi_path: Boolean? = null
-
         @JvmField var udp_fragment: Boolean? = null
-
-        @JvmField var domain_strategy: String? = null
-
-        @JvmField var fallback_delay: Long? = null
-
-        @JvmField var system_interface: Boolean? = null
-
-        @JvmField var interface_name: String? = null
 
         @JvmField var local_address: List<String>? = null
 
@@ -999,11 +483,7 @@ class SingBoxOptions {
 
         @JvmField var reserved: String? = null
 
-        @JvmField var workers: Int? = null
-
         @JvmField var mtu: Int? = null
-
-        @JvmField var network: String? = null
 
         // AmneziaWG obfuscation parameters.
         @JvmField var jc: Int? = null
@@ -1066,8 +546,6 @@ class SingBoxOptions {
     }
 
     class Endpoint_TailscaleOptions : Endpoint() {
-        @JvmField var detour: String? = null
-
         @JvmField var state_directory: String? = null
 
         @JvmField var auth_key: String? = null
@@ -1141,32 +619,6 @@ class SingBoxOptions {
     }
 
     class Outbound_SSHOptions : Outbound() {
-        @JvmField var detour: String? = null
-
-        @JvmField var bind_interface: String? = null
-
-        @JvmField var inet4_bind_address: String? = null
-
-        @JvmField var inet6_bind_address: String? = null
-
-        @JvmField var protect_path: String? = null
-
-        @JvmField var routing_mark: Int? = null
-
-        @JvmField var reuse_addr: Boolean? = null
-
-        @JvmField var connect_timeout: Long? = null
-
-        @JvmField var tcp_fast_open: Boolean? = null
-
-        @JvmField var tcp_multi_path: Boolean? = null
-
-        @JvmField var udp_fragment: Boolean? = null
-
-        @JvmField var domain_strategy: String? = null
-
-        @JvmField var fallback_delay: Long? = null
-
         @JvmField var server: String? = null
 
         @JvmField var server_port: Int? = null
@@ -1177,44 +629,12 @@ class SingBoxOptions {
 
         @JvmField var private_key: String? = null
 
-        @JvmField var private_key_path: String? = null
-
         @JvmField var private_key_passphrase: String? = null
 
         @JvmField var host_key: List<String>? = null
-
-        @JvmField var host_key_algorithms: List<String>? = null
-
-        @JvmField var client_version: String? = null
     }
 
     class Outbound_ShadowTLSOptions : Outbound() {
-        @JvmField var detour: String? = null
-
-        @JvmField var bind_interface: String? = null
-
-        @JvmField var inet4_bind_address: String? = null
-
-        @JvmField var inet6_bind_address: String? = null
-
-        @JvmField var protect_path: String? = null
-
-        @JvmField var routing_mark: Int? = null
-
-        @JvmField var reuse_addr: Boolean? = null
-
-        @JvmField var connect_timeout: Long? = null
-
-        @JvmField var tcp_fast_open: Boolean? = null
-
-        @JvmField var tcp_multi_path: Boolean? = null
-
-        @JvmField var udp_fragment: Boolean? = null
-
-        @JvmField var domain_strategy: String? = null
-
-        @JvmField var fallback_delay: Long? = null
-
         @JvmField var server: String? = null
 
         @JvmField var server_port: Int? = null
@@ -1227,32 +647,6 @@ class SingBoxOptions {
     }
 
     class Outbound_ShadowsocksROptions : Outbound() {
-        @JvmField var detour: String? = null
-
-        @JvmField var bind_interface: String? = null
-
-        @JvmField var inet4_bind_address: String? = null
-
-        @JvmField var inet6_bind_address: String? = null
-
-        @JvmField var protect_path: String? = null
-
-        @JvmField var routing_mark: Int? = null
-
-        @JvmField var reuse_addr: Boolean? = null
-
-        @JvmField var connect_timeout: Long? = null
-
-        @JvmField var tcp_fast_open: Boolean? = null
-
-        @JvmField var tcp_multi_path: Boolean? = null
-
-        @JvmField var udp_fragment: Boolean? = null
-
-        @JvmField var domain_strategy: String? = null
-
-        @JvmField var fallback_delay: Long? = null
-
         @JvmField var server: String? = null
 
         @JvmField var server_port: Int? = null
@@ -1268,37 +662,9 @@ class SingBoxOptions {
         @JvmField var protocol: String? = null
 
         @JvmField var protocol_param: String? = null
-
-        @JvmField var network: String? = null
     }
 
     class Outbound_VLESSOptions : Outbound() {
-        @JvmField var detour: String? = null
-
-        @JvmField var bind_interface: String? = null
-
-        @JvmField var inet4_bind_address: String? = null
-
-        @JvmField var inet6_bind_address: String? = null
-
-        @JvmField var protect_path: String? = null
-
-        @JvmField var routing_mark: Int? = null
-
-        @JvmField var reuse_addr: Boolean? = null
-
-        @JvmField var connect_timeout: Long? = null
-
-        @JvmField var tcp_fast_open: Boolean? = null
-
-        @JvmField var tcp_multi_path: Boolean? = null
-
-        @JvmField var udp_fragment: Boolean? = null
-
-        @JvmField var domain_strategy: String? = null
-
-        @JvmField var fallback_delay: Long? = null
-
         @JvmField var server: String? = null
 
         @JvmField var server_port: Int? = null
@@ -1309,11 +675,7 @@ class SingBoxOptions {
 
         @JvmField var encryption: String? = null
 
-        @JvmField var network: String? = null
-
         @JvmField var tls: OutboundTLSOptions? = null
-
-        @JvmField var multiplex: MultiplexOptions? = null
 
         @JvmField var transport: V2RayTransportOptions? = null
 
@@ -1321,32 +683,6 @@ class SingBoxOptions {
     }
 
     class Outbound_TUICOptions : Outbound() {
-        @JvmField var detour: String? = null
-
-        @JvmField var bind_interface: String? = null
-
-        @JvmField var inet4_bind_address: String? = null
-
-        @JvmField var inet6_bind_address: String? = null
-
-        @JvmField var protect_path: String? = null
-
-        @JvmField var routing_mark: Int? = null
-
-        @JvmField var reuse_addr: Boolean? = null
-
-        @JvmField var connect_timeout: Long? = null
-
-        @JvmField var tcp_fast_open: Boolean? = null
-
-        @JvmField var tcp_multi_path: Boolean? = null
-
-        @JvmField var udp_fragment: Boolean? = null
-
-        @JvmField var domain_strategy: String? = null
-
-        @JvmField var fallback_delay: Long? = null
-
         @JvmField var server: String? = null
 
         @JvmField var server_port: Int? = null
@@ -1359,44 +695,12 @@ class SingBoxOptions {
 
         @JvmField var udp_relay_mode: String? = null
 
-        @JvmField var udp_over_stream: Boolean? = null
-
         @JvmField var zero_rtt_handshake: Boolean? = null
-
-        @JvmField var heartbeat: Long? = null
-
-        @JvmField var network: String? = null
 
         @JvmField var tls: OutboundTLSOptions? = null
     }
 
     class Outbound_JuicityOptions : Outbound() {
-        @JvmField var detour: String? = null
-
-        @JvmField var bind_interface: String? = null
-
-        @JvmField var inet4_bind_address: String? = null
-
-        @JvmField var inet6_bind_address: String? = null
-
-        @JvmField var protect_path: String? = null
-
-        @JvmField var routing_mark: Int? = null
-
-        @JvmField var reuse_addr: Boolean? = null
-
-        @JvmField var connect_timeout: Long? = null
-
-        @JvmField var tcp_fast_open: Boolean? = null
-
-        @JvmField var tcp_multi_path: Boolean? = null
-
-        @JvmField var udp_fragment: Boolean? = null
-
-        @JvmField var domain_strategy: String? = null
-
-        @JvmField var fallback_delay: Long? = null
-
         @JvmField var server: String? = null
 
         @JvmField var server_port: Int? = null
@@ -1404,8 +708,6 @@ class SingBoxOptions {
         @JvmField var uuid: String? = null
 
         @JvmField var password: String? = null
-
-        @JvmField var network: String? = null
 
         @JvmField var pin_cert_sha256: String? = null
 
@@ -1422,32 +724,6 @@ class SingBoxOptions {
     }
 
     class Outbound_Hysteria2Options : Outbound() {
-        @JvmField var detour: String? = null
-
-        @JvmField var bind_interface: String? = null
-
-        @JvmField var inet4_bind_address: String? = null
-
-        @JvmField var inet6_bind_address: String? = null
-
-        @JvmField var protect_path: String? = null
-
-        @JvmField var routing_mark: Int? = null
-
-        @JvmField var reuse_addr: Boolean? = null
-
-        @JvmField var connect_timeout: Long? = null
-
-        @JvmField var tcp_fast_open: Boolean? = null
-
-        @JvmField var tcp_multi_path: Boolean? = null
-
-        @JvmField var udp_fragment: Boolean? = null
-
-        @JvmField var domain_strategy: String? = null
-
-        @JvmField var fallback_delay: Long? = null
-
         @JvmField var server: String? = null
 
         @JvmField var server_port: Int? = null
@@ -1459,8 +735,6 @@ class SingBoxOptions {
         @JvmField var obfs: Hysteria2Obfs? = null
 
         @JvmField var password: String? = null
-
-        @JvmField var network: String? = null
 
         @JvmField var tls: OutboundTLSOptions? = null
 
@@ -1483,14 +757,6 @@ class SingBoxOptions {
         @JvmField var outbounds: List<String>? = null
 
         @JvmField var url: String? = null
-
-        @JvmField var interval: String? = null
-
-        @JvmField var tolerance: Int? = null
-
-        @JvmField var idle_timeout: String? = null
-
-        @JvmField var interrupt_exist_connections: Boolean? = null
     }
 
     class Rule_DefaultOptions : Rule() {
@@ -1565,15 +831,7 @@ class SingBoxOptions {
     class DNSRule_DefaultOptions : DNSRule() {
         @JvmField var inbound: List<String>? = null
 
-        @JvmField var ip_version: Int? = null
-
         @JvmField var query_type: List<String>? = null
-
-        @JvmField var network: List<String>? = null
-
-        @JvmField var auth_user: List<String>? = null
-
-        @JvmField var protocol: List<String>? = null
 
         @JvmField var domain: List<String>? = null
 
@@ -1585,39 +843,15 @@ class SingBoxOptions {
 
         @JvmField var rule_set: List<String>? = null
 
-        @JvmField var source_ip_cidr: List<String>? = null
-
-        @JvmField var source_port: List<Int>? = null
-
-        @JvmField var source_port_range: List<String>? = null
-
-        @JvmField var port: List<Int>? = null
-
-        @JvmField var port_range: List<String>? = null
-
-        @JvmField var process_name: List<String>? = null
-
-        @JvmField var process_path: List<String>? = null
-
-        @JvmField var package_name: List<String>? = null
-
-        @JvmField var user: List<String>? = null
-
         @JvmField var user_id: List<Int>? = null
 
         @JvmField var action: String? = null
 
         @JvmField var rcode: String? = null
 
-        @JvmField var clash_mode: String? = null
-
-        @JvmField var invert: Boolean? = null
-
         @JvmField var server: String? = null
 
         @JvmField var disable_cache: Boolean? = null
-
-        @JvmField var rewrite_ttl: Int? = null
     }
 
     class V2RayTransportOptions_HTTPOptions : V2RayTransportOptions() {
@@ -1626,12 +860,6 @@ class SingBoxOptions {
         @JvmField var path: String? = null
 
         @JvmField var method: String? = null
-
-        @JvmField var headers: Map<String, String>? = null
-
-        @JvmField var idle_timeout: Long? = null
-
-        @JvmField var ping_timeout: Long? = null
     }
 
     class V2RayTransportOptions_WebsocketOptions : V2RayTransportOptions() {
@@ -1646,12 +874,6 @@ class SingBoxOptions {
 
     class V2RayTransportOptions_GRPCOptions : V2RayTransportOptions() {
         @JvmField var service_name: String? = null
-
-        @JvmField var idle_timeout: Long? = null
-
-        @JvmField var ping_timeout: Long? = null
-
-        @JvmField var permit_without_stream: Boolean? = null
     }
 
     class V2RayTransportOptions_HTTPUpgradeOptions : V2RayTransportOptions() {
@@ -1742,38 +964,6 @@ class SingBoxOptions {
     }
 
     class Outbound_AnyTLSOptions : Outbound() {
-        @JvmField var detour: String? = null
-
-        @JvmField var bind_interface: String? = null
-
-        @JvmField var inet4_bind_address: String? = null
-
-        @JvmField var inet6_bind_address: String? = null
-
-        @JvmField var protect_path: String? = null
-
-        @JvmField var routing_mark: Int? = null
-
-        @JvmField var reuse_addr: Boolean? = null
-
-        @JvmField var connect_timeout: String? = null
-
-        @JvmField var tcp_fast_open: Boolean? = null
-
-        @JvmField var tcp_multi_path: Boolean? = null
-
-        @JvmField var udp_fragment: Boolean? = null
-
-        @JvmField var domain_strategy: String? = null
-
-        @JvmField var network_strategy: String? = null
-
-        @JvmField var network_type: List<String>? = null
-
-        @JvmField var fallback_network_type: List<String>? = null
-
-        @JvmField var fallback_delay: String? = null
-
         @JvmField var server: String? = null
 
         @JvmField var server_port: Int? = null
@@ -1781,45 +971,9 @@ class SingBoxOptions {
         @JvmField var tls: OutboundTLSOptions? = null
 
         @JvmField var password: String? = null
-
-        @JvmField var idle_session_check_interval: String? = null
-
-        @JvmField var idle_session_timeout: String? = null
     }
 
     class Outbound_SnellOptions : Outbound() {
-        @JvmField var detour: String? = null
-
-        @JvmField var bind_interface: String? = null
-
-        @JvmField var inet4_bind_address: String? = null
-
-        @JvmField var inet6_bind_address: String? = null
-
-        @JvmField var protect_path: String? = null
-
-        @JvmField var routing_mark: Int? = null
-
-        @JvmField var reuse_addr: Boolean? = null
-
-        @JvmField var connect_timeout: String? = null
-
-        @JvmField var tcp_fast_open: Boolean? = null
-
-        @JvmField var tcp_multi_path: Boolean? = null
-
-        @JvmField var udp_fragment: Boolean? = null
-
-        @JvmField var domain_strategy: String? = null
-
-        @JvmField var network_strategy: String? = null
-
-        @JvmField var network_type: List<String>? = null
-
-        @JvmField var fallback_network_type: List<String>? = null
-
-        @JvmField var fallback_delay: String? = null
-
         @JvmField var server: String? = null
 
         @JvmField var server_port: Int? = null
