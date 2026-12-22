@@ -1164,6 +1164,9 @@ class BaseService {
                     // Carries a message so the kill switch treats it as a failure and holds the tun.
                     stopRunner(false, e.readableMessage)
                 } catch (exc: Throwable) {
+                    // A stop also fails the core it catches starting, which loses its service: that error is not a
+                    // second stop, which would cancel the restart the first one may be for.
+                    if (!isActive) return@runOnMainDispatcher
                     if (proxy == null) {
                         stopRunner(false, getString(R.string.dns_service_invalid))
                         return@runOnMainDispatcher

@@ -6,8 +6,11 @@ import android.content.ComponentName
 import android.content.Intent
 import android.os.Looper
 import android.os.PowerManager
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.job
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -73,6 +76,13 @@ class ServiceStartupThreadTest {
         }
     }
 
+    // A second stop, without a restart, would cancel the restart that stopped this start.
+    @Test
+    fun aStartThatFailsBecauseItIsStopped_doesNotStopTheServiceAgain() = start(addProfile(), stopped = true) { service ->
+        assertTrue(service.failedAsStopped)
+        assertNull(service.failure)
+    }
+
     private fun addProfile() = ConfigBuilderTestEnv.io {
         val groupId = ProfileDatabase.groupDao.createGroup(ProxyGroup(name = "Example group"))
         val bean = SOCKSBean().apply {
@@ -83,22 +93,24 @@ class ServiceStartupThreadTest {
         ProfileDatabase.proxyDao.addProxy(ProxyEntity(groupId = groupId).putBean(bean))
     }
 
-    // Starts the service for [profileId] up to its notification, then runs [check].
-    private fun start(profileId: Long, check: (TitleService) -> Unit) {
+    // Starts the service for [profileId] up to its notification, or up to a stop right after it, then runs [check].
+    private fun start(profileId: Long, stopped: Boolean = false, check: (TitleService) -> Unit) {
         val controller = Robolectric.buildService(TitleService::class.java).create()
         val service = controller.get()
+        service.stopped = stopped
         val originalLogSink = Logs.sink
         Logs.sink = {}
         try {
             service.onStartCommand(Intent().putExtra(Action.EXTRA_PROFILE_ID, profileId), 0, 1)
             val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5)
-            while (service.failure == null && System.nanoTime() < deadline) {
+            while (service.failure == null && !service.failedAsStopped && System.nanoTime() < deadline) {
                 shadowOf(Looper.getMainLooper()).idle()
                 Thread.sleep(10)
             }
             check(service)
         } finally {
             service.data.connectingJob?.cancel()
+            service.data.notification?.destroy()
             if (service.data.closeReceiverRegistered) service.unregisterReceiver(service.data.receiver)
             service.data.binder.close()
             controller.destroy()
@@ -118,12 +130,22 @@ class ServiceStartupThreadTest {
 
         @Volatile var failure: String? = null
 
+        var stopped = false
+
+        @Volatile var failedAsStopped = false
+
         override fun onBind(intent: Intent) = super<BaseService.Interface>.onBind(intent)
         override fun onStartCommand(intent: Intent?, flags: Int, startId: Int) = super<BaseService.Interface>.onStartCommand(intent, flags, startId)
         override fun acquireWakeLock() = Unit
         override fun createNotification(profileName: String): ServiceNotification {
             title = profileName
+            if (stopped) return ServiceNotification(this, profileName, "service-proxy")
             error("Stop before native initialization")
+        }
+        override suspend fun preInit() {
+            currentCoroutineContext().job.cancel()
+            failedAsStopped = true
+            error("The core lost its service")
         }
         override fun stopRunner(restart: Boolean, msg: String?) {
             failure = msg
