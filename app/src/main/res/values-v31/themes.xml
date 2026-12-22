@@ -18,7 +18,6 @@
         <item name="statusDetailColor">?attr/colorOnSurfaceVariant</item>
         <item name="speedTextColor">?attr/colorOnSurfaceVariant</item>
         <item name="testFailColor">?attr/colorError</item>
-        <item name="navSelectedColor">?attr/colorPrimary</item>
     </style>
 
     <style name="ThemeOverlay.NekoBox.Palette.Dynamic" parent="Base.ThemeOverlay.NekoBox.Palette.Dynamic">
