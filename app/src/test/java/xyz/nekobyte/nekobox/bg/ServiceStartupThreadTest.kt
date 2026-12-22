@@ -7,6 +7,8 @@ import android.content.Intent
 import android.os.Looper
 import android.os.PowerManager
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -16,13 +18,17 @@ import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import xyz.nekobyte.nekobox.Action
+import xyz.nekobyte.nekobox.Key
 import xyz.nekobyte.nekobox.database.DataStore
 import xyz.nekobyte.nekobox.database.ProfileDatabase
 import xyz.nekobyte.nekobox.database.ProxyEntity
 import xyz.nekobyte.nekobox.database.ProxyGroup
+import xyz.nekobyte.nekobox.database.preference.OnPreferenceDataStoreChangeListener
+import xyz.nekobyte.nekobox.database.preference.RoomPreferenceDataStore
 import xyz.nekobyte.nekobox.fmt.ConfigBuilderTestEnv
 import xyz.nekobyte.nekobox.fmt.socks.SOCKSBean
 import xyz.nekobyte.nekobox.ktx.Logs
+import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.TimeUnit
 
 @RunWith(RobolectricTestRunner::class)
@@ -39,16 +45,46 @@ class ServiceStartupThreadTest {
     }
 
     @Test
-    fun startupReadsNotificationGroupOffMainThread() {
-        val profileId = ConfigBuilderTestEnv.io {
-            val groupId = ProfileDatabase.groupDao.createGroup(ProxyGroup(name = "Example group"))
-            val bean = SOCKSBean().apply {
-                name = "Example node"
-                initializeDefaultValues()
+    fun startupReadsNotificationGroupOffMainThread() = start(addProfile()) { service ->
+        assertEquals("[Example group] Example node", service.title)
+    }
+
+    // Every write makes each process read all settings again.
+    @Test
+    fun startingTheSelectedProfile_doesNotSaveTheSelectionAgain() {
+        val profileId = addProfile()
+        DataStore.selectedProxy = profileId
+        val saved = CopyOnWriteArrayList<String>()
+        val listener = object : OnPreferenceDataStoreChangeListener {
+            override fun onPreferenceDataStoreChanged(store: RoomPreferenceDataStore, key: String) {
+                saved += key
             }
-            DataStore.showGroupInNotification = true
-            ProfileDatabase.proxyDao.addProxy(ProxyEntity(groupId = groupId).putBean(bean))
         }
+        DataStore.configurationStore.registerChangeListener(listener)
+        try {
+            start(profileId) { service -> assertEquals("[Example group] Example node", service.title) }
+            assertFalse(Key.PROFILE_ID in saved)
+            DataStore.selectedProxy = 0L
+            saved.clear()
+            start(profileId) { assertEquals(profileId, DataStore.selectedProxy) }
+            assertTrue(Key.PROFILE_ID in saved)
+        } finally {
+            DataStore.configurationStore.unregisterChangeListener(listener)
+        }
+    }
+
+    private fun addProfile() = ConfigBuilderTestEnv.io {
+        val groupId = ProfileDatabase.groupDao.createGroup(ProxyGroup(name = "Example group"))
+        val bean = SOCKSBean().apply {
+            name = "Example node"
+            initializeDefaultValues()
+        }
+        DataStore.showGroupInNotification = true
+        ProfileDatabase.proxyDao.addProxy(ProxyEntity(groupId = groupId).putBean(bean))
+    }
+
+    // Starts the service for [profileId] up to its notification, then runs [check].
+    private fun start(profileId: Long, check: (TitleService) -> Unit) {
         val controller = Robolectric.buildService(TitleService::class.java).create()
         val service = controller.get()
         val originalLogSink = Logs.sink
@@ -60,7 +96,7 @@ class ServiceStartupThreadTest {
                 shadowOf(Looper.getMainLooper()).idle()
                 Thread.sleep(10)
             }
-            assertEquals("[Example group] Example node", service.title)
+            check(service)
         } finally {
             service.data.connectingJob?.cancel()
             if (service.data.closeReceiverRegistered) service.unregisterReceiver(service.data.receiver)

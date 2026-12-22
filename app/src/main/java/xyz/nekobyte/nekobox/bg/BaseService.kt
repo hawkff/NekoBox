@@ -582,9 +582,9 @@ class BaseService {
                         // A switch to a profile that is never the selected one (Tailcat) leaves the service as it is.
                         NamedProfile.REFUSE -> return@runOnDefaultDispatcher
 
-                        NamedProfile.SELECT -> DataStore.selectedProxy = profileId
+                        NamedProfile.SELECT -> selectProfile(profileId)
 
-                        NamedProfile.NONE -> if (profileId == 0L) DataStore.selectedProxy = 0L
+                        NamedProfile.NONE -> if (profileId == 0L) selectProfile(0L)
                     }
                     // Compute the in-place selector decision here (off the main thread) so
                     // reloadInner() does no DAO reads on the UI thread. null tag =>
@@ -615,6 +615,11 @@ class BaseService {
                     }
                 }
             }
+        }
+
+        // Only a new selection: each write makes every process read all settings again. The settings were just refreshed.
+        private fun selectProfile(profileId: Long) {
+            if (DataStore.selectedProxy != profileId) DataStore.selectedProxy = profileId
         }
 
         private fun reloadInner(reloadStopGeneration: Long, selectorTag: String?) {
@@ -1013,10 +1018,9 @@ class BaseService {
                     }
                     // A named profile that can be selected becomes the selection; a refused one never got here.
                     when {
-                        ipcProfileId == 0L -> DataStore.selectedProxy = 0L
+                        ipcProfileId == 0L -> selectProfile(0L)
 
-                        ipcProfileId > 0L && namedProfile(ipcProfileId, ProfileDatabase.proxyDao.getById(ipcProfileId)) == NamedProfile.SELECT ->
-                            DataStore.selectedProxy = ipcProfileId
+                        ipcProfileId > 0L && namedProfile(ipcProfileId, ProfileDatabase.proxyDao.getById(ipcProfileId)) == NamedProfile.SELECT -> selectProfile(ipcProfileId)
                     }
                     val proxy = ProfileDatabase.proxyDao.getById(DataStore.selectedProxy)?.let {
                         ProxyInstance(it, this@Interface)
@@ -1115,7 +1119,7 @@ class BaseService {
                         // removed. init() is suspend and does not touch the UI.
                         attempt.kind = profileKind(proxy.profile)
                         onDefaultDispatcher { proxy.init() }
-                        DataStore.currentProfile = proxy.profile.id
+                        if (DataStore.currentProfile != proxy.profile.id) DataStore.currentProfile = proxy.profile.id
 
                         proxy.processes = GuardedProcessPool {
                             Logs.w(it)
