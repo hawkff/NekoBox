@@ -4,7 +4,6 @@ import android.app.Activity
 import android.app.Application
 import android.content.ComponentName
 import android.content.Intent
-import android.os.Looper
 import android.widget.TextView
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasContentDescription
@@ -35,6 +34,7 @@ import xyz.nekobyte.nekobox.fmt.ConfigBuilderTestEnv
 import xyz.nekobyte.nekobox.fmt.socks.SOCKSBean
 import xyz.nekobyte.nekobox.fmt.tailcat.TailcatBean
 import xyz.nekobyte.nekobox.ktx.app
+import xyz.nekobyte.nekobox.support.await
 import xyz.nekobyte.nekobox.ui.compose.EDITOR_MORE
 
 /** The group editor's exit picker refuses a Tailcat profile with the shared hop check, and stores nothing for it. */
@@ -110,15 +110,5 @@ class GroupSettingsTailcatTest {
         compose.onNode(hasContentDescription(app.getString(R.string.apply)) and hasClickAction()).performClick()
         await("the group to be stored") { ConfigBuilderTestEnv.io { ProfileDatabase.groupDao.getById(group)!!.landingProxy } == socks }
         assertEquals(-1L, ConfigBuilderTestEnv.io { ProfileDatabase.groupDao.getById(group)!!.frontProxy })
-    }
-
-    private fun await(what: String, condition: () -> Boolean) {
-        val deadline = System.currentTimeMillis() + 10_000
-        while (true) {
-            shadowOf(Looper.getMainLooper()).idle()
-            if (condition()) return
-            check(System.currentTimeMillis() < deadline) { "timed out waiting for $what" }
-            Thread.sleep(10)
-        }
     }
 }

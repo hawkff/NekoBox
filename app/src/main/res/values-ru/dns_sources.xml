@@ -13,7 +13,6 @@
     <string name="dns_sources_pinned">Ключ Ed25519 закреплён</string>
     <string name="dns_sources_local">Файл без проверки подписи</string>
     <string name="dns_sources_https_only">HTTPS без проверки подписи</string>
-    <string name="dns_sources_status">%1$s · %2$s</string>
     <string name="dns_sources_checking">Проверка копии…</string>
     <string name="dns_sources_current">Текущая копия</string>
     <string name="dns_sources_last_good">Последняя исправная копия</string>

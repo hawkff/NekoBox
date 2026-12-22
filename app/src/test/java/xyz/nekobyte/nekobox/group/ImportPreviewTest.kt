@@ -1,11 +1,11 @@
 package xyz.nekobyte.nekobox.group
 
 import kotlinx.coroutines.test.runTest
-import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Before
+import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
@@ -13,24 +13,18 @@ import org.robolectric.annotation.Config
 import xyz.nekobyte.nekobox.fmt.ConfigBuilderTestEnv
 import xyz.nekobyte.nekobox.group.ImportPreview.Reason
 import xyz.nekobyte.nekobox.group.ImportPreview.Section
-import xyz.nekobyte.nekobox.ktx.Logs
+import xyz.nekobyte.nekobox.support.MuteLogs
 import java.util.Base64
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35], application = android.app.Application::class)
 class ImportPreviewTest {
-    private lateinit var originalLogSink: (String) -> Unit
+    @get:Rule
+    val muteLogs = MuteLogs()
 
     @Before
     fun setUp() {
         ConfigBuilderTestEnv.reset()
-        originalLogSink = Logs.sink
-        Logs.sink = {}
-    }
-
-    @After
-    fun tearDown() {
-        Logs.sink = originalLogSink
     }
 
     private suspend fun preview(text: String) = ImportPreview.of(RawUpdater.parseImport(text)!!)

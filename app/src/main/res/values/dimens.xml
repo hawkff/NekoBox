@@ -3,12 +3,10 @@
     <!-- Room a list keeps below its last row so the connect button and stats bar never cover it. -->
     <dimen name="bottom_bar_room">168dp</dimen>
 
-    <dimen name="card_corner_radius">16dp</dimen>
     <dimen name="card_stroke_width">1dp</dimen>
     <dimen name="card_stroke_width_selected">2dp</dimen>
 
     <dimen name="input_corner_radius">12dp</dimen>
-    <dimen name="popup_corner_radius">12dp</dimen>
     <dimen name="dialog_corner_radius">24dp</dimen>
     <dimen name="dialog_background_inset">24dp</dimen>
 

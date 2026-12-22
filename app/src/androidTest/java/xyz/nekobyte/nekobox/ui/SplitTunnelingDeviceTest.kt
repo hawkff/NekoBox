@@ -751,12 +751,6 @@ class SplitTunnelingDeviceTest {
 
     private fun resumed() = onMain { ActivityLifecycleMonitorRegistry.getInstance().getActivitiesInStage(Stage.RESUMED).firstOrNull() }
 
-    private fun <T> onMain(read: () -> T): T {
-        var value: Result<T>? = null
-        instrumentation.runOnMainSync { value = runCatching(read) }
-        return value!!.getOrThrow()
-    }
-
     private fun shell(command: String) = ParcelFileDescriptor.AutoCloseInputStream(instrumentation.uiAutomation.executeShellCommand(command)).use { String(it.readBytes()) }
 
     private fun shoot(name: String) {
@@ -765,21 +759,7 @@ class SplitTunnelingDeviceTest {
         File(shots, name).outputStream().use { instrumentation.uiAutomation.takeScreenshot().compress(Bitmap.CompressFormat.PNG, 100, it) }
     }
 
-    private fun settle() {
-        // The rule's clock drives Compose: the shell shows a screen once it has caught up.
-        compose.waitForIdle()
-        instrumentation.waitForIdleSync()
-        SystemClock.sleep(1_000)
-        instrumentation.waitForIdleSync()
-    }
+    private fun settle() = compose.settle(1_000)
 
-    private fun await(what: String, timeoutMs: Long = 20_000, condition: () -> Boolean) {
-        val deadline = SystemClock.elapsedRealtime() + timeoutMs
-        while (!condition()) {
-            // The rule's clock drives Compose: what the shell shows comes as it catches up.
-            compose.waitForIdle()
-            check(SystemClock.elapsedRealtime() < deadline) { "Timed out waiting for $what" }
-            SystemClock.sleep(200)
-        }
-    }
+    private fun await(what: String, timeoutMs: Long = 20_000, condition: () -> Boolean) = compose.await(what, timeoutMs, condition = condition)
 }

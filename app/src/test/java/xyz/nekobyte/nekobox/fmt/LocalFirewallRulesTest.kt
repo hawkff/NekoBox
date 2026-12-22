@@ -24,6 +24,7 @@ import xyz.nekobyte.nekobox.dns.DnsMode
 import xyz.nekobyte.nekobox.fmt.socks.SOCKSBean
 import xyz.nekobyte.nekobox.ktx.applyDefaultValues
 import xyz.nekobyte.nekobox.utils.PackageCache
+import xyz.nekobyte.nekobox.fmt.ConfigBuilderTestEnv.rules as replaceRules
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35], application = android.app.Application::class)
@@ -182,15 +183,6 @@ class LocalFirewallRulesTest {
     }
 
     private fun local() = JSONObject(runBlocking { localFirewallConfig(fullLocal) })
-
-    private fun replaceRules(vararg rules: RuleEntity) = ConfigBuilderTestEnv.io {
-        ProfileDatabase.rulesDao.reset()
-        rules.forEachIndexed { index, rule ->
-            rule.enabled = true
-            rule.userOrder = index.toLong()
-            ProfileDatabase.rulesDao.createRule(rule)
-        }
-    }
 
     private fun objects(array: JSONArray) = (0 until array.length()).map(array::getJSONObject)
     private fun values(array: JSONArray) = (0 until array.length()).map(array::get)

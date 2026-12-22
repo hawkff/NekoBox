@@ -5,7 +5,6 @@ import android.app.Activity
 import android.app.Instrumentation
 import android.content.Intent
 import android.os.Build
-import android.os.SystemClock
 import android.view.accessibility.AccessibilityNodeInfo
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
@@ -159,23 +158,9 @@ class NebulaScreenDeviceTest {
         }
     }
 
-    private fun settle() {
-        // The rule's clock drives Compose: the shell shows a screen once it has caught up.
-        compose.waitForIdle()
-        instrumentation.waitForIdleSync()
-        SystemClock.sleep(1_200)
-        instrumentation.waitForIdleSync()
-    }
+    private fun settle() = compose.settle(1_200)
 
-    private fun await(what: String, condition: () -> Boolean) {
-        val deadline = SystemClock.elapsedRealtime() + 20_000
-        while (!condition()) {
-            // The rule's clock drives Compose: what the shell shows comes as it catches up.
-            compose.waitForIdle()
-            check(SystemClock.elapsedRealtime() < deadline) { "Timed out waiting for $what" }
-            SystemClock.sleep(200)
-        }
-    }
+    private fun await(what: String, condition: () -> Boolean) = compose.await(what, condition = condition)
 
     private companion object {
         const val USABLE = "usable Nebula config"

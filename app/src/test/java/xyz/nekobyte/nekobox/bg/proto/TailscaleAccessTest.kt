@@ -7,12 +7,11 @@ import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.async
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
-import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
-import org.junit.Before
+import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
@@ -22,25 +21,15 @@ import xyz.nekobyte.nekobox.bg.BaseService
 import xyz.nekobyte.nekobox.bg.CORE_NOT_STARTED
 import xyz.nekobyte.nekobox.database.DataStore
 import xyz.nekobyte.nekobox.fmt.ConfigBuilderTestEnv
-import xyz.nekobyte.nekobox.ktx.Logs
+import xyz.nekobyte.nekobox.support.MuteLogs
 import java.lang.reflect.Proxy
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35], application = Application::class)
 @OptIn(ExperimentalCoroutinesApi::class)
 class TailscaleAccessTest {
-    // The default sink writes through the native core, which JVM tests do not load.
-    private val originalLogSink = Logs.sink
-
-    @Before
-    fun stubLogs() {
-        Logs.sink = {}
-    }
-
-    @After
-    fun restoreLogs() {
-        Logs.sink = originalLogSink
-    }
+    @get:Rule
+    val muteLogs = MuteLogs()
 
     @Test
     fun stoppingBinderRefusesProbeEvenWhenCacheIsIdle() = runTest {

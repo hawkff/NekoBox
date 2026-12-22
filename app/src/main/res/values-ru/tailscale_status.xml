@@ -53,11 +53,9 @@
     <string name="tailscale_status_ping">Пинг узла</string>
     <string name="tailscale_status_ping_summary">Ручная проверка RTT через disco: до пяти замеров и не дольше десяти секунд. Автоматически узлы не опрашиваются.</string>
     <string name="tailscale_status_ping_pending">Измерение RTT узла…</string>
-    <string name="tailscale_status_ping_result">%1$s · %2$s · %3$s</string>
     <string name="tailscale_status_ping_latency">%1$.1f мс</string>
     <string name="tailscale_status_ping_error">Пинг не прошёл</string>
     <string name="tailscale_status_path_direct">Напрямую</string>
-    <string name="tailscale_status_path_derp">DERP %1$s</string>
     <string name="tailscale_status_path_peer_relay">Через узел-ретранслятор</string>
     <string name="tailscale_status_path_unknown">Путь неизвестен</string>
     <string name="tailscale_status_cancel_request">Отменить запрос</string>

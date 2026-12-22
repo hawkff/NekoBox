@@ -7,27 +7,23 @@ import kotlinx.coroutines.cancel
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
-import org.junit.Before
+import org.junit.Rule
 import org.junit.Test
-import xyz.nekobyte.nekobox.ktx.Logs
+import xyz.nekobyte.nekobox.support.MuteLogs
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CyclicBarrier
 import kotlin.concurrent.thread
 
 class TailcatPackageEventsTest {
-    private val originalSink = Logs.sink
+    @get:Rule
+    val muteLogs = MuteLogs()
+
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val holds = CopyOnWriteArrayList<Set<Long>>()
-
-    @Before
-    fun setUp() {
-        Logs.sink = {}
-    }
 
     @After
     fun tearDown() {
         scope.cancel()
-        Logs.sink = originalSink
     }
 
     // The rebuild never comes in these tests: the quiet time outlasts them.

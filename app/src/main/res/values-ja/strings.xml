@@ -34,7 +34,6 @@
     <string name="github">ソースコード</string>
     <string name="cag_dns">DNS設定</string>
     <string name="speed">%s/s</string>
-    <string name="traffic">%1$s↑ %2$s↓</string>
     <string name="menu_route">ルート</string>
     <string name="uuid">ユーザーID</string>
     <string name="obfs_param">Obfsパラメータ</string>
@@ -85,8 +84,6 @@
     <string name="http_path">HTTP パス</string>
     <string name="kcp_seed">mKCP Seed</string>
     <string name="kcp_header_type">ヘッダータイプ</string>
-    <string name="kcp_mtu">mKCP MTU</string>
-    <string name="kcp_tti">mKCP TTI</string>
     <string name="kcp_cwnd_multiplier">CWND 乗数</string>
     <string name="grpc_service_name">gRPC ServiceName</string>
     <string name="sni">Server Name Indication (SNI)</string>
@@ -149,7 +146,6 @@
     <string name="service_failed">失敗: </string>
     <string name="stop">停止</string>
     <string name="stopping">シャットダウン中…</string>
-    <string name="vpn_error">%s</string>
     <string name="vpn_permission_denied">VPN サービスの作成が拒否されました</string>
     <string name="reboot_required">VPN サービスの開始に失敗しました。デバイスの再起動が必要な場合があります。</string>
     <string name="profile_empty">プロファイルを選択してください</string>
@@ -400,10 +396,8 @@
     <string name="xhttp_extra">XHTTP Extra</string>
     <string name="xhttp_settings">XHTTP 設定</string>
     <string name="vless_encryption">暗号化</string>
-    <string name="vless_encryption_hint">mlkem768x25519plus.native.0rtt.KEY1.KEY2...</string>
     <string name="app_list_permission_denied">インストール済みアプリを読み取れません。\nこれは通常、システムがアプリの読み取り権限を制限しているためです。\nシステム設定で権限を付与してください。</string>
     <string name="open_app_settings">システム設定を開く</string>
-    <string name="action_snell">Snell</string>
     <string name="snell_psk">キー</string>
     <string name="snell_version">バージョン</string>
     <string name="snell_network">プロトコル</string>

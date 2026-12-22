@@ -766,13 +766,6 @@ class TailcatScreensDeviceTest {
 
     private fun resumed() = onMain { ActivityLifecycleMonitorRegistry.getInstance().getActivitiesInStage(Stage.RESUMED).firstOrNull() }
 
-    // Views are read on the main thread.
-    private fun <T> onMain(read: () -> T): T {
-        var value: Result<T>? = null
-        instrumentation.runOnMainSync { value = runCatching(read) }
-        return value!!.getOrThrow()
-    }
-
     private fun shoot(name: String) {
         // The rule's clock drives Compose: what the test changed shows once it has caught up.
         compose.waitForIdle()
@@ -784,21 +777,7 @@ class TailcatScreensDeviceTest {
         const val PARSED = """{"ok":true,"hybrid":false,"psk":true,"relay":"default"}"""
     }
 
-    private fun settle() {
-        // The rule's clock drives Compose: the shell shows a screen once it has caught up.
-        compose.waitForIdle()
-        instrumentation.waitForIdleSync()
-        SystemClock.sleep(1_500)
-        instrumentation.waitForIdleSync()
-    }
+    private fun settle() = compose.settle(1_500)
 
-    private fun await(what: String, condition: () -> Boolean) {
-        val deadline = SystemClock.elapsedRealtime() + 20_000
-        while (!condition()) {
-            // The rule's clock drives Compose: what the shell shows comes as it catches up.
-            compose.waitForIdle()
-            check(SystemClock.elapsedRealtime() < deadline) { "Timed out waiting for $what" }
-            SystemClock.sleep(200)
-        }
-    }
+    private fun await(what: String, condition: () -> Boolean) = compose.await(what, condition = condition)
 }

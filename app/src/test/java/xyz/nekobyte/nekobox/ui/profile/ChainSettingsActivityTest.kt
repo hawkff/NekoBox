@@ -26,6 +26,7 @@ import xyz.nekobyte.nekobox.fmt.AbstractBean
 import xyz.nekobyte.nekobox.fmt.ConfigBuilderTestEnv
 import xyz.nekobyte.nekobox.fmt.internal.ChainBean
 import xyz.nekobyte.nekobox.fmt.socks.SOCKSBean
+import xyz.nekobyte.nekobox.support.await
 import xyz.nekobyte.nekobox.ui.ProfileSelectActivity
 import xyz.nekobyte.nekobox.ui.compose.ProfileEditorActivity
 
@@ -227,14 +228,4 @@ class ChainSettingsActivityTest {
     }
 
     private fun idle() = shadowOf(Looper.getMainLooper()).idle()
-
-    private fun await(what: String, condition: () -> Boolean) {
-        val deadline = System.currentTimeMillis() + 10_000
-        while (true) {
-            idle()
-            if (condition()) return
-            check(System.currentTimeMillis() < deadline) { "timed out waiting for $what" }
-            Thread.sleep(10)
-        }
-    }
 }

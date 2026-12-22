@@ -47685,9 +47685,6 @@ HSPLxyz/nekobyte/nekobox/ui/ConfigurationFragment$$ExternalSyntheticLambda9;-><i
 HSPLxyz/nekobyte/nekobox/ui/ConfigurationFragment$$ExternalSyntheticLambda9;->invoke(Ljava/lang/Object;)Ljava/lang/Object;
 HSPLxyz/nekobyte/nekobox/ui/ConfigurationFragment$Companion;-><init>()V
 HSPLxyz/nekobyte/nekobox/ui/ConfigurationFragment$Companion;-><init>(Lkotlin/jvm/internal/DefaultConstructorMarker;)V
-HSPLxyz/nekobyte/nekobox/ui/ConfigurationFragment$FabOnScroll;-><init>(Lxyz/nekobyte/nekobox/ui/ConfigurationFragment;)V
-HSPLxyz/nekobyte/nekobox/ui/ConfigurationFragment$FabOnScroll;->shell()Lxyz/nekobyte/nekobox/ui/MainActivity;
-HSPLxyz/nekobyte/nekobox/ui/ConfigurationFragment$FabOnScroll;->showIfSteady()V
 HSPLxyz/nekobyte/nekobox/ui/ConfigurationFragment$Page$2$1;-><init>(Lxyz/nekobyte/nekobox/ui/ProfilePage;Lkotlin/coroutines/Continuation;)V
 HSPLxyz/nekobyte/nekobox/ui/ConfigurationFragment$Page$2$1;->create(Ljava/lang/Object;Lkotlin/coroutines/Continuation;)Lkotlin/coroutines/Continuation;
 HSPLxyz/nekobyte/nekobox/ui/ConfigurationFragment$Page$2$1;->invokeSuspend(Ljava/lang/Object;)Ljava/lang/Object;
@@ -47770,7 +47767,6 @@ HSPLxyz/nekobyte/nekobox/ui/ConfigurationFragment;->Screen_8Feqmps$lambda$7(ZLxy
 HSPLxyz/nekobyte/nekobox/ui/ConfigurationFragment;->Screen_8Feqmps$lambda$8(Lxyz/nekobyte/nekobox/ui/ConfigurationFragment;ZLandroidx/compose/foundation/layout/RowScope;Lxyz/nekobyte/nekobox/ui/compose/GlassHost;Landroidx/compose/runtime/Composer;I)Lkotlin/Unit;
 HSPLxyz/nekobyte/nekobox/ui/ConfigurationFragment;->Screen_8Feqmps$lambda$9(Lxyz/nekobyte/nekobox/ui/ConfigurationFragment;Landroidx/compose/foundation/pager/PagerState;Lxyz/nekobyte/nekobox/ui/compose/GlassHost;Landroidx/compose/runtime/Composer;I)Lkotlin/Unit;
 HSPLxyz/nekobyte/nekobox/ui/ConfigurationFragment;->ShownDialog(Landroidx/compose/runtime/Composer;I)V
-HSPLxyz/nekobyte/nekobox/ui/ConfigurationFragment;->access$getFabOnScroll$p(Lxyz/nekobyte/nekobox/ui/ConfigurationFragment;)Lxyz/nekobyte/nekobox/ui/ConfigurationFragment$FabOnScroll;
 HSPLxyz/nekobyte/nekobox/ui/ConfigurationFragment;->access$getFavoritesShown(Lxyz/nekobyte/nekobox/ui/ConfigurationFragment;)Z
 HSPLxyz/nekobyte/nekobox/ui/ConfigurationFragment;->access$getGrids$p(Lxyz/nekobyte/nekobox/ui/ConfigurationFragment;)Ljava/util/HashMap;
 HSPLxyz/nekobyte/nekobox/ui/ConfigurationFragment;->access$getOpenGroupId(Lxyz/nekobyte/nekobox/ui/ConfigurationFragment;)J
@@ -60546,7 +60542,6 @@ Lxyz/nekobyte/nekobox/ui/ConfigurationFragment$$ExternalSyntheticLambda83;
 Lxyz/nekobyte/nekobox/ui/ConfigurationFragment$$ExternalSyntheticLambda84;
 Lxyz/nekobyte/nekobox/ui/ConfigurationFragment$$ExternalSyntheticLambda9;
 Lxyz/nekobyte/nekobox/ui/ConfigurationFragment$Companion;
-Lxyz/nekobyte/nekobox/ui/ConfigurationFragment$FabOnScroll;
 Lxyz/nekobyte/nekobox/ui/ConfigurationFragment$Page$2$1;
 Lxyz/nekobyte/nekobox/ui/ConfigurationFragment$Page$3$1;
 Lxyz/nekobyte/nekobox/ui/ConfigurationFragment$Page$5$1$$ExternalSyntheticLambda0;
@@ -64657,10 +64652,6 @@ PLxyz/nekobyte/nekobox/ui/ComposableSingletons$TailcatFragmentKt;-><init>()V
 PLxyz/nekobyte/nekobox/ui/ComposableSingletons$TailcatFragmentKt;->getLambda$2046909354$app()Lkotlin/jvm/functions/Function3;
 PLxyz/nekobyte/nekobox/ui/ComposableSingletons$TailcatFragmentKt;->lambda_2046909354$lambda$0(Landroidx/compose/foundation/layout/RowScope;Landroidx/compose/runtime/Composer;I)Lkotlin/Unit;
 PLxyz/nekobyte/nekobox/ui/ConfigurationFragment$$ExternalSyntheticLambda135;-><init>(Lxyz/nekobyte/nekobox/ui/ConfigurationFragment;Landroidx/compose/foundation/layout/PaddingValues;I)V
-PLxyz/nekobyte/nekobox/ui/ConfigurationFragment$FabOnScroll;->onPostFling-RZ2iAVY(JJLkotlin/coroutines/Continuation;)Ljava/lang/Object;
-PLxyz/nekobyte/nekobox/ui/ConfigurationFragment$FabOnScroll;->onPostScroll-DzOQY0M(JJI)J
-PLxyz/nekobyte/nekobox/ui/ConfigurationFragment$FabOnScroll;->onPreFling-QWom1Mo(JLkotlin/coroutines/Continuation;)Ljava/lang/Object;
-PLxyz/nekobyte/nekobox/ui/ConfigurationFragment$FabOnScroll;->onPreScroll-OzD1aCk(JI)J
 PLxyz/nekobyte/nekobox/ui/ConfigurationFragment$Page$6$1$1;->invoke(J)Lxyz/nekobyte/nekobox/ui/RowMenu;
 PLxyz/nekobyte/nekobox/ui/ConfigurationFragment$Page$6$1$1;->invoke(Ljava/lang/Object;)Ljava/lang/Object;
 PLxyz/nekobyte/nekobox/ui/ConfigurationFragment$ProxiesEmpty$1$1$1;-><init>(Ljava/lang/Object;)V

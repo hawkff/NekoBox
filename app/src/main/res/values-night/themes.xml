@@ -6,7 +6,6 @@
         <!-- The bright A200 accent reads on the dark surface (5:1 or better on every
              palette); the 500 primary and the day text tone do not. -->
         <item name="primaryOrTextPrimary">?colorAccent</item>
-        <item name="primaryOrTextSecondary">?colorAccent</item>
         <item name="protocolColor">?colorAccent</item>
     </style>
 </resources>

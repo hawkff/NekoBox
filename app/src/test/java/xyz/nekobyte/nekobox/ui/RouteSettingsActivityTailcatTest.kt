@@ -40,6 +40,7 @@ import xyz.nekobyte.nekobox.fmt.tailcat.FakeTailcatTools
 import xyz.nekobyte.nekobox.fmt.tailcat.TailcatBean
 import xyz.nekobyte.nekobox.fmt.tailcat.TailcatTools
 import xyz.nekobyte.nekobox.ktx.app
+import xyz.nekobyte.nekobox.support.await
 import xyz.nekobyte.nekobox.utils.PackageCache
 
 /** Add to apps never saves a rule whose Tailcat target was removed while the refusal was open. */
@@ -189,14 +190,4 @@ class RouteSettingsActivityTailcatTest {
     }
 
     private fun idle() = shadowOf(Looper.getMainLooper()).idle()
-
-    private fun await(what: String, condition: () -> Boolean) {
-        val deadline = System.currentTimeMillis() + 10_000
-        while (true) {
-            idle()
-            if (condition()) return
-            check(System.currentTimeMillis() < deadline) { "timed out waiting for $what" }
-            Thread.sleep(10)
-        }
-    }
 }

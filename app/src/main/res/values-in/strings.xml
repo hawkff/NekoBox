@@ -27,7 +27,6 @@
     <string name="speed">%s/s</string>
     <string name="speed_detail">Proksi： %1$s↑ %2$s↓
 \nDirek： %3$s↑ %4$s↓</string>
-    <string name="traffic">%1$s↑ %2$s↓</string>
     <string name="allow_insecure_sum">Nonaktifkan pengecekan sertifikat. Saat diaktifkan, konfigurasi ini seaman teks biasa</string>
     <string name="allow_insecure">Izinkan Koneksi Tidak Aman</string>
     <string name="security_settings">Pengaturan Keamanan</string>
@@ -80,7 +79,6 @@
     <string name="settings">Pengaturan</string>
     <string name="clipboard_empty">Papan klip kosong</string>
     <string name="connect">Sambungkan</string>
-    <string name="vpn_error">%s</string>
     <string name="stopping">Mematikan…</string>
     <string name="stop">Berhenti</string>
     <string name="service_failed">Gagal:</string>

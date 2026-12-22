@@ -32,7 +32,6 @@
     <string name="inbound_settings">傳入設定</string>
     <string name="cag_ws">WebSocket 設定</string>
     <string name="speed_interval">速度通知更新間隔</string>
-    <string name="traffic">%1$s↑ %2$s↓</string>
     <string name="speed_detail">代理： %1$s↑ %2$s↓
 \n直連： %3$s↑ %4$s↓</string>
     <string name="speed">%s/s</string>
@@ -76,7 +75,6 @@
     <string name="invalid_server">伺服器名稱無效</string>
     <string name="stop">停止</string>
     <string name="stopping">正在關閉…</string>
-    <string name="vpn_error">%s</string>
     <string name="vpn_permission_denied">建立 VPN 服務的權限被拒</string>
     <string name="reboot_required">無法啟動 VPN 服務，您可能需要重新啟動您的裝置。</string>
     <!-- alert category -->
@@ -293,8 +291,6 @@
     <string name="enable_fakedns">啟用 FakeDNS</string>
     <string name="fakedns_message">可能導致其他應用程式在代理停止後需要重新啟動以重新連線到網路</string>
     <string name="kcp_header_type">偽裝頭型別</string>
-    <string name="kcp_mtu">mKCP MTU</string>
-    <string name="kcp_tti">mKCP TTI</string>
     <string name="kcp_cwnd_multiplier">擁塞視窗倍數</string>
     <string name="route_opt_block_quic">遮蔽 QUIC</string>
     <string name="mux_sum">多路複用是為了減少 TCP 的握手延遲而設計, 而非提高連線的吞吐量. 用於看影片、下載或者測速通常都有反效果。如果伺服器不支援，則無法上網。</string>
@@ -414,7 +410,6 @@
     <string name="xhttp_extra">XHTTP Extra</string>
     <string name="xhttp_settings">XHTTP 設定</string>
     <string name="vless_encryption">加密方式</string>
-    <string name="vless_encryption_hint">mlkem768x25519plus.native.0rtt.KEY1.KEY2...</string>
     <string name="app_list_permission_denied">無法讀取已安裝的應用。\n這通常是由於系統限制了應用的讀取許可權（例如某些中國廠商系統）。\n請在系統設定中授予許可權。</string>
     <string name="open_app_settings">開啟系統設定</string>
     <string name="kcp_seed">mKCP Seed</string>
@@ -422,7 +417,6 @@
     <string name="rules_geoip_url">geoip 網址</string>
     <string name="mux_preference">多路複用</string>
     <string name="padding">填充</string>
-    <string name="action_snell">Snell</string>
     <string name="snell_psk">金鑰</string>
     <string name="snell_version">版本</string>
     <string name="snell_network">協定</string>

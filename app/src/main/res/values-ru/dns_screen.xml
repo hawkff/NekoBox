@@ -16,7 +16,6 @@
     <string name="dns_screen_choose">Выберите сервер</string>
     <string name="dns_screen_search">Поиск серверов</string>
     <string name="dns_screen_general">Основные провайдеры</string>
-    <string name="dns_screen_control_d">Control D</string>
     <string name="dns_screen_community">Списки сообщества на серверах Control D</string>
     <string name="dns_screen_no_results">Ничего не найдено. Попробуйте другое имя или адрес.</string>
     <string name="dns_screen_custom">Свой сервер</string>

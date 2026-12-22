@@ -2,13 +2,12 @@ package xyz.nekobyte.nekobox.fmt
 
 import kotlinx.coroutines.test.runTest
 import org.json.JSONObject
-import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
-import org.junit.Before
+import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
@@ -36,9 +35,9 @@ import xyz.nekobyte.nekobox.fmt.wireguard.WireGuardBean
 import xyz.nekobyte.nekobox.group.ImportReport
 import xyz.nekobyte.nekobox.group.UnsupportedEntryException
 import xyz.nekobyte.nekobox.group.XrayOutbound
-import xyz.nekobyte.nekobox.ktx.Logs
 import xyz.nekobyte.nekobox.ktx.applyDefaultValues
 import xyz.nekobyte.nekobox.ktx.parseProxies
+import xyz.nekobyte.nekobox.support.MuteLogs
 import java.net.URLEncoder
 import java.util.Base64
 
@@ -47,18 +46,8 @@ import java.util.Base64
 @Config(sdk = [35], application = android.app.Application::class)
 class PanelShareLinkTest {
 
-    private lateinit var originalLogSink: (String) -> Unit
-
-    @Before
-    fun setUp() {
-        originalLogSink = Logs.sink
-        Logs.sink = {}
-    }
-
-    @After
-    fun tearDown() {
-        Logs.sink = originalLogSink
-    }
+    @get:Rule
+    val muteLogs = MuteLogs()
 
     @Test
     fun wireguardLink_importsKeysAndAddresses() = runTest {

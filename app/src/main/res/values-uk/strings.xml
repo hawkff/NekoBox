@@ -1,6 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="app_name" translatable="false">NekoBox</string>
     <string name="github">Вихідний код</string>
     <string name="app_version">Версія</string>
     <string name="logcat">Експорт інформації про налагодження</string>
@@ -29,7 +28,6 @@
     <!-- misc -->
     <string name="service_mode">Режим роботи</string>
     <string name="service_mode_proxy">Тільки проксі</string>
-    <string name="service_mode_vpn" translatable="false">VPN</string>
     <string name="port_proxy">Порт проксі-сервера SOCKS5</string>
     <string name="allow_access">Дозволити підключення з локальної мережі</string>
     <string name="allow_access_sum">Прив’язати вхідні сервери до 0.0.0.0</string>
@@ -42,7 +40,6 @@
     <string name="security_settings">Налаштування безпеки TLS</string>
     <string name="allow_insecure">Дозволити незахищене</string>
     <string name="allow_insecure_sum">Вимкнути перевірку сертифікатів. Якщо ввімкнено, ця конфігурація є такою ж безпечною, як і відкритий текст</string>
-    <string name="traffic" translatable="false">%1$s↑ %2$s↓</string>
     <string name="speed_detail">Проксі: %1$s↑ %2$s↓\nПрямий: %3$s↑ %4$s↓</string>
     <string name="speed">%s/с</string>
     <string name="connection_test_testing">Тестування…</string>
@@ -135,7 +132,6 @@
     <string name="service_failed">Не вдалося: </string>
     <string name="stop">Зупинити</string>
     <string name="stopping">Зупинка…</string>
-    <string name="vpn_error">%s</string>
     <string name="vpn_permission_denied">Дозвіл на створення служби VPN відхилено</string>
     <string name="reboot_required">Не вдалося запустити службу VPN. Можливо, вам доведеться перезавантажити пристрій.</string>
     <!-- alert category -->
@@ -148,18 +144,6 @@
     <string name="share">Поділитися</string>
     <string name="add_profile">Додати профіль</string>
     <string name="select_profile">Вибрати профіль</string>
-    <string name="action_socks" translatable="false">SOCKS</string>
-    <string name="action_http" translatable="false">HTTP</string>
-    <string name="action_shadowsocks" translatable="false">Shadowsocks</string>
-    <string name="action_shadowsocksr" translatable="false">ShadowsocksR</string>
-    <string name="action_vmess" translatable="false">VMess</string>
-    <string name="action_trojan" translatable="false">Trojan</string>
-    <string name="action_mieru" translatable="false">Mieru</string>
-    <string name="action_naive" translatable="false">Naïve</string>
-    <string name="action_anytls" translatable="false">AnyTLS</string>
-    <string name="action_ssh" translatable="false">SSH</string>
-    <string name="action_wireguard" translatable="false">WireGuard</string>
-    <string name="action_tuic" translatable="false">TUIC</string>
     <string name="proxy_chain">Ланцюжок проксі</string>
     <string name="custom_config">Власна конфігурація</string>
     <string name="chain_settings">Налаштування ланцюжка</string>
@@ -289,7 +273,6 @@
     <string name="stun_test">Виявлення поведінки NAT</string>
     <string name="stun_test_summary">Визначити поведінку відображення NAT клієнта та поведінку фільтрації NAT, визначену в RFC 3478, за допомогою STUN.</string>
     <string name="nat_stun_server_hint">STUN-сервер</string>
-    <string name="mtu" translatable="false">MTU</string>
     <string name="backup">Резервне копіювання</string>
     <string name="backup_groups_and_configurations">Групи та конфігурації</string>
     <string name="backup_rules">Правила маршрутизації</string>
@@ -325,7 +308,6 @@
     <string name="bypass_lan_in_core">Обходити ЛВС в ядрі</string>
     <string name="need_restart">Перезапустіть програму, щоб застосувати зміни</string>
     <string name="use_selector">Використовувати селектор</string>
-    <string name="action_shadowtls" translatable="false">ShadowTLS</string>
     <string name="protocol_version">Версія протоколу</string>
     <string name="show_group_in_notification">Показувати назву групи у сповіщенні</string>
     <string name="reset_connections">Скинути з\'єднання</string>
