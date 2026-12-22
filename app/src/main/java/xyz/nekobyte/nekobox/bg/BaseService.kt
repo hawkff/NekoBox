@@ -5,6 +5,7 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
+import android.net.Network
 import android.os.*
 import android.widget.Toast
 import kotlinx.coroutines.*
@@ -870,6 +871,8 @@ class BaseService {
         var upstreamInterfaceName: String?
 
         suspend fun preInit() {
+            // The network the VPN was told last. Android reports each signal change of the same one too.
+            var told: Network? = null
             DefaultNetworkListener.start(this) {
                 if (data.dns.local) {
                     (this as VpnService).updateLocalNetwork(it)
@@ -879,7 +882,11 @@ class BaseService {
                 val link = NekoBox.connectivity.getLinkProperties(it)
                 if (link != null) {
                     NekoBox.underlyingNetwork = it
-                    DataStore.vpnService?.updateUnderlyingNetwork()
+                    val vpn = DataStore.vpnService
+                    if (vpn != null && told != it) {
+                        vpn.updateUnderlyingNetwork()
+                        told = it
+                    }
                     //
                     val oldName = upstreamInterfaceName
                     if (oldName != link.interfaceName) {
