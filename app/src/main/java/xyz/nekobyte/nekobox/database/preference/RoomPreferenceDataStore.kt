@@ -486,64 +486,27 @@ open class RoomPreferenceDataStore(
 
     fun putLong(key: String, value: Long?) = if (value == null) remove(key) else putLong(key, value)
 
-    fun putBoolean(key: String, value: Boolean) {
-        if (cached) {
-            writeThrough(key, CachedValue.Bool(value), KeyValuePair(key).put(value))
-        } else {
-            kvPairDao.put(KeyValuePair(key).put(value))
-        }
-        fireChangeListener(key)
-    }
+    fun putBoolean(key: String, value: Boolean) = store(key, CachedValue.Bool(value), KeyValuePair(key).put(value))
 
-    fun putFloat(key: String, value: Float) {
-        if (cached) {
-            writeThrough(key, CachedValue.Flt(value), KeyValuePair(key).put(value))
-        } else {
-            kvPairDao.put(KeyValuePair(key).put(value))
-        }
-        fireChangeListener(key)
-    }
+    fun putFloat(key: String, value: Float) = store(key, CachedValue.Flt(value), KeyValuePair(key).put(value))
 
-    fun putInt(key: String, value: Int) {
-        if (cached) {
-            writeThrough(key, CachedValue.Lng(value.toLong()), KeyValuePair(key).put(value.toLong()))
-        } else {
-            kvPairDao.put(KeyValuePair(key).put(value.toLong()))
-        }
-        fireChangeListener(key)
-    }
+    fun putInt(key: String, value: Int) = putLong(key, value.toLong())
 
-    fun putLong(key: String, value: Long) {
-        if (cached) {
-            writeThrough(key, CachedValue.Lng(value), KeyValuePair(key).put(value))
-        } else {
-            kvPairDao.put(KeyValuePair(key).put(value))
-        }
-        fireChangeListener(key)
-    }
+    fun putLong(key: String, value: Long) = store(key, CachedValue.Lng(value), KeyValuePair(key).put(value))
 
-    fun putString(key: String, value: String?) = if (value == null) {
-        remove(key)
-    } else {
-        if (cached) {
-            writeThrough(key, CachedValue.Str(value), KeyValuePair(key).put(value))
-        } else {
-            kvPairDao.put(KeyValuePair(key).put(value))
-        }
-        fireChangeListener(key)
-    }
+    fun putString(key: String, value: String?) = if (value == null) remove(key) else store(key, CachedValue.Str(value), KeyValuePair(key).put(value))
 
     fun putStringSet(key: String, values: Set<String>?) = if (values == null) {
         remove(key)
     } else {
-        if (cached) {
-            // One defensive copy reused for both the cached snapshot value and the DB write, so
-            // neither aliases the caller's mutable set.
-            val copy = HashSet(values)
-            writeThrough(key, CachedValue.StrSet(copy), KeyValuePair(key).put(copy))
-        } else {
-            kvPairDao.put(KeyValuePair(key).put(values))
-        }
+        // One defensive copy reused for both the cached snapshot value and the DB write, so
+        // neither aliases the caller's mutable set.
+        val copy = HashSet(values)
+        store(key, CachedValue.StrSet(copy), KeyValuePair(key).put(copy))
+    }
+
+    private fun store(key: String, value: CachedValue, row: KeyValuePair) {
+        if (cached) writeThrough(key, value, row) else kvPairDao.put(row)
         fireChangeListener(key)
     }
 
