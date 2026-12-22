@@ -11,6 +11,7 @@ import kotlinx.coroutines.sync.withLock
 import xyz.nekobyte.nekobox.ktx.app
 import xyz.nekobyte.nekobox.ktx.listenForPackageChanges
 import xyz.nekobyte.nekobox.plugin.Plugins
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicBoolean
 
 object PackageCache {
@@ -93,7 +94,8 @@ object PackageCache {
         runBlocking { loaded.withLock { /* await first reload */ } }
     }
 
-    private val labelMap = mutableMapOf<String, String>()
+    // Read and filled from several threads, and cleared as packages change.
+    private val labelMap = ConcurrentHashMap<String, String>()
     fun loadLabel(packageName: String): String {
         var label = labelMap[packageName]
         if (label != null) return label
