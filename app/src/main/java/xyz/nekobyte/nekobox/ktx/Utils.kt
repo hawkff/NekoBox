@@ -149,7 +149,6 @@ fun Context.getColorAttr(@AttrRes resId: Int): Int {
 }
 
 const val isOss = BuildConfig.FLAVOR == "oss"
-const val isPlay = BuildConfig.FLAVOR == "play"
 const val isPreview = BuildConfig.FLAVOR == "preview"
 
 /** A byte count for text that wraps: the number stays on the line with its unit. */

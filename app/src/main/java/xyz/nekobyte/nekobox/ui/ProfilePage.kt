@@ -200,7 +200,6 @@ internal class ProfilePage(
     private val reloadGeneration = AtomicLong()
     private var disposed = false
     private var dragging = false
-    private var submitAfterDrag = false
     private var pendingScrollId = 0L
     private var batching: Job? = null
 
@@ -292,10 +291,7 @@ internal class ProfilePage(
     /** Puts the rows together from the profiles, in sections or the tree, with Recent above. */
     private fun submit() {
         if (disposed) return
-        if (dragging) {
-            submitAfterDrag = true
-            return
-        }
+        if (dragging) return
         // A removal waiting for its Undo stays out, whichever read or change brought its row here last.
         if (masterIds.any(::gone)) {
             masterIds.removeAll(::gone)
@@ -684,7 +680,6 @@ internal class ProfilePage(
         updated.clear()
         val origin = dragOrigin
         dragOrigin = emptyMap()
-        submitAfterDrag = false
         val groupId = group.id
         // One drop after another, in their order; a failed write does not stop the next drop.
         val previous = writes
