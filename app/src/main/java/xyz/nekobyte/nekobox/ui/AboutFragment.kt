@@ -6,7 +6,6 @@ import android.content.Intent
 import android.os.Build
 import android.os.PowerManager
 import android.provider.Settings
-import android.view.View
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.clickable
@@ -16,8 +15,6 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -40,7 +37,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
@@ -55,7 +51,6 @@ import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.coerceAtLeast
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.net.toUri
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -221,17 +216,8 @@ fun AboutScreen(
                 }
             }
             Spacer(Modifier.weight(1f))
-            // Content by its ramen, the steam rising; still when animations are off. TalkBack passes it by.
-            AndroidView(
-                factory = {
-                    CheckCat(it).apply {
-                        pose = CheckCat.Pose.CONTENT
-                        importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
-                    }
-                },
-                // Its own layer: the steam redraws every frame, and only the cat needs drawing again, not the page.
-                modifier = Modifier.padding(top = 32.dp).fillMaxWidth().height(120.dp).graphicsLayer().testTag(ABOUT_CAT),
-            )
+            // Content by its ramen, the steam rising; still when animations are off or it is out of view.
+            CheckCatView(CheckCat.Pose.CONTENT, Modifier.padding(top = 32.dp).testTag(ABOUT_CAT))
         }
     }
 }
