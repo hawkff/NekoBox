@@ -16,8 +16,10 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import xyz.nekobyte.nekobox.database.DataStore
 import xyz.nekobyte.nekobox.database.ProfileDatabase
+import xyz.nekobyte.nekobox.database.ProxyEntity
 import xyz.nekobyte.nekobox.database.RuleEntity
 import xyz.nekobyte.nekobox.fmt.ConfigBuilderTestEnv
+import xyz.nekobyte.nekobox.proxy.config.ConfigBean
 import java.io.IOException
 import java.util.concurrent.TimeUnit
 
@@ -127,15 +129,18 @@ class RuleSetUpdatesTest {
         val mine = folder.newFile("rule-set-ru.db")
         val left = folder.newFile("rule-set-123.tmp")
         val running = folder.newFile("rule-set-456.tmp")
-        for (old in listOf(mine, left)) old.setLastModified(1)
+        val note = RuleSetUpdates.versionFile(mine).apply { writeText(RuleSetUpdates.IMPORTED) }
+        for (old in listOf(mine, note, left)) old.setLastModified(1)
         install()
-        assertEquals(listOf(true, false, true), listOf(mine, left, running).map { it.exists() })
+        assertEquals(listOf(true, true, false, true), listOf(mine, note, left, running).map { it.exists() })
     }
 
     @Test
     fun anImportCutShortIsNotTakenForAProvidersFile() {
         version.writeText("1")
         version.setLastModified(1)
+        assertTrue(runCatching { RuleSetUpdates.place(file, folder.root.resolve("gone"), "2") }.isFailure)
+        assertEquals("1", version.readText())
         assertTrue(runCatching { RuleSetUpdates.place(file, folder.root.resolve("gone"), RuleSetUpdates.IMPORTED) }.isFailure)
         assertFalse(RuleSetUpdates.due(file))
     }
@@ -147,6 +152,30 @@ class RuleSetUpdatesTest {
         runCatching { install { _, _, _, _ -> throw IOException("lacks a list") } }
         assertFalse(RuleSetUpdates.due(file))
         assertTrue(RuleSetUpdates.due(file, System.currentTimeMillis() - TimeUnit.DAYS.toMillis(1)))
+    }
+
+    @Test
+    fun aRefusalOfTheJobDoesNotStopAnUpdateByHand() {
+        version.writeText("1")
+        assertTrue(install(scheduled = false) { _, _, _, _ -> version.setLastModified(System.currentTimeMillis() + 5_000) })
+        assertEquals("new", file.readText())
+    }
+
+    @Test
+    fun aFullCustomConfigsListsCount() {
+        runBlocking(Dispatchers.IO) {
+            val profile = ProxyEntity(groupId = 1).putBean(
+                ConfigBean().apply {
+                    initializeDefaultValues()
+                    config = """{"route":{"rule_set":["geosite:mine"]}}"""
+                },
+            )
+            DataStore.selectedProxy = ProfileDatabase.proxyDao.addProxy(profile)
+        }
+        version.writeText("1")
+        var used = ""
+        install(scheduled = false) { _, _, _, lists -> used = lists }
+        assertEquals("mine", used)
     }
 
     @Test

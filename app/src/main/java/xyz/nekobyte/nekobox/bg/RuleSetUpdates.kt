@@ -19,6 +19,7 @@ import xyz.nekobyte.nekobox.dns.fetchDnsList
 import xyz.nekobyte.nekobox.dns.scheduledVpn
 import xyz.nekobyte.nekobox.ktx.Logs
 import xyz.nekobyte.nekobox.ktx.app
+import xyz.nekobyte.nekobox.proxy.config.ConfigBean
 import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -80,15 +81,15 @@ internal object RuleSetUpdates {
     // can be turned on without another look at the file; by hand, a provider without those may still be chosen.
     private fun listsInUse(kind: String, scheduled: Boolean): String {
         val rules = ProfileDatabase.rulesDao.run { if (scheduled) allRules() else enabledRules() }.flatMap { listOf(it.domains, it.ip, it.config) }
-        val profile = ProfileDatabase.proxyDao.getById(DataStore.selectedProxy)?.let { runCatching { it.requireBean().customConfigJson }.getOrNull() }
+        val bean = ProfileDatabase.proxyDao.getById(DataStore.selectedProxy)?.let { runCatching { it.requireBean() }.getOrNull() }
         val stored = if (scheduled) DataStore.configurationStore.getString(Key.ROUTING_PROFILES) else null
-        return listsIn(kind, rules + profile + stored + DataStore.globalCustomConfig)
+        return listsIn(kind, rules + bean?.customConfigJson + (bean as? ConfigBean)?.config + stored + DataStore.globalCustomConfig)
     }
 
     private fun versionOf(file: File) = versionFile(file).takeIf { it.isFile }?.readText()?.trim()
 
     // Changes with every import and update.
-    private fun stamp(file: File) = Triple(versionOf(file), versionFile(file).lastModified(), file.lastModified())
+    private fun stamp(file: File) = versionOf(file) to file.lastModified()
 
     /**
      * Puts [fresh] in the place of [file] as [version], in one step that no other writer comes between. With [ifStill], only while
@@ -97,10 +98,14 @@ internal object RuleSetUpdates {
     @Synchronized
     fun place(file: File, fresh: File, version: String, ifStill: () -> Boolean = { true }): Boolean {
         if (!ifStill()) return false
-        // An import is marked first: cut short here, it must not pass for a provider's file, which an update may replace.
-        if (version == IMPORTED) versionFile(file).writeText(version)
-        check(fresh.renameTo(file)) { "Unable to save ${file.name}" }
+        // The version goes first. Cut short here, an import must not pass for a provider's file, which an update may replace,
+        // and a provider's file is put right by the next release.
+        val old = versionOf(file)
         versionFile(file).writeText(version)
+        if (!fresh.renameTo(file)) {
+            if (version != IMPORTED && old != null) versionFile(file).writeText(old)
+            error("Unable to save ${file.name}")
+        }
         return true
     }
 
@@ -133,8 +138,8 @@ internal object RuleSetUpdates {
         val before = stamp(file)
         if (scheduled && old == IMPORTED) return false
         file.parentFile?.mkdirs()
-        // What a killed process left behind. An imported file may start with the same word, but always ends in .db.
-        file.parentFile?.listFiles { left -> left.name.startsWith(TEMPORARY) && !left.name.endsWith(".db") && System.currentTimeMillis() - left.lastModified() > WEEK }?.forEach { it.delete() }
+        // What a killed process left behind. An imported file and its version may start with the same word.
+        file.parentFile?.listFiles { left -> left.name.startsWith(TEMPORARY) && !left.name.endsWith(".db") && !left.name.endsWith(".version.txt") && System.currentTimeMillis() - left.lastModified() > WEEK }?.forEach { it.delete() }
         // Files of its own: another writer can be at work on the same database.
         val download = File.createTempFile(TEMPORARY, ".tmp", file.parentFile)
         val unpacked = File(download.path + ".unxz")
@@ -156,10 +161,10 @@ internal object RuleSetUpdates {
                 return false
             }
             fetch(release.url, download, MAX_BYTES)
-            // The core refuses to unpack more than the same limit.
-            if (release.packed) Libcore.unxz(download.path, unpacked.path)
             val fresh = if (release.packed) unpacked else download
             try {
+                // The core refuses to unpack more than the same limit.
+                if (release.packed) Libcore.unxz(download.path, unpacked.path)
                 verify(site, fresh.path, file.path, listsInUse(if (site) "geosite" else "geoip", scheduled))
             } catch (e: Exception) {
                 // The same release would be refused again tomorrow.
