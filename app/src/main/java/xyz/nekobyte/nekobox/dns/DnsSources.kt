@@ -152,9 +152,9 @@ private fun File.digest(): String {
 }
 
 internal suspend fun copyDnsList(input: InputStream, file: File, limit: Long = MAX_INPUT) {
-    require(limit in 1..MAX_INPUT)
+    require(limit > 0)
     file.outputStream().use { output ->
-        val buffer = ByteArray(minOf(DEFAULT_BUFFER_SIZE, limit.toInt() + 1))
+        val buffer = ByteArray(minOf(DEFAULT_BUFFER_SIZE.toLong(), limit + 1).toInt())
         var total = 0L
         while (true) {
             currentCoroutineContext().ensureActive()

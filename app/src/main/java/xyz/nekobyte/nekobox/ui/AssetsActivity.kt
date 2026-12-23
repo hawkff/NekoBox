@@ -66,7 +66,6 @@ import xyz.nekobyte.nekobox.ui.compose.SwipeAway
 import xyz.nekobyte.nekobox.ui.compose.SwitchRow
 import xyz.nekobyte.nekobox.widget.UndoSnackbarManager
 import java.io.File
-import java.io.FileWriter
 import java.util.Date
 
 /**
@@ -272,18 +271,9 @@ class AssetsActivity : ThemedActivity() {
                         contentResolver.openInputStream(file)?.use(tmpFile.outputStream())
                             ?: error("Unable to open the selected file")
 
-                        if (outFile.exists()) outFile.delete()
-                        if (!tmpFile.renameTo(outFile)) {
-                            error("Unable to save the imported asset")
-                        }
+                        RuleSetUpdates.place(outFile, tmpFile, RuleSetUpdates.IMPORTED)
                     } finally {
                         if (tmpFile.exists()) tmpFile.delete()
-                    }
-
-                    RuleSetUpdates.versionFile(outFile).apply {
-                        if (isFile) delete()
-                        createNewFile()
-                        FileWriter(this).use { it.write(RuleSetUpdates.IMPORTED) }
                     }
 
                     reloadAssets()

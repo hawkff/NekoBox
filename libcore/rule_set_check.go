@@ -17,7 +17,7 @@ func CheckRuleSet(isGeosite bool, candidate, current, lists string) error {
 	if isGeosite {
 		read = geositeLists
 	}
-	fresh, err := read(candidate)
+	fresh, err := read(candidate, true)
 	if err != nil {
 		return err
 	}
@@ -25,7 +25,7 @@ func CheckRuleSet(isGeosite bool, candidate, current, lists string) error {
 		return errors.New("the database holds no lists")
 	}
 	// Without a readable current file there is nothing to lose.
-	old, err := read(current)
+	old, err := read(current, false)
 	if err != nil {
 		return nil
 	}
@@ -40,7 +40,8 @@ func CheckRuleSet(isGeosite bool, candidate, current, lists string) error {
 	return nil
 }
 
-func geositeLists(path string) (map[string]bool, error) {
+// geositeLists returns the names of the lists; with whole, each has been read.
+func geositeLists(path string, whole bool) (map[string]bool, error) {
 	g := new(geosite)
 	if err := g.Open(path); err != nil {
 		return nil, err
@@ -48,15 +49,18 @@ func geositeLists(path string) (map[string]bool, error) {
 	defer g.geositeReader.Upstream().(io.Closer).Close()
 	names := make(map[string]bool, len(g.codes))
 	for _, code := range g.codes {
-		if _, err := g.geositeReader.Read(code); err != nil {
-			return nil, fmt.Errorf("list %s: %w", code, err)
+		if whole {
+			if _, err := g.geositeReader.Read(code); err != nil {
+				return nil, fmt.Errorf("list %s: %w", code, err)
+			}
 		}
 		names[code] = true
 	}
 	return names, nil
 }
 
-func geoipLists(path string) (map[string]bool, error) {
+// geoipLists has to walk the whole database either way: it has no index of countries.
+func geoipLists(path string, _ bool) (map[string]bool, error) {
 	reader, err := maxminddb.Open(path)
 	if err != nil {
 		return nil, err

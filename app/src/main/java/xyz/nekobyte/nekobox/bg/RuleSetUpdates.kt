@@ -10,14 +10,11 @@ import androidx.work.PeriodicWorkRequest
 import androidx.work.WorkManager
 import androidx.work.WorkerParameters
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.sync.Mutex
-import kotlinx.coroutines.sync.withLock
 import libcore.Libcore
 import org.json.JSONObject
 import xyz.nekobyte.nekobox.Key
 import xyz.nekobyte.nekobox.database.DataStore
 import xyz.nekobyte.nekobox.database.ProfileDatabase
-import xyz.nekobyte.nekobox.dns.MAX_INPUT
 import xyz.nekobyte.nekobox.dns.fetchDnsList
 import xyz.nekobyte.nekobox.dns.scheduledVpn
 import xyz.nekobyte.nekobox.ktx.Logs
@@ -36,6 +33,7 @@ internal object RuleSetUpdates {
     /** The version of a file imported by hand, which no scheduled update replaces. */
     const val IMPORTED = "Custom"
 
+    private const val TEMPORARY = "rule-set-"
     private const val CUSTOM_PROVIDER = 4
     private const val MAX_JSON_BYTES = 10L * 1024 * 1024
     private const val MAX_BYTES = 256L * 1024 * 1024
@@ -50,7 +48,6 @@ internal object RuleSetUpdates {
         "Chocolate4U/Iran-sing-box-rules" to "Chocolate4U/Iran-sing-box-rules",
         "L11R/antizapret-sing-box-geo" to "L11R/antizapret-sing-box-geo",
     )
-    private val installing = Mutex()
 
     internal class Release(val url: String, val version: String, val packed: Boolean)
 
@@ -58,8 +55,8 @@ internal object RuleSetUpdates {
 
     /** Whether [file] is due for its weekly check: one imported by hand never is, and neither is one checked this week. */
     fun due(file: File, now: Long = System.currentTimeMillis()): Boolean {
-        val version = versionFile(file)
-        return !version.isFile || (version.readText().trim() != IMPORTED && now - version.lastModified() !in 0 until WEEK)
+        val version = versionOf(file)
+        return version == null || (version != IMPORTED && now - versionFile(file).lastModified() !in 0 until WEEK)
     }
 
     /** The file named [name], packed or not, in GitHub's description of the latest [release]. */
@@ -74,10 +71,27 @@ internal object RuleSetUpdates {
     fun listsIn(kind: String, texts: List<String?>) = texts.asSequence().filterNotNull().flatMap { LISTS.findAll(it) }
         .filter { it.groupValues[1] == kind }.map { it.groupValues[2] }.distinct().joinToString("\n")
 
-    // Every rule, on or off, and the stored sets: any of them can be in use by the next connection.
-    private fun listsInUse(kind: String): String {
-        val rules = ProfileDatabase.rulesDao.allRules().flatMap { listOf(it.domains, it.ip, it.config) }
-        return listsIn(kind, rules + DataStore.configurationStore.getString(Key.ROUTING_PROFILES) + DataStore.globalCustomConfig)
+    // What the next connection can read. The scheduled update also counts rules that are off and the stored sets, which
+    // can be turned on without another look at the file; by hand, a provider without those may still be chosen.
+    private fun listsInUse(kind: String, scheduled: Boolean): String {
+        val rules = ProfileDatabase.rulesDao.run { if (scheduled) allRules() else enabledRules() }.flatMap { listOf(it.domains, it.ip, it.config) }
+        val profile = ProfileDatabase.proxyDao.getById(DataStore.selectedProxy)?.let { runCatching { it.requireBean().customConfigJson }.getOrNull() }
+        val stored = if (scheduled) DataStore.configurationStore.getString(Key.ROUTING_PROFILES) else null
+        return listsIn(kind, rules + profile + stored + DataStore.globalCustomConfig)
+    }
+
+    private fun versionOf(file: File) = versionFile(file).takeIf { it.isFile }?.readText()?.trim()
+
+    /**
+     * Puts [fresh] in the place of [file] as [version], in one step that no other writer comes between. With [ifStill], only while the
+     * file still has that version: an import or an update by hand made meanwhile stays.
+     */
+    @Synchronized
+    fun place(file: File, fresh: File, version: String, ifStill: () -> Boolean = { true }): Boolean {
+        if (!ifStill()) return false
+        check(fresh.renameTo(file)) { "Unable to save ${file.name}" }
+        versionFile(file).writeText(version)
+        return true
     }
 
     /** Updates [file] as the user asks: through the running proxy, if there is one. False when it is the newest already. */
@@ -87,28 +101,36 @@ internal object RuleSetUpdates {
             throughRunningProxy()
         }
         try {
-            return install(file) { url, to, limit -> client.newRequest().apply { setURL(url) }.execute().writeToLimited(to.canonicalPath, limit) }
+            return install(file, scheduled = false) { url, to, limit -> client.newRequest().apply { setURL(url) }.execute().writeToLimited(to.canonicalPath, limit) }
         } finally {
             client.close()
         }
     }
 
     /** Updates [file] over [vpn] and nothing else. */
-    suspend fun update(file: File, vpn: Network) = install(file) { url, to, limit ->
-        fetchDnsList(url, to, null, null, vpn, minOf(limit, MAX_INPUT), SCHEDULED_SECONDS)
+    suspend fun update(file: File, vpn: Network) = install(file, scheduled = true) { url, to, limit ->
+        fetchDnsList(url, to, null, null, vpn, limit, SCHEDULED_SECONDS)
     }
 
-    // The new file takes the old one's place in one step, once it has been read whole and holds every list in use.
+    // The new file takes the old one's place only once it has been read whole and holds every list in use.
     internal suspend fun install(
         file: File,
+        scheduled: Boolean,
         verify: (Boolean, String, String, String) -> Unit = Libcore::checkRuleSet,
         fetch: suspend (String, File, Long) -> Unit,
-    ): Boolean = installing.withLock {
-        val download = File(file.parentFile, "${file.name}.tmp")
-        val unpacked = File(file.parentFile, "${file.nameWithoutExtension}.unxz.tmp")
-        val version = versionFile(file)
-        val site = file.name == GEOSITE
+    ): Boolean {
+        val old = versionOf(file)
+        if (scheduled && old == IMPORTED) return false
         file.parentFile?.mkdirs()
+        // What a killed process left behind.
+        file.parentFile?.listFiles { left -> left.name.startsWith(TEMPORARY) && System.currentTimeMillis() - left.lastModified() > WEEK }?.forEach { it.delete() }
+        // Files of its own: another writer can be at work on the same database.
+        val download = File.createTempFile(TEMPORARY, ".tmp", file.parentFile)
+        val unpacked = File(download.path + ".unxz")
+        val site = file.name == GEOSITE
+
+        // The weekly update counts from here.
+        fun checked() = versionFile(file).setLastModified(System.currentTimeMillis())
         try {
             val provider = DataStore.rulesProvider
             val release = if (provider == CUSTOM_PROVIDER) {
@@ -118,19 +140,22 @@ internal object RuleSetUpdates {
                 fetch("https://api.github.com/repos/$repository/releases/latest", download, MAX_JSON_BYTES)
                 latest(JSONObject(download.readText()), file.name)
             }
-            if (provider != CUSTOM_PROVIDER && file.isFile && version.isFile && version.readText().trim() == release.version) {
-                // Checked today: the weekly update counts from here.
-                version.setLastModified(System.currentTimeMillis())
-                return@withLock false
+            if (provider != CUSTOM_PROVIDER && file.isFile && old == release.version) {
+                checked()
+                return false
             }
             fetch(release.url, download, MAX_BYTES)
             // The core refuses to unpack more than the same limit.
             if (release.packed) Libcore.unxz(download.path, unpacked.path)
             val fresh = if (release.packed) unpacked else download
-            verify(site, fresh.path, file.path, listsInUse(if (site) "geosite" else "geoip"))
-            check(fresh.renameTo(file)) { "Unable to save ${file.name}" }
-            version.writeText(release.version)
-            true
+            try {
+                verify(site, fresh.path, file.path, listsInUse(if (site) "geosite" else "geoip", scheduled))
+            } catch (e: Exception) {
+                // The same release would be refused again tomorrow.
+                if (scheduled) checked()
+                throw e
+            }
+            return place(file, fresh, release.version) { !scheduled || versionOf(file) == old }
         } finally {
             download.delete()
             unpacked.delete()

@@ -148,6 +148,15 @@ class ApiAccessTest {
     }
 
     @Test
+    fun aRuleSetFromTheApiCountsAsImported() {
+        val context = RuntimeEnvironment.getApplication()
+        ApiFiles(context).import("geosite.db", java.util.Base64.getEncoder().encodeToString("mine".toByteArray()), confirm = true)
+        val file = java.io.File(context.getExternalFilesDir(null) ?: context.filesDir, "geosite.db")
+        assertEquals("mine", file.readText())
+        assertFalse(xyz.nekobyte.nekobox.bg.RuleSetUpdates.due(file))
+    }
+
+    @Test
     fun assetOperationsRejectTraversalAndRequireConfirmationForReplacement() {
         val context = RuntimeEnvironment.getApplication()
         val files = ApiFiles(context)

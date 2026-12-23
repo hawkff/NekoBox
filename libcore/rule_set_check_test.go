@@ -57,3 +57,17 @@ func TestCheckRuleSet(t *testing.T) {
 		t.Error("a geosite database passed as geoip")
 	}
 }
+
+func TestCheckRuleSetReadsTheBundledGeoIP(t *testing.T) {
+	db := filepath.Join(t.TempDir(), geoipDat)
+	if err := Unxz(filepath.Join("..", "app", "src", "main", "assets", "sing-box", geoipDat+".xz"), db); err != nil {
+		t.Skip("bundled database missing:", err)
+	}
+	if err := CheckRuleSet(false, db, db, "ru\ncn"); err != nil {
+		t.Fatal(err)
+	}
+	names, err := geoipLists(db, true)
+	if err != nil || !names["ru"] || names["nowhere"] {
+		t.Fatalf("%d countries, %v", len(names), err)
+	}
+}

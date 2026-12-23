@@ -4,6 +4,7 @@ import android.content.Context
 import libcore.Libcore
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import org.json.JSONObject
+import xyz.nekobyte.nekobox.bg.RuleSetUpdates
 import xyz.nekobyte.nekobox.bg.throughRunningProxy
 import xyz.nekobyte.nekobox.ui.sanitizeAssetFileName
 import xyz.nekobyte.nekobox.utils.SendLog
@@ -43,7 +44,7 @@ internal class ApiFiles(private val context: Context, private val logTail: (Long
                 it.write(bytes)
                 it.fd.sync()
             }
-            check(temporary.renameTo(file)) { "Rule set could not be replaced" }
+            replace(file, temporary)
         } finally {
             temporary.delete()
         }
@@ -63,7 +64,7 @@ internal class ApiFiles(private val context: Context, private val logTail: (Long
             val response = client.newRequest().apply { setURL(url) }.execute()
             response.writeToLimited(temporary.path, 256L * 1024 * 1024)
             requireApi(hash(temporary) == sha256, "Rule set checksum does not match")
-            check(temporary.renameTo(file)) { "Rule set could not be replaced" }
+            replace(file, temporary)
         } finally {
             client.close()
             temporary.delete()
@@ -71,8 +72,17 @@ internal class ApiFiles(private val context: Context, private val logTail: (Long
         return info(file)
     }
 
+    // The app's own two are marked as imported, so the weekly update leaves them alone.
+    private fun replace(file: File, fresh: File) {
+        if (file.name == RuleSetUpdates.GEOIP || file.name == RuleSetUpdates.GEOSITE) {
+            RuleSetUpdates.place(file, fresh, RuleSetUpdates.IMPORTED)
+        } else {
+            check(fresh.renameTo(file)) { "Rule set could not be replaced" }
+        }
+    }
+
     fun delete(name: String): JSONObject {
-        requireApi(name !in setOf("geoip.db", "geosite.db"), "Bundled rule sets cannot be deleted")
+        requireApi(name !in setOf(RuleSetUpdates.GEOIP, RuleSetUpdates.GEOSITE), "Bundled rule sets cannot be deleted")
         val file = asset(name)
         if (!file.isFile) reject("not_found", "Rule set does not exist")
         if (!file.delete()) reject("operation_failed", "Rule set could not be deleted")
