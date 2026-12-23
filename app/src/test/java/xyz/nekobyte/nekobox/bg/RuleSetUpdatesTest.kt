@@ -115,6 +115,25 @@ class RuleSetUpdatesTest {
     }
 
     @Test
+    fun onlyLeftoversAreCleanedUp() {
+        version.writeText("1")
+        val mine = folder.newFile("rule-set-ru.db")
+        val left = folder.newFile("rule-set-123.tmp")
+        val running = folder.newFile("rule-set-456.tmp")
+        for (old in listOf(mine, left)) old.setLastModified(1)
+        install()
+        assertEquals(listOf(true, false, true), listOf(mine, left, running).map { it.exists() })
+    }
+
+    @Test
+    fun anImportCutShortIsNotTakenForAProvidersFile() {
+        version.writeText("1")
+        version.setLastModified(1)
+        assertTrue(runCatching { RuleSetUpdates.place(file, folder.root.resolve("gone"), RuleSetUpdates.IMPORTED) }.isFailure)
+        assertFalse(RuleSetUpdates.due(file))
+    }
+
+    @Test
     fun aRefusedReleaseWaitsAWeek() {
         version.writeText("1")
         version.setLastModified(1)

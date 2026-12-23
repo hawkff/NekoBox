@@ -89,6 +89,8 @@ internal object RuleSetUpdates {
     @Synchronized
     fun place(file: File, fresh: File, version: String, ifStill: () -> Boolean = { true }): Boolean {
         if (!ifStill()) return false
+        // An import is marked first: cut short here, it must not pass for a provider's file, which an update may replace.
+        if (version == IMPORTED) versionFile(file).writeText(version)
         check(fresh.renameTo(file)) { "Unable to save ${file.name}" }
         versionFile(file).writeText(version)
         return true
@@ -122,8 +124,8 @@ internal object RuleSetUpdates {
         val old = versionOf(file)
         if (scheduled && old == IMPORTED) return false
         file.parentFile?.mkdirs()
-        // What a killed process left behind.
-        file.parentFile?.listFiles { left -> left.name.startsWith(TEMPORARY) && System.currentTimeMillis() - left.lastModified() > WEEK }?.forEach { it.delete() }
+        // What a killed process left behind. An imported file may start with the same word, but always ends in .db.
+        file.parentFile?.listFiles { left -> left.name.startsWith(TEMPORARY) && !left.name.endsWith(".db") && System.currentTimeMillis() - left.lastModified() > WEEK }?.forEach { it.delete() }
         // Files of its own: another writer can be at work on the same database.
         val download = File.createTempFile(TEMPORARY, ".tmp", file.parentFile)
         val unpacked = File(download.path + ".unxz")
