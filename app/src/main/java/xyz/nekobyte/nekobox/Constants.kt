@@ -126,6 +126,7 @@ object Key {
     const val NETWORK_AUTOMATION_BLOCKED = "networkAutomationBlocked"
     const val CONNECTION_DIAGNOSTICS = "connectionDiagnostics"
     const val RULES_UPDATE_INTERVAL = "rulesUpdateInterval"
+    const val RULES_AUTO_UPDATE = "rulesAutoUpdate"
 
     // Protocol Settings
     const val GLOBAL_ALLOW_INSECURE = "globalAllowInsecure"

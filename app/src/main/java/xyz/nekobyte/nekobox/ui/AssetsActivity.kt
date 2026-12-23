@@ -2,7 +2,6 @@ package xyz.nekobyte.nekobox.ui
 
 import android.os.Bundle
 import android.provider.OpenableColumns
-import android.system.Os
 import android.text.format.DateFormat
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
@@ -24,12 +23,15 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.customActions
@@ -42,17 +44,14 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import libcore.HTTPClient
-import libcore.Libcore
-import org.json.JSONObject
+import xyz.nekobyte.nekobox.Key
 import xyz.nekobyte.nekobox.R
-import xyz.nekobyte.nekobox.bg.throughRunningProxy
+import xyz.nekobyte.nekobox.bg.RuleSetUpdateWorker
+import xyz.nekobyte.nekobox.bg.RuleSetUpdates
 import xyz.nekobyte.nekobox.database.DataStore
 import xyz.nekobyte.nekobox.ktx.Logs
 import xyz.nekobyte.nekobox.ktx.alert
 import xyz.nekobyte.nekobox.ktx.app
-import xyz.nekobyte.nekobox.ktx.filterIsInstance
-import xyz.nekobyte.nekobox.ktx.getStr
 import xyz.nekobyte.nekobox.ktx.onMainDispatcher
 import xyz.nekobyte.nekobox.ktx.readableMessage
 import xyz.nekobyte.nekobox.ktx.runOnDefaultDispatcher
@@ -64,14 +63,10 @@ import xyz.nekobyte.nekobox.ui.compose.MARK_OUT
 import xyz.nekobyte.nekobox.ui.compose.NekoScaffold
 import xyz.nekobyte.nekobox.ui.compose.NekoTheme
 import xyz.nekobyte.nekobox.ui.compose.SwipeAway
+import xyz.nekobyte.nekobox.ui.compose.SwitchRow
 import xyz.nekobyte.nekobox.widget.UndoSnackbarManager
 import java.io.File
-import java.io.FileWriter
 import java.util.Date
-import java.util.Locale
-
-private const val MAX_HTTP_JSON_BYTES = 10L * 1024 * 1024
-private const val MAX_RULE_ASSET_BYTES = 256L * 1024 * 1024
 
 /**
  * Reduce an untrusted file name (e.g. a content provider's DISPLAY_NAME) to a safe basename
@@ -158,12 +153,23 @@ class AssetsActivity : ThemedActivity() {
                             Modifier.fillMaxSize().testTag(RULE_SETS_LIST),
                             contentPadding = PaddingValues(top = padding.calculateTopPadding(), bottom = padding.calculateBottomPadding()),
                         ) {
+                            item("auto") { AutoUpdate() }
                             items(assets, { it.file.name }) { AssetRow(it, Modifier.animateItem(fadeOutSpec = null)) }
                         }
                     }
                 }
             }
         }
+    }
+
+    @Composable
+    private fun AutoUpdate() {
+        // As stored: a restore can change it while the screen shows.
+        val on by remember { DataStore.configurationStore.flow(Key.RULES_AUTO_UPDATE) { DataStore.rulesAutoUpdate } }.collectAsState(DataStore.rulesAutoUpdate)
+        SwitchRow(stringResource(R.string.route_assets_auto), stringResource(R.string.route_assets_auto_summary), painterResource(R.drawable.ic_update), on, {
+            DataStore.rulesAutoUpdate = it
+            RuleSetUpdateWorker.schedule()
+        }, Modifier.testTag(RULE_SETS_AUTO))
     }
 
     // The two the app updates have an Update button; the others go with a swipe, which has already taken the row out of
@@ -213,7 +219,9 @@ class AssetsActivity : ThemedActivity() {
         updating = updating + file.name
         runOnDefaultDispatcher {
             runCatching {
-                updateAsset(file, File(file.parentFile, "${file.nameWithoutExtension}.version.txt"), asset.version)
+                val updated = RuleSetUpdates.update(file)
+                reloadAssets()
+                onMainDispatcher { snackbar(if (updated) R.string.route_asset_updated else R.string.route_asset_no_update).show() }
             }.onFailure {
                 onMainDispatcher {
                     alert(it.readableMessage).tryToShow()
@@ -223,7 +231,7 @@ class AssetsActivity : ThemedActivity() {
         }
     }
 
-    val assetNames = arrayOf("geoip.db", "geosite.db")
+    val assetNames = arrayOf(RuleSetUpdates.GEOIP, RuleSetUpdates.GEOSITE)
 
     val importFile = registerForActivityResult(ActivityResultContracts.GetContent()) { file ->
         if (file != null) {
@@ -263,18 +271,9 @@ class AssetsActivity : ThemedActivity() {
                         contentResolver.openInputStream(file)?.use(tmpFile.outputStream())
                             ?: error("Unable to open the selected file")
 
-                        if (outFile.exists()) outFile.delete()
-                        if (!tmpFile.renameTo(outFile)) {
-                            error("Unable to save the imported asset")
-                        }
+                        RuleSetUpdates.place(outFile, tmpFile, RuleSetUpdates.IMPORTED)
                     } finally {
                         if (tmpFile.exists()) tmpFile.delete()
-                    }
-
-                    File(outFile.parentFile, outFile.nameWithoutExtension + ".version.txt").apply {
-                        if (isFile) delete()
-                        createNewFile()
-                        FileWriter(this).use { it.write("Custom") }
                     }
 
                     reloadAssets()
@@ -309,7 +308,7 @@ class AssetsActivity : ThemedActivity() {
     }
 
     private fun localVersion(file: File): String {
-        val versionFile = File(file.parentFile, "${file.nameWithoutExtension}.version.txt")
+        val versionFile = RuleSetUpdates.versionFile(file)
         if (!file.isFile) return "<unknown>"
         if (!versionFile.isFile) return "Unknown-" + DateFormat.getDateFormat(app).format(Date(file.lastModified()))
         return try {
@@ -320,151 +319,13 @@ class AssetsActivity : ThemedActivity() {
         }
     }
 
-    private fun replaceAssetFile(tempFile: File, targetFile: File) {
-        try {
-            Os.rename(tempFile.absolutePath, targetFile.absolutePath)
-        } catch (e: Exception) {
-            error("Unable to save the route asset: ${e.readableMessage}")
-        }
-    }
-
-    private val rulesProviders = listOf(
-        RuleAssetsProvider(
-            "SagerNet/sing-geoip",
-            "SagerNet/sing-geosite",
-        ),
-        RuleAssetsProvider(
-            "soffchen/sing-geoip",
-            "soffchen/sing-geosite",
-        ),
-        RuleAssetsProvider(
-            "Chocolate4U/Iran-sing-box-rules",
-        ),
-        RuleAssetsProvider(
-            "L11R/antizapret-sing-box-geo",
-        ),
-    )
-
-    suspend fun updateAsset(file: File, versionFile: File, localVersion: String) {
-        if (DataStore.rulesProvider == 4) {
-            return updateCustomAsset(file, versionFile)
-        }
-        val fileName = file.name
-        val repo = rulesProviders[DataStore.rulesProvider].repoByFileName[fileName]
-
-        val client = Libcore.newHttpClient().apply {
-            keepAlive()
-            throughRunningProxy()
-        }
-
-        try {
-            val response = client.newRequest().apply {
-                setURL("https://api.github.com/repos/$repo/releases/latest")
-            }.execute()
-
-            val release = JSONObject(response.getContentStringLimited(MAX_HTTP_JSON_BYTES))
-            val tagName = release.optString("tag_name")
-
-            if (tagName == localVersion) {
-                onMainDispatcher {
-                    snackbar(R.string.route_asset_no_update).show()
-                }
-                return
-            }
-
-            val releaseAssets = release.getJSONArray("assets").filterIsInstance<JSONObject>()
-            val assetToDownload = releaseAssets.find {
-                val assetName = it.getStr("name")
-                assetName == fileName || assetName == "$fileName.xz"
-            } ?: error("File $fileName not found in release ${release["url"]}")
-            val downloadName = assetToDownload.getStr("name") ?: error("Release asset is missing a name")
-            val browserDownloadUrl = assetToDownload.getStr("browser_download_url")
-                ?: error("Release asset $downloadName is missing a download URL")
-
-            installAsset(client, browserDownloadUrl, file, versionFile, unpack = downloadName.endsWith(".xz")) { tagName }
-        } finally {
-            client.close()
-        }
-    }
-
-    suspend fun updateCustomAsset(file: File, versionFile: File) {
-        val fileName = file.name
-        val url: String = if (fileName == "geoip.db") {
-            DataStore.rulesGeoipUrl
-        } else if (fileName == "geosite.db") {
-            DataStore.rulesGeositeUrl
-        } else {
-            return
-        }
-        val client = Libcore.newHttpClient().apply {
-            keepAlive()
-            throughRunningProxy()
-        }
-        try {
-            installAsset(client, url, file, versionFile, unpack = false) { java.text.SimpleDateFormat("yyyyMMdd", Locale.US).format(Date()) }
-        } finally {
-            client.close()
-            // if (versionFile.isFile) {
-            //     versionFile.delete()
-            // }
-        }
-    }
-
-    // Downloads [url] in place of [file], notes [version] once it is there and tells the screen.
-    private suspend fun installAsset(client: HTTPClient, url: String, file: File, versionFile: File, unpack: Boolean, version: () -> String) {
-        val response = client.newRequest().apply {
-            setURL(url)
-        }.execute()
-        val cacheFile = File(file.parentFile, file.name + ".tmp")
-        cacheFile.parentFile?.mkdirs()
-        try {
-            response.writeToLimited(cacheFile.canonicalPath, MAX_RULE_ASSET_BYTES)
-
-            if (unpack) {
-                val unpackedFile = File(file.parentFile, file.nameWithoutExtension + ".unxz.tmp")
-                try {
-                    // Libcore.unxz enforces the same 256 MB cap (defaultUnxzFileLimit)
-                    // and fails before writing if exceeded, so no extra size check here.
-                    Libcore.unxz(cacheFile.absolutePath, unpackedFile.absolutePath)
-                    replaceAssetFile(unpackedFile, file)
-                } finally {
-                    if (unpackedFile.exists()) unpackedFile.delete()
-                }
-            } else {
-                replaceAssetFile(cacheFile, file)
-            }
-
-            versionFile.writeText(version())
-        } finally {
-            if (cacheFile.exists()) cacheFile.delete()
-        }
-
-        reloadAssets()
-        onMainDispatcher {
-            snackbar(R.string.route_asset_updated).show()
-        }
-    }
-
     override fun onResume() {
         super.onResume()
         reloadAssets()
     }
-
-    private data class RuleAssetsProvider(
-        val repoByFileName: Map<String, String>,
-    ) {
-        constructor(
-            geoipRepo: String,
-            geositeRepo: String = geoipRepo,
-        ) : this(
-            mapOf(
-                "geoip.db" to geoipRepo,
-                "geosite.db" to geositeRepo,
-            ),
-        )
-    }
 }
 
-/** Test tags of Rule sets: the list and each file's row. */
+/** Test tags of Rule sets: the list, each file's row and the weekly update's switch. */
 const val RULE_SETS_LIST = "rule_sets_list"
 const val RULE_SET = "rule_set"
+const val RULE_SETS_AUTO = "rule_sets_auto"

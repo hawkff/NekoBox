@@ -209,6 +209,8 @@
     <string name="route_reset">Restore default rules</string>
     <string name="route_assets">Rule sets</string>
     <string name="route_assets_summary">Site and address lists stored on this device</string>
+    <string name="route_assets_auto">Update weekly</string>
+    <string name="route_assets_auto_summary">Gets new GeoIP and GeoSite files through NekoBox\'s VPN on Wi-Fi. They take effect the next time you connect. Files you imported stay.</string>
     <string name="route_options_local">Local network</string>
     <string name="route_options_addresses">Address handling</string>
     <string name="route_options_lists">Rule lists</string>

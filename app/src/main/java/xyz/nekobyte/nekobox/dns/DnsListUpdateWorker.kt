@@ -27,14 +27,21 @@ internal fun permitsListUpdate(vpn: NetworkCapabilities?, underlying: NetworkCap
     underlying?.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN) == true &&
     underlying.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED)
 
-// A cold worker has no cached service state. Ask the running VPN without starting one, then pin this fetch to it.
 internal suspend fun scheduledDnsNetwork(): Network? {
-    if (DataStore.serviceMode != Key.MODE_VPN) return null
     if (DnsSettings.local) {
         if (DnsSettings.endpoint?.let(::validStandaloneEndpoint) != true) return null
     } else if (!DnsSettings.enabled) {
         return null
     }
+    return ownScheduledVpn()
+}
+
+/** The connected VPN of a profile, for a scheduled download. A local DNS mode's VPN sends traffic out directly. */
+internal suspend fun scheduledVpn(): Network? = if (DnsSettings.local) null else ownScheduledVpn()
+
+// A cold worker has no cached service state. Ask the running VPN without starting one, then pin this fetch to it.
+private suspend fun ownScheduledVpn(): Network? {
+    if (DataStore.serviceMode != Key.MODE_VPN) return null
     val connectivity = NekoBox.connectivity
     val vpn = connectivity.activeNetwork ?: return null
     val underlying = NekoBox.underlyingNetwork ?: return null

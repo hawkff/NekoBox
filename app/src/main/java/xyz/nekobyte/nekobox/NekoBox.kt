@@ -29,6 +29,7 @@ import xyz.nekobyte.nekobox.bg.AutoBackupWorker
 import xyz.nekobyte.nekobox.bg.EXTRA_DNS_MODE
 import xyz.nekobyte.nekobox.bg.NekoBoxConnection
 import xyz.nekobyte.nekobox.bg.NetworkAutomation
+import xyz.nekobyte.nekobox.bg.RuleSetUpdateWorker
 import xyz.nekobyte.nekobox.database.DataStore
 import xyz.nekobyte.nekobox.database.GroupManager
 import xyz.nekobyte.nekobox.database.ProfileDatabase
@@ -160,6 +161,7 @@ class NekoBox :
                 WorkManager.getInstance(this@NekoBox)
                 AppUpdates.schedule(this@NekoBox)
                 DnsSources.schedule()
+                RuleSetUpdateWorker.schedule()
                 if (DnsSettings.history) runCatching { DnsHistory.snapshot(inspect = false, prune = true) }
                 AutoBackupWorker.observe(this@NekoBox)
                 // The setting changes in this process, from Settings or the local API.

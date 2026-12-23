@@ -39,7 +39,7 @@ internal fun dnsSignatureUrl(url: String): String {
 }
 
 // Both DNS and sockets belong to this VPN. A reconnect must fail the fetch rather than move it to the physical network.
-internal suspend fun fetchDnsList(url: String, file: File, etag: String?, lastModified: String?, vpn: Network?, limit: Long): DnsDownload {
+internal suspend fun fetchDnsList(url: String, file: File, etag: String?, lastModified: String?, vpn: Network?, limit: Long, seconds: Long = 45): DnsDownload {
     val network = vpn ?: NekoBox.connectivity.activeNetwork ?: throw SourceFailure(R.string.dns_download_connect)
     if (!NetworkAutomation.ownVpnCarriesThisApp() || network != NekoBox.connectivity.activeNetwork) throw SourceFailure(R.string.dns_download_connect)
     val client = OkHttpClient.Builder()
@@ -50,7 +50,7 @@ internal suspend fun fetchDnsList(url: String, file: File, etag: String?, lastMo
         })
         .followRedirects(false)
         .retryOnConnectionFailure(false)
-        .callTimeout(45, TimeUnit.SECONDS)
+        .callTimeout(seconds, TimeUnit.SECONDS)
         .build()
     var target = checkedDnsListUrl(url)
     try {
