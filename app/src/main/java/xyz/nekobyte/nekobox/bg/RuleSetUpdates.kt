@@ -53,10 +53,15 @@ internal object RuleSetUpdates {
 
     fun versionFile(file: File) = File(file.parentFile, "${file.nameWithoutExtension}.version.txt")
 
-    /** Whether [file] is due for its weekly check: one imported by hand never is, and neither is one checked this week. */
+    /**
+     * Whether [file] is due for its weekly check. One imported by hand never is, nor one that came without a word of its version: the
+     * local API once replaced files without marking them, which leaves the file newer than its version.
+     */
     fun due(file: File, now: Long = System.currentTimeMillis()): Boolean {
-        val version = versionOf(file)
-        return version == null || (version != IMPORTED && now - versionFile(file).lastModified() !in 0 until WEEK)
+        if (!file.isFile) return true
+        val version = versionOf(file) ?: return false
+        val checked = versionFile(file).lastModified()
+        return version != IMPORTED && file.lastModified() - checked < TimeUnit.MINUTES.toMillis(1) && now - checked !in 0 until WEEK
     }
 
     /** The file named [name], packed or not, in GitHub's description of the latest [release]. */
@@ -82,9 +87,12 @@ internal object RuleSetUpdates {
 
     private fun versionOf(file: File) = versionFile(file).takeIf { it.isFile }?.readText()?.trim()
 
+    // Changes with every import and update.
+    private fun stamp(file: File) = Triple(versionOf(file), versionFile(file).lastModified(), file.lastModified())
+
     /**
-     * Puts [fresh] in the place of [file] as [version], in one step that no other writer comes between. With [ifStill], only while the
-     * file still has that version: an import or an update by hand made meanwhile stays.
+     * Puts [fresh] in the place of [file] as [version], in one step that no other writer comes between. With [ifStill], only while
+     * that holds: what the user put there meanwhile stays.
      */
     @Synchronized
     fun place(file: File, fresh: File, version: String, ifStill: () -> Boolean = { true }): Boolean {
@@ -122,6 +130,7 @@ internal object RuleSetUpdates {
         fetch: suspend (String, File, Long) -> Unit,
     ): Boolean {
         val old = versionOf(file)
+        val before = stamp(file)
         if (scheduled && old == IMPORTED) return false
         file.parentFile?.mkdirs()
         // What a killed process left behind. An imported file may start with the same word, but always ends in .db.
@@ -157,7 +166,7 @@ internal object RuleSetUpdates {
                 if (scheduled) checked()
                 throw e
             }
-            return place(file, fresh, release.version) { !scheduled || versionOf(file) == old }
+            return place(file, fresh, release.version) { stamp(file) == before }
         } finally {
             download.delete()
             unpacked.delete()

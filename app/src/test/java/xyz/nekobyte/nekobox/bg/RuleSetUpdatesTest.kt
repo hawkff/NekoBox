@@ -26,7 +26,12 @@ import java.util.concurrent.TimeUnit
 class RuleSetUpdatesTest {
     @get:Rule val folder = TemporaryFolder()
 
-    private val file by lazy { folder.root.resolve(RuleSetUpdates.GEOSITE).apply { writeText("old") } }
+    private val file by lazy {
+        folder.root.resolve(RuleSetUpdates.GEOSITE).apply {
+            writeText("old")
+            setLastModified(1)
+        }
+    }
     private val version by lazy { RuleSetUpdates.versionFile(file) }
     private val fetched = mutableListOf<String>()
 
@@ -88,9 +93,11 @@ class RuleSetUpdatesTest {
 
     @Test
     fun anImportMadeDuringTheDownloadStays() {
-        version.writeText("1")
-        val imported = folder.newFile("picked").apply { writeText("mine") }
-        assertFalse(install { _, _, _, _ -> RuleSetUpdates.place(file, imported, RuleSetUpdates.IMPORTED) })
+        for (scheduled in listOf(true, false)) {
+            version.writeText("1")
+            val picked = folder.newFile().apply { writeText("mine") }
+            assertFalse(install(scheduled) { _, _, _, _ -> RuleSetUpdates.place(file, picked, RuleSetUpdates.IMPORTED) })
+        }
         assertEquals(listOf("mine", RuleSetUpdates.IMPORTED), listOf(file.readText(), version.readText()))
         fetched.clear()
         assertFalse(install())
@@ -140,6 +147,18 @@ class RuleSetUpdatesTest {
         runCatching { install { _, _, _, _ -> throw IOException("lacks a list") } }
         assertFalse(RuleSetUpdates.due(file))
         assertTrue(RuleSetUpdates.due(file, System.currentTimeMillis() - TimeUnit.DAYS.toMillis(1)))
+    }
+
+    @Test
+    fun aFileOfUnknownOriginIsLeftAlone() {
+        val old = System.currentTimeMillis() - TimeUnit.DAYS.toMillis(8)
+        assertFalse(RuleSetUpdates.due(file))
+        version.writeText("1")
+        version.setLastModified(old)
+        assertTrue(RuleSetUpdates.due(file))
+        file.setLastModified(old + TimeUnit.DAYS.toMillis(1))
+        assertFalse(RuleSetUpdates.due(file))
+        assertTrue(RuleSetUpdates.due(folder.root.resolve(RuleSetUpdates.GEOIP)))
     }
 
     @Test
