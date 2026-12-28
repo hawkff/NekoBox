@@ -259,6 +259,38 @@ func TestAutoSelectorPrioritizesHealthPerNetwork(t *testing.T) {
 	}
 }
 
+func TestAutoSelectorUDPFailurePrefersBackupWithoutDroppingTCP(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		s, _, members := testSelector(t, false)
+		s.checked = true
+		healthy(s, "a", 10)
+		healthy(s, "c", 1)
+		members["a"].err = errors.New("UDP association rejected")
+		if _, err := s.ListenPacket(t.Context(), M.Socksaddr{}); err != members["a"].err || members["c"].calls.Load() != 0 {
+			t.Fatal("failed UDP association was replayed")
+		}
+		members["a"].err = nil
+		healthy(s, "a", 10)
+		if len(s.recheck) != 0 || s.Selected("tcp").Tag() != "a" || s.Selected("udp").Tag() != "c" {
+			t.Fatal("TCP health and UDP availability must be independent")
+		}
+		packet, err := s.ListenPacket(t.Context(), M.Socksaddr{})
+		if err != nil || members["c"].calls.Load() != 1 {
+			t.Fatal("new UDP flow did not use the backup")
+		}
+		packet.Close()
+		s.history.DeleteURLTestHistory("c")
+		if s.Selected("udp").Tag() != "a" {
+			t.Fatal("one UDP refusal disabled the only healthy member")
+		}
+		healthy(s, "c", 1)
+		time.Sleep(C.TCPTimeout)
+		if s.Selected("udp").Tag() != "a" {
+			t.Fatal("preferred UDP member did not recover")
+		}
+	})
+}
+
 func TestAutoSelectorConfirmsFailureWithoutReplayingTraffic(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		s, scope, members := testSelector(t, false)

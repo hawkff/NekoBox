@@ -66,6 +66,7 @@ type member struct {
 	adapter.Outbound
 	uplink, downlink atomic.Int64
 	lastRecheck      time.Time
+	retryUDP         time.Time
 }
 
 func NewOutbound(ctx context.Context, _ adapter.Router, logger log.ContextLogger, tag string, options Options) (adapter.Outbound, error) {
@@ -236,7 +237,8 @@ func (s *Outbound) pick(network string, advance bool) *member {
 		return nil
 	}
 	// Allow unmeasured members only until the first complete sweep.
-	var fallback, best *member
+	var fallback, best, deferredUDP *member
+	now := time.Now()
 	var delay uint16
 	for _, tier := range s.options.Tiers {
 		for i := range tier {
@@ -250,8 +252,18 @@ func (s *Outbound) pick(network string, advance bool) *member {
 				continue
 			}
 			history := s.history.LoadURLTestHistory(tag)
+			if history == nil && s.checked {
+				continue
+			}
+			// A UDP failure should prefer another member, not disable the only available path.
+			if network == N.NetworkUDP && now.Before(member.retryUDP) {
+				if deferredUDP == nil {
+					deferredUDP = member
+				}
+				continue
+			}
 			if history == nil {
-				if !s.checked && fallback == nil {
+				if fallback == nil {
 					fallback = member
 				}
 				continue
@@ -270,7 +282,7 @@ func (s *Outbound) pick(network string, advance bool) *member {
 			return best
 		}
 	}
-	return fallback
+	return cmp.Or(fallback, deferredUDP)
 }
 
 // The router unwraps groups before dialing. As in Throne's auto-selector,
@@ -344,7 +356,10 @@ func open[T io.Closer](ctx context.Context, s *Outbound, network string, dial fu
 		// A refused destination says nothing about proxy health. Only an independent
 		// probe can retire the member. Coalesce failures without delaying full sweeps.
 		s.mu.Lock()
-		if s.checked && time.Since(member.lastRecheck) >= C.TCPTimeout {
+		if network == N.NetworkUDP {
+			// A successful HTTP probe cannot prove that UDP association works.
+			member.retryUDP = time.Now().Add(C.TCPTimeout)
+		} else if s.checked && time.Since(member.lastRecheck) >= C.TCPTimeout {
 			select {
 			case s.recheck <- member.Outbound:
 				member.lastRecheck = time.Now()
