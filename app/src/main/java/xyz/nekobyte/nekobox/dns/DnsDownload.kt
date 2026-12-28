@@ -11,6 +11,7 @@ import okhttp3.Request
 import xyz.nekobyte.nekobox.NekoBox
 import xyz.nekobyte.nekobox.R
 import xyz.nekobyte.nekobox.bg.NetworkAutomation
+import xyz.nekobyte.nekobox.net.VpnSocketFactory
 import xyz.nekobyte.nekobox.net.await
 import java.io.File
 import java.net.InetAddress
@@ -39,14 +40,15 @@ internal fun dnsSignatureUrl(url: String): String {
 }
 
 // Both DNS and sockets belong to this VPN. A reconnect must fail the fetch rather than move it to the physical network.
-internal suspend fun fetchDnsList(url: String, file: File, etag: String?, lastModified: String?, vpn: Network?, limit: Long, seconds: Long = 45): DnsDownload {
+internal suspend fun fetchDnsList(url: String, file: File, etag: String?, lastModified: String?, vpn: Network?, limit: Long, seconds: Long = 45, profileOnly: Boolean = false): DnsDownload {
     val network = vpn ?: NekoBox.connectivity.activeNetwork ?: throw SourceFailure(R.string.dns_download_connect)
     if (!NetworkAutomation.ownVpnCarriesThisApp() || network != NekoBox.connectivity.activeNetwork) throw SourceFailure(R.string.dns_download_connect)
+    val profileSockets = if (profileOnly) VpnSocketFactory(profileOnly = true) { network } else null
     val client = OkHttpClient.Builder()
         .proxy(Proxy.NO_PROXY)
-        .socketFactory(network.socketFactory)
+        .socketFactory(profileSockets ?: network.socketFactory)
         .dns(object : Dns {
-            override fun lookup(hostname: String) = network.getAllByName(hostname).filter(::validDnsListAddress)
+            override fun lookup(hostname: String) = (profileSockets?.checkedNetwork() ?: network).getAllByName(hostname).filter(::validDnsListAddress)
         })
         .followRedirects(false)
         .retryOnConnectionFailure(false)
@@ -56,6 +58,8 @@ internal suspend fun fetchDnsList(url: String, file: File, etag: String?, lastMo
     try {
         repeat(4) { attempt ->
             currentCoroutineContext().ensureActive()
+            // Android can keep the same Network when a server hands off to a direct tunnel.
+            if (profileOnly && network != scheduledVpn()) throw SourceFailure(R.string.dns_download_connect)
             val request = Request.Builder().url(target).header("Accept-Encoding", "identity").apply {
                 if (attempt == 0) {
                     etag?.let { header("If-None-Match", it) }

@@ -38,6 +38,7 @@ import xyz.nekobyte.nekobox.bg.NekoBoxConnection
 import xyz.nekobyte.nekobox.bg.namedProfile
 import xyz.nekobyte.nekobox.database.DataStore
 import xyz.nekobyte.nekobox.database.ProfileDatabase
+import xyz.nekobyte.nekobox.dns.DnsMode
 import xyz.nekobyte.nekobox.dns.DnsSettings
 import xyz.nekobyte.nekobox.ktx.runOnDefaultDispatcher
 import xyz.nekobyte.nekobox.ktx.runOnMainDispatcher
@@ -98,11 +99,12 @@ class QuickToggleShortcut :
         // of the current profile, so a crafted intent cannot pin the user to an arbitrary id.
         // One that is never the selected profile (Tailcat) leaves the service as it is.
         val requestedId = profileId
-        if (DnsSettings.local) {
+        val localProtection = service.localProtection
+        if (DnsSettings.selectedMode != DnsMode.PROFILE) {
             when {
                 requestedId >= 0L -> Toast.makeText(this, R.string.dns_mode_return, Toast.LENGTH_LONG).show()
 
-                state.canStop -> NekoBox.stopService()
+                state.canStop -> NekoBox.toggleService()
 
                 state == BaseService.State.Stopped && xyz.nekobyte.nekobox.bg.NetworkAutomation.unattendedStartBlocked() == null ->
                     NekoBox.startLocalService(DnsSettings.mode)
@@ -112,11 +114,25 @@ class QuickToggleShortcut :
             finish()
             return
         }
+        val selected = DataStore.selectedProxy
         runOnDefaultDispatcher {
             val named = namedProfile(requestedId, requestedId.takeIf { it > 0L }?.let { ProfileDatabase.proxyDao.getById(it) })
             runOnMainDispatcher {
-                when (shortcutAction(state, named, requestedId, DataStore.selectedProxy)) {
-                    ShortcutAction.STOP -> NekoBox.stopService()
+                // The lookup can outlive a transition between two Connected tunnels with opposite toggle actions.
+                if (connection.service !== service || connection.boundMode != DataStore.serviceMode || service.state != state.ordinal ||
+                    service.localProtection != localProtection || DnsSettings.selectedMode != DnsMode.PROFILE || DataStore.selectedProxy != selected
+                ) {
+                    finish()
+                    return@runOnMainDispatcher
+                }
+                val target = if (named == NamedProfile.SELECT) requestedId else -1L
+                when (shortcutAction(state, named, requestedId, selected, localProtection)) {
+                    ShortcutAction.TOGGLE -> NekoBox.toggleService(protectingLocally = localProtection)
+
+                    ShortcutAction.RESUME -> {
+                        if (target > 0L) DataStore.selectedProxy = target
+                        NekoBox.resumeSelectedProfile(target)
+                    }
 
                     ShortcutAction.SWITCH -> {
                         DataStore.selectedProxy = requestedId
@@ -124,8 +140,8 @@ class QuickToggleShortcut :
                     }
 
                     ShortcutAction.START -> {
-                        if (named == NamedProfile.SELECT) DataStore.selectedProxy = requestedId
-                        NekoBox.startService(if (named == NamedProfile.SELECT) requestedId else -1L)
+                        if (target > 0L) DataStore.selectedProxy = target
+                        NekoBox.startService(target)
                     }
 
                     ShortcutAction.REFUSE -> Toast.makeText(this@QuickToggleShortcut, R.string.tailcat_not_selectable, Toast.LENGTH_LONG).show()
@@ -147,16 +163,17 @@ class QuickToggleShortcut :
 }
 
 /** What a shortcut does. */
-internal enum class ShortcutAction { STOP, SWITCH, START, REFUSE, NONE }
+internal enum class ShortcutAction { TOGGLE, RESUME, SWITCH, START, REFUSE, NONE }
 
 /**
  * What a shortcut naming [namedId] ([named] as stored) does in [state] with [selected] the selected profile: a running
- * service stops for its own or no profile and switches to another; a stopped one starts. A profile that is never the
- * selected one (Tailcat) is refused, and the service stays as it is.
+ * server toggles for its own or no profile and switches to another; automatic local protection resumes a server.
+ * A profile that is never the selected one (Tailcat) is refused, and the service stays as it is.
  */
-internal fun shortcutAction(state: BaseService.State, named: NamedProfile, namedId: Long, selected: Long) = when {
+internal fun shortcutAction(state: BaseService.State, named: NamedProfile, namedId: Long, selected: Long, localProtection: Boolean = false) = when {
     named == NamedProfile.REFUSE -> ShortcutAction.REFUSE
-    state.canStop -> if (named == NamedProfile.NONE || namedId == selected) ShortcutAction.STOP else ShortcutAction.SWITCH
+    localProtection -> if (state.canStop) ShortcutAction.RESUME else ShortcutAction.NONE
+    state.canStop -> if (named == NamedProfile.NONE || namedId == selected) ShortcutAction.TOGGLE else ShortcutAction.SWITCH
     state == BaseService.State.Stopped -> ShortcutAction.START
     else -> ShortcutAction.NONE
 }

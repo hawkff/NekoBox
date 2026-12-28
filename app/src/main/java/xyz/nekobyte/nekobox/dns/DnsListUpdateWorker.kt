@@ -12,6 +12,7 @@ import androidx.work.WorkManager
 import androidx.work.WorkerParameters
 import xyz.nekobyte.nekobox.Key
 import xyz.nekobyte.nekobox.NekoBox
+import xyz.nekobyte.nekobox.aidl.INekoBoxService
 import xyz.nekobyte.nekobox.bg.BaseService
 import xyz.nekobyte.nekobox.bg.NekoBoxConnection
 import xyz.nekobyte.nekobox.bg.NetworkAutomation
@@ -27,28 +28,29 @@ internal fun permitsListUpdate(vpn: NetworkCapabilities?, underlying: NetworkCap
     underlying?.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN) == true &&
     underlying.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED)
 
-internal suspend fun scheduledDnsNetwork(): Network? {
-    if (DnsSettings.local) {
-        if (DnsSettings.endpoint?.let(::validStandaloneEndpoint) != true) return null
-    } else if (!DnsSettings.enabled) {
-        return null
-    }
-    return ownScheduledVpn()
-}
+internal suspend fun scheduledDnsNetwork(): Network? = ownScheduledVpn(dnsList = true)
 
 /** The connected VPN of a profile, for a scheduled download. A local DNS mode's VPN sends traffic out directly. */
-internal suspend fun scheduledVpn(): Network? = if (DnsSettings.local) null else ownScheduledVpn()
+internal suspend fun scheduledVpn(): Network? = ownScheduledVpn(dnsList = false)
 
-// A cold worker has no cached service state. Ask the running VPN without starting one, then pin this fetch to it.
-private suspend fun ownScheduledVpn(): Network? {
+// A handoff can change the running VPN without updating an unbound worker's local mode.
+internal fun INekoBoxService.permitsScheduledDownload(dnsList: Boolean): Boolean {
+    val profile = runningProfileId > 0L
+    if (!dnsList) return profile && !revoked && state == BaseService.State.Connected.ordinal
+    if (runningFilter() != true) return false
+    return if (profile) DnsSettings.enabled else DnsSettings.endpoint?.let(::validStandaloneEndpoint) == true
+}
+
+// Ask the running VPN without starting one, then pin this fetch to it.
+private suspend fun ownScheduledVpn(dnsList: Boolean): Network? {
     if (DataStore.serviceMode != Key.MODE_VPN) return null
     val connectivity = NekoBox.connectivity
     val vpn = connectivity.activeNetwork ?: return null
     val underlying = NekoBox.underlyingNetwork ?: return null
     if (!permitsListUpdate(connectivity.getNetworkCapabilities(vpn), connectivity.getNetworkCapabilities(underlying))) return null
     val service = NekoBoxConnection.startedServices().firstOrNull { it.className == VpnService::class.java.name } ?: return null
-    val connected = NekoBoxConnection.ask(app, service) { !it.revoked && it.state == BaseService.State.Connected.ordinal }
-    if (connected != true || !NetworkAutomation.ownVpnCarriesThisApp()) return null
+    val permitted = NekoBoxConnection.ask(app, service) { it.permitsScheduledDownload(dnsList) }
+    if (permitted != true || !NetworkAutomation.ownVpnCarriesThisApp()) return null
     return vpn.takeIf { it == connectivity.activeNetwork && underlying == NekoBox.underlyingNetwork }
 }
 

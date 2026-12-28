@@ -103,7 +103,11 @@ private fun SettingsBehavior.DnsPage(padding: PaddingValues, highlight: String?,
     LazyColumn(Modifier.fillMaxSize().testTag(SETTINGS_LIST), list, padding) {
         items(rows, key = { it.key ?: it.title }) { row ->
             when (row.key) {
-                DnsSettings.MODE -> Column(Modifier.testTag("dns_screen_mode")) { DnsModeControls(highlight == row.key) { picker = DnsSettings.ENDPOINT } }
+                DnsSettings.MODE -> Column(Modifier.testTag("dns_screen_mode")) {
+                    DnsModeControls(highlight == row.key) { dismiss ->
+                        DnsResolverPicker(rows.first { it.key == DnsSettings.ENDPOINT }, presets, onDismiss = dismiss)
+                    }
+                }
 
                 DnsSettings.ENABLED -> Column(Modifier.testTag("dns_screen_filter")) { DnsFilterControls(highlight == row.key) }
 

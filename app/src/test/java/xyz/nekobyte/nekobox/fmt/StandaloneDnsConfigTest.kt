@@ -9,6 +9,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import xyz.nekobyte.nekobox.bg.VpnService
 import xyz.nekobyte.nekobox.dns.DnsEndpoint
 import xyz.nekobyte.nekobox.dns.DnsMode
 
@@ -23,6 +24,8 @@ class StandaloneDnsConfigTest {
         val routes = StandaloneDnsConfig.routes(DnsMode.DNS_ONLY)
         assertEquals(listOf(StandaloneDnsConfig.SERVER4 to 32, StandaloneDnsConfig.SERVER6 to 128), routes)
         val rules = config.getJSONObject("route").getJSONArray("rules")
+        assertEquals(2, rules.length())
+        assertEquals("hijack-dns", rules.getJSONObject(0).getString("action"))
         assertEquals("reject", rules.getJSONObject(1).getString("action"))
         val server = config.getJSONObject("dns").getJSONArray("servers").getJSONObject(0)
         assertEquals("https", server.getString("type"))
@@ -54,10 +57,17 @@ class StandaloneDnsConfigTest {
         assertTrue(route.getBoolean("auto_detect_interface"))
         assertEquals("direct", route.getString("final"))
         val rules = route.getJSONArray("rules")
-        assertEquals(1, rules.length())
-        assertEquals(53, rules.getJSONObject(0).getInt("port"))
-        assertEquals("hijack-dns", rules.getJSONObject(0).getString("action"))
-        assertFalse(rules.getJSONObject(0).has("network"))
+        assertEquals(2, rules.length())
+        val reject = rules.getJSONObject(0)
+        assertEquals(setOf("source_ip_cidr", "action"), reject.keys().asSequence().toSet())
+        assertEquals("reject", reject.getString("action"))
+        val sources = reject.getJSONArray("source_ip_cidr")
+        assertEquals(2, sources.length())
+        assertEquals("${VpnService.PRIVATE_VLAN4_CLIENT}/32", sources.getString(0))
+        assertEquals("${VpnService.PRIVATE_VLAN6_CLIENT}/128", sources.getString(1))
+        assertEquals(53, rules.getJSONObject(1).getInt("port"))
+        assertEquals("hijack-dns", rules.getJSONObject(1).getString("action"))
+        assertFalse(rules.getJSONObject(1).has("network"))
     }
 
     @Test

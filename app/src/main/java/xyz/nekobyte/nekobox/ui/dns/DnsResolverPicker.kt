@@ -141,7 +141,7 @@ internal fun DnsResolverPicker(row: SettingItem, presets: List<DnsPreset>, onDis
             if (secondary) return saveSecondary(endpoint)
             if (endpoint != DnsSettings.endpoint) {
                 DnsSettings.endpoint = endpoint
-                DnsSettings.changed()
+                if (DnsSettings.local) DnsSettings.changed()
             }
         } else {
             requireNotNull(saveProfile)(text)

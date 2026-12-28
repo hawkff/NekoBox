@@ -792,6 +792,34 @@ class LocationSpoofingTest {
     }
 
     @Test
+    fun idleHandoffsSkipOnlyCompletedCleanup() = runTest {
+        var clears = 0
+        val spoofing = spoofing(object : AtomicFile(recordFile()) {
+            override fun delete() {
+                clears++
+                super.delete()
+            }
+        })
+        repeat(4) { spoofing.stopIfNeeded() }
+        assertEquals(1, clears)
+        spoofing.start("1,1", null, { "" }) { error("unused") }
+        runCurrent()
+        access.failRemove = GPS_PROVIDER
+        spoofing.stopIfNeeded()
+        assertEquals(setOf(GPS_PROVIDER), access.installed.keys)
+        access.failRemove = null
+        spoofing.stopIfNeeded()
+        assertTrue(access.installed.isEmpty())
+        assertFalse(recordFile().exists())
+        val after = clears
+        spoofing.stopIfNeeded()
+        assertEquals(after, clears)
+        // Recovery and explicit stops must still read the record.
+        leftBehind(GPS_PROVIDER)
+        assertFalse(spoofing.stop())
+    }
+
+    @Test
     fun cleanupLeavesProvidersThisAppDidNotRecordInThisBoot() = runTest {
         access.installed[GPS_PROVIDER] = OTHER_APP
         assertTrue(spoofing().stop())

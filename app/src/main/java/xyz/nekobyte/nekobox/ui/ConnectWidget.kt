@@ -49,7 +49,6 @@ import xyz.nekobyte.nekobox.aidl.SpeedDisplayData
 import xyz.nekobyte.nekobox.aidl.TrafficData
 import xyz.nekobyte.nekobox.bg.BaseService
 import xyz.nekobyte.nekobox.bg.NekoBoxConnection
-import xyz.nekobyte.nekobox.bg.localTitle
 import xyz.nekobyte.nekobox.database.DataStore
 import xyz.nekobyte.nekobox.database.GroupManager
 import xyz.nekobyte.nekobox.database.ProfileDatabase
@@ -110,6 +109,8 @@ internal object ConnectWidgets : OnPreferenceDataStoreChangeListener {
     // What the widgets show follows these settings.
     private val keys = setOf(
         DnsSettings.MODE,
+        DnsSettings.KEEP_PROTECTION,
+        Key.SERVICE_MODE,
         Key.PROFILE_ID,
         Key.FAVORITE_PROFILES,
         Key.RECENTS,
@@ -125,11 +126,25 @@ internal object ConnectWidgets : OnPreferenceDataStoreChangeListener {
      * What the running [service] answers: its state, the profile it runs (-1 none yet) and its latest speed. A null
      * [state]: the service was started but did not answer in time, which says nothing about whether it still runs.
      */
-    internal class ServiceAnswer(val service: ComponentName, val state: BaseService.State?, val runningProfileId: Long, val speed: SpeedDisplayData?, val filtered: Boolean = false)
+    internal data class ServiceAnswer(
+        val service: ComponentName,
+        val state: BaseService.State?,
+        val runningProfileId: Long,
+        val speed: SpeedDisplayData?,
+        val filtered: Boolean = false,
+        val localProtection: Boolean = false,
+    )
 
     /** Asks [service], started, without starting it; null when it does not answer in time. */
-    suspend fun ask(app: Context, service: ComponentName) = NekoBoxConnection.ask(app, service) {
-        ServiceAnswer(service, BaseService.State.entries.getOrNull(it.state) ?: BaseService.State.Idle, it.runningProfileId, it.latestSpeed, it.dnsListRevision != null)
+    suspend fun ask(app: Context, service: ComponentName, forRender: Boolean) = NekoBoxConnection.ask(app, service) {
+        ServiceAnswer(
+            service,
+            BaseService.State.entries.getOrNull(it.state) ?: BaseService.State.Idle,
+            it.runningProfileId,
+            if (forRender) it.latestSpeed else null,
+            filtered = forRender && it.dnsListRevision != null,
+            localProtection = it.localProtection,
+        )
     }
 
     /**
@@ -139,7 +154,7 @@ internal object ConnectWidgets : OnPreferenceDataStoreChangeListener {
     @VisibleForTesting
     internal var askService: suspend (Context) -> ServiceAnswer? = { app ->
         val started = NekoBoxConnection.startedServices()
-        started.firstNotNullOfOrNull { ask(app, it) } ?: started.firstOrNull()?.let { ServiceAnswer(it, null, -1L, null) }
+        started.firstNotNullOfOrNull { ask(app, it, forRender = true) } ?: started.firstOrNull()?.let { ServiceAnswer(it, null, -1L, null) }
     }
 
     // The last answer a drawing got from a running service. A service that does not answer in time is drawn as it last
@@ -300,7 +315,7 @@ internal object ConnectWidgets : OnPreferenceDataStoreChangeListener {
     internal var widgetIds: (Context) -> IntArray = { ids(it) }
 
     override fun onPreferenceDataStoreChanged(store: RoomPreferenceDataStore, key: String) {
-        if (key in keys) refresh(NekoBox.application)
+        if (key in keys) refresh(shownIn ?: NekoBox.application)
     }
 
     /** From the service's process: has the app's process draw the widgets again, when any is placed. */
@@ -508,7 +523,7 @@ internal object ConnectWidgets : OnPreferenceDataStoreChangeListener {
         val asked = askService(app)
         val answer = if (asked != null && asked.state == null) {
             retryUnanswered(app)
-            lastAnswer?.takeIf { it.service == asked.service }?.let { ServiceAnswer(it.service, it.state, it.runningProfileId, null, it.filtered) }
+            lastAnswer?.takeIf { it.service == asked.service }?.copy(speed = null)
                 ?: ServiceAnswer(asked.service, BaseService.State.Connecting, -1L, null)
         } else {
             answered()
@@ -522,18 +537,20 @@ internal object ConnectWidgets : OnPreferenceDataStoreChangeListener {
         check(app, running)
         // Running, the profile the service runs, also a server its group picked on its own; else the selected one. Its
         // own name and group, not the notification's title.
-        val runningId = answer?.runningProfileId?.takeIf { state.started && it > 0L }
-        val mode = DnsSettings.mode
+        // A widget can run without the app's service binding. Only the live answer knows about automatic protection.
+        val localProtection = answer?.localProtection == true
+        val runningId = answer?.runningProfileId?.takeIf { !localProtection && state.started && it > 0L }
+        val mode = DnsSettings.selectedMode
         val selected = if (mode == DnsMode.PROFILE) {
             runningId?.let { ProfileDatabase.proxyDao.getById(it) } ?: ProfileDatabase.proxyDao.getById(DataStore.selectedProxy)
         } else {
             null
         }
         val group = selected?.let { ProfileDatabase.groupDao.getById(it.groupId) }
-        val name = when {
-            mode != DnsMode.PROFILE -> mode.localTitle()
-            selected == null -> app.getString(R.string.widget_no_profile)
-            else -> selected.displayName()
+        val name = when (mode) {
+            DnsMode.DNS_ONLY -> app.getString(R.string.dns_service_only)
+            DnsMode.FULL_LOCAL -> app.getString(R.string.dns_service_full)
+            DnsMode.PROFILE -> selected?.displayName() ?: app.getString(R.string.widget_no_profile)
         }
         // Pins of deleted profiles stay until the lists reload: every candidate is looked up before the chips are counted.
         val chips = if (mode == DnsMode.PROFILE) {
@@ -550,10 +567,14 @@ internal object ConnectWidgets : OnPreferenceDataStoreChangeListener {
         if (editedProfiles.any { it in shownProfiles }) refresh(app)
         // The speed read here can be older than one the service posted meanwhile: once drawn, the service is told to
         // post its latest (Action.WIDGET_REDRAWN).
-        val speed = if (state == BaseService.State.Connected && DataStore.speedInterval > 0) speedTexts(app, answer?.speed) else null
+        val speed = if (state.connected && !localProtection && DataStore.speedInterval > 0) speedTexts(app, answer?.speed) else null
         val looks = looks(app)
-        val profileFilter = mode == DnsMode.PROFILE && state.connected && answer?.filtered == true
-        val content = Content(app, state, name, group?.displayName(), selected?.id ?: 0L, chips, speed, looks, mode, profileFilter)
+        val stateText = when {
+            state.connected && localProtection -> R.string.dns_protection_active
+            state.connected && mode == DnsMode.PROFILE && answer?.filtered == true -> R.string.dns_widget_filtered
+            else -> widgetStateText(state)
+        }
+        val content = Content(app, state, name, group?.displayName(), selected?.id ?: 0L, chips, speed, looks, mode, localProtection, app.getString(stateText))
         // A layout for each orientation of the home screen, picked by the widget's size in it, as a landscape/portrait
         // pair. Partial updates reach no layout of a pair (measured on Android 11 and 16) nor of a size map, so while the
         // speed lines show, a widget gets only the current orientation's layout, and a rotation draws again (NekoBox's
@@ -612,11 +633,19 @@ internal object ConnectWidgets : OnPreferenceDataStoreChangeListener {
         val speed: Pair<String, String>?,
         val looks: Looks,
         val mode: DnsMode,
-        profileFilter: Boolean,
+        val localProtection: Boolean,
+        val stateText: String,
     ) {
-        val stateText: String = app.getString(if (profileFilter) R.string.dns_widget_filtered else widgetStateText(state))
-        val orbDay = orb(looks.day, state)
-        val orbNight = orb(looks.night, state)
+        private val serverState = if (localProtection && state.canStop) BaseService.State.Stopped else state
+        private val orbAction = app.getString(
+            when {
+                !serverState.canStop -> R.string.connect
+                mode == DnsMode.PROFILE && DataStore.serviceMode == Key.MODE_VPN && DnsSettings.keepProtection -> R.string.dns_protection_disconnect
+                else -> R.string.stop
+            },
+        )
+        val orbDay = orb(looks.day, serverState)
+        val orbNight = orb(looks.night, serverState)
         val openApp: PendingIntent = NekoBox.configureIntent(app)
         val toggle: PendingIntent = action(null)
 
@@ -624,9 +653,14 @@ internal object ConnectWidgets : OnPreferenceDataStoreChangeListener {
             // The drawn state is the action, part of the PendingIntent's identity: FLAG_UPDATE_CURRENT would otherwise
             // rewrite the state of a drawing still on screen while a newer one is being applied.
             val intent = Intent(app, ConnectWidgetActivity::class.java).setAction(ConnectWidgetActivity.ACTION_TAP + state.name)
-            // A chip's intent differs by its data: intents that differ only by extras would share one PendingIntent.
-            if (profileId != null) intent.setData(Uri.fromParts("profile", profileId.toString(), null)).putExtra(ConnectWidgetActivity.EXTRA_PROFILE, profileId)
-            if (mode != DnsMode.PROFILE) intent.setData(Uri.fromParts("dns", mode.name, null))
+            // Chips and automatic protection must also differ in identity: both tunnels report Connected.
+            if (profileId != null) intent.putExtra(ConnectWidgetActivity.EXTRA_PROFILE, profileId)
+            intent.data = when {
+                localProtection -> Uri.fromParts(ConnectWidgetActivity.PROTECTION_SCHEME, profileId?.toString() ?: "orb", null)
+                mode != DnsMode.PROFILE -> Uri.fromParts("dns", mode.name, null)
+                profileId != null -> Uri.fromParts("profile", profileId.toString(), null)
+                else -> null
+            }
             return PendingIntent.getActivity(app, 0, intent, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
         }
 
@@ -638,7 +672,6 @@ internal object ConnectWidgets : OnPreferenceDataStoreChangeListener {
             val views = RemoteViews(app.packageName, if (spec.orbOnly) R.layout.widget_orb_only else R.layout.widget_connect)
             views.setImageViewBitmap(R.id.widget_orb_day, orbDay)
             views.setImageViewBitmap(R.id.widget_orb_night, orbNight)
-            val orbAction = app.getString(if (state.canStop) R.string.stop else R.string.connect)
             views.setContentDescription(R.id.widget_orb, app.getString(R.string.widget_orb_description, orbAction, stateText, name))
             views.setOnClickPendingIntent(R.id.widget_orb, toggle)
             views.setOnClickPendingIntent(R.id.widget_root, openApp)
@@ -648,7 +681,7 @@ internal object ConnectWidgets : OnPreferenceDataStoreChangeListener {
             views.setTextViewText(R.id.widget_profile, name)
             views.tint(R.id.widget_profile, "setTextColor", looks.pair { it.text })
             views.setTextViewText(R.id.widget_state, stateText)
-            views.tint(R.id.widget_state, "setTextColor", looks.pair { if (state == BaseService.State.Connected) it.connected else it.secondary })
+            views.tint(R.id.widget_state, "setTextColor", looks.pair { if (serverState.connected) it.connected else it.secondary })
             views.setTextViewText(R.id.widget_group, group?.let { " · $it" }.orEmpty())
             views.tint(R.id.widget_group, "setTextColor", looks.pair { it.secondary })
             // Every view is set each time: the home screen applies a new drawing over the views it shows.
@@ -675,7 +708,7 @@ internal object ConnectWidgets : OnPreferenceDataStoreChangeListener {
             }
             val selected = chip.id == selectedId
             views.setTextViewText(R.id.widget_chip_text, chip.name)
-            views.setContentDescription(R.id.widget_chip, app.getString(widgetChipDescription(state, selected), chip.name))
+            views.setContentDescription(R.id.widget_chip, app.getString(widgetChipDescription(serverState, selected), chip.name))
             views.tint(R.id.widget_chip_text, "setTextColor", looks.pair { it.text })
             views.tint(R.id.widget_chip_fill, "setColorFilter", looks.pair { if (selected) it.selectedChip else it.surface })
             if (selected) views.setImageViewResource(R.id.widget_chip_outline, R.drawable.widget_chip_outline_selected)

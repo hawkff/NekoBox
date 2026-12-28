@@ -130,7 +130,7 @@ internal object RuleSetUpdates {
 
     /** Updates [file] over [vpn] and nothing else. */
     suspend fun update(file: File, vpn: Network) = install(file, scheduled = true) { url, to, limit ->
-        fetchDnsList(url, to, null, null, vpn, limit, SCHEDULED_SECONDS)
+        fetchDnsList(url, to, null, null, vpn, limit, SCHEDULED_SECONDS, profileOnly = true)
     }
 
     // The new file takes the old one's place only once it has been read whole and holds every list in use.

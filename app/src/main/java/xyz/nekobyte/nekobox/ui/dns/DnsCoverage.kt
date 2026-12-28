@@ -108,7 +108,7 @@ private fun CoverageDialog(close: () -> Unit) {
     val main = LocalActivity.current as? MainActivity
     val state by DataStore.serviceStates.collectAsState()
     val store = DataStore.configurationStore
-    val mode by remember { store.flow(DnsSettings.MODE) { DnsSettings.mode } }.collectAsState(DnsSettings.mode)
+    val mode by DnsSettings.modes.collectAsState(DnsSettings.mode)
     val vpn by remember { store.flow(Key.SERVICE_MODE) { DataStore.serviceMode == Key.MODE_VPN } }.collectAsState(DataStore.serviceMode == Key.MODE_VPN)
     var coverage by remember(state, mode, vpn) { mutableStateOf<Coverage?>(null) }
     LaunchedEffect(owner, state, mode, vpn) {

@@ -16,6 +16,7 @@ import xyz.nekobyte.nekobox.aidl.INekoBoxServiceCallback
 import xyz.nekobyte.nekobox.aidl.SpeedDisplayData
 import xyz.nekobyte.nekobox.aidl.TrafficData
 import xyz.nekobyte.nekobox.database.DataStore
+import xyz.nekobyte.nekobox.dns.DnsSettings
 import xyz.nekobyte.nekobox.ktx.runOnMainDispatcher
 
 class NekoBoxConnection(
@@ -45,6 +46,10 @@ class NekoBoxConnection(
         const val CONNECTION_ID_LOCAL_API = 9
 
         var restartingApp = false
+
+        // Several screens and the local API can follow the same VPN. Once the last one
+        // unbinds, a notification can change the tunnel without this process hearing about it.
+        private val protectionObservers = mutableSetOf<Any>()
 
         // How long a running service may take to answer. The answer arrives on the main thread.
         private const val SERVICE_ANSWER_MS = 1_500L
@@ -147,12 +152,12 @@ class NekoBoxConnection(
 
         override fun cbTailscaleResult(sessionId: Long, requestId: Long, json: String) = deliver { it.cbTailscaleResult(sessionId, requestId, json) }
 
-        override fun stateChanged(state: Int, profileName: String?, msg: String?) {
+        override fun stateChanged(state: Int, profileName: String?, msg: String?, localProtection: Boolean) {
             if (state < 0) return // skip private
             val s = BaseService.State.values()[state]
             runOnMainDispatcher {
-                if (epoch != callbackEpoch || service == null) return@runOnMainDispatcher
-                DataStore.serviceState = s
+                if (epoch != callbackEpoch) return@runOnMainDispatcher
+                updateState(service ?: return@runOnMainDispatcher, s, localProtection)
                 callback?.stateChanged(s, profileName, msg)
             }
         }
@@ -226,6 +231,19 @@ class NekoBoxConnection(
         }
     }
 
+    private val observer = Any()
+
+    private fun forgetProtection() {
+        synchronized(protectionObservers) {
+            if (protectionObservers.remove(observer) && protectionObservers.isEmpty()) DnsSettings.protectingLocally = false
+        }
+    }
+
+    private fun updateState(service: INekoBoxService, state: BaseService.State, localProtection: Boolean) {
+        if (boundMode == Key.MODE_VPN && service !is BaseService.Binder) DnsSettings.protectingLocally = localProtection
+        DataStore.serviceState = state
+    }
+
     override fun onServiceConnected(name: ComponentName?, binder: IBinder) {
         val mode = boundMode ?: return
         if (name != null && name.className != serviceClassForMode(mode).name) return
@@ -243,7 +261,10 @@ class NekoBoxConnection(
             service.registerCallback(serviceCallback, connectionId)
             callbackRegistered = true
             tailscaleBinding = service to serviceCallback
-            DataStore.serviceState = BaseService.State.values()[service.state]
+            if (mode == Key.MODE_VPN && service !is BaseService.Binder) {
+                synchronized(protectionObservers) { protectionObservers.add(observer) }
+            }
+            updateState(service, BaseService.State.values()[service.state], mode == Key.MODE_VPN && service.localProtection)
         } catch (e: RemoteException) {
             e.printStackTrace()
         }
@@ -255,6 +276,7 @@ class NekoBoxConnection(
         // so a connection that follows deaths rebinds as for a death notice; whichever of the two
         // notices comes first handles the death.
         val died = followsDeath && binder?.isBinderAlive == false
+        forgetProtection()
         tailscaleBinding = null
         epoch++
         unregisterCallback()
@@ -269,6 +291,7 @@ class NekoBoxConnection(
     private fun handleDeath(connectedEpoch: Long, deadBinder: IBinder?) {
         runOnMainDispatcher {
             if (epoch != connectedEpoch || binder !== deadBinder) return@runOnMainDispatcher
+            forgetProtection()
             tailscaleBinding = null
             epoch++
             service = null
@@ -301,6 +324,7 @@ class NekoBoxConnection(
     }
 
     fun disconnect(context: Context) {
+        forgetProtection()
         tailscaleBinding = null
         epoch++
         unregisterCallback()

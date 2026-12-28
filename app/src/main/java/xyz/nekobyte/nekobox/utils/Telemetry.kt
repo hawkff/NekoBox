@@ -24,6 +24,7 @@ import io.sentry.protocol.SentryException
 import io.sentry.protocol.SentryStackFrame
 import io.sentry.protocol.SentryStackTrace
 import kotlinx.coroutines.CancellationException
+import okhttp3.Dns
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.OkHttpClient
 import xyz.nekobyte.nekobox.BuildConfig
@@ -35,14 +36,17 @@ import xyz.nekobyte.nekobox.database.preference.PublicDatabase
 import xyz.nekobyte.nekobox.database.preference.RoomPreferenceDataStore
 import xyz.nekobyte.nekobox.dns.DnsMode
 import xyz.nekobyte.nekobox.dns.DnsSettings
+import xyz.nekobyte.nekobox.fmt.StandaloneDnsConfig
 import xyz.nekobyte.nekobox.fmt.v2ray.StandardV2RayBean
 import xyz.nekobyte.nekobox.group.ImportFormat
 import xyz.nekobyte.nekobox.group.ImportPreview
 import xyz.nekobyte.nekobox.ktx.Logs
 import xyz.nekobyte.nekobox.ktx.app
+import xyz.nekobyte.nekobox.net.VpnSocketFactory
 import java.io.File
 import java.io.IOException
 import java.io.RandomAccessFile
+import java.net.Proxy
 import java.util.UUID
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
@@ -209,6 +213,8 @@ object Telemetry : OnPreferenceDataStoreChangeListener {
         val connectivity = app.getSystemService(ConnectivityManager::class.java)
         val network = connectivity.activeNetwork ?: return false
         if (connectivity.getNetworkCapabilities(network)?.hasTransport(NetworkCapabilities.TRANSPORT_VPN) != true) return false
+        // A cold UI process has no service callback yet. Both local tunnels have this dedicated address.
+        if (connectivity.getLinkProperties(network)?.linkAddresses?.any { it.address.hostAddress == StandaloneDnsConfig.CLIENT4 } != false) return false
         // The network callback can beat Room's invalidation from the service process.
         val mode = PublicDatabase.kvPairDao[DnsSettings.MODE]?.string
         (mode == null || mode == DnsMode.PROFILE.name) && network == connectivity.activeNetwork
@@ -404,7 +410,10 @@ object Telemetry : OnPreferenceDataStoreChangeListener {
             try {
                 // Sentry swallows configuration callback errors, so validate before entering it.
                 require(BuildConfig.SENTRY_DSN.toHttpUrlOrNull()?.isHttps == true)
-                SentryAndroid.init(app) { options -> sentryOptions(BuildConfig.SENTRY_DSN, options, transport = sendable, allowed = allowed) }
+                SentryAndroid.init(app) { options ->
+                    sentryOptions(BuildConfig.SENTRY_DSN, options, transport = sendable, allowed = allowed)
+                    options.setTransportFactory { config, details -> VpnEventTransport(config, details, telemetryHttpClient(sendable)) }
+                }
             } catch (_: Exception) {
                 Logs.w("Sentry initialization failed")
             }
@@ -425,14 +434,27 @@ object Telemetry : OnPreferenceDataStoreChangeListener {
     }
 }
 
-internal fun telemetryHttpClient(allowed: () -> Boolean) = OkHttpClient.Builder()
-    .addInterceptor { chain ->
-        if (!allowed()) throw IOException("Telemetry disabled")
-        chain.proceed(chain.request())
-    }
-    .followRedirects(false)
-    .followSslRedirects(false)
-    .build()
+internal fun telemetryHttpClient(allowed: () -> Boolean): OkHttpClient {
+    // Retries and connection racing happen after the application interceptor.
+    val sockets = VpnSocketFactory(profileOnly = false) { if (allowed()) app.getSystemService(ConnectivityManager::class.java).activeNetwork else null }
+    return OkHttpClient.Builder()
+        .proxy(Proxy.NO_PROXY)
+        .socketFactory(sockets)
+        .dns(object : Dns {
+            override fun lookup(hostname: String) = sockets.checkedNetwork().getAllByName(hostname).toList()
+        })
+        .addInterceptor { chain ->
+            if (!allowed()) throw IOException("Telemetry disabled")
+            chain.proceed(chain.request())
+        }
+        .addNetworkInterceptor { chain ->
+            if (!allowed()) throw IOException("Telemetry disabled")
+            chain.proceed(chain.request())
+        }
+        .followRedirects(false)
+        .followSslRedirects(false)
+        .build()
+}
 
 internal fun setupPostHog(existing: PostHogInterface?, config: PostHogConfig) = existing?.apply { setup(config) } ?: PostHog.with(config)
 

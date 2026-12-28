@@ -3,6 +3,7 @@ package xyz.nekobyte.nekobox.fmt
 import org.json.JSONArray
 import org.json.JSONObject
 import xyz.nekobyte.nekobox.R
+import xyz.nekobyte.nekobox.bg.VpnService
 import xyz.nekobyte.nekobox.dns.DnsEchRole
 import xyz.nekobyte.nekobox.dns.DnsEndpoint
 import xyz.nekobyte.nekobox.dns.DnsMode
@@ -83,7 +84,13 @@ internal object StandaloneDnsConfig {
             put("mtu", MTU)
             put("address", JSONArray().put("$CLIENT4/30").put("$CLIENT6/126"))
         }
-        val rules = JSONArray().put(JSONObject().put("port", 53).put("action", "hijack-dns"))
+        val rules = JSONArray()
+        if (mode == DnsMode.FULL_LOCAL) {
+            // A socket bound to the previous profile can outlive the handoff to this direct tunnel.
+            val sources = JSONArray().put("${VpnService.PRIVATE_VLAN4_CLIENT}/32").put("${VpnService.PRIVATE_VLAN6_CLIENT}/128")
+            rules.put(JSONObject().put("source_ip_cidr", sources).put("action", "reject"))
+        }
+        rules.put(JSONObject().put("port", 53).put("action", "hijack-dns"))
         if (mode == DnsMode.DNS_ONLY) rules.put(JSONObject().put("action", "reject"))
         return JSONObject().apply {
             put("log", JSONObject().put("disabled", true))

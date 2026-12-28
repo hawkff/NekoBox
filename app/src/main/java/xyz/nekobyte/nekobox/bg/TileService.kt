@@ -25,28 +25,49 @@ internal data class TileLook(val icon: Int, val tileState: Int, val subtitle: In
  * Idle is what the binder answers once the service's data is gone, as while it is torn down: it shows as off. The tile
  * runs in the service's process, so a state it did not expect must not throw.
  */
-internal fun tileLook(state: BaseService.State) = when (state) {
-    BaseService.State.Connecting -> TileLook(R.drawable.ic_service_busy, Tile.STATE_ACTIVE, R.string.connecting)
-    BaseService.State.Connected -> TileLook(R.drawable.ic_service_active, Tile.STATE_ACTIVE, null)
+internal fun tileLook(state: BaseService.State, localProtection: Boolean = false) = when (state) {
+    BaseService.State.Connecting -> TileLook(R.drawable.ic_service_busy, if (localProtection) Tile.STATE_INACTIVE else Tile.STATE_ACTIVE, R.string.connecting)
+
+    BaseService.State.Connected -> if (localProtection) {
+        TileLook(R.drawable.ic_service_idle, Tile.STATE_INACTIVE, R.string.dns_protection_active)
+    } else {
+        TileLook(R.drawable.ic_service_active, Tile.STATE_ACTIVE, null)
+    }
+
     BaseService.State.Stopping -> TileLook(R.drawable.ic_service_busy, Tile.STATE_UNAVAILABLE, R.string.stopping)
+
     BaseService.State.Idle, BaseService.State.Stopped -> TileLook(R.drawable.ic_service_idle, Tile.STATE_INACTIVE, R.string.off)
+}
+
+// Unlocking or waiting for the binder must not turn a Connect tap into a disconnect, or vice versa.
+internal class TileTap(val mode: DnsMode, val state: BaseService.State, val localProtection: Boolean) {
+    fun matches(mode: DnsMode, state: BaseService.State, localProtection: Boolean): Boolean {
+        if (this.mode != mode || this.localProtection != localProtection) return false
+        return this.state == state || (this.state.canStop && state.canStop)
+    }
+}
+
+// Before binding, the host still knows the last toggle direction. Only profile taps may wait for a binder.
+internal fun profileTileTap(tileState: Int?, localProtection: Boolean) = when (tileState) {
+    Tile.STATE_ACTIVE -> TileTap(DnsMode.PROFILE, BaseService.State.Connected, false)
+    Tile.STATE_INACTIVE -> TileTap(DnsMode.PROFILE, if (localProtection) BaseService.State.Connected else BaseService.State.Stopped, localProtection)
+    else -> null
 }
 
 class TileService :
     BaseTileService(),
     NekoBoxConnection.Callback {
-    private var tapPending: DnsMode? = null
-    private var shownMode: DnsMode? = null
-    private var shownState: BaseService.State? = null
+    private var tapPending: TileTap? = null
+    private var shown: TileTap? = null
 
     private val connection = NekoBoxConnection(NekoBoxConnection.CONNECTION_ID_TILE)
     override fun stateChanged(state: BaseService.State, profileName: String?, msg: String?) = updateTile(state, profileName)
 
     override fun onServiceConnected(service: INekoBoxService) {
         updateTile(stateOf(service), service.profileName)
-        tapPending?.let { mode ->
+        tapPending?.let { tap ->
             tapPending = null
-            if (mode == DnsMode.PROFILE) toggle(mode, null)
+            toggle(tap)
         }
     }
 
@@ -63,22 +84,19 @@ class TileService :
 
     override fun onStopListening() {
         tapPending = null
-        shownMode = null
-        shownState = null
+        shown = null
         connection.disconnect(this)
         super.onStopListening()
     }
 
     override fun onClick() {
-        val mode = shownMode ?: DnsSettings.mode
-        val state = shownState
+        val tap = shown ?: profileTileTap(qsTile?.state, DnsSettings.protectingLocally)
         val service = connection.service
         val click = Runnable {
             when {
-                mode != DnsSettings.mode -> return@Runnable
-                mode == DnsMode.PROFILE -> toggle(mode, state)
-                service == null -> openActivity(MainActivity::class.java)
-                service === connection.service -> toggle(mode, state)
+                tap == null || (service == null && DnsSettings.selectedMode != DnsMode.PROFILE) -> openActivity(MainActivity::class.java)
+                tap.mode != DnsSettings.selectedMode -> return@Runnable
+                service == null || service === connection.service -> toggle(tap)
             }
         }
         if (isLocked) unlockAndRun(click) else click.run()
@@ -86,54 +104,59 @@ class TileService :
 
     private fun updateTile(serviceState: BaseService.State, profileName: String?) {
         qsTile?.apply {
-            val look = tileLook(serviceState)
+            val localProtection = DnsSettings.protectingLocally
+            val look = tileLook(serviceState, localProtection)
             icon = Icon.createWithResource(this@TileService, look.icon)
             state = look.tileState
-            val mode = DnsSettings.mode
-            shownMode = mode
-            shownState = serviceState
+            val mode = DnsSettings.selectedMode
+            shown = TileTap(mode, serviceState, localProtection)
             val subtitleText = if (mode != DnsMode.PROFILE && serviceState == BaseService.State.Stopped) {
                 "${getString(R.string.off)} · ${mode.localTitle()}"
             } else {
                 look.subtitle?.let(::getString) ?: profileName
             }
+            val resume = localProtection && serviceState.canStop
             if (Build.VERSION.SDK_INT >= 29) {
                 label = getString(R.string.app_name)
                 subtitle = subtitleText
             } else {
                 // Without a subtitle the label names the profile while connected.
-                label = if (serviceState == BaseService.State.Connected || mode != DnsMode.PROFILE) subtitleText ?: getString(R.string.app_name) else getString(R.string.app_name)
+                label = if (serviceState.connected || resume || mode != DnsMode.PROFILE) subtitleText ?: getString(R.string.app_name) else getString(R.string.app_name)
+            }
+            contentDescription = if (resume) {
+                val action = "${getString(R.string.app_name)} · ${getString(R.string.connect)}"
+                if (Build.VERSION.SDK_INT >= 30) action else "$action · $subtitleText"
+            } else {
+                label
             }
             if (Build.VERSION.SDK_INT >= 30) {
-                stateDescription = if (serviceState == BaseService.State.Connected) "${getString(R.string.service_connected)} · $subtitleText" else subtitleText
+                stateDescription = if (serviceState.connected && !localProtection) "${getString(R.string.service_connected)} · $subtitleText" else subtitleText
             }
             updateTile()
         }
     }
 
-    private fun toggle(mode: DnsMode, shown: BaseService.State?) {
+    private fun toggle(tap: TileTap) {
         val service = connection.service
         if (service == null) {
-            tapPending = mode
+            if (tap.mode == DnsMode.PROFILE && connection.boundMode != null) tapPending = tap
             return
         }
         val state = stateOf(service)
-        if (mode != DnsSettings.mode || connection.boundMode != DataStore.serviceMode) return
+        if (!tap.matches(DnsSettings.selectedMode, state, service.localProtection) || connection.boundMode != DataStore.serviceMode) return
         if (state.canStop) {
-            if (mode != DnsMode.PROFILE && shown?.canStop != true) return
-            NekoBox.stopService()
+            NekoBox.toggleService(protectingLocally = tap.localProtection)
             return
         }
-        if (state != BaseService.State.Stopped || !service.stoppedWithoutTunnel()) return
+        if (tap.localProtection || state != BaseService.State.Stopped || !service.stoppedWithoutTunnel()) return
         if (runCatching { DataStore.configurationStore.refreshBlocking() }.isFailure) return
-        if (connection.boundMode != DataStore.serviceMode || mode != DnsSettings.mode) return
+        if (connection.boundMode != DataStore.serviceMode || tap.mode != DnsSettings.mode) return
         when {
-            mode != DnsMode.PROFILE -> {
-                if (shown != BaseService.State.Stopped) return
+            tap.mode != DnsMode.PROFILE -> {
                 if (DataStore.serviceMode != Key.MODE_VPN || NetworkAutomation.unattendedStartBlocked() != null) {
                     openActivity(MainActivity::class.java)
                 } else {
-                    NekoBox.startLocalService(mode)
+                    NekoBox.startLocalService(tap.mode)
                 }
             }
 

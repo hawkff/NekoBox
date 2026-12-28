@@ -146,10 +146,13 @@ class LocationSpoofing internal constructor(
     private var job: Job? = null
     private var shown: Notice? = null
 
+    // Only this service starts injection. A handoff with spoofing off has nothing new to remove.
+    private var stoppedCleanly = false
+
     /** Never throws: spoofing failures must not affect the VPN. */
     fun start(proxy: ProxyInstance) {
         if (!DataStore.gpsSpoofing || DataStore.serviceMode != Key.MODE_VPN) {
-            stop()
+            stopIfNeeded()
             return
         }
         val url = DataStore.gpsLookupUrl
@@ -169,6 +172,7 @@ class LocationSpoofing internal constructor(
         // Nothing is added while an earlier simulated location may remain: current Android
         // replaces a test provider of the same name without an error.
         if (!stop()) return
+        stoppedCleanly = false
         if (!supported(context)) {
             showNotice(Notice.UNSUPPORTED)
             return
@@ -227,6 +231,10 @@ class LocationSpoofing internal constructor(
         }
     }
 
+    internal fun stopIfNeeded() {
+        if (!stoppedCleanly) stop()
+    }
+
     /**
      * Stops injecting and removes the providers this process kept. Returns false, with a notice
      * that leads to removal in the app, while a simulated location from this app may remain.
@@ -255,6 +263,7 @@ class LocationSpoofing internal constructor(
     }
 
     private fun report(released: Boolean): Boolean {
+        stoppedCleanly = released
         shown = null
         if (released) {
             // Android sends no delete intent for a notification the app cancels itself.

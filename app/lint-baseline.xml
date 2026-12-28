@@ -59,17 +59,6 @@
     </issue>
 
     <issue
-        id="UnspecifiedRegisterReceiverFlag"
-        message="`data.receiver` is missing `RECEIVER_EXPORTED` or `RECEIVER_NOT_EXPORTED` flag for unprotected broadcasts registered for xyz.nekobyte.nekobox.RELOAD, xyz.nekobyte.nekobox.CLOSE, xyz.nekobyte.nekobox.RESET_UPSTREAM_CONNECTIONS"
-        errorLine1="                    registerReceiver("
-        errorLine2="                    ^">
-        <location
-            file="src/main/java/xyz/nekobyte/nekobox/bg/BaseService.kt"
-            line="352"
-            column="21"/>
-    </issue>
-
-    <issue
         id="Deprecated"
         message="autoRevokePermissions has no effect; this flag was only used in preview versions of Android 11"
         errorLine1="        android:autoRevokePermissions=&quot;allowed&quot;"

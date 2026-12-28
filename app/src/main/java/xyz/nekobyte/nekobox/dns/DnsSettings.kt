@@ -3,6 +3,9 @@ package xyz.nekobyte.nekobox.dns
 import android.os.Build
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
@@ -18,6 +21,7 @@ internal enum class DnsMode { PROFILE, DNS_ONLY, FULL_LOCAL }
 
 internal object DnsSettings {
     const val MODE = "dnsFilterMode"
+    const val KEEP_PROTECTION = "dnsKeepProtection"
     const val ENDPOINT = "dnsLocalEndpoint"
     const val SECONDARY = "dnsLocalSecondary"
     const val APP_RULES = "dnsFilterAppRules"
@@ -33,10 +37,34 @@ internal object DnsSettings {
     const val CAPTIVE_PORTAL = "dnsCaptivePortal"
 
     // Includes local file references, private list URLs and approvals which must not transfer on restore.
-    val deviceOnly = setOf(MODE, ENDPOINT, SECONDARY, APP_RULES, ENABLED, CNAME, ALLOW, DENY, APPS, HISTORY, SOURCES, BUILTIN, DNS_ONLY_CONSENT, CAPTIVE_PORTAL) + DnsResolverEch.keys
+    val deviceOnly = setOf(MODE, KEEP_PROTECTION, ENDPOINT, SECONDARY, APP_RULES, ENABLED, CNAME, ALLOW, DENY, APPS, HISTORY, SOURCES, BUILTIN, DNS_ONLY_CONSENT, CAPTIVE_PORTAL) + DnsResolverEch.keys
 
     private val store get() = DataStore.configurationStore
-    val mode get() = store.getString(MODE)?.let { saved -> DnsMode.entries.firstOrNull { it.name == saved } } ?: DnsMode.PROFILE
+    val keepProtection get() = store.getString(KEEP_PROTECTION) == DnsMode.FULL_LOCAL.name
+
+    // Publish consent only once the service can read it, with the resolver the user chose.
+    suspend fun setKeepProtection(enabled: Boolean) {
+        val expected = store.getStrings(listOf(MODE, ENDPOINT, Key.SERVICE_MODE))
+        if (enabled) {
+            check((expected[MODE] ?: DnsMode.PROFILE.name) == DnsMode.PROFILE.name)
+            check((expected[Key.SERVICE_MODE] ?: Key.MODE_VPN) == Key.MODE_VPN)
+            check(decodeEndpoint(expected[ENDPOINT])?.let(::validStandaloneEndpoint) == true)
+        }
+        check(store.putStringsIf(expected, mapOf(KEEP_PROTECTION to DnsMode.FULL_LOCAL.name.takeIf { enabled })))
+    }
+
+    // A handoff belongs to the running VPN only. Neither a cold start nor a reboot may select direct traffic.
+    private val protection = MutableStateFlow(false)
+    val protectionState = protection.asStateFlow()
+    var protectingLocally: Boolean
+        get() = protection.value
+        set(value) {
+            protection.value = value
+        }
+
+    val selectedMode get() = store.getString(MODE)?.let { saved -> DnsMode.entries.firstOrNull { it.name == saved } } ?: DnsMode.PROFILE
+    val mode get() = if (protectingLocally) DnsMode.FULL_LOCAL else selectedMode
+    val modes = combine(store.flow(MODE) { selectedMode }, protectionState) { selected, active -> if (active) DnsMode.FULL_LOCAL else selected }
     val local get() = mode != DnsMode.PROFILE
     val dnsOnlyConsent get() = store.getString(DNS_ONLY_CONSENT) == DnsMode.DNS_ONLY.name
     val canEnableKillSwitch get() = mode != DnsMode.DNS_ONLY || dnsOnlyConsent
@@ -51,7 +79,7 @@ internal object DnsSettings {
 
     suspend fun selectServiceMode(target: String): Boolean {
         val expected = store.getStrings(listOf(MODE, Key.SERVICE_MODE))
-        if (target != Key.MODE_VPN && (expected[MODE] ?: DnsMode.PROFILE.name) != DnsMode.PROFILE.name) return false
+        if (target != Key.MODE_VPN && (protectingLocally || (expected[MODE] ?: DnsMode.PROFILE.name) != DnsMode.PROFILE.name)) return false
         return store.putStringsIf(expected, mapOf(Key.SERVICE_MODE to target))
     }
 

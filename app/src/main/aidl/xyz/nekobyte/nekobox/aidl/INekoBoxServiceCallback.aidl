@@ -4,7 +4,7 @@ import xyz.nekobyte.nekobox.aidl.SpeedDisplayData;
 import xyz.nekobyte.nekobox.aidl.TrafficData;
 
 oneway interface INekoBoxServiceCallback {
-  void stateChanged(int state, String profileName, String msg);
+  void stateChanged(int state, String profileName, String msg, boolean localProtection);
   void missingPlugin(String profileName, String pluginName);
   void cbSpeedUpdate(in SpeedDisplayData stats);
   void cbTrafficUpdate(in TrafficData stats);

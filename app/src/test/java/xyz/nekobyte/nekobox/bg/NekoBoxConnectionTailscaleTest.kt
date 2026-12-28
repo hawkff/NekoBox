@@ -14,9 +14,11 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
+import xyz.nekobyte.nekobox.Key
 import xyz.nekobyte.nekobox.aidl.INekoBoxService
 import xyz.nekobyte.nekobox.aidl.INekoBoxServiceCallback
 import xyz.nekobyte.nekobox.database.DataStore
+import xyz.nekobyte.nekobox.dns.DnsSettings
 import xyz.nekobyte.nekobox.fmt.ConfigBuilderTestEnv
 import java.lang.reflect.Proxy
 
@@ -36,6 +38,7 @@ class NekoBoxConnectionTailscaleTest {
     }
 
     private class Service(val binder: Binder = Binder()) {
+        var localProtection = false
         lateinit var callback: INekoBoxServiceCallback
         val calls = mutableListOf<Pair<String, List<Any?>>>()
         val api = Proxy.newProxyInstance(INekoBoxService::class.java.classLoader, arrayOf(INekoBoxService::class.java)) { _, method, args ->
@@ -43,6 +46,8 @@ class NekoBoxConnectionTailscaleTest {
                 "asBinder" -> binder
 
                 "getState" -> BaseService.State.Stopped.ordinal
+
+                "getLocalProtection" -> localProtection
 
                 "registerCallback" -> {
                     callback = args!![0] as INekoBoxServiceCallback
@@ -110,7 +115,7 @@ class NekoBoxConnectionTailscaleTest {
                     // The service the new binding brings up still reaches the callback.
                     val replacement = Service()
                     connection.onServiceConnected(null, replacement.binder)
-                    replacement.callback.stateChanged(BaseService.State.Connected.ordinal, null, null)
+                    replacement.callback.stateChanged(BaseService.State.Connected.ordinal, null, null, false)
                     runCurrent()
                     assertEquals("system notice first: $systemNoticeFirst", listOf(BaseService.State.Connected), received)
                 } finally {
@@ -124,8 +129,37 @@ class NekoBoxConnectionTailscaleTest {
     }
 
     @Test
+    fun onlyTheLastUnbindForgetsTheObservedLocalTunnel() {
+        ConfigBuilderTestEnv.reset()
+        DataStore.serviceMode = Key.MODE_VPN
+        val context = object : ContextWrapper(RuntimeEnvironment.getApplication()) {
+            override fun bindService(intent: Intent, connection: ServiceConnection, flags: Int) = true
+            override fun unbindService(connection: ServiceConnection) = Unit
+        }
+        val first = NekoBoxConnection(NekoBoxConnection.CONNECTION_ID_MAIN_ACTIVITY_FOREGROUND)
+        val second = NekoBoxConnection(NekoBoxConnection.CONNECTION_ID_LOCAL_API)
+        try {
+            for (connection in listOf(first, second)) {
+                connection.connect(context, null)
+                connection.onServiceConnected(null, Service().apply { localProtection = true }.binder)
+            }
+            first.disconnect(context)
+            assertTrue(DnsSettings.protectingLocally)
+            first.disconnect(context)
+            assertTrue(DnsSettings.protectingLocally)
+            second.disconnect(context)
+            assertFalse(DnsSettings.protectingLocally)
+        } finally {
+            first.disconnect(context)
+            second.disconnect(context)
+            DataStore.serviceState = BaseService.State.Idle
+        }
+    }
+
+    @Test
     fun stateUpdatesWithoutUiCallbackStillRequireConnectedService() = runTest {
         ConfigBuilderTestEnv.reset()
+        DataStore.serviceMode = Key.MODE_VPN
         Dispatchers.setMain(StandardTestDispatcher(testScheduler))
         val context = object : ContextWrapper(RuntimeEnvironment.getApplication()) {
             override fun bindService(intent: Intent, connection: ServiceConnection, flags: Int) = true
@@ -135,19 +169,25 @@ class NekoBoxConnectionTailscaleTest {
         connection.connect(context, null)
         try {
             val service = Service()
+            service.localProtection = true
             connection.onServiceConnected(null, service.binder)
-            service.callback.stateChanged(BaseService.State.Connecting.ordinal, null, null)
+            assertTrue(DnsSettings.protectingLocally)
+            service.localProtection = false
+            service.callback.stateChanged(BaseService.State.Connecting.ordinal, null, null, true)
             assertEquals(BaseService.State.Stopped, DataStore.serviceState)
             runCurrent()
             assertEquals(BaseService.State.Connecting, DataStore.serviceState)
-            service.callback.stateChanged(-1, null, null)
+            assertTrue(DnsSettings.protectingLocally)
+            service.callback.stateChanged(-1, null, null, false)
             runCurrent()
             assertEquals(BaseService.State.Connecting, DataStore.serviceState)
-            service.callback.stateChanged(BaseService.State.Connected.ordinal, null, null)
+            service.callback.stateChanged(BaseService.State.Connected.ordinal, null, null, false)
             connection.service = null
             runCurrent()
             assertEquals(BaseService.State.Connecting, DataStore.serviceState)
             connection.service = service.api
+            connection.onServiceDisconnected(null)
+            assertFalse(DnsSettings.protectingLocally)
         } finally {
             connection.disconnect(context)
             DataStore.serviceState = BaseService.State.Idle
@@ -178,20 +218,20 @@ class NekoBoxConnectionTailscaleTest {
         try {
             val first = Service()
             connection.onServiceConnected(null, first.binder)
-            first.callback.stateChanged(BaseService.State.Connected.ordinal, null, null)
+            first.callback.stateChanged(BaseService.State.Connected.ordinal, null, null, false)
             connection.onServiceDisconnected(null)
             val second = Service()
             connection.onServiceConnected(null, second.binder)
             runCurrent()
             assertEquals(BaseService.State.Stopped, DataStore.serviceState)
             assertTrue(received.isEmpty())
-            first.callback.stateChanged(BaseService.State.Connected.ordinal, null, null)
-            second.callback.stateChanged(BaseService.State.Connecting.ordinal, null, null)
+            first.callback.stateChanged(BaseService.State.Connected.ordinal, null, null, false)
+            second.callback.stateChanged(BaseService.State.Connecting.ordinal, null, null, false)
             runCurrent()
             assertEquals(BaseService.State.Connecting, DataStore.serviceState)
             assertEquals(listOf(BaseService.State.Connecting), received)
             connection.disconnect(context)
-            second.callback.stateChanged(BaseService.State.Connected.ordinal, null, null)
+            second.callback.stateChanged(BaseService.State.Connected.ordinal, null, null, false)
             runCurrent()
             assertEquals(BaseService.State.Connecting, DataStore.serviceState)
             assertEquals(listOf(BaseService.State.Connecting), received)

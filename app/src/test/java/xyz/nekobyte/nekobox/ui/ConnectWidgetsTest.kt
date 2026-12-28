@@ -6,6 +6,7 @@ import android.content.ComponentName
 import android.os.Bundle
 import android.util.SizeF
 import android.view.View
+import android.view.ViewGroup
 import android.widget.TextView
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.channels.Channel
@@ -24,6 +25,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
+import xyz.nekobyte.nekobox.Key
 import xyz.nekobyte.nekobox.R
 import xyz.nekobyte.nekobox.aidl.SpeedDisplayData
 import xyz.nekobyte.nekobox.aidl.TrafficData
@@ -34,6 +36,9 @@ import xyz.nekobyte.nekobox.database.ProfileDatabase
 import xyz.nekobyte.nekobox.database.ProfileManager
 import xyz.nekobyte.nekobox.database.ProxyEntity
 import xyz.nekobyte.nekobox.database.ProxyGroup
+import xyz.nekobyte.nekobox.dns.DnsEndpoint
+import xyz.nekobyte.nekobox.dns.DnsMode
+import xyz.nekobyte.nekobox.dns.DnsSettings
 import xyz.nekobyte.nekobox.fmt.ConfigBuilderTestEnv
 import xyz.nekobyte.nekobox.fmt.socks.SOCKSBean
 import xyz.nekobyte.nekobox.ktx.Logs
@@ -154,6 +159,96 @@ class ConnectWidgetsTest {
         for ((view, tap) in taps) {
             tap.onClick(view)
             assertEquals(ConnectWidgetActivity.ACTION_TAP + State.Connected.name, shadowOf(context).nextStartedActivity.action)
+        }
+    }
+
+    @Test
+    fun vpnOrbAnnouncesDisconnectServerOnlyWhileKeepProtectionIsEnabled() = runBlocking {
+        DataStore.serviceMode = Key.MODE_VPN
+        DnsSettings.endpoint = DnsEndpoint("https://dns.quad9.net/dns-query", "9.9.9.9")
+        ConnectWidgets.askService = { answer(State.Connected, 17L) }
+        val id = place()
+        fun assertAction(action: Int) {
+            val expected = context.getString(R.string.widget_orb_description, context.getString(action), text(id, R.id.widget_state), "Tokyo 004")
+            assertEquals(expected, manager.getViewFor(id).findViewById<View>(R.id.widget_orb).contentDescription.toString())
+        }
+        assertAction(R.string.stop)
+        DataStore.configurationStore.registerChangeListener(ConnectWidgets)
+        try {
+            DnsSettings.setKeepProtection(true)
+            drawn()
+            assertAction(R.string.dns_protection_disconnect)
+            DataStore.serviceMode = Key.MODE_PROXY
+            drawn()
+            assertAction(R.string.stop)
+            DataStore.serviceMode = Key.MODE_VPN
+            drawn()
+            assertAction(R.string.dns_protection_disconnect)
+            DnsSettings.setKeepProtection(false)
+            drawn()
+            assertAction(R.string.stop)
+        } finally {
+            DataStore.configurationStore.unregisterChangeListener(ConnectWidgets)
+        }
+    }
+
+    @Test
+    fun automaticProtectionKeepsServerChoicesAndDistinctConnectTaps() {
+        ConfigBuilderTestEnv.io { profile(18, "Osaka 005") }
+        DataStore.favoriteProfiles = listOf(17L, 18L)
+        val id = place()
+        val sizes = arrayListOf(SizeF(300f, 200f))
+        AppWidgetManager.getInstance(context).updateAppWidgetOptions(id, Bundle().apply { putParcelableArrayList(AppWidgetManager.OPTION_APPWIDGET_SIZES, sizes) })
+        val protection = ServiceAnswer(service, State.Connected, -1L, null, filtered = true, localProtection = true)
+        ConnectWidgets.askService = { protection }
+        runBlocking {
+            ConnectWidgets.refresh(context).join()
+            assertTrue(tapState(listOf(service)) { protection }.localProtection)
+        }
+        assertEquals("Tokyo 004", text(id, R.id.widget_profile))
+        assertEquals(context.getString(R.string.dns_protection_active), text(id, R.id.widget_state))
+        val shown = manager.getViewFor(id)
+        assertEquals(View.GONE, shown.findViewById<View>(R.id.widget_speed).visibility)
+        val orb = shown.findViewById<View>(R.id.widget_orb)
+        assertEquals(context.getString(R.string.widget_orb_description, context.getString(R.string.connect), text(id, R.id.widget_state), "Tokyo 004"), orb.contentDescription.toString())
+        val chips = shown.findViewById<ViewGroup>(R.id.widget_chips_1)
+        assertEquals(context.getString(R.string.widget_chip_connect, "Tokyo 004"), chips.getChildAt(0).contentDescription.toString())
+        val taps = listOf(orb, chips.getChildAt(0), chips.getChildAt(1)).map { it to shadowOf(it).onClickListener }
+        // A server has reconnected. The old drawing must still say protection, with each chip's own target.
+        ConnectWidgets.askService = { answer(State.Connected, 17L) }
+        runBlocking { ConnectWidgets.refresh(context).join() }
+        val targets = taps.map { (view, tap) ->
+            tap.onClick(view)
+            val intent = shadowOf(context).nextStartedActivity
+            assertEquals(ConnectWidgetActivity.PROTECTION_SCHEME, intent.data?.scheme)
+            intent.getLongExtra(ConnectWidgetActivity.EXTRA_PROFILE, -1L)
+        }
+        assertEquals(listOf(-1L, 17L, 18L), targets)
+    }
+
+    @Test
+    fun manualLocalModesKeepTheirStopActionEvenWithAnOldProtectionFlag() = runBlocking {
+        DataStore.serviceMode = Key.MODE_VPN
+        DataStore.favoriteProfiles = listOf(17L)
+        val id = place()
+        ConnectWidgets.askService = { answer(State.Connected) }
+        val previous = DnsSettings.protectingLocally
+        try {
+            DnsSettings.protectingLocally = true
+            for ((mode, title) in listOf(DnsMode.FULL_LOCAL to R.string.dns_service_full, DnsMode.DNS_ONLY to R.string.dns_service_only)) {
+                DnsSettings.selectMode(mode, false)
+                ConnectWidgets.refresh(context).join()
+                assertEquals(context.getString(title), text(id, R.id.widget_profile))
+                assertTrue(ConnectWidgets.shownProfiles.isEmpty())
+                val orb = manager.getViewFor(id).findViewById<View>(R.id.widget_orb)
+                assertTrue(orb.contentDescription.toString().startsWith(context.getString(R.string.stop)))
+                orb.performClick()
+                val intent = shadowOf(context).nextStartedActivity
+                assertEquals("dns", intent.data?.scheme)
+                assertEquals(mode.name, intent.data?.schemeSpecificPart)
+            }
+        } finally {
+            DnsSettings.protectingLocally = previous
         }
     }
 
@@ -384,6 +479,44 @@ class ConnectWidgetsTest {
         assertEquals(null, late.state)
         assertEquals(WidgetAction.OPEN_APP, widgetAction(late.state, -1L, false, 1L, true, false))
         assertEquals(WidgetAction.OPEN_APP, widgetAction(late.state, 2L, true, 1L, true, false))
+    }
+
+    @Test
+    fun aColdWidgetStartIgnoresProtectionLeftByAnOldBinding() = ConfigBuilderTestEnv.io {
+        DataStore.serviceMode = Key.MODE_VPN
+        val previous = DnsSettings.protectingLocally
+        try {
+            DnsSettings.protectingLocally = true
+            val stopped = TapState(State.Stopped)
+            runBlocking {
+                assertEquals(WidgetAction.START, widgetProfileAction(-1L, stopped) { error("Unexpected query") })
+                assertEquals(WidgetAction.SELECT_AND_START, widgetProfileAction(17L, stopped) { stopped })
+            }
+        } finally {
+            DnsSettings.protectingLocally = previous
+        }
+    }
+
+    @Test
+    fun aChipOnlyCommitsItsPickIfTheServiceSnapshotStillMatches() = ConfigBuilderTestEnv.io {
+        DataStore.serviceMode = Key.MODE_VPN
+        profile(18, "Osaka 005")
+        val protection = TapState(State.Connected, localProtection = true, service = service)
+        runBlocking {
+            for (changed in listOf(
+                protection.copy(localProtection = false),
+                protection.copy(state = State.Stopping),
+                protection.copy(runningProfileId = 19L),
+                protection.copy(service = ComponentName(service.packageName, "Other")),
+                TapState(null),
+            )) {
+                assertEquals(WidgetAction.REDRAW, widgetProfileAction(18L, protection) { changed })
+                assertEquals(17L, DataStore.selectedProxy)
+            }
+            assertEquals(WidgetAction.RESUME, widgetProfileAction(-1L, protection) { error("An orb tap needs no second service query") })
+            assertEquals(WidgetAction.RESUME, widgetProfileAction(18L, protection) { protection.copy() })
+            assertEquals(18L, DataStore.selectedProxy)
+        }
     }
 
     @Test

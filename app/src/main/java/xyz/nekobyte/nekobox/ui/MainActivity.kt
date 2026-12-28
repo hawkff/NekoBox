@@ -827,10 +827,12 @@ class MainActivity :
         }
     }
 
-    /** Starts the connection for the selected profile, or stops it: the connect button. */
+    /** The connect button switches between the selected profile and local protection when enabled. */
     internal fun connectOrStop() {
         when {
-            DataStore.serviceState.canStop -> NekoBox.stopService()
+            DataStore.serviceState.canStop -> NekoBox.toggleService()
+
+            DnsSettings.protectingLocally -> return
 
             DnsSettings.local -> requestLocalDns(DnsSettings.mode)
 
@@ -859,7 +861,7 @@ class MainActivity :
             return
         }
         fun prepare() {
-            if (mode != DnsSettings.mode || pendingDnsMode != null || approvedDnsMode != null || DataStore.serviceState != BaseService.State.Stopped) return
+            if (mode != DnsSettings.selectedMode || pendingDnsMode != null || approvedDnsMode != null || DataStore.serviceState != BaseService.State.Stopped) return
             val intent = android.net.VpnService.prepare(this)
             if (intent == null) {
                 startLocalDns(mode)
@@ -884,7 +886,7 @@ class MainActivity :
                 // VPN consent can return to a recreated activity before its service binding.
                 DataStore.configurationStore.awaitWrites()
                 val bound = serviceStates.first { it != BaseService.State.Idle }
-                if (bound == BaseService.State.Stopped && mode == DnsSettings.mode) NekoBox.startLocalService(mode)
+                if (bound == BaseService.State.Stopped && mode == DnsSettings.selectedMode) NekoBox.startLocalService(mode)
             } catch (e: kotlinx.coroutines.CancellationException) {
                 throw e
             } catch (_: Exception) {
@@ -942,8 +944,12 @@ class MainActivity :
             askForBackgroundUse()
             // A scheduled update can run while no activity is bound to the filtering service.
             val service = connection.service ?: return
+            val session = runningEngineSummary
             lifecycleScope.launch(Dispatchers.IO) {
                 val active = runCatching { service.dnsListRevision }.getOrNull() ?: return@launch
+                onMainDispatcher {
+                    if (runningEngineSummary === session) bottomRoom.refreshConnectedStatus(filtered = true)
+                }
                 if (active != DnsSources.revision(DnsSources.read()) && connection.service === service) ServiceReload.changed()
             }
         }
@@ -1162,6 +1168,7 @@ class MainActivity :
         DataStore.selectedProxy = id
         DataStore.currentProfile = id
         refreshConfigurationProfileState()
+        bottomRoom.refreshConnectedStatus()
         runOnDefaultDispatcher {
             ProfileManager.postUpdate(old, true)
             ProfileManager.postUpdate(id, true)

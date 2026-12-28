@@ -28,6 +28,7 @@ import xyz.nekobyte.nekobox.dns.DnsSettings
 class ConnectWidgetActivity : ComponentActivity() {
     companion object {
         const val EXTRA_PROFILE = "xyz.nekobyte.nekobox.EXTRA_WIDGET_PROFILE"
+        const val PROTECTION_SCHEME = "protection"
 
         // Followed by the name of the BaseService.State the tapped drawing showed.
         const val ACTION_TAP = "xyz.nekobyte.nekobox.WIDGET_TAP."
@@ -37,59 +38,39 @@ class ConnectWidgetActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         val chipId = intent.getLongExtra(EXTRA_PROFILE, -1L)
         val drawn = widgetDrawnState(intent.action)
+        val drawnProtection = intent.data?.scheme == PROTECTION_SCHEME
         val mode = if (intent.data?.scheme == "dns") DnsMode.entries.singleOrNull { it.name == intent.data?.schemeSpecificPart } else DnsMode.PROFILE
         lifecycleScope.launch {
             val action = withContext(Dispatchers.Default) {
-                val tap = tapState(NekoBoxConnection.startedServices()) { ConnectWidgets.ask(applicationContext, it) }
+                if (runCatching { DataStore.configurationStore.refreshSuspend() }.isFailure) return@withContext WidgetAction.OPEN_APP
+                val tap = currentTap()
                 val state = tap.state
-                if (mode != DnsSettings.mode || widgetTapStale(drawn, state)) {
-                    ConnectWidgets.refresh(applicationContext).join()
+                if (mode != DnsSettings.selectedMode || widgetTapStale(drawn, state, drawnProtection, tap.localProtection)) {
                     return@withContext WidgetAction.REDRAW
                 }
                 if (mode != DnsMode.PROFILE) {
                     return@withContext when {
-                        state?.canStop == true -> WidgetAction.STOP
+                        state?.canStop == true -> WidgetAction.TOGGLE
                         state == BaseService.State.Stopped && NetworkAutomation.unattendedStartBlocked() == null -> WidgetAction.START
                         else -> WidgetAction.OPEN_APP
                     }
                 }
-                // The id comes from an intent: it acts only once it names a profile in the database this version can
-                // connect with as the selected profile. A chip drawn before its profile was archived or deleted opens the
-                // app instead.
-                val chip = chipId.takeIf { it > 0L }?.let { ProfileDatabase.proxyDao.getById(it) }?.takeIf { it.canBuild() && it.isSelectable() }
-                val selectedId = DataStore.selectedProxy
-                val activeId = widgetActiveId(tap, selectedId)
-                val action = widgetAction(
-                    state = state,
-                    chipId = chipId,
-                    chipUsable = chip != null,
-                    // Running, the chip of the profile the service runs has nothing to switch to, also when its group
-                    // picked it; this process's selection can be older.
-                    activeId = activeId,
-                    selectedUsable = ProfileDatabase.proxyDao.getById(selectedId)?.let { it.canBuild() && it.isSelectable() } == true,
-                    autoSelecting = chip != null && state?.canStop == true &&
-                        runningGroupSelectsAutomatically(chip.groupId, tap.runningProfileId.takeIf { it > 0L } ?: DataStore.currentProfile),
-                )
-                if (chip != null && action in setOf(WidgetAction.SWITCH, WidgetAction.SELECT_AND_START, WidgetAction.SELECT)) {
-                    // As a pick in the app's lists: it leads its list's Recent, and the lists show the new selection.
-                    val previous = DataStore.selectedProxy
-                    DataStore.selectedProxy = chip.id
-                    DataStore.rememberPick(chip.groupId, chip.id)
-                    ProfileManager.postUpdate(previous, noTraffic = true)
-                    ProfileManager.postUpdate(chip.id, noTraffic = true)
-                }
-                action
+                widgetProfileAction(chipId, tap, ::currentTap)
             }
             when (action) {
-                WidgetAction.STOP -> NekoBox.stopService()
+                WidgetAction.TOGGLE -> NekoBox.toggleService(protectingLocally = false)
+                WidgetAction.RESUME -> NekoBox.resumeSelectedProfile(chipId)
                 WidgetAction.START, WidgetAction.SELECT_AND_START -> if (mode == DnsMode.PROFILE) start() else mode?.let(NekoBox::startLocalService)
                 WidgetAction.SWITCH -> NekoBox.reloadService(chipId)
                 WidgetAction.OPEN_APP -> startActivity(Intent(this@ConnectWidgetActivity, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-                WidgetAction.SELECT, WidgetAction.REDRAW, WidgetAction.NONE -> Unit
+                WidgetAction.REDRAW -> ConnectWidgets.refresh(applicationContext).join()
+                WidgetAction.SELECT, WidgetAction.NONE -> Unit
             }
             finish()
         }
     }
+
+    private suspend fun currentTap() = tapState(NekoBoxConnection.startedServices()) { ConnectWidgets.ask(applicationContext, it, forRender = false) }
 
     // Without Android's VPN consent the app's consent screen asks for it, then connects.
     private fun start() {
@@ -99,4 +80,34 @@ class ConnectWidgetActivity : ComponentActivity() {
             NekoBox.startService()
         }
     }
+}
+
+internal suspend fun widgetProfileAction(chipId: Long, tap: TapState, currentTap: suspend () -> TapState): WidgetAction {
+    val selectedId = DataStore.selectedProxy
+    val serviceMode = DataStore.serviceMode
+    // A chip can outlive its profile. Only a selectable profile in the database may become the selection.
+    val chip = chipId.takeIf { it > 0L }?.let { ProfileDatabase.proxyDao.getById(it) }?.takeIf { it.canBuild() && it.isSelectable() }
+    val activeId = widgetActiveId(tap, selectedId)
+    val action = widgetAction(
+        state = tap.state,
+        chipId = chipId,
+        chipUsable = chip != null,
+        activeId = activeId,
+        selectedUsable = chipId < 0L && (tap.localProtection || tap.state?.canStop == false) &&
+            ProfileDatabase.proxyDao.getById(selectedId)?.let { it.canBuild() && it.isSelectable() } == true,
+        autoSelecting = chip != null && chipId != activeId && tap.state?.canStop == true && !tap.localProtection &&
+            runningGroupSelectsAutomatically(chip.groupId, tap.runningProfileId.takeIf { it > 0L } ?: DataStore.currentProfile),
+        localProtection = tap.localProtection,
+    )
+    if (chip != null && action in setOf(WidgetAction.RESUME, WidgetAction.SWITCH, WidgetAction.SELECT_AND_START, WidgetAction.SELECT)) {
+        // Profile lookups can outlive a handoff between two Connected tunnels, or a more recent pick.
+        if (currentTap() != tap || DnsSettings.selectedMode != DnsMode.PROFILE || DataStore.serviceMode != serviceMode || DataStore.selectedProxy != selectedId) {
+            return WidgetAction.REDRAW
+        }
+        DataStore.selectedProxy = chip.id
+        DataStore.rememberPick(chip.groupId, chip.id)
+        ProfileManager.postUpdate(selectedId, noTraffic = true)
+        ProfileManager.postUpdate(chip.id, noTraffic = true)
+    }
+    return action
 }
