@@ -6,6 +6,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertThrows
+import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
@@ -18,6 +19,7 @@ import xyz.nekobyte.nekobox.database.RuleEntity
 import xyz.nekobyte.nekobox.database.SubscriptionBean
 import xyz.nekobyte.nekobox.database.preference.KeyValuePair
 import xyz.nekobyte.nekobox.fmt.ArchivedBean
+import xyz.nekobyte.nekobox.fmt.ConfigBuilderTestEnv
 import xyz.nekobyte.nekobox.fmt.KryoConverters
 import xyz.nekobyte.nekobox.fmt.socks.SOCKSBean
 import xyz.nekobyte.nekobox.fmt.trojan.TrojanBean
@@ -30,6 +32,8 @@ import java.util.Base64
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35], application = android.app.Application::class)
 class BackupFormatV2Test {
+    @Before
+    fun setUp() = ConfigBuilderTestEnv.reset()
 
     @Test
     fun profileRoundTrip_preservesTypeAndBean() {
@@ -344,6 +348,14 @@ class BackupFormatV2Test {
                 BackupFormatV2.decodeSettings(JSONArray().put(encoded.getJSONObject(index)))
             }
         }
+    }
+
+    @Test
+    fun widgetStylesStayOnTheirOwnDevice() {
+        val styles = KeyValuePair(WidgetStyles.KEY).put("{}")
+        org.junit.Assert.assertTrue(BackupFormatV2.isDeviceOnly(styles.key))
+        assertEquals(0, BackupFormatV2.encodeSettings(listOf(styles)).length())
+        assertEquals(emptyList<KeyValuePair>(), BackupFormatV2.decodeSettings(JSONArray().put(BackupFormatV2.encodeSetting(styles))))
     }
 
     @Test

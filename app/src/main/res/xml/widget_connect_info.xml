@@ -3,6 +3,7 @@
      the home screen allows, taller sizes with quick-switch chips. It is drawn when something changes, never on a
      timer. -->
 <appwidget-provider xmlns:android="http://schemas.android.com/apk/res/android"
+    android:configure="xyz.nekobyte.nekobox.ui.WidgetEditorActivity"
     android:description="@string/widget_description"
     android:initialLayout="@layout/widget_preview"
     android:minWidth="180dp"
@@ -15,4 +16,5 @@
     android:targetCellWidth="3"
     android:targetCellHeight="1"
     android:updatePeriodMillis="0"
-    android:widgetCategory="home_screen" />
+    android:widgetCategory="home_screen"
+    android:widgetFeatures="reconfigurable|configuration_optional" />

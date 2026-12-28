@@ -79,6 +79,14 @@ class ConnectWidgetModelTest {
     }
 
     @Test
+    fun aStyleCanSuppressButNotForceContentThatDoesNotFit() {
+        assertEquals(WidgetSpec(orbOnly = true), widgetSpec(400f, 300f, WidgetStyle(orbOnly = true)))
+        assertEquals(WidgetSpec(orbOnly = false), widgetSpec(400f, 300f, WidgetStyle(showShortcuts = false)))
+        assertEquals(WidgetSpec(orbOnly = true), widgetSpec(100f, 300f, WidgetStyle(showShortcuts = true)))
+        assertEquals(2, widgetSpec(400f, 300f, WidgetStyle(showProfile = false)).chipRows)
+    }
+
+    @Test
     fun eachOrientationTakesItsOwnSize() {
         // Android 12 and later report a size for each orientation: upright narrow and tall, sideways wide and low.
         val reported = widgetSizes(listOf(300f to 200f, 420f to 110f), 0, 0, 0, 0)

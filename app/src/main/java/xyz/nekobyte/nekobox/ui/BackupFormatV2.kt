@@ -56,6 +56,7 @@ internal object BackupFormatV2 {
     private val DEVICE_ONLY = setOf(
         FIREWALL_POLICY,
         FirewallHistory.KEY,
+        WidgetStyles.KEY,
         Key.PLUGIN_SIGNER_APPROVALS,
         Key.SERVER_ADDRESSES,
         Key.PROXY_EXITS,

@@ -339,6 +339,17 @@
             android:taskAffinity=""
             android:theme="@android:style/Theme.Translucent.NoTitleBar" />
         <activity
+            android:name="xyz.nekobyte.nekobox.ui.WidgetEditorActivity"
+            android:excludeFromRecents="true"
+            android:exported="true"
+            android:label="@string/widget_editor_title"
+            android:taskAffinity=""
+            android:windowSoftInputMode="adjustResize">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_CONFIGURE" />
+            </intent-filter>
+        </activity>
+        <activity
             android:name="xyz.nekobyte.nekobox.ui.ConnectWidgetActivity"
             android:excludeFromRecents="true"
             android:exported="false"
@@ -513,10 +524,10 @@
             android:exported="false"
             android:process=":bg" />
 
-        <!-- Exported for the home screen's widget host; it only draws, from what the app holds. -->
+        <!-- Only the system and this app may send widget restore and deletion events. -->
         <receiver
             android:name="xyz.nekobyte.nekobox.ui.ConnectWidget"
-            android:exported="true"
+            android:exported="false"
             android:label="@string/widget_name">
             <intent-filter>
                 <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />

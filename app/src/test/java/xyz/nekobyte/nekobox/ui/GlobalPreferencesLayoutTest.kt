@@ -100,7 +100,7 @@ class GlobalPreferencesLayoutTest {
             "protectionBattery", "protectionLockdown", "protectionNotes", "proxyApps", "proxyEngine", "proxyModeInboundAuth", "remoteDns", "requireProxyInVPN", "resetSettings", "resolveDestination",
             "ruleSets", "rulesGeoipUrl", "rulesGeositeUrl", "rulesProvider", "rulesUpdateInterval", "serviceMode",
             "showBottomBar", "showDirectSpeed", "showGroupInNotification", "speedInterval",
-            "trafficSniffing", "trustUserCertificates", "tunImplementation", "wakeResetConnections", "webrtcLeakProtection", "widgetMaterialYou",
+            "trafficSniffing", "trustUserCertificates", "tunImplementation", "wakeResetConnections", "webrtcLeakProtection", "widgetMaterialYou", "widgetStyle",
         )
     }
 }
