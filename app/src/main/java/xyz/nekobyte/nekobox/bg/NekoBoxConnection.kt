@@ -148,16 +148,12 @@ class NekoBoxConnection(
 
         override fun cbTailscaleResult(sessionId: Long, requestId: Long, json: String) = deliver { it.cbTailscaleResult(sessionId, requestId, json) }
 
-        override fun stateChanged(state: Int, profileName: String?, msg: String?) {
+        override fun stateChanged(state: Int, profileName: String?, msg: String?, localProtection: Boolean) {
             if (state < 0) return // skip private
             val s = BaseService.State.values()[state]
             runOnMainDispatcher {
                 if (epoch != callbackEpoch) return@runOnMainDispatcher
-                try {
-                    updateState(service ?: return@runOnMainDispatcher, s)
-                } catch (_: RemoteException) {
-                    return@runOnMainDispatcher
-                }
+                updateState(service ?: return@runOnMainDispatcher, s, localProtection)
                 callback?.stateChanged(s, profileName, msg)
             }
         }
@@ -231,8 +227,8 @@ class NekoBoxConnection(
         }
     }
 
-    private fun updateState(service: INekoBoxService, state: BaseService.State) {
-        if (boundMode == Key.MODE_VPN && service !is BaseService.Binder) DnsSettings.protectingLocally = service.localProtection
+    private fun updateState(service: INekoBoxService, state: BaseService.State, localProtection: Boolean) {
+        if (boundMode == Key.MODE_VPN && service !is BaseService.Binder) DnsSettings.protectingLocally = localProtection
         DataStore.serviceState = state
     }
 
@@ -253,7 +249,7 @@ class NekoBoxConnection(
             service.registerCallback(serviceCallback, connectionId)
             callbackRegistered = true
             tailscaleBinding = service to serviceCallback
-            updateState(service, BaseService.State.values()[service.state])
+            updateState(service, BaseService.State.values()[service.state], service.localProtection)
         } catch (e: RemoteException) {
             e.printStackTrace()
         }

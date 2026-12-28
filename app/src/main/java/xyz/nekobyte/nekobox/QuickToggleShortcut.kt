@@ -131,7 +131,7 @@ class QuickToggleShortcut :
 
                     ShortcutAction.RESUME -> {
                         if (target > 0L) DataStore.selectedProxy = target
-                        NekoBox.resumeSelectedProfile()
+                        NekoBox.resumeSelectedProfile(target)
                     }
 
                     ShortcutAction.SWITCH -> {

@@ -134,6 +134,46 @@ class DnsSessionTest {
     }
 
     @Test
+    fun aColdWidgetStartUsesTheSavedModeNotAnUnboundScreensLastState() {
+        DataStore.configurationStore.putString(DnsSettings.MODE, DnsMode.PROFILE.name)
+        DnsSettings.protectingLocally = true
+        try {
+            NekoBox.startService(47L, byUser = false)
+            val request = checkNotNull(shadowOf(app).nextStartedService)
+            assertEquals(47L, request.getLongExtra(Action.EXTRA_PROFILE_ID, -1))
+            assertEquals(DnsMode.PROFILE, request.requestedDnsMode())
+        } finally {
+            DnsSettings.protectingLocally = false
+        }
+    }
+
+    @Test
+    fun aNewPickReplacesTheTargetUntilTheResumedStartTakesIt() {
+        val controller = Robolectric.buildService(VpnService::class.java).create()
+        val data = controller.get().data
+        try {
+            data.dns.mode = DnsMode.FULL_LOCAL
+            data.state = BaseService.State.Stopping
+            data.resumeTarget = 1L
+            data.stopGate.onStopRequested(restart = true, hold = true, alreadyStopping = false)
+            fun pick(id: Long) = data.receiver.onReceive(app, Intent(ACTION_RESUME_PROFILE).putExtra(Action.EXTRA_PROFILE_ID, id))
+            pick(2L)
+            assertEquals(2L, data.resumeTarget)
+            data.dns.mode = DnsMode.PROFILE
+            data.state = BaseService.State.Stopped
+            data.restarting = true
+            pick(3L)
+            assertEquals(3L, data.resumeTarget)
+            data.stopGate.onStopRequested(restart = false, hold = false, alreadyStopping = true)
+            pick(4L)
+            assertEquals(3L, data.resumeTarget)
+        } finally {
+            data.restarting = false
+            controller.destroy()
+        }
+    }
+
+    @Test
     fun automaticProtectionRequiresAProfileVpnAndAnEncryptedResolver() = runBlocking {
         assertTrue(runCatching { DnsSettings.setKeepProtection(true) }.isFailure)
         DnsSettings.selectMode(DnsMode.PROFILE, false)

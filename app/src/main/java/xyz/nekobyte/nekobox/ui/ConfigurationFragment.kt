@@ -1632,6 +1632,7 @@ open class ConfigurationFragment @JvmOverloads constructor(
                 update = DataStore.selectedProxy != profileId
                 lastSelected = DataStore.selectedProxy
                 DataStore.selectedProxy = profileId
+                if (resume) NekoBox.resumeSelectedProfile(profileId)
             }
             // Before the lists show the new selection, so their Recent has it first.
             DataStore.rememberPick(profile.groupId, profileId)
@@ -1641,9 +1642,8 @@ open class ConfigurationFragment @JvmOverloads constructor(
             if (update) onMainDispatcher { if (isAdded) selectedAnnouncement = getString(R.string.profile_selected, announced) }
 
             if (update) ProfileManager.postUpdate(lastSelected, noTraffic = true)
-            if (resume) {
-                if (DataStore.serviceState.canStop) NekoBox.resumeSelectedProfile()
-            } else if (connect && !DataStore.serviceState.started) {
+            if (resume) return@runOnDefaultDispatcher
+            if (connect && !DataStore.serviceState.started) {
                 onMainDispatcher { (activity as? MainActivity)?.startConnecting() }
             } else if (update) {
                 if (DataStore.serviceState.canStop) reload.send()

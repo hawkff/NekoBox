@@ -50,16 +50,15 @@ class LocalFirewallRulesTest {
             RuleEntity(domains = "profile.example", outbound = 7),
         )
         val root = local()
-        val rules = objects(root.getJSONObject("route").getJSONArray("rules"))
-        assertEquals(4, rules.size)
-        assertEquals("hijack-dns", rules[0].getString("action"))
-        assertEquals("reject", rules[1].getString("action"))
-        assertEquals(listOf("ads.example"), values(rules[1].getJSONArray("domain_suffix")))
-        assertEquals(TAG_DIRECT, rules[2].getString("outbound"))
-        assertFalse(rules[2].has("action"))
-        assertEquals(listOf("192.0.2.0/24"), values(rules[2].getJSONArray("ip_cidr")))
-        assertEquals(listOf(443), values(rules[2].getJSONArray("port")))
-        val app = rules[3]
+        val rules = rulesAfterDns(root)
+        assertEquals(3, rules.size)
+        val (block, direct, app) = rules
+        assertEquals("reject", block.getString("action"))
+        assertEquals(listOf("ads.example"), values(block.getJSONArray("domain_suffix")))
+        assertEquals(TAG_DIRECT, direct.getString("outbound"))
+        assertFalse(direct.has("action"))
+        assertEquals(listOf("192.0.2.0/24"), values(direct.getJSONArray("ip_cidr")))
+        assertEquals(listOf(443), values(direct.getJSONArray("port")))
         assertEquals("reject", app.getString("action"))
         assertEquals(listOf(10001), values(app.getJSONArray("user_id")))
         assertEquals(listOf("udp"), values(app.getJSONArray("network")))
@@ -104,12 +103,10 @@ class LocalFirewallRulesTest {
             RuleEntity(domains = "bank.example", outbound = -1, config = """{"port":[8443],"OUTBOUND":"proxy","override_addreſs":"203.0.113.1","Action":"reject","udp_connect":true}"""),
             RuleEntity(domains = "ads.example", outbound = -2, config = """{"invert":true,"outbound":"proxy","method":"drop"}"""),
         )
-        val rules = objects(local().getJSONObject("route").getJSONArray("rules"))
-        val direct = rules[1]
+        val (direct, block) = rulesAfterDns(local())
         assertEquals(setOf("domain_suffix", "port", "outbound"), direct.keys().asSequence().toSet())
         assertEquals(TAG_DIRECT, direct.getString("outbound"))
         assertEquals(listOf(8443), values(direct.getJSONArray("port")))
-        val block = rules[2]
         assertEquals(setOf("domain_suffix", "invert", "action"), block.keys().asSequence().toSet())
         assertEquals("reject", block.getString("action"))
     }
@@ -120,9 +117,9 @@ class LocalFirewallRulesTest {
             RuleEntity(domains = "a.example", outbound = -2, config = """{"action":"sniff","sniffer":["tls"],"timeout":"1s","override_destination":true}"""),
             RuleEntity(network = "udp", outbound = -1, config = """{"action":"resolve","server":"other","strategy":"prefer_ipv4","disable_cache":true,"disable_optimistic_cache":true,"rewrite_ttl":7,"client_subnet":"192.0.2.0/24"}"""),
         )
-        val rules = objects(local().getJSONObject("route").getJSONArray("rules"))
-        assertEquals(setOf("action", "domain_suffix"), rules[1].keys().asSequence().toSet())
-        assertEquals(setOf("network", "outbound"), rules[2].keys().asSequence().toSet())
+        val (block, direct) = rulesAfterDns(local())
+        assertEquals(setOf("action", "domain_suffix"), block.keys().asSequence().toSet())
+        assertEquals(setOf("network", "outbound"), direct.keys().asSequence().toSet())
     }
 
     @Test
@@ -134,7 +131,7 @@ class LocalFirewallRulesTest {
         assertEquals(listOf("local", "remote"), sets.map { it.getString("type") })
         assertEquals("geosite:category-ads-all", sets[0].getString("path"))
         assertEquals("https://rules.example/ads.srs", sets[1].getString("url"))
-        val rule = objects(root.getJSONObject("route").getJSONArray("rules"))[1]
+        val rule = rulesAfterDns(root).single()
         assertEquals(sets.map { it.getString("tag") }, values(rule.getJSONArray("rule_set")))
         val cache = root.getJSONObject("experimental").getJSONObject("cache_file")
         assertTrue(cache.getBoolean("enabled"))
@@ -147,12 +144,11 @@ class LocalFirewallRulesTest {
     @Test
     fun sniffingFollowsTheSettingButNeverConnectsByName() {
         replaceRules(RuleEntity(protocol = "bittorrent", outbound = -2))
-        assertFalse(objects(local().getJSONObject("route").getJSONArray("rules")).any { it.optString("action") == "sniff" })
+        assertFalse(rulesAfterDns(local()).any { it.optString("action") == "sniff" })
         DataStore.trafficSniffing = TrafficSniffing.CONNECT_BY_NAME
-        val rules = objects(local().getJSONObject("route").getJSONArray("rules"))
-        assertEquals("hijack-dns", rules[0].getString("action"))
-        assertEquals("""{"action":"sniff"}""", rules[1].toString())
-        assertEquals("reject", rules[2].getString("action"))
+        val (sniff, block) = rulesAfterDns(local())
+        assertEquals("""{"action":"sniff"}""", sniff.toString())
+        assertEquals("reject", block.getString("action"))
     }
 
     @Test
@@ -178,11 +174,18 @@ class LocalFirewallRulesTest {
         replaceRules(entry)
         val built = ConfigBuilderTestEnv.io { JSONObject(buildConfig(profile, reportHosts = emptyList()).config) }
         val profileRule = objects(built.getJSONObject("route").getJSONArray("rules")).single { it.has("user_id") }
-        val localRule = objects(local().getJSONObject("route").getJSONArray("rules")).single { it.has("user_id") }
+        val localRule = rulesAfterDns(local()).single { it.has("user_id") }
         assertEquals(JsonParser.parseString(profileRule.toString()), JsonParser.parseString(localRule.toString()))
     }
 
     private fun local() = JSONObject(runBlocking { localFirewallConfig(fullLocal) })
+
+    private fun rulesAfterDns(root: JSONObject): List<JSONObject> {
+        val rules = objects(root.getJSONObject("route").getJSONArray("rules"))
+        val base = objects(JSONObject(fullLocal).getJSONObject("route").getJSONArray("rules"))
+        assertEquals(base.toString(), rules.take(base.size).toString())
+        return rules.drop(base.size)
+    }
 
     private fun objects(array: JSONArray) = (0 until array.length()).map(array::getJSONObject)
     private fun values(array: JSONArray) = (0 until array.length()).map(array::get)

@@ -48,6 +48,10 @@ import xyz.nekobyte.nekobox.ui.SettingKind
 import xyz.nekobyte.nekobox.ui.readSettingsSchema
 import java.io.File
 import java.io.IOException
+import java.net.InetAddress
+import java.net.InetSocketAddress
+import java.net.ServerSocket
+import java.net.SocketTimeoutException
 import java.time.Duration
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
@@ -448,6 +452,28 @@ class TelemetryTest {
             sdk.optOut()
             client.dispatcher.cancelAll()
             sdk.close()
+        }
+    }
+
+    @Test
+    fun aHandoffAfterAdmissionBlocksTheInitialSocketAndEveryRetry() {
+        var permitted = true
+        var checks = 0
+        val client = telemetryHttpClient {
+            checks++
+            permitted
+        }
+        val destination = InetAddress.getLoopbackAddress()
+        ServerSocket(0, 1, destination).use { server ->
+            val address = InetSocketAddress(destination, server.localPort)
+            val first = client.socketFactory.createSocket()
+            permitted = false
+            for (socket in listOf(first, client.socketFactory.createSocket())) {
+                socket.use { assertThrows(IOException::class.java) { it.connect(address, 500) } }
+            }
+            assertEquals(2, checks)
+            server.soTimeout = 100
+            assertThrows(SocketTimeoutException::class.java) { server.accept().close() }
         }
     }
 

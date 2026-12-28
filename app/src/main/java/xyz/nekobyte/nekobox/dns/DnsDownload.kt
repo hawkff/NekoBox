@@ -11,6 +11,7 @@ import okhttp3.Request
 import xyz.nekobyte.nekobox.NekoBox
 import xyz.nekobyte.nekobox.R
 import xyz.nekobyte.nekobox.bg.NetworkAutomation
+import xyz.nekobyte.nekobox.net.VpnSocketFactory
 import xyz.nekobyte.nekobox.net.await
 import java.io.File
 import java.net.InetAddress
@@ -42,11 +43,12 @@ internal fun dnsSignatureUrl(url: String): String {
 internal suspend fun fetchDnsList(url: String, file: File, etag: String?, lastModified: String?, vpn: Network?, limit: Long, seconds: Long = 45, profileOnly: Boolean = false): DnsDownload {
     val network = vpn ?: NekoBox.connectivity.activeNetwork ?: throw SourceFailure(R.string.dns_download_connect)
     if (!NetworkAutomation.ownVpnCarriesThisApp() || network != NekoBox.connectivity.activeNetwork) throw SourceFailure(R.string.dns_download_connect)
+    val profileSockets = if (profileOnly) VpnSocketFactory(profileOnly = true) { network } else null
     val client = OkHttpClient.Builder()
         .proxy(Proxy.NO_PROXY)
-        .socketFactory(network.socketFactory)
+        .socketFactory(profileSockets ?: network.socketFactory)
         .dns(object : Dns {
-            override fun lookup(hostname: String) = network.getAllByName(hostname).filter(::validDnsListAddress)
+            override fun lookup(hostname: String) = (profileSockets?.checkedNetwork() ?: network).getAllByName(hostname).filter(::validDnsListAddress)
         })
         .followRedirects(false)
         .retryOnConnectionFailure(false)

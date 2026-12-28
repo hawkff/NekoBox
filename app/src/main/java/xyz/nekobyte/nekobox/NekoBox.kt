@@ -16,7 +16,6 @@ import android.os.PersistableBundle
 import android.os.PowerManager
 import android.os.StrictMode
 import android.os.UserManager
-import android.widget.Toast
 import androidx.core.content.ContextCompat
 import androidx.core.content.getSystemService
 import androidx.profileinstaller.ProfileInstaller
@@ -367,7 +366,8 @@ class NekoBox :
         // Starts made by network automation or at boot pass byUser = false: they keep a pause a
         // manual stop put on network automation.
         fun startService(profileId: Long = DataStore.selectedProxy, byUser: Boolean = true) {
-            if (DnsSettings.local) return
+            // The UI can be unbound while the notification stops a local session.
+            if (DnsSettings.selectedMode != DnsMode.PROFILE) return
             ContextCompat.startForegroundService(
                 application,
                 Intent(application, NekoBoxConnection.serviceClass).apply {
@@ -407,23 +407,18 @@ class NekoBox :
         // Only a deliberate server disconnect can switch to direct traffic. CLOSE always means stop.
         internal fun toggleService(protectingLocally: Boolean = DnsSettings.protectingLocally) {
             when {
-                protectingLocally -> application.sendBroadcast(Intent(ACTION_RESUME_PROFILE).setPackage(application.packageName))
+                protectingLocally -> resumeSelectedProfile()
                 DnsSettings.selectedMode != DnsMode.PROFILE || DataStore.serviceMode != Key.MODE_VPN -> stopService()
                 else -> application.sendBroadcast(Intent(ACTION_DISCONNECT_SERVER).setPackage(application.packageName))
             }
         }
 
-        // A later pick can land during teardown. The new start reads the selection, never an old tap's ID.
-        internal fun resumeSelectedProfile() {
-            runOnDefaultDispatcher {
-                try {
-                    DataStore.configurationStore.awaitWrites()
-                    toggleService(protectingLocally = true)
-                } catch (_: Exception) {
-                    runOnMainDispatcher { Toast.makeText(application, R.string.profile_empty, Toast.LENGTH_LONG).show() }
-                }
-            }
-        }
+        // An explicit choice must survive an unrelated edit of the saved selection.
+        internal fun resumeSelectedProfile(profileId: Long = -1L) = application.sendBroadcast(
+            Intent(ACTION_RESUME_PROFILE).setPackage(application.packageName).apply {
+                if (profileId > 0L) putExtra(Action.EXTRA_PROFILE_ID, profileId)
+            },
+        )
 
         fun stopService(byUser: Boolean = true) = application.sendBroadcast(
             Intent(Action.CLOSE).setPackage(application.packageName).putExtra(Action.EXTRA_AUTOMATED, !byUser),

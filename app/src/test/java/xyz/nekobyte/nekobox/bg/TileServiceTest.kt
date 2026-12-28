@@ -23,6 +23,19 @@ class TileServiceTest {
     }
 
     @Test
+    fun protectionRetryKeepsItsConnectTapAcrossBindingAndUnlock() {
+        val retry = tileLook(State.Connecting, localProtection = true)
+        assertEquals(TileLook(R.drawable.ic_service_busy, Tile.STATE_INACTIVE, R.string.connecting), retry)
+        val tap = requireNotNull(profileTileTap(retry.tileState, localProtection = true))
+        assertTrue(tap.matches(DnsMode.PROFILE, State.Connecting, true))
+        assertTrue(tap.matches(DnsMode.PROFILE, State.Connected, true))
+        assertFalse(tap.matches(DnsMode.PROFILE, State.Connected, false))
+        assertFalse(tap.matches(DnsMode.PROFILE, State.Stopped, false))
+        val oldDisconnect = requireNotNull(profileTileTap(Tile.STATE_ACTIVE, localProtection = true))
+        assertFalse(oldDisconnect.matches(DnsMode.PROFILE, State.Connecting, true))
+    }
+
+    @Test
     fun waitingForUnlockOrBindingCannotReverseATap() {
         val resume = TileTap(DnsMode.PROFILE, State.Connected, localProtection = true)
         assertTrue(resume.matches(DnsMode.PROFILE, State.Connected, true))

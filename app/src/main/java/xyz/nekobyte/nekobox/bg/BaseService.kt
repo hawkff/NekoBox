@@ -234,6 +234,9 @@ class BaseService {
         // but only on the way to running again. Main thread only.
         var restarting = false
 
+        // Main thread. null: no handoff, -1: Connect, positive: the latest explicit pick.
+        var resumeTarget: Long? = null
+
         // Held, one at a time, by whoever counts traffic, stores the totals of profiles or clears them: a round of
         // the TrafficLooper, its last store, the one at shutdown and a clear. So a total is never stored from what
         // was counted before a clear.
@@ -539,7 +542,8 @@ class BaseService {
 
         fun stateChanged(s: State, msg: String?) = launch {
             val profileName = profileName
-            broadcast { it.stateChanged(s.ordinal, profileName, msg) }
+            val protection = localProtection
+            broadcast { it.stateChanged(s.ordinal, profileName, msg, protection) }
         }
 
         override fun tailcatStates(): String = tailcatStatesJson(data?.tailcatInert.orEmpty())
@@ -716,18 +720,33 @@ class BaseService {
         // Only explicit user actions enter or leave automatic protection. Neither a reload, a
         // failed start nor a stop for maintenance may turn a profile into a direct connection.
         fun switchProtection(intent: Intent) {
+            if (this !is VpnService || data.revoked) return
             val resume = intent.action == ACTION_RESUME_PROFILE
-            if (!data.state.canStop || data.revoked || data.dns.local != resume) return
-            if (resume && (!DnsSettings.protectingLocally || this !is VpnService)) return
+            val requested = intent.getLongExtra(Action.EXTRA_PROFILE_ID, -1L)
+            if (resume && requested > 0L) {
+                // A second pick can arrive on either side of the successor taking its snapshot.
+                if (data.resumeTarget != null && (data.state == State.Stopping || data.restarting)) {
+                    if (data.stopGate.pendingRestart) data.resumeTarget = requested
+                    return
+                }
+                if (!data.dns.local && data.state.canStop) {
+                    reload(requested)
+                    return
+                }
+            }
+            if (!data.state.canStop || data.dns.local != resume) return
+            if (resume) {
+                if (!DnsSettings.protectingLocally) return
+                data.resumeTarget = requested
+            }
             val generation = data.stopGate.captureGeneration()
             runOnDefaultDispatcher {
-                val id = try {
+                val usable = try {
                     DataStore.configurationStore.refreshSuspend()
-                    if (resume) {
-                        ProfileDatabase.proxyDao.getById(DataStore.selectedProxy)?.takeIf { it.isSelectable() && it.canBuild() }?.id
-                    } else {
-                        null
-                    }
+                    !resume || ProfileDatabase.proxyDao.getById(requested.takeIf { it > 0L } ?: DataStore.selectedProxy)
+                        ?.let { it.isSelectable() && it.canBuild() } == true
+                } catch (e: CancellationException) {
+                    throw e
                 } catch (_: Exception) {
                     onMainDispatcher { Toast.makeText(app, R.string.dns_service_invalid, Toast.LENGTH_LONG).show() }
                     return@runOnDefaultDispatcher
@@ -735,14 +754,16 @@ class BaseService {
                 onMainDispatcher {
                     if (data.stopGate.isStale(generation) || !data.state.canStop || data.revoked) return@onMainDispatcher
                     if (resume) {
-                        if (id == null) {
+                        if (data.resumeTarget != requested) return@onMainDispatcher
+                        if (!usable) {
+                            data.resumeTarget = null
                             Toast.makeText(app, R.string.profile_empty, Toast.LENGTH_LONG).show()
                         } else {
                             teardown(restart = true, target = DnsMode.PROFILE)
                         }
                         return@onMainDispatcher
                     }
-                    val protect = this@Interface is VpnService && DnsSettings.keepProtection
+                    val protect = DnsSettings.keepProtection
                     if (protect && (DnsSettings.selectedMode != DnsMode.PROFILE || !permitsMode(DnsMode.FULL_LOCAL, false))) {
                         Toast.makeText(app, R.string.dns_service_invalid, Toast.LENGTH_LONG).show()
                         return@onMainDispatcher
@@ -801,12 +822,13 @@ class BaseService {
             val hold = this is VpnService && !data.revoked && when (data.dns.mode) {
                 DnsMode.DNS_ONLY -> (restart || msg != null) && acceptsMode(DnsMode.DNS_ONLY)
                 DnsMode.FULL_LOCAL -> (restart && conn != null) || ((DataStore.killSwitch || DnsSettings.protectingLocally) && (restart || msg != null))
-                DnsMode.PROFILE -> target == DnsMode.FULL_LOCAL || (DataStore.killSwitch && (restart || msg != null))
+                DnsMode.PROFILE -> target == DnsMode.FULL_LOCAL || (restart && conn != null && DnsSettings.keepProtection) || (DataStore.killSwitch && (restart || msg != null))
             }
             // A teardown already in progress merges this request (explicit stop cancels a
             // pending restart and releases the hold, so that teardown ends stopped rather than
             // blocking; see ServiceStopGate.onStopRequested) and we must return.
             if (data.stopGate.onStopRequested(restart, hold, data.state == State.Stopping)) return
+            if (target != DnsMode.PROFILE) data.resumeTarget = null
             // Job.cancel() is the member; the wildcard import also brings the extension into scope.
             //noinspection MemberExtensionConflict
             data.retryJob?.cancel()
@@ -870,6 +892,7 @@ class BaseService {
                 if (!data.dns.local) runOnDefaultDispatcher { pruneTailscaleState() }
                 if (this@Interface is VpnService) {
                     if (!data.restarting) {
+                        data.resumeTarget = null
                         DnsSettings.protectingLocally = false
                     } else if (target != null) {
                         data.dns.mode = target
@@ -989,7 +1012,8 @@ class BaseService {
         fun refusesStart(intent: Intent?): Boolean {
             val mode = intent.requestedDnsMode()
             if (data.state == State.Stopped) {
-                if (data.restarting && (data.dns.local || intent?.action == ACTION_RESUME_PROFILE) &&
+                if (data.restarting && (intent?.action == ACTION_RESUME_PROFILE) != (data.resumeTarget != null)) return true
+                if (data.restarting && (data.dns.local || data.resumeTarget != null) &&
                     (mode != data.dns.mode || intent == null || data.stopGate.isStale(intent.getLongExtra(EXTRA_DNS_RESTART, -1L)))
                 ) {
                     return true
@@ -1046,6 +1070,8 @@ class BaseService {
             val ipcProfileId = intent?.getLongExtra(Action.EXTRA_PROFILE_ID, -1L) ?: -1L
             val mode = checkNotNull(intent.requestedDnsMode())
             data.dns.mode = mode
+            val resumeTarget = data.resumeTarget
+            data.resumeTarget = null
             val attempt = ConnectionAttempt()
             this as Context
             // This start ends the gap of a restart, if there was one.
@@ -1092,8 +1118,9 @@ class BaseService {
                         ipcProfileId == 0L -> selectProfile(0L)
                         ipcProfileId > 0L && namedProfile(ipcProfileId, ProfileDatabase.proxyDao.getById(ipcProfileId)) == NamedProfile.SELECT -> selectProfile(ipcProfileId)
                     }
-                    val proxy = ProfileDatabase.proxyDao.getById(DataStore.selectedProxy)?.takeIf {
-                        intent?.action != ACTION_RESUME_PROFILE || (it.isSelectable() && it.canBuild())
+                    val profileId = resumeTarget?.takeIf { it > 0L } ?: DataStore.selectedProxy
+                    val proxy = ProfileDatabase.proxyDao.getById(profileId)?.takeIf {
+                        resumeTarget == null || (it.isSelectable() && it.canBuild())
                     }?.let {
                         ProxyInstance(it, this@Interface)
                     }

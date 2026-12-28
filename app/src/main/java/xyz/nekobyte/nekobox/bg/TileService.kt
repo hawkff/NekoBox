@@ -26,7 +26,7 @@ internal data class TileLook(val icon: Int, val tileState: Int, val subtitle: In
  * runs in the service's process, so a state it did not expect must not throw.
  */
 internal fun tileLook(state: BaseService.State, localProtection: Boolean = false) = when (state) {
-    BaseService.State.Connecting -> TileLook(R.drawable.ic_service_busy, Tile.STATE_ACTIVE, R.string.connecting)
+    BaseService.State.Connecting -> TileLook(R.drawable.ic_service_busy, if (localProtection) Tile.STATE_INACTIVE else Tile.STATE_ACTIVE, R.string.connecting)
 
     BaseService.State.Connected -> if (localProtection) {
         TileLook(R.drawable.ic_service_idle, Tile.STATE_INACTIVE, R.string.dns_protection_active)
@@ -45,6 +45,13 @@ internal class TileTap(val mode: DnsMode, val state: BaseService.State, val loca
         if (this.mode != mode || this.localProtection != localProtection) return false
         return this.state == state || (this.state.canStop && state.canStop)
     }
+}
+
+// Before binding, the host still knows the last toggle direction. Only profile taps may wait for a binder.
+internal fun profileTileTap(tileState: Int?, localProtection: Boolean) = when (tileState) {
+    Tile.STATE_ACTIVE -> TileTap(DnsMode.PROFILE, BaseService.State.Connected, false)
+    Tile.STATE_INACTIVE -> TileTap(DnsMode.PROFILE, if (localProtection) BaseService.State.Connected else BaseService.State.Stopped, localProtection)
+    else -> null
 }
 
 class TileService :
@@ -83,18 +90,7 @@ class TileService :
     }
 
     override fun onClick() {
-        // Before binding, the host still knows the last toggle direction. Only profile taps may wait for a binder.
-        val tap = shown ?: when (qsTile?.state) {
-            Tile.STATE_ACTIVE -> TileTap(DnsMode.PROFILE, BaseService.State.Connected, false)
-
-            Tile.STATE_INACTIVE -> if (DnsSettings.protectingLocally) {
-                TileTap(DnsMode.PROFILE, BaseService.State.Connected, true)
-            } else {
-                TileTap(DnsMode.PROFILE, BaseService.State.Stopped, false)
-            }
-
-            else -> null
-        }
+        val tap = shown ?: profileTileTap(qsTile?.state, DnsSettings.protectingLocally)
         val service = connection.service
         val click = Runnable {
             when {
@@ -119,14 +115,15 @@ class TileService :
             } else {
                 look.subtitle?.let(::getString) ?: profileName
             }
+            val resume = localProtection && serviceState.canStop
             if (Build.VERSION.SDK_INT >= 29) {
                 label = getString(R.string.app_name)
                 subtitle = subtitleText
             } else {
                 // Without a subtitle the label names the profile while connected.
-                label = if (serviceState == BaseService.State.Connected || mode != DnsMode.PROFILE) subtitleText ?: getString(R.string.app_name) else getString(R.string.app_name)
+                label = if (serviceState.connected || resume || mode != DnsMode.PROFILE) subtitleText ?: getString(R.string.app_name) else getString(R.string.app_name)
             }
-            contentDescription = if (localProtection && serviceState.connected) {
+            contentDescription = if (resume) {
                 val action = "${getString(R.string.app_name)} · ${getString(R.string.connect)}"
                 if (Build.VERSION.SDK_INT >= 30) action else "$action · $subtitleText"
             } else {

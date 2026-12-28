@@ -36,6 +36,7 @@ import xyz.nekobyte.nekobox.database.ProfileDatabase
 import xyz.nekobyte.nekobox.database.ProfileManager
 import xyz.nekobyte.nekobox.database.ProxyEntity
 import xyz.nekobyte.nekobox.database.ProxyGroup
+import xyz.nekobyte.nekobox.dns.DnsEndpoint
 import xyz.nekobyte.nekobox.dns.DnsMode
 import xyz.nekobyte.nekobox.dns.DnsSettings
 import xyz.nekobyte.nekobox.fmt.ConfigBuilderTestEnv
@@ -158,6 +159,36 @@ class ConnectWidgetsTest {
         for ((view, tap) in taps) {
             tap.onClick(view)
             assertEquals(ConnectWidgetActivity.ACTION_TAP + State.Connected.name, shadowOf(context).nextStartedActivity.action)
+        }
+    }
+
+    @Test
+    fun vpnOrbAnnouncesDisconnectServerOnlyWhileKeepProtectionIsEnabled() = runBlocking {
+        DataStore.serviceMode = Key.MODE_VPN
+        DnsSettings.endpoint = DnsEndpoint("https://dns.quad9.net/dns-query", "9.9.9.9")
+        ConnectWidgets.askService = { answer(State.Connected, 17L) }
+        val id = place()
+        fun assertAction(action: Int) {
+            val expected = context.getString(R.string.widget_orb_description, context.getString(action), text(id, R.id.widget_state), "Tokyo 004")
+            assertEquals(expected, manager.getViewFor(id).findViewById<View>(R.id.widget_orb).contentDescription.toString())
+        }
+        assertAction(R.string.stop)
+        DataStore.configurationStore.registerChangeListener(ConnectWidgets)
+        try {
+            DnsSettings.setKeepProtection(true)
+            drawn()
+            assertAction(R.string.dns_protection_disconnect)
+            DataStore.serviceMode = Key.MODE_PROXY
+            drawn()
+            assertAction(R.string.stop)
+            DataStore.serviceMode = Key.MODE_VPN
+            drawn()
+            assertAction(R.string.dns_protection_disconnect)
+            DnsSettings.setKeepProtection(false)
+            drawn()
+            assertAction(R.string.stop)
+        } finally {
+            DataStore.configurationStore.unregisterChangeListener(ConnectWidgets)
         }
     }
 
@@ -448,6 +479,44 @@ class ConnectWidgetsTest {
         assertEquals(null, late.state)
         assertEquals(WidgetAction.OPEN_APP, widgetAction(late.state, -1L, false, 1L, true, false))
         assertEquals(WidgetAction.OPEN_APP, widgetAction(late.state, 2L, true, 1L, true, false))
+    }
+
+    @Test
+    fun aColdWidgetStartIgnoresProtectionLeftByAnOldBinding() = ConfigBuilderTestEnv.io {
+        DataStore.serviceMode = Key.MODE_VPN
+        val previous = DnsSettings.protectingLocally
+        try {
+            DnsSettings.protectingLocally = true
+            val stopped = TapState(State.Stopped)
+            runBlocking {
+                assertEquals(WidgetAction.START, widgetProfileAction(-1L, stopped) { error("Unexpected query") })
+                assertEquals(WidgetAction.SELECT_AND_START, widgetProfileAction(17L, stopped) { stopped })
+            }
+        } finally {
+            DnsSettings.protectingLocally = previous
+        }
+    }
+
+    @Test
+    fun aChipOnlyCommitsItsPickIfTheServiceSnapshotStillMatches() = ConfigBuilderTestEnv.io {
+        DataStore.serviceMode = Key.MODE_VPN
+        profile(18, "Osaka 005")
+        val protection = TapState(State.Connected, localProtection = true, service = service)
+        runBlocking {
+            for (changed in listOf(
+                protection.copy(localProtection = false),
+                protection.copy(state = State.Stopping),
+                protection.copy(runningProfileId = 19L),
+                protection.copy(service = ComponentName(service.packageName, "Other")),
+                TapState(null),
+            )) {
+                assertEquals(WidgetAction.REDRAW, widgetProfileAction(18L, protection) { changed })
+                assertEquals(17L, DataStore.selectedProxy)
+            }
+            assertEquals(WidgetAction.RESUME, widgetProfileAction(-1L, protection) { error("An orb tap needs no second service query") })
+            assertEquals(WidgetAction.RESUME, widgetProfileAction(18L, protection) { protection.copy() })
+            assertEquals(18L, DataStore.selectedProxy)
+        }
     }
 
     @Test

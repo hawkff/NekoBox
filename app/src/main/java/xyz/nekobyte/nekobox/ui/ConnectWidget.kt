@@ -109,6 +109,8 @@ internal object ConnectWidgets : OnPreferenceDataStoreChangeListener {
     // What the widgets show follows these settings.
     private val keys = setOf(
         DnsSettings.MODE,
+        DnsSettings.KEEP_PROTECTION,
+        Key.SERVICE_MODE,
         Key.PROFILE_ID,
         Key.FAVORITE_PROFILES,
         Key.RECENTS,
@@ -134,8 +136,15 @@ internal object ConnectWidgets : OnPreferenceDataStoreChangeListener {
     )
 
     /** Asks [service], started, without starting it; null when it does not answer in time. */
-    suspend fun ask(app: Context, service: ComponentName) = NekoBoxConnection.ask(app, service) {
-        ServiceAnswer(service, BaseService.State.entries.getOrNull(it.state) ?: BaseService.State.Idle, it.runningProfileId, it.latestSpeed, it.dnsListRevision != null, it.localProtection)
+    suspend fun ask(app: Context, service: ComponentName, forRender: Boolean) = NekoBoxConnection.ask(app, service) {
+        ServiceAnswer(
+            service,
+            BaseService.State.entries.getOrNull(it.state) ?: BaseService.State.Idle,
+            it.runningProfileId,
+            if (forRender) it.latestSpeed else null,
+            filtered = forRender && it.dnsListRevision != null,
+            localProtection = it.localProtection,
+        )
     }
 
     /**
@@ -145,7 +154,7 @@ internal object ConnectWidgets : OnPreferenceDataStoreChangeListener {
     @VisibleForTesting
     internal var askService: suspend (Context) -> ServiceAnswer? = { app ->
         val started = NekoBoxConnection.startedServices()
-        started.firstNotNullOfOrNull { ask(app, it) } ?: started.firstOrNull()?.let { ServiceAnswer(it, null, -1L, null) }
+        started.firstNotNullOfOrNull { ask(app, it, forRender = true) } ?: started.firstOrNull()?.let { ServiceAnswer(it, null, -1L, null) }
     }
 
     // The last answer a drawing got from a running service. A service that does not answer in time is drawn as it last
@@ -306,7 +315,7 @@ internal object ConnectWidgets : OnPreferenceDataStoreChangeListener {
     internal var widgetIds: (Context) -> IntArray = { ids(it) }
 
     override fun onPreferenceDataStoreChanged(store: RoomPreferenceDataStore, key: String) {
-        if (key in keys) refresh(NekoBox.application)
+        if (key in keys) refresh(shownIn ?: NekoBox.application)
     }
 
     /** From the service's process: has the app's process draw the widgets again, when any is placed. */
@@ -628,6 +637,13 @@ internal object ConnectWidgets : OnPreferenceDataStoreChangeListener {
         val stateText: String,
     ) {
         private val serverState = if (localProtection && state.canStop) BaseService.State.Stopped else state
+        private val orbAction = app.getString(
+            when {
+                !serverState.canStop -> R.string.connect
+                mode == DnsMode.PROFILE && DataStore.serviceMode == Key.MODE_VPN && DnsSettings.keepProtection -> R.string.dns_protection_disconnect
+                else -> R.string.stop
+            },
+        )
         val orbDay = orb(looks.day, serverState)
         val orbNight = orb(looks.night, serverState)
         val openApp: PendingIntent = NekoBox.configureIntent(app)
@@ -656,7 +672,6 @@ internal object ConnectWidgets : OnPreferenceDataStoreChangeListener {
             val views = RemoteViews(app.packageName, if (spec.orbOnly) R.layout.widget_orb_only else R.layout.widget_connect)
             views.setImageViewBitmap(R.id.widget_orb_day, orbDay)
             views.setImageViewBitmap(R.id.widget_orb_night, orbNight)
-            val orbAction = app.getString(if (serverState.canStop) R.string.stop else R.string.connect)
             views.setContentDescription(R.id.widget_orb, app.getString(R.string.widget_orb_description, orbAction, stateText, name))
             views.setOnClickPendingIntent(R.id.widget_orb, toggle)
             views.setOnClickPendingIntent(R.id.widget_root, openApp)

@@ -24,6 +24,8 @@ import org.robolectric.annotation.Config
 import org.robolectric.shadows.ShadowNetwork
 import org.robolectric.shadows.ShadowNetworkCapabilities
 import xyz.nekobyte.nekobox.Key
+import xyz.nekobyte.nekobox.aidl.INekoBoxService
+import xyz.nekobyte.nekobox.bg.BaseService
 import xyz.nekobyte.nekobox.database.DataStore
 import xyz.nekobyte.nekobox.fmt.ConfigBuilderTestEnv
 import xyz.nekobyte.nekobox.ktx.app
@@ -31,6 +33,7 @@ import java.io.File
 import java.io.IOException
 import java.io.InputStream
 import java.io.RandomAccessFile
+import java.lang.reflect.Proxy
 import kotlin.io.encoding.Base64
 
 @RunWith(RobolectricTestRunner::class)
@@ -381,6 +384,44 @@ class DnsSourcesTest {
         assertFalse(permitsListUpdate(vpn, underlying))
         shadowOf(underlying).addCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED)
         assertTrue(permitsListUpdate(vpn, underlying))
+    }
+
+    private fun connectedVpn(profileId: Long, revision: () -> String? = { error("Unexpected filter lookup") }) = Proxy.newProxyInstance(INekoBoxService::class.java.classLoader, arrayOf(INekoBoxService::class.java)) { _, method, _ ->
+        when (method.name) {
+            "getRevoked" -> false
+            "getState" -> BaseService.State.Connected.ordinal
+            "getRunningProfileId" -> profileId
+            "getDnsListRevision" -> revision()
+            else -> error(method.name)
+        }
+    } as INekoBoxService
+
+    @Test
+    fun scheduledRuleSetsFollowTheRunningProfileNotCachedProtection() {
+        DnsSettings.protectingLocally = true
+        try {
+            assertTrue(connectedVpn(47L).permitsScheduledDownload(dnsList = false))
+        } finally {
+            DnsSettings.protectingLocally = false
+        }
+        assertFalse(connectedVpn(-1L).permitsScheduledDownload(dnsList = false))
+    }
+
+    @Test
+    fun coldListWorkerRecognizesALocalFilterWithProfileFilteringOff() {
+        assertFalse(DnsSettings.local)
+        assertFalse(DnsSettings.enabled)
+        val local = connectedVpn(-1L) { "" }
+        assertFalse(local.permitsScheduledDownload(dnsList = true))
+        DnsSettings.endpoint = DnsEndpoint("https://resolver.example", "192.0.2.1")
+        assertTrue(local.permitsScheduledDownload(dnsList = true))
+        assertFalse(connectedVpn(-1L) { null }.permitsScheduledDownload(dnsList = true))
+        val profile = connectedVpn(47L) { "" }
+        assertFalse(profile.permitsScheduledDownload(dnsList = true))
+        DnsSettings.endpoint = null
+        DnsSettings.enabled = true
+        assertTrue(profile.permitsScheduledDownload(dnsList = true))
+        assertFalse(connectedVpn(47L) { null }.permitsScheduledDownload(dnsList = true))
     }
 
     @Test

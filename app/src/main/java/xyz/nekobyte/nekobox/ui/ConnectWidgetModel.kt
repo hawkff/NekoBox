@@ -102,7 +102,7 @@ internal fun widgetTapStale(drawn: BaseService.State?, live: BaseService.State?,
  * What a tap acts on: the service's [state], null when a service was started but did not answer in time, and the
  * profile it runs (-1 none or unknown).
  */
-internal class TapState(val state: BaseService.State?, val runningProfileId: Long = -1L, val localProtection: Boolean = false)
+internal data class TapState(val state: BaseService.State?, val runningProfileId: Long = -1L, val localProtection: Boolean = false, val service: ComponentName? = null)
 
 /**
  * The state for a tap: Stopped when no service was [started], the first answer of those that were, and unknown when
@@ -110,7 +110,7 @@ internal class TapState(val state: BaseService.State?, val runningProfileId: Lon
  */
 internal suspend fun tapState(started: List<ComponentName>, ask: suspend (ComponentName) -> ConnectWidgets.ServiceAnswer?): TapState {
     if (started.isEmpty()) return TapState(BaseService.State.Stopped)
-    for (service in started) ask(service)?.takeIf { it.state != null }?.let { return TapState(it.state, it.runningProfileId, it.localProtection) }
+    for (service in started) ask(service)?.takeIf { it.state != null }?.let { return TapState(it.state, it.runningProfileId, it.localProtection, it.service) }
     return TapState(null)
 }
 

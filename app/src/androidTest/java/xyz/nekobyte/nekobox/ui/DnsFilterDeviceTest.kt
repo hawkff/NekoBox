@@ -46,6 +46,7 @@ import xyz.nekobyte.nekobox.firewall.FirewallPolicy
 import xyz.nekobyte.nekobox.firewall.FirewallSwitch
 import xyz.nekobyte.nekobox.fmt.StandaloneDnsConfig
 import xyz.nekobyte.nekobox.fmt.socks.SOCKSBean
+import xyz.nekobyte.nekobox.net.VpnSocketFactory
 import xyz.nekobyte.nekobox.utils.Telemetry
 import java.io.DataInputStream
 import java.io.DataOutputStream
@@ -85,7 +86,7 @@ class DnsFilterDeviceTest {
         packet.data.copyOf(packet.length)
     }
 
-    private fun tcp(server: String) = Socket().use { socket ->
+    private fun tcp(server: String, connection: Socket = Socket()) = connection.use { socket ->
         socket.soTimeout = 4000
         socket.connect(InetSocketAddress(server, 53), 4000)
         DataOutputStream(socket.getOutputStream()).apply {
@@ -269,6 +270,8 @@ class DnsFilterDeviceTest {
                 await("filtered profile") { DataStore.serviceState.connected && binder.runningProfileId == profiles.first() }
                 await("VPN as the default network") { runBlocking { NetworkAutomation.ownVpnCarriesThisApp() } }
                 val vpn = checkNotNull(NekoBox.connectivity.activeNetwork)
+                val guarded = VpnSocketFactory(profileOnly = true) { vpn }
+                assertBlocked(tcp(VpnService.PRIVATE_VLAN4_ROUTER, guarded.createSocket()))
                 assertBlocked(udp(VpnService.PRIVATE_VLAN4_ROUTER))
                 fun local() {
                     toggle()
@@ -276,6 +279,7 @@ class DnsFilterDeviceTest {
                     assertEquals(-1L, binder.runningProfileId)
                     assertEquals(DnsMode.PROFILE, DnsSettings.selectedMode)
                     assertFalse(Telemetry.tunnelUp())
+                    assertTrue(runCatching { guarded.checkedNetwork() }.isFailure)
                     assertBlocked(udp(StandaloneDnsConfig.SERVER4))
                     assertEquals(vpn, NekoBox.connectivity.activeNetwork)
                 }
@@ -301,11 +305,15 @@ class DnsFilterDeviceTest {
                 local()
                 DnsSettings.enabled = false
                 runBlocking { DataStore.configurationStore.awaitWrites() }
-                DataStore.selectedProxy = profiles.last()
-                NekoBox.resumeSelectedProfile()
+                // The saved pick alone must not replace the target of an explicit connection request.
+                NekoBox.resumeSelectedProfile(profiles.last())
                 await("other profile") { DataStore.serviceState.connected && !DnsSettings.protectingLocally && binder.runningProfileId == profiles.last() }
+                assertEquals(profiles.first(), DataStore.selectedProxy)
                 assertEquals(null, binder.dnsListRevision)
                 assertEquals(vpn, NekoBox.connectivity.activeNetwork)
+                // A pick dispatched late, after the handoff, switches the running server.
+                NekoBox.resumeSelectedProfile(profiles.first())
+                await("late pick") { DataStore.serviceState.connected && binder.runningProfileId == profiles.first() }
                 local()
                 assertFalse(DnsSettings.enabled)
                 NekoBox.stopService()
