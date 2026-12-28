@@ -113,7 +113,16 @@ Example profile creation body, with `groupId` replaced by that result:
 }
 ```
 
-`profiles.update` patches `configuration`; it does not replace the profile's identity or counters. `profiles.import` accepts share-link text and imports into a basic group. If a restore deletes the group, or changes its type, before the profiles are written, the import returns `not_found` or `conflict` and adds nothing. `profiles.clone` also requires a basic target group. Reorder commands require a complete, duplicate-free list of the current IDs.
+`profiles.update` patches `configuration`; it does not replace the profile's
+identity or counters. `profiles.import` accepts share-link text and imports
+into a basic group. A partial import can include a `reasons` array of
+messages explaining why some links failed. If no link imports, the error
+includes the first available reason. Messages omit link values.
+
+If a restore deletes the group or changes its type before the profiles are
+written, the import returns `not_found` or `conflict` and adds nothing.
+`profiles.clone` also requires a basic target group. Reorder commands
+require a complete, duplicate-free list of the current IDs.
 
 To create a subscription, supply a `subscription` object to `groups.create`. Use `subscriptions.describe` for its field types. Provider metadata is read-only; the writable fields cover the URL, approved backup URLs, response format, filtering, DNS resolution, automatic updates, User-Agent and device-ID transmission. `subscriptions.update` runs without app dialogs. A warning that needs approval returns `confirmation_required`; `confirm: true` authorizes the update warnings.
 
@@ -144,6 +153,11 @@ Requests for a `closed` or `error` session fail with `session_closed`. If the se
 
 ### Settings, routing and screens
 
+Set `proxyEngine` to `sing-box` (default), `auto`, `xray` (prefer Xray) or
+`xray-only`. The strict mode covers VLESS, VMess and Trojan. The same field
+on one of those profiles overrides the app setting. An empty profile value
+inherits the app setting.
+
 `settings.describe` lists writable settings with their storage types and choices. Several numeric preference values, including ports and enum selections, use strings because the existing preference store does. `settings.set` accepts a `values` object and validates the whole patch before writing. Internal state and plugin approval keys are not generic writable settings.
 
 Split tunneling is three settings: `proxyApps` turns it on or off, `bypassMode` true leaves the listed apps out of the VPN and false sends only them through it, and `individual` lists the package names, one per line. `apps.list` names the installed packages. `ui.navigate` to `apps` opens the Split tunneling screen without turning split tunneling on.
@@ -170,7 +184,8 @@ navigation never opens a browser.
 
 `backup.inspect` validates backup sections without writing. It and
 `backup.restore` accept versions 2, 3 and 5 as integers. Exports use version
-5 for advanced selection policies. Other exports use version 3 for Tailcat
+5 for advanced selection policies, profile engine overrides, custom gRPC
+settings or the Xray-only default. Other exports use version 3 for Tailcat
 profiles and version 2 otherwise. Older apps refuse backups with
 settings they cannot enforce. Version 4 is the encrypted envelope. Restore
 it in the app: the API takes no passwords and returns

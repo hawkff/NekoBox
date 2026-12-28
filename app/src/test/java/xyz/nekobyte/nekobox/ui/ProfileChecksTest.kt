@@ -28,6 +28,7 @@ import xyz.nekobyte.nekobox.fmt.socks.SOCKSBean
 import xyz.nekobyte.nekobox.fmt.wireguard.WireGuardBean
 import xyz.nekobyte.nekobox.ktx.app
 import xyz.nekobyte.nekobox.proxy.config.ConfigBean
+import xyz.nekobyte.nekobox.proxy.config.ProtocolTemplate
 import java.util.Base64
 
 @RunWith(RobolectricTestRunner::class)
@@ -90,6 +91,19 @@ class ProfileChecksTest {
             profile.configBean!!.config = """{"type":"$type"}"""
             assertEquals(type, type == "socks", profile.canCheckProfile())
         }
+    }
+
+    @Test
+    fun aNativeXrayProfileUsesItsOwnCheckPath() {
+        val profile = save(
+            ConfigBean().apply {
+                type = 2
+                config = ProtocolTemplate.XRAY_VLESS.json
+            },
+        )
+        assertTrue(profile.canCheckProfile())
+        val config = ConfigBuilderTestEnv.io { ProfileTestResult(profile).prepareUrlTest() }
+        assertNotNull(config.profileCheckTag(profile.id))
     }
 
     @Test

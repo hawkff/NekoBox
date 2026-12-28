@@ -6,10 +6,12 @@
         app:title="@string/profile_name"
         app:useSimpleSummaryProvider="true" />
 
-    <SwitchPreference
+    <ChoicePreference
+        app:entries="@array/config_kinds"
+        app:entryValues="@array/int_array_3"
         app:icon="@drawable/ic_import_contacts"
-        app:key="isOutboundOnly"
-        app:title="@string/is_outbound_only" />
+        app:key="configKind"
+        app:title="@string/config_kind" />
 
     <EditConfigPreference
         app:icon="@drawable/ic_layers"

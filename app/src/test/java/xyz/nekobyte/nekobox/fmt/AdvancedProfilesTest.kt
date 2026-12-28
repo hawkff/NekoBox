@@ -11,6 +11,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import xyz.nekobyte.nekobox.database.DataStore
 import xyz.nekobyte.nekobox.database.ProfileDatabase
 import xyz.nekobyte.nekobox.database.ProxyEntity
 import xyz.nekobyte.nekobox.database.ProxyGroup
@@ -18,6 +19,7 @@ import xyz.nekobyte.nekobox.database.RuleEntity
 import xyz.nekobyte.nekobox.fmt.socks.SOCKSBean
 import xyz.nekobyte.nekobox.ktx.applyDefaultValues
 import xyz.nekobyte.nekobox.proxy.config.ConfigBean
+import xyz.nekobyte.nekobox.proxy.config.ProtocolTemplate
 import xyz.nekobyte.nekobox.ui.ServerCountries
 import java.io.File
 
@@ -26,6 +28,50 @@ import java.io.File
 class AdvancedProfilesTest {
     @Before
     fun prepare() = ConfigBuilderTestEnv.reset()
+
+    private fun profile(example: ProtocolTemplate) = ProxyEntity().putBean(
+        ConfigBean().applyDefaultValues().apply {
+            name = example.title
+            type = example.kind
+            config = example.json
+        },
+    )
+
+    @Test
+    fun clientsAreRoutedByTagAndCannotAddPreferredRoutes() = ConfigBuilderTestEnv.io {
+        for (example in ProtocolTemplate.entries) {
+            val node = profile(example)
+            val generated = buildConfig(node)
+            val root = JSONObject(generated.config)
+            val tag = root.getJSONObject("route").getString("final")
+            val endpoint = example.singBoxType in tunnelEndpointTypes
+            val array = root.getJSONArray(if (endpoint) "endpoints" else "outbounds")
+            val actual = (0 until array.length()).map(array::getJSONObject).single { it.getString("tag") == tag }
+            assertEquals(example.singBoxType ?: "xray-vless", actual.getString("type"))
+            assertEquals("dns-direct", actual.getJSONObject("domain_resolver").getString("server"))
+            assertFalse(root.getJSONObject("route").toString().contains("preferred_by"))
+            assertEquals(tag, generated.profileTagMap[node.id])
+            if (example.kind == 2 || example == ProtocolTemplate.TRUSTTUNNEL) {
+                File("build/generated-core-configs/custom").apply { mkdirs() }.resolve("${example.name}.json").writeText(generated.config)
+            }
+        }
+    }
+
+    @Test
+    fun rejectsUnsafeTunnelSettingsAndMixedXrayPolicies() {
+        for (example in ProtocolTemplate.entries.filter { it.kind == 1 }) {
+            val raw = JSONObject(example.json)
+            assertFalse(validTunnelProfile(raw.put("system", true).toString()))
+            raw.remove("system")
+            assertFalse(validTunnelProfile(raw.put("detour", "direct").toString()))
+        }
+        val node = profile(ProtocolTemplate.XRAY_VLESS)
+        DataStore.globalCustomConfig = """{"route":{"final":"direct"}}"""
+        assertThrows(IllegalArgumentException::class.java) { ConfigBuilderTestEnv.io { buildConfig(node) } }
+        DataStore.globalCustomConfig = ""
+        node.configBean!!.config = JSONObject().put("routing", JSONObject()).put("outbounds", org.json.JSONArray().put(JSONObject(node.configBean!!.config!!))).toString()
+        assertThrows(IllegalArgumentException::class.java) { ConfigBuilderTestEnv.io { buildConfig(node) } }
+    }
 
     @Test
     fun priorityAndBalanceApplyOnlyToTheRunningGroup() = ConfigBuilderTestEnv.io {

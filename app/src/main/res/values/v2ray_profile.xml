@@ -1,0 +1,6 @@
+<resources>
+    <string name="proxy_engine_inherit">Use app setting</string>
+    <string name="grpc_authority">gRPC authority</string>
+    <string name="grpc_multi_mode">gRPC multi mode</string>
+    <string name="grpc_engine_hint">A custom authority or multi mode requires Xray.</string>
+</resources>

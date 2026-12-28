@@ -2,6 +2,7 @@ package xyz.nekobyte.nekobox.fmt.v2ray
 
 import com.esotericsoftware.kryo.io.ByteBufferInput
 import com.esotericsoftware.kryo.io.ByteBufferOutput
+import xyz.nekobyte.nekobox.fmt.AbstractBean
 import xyz.nekobyte.nekobox.fmt.MuxBean
 import xyz.nekobyte.nekobox.fmt.trojan.TrojanBean
 import java.util.Locale
@@ -18,6 +19,10 @@ abstract class StandardV2RayBean : MuxBean() {
     @JvmField var host: String? = null
 
     @JvmField var path: String? = null
+
+    @JvmField var grpcAuthority: String? = null
+
+    @JvmField var grpcMultiMode: Boolean? = null
 
     @JvmField var security: String? = null
 
@@ -71,6 +76,9 @@ abstract class StandardV2RayBean : MuxBean() {
     // Split the TLS ClientHello into TCP segments, REALITY's too, whatever the global setting says.
     @JvmField var tlsFragment: Boolean? = null
 
+    // A local choice for VMess, VLESS and Trojan. Empty follows the app setting.
+    @JvmField var proxyEngine: String? = null
+
     override fun initializeDefaultValues() {
         super.initializeDefaultValues()
         uuid = uuid?.takeIf { it.isNotBlank() } ?: ""
@@ -81,6 +89,8 @@ abstract class StandardV2RayBean : MuxBean() {
         type = type!!.lowercase(Locale.getDefault())
         host = host?.takeIf { it.isNotBlank() } ?: ""
         path = path?.takeIf { it.isNotBlank() } ?: ""
+        grpcAuthority = grpcAuthority?.takeIf { it.isNotBlank() } ?: ""
+        grpcMultiMode = grpcMultiMode ?: false
         security = security?.takeIf { it.isNotBlank() } ?: if (this is TrojanBean) "tls" else "none"
         sni = sni?.takeIf { it.isNotBlank() } ?: ""
         alpn = alpn?.takeIf { it.isNotBlank() } ?: ""
@@ -102,12 +112,22 @@ abstract class StandardV2RayBean : MuxBean() {
         headerType = headerType?.takeIf { it.isNotBlank() } ?: "none"
         kcpLegacy = kcpLegacy ?: false
         tlsFragment = tlsFragment ?: false
+        proxyEngine = proxyEngine?.takeIf { it.isNotBlank() && (this is VMessBean || this is TrojanBean) } ?: ""
     }
 
+    override fun keepLocalSettings(from: AbstractBean) {
+        if (from is StandardV2RayBean && from.javaClass == javaClass) proxyEngine = from.proxyEngine.orEmpty()
+    }
+
+    abstract override fun clone(): StandardV2RayBean
+
+    override fun forSharing() = if (proxyEngine.isNullOrEmpty()) this else clone().apply { proxyEngine = "" }
+
     override fun serialize(output: ByteBufferOutput) {
-        // Version 11 only for the legacy mKCP flag, 12 only for TLS fragmentation and 13 only for
-        // certificate pins or names, so other stored profiles keep their bytes.
+        // Use the oldest version that carries all the settings, so unchanged profiles keep their bytes.
         val version = when {
+            !proxyEngine.isNullOrBlank() -> 14
+            type == "grpc" && (!grpcAuthority.isNullOrBlank() || grpcMultiMode == true) -> 14
             !pinnedPeerCertSha256.isNullOrBlank() || !verifyPeerCertByName.isNullOrBlank() -> 13
             tlsFragment == true -> 12
             type == "kcp" && kcpLegacy == true -> 11
@@ -133,7 +153,13 @@ abstract class StandardV2RayBean : MuxBean() {
                 output.writeString(path)
             }
 
-            "grpc" -> output.writeString(path)
+            "grpc" -> {
+                output.writeString(path)
+                if (version >= 14) {
+                    output.writeString(grpcAuthority)
+                    output.writeBoolean(grpcMultiMode == true)
+                }
+            }
 
             "xhttp" -> {
                 output.writeString(host)
@@ -170,6 +196,7 @@ abstract class StandardV2RayBean : MuxBean() {
             output.writeString(pinnedPeerCertSha256)
             output.writeString(verifyPeerCertByName)
         }
+        if (version >= 14) output.writeString(proxyEngine)
     }
 
     override fun deserialize(input: ByteBufferInput) {
@@ -198,6 +225,10 @@ abstract class StandardV2RayBean : MuxBean() {
                 if (version < 4) {
                     input.readString()
                     input.readString()
+                }
+                if (version >= 14) {
+                    grpcAuthority = input.readString()
+                    grpcMultiMode = input.readBoolean()
                 }
             }
 
@@ -259,6 +290,7 @@ abstract class StandardV2RayBean : MuxBean() {
             pinnedPeerCertSha256 = input.readString()
             verifyPeerCertByName = input.readString()
         }
+        proxyEngine = if (version >= 14) input.readString() else ""
     }
 
     val isVLESS: Boolean get() = this is VMessBean && alterId == -1

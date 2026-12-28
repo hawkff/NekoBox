@@ -1,0 +1,11 @@
+<resources>
+    <string name="xray_mask_unsupported">NekoBox не поддерживает этот тип маски Xray FinalMask.</string>
+    <string name="xray_mask_incompatible">Эта маска Xray FinalMask несовместима с выбранным транспортом или режимом потока.</string>
+    <string name="xray_mask_unsafe">В Xray FinalMask нельзя использовать скрипты, хуки или файлы.</string>
+    <string name="xray_mask_header_type">Для каждого заголовка FinalMask используйте печатные символы ASCII (str), пары шестнадцатеричных цифр (hex) или стандартный Base64 с дополнением (base64).</string>
+    <string name="xray_mask_header_structure">Для FinalMask нужен один фиксированный заголовок в каждом направлении. Для UDP доступен только режим prefix.</string>
+    <string name="xray_mask_header_size">После декодирования размер каждого заголовка FinalMask должен быть от 1 до 64 байт.</string>
+    <string name="xray_mask_settings">Неверные настройки Xray FinalMask. Проверьте параметры и используйте только одну маску на соединение.</string>
+    <string name="xray_mask_budget">При фрагментации FinalMask за одну запись допускается до 4096 частей и суммарная задержка до 5 секунд.</string>
+    <string name="xray_mask_link">Импортируйте исходящее подключение Xray в формате JSON. Ссылка не сохранит эти настройки FinalMask.</string>
+</resources>

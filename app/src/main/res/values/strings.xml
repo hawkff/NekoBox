@@ -1334,6 +1334,16 @@
     <string name="night_mode_battery">Dark with Battery Saver</string>
     <string name="service_mode_vpn_summary">Apps go through the tunnel unless Split tunneling leaves them out</string>
     <string name="service_mode_proxy_summary">Only apps set to use the proxy port. No VPN</string>
+    <string name="proxy_engine">Proxy engine</string>
+    <string name="proxy_engine_sing_box_summary">Use sing-box unless the profile specifies another engine.</string>
+    <string name="proxy_engine_automatic">Automatic</string>
+    <string name="proxy_engine_automatic_summary">Use Xray for compatible Vision, REALITY, VLESS Encryption, XHTTP and gRPC profiles. Use sing-box otherwise.</string>
+    <string name="proxy_engine_xray">Prefer Xray</string>
+    <string name="proxy_engine_xray_summary">Use Xray for compatible VLESS, VMess and Trojan profiles. Use sing-box for unsupported settings.</string>
+    <string name="proxy_engine_xray_only">Xray only</string>
+    <string name="proxy_engine_xray_only_summary">Reject unsupported VLESS, VMess and Trojan settings. Other protocols still use sing-box.</string>
+    <string name="xray_incompatible">%1$s uses sing-box: %2$s</string>
+    <string name="xray_required">Xray only: %1$s cannot connect with these settings. %2$s</string>
     <string name="tun_gvisor_summary">Its own network stack inside the app</string>
     <string name="tun_system_summary">Android\'s network stack. Usually faster</string>
     <string name="tun_mixed_summary">Android\'s stack for TCP, gVisor for UDP</string>

@@ -297,9 +297,10 @@ class EditorProcessRestoreTest {
         }
     }
 
-    private val webdavUser = hasText(app.getString(R.string.webdav_username)) and hasSetTextAction()
-    private val webdavPassword = hasText(app.getString(R.string.webdav_password)) and hasSetTextAction()
-    private val webdavSave = hasContentDescription(app.getString(R.string.apply)) and hasClickAction()
+    // The test application is not attached until setUp.
+    private val webdavUser get() = hasText(app.getString(R.string.webdav_username)) and hasSetTextAction()
+    private val webdavPassword get() = hasText(app.getString(R.string.webdav_password)) and hasSetTextAction()
+    private val webdavSave get() = hasContentDescription(app.getString(R.string.apply)) and hasClickAction()
 
     private fun webdavStored() = DataStore.configurationStore.getStrings(WebDAVEndpoint.KEYS)
 

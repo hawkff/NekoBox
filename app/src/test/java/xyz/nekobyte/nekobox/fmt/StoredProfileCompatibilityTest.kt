@@ -15,9 +15,12 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import xyz.nekobyte.nekobox.GroupType
+import xyz.nekobyte.nekobox.Key
 import xyz.nekobyte.nekobox.database.ProxyEntity
 import xyz.nekobyte.nekobox.database.ProxyGroup
 import xyz.nekobyte.nekobox.database.SubscriptionBean
+import xyz.nekobyte.nekobox.fmt.v2ray.VMessBean
+import xyz.nekobyte.nekobox.utils.Util
 import java.lang.reflect.Modifier
 
 @RunWith(RobolectricTestRunner::class)
@@ -122,6 +125,39 @@ class StoredProfileCompatibilityTest {
             instance.initializeDefaultValues()
             assertEquals(name, fixture["defaults"], gson.toJsonTree(instance))
         }
+    }
+
+    @Test
+    fun grpcOptionsTravelWithTheServerButTheEngineStaysLocal() {
+        val bean = VMessBean().apply {
+            alterId = -1
+            type = "grpc"
+            path = "service"
+            initializeDefaultValues()
+        }
+        val original = KryoConverters.serialize(bean)
+        for (engine in listOf(Key.ENGINE_SING_BOX, Key.ENGINE_AUTO, Key.ENGINE_XRAY, Key.ENGINE_XRAY_ONLY)) {
+            bean.proxyEngine = engine
+            assertEquals(engine, bean.clone().proxyEngine)
+            assertArrayEquals(original, KryoConverters.serialize(bean.forSharing()))
+        }
+        for ((authority, multi) in listOf("rpc.example" to false, "" to true, "rpc.example" to true)) {
+            bean.grpcAuthority = authority
+            bean.grpcMultiMode = multi
+            val shared = bean.toUniversalLink()
+            val crafted = "sn://vmess?" + Util.b64EncodeUrlSafe(Util.zlibCompress(KryoConverters.serialize(bean), 9))
+            for (link in listOf(shared, crafted)) {
+                val copy = parseUniversal(link) as VMessBean
+                assertEquals("", copy.proxyEngine)
+                assertEquals("service", copy.path)
+                assertEquals(authority, copy.grpcAuthority)
+                assertEquals(multi, copy.grpcMultiMode)
+            }
+            assertEquals(Key.ENGINE_XRAY_ONLY, bean.proxyEngine)
+        }
+        bean.proxyEngine = ""
+        bean.type = "tcp"
+        assertEquals(10, KryoConverters.serialize(bean).first().toInt())
     }
 
     @Test

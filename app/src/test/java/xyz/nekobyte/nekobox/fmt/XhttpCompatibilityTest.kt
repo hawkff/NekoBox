@@ -157,6 +157,16 @@ class XhttpCompatibilityTest {
     }
 
     @Test
+    fun nativeDownloadMaskSurvivesSharingWithoutBeingAppliedToTheUpload() {
+        val source = """{"downloadSettings":{"address":"down.example","port":443,"network":"xhttp","security":"tls","tlsSettings":{"alpn":["h3"]},"finalmask":{"udp":[{"type":"salamander","settings":{"password":"test"}}]}}}"""
+        val saved = XhttpExtraConverter.xrayToSingBox(source)
+        assertJson(source, XhttpExtraConverter.forXray(saved).toString())
+        assertJson(source, XhttpExtraConverter.singBoxToXray(saved))
+        assertThrows(IllegalStateException::class.java) { XhttpExtraConverter.forCore(JSONObject(saved)) }
+        assertFalse(logs.any { "down.example" in it })
+    }
+
+    @Test
     fun disabledDownloadTlsNeverBecomesEnabled() {
         val source = """{"downloadSettings":{"security":"none","tlsSettings":{"serverName":"inactive.example"},"xhttpSettings":{}}}"""
         val native = JSONObject(XhttpExtraConverter.xrayToSingBox(source))

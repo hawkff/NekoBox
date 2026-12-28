@@ -1,5 +1,6 @@
 package xyz.nekobyte.nekobox.ui
 
+import androidx.activity.compose.LocalActivity
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.ExitTransition
@@ -24,6 +25,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyGridState
@@ -47,6 +49,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -77,7 +80,9 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import xyz.nekobyte.nekobox.GroupLayout
 import xyz.nekobyte.nekobox.R
 import xyz.nekobyte.nekobox.ktx.getColorAttr
@@ -502,19 +507,45 @@ private fun MenuButton(id: Long, icon: Int, description: Int, modifier: Modifier
                 onEvent(ProfileEvent.Action(id, action))
             }
         }
-        DropdownMenu(open, { open = false }) {
-            if (sharing) {
-                ShareEntries(shown, pick)
-            } else {
-                for ((action, title) in shown.more) {
-                    if (action == null) {
-                        HorizontalDivider()
-                    } else {
-                        DropdownMenuItem({ Text(title) }, { if (action == RowAction.Share) sharing = true else pick(action) }, enabled = action !in shown.disabled)
+        key(shown) {
+            ProfileMenu(id, open, (LocalActivity.current as? MainActivity)?.runningEngineSummary, { open = false }) {
+                if (sharing) {
+                    ShareEntries(shown, pick)
+                } else {
+                    for ((action, title) in shown.more) {
+                        if (action == null) {
+                            HorizontalDivider()
+                        } else {
+                            DropdownMenuItem({ Text(title) }, { if (action == RowAction.Share) sharing = true else pick(action) }, enabled = action !in shown.disabled)
+                        }
                     }
                 }
             }
         }
+    }
+}
+
+@Composable
+internal fun ProfileMenu(id: Long, open: Boolean, readEngine: ((Long) -> String?)?, close: () -> Unit, content: @Composable () -> Unit) {
+    // Resolve only the opened menu, before laying out its actions so Remove never shifts under a finger.
+    var summary by remember(id, readEngine) { mutableStateOf<String?>(null) }
+    if (open && readEngine != null && summary == null) {
+        LaunchedEffect(id, readEngine) {
+            summary = withContext(Dispatchers.IO) { runCatching { readEngine(id) }.getOrNull().orEmpty() }
+        }
+        return
+    }
+    DropdownMenu(open, close) {
+        summary?.takeIf { it.isNotBlank() }?.let {
+            Text(
+                stringResource(R.string.profile_running_engine, it),
+                Modifier.widthIn(max = 280.dp).padding(horizontal = 16.dp, vertical = 8.dp),
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                style = MaterialTheme.typography.bodyMedium,
+            )
+            HorizontalDivider()
+        }
+        content()
     }
 }
 

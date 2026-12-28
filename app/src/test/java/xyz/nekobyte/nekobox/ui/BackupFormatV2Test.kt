@@ -260,17 +260,35 @@ class BackupFormatV2Test {
     }
 
     @Test
+    fun backupsProtectEngineOverridesAndStrictDefaultsFromOlderReaders() {
+        val bean = TrojanBean().apply {
+            initializeDefaultValues()
+            password = "test-password"
+        }
+        val profile = ProxyEntity(id = 1, groupId = 1).putBean(bean)
+        fun document(engine: String) = backupDocumentOf(listOf(profile), listOf(ProxyGroup(id = 1)), emptyList(), listOf(KeyValuePair(Key.PROXY_ENGINE).put(engine)))
+        assertEquals(2, document(Key.ENGINE_XRAY).getInt("version"))
+        assertEquals(5, document(Key.ENGINE_XRAY_ONLY).getInt("version"))
+        bean.proxyEngine = Key.ENGINE_AUTO
+        val content = document(Key.ENGINE_SING_BOX)
+        assertEquals(5, content.getInt("version"))
+        val restored = decodeSections(content, true, false, false).profiles!!.single().requireBean() as TrojanBean
+        assertEquals(Key.ENGINE_AUTO, restored.proxyEngine)
+        assertEquals(bean.password, restored.password)
+    }
+
+    @Test
     fun settingsRoundTrip_preservesStringAndStringSetValues() {
         val settings = listOf(
-            KeyValuePair("string-key").put("value"),
+            KeyValuePair(Key.PROXY_ENGINE).put(Key.ENGINE_XRAY),
             KeyValuePair("set-key").put(setOf("one", "two")),
         )
 
         val decoded = BackupFormatV2.decodeSettings(BackupFormatV2.encodeSettings(settings))
 
-        assertEquals("string-key", decoded[0].key)
+        assertEquals(Key.PROXY_ENGINE, decoded[0].key)
         assertEquals(KeyValuePair.TYPE_STRING, decoded[0].valueType)
-        assertEquals("value", decoded[0].string)
+        assertEquals(Key.ENGINE_XRAY, decoded[0].string)
         assertEquals("set-key", decoded[1].key)
         assertEquals(KeyValuePair.TYPE_STRING_SET, decoded[1].valueType)
         assertEquals(setOf("one", "two"), decoded[1].stringSet)

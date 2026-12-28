@@ -1,0 +1,5 @@
+<resources>
+    <string name="native_xray_title">Xray outbound JSON</string>
+    <string name="native_xray_summary">Paste one VLESS (including XDRIVE), VMess or Trojan outbound. NekoBox uses sing-box for the VPN, DNS, firewall and routing.</string>
+    <string name="native_xray_invalid">Invalid or unsupported Xray settings. Use one VLESS, VMess or Trojan outbound, not a full configuration.</string>
+</resources>

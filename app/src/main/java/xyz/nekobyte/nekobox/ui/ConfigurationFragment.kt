@@ -157,6 +157,7 @@ import xyz.nekobyte.nekobox.fmt.internal.chainHops
 import xyz.nekobyte.nekobox.fmt.toUniversalLink
 import xyz.nekobyte.nekobox.group.GroupUpdater
 import xyz.nekobyte.nekobox.group.ImportPreview
+import xyz.nekobyte.nekobox.group.ImportReport
 import xyz.nekobyte.nekobox.group.MullvadRelays
 import xyz.nekobyte.nekobox.group.RawUpdater
 import xyz.nekobyte.nekobox.ktx.Logs
@@ -1385,9 +1386,10 @@ open class ConfigurationFragment @JvmOverloads constructor(
         if (text.isBlank()) return snackbar(getString(R.string.clipboard_empty)).show()
         runOnDefaultDispatcher {
             try {
-                val parsed = RawUpdater.parseImport(text)
+                val report = ImportReport()
+                val parsed = RawUpdater.parseImport(text, report = report)
                 if (parsed == null) {
-                    onMainDispatcher { if (isAdded) snackbar(getString(R.string.no_proxies_found_in_clipboard)).show() }
+                    onMainDispatcher { if (isAdded) snackbar(report.reasons.firstOrNull() ?: getString(R.string.no_proxies_found_in_clipboard)).show() }
                 } else {
                     confirmImport(ImportPreview.of(parsed), parsed.proxies)
                 }
@@ -1719,6 +1721,7 @@ open class ConfigurationFragment @JvmOverloads constructor(
                                 }
                         val proxies = mutableListOf<AbstractBean>()
                         var preview: ImportPreview? = null
+                        val report = ImportReport()
                         val skippedEntries = mutableListOf<String>()
                         if (fileName != null && fileName.endsWith(".zip")) {
                             // try parse wireguard zip (bounded per-entry + cumulative to stop
@@ -1752,7 +1755,7 @@ open class ConfigurationFragment @JvmOverloads constructor(
                                 context.contentResolver.openInputStream(file)!!.use {
                                     it.readTextBounded()
                                 }
-                            RawUpdater.parseImport(fileText, fileName ?: "")?.let { parsed ->
+                            RawUpdater.parseImport(fileText, fileName ?: "", report)?.let { parsed ->
                                 proxies.addAll(parsed.proxies)
                                 preview = ImportPreview.of(parsed)
                             }
@@ -1769,7 +1772,7 @@ open class ConfigurationFragment @JvmOverloads constructor(
                         }
                         if (proxies.isEmpty()) {
                             onMainDispatcher {
-                                if (isAdded) snackbar(getString(R.string.no_proxies_found_in_file)).show()
+                                if (isAdded) snackbar(report.reasons.firstOrNull() ?: getString(R.string.no_proxies_found_in_file)).show()
                             }
                         } else {
                             confirmImport(preview, proxies)

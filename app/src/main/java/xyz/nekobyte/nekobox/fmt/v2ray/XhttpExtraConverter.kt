@@ -69,10 +69,23 @@ object XhttpExtraConverter {
         }
     }
 
+    internal fun forXray(text: String): JSONObject {
+        val source = JSONObject(text)
+        val effective = source.optJSONObject("extra") ?: source
+        // A native download stream can have its own FinalMask. Never pass it through the sing-box field filter.
+        val download = effective.remove("downloadSettings")
+        val result = toXray(toSingBox(source))
+        if (download != null) {
+            require(!result.has("downloadSettings"))
+            result.put("downloadSettings", download)
+        }
+        return result
+    }
+
     fun singBoxToXray(singBoxExtra: String): String {
         if (singBoxExtra.isBlank()) return ""
         return try {
-            toXray(toSingBox(JSONObject(singBoxExtra))).toString(2).replace("\\/", "/")
+            forXray(singBoxExtra).toString(2).replace("\\/", "/")
         } catch (_: Exception) {
             Logs.w("XHTTP extra conversion rejected input")
             singBoxExtra
@@ -101,6 +114,7 @@ object XhttpExtraConverter {
         if (!result.isNull("xmux")) result.put("xmux", toNativeFields(result.getJSONObject("xmux"), xmuxFields))
         if (!withDownload) return result
         if (result.has("download")) {
+            require(!result.has("downloadSettings"))
             if (!result.isNull("download")) result.put("download", toSingBox(result.getJSONObject("download"), withDownload = false))
         } else if (result.has("downloadSettings")) {
             result.put("download", if (result.isNull("downloadSettings")) JSONObject.NULL else downloadToSingBox(result.getJSONObject("downloadSettings")))
@@ -112,6 +126,8 @@ object XhttpExtraConverter {
     private fun downloadToSingBox(source: JSONObject): JSONObject {
         val supported = setOf("address", "port", "method", "network", "security", "tlsSettings", "realitySettings", "xhttpSettings", "splithttpSettings", "detour")
         require(source.keys().asSequence().all { it in supported || source.isNull(it) }) { "Unsupported download settings" }
+        require(!source.has("method") || !source.has("network"))
+        require(!source.has("xhttpSettings") || !source.has("splithttpSettings"))
         val network = source.optString("method", source.optString("network", "xhttp"))
         require(network in listOf("xhttp", "splithttp")) { "Unsupported download transport" }
         val settingsKey = if (!source.isNull("xhttpSettings")) "xhttpSettings" else "splithttpSettings"
@@ -122,6 +138,8 @@ object XhttpExtraConverter {
         copyField(source, result, "detour", "detour")
         val security = source.optString("security", "")
         require(security in listOf("", "none", "tls", "reality")) { "Unsupported download security" }
+        require(!source.has("realitySettings") || security == "reality")
+        require(!source.has("tlsSettings") || security != "reality")
         if (source.has("security") || source.has("tlsSettings") || source.has("realitySettings")) {
             val tlsKey = if (security == "reality") "realitySettings" else "tlsSettings"
             val tlsSource = if (source.isNull(tlsKey)) JSONObject() else source.getJSONObject(tlsKey)
@@ -224,7 +242,8 @@ object XhttpExtraConverter {
         return result
     }
 
-    private fun copy(source: JSONObject) = JSONObject(source.toString())
+    // Each nested object we edit gets its own copy. Leave the other values intact.
+    private fun copy(source: JSONObject) = JSONObject().apply { for (key in source.keys()) put(key, source.get(key)) }
 
     private fun select(source: JSONObject, keys: Collection<String>) = JSONObject().apply {
         keys.forEach { key -> copyField(source, this, key, key) }

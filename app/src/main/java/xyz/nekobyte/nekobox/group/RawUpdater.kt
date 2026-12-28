@@ -31,6 +31,7 @@ import xyz.nekobyte.nekobox.fmt.canonicalEchConfig
 import xyz.nekobyte.nekobox.fmt.http.HttpBean
 import xyz.nekobyte.nekobox.fmt.hysteria.HysteriaBean
 import xyz.nekobyte.nekobox.fmt.hysteria.parseHysteria2Json
+import xyz.nekobyte.nekobox.fmt.outboundJson
 import xyz.nekobyte.nekobox.fmt.shadowsocks.ShadowsocksBean
 import xyz.nekobyte.nekobox.fmt.shadowsocks.parseShadowsocks
 import xyz.nekobyte.nekobox.fmt.shadowsocksr.ShadowsocksRBean
@@ -189,6 +190,8 @@ object RawUpdater : GroupUpdater() {
      * Hysteria 1 and 2, and a sing-box outbound is told apart by its type.
      */
     internal fun protocolKey(bean: AbstractBean): String = when {
+        bean is ConfigBean && bean.type == 2 -> bean.displayType()
+
         bean is ConfigBean -> {
             val type = if (bean.type == 1) runCatching { JSONObject(bean.config!!).optString("type") }.getOrDefault("") else ""
             "sing-box " + type.ifEmpty { "config" }
@@ -234,7 +237,7 @@ object RawUpdater : GroupUpdater() {
     )
 
     private fun endpoint(bean: AbstractBean): String = when (bean) {
-        is ConfigBean -> runCatching { JSONObject(bean.config!!).let { it.optString("server") + ":" + it.optString("server_port") } }.getOrDefault("")
+        is ConfigBean -> runCatching { JSONObject(bean.outboundJson()).let { it.optString("server") + ":" + it.optString("server_port") } }.getOrDefault("")
 
         // Every Tailcat profile shows server.tailcat; the address names its computer.
         is TailcatBean -> bean.address.orEmpty()
@@ -356,7 +359,7 @@ object RawUpdater : GroupUpdater() {
     )
 
     /** A response that arrived but holds no profiles this app can import. */
-    private class UnusableResponseException : IllegalStateException(app.getString(R.string.subscription_no_compatible_format))
+    private class UnusableResponseException(val reason: String? = null) : IllegalStateException(reason ?: app.getString(R.string.subscription_no_compatible_format))
 
     /**
      * Fetches [urls] in order until one yields importable profiles. Each URL gets the first
@@ -435,7 +438,9 @@ object RawUpdater : GroupUpdater() {
                         null
                     }
                     if (parsed == null) {
-                        if (failure == null) failure = UnusableResponseException()
+                        if (failure == null || (failure is UnusableResponseException && failure.reason == null)) {
+                            failure = UnusableResponseException(report.reasons.firstOrNull())
+                        }
                         if (refused == null) refused = report
                         continue
                     }
@@ -545,7 +550,7 @@ object RawUpdater : GroupUpdater() {
             }
             result ?: run {
                 reportOutcome(report.format, ImportPreview.of(ParsedContent(emptyList(), report)))
-                error(app.getString(R.string.no_proxies_found_in_subscription))
+                error(report.reasons.firstOrNull() ?: app.getString(R.string.no_proxies_found_in_subscription))
             }
         }
         // Tailcat nodes are checked as any stored Tailcat profile is; a refused one is an entry that did not import, with
@@ -770,7 +775,7 @@ object RawUpdater : GroupUpdater() {
 
         val failedEntries = preview.failed.groupingBy { it ?: app.getString(R.string.subscription_import_unknown_entry) }
             .eachCount().entries.joinToString(", ") { "${it.key} ${it.value}" }
-        val reasons = preview.reasons.takeIf { it.isNotEmpty() }?.let { " " + app.getString(R.string.subscription_import_reasons, it.joinToString(", ")) }.orEmpty()
+        val reasons = preview.reasonText.takeIf { it.isNotEmpty() }?.let { " " + app.getString(R.string.subscription_import_reasons, it) }.orEmpty()
         // Each refreshed Tailcat node is merged with the row it refreshes and checked now, outside the transaction; the
         // commit writes it only onto that same row state. The provider's own version is kept for a merge again.
         val tailcatProvided = HashMap<Long, TailcatBean>()
@@ -1102,7 +1107,7 @@ object RawUpdater : GroupUpdater() {
     suspend fun parseRaw(text: String, fileName: String = ""): List<AbstractBean>? = parseRawContent(readSubscriptionContent(text).body, fileName)
 
     /** [parseRaw] with what the parse could not use; null when the source holds no importable node. */
-    suspend fun parseImport(text: String, fileName: String = ""): ParsedContent? = parseContent(readSubscriptionContent(text).body, fileName)
+    suspend fun parseImport(text: String, fileName: String = "", report: ImportReport = ImportReport()): ParsedContent? = parseContent(readSubscriptionContent(text).body, fileName, report)
 
     /** Parses [body] into [report], which keeps what was refused when nothing is importable. */
     internal suspend fun parseContent(body: String, fileName: String = "", report: ImportReport = ImportReport()): ParsedContent? {
@@ -1372,7 +1377,7 @@ object RawUpdater : GroupUpdater() {
                                         "flow" -> if (bean is VMessBean && bean.isVLESS) {
                                             (opt.value as? String)?.let {
                                                 if (it.contains("xtls-rprx-vision")) {
-                                                    bean.encryption = "xtls-rprx-vision"
+                                                    bean.encryption = if (it == "xtls-rprx-vision-udp443") it else "xtls-rprx-vision"
                                                 }
                                             }
                                         }

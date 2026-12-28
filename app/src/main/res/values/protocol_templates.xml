@@ -1,0 +1,12 @@
+<resources>
+    <string name="config_kind">Configuration type</string>
+    <string-array name="config_kinds">
+        <item>Full sing-box configuration</item>
+        <item>One sing-box outbound or endpoint (JSON)</item>
+        <item>@string/native_xray_title</item>
+    </string-array>
+    <string name="protocol_template">Start from an example</string>
+    <string name="protocol_template_summary">Choose a protocol, then replace the sample server and credentials.</string>
+    <string name="protocol_template_openvpn">OpenVPN client</string>
+    <string name="protocol_template_xray_exclusions">Remove the Xray “dns” and “routing” sections before pasting.</string>
+</resources>

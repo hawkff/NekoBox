@@ -18,6 +18,7 @@ import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.v2.createEmptyComposeRule
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performTextReplacement
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runBlocking
@@ -58,6 +59,7 @@ import xyz.nekobyte.nekobox.fmt.tailcat.TailcatBean
 import xyz.nekobyte.nekobox.fmt.tailcat.TailcatTools
 import xyz.nekobyte.nekobox.fmt.tailscale.TailscaleBean
 import xyz.nekobyte.nekobox.fmt.tuic.TuicBean
+import xyz.nekobyte.nekobox.fmt.v2ray.VMessBean
 import xyz.nekobyte.nekobox.fmt.wireguard.WireGuardBean
 import xyz.nekobyte.nekobox.ktx.app
 import xyz.nekobyte.nekobox.proxy.anytls.AnyTLSBean
@@ -316,6 +318,42 @@ class ProfileEditorFormTest {
             } finally {
                 controller.pause().stop().destroy()
             }
+        }
+    }
+
+    @Test
+    fun vlessEngineAndGrpcEditsSurviveANewProcessWithoutChangingTheAppSetting() {
+        val global = DataStore.proxyEngine
+        val profile = add(
+            VMessBean().apply {
+                alterId = -1
+                type = "grpc"
+                path = "service"
+                initializeDefaultValues()
+            },
+        )
+        val first = open(VMessSettingsActivity::class.java, profile.id)
+        compose.onNode(hasTestTag(Key.PROXY_ENGINE) and hasText(app.getString(R.string.proxy_engine_inherit))).performScrollTo().performClick()
+        compose.onNode(hasText(app.getString(R.string.proxy_engine_xray_only))).performClick()
+        compose.onNode(hasTestTag("grpcAuthority")).performScrollTo().performTextReplacement("rpc.example")
+        compose.onNode(hasTestTag("grpcMultiMode")).performScrollTo().performClick()
+        val saved = Bundle()
+        first.saveInstanceState(saved).pause().stop().destroy()
+        assertEquals("", (stored(profile.id) as VMessBean).proxyEngine)
+
+        val restored = open(VMessSettingsActivity::class.java, profile.id, newProcess(saved))
+        try {
+            assertEquals(Key.ENGINE_XRAY_ONLY, restored.get().value(Key.PROXY_ENGINE))
+            restored.get().save()
+            await("the restored gRPC profile to save") { restored.get().isFinishing }
+            val bean = stored(profile.id) as VMessBean
+            assertEquals(Key.ENGINE_XRAY_ONLY, bean.proxyEngine)
+            assertEquals("service", bean.path)
+            assertEquals("rpc.example", bean.grpcAuthority)
+            assertEquals(true, bean.grpcMultiMode)
+            assertEquals(global, DataStore.proxyEngine)
+        } finally {
+            restored.pause().stop().destroy()
         }
     }
 

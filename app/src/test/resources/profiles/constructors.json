@@ -294,6 +294,9 @@
       "customOutboundJson": null,
       "customConfigJson": null,
       "kcpLegacy": null,
+      "proxyEngine": null,
+      "grpcAuthority": null,
+      "grpcMultiMode": null,
       "tlsFragment": null,
       "pinnedPeerCertSha256": null,
       "verifyPeerCertByName": null
@@ -343,6 +346,9 @@
       "customOutboundJson": "",
       "customConfigJson": "",
       "kcpLegacy": false,
+      "proxyEngine": "",
+      "grpcAuthority": "",
+      "grpcMultiMode": false,
       "tlsFragment": false,
       "pinnedPeerCertSha256": "",
       "verifyPeerCertByName": ""
@@ -394,6 +400,9 @@
       "finalAddress": "java.lang.String",
       "finalPort": "int",
       "kcpLegacy": "java.lang.Boolean",
+      "proxyEngine": "java.lang.String",
+      "grpcAuthority": "java.lang.String",
+      "grpcMultiMode": "java.lang.Boolean",
       "tlsFragment": "java.lang.Boolean",
       "pinnedPeerCertSha256": "java.lang.String",
       "verifyPeerCertByName": "java.lang.String"
@@ -1069,6 +1078,9 @@
       "customOutboundJson": null,
       "customConfigJson": null,
       "kcpLegacy": null,
+      "proxyEngine": null,
+      "grpcAuthority": null,
+      "grpcMultiMode": null,
       "tlsFragment": null,
       "pinnedPeerCertSha256": null,
       "verifyPeerCertByName": null
@@ -1117,6 +1129,9 @@
       "customOutboundJson": "",
       "customConfigJson": "",
       "kcpLegacy": false,
+      "proxyEngine": "",
+      "grpcAuthority": "",
+      "grpcMultiMode": false,
       "tlsFragment": false,
       "pinnedPeerCertSha256": "",
       "verifyPeerCertByName": ""
@@ -1167,6 +1182,9 @@
       "finalAddress": "java.lang.String",
       "finalPort": "int",
       "kcpLegacy": "java.lang.Boolean",
+      "proxyEngine": "java.lang.String",
+      "grpcAuthority": "java.lang.String",
+      "grpcMultiMode": "java.lang.Boolean",
       "tlsFragment": "java.lang.Boolean",
       "pinnedPeerCertSha256": "java.lang.String",
       "verifyPeerCertByName": "java.lang.String"
@@ -1342,6 +1360,9 @@
       "customOutboundJson": null,
       "customConfigJson": null,
       "kcpLegacy": null,
+      "proxyEngine": null,
+      "grpcAuthority": null,
+      "grpcMultiMode": null,
       "tlsFragment": null,
       "pinnedPeerCertSha256": null,
       "verifyPeerCertByName": null
@@ -1390,6 +1411,9 @@
       "customOutboundJson": "",
       "customConfigJson": "",
       "kcpLegacy": false,
+      "proxyEngine": "",
+      "grpcAuthority": "",
+      "grpcMultiMode": false,
       "tlsFragment": false,
       "pinnedPeerCertSha256": "",
       "verifyPeerCertByName": ""
@@ -1440,6 +1464,9 @@
       "finalAddress": "java.lang.String",
       "finalPort": "int",
       "kcpLegacy": "java.lang.Boolean",
+      "proxyEngine": "java.lang.String",
+      "grpcAuthority": "java.lang.String",
+      "grpcMultiMode": "java.lang.Boolean",
       "tlsFragment": "java.lang.Boolean",
       "pinnedPeerCertSha256": "java.lang.String",
       "verifyPeerCertByName": "java.lang.String"
@@ -1651,6 +1678,9 @@
       "customOutboundJson": null,
       "customConfigJson": null,
       "kcpLegacy": null,
+      "proxyEngine": null,
+      "grpcAuthority": null,
+      "grpcMultiMode": null,
       "tlsFragment": null,
       "pinnedPeerCertSha256": null,
       "verifyPeerCertByName": null
@@ -1700,6 +1730,9 @@
       "customOutboundJson": "",
       "customConfigJson": "",
       "kcpLegacy": false,
+      "proxyEngine": "",
+      "grpcAuthority": "",
+      "grpcMultiMode": false,
       "tlsFragment": false,
       "pinnedPeerCertSha256": "",
       "verifyPeerCertByName": ""
@@ -1751,6 +1784,9 @@
       "finalAddress": "java.lang.String",
       "finalPort": "int",
       "kcpLegacy": "java.lang.Boolean",
+      "proxyEngine": "java.lang.String",
+      "grpcAuthority": "java.lang.String",
+      "grpcMultiMode": "java.lang.Boolean",
       "tlsFragment": "java.lang.Boolean",
       "pinnedPeerCertSha256": "java.lang.String",
       "verifyPeerCertByName": "java.lang.String"

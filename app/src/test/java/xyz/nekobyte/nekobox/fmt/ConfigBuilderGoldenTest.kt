@@ -1,20 +1,26 @@
 package xyz.nekobyte.nekobox.fmt
 
+import android.os.Looper
 import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Before
+import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
+import org.robolectric.shadows.ShadowToast
 import xyz.nekobyte.nekobox.GroupType
 import xyz.nekobyte.nekobox.Key
+import xyz.nekobyte.nekobox.R
 import xyz.nekobyte.nekobox.TrafficSniffing
 import xyz.nekobyte.nekobox.database.DataStore
 import xyz.nekobyte.nekobox.database.ProfileDatabase
@@ -27,14 +33,22 @@ import xyz.nekobyte.nekobox.fmt.internal.ChainBean
 import xyz.nekobyte.nekobox.fmt.internal.chainContains
 import xyz.nekobyte.nekobox.fmt.shadowsocks.ShadowsocksBean
 import xyz.nekobyte.nekobox.fmt.socks.SOCKSBean
+import xyz.nekobyte.nekobox.fmt.trojan.TrojanBean
 import xyz.nekobyte.nekobox.fmt.v2ray.VMessBean
+import xyz.nekobyte.nekobox.fmt.v2ray.parseV2Ray
+import xyz.nekobyte.nekobox.fmt.v2ray.toUriVMessVLESSTrojan
+import xyz.nekobyte.nekobox.group.UnsupportedEntryException
+import xyz.nekobyte.nekobox.ktx.app
 import xyz.nekobyte.nekobox.ktx.applyDefaultValues
 import xyz.nekobyte.nekobox.proxy.config.ConfigBean
+import xyz.nekobyte.nekobox.support.MuteLogs
 import java.io.File
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35], application = android.app.Application::class)
 class ConfigBuilderGoldenTest {
+    @get:Rule
+    val muteLogs = MuteLogs()
 
     @Before
     fun setUp() {
@@ -89,26 +103,342 @@ class ConfigBuilderGoldenTest {
         assertResultMaps(result, profile)
     }
 
+    private fun addV2Ray(group: Long, alterId: Int = -1, edit: VMessBean.() -> Unit = {}) = addProfile(
+        group,
+        VMessBean().apply {
+            name = "node"
+            serverAddress = "192.0.2.15"
+            serverPort = 443
+            uuid = "d342d11e-d424-4583-b36e-524ab1f0afa4"
+            this.alterId = alterId
+            security = "tls"
+            sni = "node.example"
+            edit()
+            initializeDefaultValues()
+        },
+    )
+
+    @Test
+    fun xray_changesOnlyTheGeneratedTypeForServiceAndProbeButNotExportOrFullConfig() {
+        val group = addGroup()
+        val node = addV2Ray(group) {
+            type = "ws"
+            path = "/socket"
+            packetEncoding = 2
+            pinnedPeerCertSha256 = "0f".repeat(32)
+            verifyPeerCertByName = "peer.example"
+            enableECH = true
+            echConfig = "https://resolver.example/dns-query"
+            tlsFragment = true
+        }
+        assertEquals(Key.ENGINE_SING_BOX, DataStore.proxyEngine)
+        val original = outbound(JSONObject(build(node).config), "vless")
+        DataStore.proxyEngine = Key.ENGINE_XRAY
+        val config = build(node).config
+        File("build/generated-core-configs/xray").apply { mkdirs() }.resolve("vless-ws.json").writeText(config)
+        val switched = outbound(JSONObject(config), "xray-vless")
+        assertEquals(original.toString(), switched.put("type", "vless").toString())
+        outbound(JSONObject(build(node, forTest = true).config), "xray-vless")
+        val exported = build(node, forExport = true).config
+        outbound(JSONObject(exported), "vless")
+        val full = addProfile(
+            group,
+            ConfigBean().apply {
+                type = 0
+                this.config = exported
+                initializeDefaultValues()
+            },
+        )
+        assertEquals(exported, build(full).config)
+        DataStore.proxyEngine = Key.ENGINE_SING_BOX
+        outbound(JSONObject(build(node, forTest = true).config), "vless")
+    }
+
+    @Test
+    fun xray_keepsMixedSelectorChainsAndNotifiesOnlyTheActiveFallback() {
+        ShadowToast.reset()
+        DataStore.proxyEngine = Key.ENGINE_XRAY
+        val group = addGroup(isSelector = true)
+        val first = addV2Ray(group, alterId = 0) { name = "first" }
+        val exit = addProfile(addGroup(), TrojanBean().apply { password = "secret" }.applyDefaultValues())
+        val chain = addChain(group, "chain", first.id, exit.id)
+        val other = addSocks(group, "192.0.2.11", 1080, "other")
+        val incompatible = addV2Ray(group) { enableMux = true }
+        val built = build(chain)
+        File("build/generated-core-configs/xray").apply { mkdirs() }.resolve("mixed-chain.json").writeText(built.config)
+        val root = JSONObject(built.config)
+        assertEquals(built.profileTagMap.getValue(first.id), outbound(root, "xray-vmess").getString("tag"))
+        assertEquals(built.profileTagMap.getValue(first.id), outbound(root, "xray-trojan").getString("detour"))
+        assertEquals(built.profileTagMap.getValue(other.id), outbound(root, "socks").getString("tag"))
+        assertTrue(outbound(root, "vless").getJSONObject("multiplex").getBoolean("enabled"))
+        build(incompatible, forTest = true)
+        build(incompatible, forExport = true)
+        shadowOf(Looper.getMainLooper()).idle()
+        assertEquals(0, ShadowToast.shownToastCount())
+        build(incompatible)
+        shadowOf(Looper.getMainLooper()).idle()
+        assertEquals(1, ShadowToast.shownToastCount())
+        assertEquals(app.getString(R.string.xray_incompatible, incompatible.displayName(), app.getString(R.string.engine_mux)), ShadowToast.getTextOfLatestToast())
+    }
+
+    @Test
+    fun xray_skipsOverridesAndUnsupportedProtocolSettings() {
+        DataStore.proxyEngine = Key.ENGINE_XRAY
+        val group = addGroup()
+        fun check(type: String, alterId: Int = -1, edit: VMessBean.() -> Unit = {}): JSONObject {
+            val node = addV2Ray(group, alterId, edit)
+            return outbound(JSONObject(build(node, forTest = true).config), type)
+        }
+        for (cipher in listOf("auto", "aes-128-gcm", "chacha20-poly1305")) check("xray-vmess", 0) { encryption = cipher }
+        for (cipher in listOf("aes-128-cfb", "none", "zero", "unknown")) check("vmess", 0) { encryption = cipher }
+        check("vmess", 1)
+        check("vmess", 0) { packetEncoding = 1 }
+        check("vless") { packetEncoding = 1 }
+        check("vless") { vlessEncryption = "custom" }
+        check("vless") { encryption = "unsupported" }
+        check("vless") { customConfigJson = """{"log":{"level":"info"}}""" }
+        val custom = check("vless") { customOutboundJson = """{"tls":{"verify_certificate_by_name":["peer.example"]}}""" }
+        assertEquals("peer.example", custom.getJSONObject("tls").getJSONArray("verify_certificate_by_name").getString(0))
+        val forced = addV2Ray(group) { customOutboundJson = """{"type":"xray-vless"}""" }
+        assertThrows(IllegalArgumentException::class.java) { build(forced, forTest = true) }
+        DataStore.globalCustomConfig = """{"log":{"level":"info"}}"""
+        check("vless")
+        outbound(JSONObject(build(addV2Ray(group)).config), "vless")
+    }
+
+    @Test
+    fun visionLinkKeepsUdp443ForXrayAndSharesItWithoutChangingSingBox() {
+        val flow = "xtls-rprx-vision-udp443"
+        val bean = parseV2Ray("vless://d342d11e-d424-4583-b36e-524ab1f0afa4@node.example:443?security=tls&flow=$flow").applyDefaultValues()
+        val profile = addProfile(addGroup(), bean)
+        assertEquals(flow, parseV2Ray(bean.toUriVMessVLESSTrojan(false)).encryption)
+        assertEquals("xtls-rprx-vision", outbound(JSONObject(build(profile).config), "vless").getString("flow"))
+        DataStore.proxyEngine = Key.ENGINE_XRAY
+        assertEquals(flow, outbound(JSONObject(build(profile).config), "xray-vless").getString("flow"))
+        assertEquals("xtls-rprx-vision", outbound(JSONObject(build(profile, forExport = true).config), "vless").getString("flow"))
+    }
+
+    @Test
+    fun xray_visionRequiresVerifiedTcpTlsOrReality() {
+        DataStore.proxyEngine = Key.ENGINE_XRAY
+        val group = addGroup()
+        val key = "yAnz5TF-lXXJte14tji3zlMNq-hd2rYUIgJBgB3fBmk"
+        fun vision(expected: String, edit: VMessBean.() -> Unit = {}) {
+            val node = addV2Ray(group) {
+                encryption = "xtls-rprx-vision"
+                edit()
+            }
+            val config = build(node, forTest = true).config
+            val outbound = outbound(JSONObject(config), expected)
+            if (expected == "xray-vless") {
+                val stream = outbound.getJSONObject("xray_stream")
+                if ((node.requireBean() as VMessBean).alpn == "h2") assertEquals("h2", stream.getJSONObject("tlsSettings").getJSONArray("alpn").getString(0))
+                val name = stream.getString("security")
+                File("build/generated-core-configs/xray").apply { mkdirs() }.resolve("vision-$name.json").writeText(config)
+            }
+        }
+        vision("xray-vless")
+        vision("xray-vless") {
+            encryption = "xtls-rprx-vision-udp443"
+            realityPubKey = key
+        }
+        vision("vless") { security = "none" }
+        vision("vless") { type = "ws" }
+        vision("vless") { allowInsecure = true }
+        vision("vless") { certificates = "custom CA" }
+        vision("xray-vless") { pinnedPeerCertSha256 = "0f".repeat(32) }
+        vision("xray-vless") { verifyPeerCertByName = "peer.example" }
+        vision("vless") {
+            enableECH = true
+            echConfig = "https://resolver.example/dns-query"
+        }
+        vision("vless") {
+            realityPubKey = key
+            sni = ""
+        }
+        vision("vless") { utlsFingerprint = "unsupported" }
+        vision("xray-vless") {
+            utlsFingerprint = "chrome"
+            alpn = "h2"
+        }
+        vision("xray-vless") { tlsFragment = true }
+        DataStore.globalAllowInsecure = true
+        vision("vless")
+        DataStore.globalAllowInsecure = false
+        DataStore.enableTLSFragment = true
+        vision("xray-vless")
+    }
+
+    @Test
+    fun automaticChoosesPerHopAndStrictNeverChangesProtocolEngine() {
+        val group = addGroup()
+        DataStore.proxyEngine = Key.ENGINE_AUTO
+        val plain = addV2Ray(group)
+        val native = addV2Ray(group) { type = "grpc" }
+        assertEquals("sing-box", build(plain).engineSummaries[plain.id])
+        assertEquals("Xray", build(native).engineSummaries[native.id])
+        val mixed = addChain(group, "mixed", plain.id, native.id)
+        val labels = build(mixed).engineSummaries.getValue(mixed.id)
+        assertTrue(labels.contains("Xray") && labels.contains("sing-box"))
+        DataStore.proxyEngine = Key.ENGINE_XRAY_ONLY
+        val invalidEch = addV2Ray(group) {
+            security = "none"
+            enableECH = true
+        }
+        assertThrows(IllegalArgumentException::class.java) { build(invalidEch) }
+        DataStore.proxyEngine = Key.ENGINE_XRAY
+        assertThrows(UnsupportedEntryException::class.java) { build(invalidEch) }
+        DataStore.proxyEngine = Key.ENGINE_XRAY_ONLY
+        val mux = addV2Ray(group) { enableMux = true }
+        for (probe in listOf(false, true)) {
+            val failure = assertThrows(IllegalArgumentException::class.java) { build(mux, forTest = probe) }
+            assertTrue(failure.message.orEmpty().contains(app.getString(R.string.engine_mux)))
+        }
+        val override = addV2Ray(group) { proxyEngine = Key.ENGINE_SING_BOX }
+        assertEquals("sing-box", build(override).engineSummaries[override.id])
+        outbound(JSONObject(build(addSocks(group, "192.0.2.1", 1080, "socks")).config), "socks")
+        DataStore.proxyEngine = Key.ENGINE_SING_BOX
+        val prefer = addV2Ray(group) {
+            proxyEngine = Key.ENGINE_XRAY
+            packetEncoding = 1
+        }
+        assertTrue(build(prefer).engineSummaries.getValue(prefer.id).contains(app.getString(R.string.engine_packetaddr)))
+        val strict = addV2Ray(group) { proxyEngine = Key.ENGINE_XRAY_ONLY }
+        assertEquals("Xray", build(strict).engineSummaries[strict.id])
+        outbound(JSONObject(build(strict, forTest = true).config), "xray-vless")
+        outbound(JSONObject(build(strict, forExport = true).config), "vless")
+    }
+
+    @Test
+    fun nativeStreamsPreserveGrpcXhttpAndVlessEncryption() {
+        val group = addGroup()
+        val directory = File("build/generated-core-configs/xray").apply { mkdirs() }
+        fun stream(name: String, edit: VMessBean.() -> Unit): JSONObject {
+            val profile = addV2Ray(group, edit = edit)
+            val built = build(profile, forTest = true)
+            directory.resolve("$name.json").writeText(built.config)
+            val outbound = outbound(JSONObject(built.config), "xray-vless")
+            assertFalse(outbound.has("tls") || outbound.has("transport"))
+            return outbound
+        }
+        val grpc = addV2Ray(group) {
+            type = "grpc"
+            grpcAuthority = "cdn.example"
+            grpcMultiMode = true
+            path = "/custom/Stream"
+        }
+        assertThrows(IllegalArgumentException::class.java) { build(grpc) }
+        DataStore.proxyEngine = Key.ENGINE_AUTO
+        val g = stream("grpc") {
+            type = "grpc"
+            grpcAuthority = "cdn.example"
+            grpcMultiMode = true
+            path = "/custom/Stream"
+        }.getJSONObject("xray_stream").getJSONObject("grpcSettings")
+        assertEquals("/custom/Stream", g.getString("serviceName"))
+        assertEquals("cdn.example", g.getString("authority"))
+        assertTrue(g.getBoolean("multiMode"))
+        val x = stream("xhttp") {
+            type = "xhttp"
+            host = "front.example"
+            path = "/stream"
+            xhttpExtra = """{"session_id_table":"abcdefghijklmnopqrstuvwxyz0123456789","session_id_length":"28-32","xmux":{"max_connections":3}}"""
+        }.getJSONObject("xray_stream").getJSONObject("xhttpSettings")
+        assertEquals("28-32", x.getString("sessionIDLength"))
+        assertEquals(3, x.getJSONObject("xmux").getInt("maxConnections"))
+        val cipher = "mlkem768x25519plus.native.1rtt.AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8"
+        assertEquals(cipher, stream("encryption") { vlessEncryption = cipher }.getString("encryption"))
+    }
+
+    @Test
+    fun xhttpUsesNativeH3ButStandaloneQuicStaysOnSingBox() {
+        val group = addGroup()
+        val h3 = addV2Ray(group) {
+            type = "xhttp"
+            alpn = "h3"
+        }
+        val quic = addV2Ray(group) { type = "quic" }
+        DataStore.enableTLSFragment = true
+        for (engine in listOf(Key.ENGINE_AUTO, Key.ENGINE_XRAY, Key.ENGINE_XRAY_ONLY)) {
+            DataStore.proxyEngine = engine
+            val built = build(h3)
+            assertEquals("Xray", built.engineSummaries[h3.id])
+            val stream = outbound(JSONObject(built.config), "xray-vless").getJSONObject("xray_stream")
+            assertEquals("h3", stream.getJSONObject("tlsSettings").getJSONArray("alpn").getString(0))
+            assertFalse(stream.has("finalmask"))
+            if (engine == Key.ENGINE_XRAY_ONLY) {
+                assertThrows(IllegalArgumentException::class.java) { build(quic) }
+            } else {
+                val legacy = outbound(JSONObject(build(quic).config), "vless")
+                assertEquals("quic", legacy.getJSONObject("transport").getString("type"))
+            }
+        }
+        outbound(JSONObject(build(h3, forExport = true).config), "vless")
+    }
+
+    @Test
+    fun xhttpRoutesTheTwoServerNamesIndependentlyAndOnlyFragmentsTcp() {
+        DataStore.proxyEngine = Key.ENGINE_XRAY_ONLY
+        DataStore.enableTLSFragment = true
+        val group = ConfigBuilderTestEnv.io {
+            ProfileDatabase.groupDao.createGroup(
+                ProxyGroup(
+                    type = GroupType.SUBSCRIPTION,
+                    subscription = SubscriptionBean().applyDefaultValues().apply { customDnsResolver = "https://subscription.example/dns-query" },
+                ),
+            )
+        }
+        val profile = addV2Ray(group) {
+            type = "xhttp"
+            serverAddress = "upload.example"
+            alpn = "h3"
+            xhttpMode = "stream-up"
+            xhttpExtra = """{"download":{"server":"download.example","server_port":8443,"path":"/down","tls":{"enabled":true,"server_name":"cdn.example"}}}"""
+        }
+        fun check(built: ConfigBuildResult, expected: String) {
+            val node = outbound(JSONObject(built.config), "xray-vless")
+            assertEquals("dns-sub-$group", node.getJSONObject("domain_resolver").getString("server"))
+            assertEquals(expected, node.getJSONObject("xray_download_resolver").getString("server"))
+            val upload = node.getJSONObject("xray_stream")
+            assertFalse(upload.has("finalmask"))
+            val download = upload.getJSONObject("xhttpSettings").getJSONObject("downloadSettings")
+            assertEquals("download.example", download.getString("address"))
+            assertEquals(8443, download.getInt("port"))
+            assertEquals("cdn.example", download.getJSONObject("tlsSettings").getString("serverName"))
+            assertTrue(download.getJSONObject("finalmask").has("tcp"))
+            assertNotNull(built.paths.getValue(profile.id).fingerprint)
+        }
+        val probe = build(profile, forTest = true)
+        val service = build(profile)
+        check(probe, "dns-sub-$group")
+        check(service, "dns-sub-$group")
+        assertEquals(service.paths.getValue(profile.id).fingerprint, probe.paths.getValue(profile.id).fingerprint)
+        val other = addV2Ray(addGroup()) {
+            type = "xhttp"
+            proxyEngine = Key.ENGINE_SING_BOX
+            serverAddress = "secondary.example"
+            xhttpExtra = """{"download":{"server":"download.example","server_port":443,"tls":{"enabled":true,"alpn":["h2"]}}}"""
+        }
+        ConfigBuilderTestEnv.rules(RuleEntity(outbound = other.id, domains = "full:route.example", enabled = true))
+        val shared = build(profile)
+        check(shared, "dns-direct")
+        val legacy = outbound(JSONObject(shared.config), "vless")
+        assertFalse(legacy.has("xray_download_resolver"))
+        assertEquals("dns-direct", legacy.getJSONObject("domain_resolver").getString("server"))
+        assertNotEquals(service.paths.getValue(profile.id).fingerprint, shared.paths.getValue(profile.id).fingerprint)
+        File("build/generated-core-configs/custom").apply { mkdirs() }.resolve("split-resolvers.json").writeText(shared.config)
+    }
+
     @Test
     fun certificateChecks_reachTheCoreWithXraysMeaning() {
         // The core loads these in libcore's generated-config check, which parses the hashes.
         val directory = File("build/generated-core-configs/certificate-checks").apply { mkdirs() }
         val pin = "0f".repeat(32)
         val group = addGroup()
-        fun vless(name: String, edit: VMessBean.() -> Unit) = addProfile(
-            group,
-            VMessBean().apply {
-                alterId = -1
-                serverAddress = "192.0.2.15"
-                serverPort = 443
-                uuid = "d342d11e-d424-4583-b36e-524ab1f0afa4"
-                security = "tls"
-                sni = "node.example"
-                this.name = name
-                edit()
-                initializeDefaultValues()
-            },
-        )
+        fun vless(name: String, edit: VMessBean.() -> Unit) = addV2Ray(group) {
+            this.name = name
+            edit()
+        }
         fun tls(profile: ProxyEntity, name: String) = JSONObject(build(profile).config)
             .also { directory.resolve("$name.json").writeText(it.toString()) }
             .let { outbound(it, "vless").getJSONObject("tls") }

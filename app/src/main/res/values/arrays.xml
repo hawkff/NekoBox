@@ -304,9 +304,24 @@
         -->
     </string-array>
 
-
-
-
+    <string-array name="proxy_engines">
+        <item>sing-box</item>
+        <item>@string/proxy_engine_automatic</item>
+        <item>@string/proxy_engine_xray</item>
+        <item>@string/proxy_engine_xray_only</item>
+    </string-array>
+    <string-array name="proxy_engine_summaries">
+        <item>@string/proxy_engine_sing_box_summary</item>
+        <item>@string/proxy_engine_automatic_summary</item>
+        <item>@string/proxy_engine_xray_summary</item>
+        <item>@string/proxy_engine_xray_only_summary</item>
+    </string-array>
+    <string-array name="proxy_engine_values">
+        <item>sing-box</item>
+        <item>auto</item>
+        <item>xray</item>
+        <item>xray-only</item>
+    </string-array>
 
     <string-array name="networks_value">
         <item>tcp</item>
@@ -572,6 +587,7 @@
     <string-array name="xtls_flow_value" translatable="false">
         <item></item>
         <item>xtls-rprx-vision</item>
+        <item>xtls-rprx-vision-udp443</item>
     </string-array>
 
     <string-array name="box_shadowsocks_plugins" translatable="false">

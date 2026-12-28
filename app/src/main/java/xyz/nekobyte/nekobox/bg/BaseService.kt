@@ -324,6 +324,13 @@ class BaseService {
             return proxy.config.localProxy.takeIf { data.state == State.Connected && data.proxy === proxy }
         }
 
+        override fun engineSummary(profileId: Long): String? {
+            val data = data?.takeIf { it.state == State.Connected } ?: return null
+            val proxy = data.proxy?.takeIf { it.isInitialized() } ?: return null
+            val summary = proxy.config.engineSummaries[profileId] ?: return null
+            return summary.takeIf { data.state == State.Connected && data.proxy === proxy && !data.revoked }
+        }
+
         override fun registerCallback(cb: INekoBoxServiceCallback, id: Int) {
             if (id == NekoBoxConnection.CONNECTION_ID_RESTART_BG) {
                 Runtime.getRuntime().exit(0)

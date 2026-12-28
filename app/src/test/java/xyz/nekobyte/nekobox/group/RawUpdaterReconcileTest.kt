@@ -11,12 +11,14 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import xyz.nekobyte.nekobox.Key
 import xyz.nekobyte.nekobox.database.ProxyEntity
 import xyz.nekobyte.nekobox.fmt.AbstractBean
 import xyz.nekobyte.nekobox.fmt.KryoConverters
 import xyz.nekobyte.nekobox.fmt.http.HttpBean
 import xyz.nekobyte.nekobox.fmt.hysteria.HysteriaBean
 import xyz.nekobyte.nekobox.fmt.socks.SOCKSBean
+import xyz.nekobyte.nekobox.fmt.trojan.TrojanBean
 import xyz.nekobyte.nekobox.fmt.v2ray.VMessBean
 import xyz.nekobyte.nekobox.fmt.wireguard.WireGuardBean
 import xyz.nekobyte.nekobox.ktx.applyDefaultValues
@@ -218,6 +220,35 @@ class RawUpdaterReconcileTest {
         assertNull(RawUpdater.matchExistingProfiles(listOf(stored(outbound("vmess"), 3L)), listOf(outbound("vless")))["Raw"])
         assertEquals("sing-box vless", RawUpdater.protocolKey(outbound("vless")))
         assertEquals("VLESS", RawUpdater.protocolKey(vmess(true)))
+    }
+
+    @Test
+    fun engineFollowsTheRenamedConnectionWhileGrpcSettingsFollowTheProvider() {
+        val profiles = listOf(VMessBean(), VMessBean().apply { alterId = -1 }, TrojanBean())
+        val engines = listOf(Key.ENGINE_AUTO, Key.ENGINE_XRAY_ONLY, Key.ENGINE_SING_BOX)
+        profiles.forEachIndexed { index, bean ->
+            bean.name = "Old $index"
+            bean.type = "grpc"
+            bean.grpcAuthority = "old.example"
+            bean.proxyEngine = engines[index]
+            bean.initializeDefaultValues()
+        }
+        val incoming = profiles.mapIndexed { index, bean -> bean.forSharing().apply { name = "New $index" } }.reversed()
+        val matched = RawUpdater.matchBeans(profiles, incoming)
+        for (next in incoming) {
+            val index = matched.getValue(next.displayName())
+            assertEquals("New $index", next.name)
+            assertTrue(RawUpdater.refreshBean(profiles[index], next))
+            assertEquals(engines[index], next.proxyEngine)
+            val updated = next.forSharing().apply {
+                grpcAuthority = "new.example"
+                grpcMultiMode = true
+            }
+            assertTrue(RawUpdater.refreshBean(next, updated))
+            assertEquals(engines[index], updated.proxyEngine)
+            assertEquals("new.example", updated.grpcAuthority)
+            assertTrue(updated.grpcMultiMode!!)
+        }
     }
 
     @Test

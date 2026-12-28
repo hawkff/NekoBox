@@ -1274,6 +1274,16 @@
     <string name="night_mode_battery">Тёмный при экономии заряда</string>
     <string name="service_mode_vpn_summary">Приложения идут через туннель, если раздельное туннелирование их не исключает</string>
     <string name="service_mode_proxy_summary">Только приложения, настроенные на порт прокси. Без VPN</string>
+    <string name="proxy_engine">Ядро прокси</string>
+    <string name="proxy_engine_sing_box_summary">Использовать sing-box, если в профиле не выбрано другое ядро.</string>
+    <string name="proxy_engine_automatic">Автоматически</string>
+    <string name="proxy_engine_automatic_summary">Использовать Xray для совместимых профилей с Vision, REALITY, шифрованием VLESS, XHTTP и gRPC. Для остальных — sing-box.</string>
+    <string name="proxy_engine_xray">Предпочитать Xray</string>
+    <string name="proxy_engine_xray_summary">Использовать Xray для совместимых профилей VLESS, VMess и Trojan. Если настройки не поддерживаются, использовать sing-box.</string>
+    <string name="proxy_engine_xray_only">Только Xray</string>
+    <string name="proxy_engine_xray_only_summary">Отклонять неподдерживаемые настройки VLESS, VMess и Trojan. Для других протоколов по-прежнему используется sing-box.</string>
+    <string name="xray_incompatible">Для «%1$s» используется sing-box: %2$s</string>
+    <string name="xray_required">Только Xray: не удалось подключить «%1$s» с этими настройками. %2$s</string>
     <string name="tun_gvisor_summary">Собственный сетевой стек внутри приложения</string>
     <string name="tun_system_summary">Сетевой стек Android. Обычно быстрее</string>
     <string name="tun_mixed_summary">Стек Android для TCP, gVisor для UDP</string>

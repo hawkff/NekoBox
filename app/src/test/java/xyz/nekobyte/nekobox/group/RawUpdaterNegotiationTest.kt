@@ -275,6 +275,22 @@ class RawUpdaterNegotiationTest {
     }
 
     @Test
+    fun aRefusedMaskExplainsAnOtherwiseEmptyNegotiationButDoesNotBlockOtherFormats() = runTest {
+        val invalid = """{"protocol":"trojan","streamSettings":{"finalMask":{"tcp":[{"type":"noise","script":"private-value"}]}}}"""
+        val plan = SubscriptionFormat.plan(AUTO, 0, false, "")
+        var requests = 0
+        val error = runCatching {
+            RawUpdater.negotiate(listOf(main), plan) { _, _, _ -> response(if (requests++ == 0) "{}" else invalid) }
+        }.exceptionOrNull()
+        assertEquals(app.getString(R.string.xray_mask_unsafe), error?.message)
+        assertNull(error?.cause)
+        requests = 0
+        val download = RawUpdater.negotiate(listOf(main), plan) { _, _, _ -> response(if (requests++ == 0) invalid else one) }
+        assertEquals(1, download.parsed.proxies.size)
+        assertTrue(download.preview.reasons.isEmpty())
+    }
+
+    @Test
     fun outboundsTheCoreCannotRunOrThatStartProgramsDoNotWinAuto() = runTest {
         fun outbound(type: String, tag: String) = JSONObject().put("type", type).put("tag", tag).put("server", "192.0.2.9").put("server_port", 443)
         val unusable = JSONObject().put(

@@ -14,7 +14,9 @@ import xyz.nekobyte.nekobox.firewall.FirewallHistory
 import xyz.nekobyte.nekobox.fmt.ArchivedBean
 import xyz.nekobyte.nekobox.fmt.KryoConverters
 import xyz.nekobyte.nekobox.fmt.SelectionPolicy
+import xyz.nekobyte.nekobox.fmt.nativeGrpc
 import xyz.nekobyte.nekobox.fmt.tailcat.TailcatBean
+import xyz.nekobyte.nekobox.fmt.v2ray.StandardV2RayBean
 import xyz.nekobyte.nekobox.utils.Theme
 import java.util.Base64
 
@@ -28,10 +30,12 @@ internal object BackupFormatV2 {
      */
     const val TAILCAT_VERSION = 3
 
-    // Older readers drop country restrictions. Version 4 is the encrypted envelope.
+    // Older readers drop country restrictions and strict engine choices. Version 4 is the encrypted envelope.
     const val POLICY_VERSION = 5
 
-    fun versionFor(profiles: List<ProxyEntity>, groups: JSONArray = JSONArray()) = when {
+    fun versionFor(profiles: List<ProxyEntity>, groups: JSONArray = JSONArray(), settings: List<KeyValuePair> = emptyList()) = when {
+        settings.any { it.key == Key.PROXY_ENGINE && it.string == Key.ENGINE_XRAY_ONLY } -> POLICY_VERSION
+        profiles.any { (it.requireBean() as? StandardV2RayBean)?.let { bean -> !bean.proxyEngine.isNullOrEmpty() || bean.nativeGrpc } == true } -> POLICY_VERSION
         (0 until groups.length()).any { groups.getJSONObject(it).has("selectionPolicy") } -> POLICY_VERSION
         profiles.any { it.requireBean() is TailcatBean } -> TAILCAT_VERSION
         else -> VERSION

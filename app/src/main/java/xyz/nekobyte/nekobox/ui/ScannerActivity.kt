@@ -66,6 +66,7 @@ import xyz.nekobyte.nekobox.R
 import xyz.nekobyte.nekobox.database.DataStore
 import xyz.nekobyte.nekobox.fmt.AbstractBean
 import xyz.nekobyte.nekobox.group.ImportPreview
+import xyz.nekobyte.nekobox.group.ImportReport
 import xyz.nekobyte.nekobox.group.ParsedContent
 import xyz.nekobyte.nekobox.group.RawUpdater
 import xyz.nekobyte.nekobox.ktx.*
@@ -356,9 +357,10 @@ class ScannerActivity : ThemedActivity() {
      * reviewed (Home's start ends the scanner).
      */
     private suspend fun parsed(text: String, deferSubscription: Boolean = false): ParsedContent? = try {
-        RawUpdater.parseImport(text) ?: run {
+        val report = ImportReport()
+        RawUpdater.parseImport(text, report = report) ?: run {
             onMainDispatcher {
-                Toast.makeText(app, R.string.action_import_err, Toast.LENGTH_SHORT).show()
+                Toast.makeText(app, report.reasons.firstOrNull() ?: getString(R.string.action_import_err), Toast.LENGTH_LONG).show()
             }
             null
         }
