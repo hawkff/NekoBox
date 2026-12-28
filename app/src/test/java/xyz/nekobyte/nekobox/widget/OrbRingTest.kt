@@ -15,6 +15,7 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
 import xyz.nekobyte.nekobox.bg.BaseService.State
 
 @RunWith(RobolectricTestRunner::class)
@@ -78,6 +79,19 @@ class OrbRingTest {
     }
 
     @Test
+    fun theCometDoesNotBlinkOutOnTheFirstFrameOfSuccess() {
+        orb.show(State.Connecting, animate = false)
+        assertEquals(1f, orb.trailAlpha, 0f)
+        orb.show(State.Connected, animate = true)
+        assertEquals(1f, orb.trailAlpha, 0f)
+        orb.quasarFrame(OrbRing.IGNITION / 2)
+        assertEquals(0.5f, orb.trailAlpha, 0.001f)
+        orb.quasarFrame(OrbRing.IGNITION)
+        assertEquals(0f, orb.trailAlpha, 0f)
+        orb.pause()
+    }
+
+    @Test
     fun theJetsFollowAWindowResizeDuringTheSameBurst() {
         val window = FrameLayout(RuntimeEnvironment.getApplication())
         val button = OrbView(window.context)
@@ -102,6 +116,16 @@ class OrbRingTest {
         orb.pause()
         assertEquals(0f, orb.inversion, 0f)
         assertEquals(-1f, orb.burst, 0f)
+    }
+
+    @Test
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    fun theConnectedRimKeepsItsContrastAtMdpi() {
+        val bitmap = Bitmap.createBitmap(72, 72, Bitmap.Config.ARGB_8888)
+        orb.still(State.Connected)
+        orb.draw(Canvas(bitmap), 36f, 36f, 36f)
+        // At the cardinal points a whole pixel fits inside the rim, apart from antialiasing.
+        assertTrue(Color.alpha(bitmap.getPixel(36, 0)) > 170)
     }
 
     @Test

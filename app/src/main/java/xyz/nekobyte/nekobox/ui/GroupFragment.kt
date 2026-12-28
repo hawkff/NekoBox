@@ -5,7 +5,7 @@ import android.content.Intent
 import android.os.Bundle
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.core.EaseInExpo
+import androidx.compose.animation.Crossfade
 import androidx.compose.animation.core.EaseOutExpo
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
@@ -104,6 +104,9 @@ import xyz.nekobyte.nekobox.ui.compose.ConfirmDialog
 import xyz.nekobyte.nekobox.ui.compose.DETAILS_IN
 import xyz.nekobyte.nekobox.ui.compose.DETAILS_OUT
 import xyz.nekobyte.nekobox.ui.compose.DialogButton
+import xyz.nekobyte.nekobox.ui.compose.FOLD_FADE_IN
+import xyz.nekobyte.nekobox.ui.compose.FOLD_FADE_OUT
+import xyz.nekobyte.nekobox.ui.compose.FoldChevron
 import xyz.nekobyte.nekobox.ui.compose.HighlightCard
 import xyz.nekobyte.nekobox.ui.compose.ListReorder
 import xyz.nekobyte.nekobox.ui.compose.MARK_IN
@@ -111,6 +114,7 @@ import xyz.nekobyte.nekobox.ui.compose.MARK_OUT
 import xyz.nekobyte.nekobox.ui.compose.NekoDialog
 import xyz.nekobyte.nekobox.ui.compose.NekoScaffold
 import xyz.nekobyte.nekobox.ui.compose.SwipeAway
+import xyz.nekobyte.nekobox.ui.compose.foldMotion
 import xyz.nekobyte.nekobox.ui.compose.lastShown
 import xyz.nekobyte.nekobox.ui.compose.lifted
 import xyz.nekobyte.nekobox.ui.compose.rememberListReorder
@@ -865,18 +869,13 @@ private fun GroupCard(row: GroupRow, open: Boolean, picked: Boolean, selecting: 
         ) {
             Column {
                 Row(Modifier.fillMaxWidth().heightIn(min = 56.dp).padding(start = 12.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Icon(
-                        painterResource(
-                            when {
-                                picked -> R.drawable.ic_check
-                                open -> R.drawable.ic_expand_less
-                                else -> R.drawable.ic_expand_more
-                            },
-                        ),
-                        null,
-                        Modifier.size(24.dp),
-                        secondary,
-                    )
+                    Crossfade(picked, Modifier.size(24.dp), tween(150, easing = EaseOutExpo), label = "selection") { selected ->
+                        if (selected) {
+                            Icon(painterResource(R.drawable.ic_check), null, tint = secondary)
+                        } else {
+                            FoldChevron(open, tint = secondary)
+                        }
+                    }
                     Text(
                         group.displayName(),
                         Modifier.weight(1f).padding(start = 12.dp).clearAndSetSemantics {},
@@ -1033,8 +1032,8 @@ private const val GROUP = "group"
 private const val FILL = 200
 
 // The small meter gives its room to the name as the row opens, and takes it back.
-private val METER_IN = expandHorizontally(tween(250, easing = EaseOutExpo)) + fadeIn(tween(FILL, 50, EaseOutExpo))
-private val METER_OUT = shrinkHorizontally(tween(250, easing = EaseInExpo)) + fadeOut(tween(100, easing = EaseInExpo))
+private val METER_IN = expandHorizontally(foldMotion()) + fadeIn(FOLD_FADE_IN)
+private val METER_OUT = shrinkHorizontally(foldMotion()) + fadeOut(FOLD_FADE_OUT)
 
 /** Test tags of the Groups screen. */
 const val GROUP_LIST = "group_list"

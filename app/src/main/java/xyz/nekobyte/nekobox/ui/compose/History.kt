@@ -2,14 +2,9 @@ package xyz.nekobyte.nekobox.ui.compose
 
 import android.util.LruCache
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.core.EaseInExpo
 import androidx.compose.animation.core.EaseOutExpo
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
-import androidx.compose.animation.expandVertically
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -50,7 +45,6 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
@@ -131,7 +125,6 @@ internal fun HistoryRow(title: String, outcome: String, tone: Color, note: Strin
     var expanded by remember { mutableStateOf(false) }
     val status = stringResource(if (expanded) R.string.group_expanded else R.string.group_collapsed)
     val action = stringResource(if (expanded) R.string.section_collapse else R.string.section_expand)
-    val turn = animateFloatAsState(if (expanded) 180f else 0f, tween(250, easing = EaseOutExpo), label = "chevron")
     Row(
         modifier.fillMaxWidth().semantics { stateDescription = status }.clickable(onClickLabel = action) { expanded = !expanded }.padding(horizontal = 16.dp, vertical = 10.dp),
     ) {
@@ -140,13 +133,9 @@ internal fun HistoryRow(title: String, outcome: String, tone: Color, note: Strin
             Text(title, style = MaterialTheme.typography.titleMedium)
             Text(outcome, color = tone, style = MaterialTheme.typography.labelLarge)
             Text(note, color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
-            AnimatedVisibility(
-                expanded,
-                enter = expandVertically(tween(250, easing = EaseOutExpo)) + fadeIn(tween(200, 50)),
-                exit = fadeOut(tween(100, easing = EaseInExpo)) + shrinkVertically(tween(250, easing = EaseOutExpo)),
-            ) { Column(Modifier.padding(top = 6.dp), content = content) }
+            AnimatedVisibility(expanded, enter = DETAILS_IN, exit = DETAILS_OUT) { Column(Modifier.padding(top = 6.dp), content = content) }
         }
-        Icon(painterResource(R.drawable.ic_expand_more), null, Modifier.padding(start = 8.dp).graphicsLayer { rotationZ = turn.value }, MaterialTheme.colorScheme.onSurfaceVariant)
+        FoldChevron(expanded, Modifier.padding(start = 8.dp), MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }
 

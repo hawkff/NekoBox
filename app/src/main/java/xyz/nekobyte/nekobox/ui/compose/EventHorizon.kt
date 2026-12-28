@@ -77,6 +77,10 @@ import kotlin.math.sin
 /** The last 24 hours on one clock face: how many entries each half hour holds, and how many of them are [marked]. */
 @Immutable
 internal class DayDial(val all: IntArray, val marked: IntArray) {
+    // Picking a half hour rebuilds the results, but must not interrupt the whole day's sweep.
+    override fun equals(other: Any?) = other is DayDial && all.contentEquals(other.all) && marked.contentEquals(other.marked)
+    override fun hashCode() = 31 * all.contentHashCode() + marked.contentHashCode()
+
     companion object {
         const val SLOTS = 48
         private const val HALF_HOUR = 30 * 60_000L
@@ -101,10 +105,12 @@ internal class DayDial(val all: IntArray, val marked: IntArray) {
 private class Rays {
     private val from = FloatArray(DayDial.SLOTS * 2)
     private val to = FloatArray(DayDial.SLOTS * 2)
-    val progress = Animatable(1f)
+    private val progress = Animatable(1f)
     private var opened = false
 
     suspend fun show(dial: DayDial) {
+        // Both histories start with an empty dial while their rows load.
+        if (!opened && dial == DayDial.EMPTY) return
         val peak = (dial.all.maxOrNull() ?: 0).coerceAtLeast(1).toFloat()
         for (i in from.indices) from[i] = length(i)
         for (i in 0 until DayDial.SLOTS) {
@@ -130,6 +136,23 @@ private class Rays {
     private companion object {
         const val SWEEP = 1100
         const val BEND = 420
+    }
+}
+
+// A drag can change the selection again before the previous ray has finished fading.
+internal class RayFocus(private var selected: Int?) {
+    private val from = FloatArray(DayDial.SLOTS) { 1f }
+
+    fun select(slot: Int?, progress: Float): Boolean {
+        if (slot == selected) return false
+        for (i in from.indices) from[i] = alpha(i, progress)
+        selected = slot
+        return true
+    }
+
+    fun alpha(slot: Int, progress: Float): Float {
+        val target = if (selected == null || selected == slot) 1f else 0.3f
+        return from[slot] + (target - from[slot]) * progress
     }
 }
 
@@ -252,9 +275,18 @@ internal fun EventHorizon(
         if (fresh) {
             fall.snapTo(0f)
             fall.animateTo(1f, tween(FALL, easing = LinearEasing))
+        } else {
+            fall.snapTo(1f)
         }
     }
-    val focus by animateFloatAsState(if (selected == null) 0f else 1f, tween(220, easing = EaseOutExpo), label = "focus")
+    val focus = remember { RayFocus(selected) }
+    val fade = remember { Animatable(1f) }
+    LaunchedEffect(selected) {
+        if (focus.select(selected, fade.value)) {
+            fade.snapTo(0f)
+            fade.animateTo(1f, tween(220, easing = EaseOutExpo))
+        }
+    }
     val current by rememberUpdatedState(selected)
     val pick by rememberUpdatedState(onSelect)
     fun choose(slot: Int?) {
@@ -287,14 +319,14 @@ internal fun EventHorizon(
         ) {
             val places = listOf(Alignment.TopCenter, Alignment.CenterEnd, Alignment.BottomCenter, Alignment.CenterStart)
             hours.forEachIndexed { i, hour -> Text(hour, Modifier.align(places[i]), MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.labelSmall) }
-            Hole(newest to dial.all.contentHashCode(), colors, Modifier.size(side * 0.94f))
+            Hole(newest to dial.all.contentHashCode(), colors, Modifier.size(side * HOLE_SCALE))
+            val today = DayDial.slot(now)
             Canvas(Modifier.size(side).then(gestures)) {
-                val today = DayDial.slot(now)
                 val width = size.minDimension * 0.0125f
                 for (i in 0 until DayDial.SLOTS) {
                     val turn = (i + 0.5f) / DayDial.SLOTS
                     val age = Math.floorMod(today - i, DayDial.SLOTS) / DayDial.SLOTS.toFloat()
-                    val alpha = (1f - 0.45f * age) * (if (selected == null || selected == i) 1f else 1f - 0.7f * focus)
+                    val alpha = (1f - 0.45f * age) * focus.alpha(i, fade.value)
                     val reach = 1f - RAYS
                     val all = RAYS + reach * rays.length(i)
                     val part = RAYS + reach * rays.length(i + DayDial.SLOTS)
@@ -352,7 +384,10 @@ private fun slotLabel(slot: Int, now: Long, time: java.text.DateFormat) = "${tim
 private fun DrawScope.star(at: Offset, arm: Float, color: Color) {
     val path = Path().apply {
         moveTo(at.x, at.y - arm)
-        for ((dx, dy) in listOf(arm to 0f, 0f to arm, -arm to 0f, 0f to -arm)) quadraticTo(at.x, at.y, at.x + dx, at.y + dy)
+        quadraticTo(at.x, at.y, at.x + arm, at.y)
+        quadraticTo(at.x, at.y, at.x, at.y + arm)
+        quadraticTo(at.x, at.y, at.x - arm, at.y)
+        quadraticTo(at.x, at.y, at.x, at.y - arm)
         close()
     }
     drawPath(path, color)
@@ -360,16 +395,22 @@ private fun DrawScope.star(at: Offset, arm: Float, color: Color) {
 
 // Five sparks leave the current half hour and spiral over the edge, each with its tail; the rim flashes as they cross.
 private fun DrawScope.infall(progress: Float, turn: Float, color: Color) {
+    val lead = progress * 1.5f
+    val rim = HORIZON * HOLE_SCALE
     for (spark in 0 until 5) {
         for (tail in 0 until 9) {
-            val p = (progress * 1.5f - spark * 0.1f - tail * 0.014f).takeIf { it in 0f..1f } ?: continue
-            val distance = RAYS - (RAYS - HORIZON * 0.94f) * p * p
+            val p = (lead - spark * 0.1f - tail * 0.014f).takeIf { it in 0f..1f } ?: continue
+            val distance = RAYS - (RAYS - rim) * p * p
             drawCircle(color.copy(alpha = (0.2f + 0.8f * p) * (1 - tail / 9f)), size.minDimension * (0.0065f - tail * 0.0005f), at(turn + (0.16f + spark * 0.05f) * p + 0.3f * p * p, distance))
         }
     }
-    val flash = ((progress - 0.55f) / 0.45f).coerceIn(0f, 1f)
-    if (flash > 0f) drawCircle(color.copy(alpha = 0.7f * (1 - flash)), size.minDimension / 2 * HORIZON * (0.95f + 0.22f * flash), style = Stroke(size.minDimension * 0.008f))
+    if (lead >= 1f) {
+        val flash = (lead - 1f) * 2f
+        drawCircle(color.copy(alpha = 0.7f * (1 - flash)), size.minDimension / 2 * rim * (1f + 0.22f * flash), style = Stroke(size.minDimension * 0.008f))
+    }
 }
+
+private const val HOLE_SCALE = 0.94f
 
 // Fractions of the dial's radius: the horizon, the disk's outer edge and where the rays start.
 private const val HORIZON = 0.38f

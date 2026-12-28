@@ -3,8 +3,6 @@ package xyz.nekobyte.nekobox.ui
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.ExitTransition
-import androidx.compose.animation.core.EaseInExpo
-import androidx.compose.animation.core.EaseOutExpo
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
@@ -60,7 +58,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -84,7 +81,11 @@ import kotlinx.coroutines.launch
 import xyz.nekobyte.nekobox.GroupLayout
 import xyz.nekobyte.nekobox.R
 import xyz.nekobyte.nekobox.ktx.getColorAttr
+import xyz.nekobyte.nekobox.ui.compose.FOLD_FADE_IN
+import xyz.nekobyte.nekobox.ui.compose.FOLD_FADE_OUT
+import xyz.nekobyte.nekobox.ui.compose.FoldChevron
 import xyz.nekobyte.nekobox.ui.compose.HighlightCard
+import xyz.nekobyte.nekobox.ui.compose.foldMotion
 import xyz.nekobyte.nekobox.ui.compose.lifted
 import xyz.nekobyte.nekobox.ui.compose.rememberGridReorder
 
@@ -149,8 +150,8 @@ internal fun ProfileList(
                 span = { _, row -> GridItemSpan(if (row is HeaderRow || (row as ProfileRow).line) maxLineSpan else 1) },
                 contentType = { _, row -> if (row is HeaderRow) HEADER else CARD },
             ) { index, row ->
-                val arrival = remember { ROW_IN.takeIf { filled } }
-                val glide = Modifier.animateItem(arrival, ROW_MOVE, ROW_OUT)
+                val arrival = remember { FOLD_FADE_IN.takeIf { filled } }
+                val glide = Modifier.animateItem(arrival, ROW_MOVE, FOLD_FADE_OUT)
                 when (row) {
                     is HeaderRow -> SectionHeader(row, proxies, glide) { page.toggleSection(row) }
 
@@ -294,8 +295,6 @@ private fun SectionHeader(row: HeaderRow, proxies: Boolean, modifier: Modifier, 
     } else {
         Modifier.padding(start = 12.dp, top = 16.dp, end = 12.dp, bottom = 4.dp)
     }
-    // Down while folded, up while open.
-    val turn = animateFloatAsState(if (row.folded) 0f else 180f, tween(MOVE, easing = EaseOutExpo), label = "chevron")
     Row(
         modifier.fillMaxWidth().heightIn(min = 48.dp).testTag(PROFILE_SECTION)
             .clickable(onClickLabel = label, onClick = onToggle)
@@ -323,7 +322,7 @@ private fun SectionHeader(row: HeaderRow, proxies: Boolean, modifier: Modifier, 
             if (row.tree && row.answered == 0) colors.error else secondary,
             style = MaterialTheme.typography.labelLarge,
         )
-        Icon(painterResource(R.drawable.ic_expand_more), null, Modifier.padding(start = 8.dp).size(24.dp).graphicsLayer { rotationZ = turn.value }, secondary)
+        FoldChevron(!row.folded, Modifier.padding(start = 8.dp).size(24.dp), secondary)
     }
 }
 
@@ -552,12 +551,7 @@ private fun attrColor(attr: Int): Color {
 private const val HEADER = "header"
 private const val CARD = "card"
 private const val ROW_FADE = 150
-
-// Rows as a fold opens or closes: what goes fades out, the rest moves, what comes fades in as its room opens.
-private const val MOVE = 250
-private val ROW_IN = tween<Float>(200, 50, EaseOutExpo)
-private val ROW_MOVE = tween<IntOffset>(MOVE, easing = EaseOutExpo)
-private val ROW_OUT = tween<Float>(100, easing = EaseInExpo)
+private val ROW_MOVE = foldMotion<IntOffset>()
 
 /** Test tags of Home's lists. */
 const val PROFILE_LIST = "profile_list"
