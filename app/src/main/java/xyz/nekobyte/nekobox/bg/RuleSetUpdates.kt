@@ -21,6 +21,7 @@ import xyz.nekobyte.nekobox.ktx.Logs
 import xyz.nekobyte.nekobox.ktx.app
 import xyz.nekobyte.nekobox.proxy.config.ConfigBean
 import java.io.File
+import java.io.RandomAccessFile
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -91,13 +92,18 @@ internal object RuleSetUpdates {
     // Changes with every import and update.
     private fun stamp(file: File) = versionOf(file) to file.lastModified()
 
+    // The monitor covers this process. Background extraction in libcore locks the same private file.
+    @Synchronized
+    private fun <T> locked(directory: File, action: () -> T): T = RandomAccessFile(File(directory, "rule-sets.lock"), "rw").use { file ->
+        file.channel.lock().use { action() }
+    }
+
     /**
      * Puts [fresh] in the place of [file] as [version], in one step that no other writer comes between. With [ifStill], only while
      * that holds: what the user put there meanwhile stays.
      */
-    @Synchronized
-    fun place(file: File, fresh: File, version: String, ifStill: () -> Boolean = { true }): Boolean {
-        if (!ifStill()) return false
+    fun place(file: File, fresh: File, version: String, lockDir: File = app.filesDir, ifStill: () -> Boolean = { true }): Boolean = locked(lockDir) {
+        if (!ifStill()) return@locked false
         // The version goes first. Cut short here, an import must not pass for a provider's file, which an update may replace,
         // and a provider's file is put right by the next release.
         val old = versionOf(file)
@@ -106,7 +112,7 @@ internal object RuleSetUpdates {
             if (version != IMPORTED && old != null) versionFile(file).writeText(old)
             error("Unable to save ${file.name}")
         }
-        return true
+        true
     }
 
     /** Updates [file] as the user asks: through the running proxy, if there is one. False when it is the newest already. */
@@ -134,8 +140,8 @@ internal object RuleSetUpdates {
         verify: (Boolean, String, String, String) -> Unit = Libcore::checkRuleSet,
         fetch: suspend (String, File, Long) -> Unit,
     ): Boolean {
-        val old = versionOf(file)
-        val before = stamp(file)
+        val before = locked(app.filesDir) { stamp(file) }
+        val old = before.first
         if (scheduled && old == IMPORTED) return false
         file.parentFile?.mkdirs()
         // What a killed process left behind. An imported file and its version may start with the same word.

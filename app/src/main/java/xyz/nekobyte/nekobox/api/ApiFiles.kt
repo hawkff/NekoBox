@@ -75,7 +75,7 @@ internal class ApiFiles(private val context: Context, private val logTail: (Long
     // The app's own two are marked as imported, so the weekly update leaves them alone.
     private fun replace(file: File, fresh: File) {
         if (file.name == RuleSetUpdates.GEOIP || file.name == RuleSetUpdates.GEOSITE) {
-            RuleSetUpdates.place(file, fresh, RuleSetUpdates.IMPORTED)
+            RuleSetUpdates.place(file, fresh, RuleSetUpdates.IMPORTED, context.filesDir)
         } else {
             check(fresh.renameTo(file)) { "Rule set could not be replaced" }
         }

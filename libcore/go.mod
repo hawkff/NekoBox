@@ -16,12 +16,12 @@ require (
 	github.com/sagernet/gomobile v0.1.13
 	github.com/sagernet/quic-go v0.61.0-sing-box-mod.16
 	github.com/sagernet/sing v0.9.7-0.20261215065026-5380e42d66c5
-	github.com/sagernet/sing-box v1.0.0 // replaced
+	github.com/sagernet/sing-box v1.14.11 // replaced by the pinned fork
 	github.com/sagernet/sing-ikev2 v0.0.0-20261217022857-e3a8e7055c6a
-	github.com/sagernet/sing-quic v0.7.2-0.20261207120018-a512d1004402
+	github.com/sagernet/sing-quic v0.7.2-0.20261222105445-4e091c605615
 	github.com/sagernet/sing-sstp v0.0.0-20261217022853-138156d31ded
 	github.com/sagernet/sing-tun v0.9.7-0.20261215065133-72d5a0b1f096
-	github.com/sagernet/sing-vmess v0.2.9-0.20261130040717-f97239c0f17e
+	github.com/sagernet/sing-vmess v0.2.9-0.20261222105445-389585b06e6f
 	github.com/sagernet/tailscale v1.102.1-sing-box-1.14-mod.5.0.20261213132550-c303525bc0f0
 	github.com/slackhq/nebula v1.12.0
 	github.com/ulikunitz/xz v0.5.18
@@ -106,9 +106,9 @@ require (
 	github.com/mdlayher/netlink v1.11.2 // indirect
 	github.com/mdlayher/socket v0.8.0 // indirect
 	github.com/metacubex/chacha v0.1.5 // indirect
-	github.com/metacubex/mihomo v1.19.35 // indirect
+	github.com/metacubex/mihomo v1.19.36 // indirect
 	github.com/metacubex/randv2 v0.2.0 // indirect
-	github.com/metacubex/sing v0.5.10 // indirect
+	github.com/metacubex/sing v0.5.11 // indirect
 	github.com/metacubex/utls v1.9.0-alpha.1 // indirect
 	github.com/mholt/acmez/v3 v3.1.7 // indirect
 	github.com/miekg/pkcs11 v1.1.2 // indirect
@@ -117,7 +117,7 @@ require (
 	github.com/munnerz/goautoneg v0.0.0-20191010083416-a7dc8b61c822 // indirect
 	github.com/nbrownus/go-metrics-prometheus v0.0.0-20210712211119-974a6260965f // indirect
 	github.com/pandatix/go-abnf v0.5.5 // indirect
-	github.com/pierrec/lz4/v4 v4.1.27 // indirect
+	github.com/pierrec/lz4/v4 v4.1.30 // indirect
 	github.com/pion/dtls/v3 v3.1.16 // indirect
 	github.com/pion/logging v0.2.4 // indirect
 	github.com/pion/stun/v3 v3.1.7 // indirect
@@ -138,15 +138,15 @@ require (
 	github.com/sagernet/bbolt v0.0.0-20261124060517-2ab7bd6d2bff // indirect
 	github.com/sagernet/cors v1.2.1 // indirect
 	github.com/sagernet/fswatch v0.1.3-0.20261206004412-0f3da2cc8c36 // indirect
-	github.com/sagernet/gliderssh v0.3.4-0.20261023092853-e0cad6d28647 // indirect
+	github.com/sagernet/gliderssh v0.3.4-0.20261220033922-3c435f70482b // indirect
 	github.com/sagernet/gvisor v0.0.0-20260727.0-sing-box-mod.1 // indirect
 	github.com/sagernet/netlink v0.0.0-20261125120807-b006b90aa077 // indirect
 	github.com/sagernet/nftables v0.3.0-mod.4.0.20261114074246-0b310c3e010b // indirect
-	github.com/sagernet/sing-mux v0.3.10-0.20261130041420-bc4e03cf6f04 // indirect
-	github.com/sagernet/sing-openconnect v0.1.1-0.20261217090357-61861c9f342a // indirect
+	github.com/sagernet/sing-mux v0.3.10-0.20261222105445-e0956bd0503b // indirect
+	github.com/sagernet/sing-openconnect v0.1.1-0.20261219010209-89c742e08215 // indirect
 	github.com/sagernet/sing-openvpn v0.1.1-0.20261215040643-541f0c235023 // indirect
-	github.com/sagernet/sing-shadowsocks v0.2.9-0.20261213143948-b7c69cd26154 // indirect
-	github.com/sagernet/sing-shadowsocks2 v0.2.2-0.20261130040933-46f0d2cda3d6 // indirect
+	github.com/sagernet/sing-shadowsocks v0.2.9-0.20261222105445-c2a6315dad87 // indirect
+	github.com/sagernet/sing-shadowsocks2 v0.2.2-0.20261222105445-5a07ac6276e6 // indirect
 	github.com/sagernet/sing-shadowtls v0.2.2-0.20261130041900-48a23e99c5db // indirect
 	github.com/sagernet/sing-snell v0.0.0-20261130040758-408285b2f496 // indirect
 	github.com/sagernet/sing-usbip v0.0.0-20261215065319-9b98aa2e5327 // indirect
@@ -200,7 +200,7 @@ require (
 
 replace github.com/sagernet/sing-box => ../../sing-box
 
-replace github.com/sagernet/sing-vmess => github.com/nyaakuza/sing-vmess v0.2.8-mod.5
+replace github.com/sagernet/sing-vmess => github.com/nyaakuza/sing-vmess v0.2.9-0.20261228130841-ed9f738ce3ef
 
 // Keep the existing import path across the module rename.
 replace github.com/dyhkwong/sing-juicity => github.com/exclavenetwork/sing-juicity v0.3.3
@@ -210,6 +210,6 @@ replace github.com/reF1nd/sing-snell => github.com/reF1nd/sing-snell-reF1nd v0.0
 // AmneziaWG for Tailscale nodes, as in the sing-box fork.
 replace github.com/sagernet/wireguard-go => github.com/nyaakuza/wireguard-go v0.0.8-0.20261220232553-75bc6db13284
 
-replace github.com/sagernet/tailscale => github.com/nyaakuza/tailscale v1.102.1-sing-box-1.14-mod.5.0.20261220232554-597fa296750d
+replace github.com/sagernet/tailscale => github.com/nyaakuza/tailscale v1.102.1-sing-box-1.14-mod.5.0.20261228124441-5483d0b3e3f8
 
 tool github.com/sagernet/gomobile/cmd/gobind

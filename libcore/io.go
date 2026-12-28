@@ -1,6 +1,7 @@
 package libcore
 
 import (
+	"io"
 	"os"
 	"path/filepath"
 
@@ -15,11 +16,6 @@ func Unxz(archive string, path string) (err error) {
 		return err
 	}
 	defer i.Close()
-
-	r, err := xz.NewReader(i)
-	if err != nil {
-		return err
-	}
 
 	dir, base := filepath.Split(path)
 	if dir == "" {
@@ -44,6 +40,14 @@ func Unxz(archive string, path string) (err error) {
 		}
 	}()
 
-	_, err = copyLimited(o, r, defaultUnxzFileLimit)
+	return unpackXZ(o, i)
+}
+
+func unpackXZ(dst io.Writer, src io.Reader) error {
+	r, err := xz.NewReader(src)
+	if err != nil {
+		return err
+	}
+	_, err = copyLimited(dst, r, defaultUnxzFileLimit)
 	return err
 }
