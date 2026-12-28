@@ -16,13 +16,13 @@ require (
 	github.com/sagernet/gomobile v0.1.13
 	github.com/sagernet/quic-go v0.61.0-sing-box-mod.16
 	github.com/sagernet/sing v0.9.7-0.20261215065026-5380e42d66c5
-	github.com/sagernet/sing-box v1.14.11 // replaced by the pinned fork
+	github.com/sagernet/sing-box v1.14.12 // replaced by the pinned fork
 	github.com/sagernet/sing-ikev2 v0.0.0-20261217022857-e3a8e7055c6a
-	github.com/sagernet/sing-quic v0.7.2-0.20261222105445-4e091c605615
+	github.com/sagernet/sing-quic v0.7.2-0.20261225235405-bde8d2c8158b
 	github.com/sagernet/sing-sstp v0.0.0-20261217022853-138156d31ded
-	github.com/sagernet/sing-tun v0.9.7-0.20261215065133-72d5a0b1f096
+	github.com/sagernet/sing-tun v0.9.7-0.20261226025414-09853d2cb194
 	github.com/sagernet/sing-vmess v0.2.9-0.20261222105445-389585b06e6f
-	github.com/sagernet/tailscale v1.102.1-sing-box-1.14-mod.5.0.20261213132550-c303525bc0f0
+	github.com/sagernet/tailscale v1.102.1-sing-box-1.14-mod.5.0.20261224081547-4fb5ace8dccd
 	github.com/slackhq/nebula v1.12.0
 	github.com/ulikunitz/xz v0.5.18
 	github.com/xtls/xray-core v1.260327.1-0.20261222153708-cb0b20ee851d // v26.12.22
