@@ -93,20 +93,22 @@ class ServiceNotification(
     // The speed this notification shows. Set once Android took it: a post it refused is tried again.
     private var postedSpeed: SpeedDisplayData? = null
 
-    suspend fun postNotificationSpeedUpdate(stats: SpeedDisplayData) {
-        if (stats == postedSpeed) return
-        useBuilder {
-            fun size(bytes: Long) = Formatter.formatFileSize(app, bytes)
-            fun speed(bytes: Long) = app.getString(R.string.speed, size(bytes))
-            speedText = if (showDirectSpeed) {
-                app.getString(R.string.speed_detail, speed(stats.txRateProxy), speed(stats.rxRateProxy), speed(stats.txRateDirect), speed(stats.rxRateDirect))
-            } else {
-                app.getString(R.string.traffic, speed(stats.txRateProxy), speed(stats.rxRateProxy))
-            }
-            applyText(it)
-            it.setSubText(app.getString(R.string.traffic, size(stats.txTotal), size(stats.rxTotal)))
+    suspend fun postNotificationSpeedUpdate(stats: SpeedDisplayData) = useBuilder {
+        if (stats == postedSpeed) return@useBuilder
+        applySpeed(it, stats)
+        if (post(it)) postedSpeed = stats
+    }
+
+    private fun applySpeed(builder: NotificationCompat.Builder, stats: SpeedDisplayData) {
+        fun size(bytes: Long) = Formatter.formatFileSize(app, bytes)
+        fun speed(bytes: Long) = app.getString(R.string.speed, size(bytes))
+        speedText = if (showDirectSpeed) {
+            app.getString(R.string.speed_detail, speed(stats.txRateProxy), speed(stats.rxRateProxy), speed(stats.txRateDirect), speed(stats.rxRateDirect))
+        } else {
+            app.getString(R.string.traffic, speed(stats.txRateProxy), speed(stats.rxRateProxy))
         }
-        if (update()) postedSpeed = stats
+        applyText(builder)
+        builder.setSubText(app.getString(R.string.traffic, size(stats.txTotal), size(stats.rxTotal)))
     }
 
     // Guarded by buildLock: the last speed line, and one line per Tailcat profile that does not serve its apps.
@@ -196,6 +198,7 @@ class ServiceNotification(
 
     internal fun refreshLanguage() = runOnMainDispatcher {
         updateActions()
+        useBuilder { builder -> postedSpeed?.let { applySpeed(builder, it) } }
         val data = service.data
         when {
             data.state.connected -> postNotificationTitle(data.binder.profileName)
