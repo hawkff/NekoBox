@@ -3,11 +3,16 @@ package xyz.nekobyte.nekobox.ui
 import android.app.Application
 import android.appwidget.AppWidgetManager
 import android.content.ComponentName
+import android.content.Intent
+import android.graphics.Color
 import android.os.Bundle
 import android.util.SizeF
 import android.view.View
 import android.view.ViewGroup
+import android.widget.FrameLayout
+import android.widget.ImageView
 import android.widget.TextView
+import androidx.core.graphics.ColorUtils
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
@@ -17,6 +22,7 @@ import kotlinx.coroutines.withTimeoutOrNull
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -103,6 +109,191 @@ class ConnectWidgetsTest {
     private fun text(id: Int, view: Int) = manager.getViewFor(id).findViewById<TextView>(view).text.toString()
 
     private fun answer(state: State, running: Long = -1L) = ServiceAnswer(service, state, running, null)
+
+    @Test
+    fun stylesSurviveReloadAndOverlappingRestoresButNotDeletion() = runBlocking {
+        val first = place()
+        val second = place()
+        assertEquals(Color.BLACK, WidgetStyles.read(first).background)
+        DataStore.widgetMaterialYou = true
+        assertEquals(null, WidgetStyles.read(first).background)
+        val dark = WidgetStyle(opacity = 53, ink = WidgetInk.LIGHT, outline = false, showProfile = false, showSpeed = false)
+        val theme = WidgetStyle(background = null, ink = WidgetInk.DARK, showGroup = false, showShortcuts = false, orbOnly = true)
+        WidgetStyles.save(first, dark)
+        WidgetStyles.save(second, theme)
+        DataStore.configurationStore.refreshSuspend()
+        assertEquals(dark, WidgetStyles.read(first))
+        assertEquals(theme, WidgetStyles.read(second))
+        ConnectWidget().onReceive(
+            context,
+            Intent(AppWidgetManager.ACTION_APPWIDGET_RESTORED)
+                .putExtra(AppWidgetManager.EXTRA_APPWIDGET_OLD_IDS, intArrayOf(first, second))
+                .putExtra(AppWidgetManager.EXTRA_APPWIDGET_IDS, intArrayOf(second, first)),
+        )
+        drawn()
+        assertEquals(theme, WidgetStyles.read(first))
+        assertEquals(dark, WidgetStyles.read(second))
+        ConnectWidget().onDeleted(context, intArrayOf(second))
+        drawn()
+        DataStore.configurationStore.refreshSuspend()
+        assertEquals(theme, WidgetStyles.read(first))
+        assertEquals(WidgetStyle(background = null), WidgetStyles.read(second))
+    }
+
+    @Test
+    fun aRestoredWidgetWithoutItsSettingsKeepsNamesPrivate() = runBlocking {
+        val restored = place()
+        WidgetStyles.remap(WidgetIdChange(intArrayOf(1234), intArrayOf(restored)))
+        assertTrue(WidgetStyles.read(restored).orbOnly)
+        assertFalse(WidgetStyles.read(place()).orbOnly)
+    }
+
+    @Test
+    fun interruptedRestoreDoesNotRevealLabelsOnTheNextRedraw() = runBlocking {
+        val id = place()
+        // Stop after Android's restore callback, before the separate remap job can run.
+        ConnectWidget().onRestored(context, intArrayOf(1234), intArrayOf(id))
+        ConnectWidgets.redraw(context)
+        assertTrue(WidgetStyles.read(id).orbOnly)
+        val view = manager.getViewFor(id)
+        assertNull(view.findViewById<View>(R.id.widget_profile))
+        assertFalse(view.findViewById<View>(R.id.widget_orb).contentDescription.toString().contains("Tokyo 004"))
+        assertTrue(WidgetStyles.save(id, WidgetStyle()))
+        assertEquals("Tokyo 004", text(id, R.id.widget_profile))
+    }
+
+    @Test
+    fun retryCompletesOnlyTheMatchingCommittedRestore() = runBlocking {
+        val source = place()
+        val destination = place()
+        val style = WidgetStyle(opacity = 63, showGroup = false)
+        assertTrue(WidgetStyles.save(source, style))
+        assertTrue(WidgetStyles.save(destination, WidgetStyle()))
+        val host = AppWidgetManager.getInstance(context)
+        val change = WidgetIdChange(intArrayOf(source), intArrayOf(destination))
+        WidgetStyles.beginRestore(host, change)
+        ConnectWidgets.redraw(context)
+        assertTrue(WidgetStyles.read(destination).orbOnly)
+        // The process stops after the database transaction but before notifying the host.
+        WidgetStyles.remap(change)
+        DataStore.configurationStore.refreshSuspend()
+        ConnectWidgets.redraw(context)
+        assertFalse(WidgetStyles.pendingRestore(host.getAppWidgetOptions(destination)))
+        assertEquals(style, WidgetStyles.read(destination))
+        assertEquals("Tokyo 004", text(destination, R.id.widget_profile))
+        assertEquals("", text(destination, R.id.widget_group))
+        WidgetStyles.beginRestore(host, WidgetIdChange(intArrayOf(1234), intArrayOf(destination)))
+        ConnectWidgets.redraw(context)
+        assertTrue(WidgetStyles.read(destination).orbOnly)
+    }
+
+    @Test
+    fun saveReportsARedrawFailureAfterCommitting() {
+        val id = place()
+        val widgetIds = ConnectWidgets.widgetIds
+        val style = WidgetStyle(showProfile = false)
+        try {
+            ConnectWidgets.widgetIds = { error("unavailable") }
+            assertFalse(runBlocking { WidgetStyles.save(id, style) })
+            drawn()
+            runBlocking { DataStore.configurationStore.refreshSuspend() }
+            assertEquals(style, WidgetStyles.read(id))
+            val safe = manager.getViewFor(id)
+            assertNull(safe.findViewById<View>(R.id.widget_profile))
+            assertEquals(context.getString(R.string.app_name), safe.findViewById<View>(R.id.widget_orb).contentDescription)
+        } finally {
+            ConnectWidgets.widgetIds = widgetIds
+        }
+    }
+
+    @Test
+    fun damagedStylesHideNamesWithoutBreakingOtherWidgets() = runBlocking {
+        val first = place()
+        val second = place()
+        for (raw in listOf("{", """{"$first":42}""", """{"$first":{"showProfile":false}}""")) {
+            DataStore.configurationStore.putString(WidgetStyles.KEY, raw)
+            ConnectWidgets.refresh(context).join()
+            assertTrue(WidgetStyles.read(first).orbOnly)
+            val orb = manager.getViewFor(first).findViewById<View>(R.id.widget_orb)
+            assertFalse(orb.contentDescription.toString().contains("Tokyo 004"))
+        }
+        assertEquals("Tokyo 004", text(second, R.id.widget_profile))
+        DataStore.configurationStore.putString(WidgetStyles.KEY, "{")
+        WidgetStyles.save(first, WidgetStyle())
+        assertTrue(WidgetStyles.read(second).orbOnly)
+        assertEquals("Tokyo 004", text(first, R.id.widget_profile))
+    }
+
+    @Test
+    fun hiddenLabelsAreClearedFromOneWidgetAndItsTalkBackWhileTheOtherKeepsLiveSpeed() = runBlocking {
+        DataStore.favoriteProfiles = listOf(17L)
+        ConnectWidgets.askService = { ServiceAnswer(service, State.Connected, 17L, null, filtered = true) }
+        val first = place()
+        val second = place()
+        val sizes = arrayListOf(SizeF(300f, 200f))
+        AppWidgetManager.getInstance(context).updateAppWidgetOptions(first, Bundle().apply { putParcelableArrayList(AppWidgetManager.OPTION_APPWIDGET_SIZES, sizes) })
+        WidgetStyles.save(first, WidgetStyle(showProfile = false))
+        assertEquals(" · Mullvad", text(first, R.id.widget_group))
+        assertEquals("Tokyo 004", text(first, R.id.widget_chip_text))
+        WidgetStyles.save(first, WidgetStyle(showProfile = false, showGroup = false, showSpeed = false, showShortcuts = false))
+        val hidden = manager.getViewFor(first)
+        for (id in listOf(R.id.widget_profile, R.id.widget_group, R.id.widget_speed)) {
+            assertEquals(View.GONE, hidden.findViewById<View>(id).visibility)
+            assertEquals("", text(first, id))
+        }
+        assertEquals(0, hidden.findViewById<ViewGroup>(R.id.widget_chips_1).childCount)
+        val description = hidden.findViewById<View>(R.id.widget_orb).contentDescription.toString()
+        assertFalse(description.contains("Tokyo 004"))
+        assertTrue(description.contains(context.getString(R.string.dns_widget_filtered)))
+        assertEquals("Tokyo 004", text(second, R.id.widget_profile))
+        assertEquals(View.VISIBLE, manager.getViewFor(second).findViewById<View>(R.id.widget_speed).visibility)
+        val publish = ConnectWidgets.publishSpeed
+        val posted = mutableListOf<Int>()
+        try {
+            ConnectWidgets.publishSpeed = { _, ids, _ -> posted.addAll(ids.toList()) }
+            val speed = SpeedDisplayData(txRateProxy = 1234L)
+            ConnectWidgets.redrawn(context, speed, now = true)
+            assertEquals(listOf(second), posted)
+            WidgetStyles.save(second, WidgetStyle(orbOnly = true))
+            val orb = manager.getViewFor(second).findViewById<View>(R.id.widget_orb)
+            assertFalse(orb.contentDescription.toString().contains("Tokyo 004"))
+            ConnectWidgets.postSpeed(context, SpeedDisplayData())
+            assertEquals(listOf(second), posted)
+        } finally {
+            ConnectWidgets.publishSpeed = publish
+        }
+    }
+
+    @Test
+    fun previewUsesSyntheticContentAndNoTapTargetsAndReappliesStyle() {
+        val host = FrameLayout(context)
+        fun sample(style: WidgetStyle) = ConnectWidgets.preview(context, style, 320f, 156f)
+        val shown = sample(WidgetStyle()).apply(context, host)
+        val profile = shown.findViewById<TextView>(R.id.widget_profile)
+        assertTrue(profile.text.isNotBlank())
+        assertFalse(profile.text.contains("Tokyo 004"))
+        assertFalse(shown.findViewById<TextView>(R.id.widget_group).text.contains("Mullvad"))
+        for (target in listOf(R.id.widget_root, R.id.widget_orb, R.id.widget_chip)) {
+            assertFalse(shown.findViewById<View>(target).hasOnClickListeners())
+        }
+        assertEquals(Color.WHITE, profile.currentTextColor)
+        sample(WidgetStyle(background = Color.WHITE, opacity = 50, outline = false)).reapply(context, shown)
+        assertEquals(Color.BLACK, profile.currentTextColor)
+        assertEquals(128, shown.findViewById<ImageView>(android.R.id.background).imageAlpha)
+        assertEquals(View.GONE, shown.findViewById<View>(R.id.widget_outline).visibility)
+        for (id in listOf(R.id.widget_group, R.id.widget_state, R.id.widget_speed)) {
+            assertTrue(ColorUtils.calculateContrast(shown.findViewById<TextView>(id).currentTextColor, Color.WHITE) >= 4.5)
+        }
+        sample(WidgetStyle(opacity = 0, ink = WidgetInk.DARK)).reapply(context, shown)
+        assertEquals(Color.BLACK, profile.currentTextColor)
+        for (id in listOf(android.R.id.background, R.id.widget_outline, R.id.widget_chip_fill, R.id.widget_chip_outline)) {
+            assertEquals(View.GONE, shown.findViewById<View>(id).visibility)
+        }
+        sample(WidgetStyle()).reapply(context, shown)
+        assertEquals(View.VISIBLE, shown.findViewById<View>(R.id.widget_outline).visibility)
+        assertEquals(255, shown.findViewById<ImageView>(android.R.id.background).imageAlpha)
+        assertEquals(R.layout.widget_orb_only, sample(WidgetStyle(orbOnly = true)).layoutId)
+    }
 
     @Test
     fun anOlderDrawingNeverLandsAfterANewerOne() {
@@ -232,6 +423,7 @@ class ConnectWidgetsTest {
         DataStore.favoriteProfiles = listOf(17L)
         val id = place()
         ConnectWidgets.askService = { answer(State.Connected) }
+        WidgetStyles.save(id, WidgetStyle(showProfile = false))
         val previous = DnsSettings.protectingLocally
         try {
             DnsSettings.protectingLocally = true

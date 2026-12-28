@@ -23,10 +23,10 @@ private const val MAX_CHIP_COLUMNS = 4
 // Two rows of four, the most a widget shows.
 internal const val WIDGET_MAX_CHIPS = 8
 
-internal fun widgetSpec(widthDp: Float, heightDp: Float): WidgetSpec = when {
-    widthDp < WIDGET_LINES_MIN_WIDTH -> WidgetSpec(orbOnly = true)
+internal fun widgetSpec(widthDp: Float, heightDp: Float, style: WidgetStyle = WidgetStyle()): WidgetSpec = when {
+    style.orbOnly || widthDp < WIDGET_LINES_MIN_WIDTH -> WidgetSpec(orbOnly = true)
 
-    heightDp < WIDGET_CHIPS_MIN_HEIGHT -> WidgetSpec(orbOnly = false)
+    !style.showShortcuts || heightDp < WIDGET_CHIPS_MIN_HEIGHT -> WidgetSpec(orbOnly = false)
 
     else -> WidgetSpec(
         orbOnly = false,

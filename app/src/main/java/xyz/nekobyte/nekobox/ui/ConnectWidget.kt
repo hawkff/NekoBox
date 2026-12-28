@@ -13,6 +13,7 @@ import android.content.res.Configuration
 import android.content.res.Resources
 import android.graphics.Bitmap
 import android.graphics.Canvas
+import android.graphics.Color
 import android.graphics.Paint
 import android.net.Uri
 import android.os.Build
@@ -29,9 +30,12 @@ import androidx.core.graphics.ColorUtils
 import androidx.core.graphics.createBitmap
 import androidx.work.CoroutineWorker
 import androidx.work.ExistingPeriodicWorkPolicy
+import androidx.work.ExistingWorkPolicy
+import androidx.work.OneTimeWorkRequest
 import androidx.work.PeriodicWorkRequest
 import androidx.work.WorkManager
 import androidx.work.WorkerParameters
+import androidx.work.await
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.DelicateCoroutinesApi
 import kotlinx.coroutines.Dispatchers
@@ -41,6 +45,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 import xyz.nekobyte.nekobox.Action
 import xyz.nekobyte.nekobox.Key
 import xyz.nekobyte.nekobox.NekoBox
@@ -73,8 +78,22 @@ class ConnectWidget : AppWidgetProvider() {
         if (intent.action == ConnectWidgets.ACTION_REFRESH) ConnectWidgets.refresh(context, goAsync()) else super.onReceive(context, intent)
     }
 
+    // AppWidgetProvider calls onUpdate immediately after onRestored, in the same broadcast.
+    private var restore: WidgetIdChange? = null
+
+    override fun onRestored(context: Context, oldWidgetIds: IntArray, newWidgetIds: IntArray) {
+        val change = WidgetIdChange(oldWidgetIds, newWidgetIds)
+        WidgetStyles.beginRestore(AppWidgetManager.getInstance(context), change)
+        restore = change
+    }
+
     override fun onUpdate(context: Context, appWidgetManager: AppWidgetManager, appWidgetIds: IntArray) {
-        ConnectWidgets.refresh(context, goAsync())
+        ConnectWidgets.refresh(context, goAsync(), restore)
+        restore = null
+    }
+
+    override fun onDeleted(context: Context, appWidgetIds: IntArray) {
+        ConnectWidgets.refresh(context, goAsync(), WidgetIdChange(appWidgetIds))
     }
 
     // A new size can take another layout.
@@ -90,9 +109,14 @@ class ConnectWidget : AppWidgetProvider() {
 
 /** Draws the widgets again while they show the service running, in case its process ended unseen. */
 class ConnectWidgetCheck(context: Context, params: WorkerParameters) : CoroutineWorker(context, params) {
-    override suspend fun doWork(): Result {
-        ConnectWidgets.refresh(applicationContext).join()
-        return Result.success()
+    override suspend fun doWork(): Result = try {
+        ConnectWidgets.redraw(applicationContext)
+        Result.success()
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        Logs.w("widget redraw", e)
+        Result.retry()
     }
 }
 
@@ -333,13 +357,15 @@ internal object ConnectWidgets : OnPreferenceDataStoreChangeListener {
 
     /** Draws every widget again, off the main thread; [pending] finishes once that is done. */
     @OptIn(DelicateCoroutinesApi::class)
-    fun refresh(context: Context, pending: BroadcastReceiver.PendingResult? = null): Job {
+    fun refresh(context: Context, pending: BroadcastReceiver.PendingResult? = null, change: WidgetIdChange? = null): Job {
         val app = context.applicationContext
         val request = requested.incrementAndGet()
         return GlobalScope.launch(Dispatchers.Default) {
             try {
                 rendering.withLock {
-                    if (drawnUpTo >= request) return@withLock
+                    // Drawings coalesce, but a deletion or restore must always commit.
+                    if (change == null && drawnUpTo >= request) return@withLock
+                    if (change != null) WidgetStyles.remap(change)
                     val upTo = requested.get()
                     render(app)
                     drawnUpTo = upTo
@@ -348,14 +374,61 @@ internal object ConnectWidgets : OnPreferenceDataStoreChangeListener {
                 throw e
             } catch (e: Exception) {
                 Logs.w("widget", e)
+                if (change?.new != null) retryRedraw(app)
             } finally {
                 pending?.finish()
             }
         }.also { lastRender = it }
     }
 
-    // The service's process: the speed lines it posted last.
+    internal val hostContext get() = shownIn ?: NekoBox.application.applicationContext
+
+    suspend fun redraw(app: Context) = withContext(Dispatchers.IO) { rendering.withLock { render(app) } }
+
+    private suspend fun retryRedraw(app: Context) {
+        try {
+            val request = OneTimeWorkRequest.Builder(ConnectWidgetCheck::class.java).build()
+            WorkManager.getInstance(app).enqueueUniqueWork("widget-redraw", ExistingWorkPolicy.APPEND_OR_REPLACE, request).await()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Logs.w("widget retry", e)
+            refresh(app)
+        }
+    }
+
+    // Configuration owns the first drawing. Never finish placement after a failed publication.
+    suspend fun refreshAfterSave(id: Int) = rendering.withLock {
+        val app = hostContext
+        val manager = AppWidgetManager.getInstance(app)
+        try {
+            if (WidgetStyles.pendingRestore(manager.getAppWidgetOptions(id))) WidgetStyles.markRestored(manager, id)
+            render(app, id)
+            true
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Logs.w("widget redraw", e)
+            // Replace any earlier personal labels with a plain shortcut while a durable retry is pending.
+            runCatching {
+                val safe = RemoteViews(app.packageName, R.layout.widget_orb_only).apply {
+                    setImageViewResource(R.id.widget_orb_day, R.drawable.widget_preview_orb)
+                    setImageViewResource(R.id.widget_orb_night, R.drawable.widget_preview_orb)
+                    setContentDescription(R.id.widget_orb, app.getString(R.string.app_name))
+                    setOnClickPendingIntent(R.id.widget_orb, NekoBox.configureIntent(app))
+                }
+                manager.updateAppWidget(id, safe)
+            }.onFailure { Logs.w("widget fallback", it) }
+            retryRedraw(app)
+            false
+        }
+    }
+
+    // The service's process: the speed lines it posted last, and their recipients. Under the speedPosts lock.
     private val speedPosts = SpeedPosts()
+    private var speedWidgets: IntArray? = null
+    private var speedStyles: String? = null
+    private var speedTargets = IntArray(0)
 
     // The widgets placed, as the service's process last asked Android: each state change and each redraw asks again,
     // the speed rounds at most every PLACED_CHECK_MS.
@@ -395,10 +468,25 @@ internal object ConnectWidgets : OnPreferenceDataStoreChangeListener {
             val correcting = redrawn > correctedUpTo
             // A redraw can come with a widget placed since the ids were last asked for.
             val ids = placed(context, now = correcting)
-            if (ids.isEmpty()) return
+            if (ids.isEmpty()) {
+                correctedUpTo = redrawn
+                return
+            }
+            // Room replaces the snapshot on invalidation from the editor, without a query on the speed path.
+            val styles = WidgetStyles.stored
+            val changed = styles != speedStyles
+            if (ids !== speedWidgets || changed) {
+                speedTargets = if (styles == null) ids else WidgetStyles.read(ids, styles).filterValues { it.showSpeed && !it.orbOnly }.keys.toIntArray()
+                speedWidgets = ids
+                speedStyles = styles
+            }
+            if (speedTargets.isEmpty()) {
+                correctedUpTo = redrawn
+                return
+            }
             val lines = speedTexts(context, speed)
-            if (!speedPosts.shouldPost(lines, correcting)) return
-            publishSpeed(context, ids, lines)
+            if (!speedPosts.shouldPost(lines, correcting || changed)) return
+            publishSpeed(context, speedTargets, lines)
             speedPosts.posted(lines)
             correctedUpTo = redrawn
         } catch (e: RuntimeException) {
@@ -422,7 +510,7 @@ internal object ConnectWidgets : OnPreferenceDataStoreChangeListener {
     }
 
     // The colors of one night mode, from the app's palette (or the wallpaper's), as the app's screens show them.
-    private class Look(app: Context, theme: Int, night: Boolean, materialYou: Boolean) {
+    private class Palette(app: Context, theme: Int, night: Boolean, materialYou: Boolean) {
         val context: Context = run {
             val config = Configuration(app.resources.configuration).apply {
                 uiMode = (uiMode and Configuration.UI_MODE_NIGHT_MASK.inv()) or if (night) Configuration.UI_MODE_NIGHT_YES else Configuration.UI_MODE_NIGHT_NO
@@ -439,18 +527,52 @@ internal object ConnectWidgets : OnPreferenceDataStoreChangeListener {
         val canvas = ColorUtils.setAlphaComponent(color(android.R.attr.colorBackground), 0xFF)
         val surface = ColorUtils.compositeColors(color(com.google.android.material.R.attr.colorSurface), canvas)
 
-        // Tints are opaque: a tint with alpha would mix with the white of the shapes it colors.
-        val outline = ColorUtils.compositeColors(color(com.google.android.material.R.attr.colorOutlineVariant), canvas)
-        val chipOutline = ColorUtils.compositeColors(color(com.google.android.material.R.attr.colorOutlineVariant), surface)
+        val outline = color(com.google.android.material.R.attr.colorOutlineVariant)
         val primary = color(androidx.appcompat.R.attr.colorPrimary)
-        val selectedChip = ColorUtils.compositeColors(ColorUtils.setAlphaComponent(primary, 26), surface)
         val text = color(android.R.attr.textColorPrimary)
         val secondary = color(android.R.attr.textColorSecondary)
-
-        // "Connected" is small text: an accent too light for the canvas by day gives way to the text color.
-        val connected = color(R.attr.primaryOrTextPrimary).takeIf { ColorUtils.calculateContrast(it, canvas) >= 4.5 } ?: text
+        val connected = color(R.attr.primaryOrTextPrimary)
         val plate = color(com.google.android.material.R.attr.colorSurfaceContainerHigh)
-        val key = listOf(canvas, surface, outline, primary, text, secondary, connected, plate).joinToString()
+    }
+
+    private class Palettes(val day: Palette, val night: Palette) {
+        fun styled(style: WidgetStyle): Looks {
+            val light = Look(day, style)
+            return Looks(light, if (day === night) light else Look(night, style))
+        }
+    }
+
+    private class Look(palette: Palette, private val style: WidgetStyle) {
+        val context = palette.context
+
+        // The launcher wallpaper is unknown. Judge contrast against the chosen color, before applying opacity.
+        val canvas = ColorUtils.setAlphaComponent(style.background ?: palette.canvas, 255)
+        val surface = if (style.background == null) palette.surface else canvas
+        val plate = ColorUtils.setAlphaComponent(style.background ?: palette.plate, style.alpha)
+        val text = when (style.ink) {
+            WidgetInk.LIGHT -> Color.WHITE
+
+            WidgetInk.DARK -> Color.BLACK
+
+            WidgetInk.AUTO -> when {
+                style.background == null && ColorUtils.calculateContrast(palette.text, canvas) >= 4.5 -> palette.text
+                ColorUtils.calculateContrast(Color.WHITE, canvas) >= ColorUtils.calculateContrast(Color.BLACK, canvas) -> Color.WHITE
+                else -> Color.BLACK
+            }
+        }
+        fun readable(color: Int, background: Int = canvas): Int {
+            if (style.ink != WidgetInk.AUTO) return text
+            if (ColorUtils.calculateContrast(color, background) >= 4.5) return color
+            if (ColorUtils.calculateContrast(text, background) >= 4.5) return text
+            return if (ColorUtils.calculateContrast(Color.WHITE, background) >= 4.5) Color.WHITE else Color.BLACK
+        }
+        val secondary = readable(palette.secondary)
+        val connected = readable(palette.connected)
+        val primary = readable(palette.primary, surface)
+        val selectedChip = ColorUtils.compositeColors(ColorUtils.setAlphaComponent(primary, 26), surface)
+        val outline = if (style.background == null) ColorUtils.compositeColors(palette.outline, canvas) else ColorUtils.blendARGB(canvas, text, 0.3f)
+        val chipOutline = if (style.background == null) ColorUtils.compositeColors(palette.outline, surface) else outline
+        val orbOutline = if (style.outline) ColorUtils.setAlphaComponent(outline, style.alpha) else Color.TRANSPARENT
     }
 
     private class Looks(val day: Look, val night: Look) {
@@ -460,15 +582,25 @@ internal object ConnectWidgets : OnPreferenceDataStoreChangeListener {
     // The orb's pictures, drawn once per look and state.
     private val orbs = HashMap<String, Bitmap>()
 
-    private fun orb(look: Look, state: BaseService.State): Bitmap {
+    @Synchronized
+    private fun orb(look: Look, state: BaseService.State, alone: Boolean): Bitmap {
         val picture = if (state == BaseService.State.Idle) BaseService.State.Stopped else state
-        return orbs.getOrPut("${look.key}/$picture") {
+        val density = look.context.resources.displayMetrics.density
+        val size = (ORB_DP * density).toInt()
+        val edge = if (alone) look.orbOutline else Color.TRANSPARENT
+        return orbs.getOrPut("$size/${look.plate}/$edge/${look.secondary}/${look.text}/$picture") {
             if (orbs.size >= 16) orbs.clear()
-            val size = (ORB_DP * look.context.resources.displayMetrics.density).toInt()
             createBitmap(size, size).also { bitmap ->
                 val canvas = Canvas(bitmap)
                 val radius = size / 2f
-                canvas.drawCircle(radius, radius, radius, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = look.plate })
+                val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = look.plate }
+                canvas.drawCircle(radius, radius, radius, paint)
+                if (Color.alpha(edge) > 0) {
+                    paint.color = edge
+                    paint.style = Paint.Style.STROKE
+                    paint.strokeWidth = density
+                    canvas.drawCircle(radius, radius, radius - density / 2, paint)
+                }
                 OrbRing(View(look.context)).apply {
                     offColor = look.secondary
                     dark = ColorUtils.calculateLuminance(look.text) > 0.5
@@ -481,7 +613,7 @@ internal object ConnectWidgets : OnPreferenceDataStoreChangeListener {
 
     private fun systemNight() = (Resources.getSystem().configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES
 
-    private fun looks(app: Context): Looks {
+    private fun loadPalettes(app: Context): Palettes {
         // The widgets' own switch picks Dynamic for them; otherwise they follow the app, wallpaper colors included.
         val theme = if (Build.VERSION.SDK_INT >= 31 && DataStore.widgetMaterialYou) Theme.DYNAMIC else DataStore.appTheme
         val materialYou = Theme.materialYou(theme)
@@ -495,18 +627,19 @@ internal object ConnectWidgets : OnPreferenceDataStoreChangeListener {
             DataStore.nightTheme == 3 -> NekoBox.power.isPowerSaveMode
 
             // Following the system on Android 12 and later, the widget carries both looks and the home screen picks.
-            Build.VERSION.SDK_INT >= 31 -> return Looks(Look(app, theme, false, materialYou), Look(app, theme, true, materialYou))
+            Build.VERSION.SDK_INT >= 31 -> return Palettes(Palette(app, theme, false, materialYou), Palette(app, theme, true, materialYou))
 
             else -> systemNight()
         }
-        return Look(app, theme, night, materialYou).let { Looks(it, it) }
+        return Palette(app, theme, night, materialYou).let { Palettes(it, it) }
     }
 
     private class Chip(val id: Long, val name: String)
 
-    private suspend fun render(app: Context) {
+    private suspend fun render(app: Context, target: Int? = null) {
         val manager = AppWidgetManager.getInstance(app)
         val ids = widgetIds(app)
+        check(target == null || target in ids)
         editedProfiles.clear()
         if (ids.isEmpty()) {
             watch(app, null)
@@ -541,19 +674,22 @@ internal object ConnectWidgets : OnPreferenceDataStoreChangeListener {
         val localProtection = answer?.localProtection == true
         val runningId = answer?.runningProfileId?.takeIf { !localProtection && state.started && it > 0L }
         val mode = DnsSettings.selectedMode
-        val selected = if (mode == DnsMode.PROFILE) {
+        val stored = WidgetStyles.stored
+        val styles = WidgetStyles.read(ids, stored)
+        val panels = styles.values.filterNot { it.orbOnly }
+        val selected = if (mode == DnsMode.PROFILE && panels.any { it.showProfile || it.showGroup || it.showShortcuts }) {
             runningId?.let { ProfileDatabase.proxyDao.getById(it) } ?: ProfileDatabase.proxyDao.getById(DataStore.selectedProxy)
         } else {
             null
         }
-        val group = selected?.let { ProfileDatabase.groupDao.getById(it.groupId) }
+        val group = selected?.takeIf { panels.any { it.showGroup } }?.let { ProfileDatabase.groupDao.getById(it.groupId) }
         val name = when (mode) {
             DnsMode.DNS_ONLY -> app.getString(R.string.dns_service_only)
             DnsMode.FULL_LOCAL -> app.getString(R.string.dns_service_full)
             DnsMode.PROFILE -> selected?.displayName() ?: app.getString(R.string.widget_no_profile)
         }
         // Pins of deleted profiles stay until the lists reload: every candidate is looked up before the chips are counted.
-        val chips = if (mode == DnsMode.PROFILE) {
+        val chips = if (mode == DnsMode.PROFILE && panels.any { it.showShortcuts }) {
             val order = widgetChipOrder(DataStore.favoriteProfiles, DataStore.recentPicks, selected?.groupId ?: DataStore.selectedGroup)
             widgetChipProfiles(order, ProfileDatabase.proxyDao.getEntities(order)).map { Chip(it.id, it.displayName()) }
         } else {
@@ -567,21 +703,28 @@ internal object ConnectWidgets : OnPreferenceDataStoreChangeListener {
         if (editedProfiles.any { it in shownProfiles }) refresh(app)
         // The speed read here can be older than one the service posted meanwhile: once drawn, the service is told to
         // post its latest (Action.WIDGET_REDRAWN).
-        val speed = if (state.connected && !localProtection && DataStore.speedInterval > 0) speedTexts(app, answer?.speed) else null
-        val looks = looks(app)
+        val speed = if (state.connected && !localProtection && DataStore.speedInterval > 0 && panels.any { it.showSpeed }) speedTexts(app, answer?.speed) else null
         val stateText = when {
             state.connected && localProtection -> R.string.dns_protection_active
             state.connected && mode == DnsMode.PROFILE && answer?.filtered == true -> R.string.dns_widget_filtered
             else -> widgetStateText(state)
         }
-        val content = Content(app, state, name, group?.displayName(), selected?.id ?: 0L, chips, speed, looks, mode, localProtection, app.getString(stateText))
+        val content = Content(app, state, name, group?.displayName(), selected?.id ?: 0L, chips, speed, mode, localProtection, app.getString(stateText))
         // A layout for each orientation of the home screen, picked by the widget's size in it, as a landscape/portrait
         // pair. Partial updates reach no layout of a pair (measured on Android 11 and 16) nor of a size map, so while the
         // speed lines show, a widget gets only the current orientation's layout, and a rotation draws again (NekoBox's
         // onConfigurationChanged, in the service's process too).
         val sideways = app.resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
-        for (id in ids) {
+        for ((id, style) in styles) {
+            if (target != null && target != id) continue
             val options = manager.getAppWidgetOptions(id)
+            val pending = WidgetStyles.pendingRestore(options)
+            val transferred = pending && WidgetStyles.transferred(id, options, stored)
+            if (transferred) WidgetStyles.markRestored(manager, id)
+            if (style.orbOnly || (pending && !transferred)) {
+                manager.updateAppWidget(id, content.views(WidgetSpec(orbOnly = true), style))
+                continue
+            }
             val sizes = if (Build.VERSION.SDK_INT >= 31) {
                 @Suppress("DEPRECATION") // getParcelableArrayList(String, Class) arrived in Android 13.
                 options.getParcelableArrayList<SizeF>(AppWidgetManager.OPTION_APPWIDGET_SIZES).orEmpty().map { it.width to it.height }
@@ -595,8 +738,14 @@ internal object ConnectWidgets : OnPreferenceDataStoreChangeListener {
                 options.getInt(AppWidgetManager.OPTION_APPWIDGET_MAX_WIDTH),
                 options.getInt(AppWidgetManager.OPTION_APPWIDGET_MAX_HEIGHT),
             )
-            fun layout(size: Pair<Float, Float>) = content.views(widgetSpec(size.first, size.second))
-            manager.updateAppWidget(id, if (speed == null) RemoteViews(layout(landscape), layout(portrait)) else layout(if (sideways) landscape else portrait))
+            val upright = widgetSpec(portrait.first, portrait.second, style)
+            val rotated = widgetSpec(landscape.first, landscape.second, style)
+            val views = when {
+                upright == rotated -> content.views(upright, style)
+                speed != null && style.showSpeed -> content.views(if (sideways) rotated else upright, style)
+                else -> RemoteViews(content.views(rotated, style), content.views(upright, style))
+            }
+            manager.updateAppWidget(id, views)
         }
         if (speed != null) app.sendBroadcast(Intent(Action.WIDGET_REDRAWN).setPackage(app.packageName))
     }
@@ -623,6 +772,16 @@ internal object ConnectWidgets : OnPreferenceDataStoreChangeListener {
         unanswered = 0
     }
 
+    fun preview(context: Context, style: WidgetStyle, widthDp: Float, heightDp: Float): RemoteViews {
+        val chips = listOf("Oslo 01", "Paris 02", "Berlin 03", "Rome 04").mapIndexed { index, name -> Chip(index + 1L, name) }
+        val sample = Content(
+            context, BaseService.State.Connected, chips.first().name, context.getString(R.string.app_name), chips.first().id, chips,
+            speedTexts(context, SpeedDisplayData(txRateProxy = 120_000L, rxRateProxy = 2_500_000L)),
+            DnsMode.PROFILE, false, context.getString(R.string.service_connected), preview = true,
+        )
+        return sample.views(widgetSpec(widthDp, heightDp, style), style)
+    }
+
     private class Content(
         val app: Context,
         val state: BaseService.State,
@@ -631,10 +790,10 @@ internal object ConnectWidgets : OnPreferenceDataStoreChangeListener {
         val selectedId: Long,
         val chips: List<Chip>,
         val speed: Pair<String, String>?,
-        val looks: Looks,
         val mode: DnsMode,
         val localProtection: Boolean,
         val stateText: String,
+        val preview: Boolean = false,
     ) {
         private val serverState = if (localProtection && state.canStop) BaseService.State.Stopped else state
         private val orbAction = app.getString(
@@ -644,12 +803,12 @@ internal object ConnectWidgets : OnPreferenceDataStoreChangeListener {
                 else -> R.string.stop
             },
         )
-        val orbDay = orb(looks.day, serverState)
-        val orbNight = orb(looks.night, serverState)
-        val openApp: PendingIntent = NekoBox.configureIntent(app)
-        val toggle: PendingIntent = action(null)
+        private val palettes = loadPalettes(app)
+        private val styled = HashMap<WidgetStyle, Looks>()
+        private val openApp by lazy { NekoBox.configureIntent(app) }
+        private val taps = HashMap<Long?, PendingIntent>()
 
-        fun action(profileId: Long?): PendingIntent {
+        private fun action(profileId: Long?): PendingIntent = taps.getOrPut(profileId) {
             // The drawn state is the action, part of the PendingIntent's identity: FLAG_UPDATE_CURRENT would otherwise
             // rewrite the state of a drawing still on screen while a newer one is being applied.
             val intent = Intent(app, ConnectWidgetActivity::class.java).setAction(ConnectWidgetActivity.ACTION_TAP + state.name)
@@ -661,46 +820,66 @@ internal object ConnectWidgets : OnPreferenceDataStoreChangeListener {
                 profileId != null -> Uri.fromParts("profile", profileId.toString(), null)
                 else -> null
             }
-            return PendingIntent.getActivity(app, 0, intent, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+            PendingIntent.getActivity(app, 0, intent, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
         }
 
         private fun RemoteViews.tint(id: Int, method: String, colors: Pair<Int, Int>) {
             if (Build.VERSION.SDK_INT >= 31 && colors.first != colors.second) setColorInt(id, method, colors.first, colors.second) else setInt(id, method, colors.first)
         }
 
-        fun views(spec: WidgetSpec): RemoteViews {
+        // A translucent color filter mixes with the white shape. Fade the tinted image instead.
+        private fun RemoteViews.shape(id: Int, colors: Pair<Int, Int>, alpha: Int) {
+            setViewVisibility(id, if (alpha == 0) View.GONE else View.VISIBLE)
+            if (alpha == 0) return
+            tint(id, "setColorFilter", colors)
+            setInt(id, "setAlpha", alpha)
+        }
+
+        fun views(spec: WidgetSpec, style: WidgetStyle): RemoteViews {
+            val looks = styled.getOrPut(style) { palettes.styled(style) }
             val views = RemoteViews(app.packageName, if (spec.orbOnly) R.layout.widget_orb_only else R.layout.widget_connect)
-            views.setImageViewBitmap(R.id.widget_orb_day, orbDay)
-            views.setImageViewBitmap(R.id.widget_orb_night, orbNight)
-            views.setContentDescription(R.id.widget_orb, app.getString(R.string.widget_orb_description, orbAction, stateText, name))
-            views.setOnClickPendingIntent(R.id.widget_orb, toggle)
-            views.setOnClickPendingIntent(R.id.widget_root, openApp)
+            views.setImageViewBitmap(R.id.widget_orb_day, orb(looks.day, serverState, spec.orbOnly))
+            views.setImageViewBitmap(R.id.widget_orb_night, orb(looks.night, serverState, spec.orbOnly))
+            val showName = mode != DnsMode.PROFILE || (style.showProfile && !spec.orbOnly)
+            val description = if (showName) app.getString(R.string.widget_orb_description, orbAction, stateText, name) else "$orbAction. $stateText"
+            views.setContentDescription(R.id.widget_orb, description)
+            if (!preview) {
+                views.setOnClickPendingIntent(R.id.widget_orb, action(null))
+                views.setOnClickPendingIntent(R.id.widget_root, openApp)
+            }
             if (spec.orbOnly) return views
-            views.tint(android.R.id.background, "setColorFilter", looks.pair { it.canvas })
-            views.tint(R.id.widget_outline, "setColorFilter", looks.pair { it.outline })
-            views.setTextViewText(R.id.widget_profile, name)
+            views.shape(android.R.id.background, looks.pair { it.canvas }, style.alpha)
+            views.shape(R.id.widget_outline, looks.pair { it.outline }, if (style.outline) style.alpha else 0)
+            // Clear hidden labels too: the launcher can reapply a drawing to the existing views.
+            views.setViewVisibility(R.id.widget_profile, if (showName) View.VISIBLE else View.GONE)
+            views.setTextViewText(R.id.widget_profile, if (showName) name else "")
             views.tint(R.id.widget_profile, "setTextColor", looks.pair { it.text })
             views.setTextViewText(R.id.widget_state, stateText)
             views.tint(R.id.widget_state, "setTextColor", looks.pair { if (serverState.connected) it.connected else it.secondary })
-            views.setTextViewText(R.id.widget_group, group?.let { " · $it" }.orEmpty())
+            val shownGroup = group?.takeIf { style.showGroup }
+            views.setViewVisibility(R.id.widget_group, if (shownGroup != null) View.VISIBLE else View.GONE)
+            views.setTextViewText(R.id.widget_group, shownGroup?.let { " · $it" }.orEmpty())
             views.tint(R.id.widget_group, "setTextColor", looks.pair { it.secondary })
-            // Every view is set each time: the home screen applies a new drawing over the views it shows.
-            views.setViewVisibility(R.id.widget_speed, if (speed != null) View.VISIBLE else View.GONE)
-            if (speed != null) {
-                setSpeed(app, views, speed.first, speed.second)
+            val shownSpeed = speed?.takeIf { style.showSpeed }
+            views.setViewVisibility(R.id.widget_speed, if (shownSpeed != null) View.VISIBLE else View.GONE)
+            if (shownSpeed != null) {
+                setSpeed(app, views, shownSpeed.first, shownSpeed.second)
                 views.tint(R.id.widget_speed, "setTextColor", looks.pair { it.secondary })
+            } else {
+                views.setTextViewText(R.id.widget_speed, "")
+                views.setContentDescription(R.id.widget_speed, "")
             }
             listOf(R.id.widget_chips_1, R.id.widget_chips_2).forEachIndexed { row, rowId ->
                 views.removeAllViews(rowId)
                 val slots = if (row < spec.chipRows) chips.drop(row * spec.chipColumns).take(spec.chipColumns) else emptyList()
                 views.setViewVisibility(rowId, if (slots.isEmpty()) View.GONE else View.VISIBLE)
-                if (slots.isNotEmpty()) for (column in 0 until spec.chipColumns) views.addView(rowId, chip(slots.getOrNull(column)))
+                if (slots.isNotEmpty()) for (column in 0 until spec.chipColumns) views.addView(rowId, chip(slots.getOrNull(column), looks, style.alpha))
             }
             return views
         }
 
         // An empty slot keeps the row's columns, so chips line up from one row to the next.
-        private fun chip(chip: Chip?): RemoteViews {
+        private fun chip(chip: Chip?, looks: Looks, alpha: Int): RemoteViews {
             val views = RemoteViews(app.packageName, R.layout.widget_chip)
             if (chip == null) {
                 views.setViewVisibility(R.id.widget_chip, View.INVISIBLE)
@@ -709,11 +888,12 @@ internal object ConnectWidgets : OnPreferenceDataStoreChangeListener {
             val selected = chip.id == selectedId
             views.setTextViewText(R.id.widget_chip_text, chip.name)
             views.setContentDescription(R.id.widget_chip, app.getString(widgetChipDescription(serverState, selected), chip.name))
-            views.tint(R.id.widget_chip_text, "setTextColor", looks.pair { it.text })
-            views.tint(R.id.widget_chip_fill, "setColorFilter", looks.pair { if (selected) it.selectedChip else it.surface })
+            val fill = looks.pair { if (selected) it.selectedChip else it.surface }
+            views.tint(R.id.widget_chip_text, "setTextColor", looks.pair { it.readable(it.text, if (selected) it.selectedChip else it.surface) })
+            views.shape(R.id.widget_chip_fill, fill, alpha)
             if (selected) views.setImageViewResource(R.id.widget_chip_outline, R.drawable.widget_chip_outline_selected)
-            views.tint(R.id.widget_chip_outline, "setColorFilter", looks.pair { if (selected) it.primary else it.chipOutline })
-            views.setOnClickPendingIntent(R.id.widget_chip, action(chip.id))
+            views.shape(R.id.widget_chip_outline, looks.pair { if (selected) it.primary else it.chipOutline }, alpha)
+            if (!preview) views.setOnClickPendingIntent(R.id.widget_chip, action(chip.id))
             return views
         }
     }

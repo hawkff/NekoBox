@@ -42,6 +42,11 @@
     <LauncherIconPreference
         app:key="launcherIcon"
         app:title="@string/launcher_icon" />
+    <Preference
+        app:icon="@drawable/ic_widgets"
+        app:key="widgetStyle"
+        app:summary="@string/widget_editor_summary"
+        app:title="@string/widget_editor_title" />
     <SwitchPreference
         app:defaultValue="false"
         app:key="widgetMaterialYou"

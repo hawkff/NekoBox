@@ -497,6 +497,21 @@ internal class SettingsBehavior(private val fragment: Fragment) {
                 }
             }
 
+            "widgetStyle" -> {
+                val ids = connectionWidgetIds(context)
+                fun edit(id: Int) = fragment.startActivity(widgetEditorIntent(context, id))
+                when (ids.size) {
+                    0 -> fragment.snackbar(R.string.widget_editor_add_first).show()
+
+                    1 -> edit(ids.single())
+
+                    else -> show(item.key) {
+                        val rows = remember { ids.map { widgetChoice(context, it) } }
+                        ChoiceDialog(title, rows, -1, dismiss) { edit(ids[it]) }
+                    }
+                }
+            }
+
             "resetSettings" -> confirmReset()
 
             Key.CLEAR_CACHE -> MaterialAlertDialogBuilder(context)

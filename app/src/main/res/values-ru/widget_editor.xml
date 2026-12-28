@@ -1,0 +1,34 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="widget_editor_title">Виджет подключения</string>
+    <string name="widget_editor_summary">Цвета и содержимое каждого виджета на главном экране</string>
+    <string name="widget_editor_add_first">Сначала добавьте виджет подключения NekoBox на главный экран.</string>
+    <string name="widget_editor_instance">Виджет %1$d</string>
+    <string name="widget_editor_size">%1$d × %2$d dp</string>
+    <string name="widget_editor_save">Сохранить</string>
+    <string name="widget_editor_save_failed">Не удалось сохранить виджет. Попробуйте ещё раз.</string>
+    <string name="widget_editor_reset">Вернуть настройки по умолчанию</string>
+    <string name="widget_editor_preview">Предпросмотр · В небольших виджетах видно меньше.</string>
+    <string name="widget_editor_button_only">Только кнопка</string>
+    <string name="widget_editor_no_names">Названия профилей и групп не отображаются и не озвучиваются.</string>
+    <string name="widget_editor_background">Фон</string>
+    <string name="widget_editor_black">Чистый чёрный</string>
+    <string name="widget_editor_slate">Серо-синий</string>
+    <string name="widget_editor_blue">Тёмно-синий</string>
+    <string name="widget_editor_teal">Сине-зелёный</string>
+    <string name="widget_editor_violet">Фиолетовый</string>
+    <string name="widget_editor_white">Белый</string>
+    <string name="widget_editor_theme">Как в теме</string>
+    <string name="widget_editor_transparent">Прозрачный</string>
+    <string name="widget_editor_hex">Цвет в формате HEX</string>
+    <string name="widget_editor_hex_error">Введите шесть шестнадцатеричных цифр, например #23468A.</string>
+    <string name="widget_editor_opacity">Непрозрачность</string>
+    <string name="widget_editor_percent">%1$d %%</string>
+    <string name="widget_editor_outline">Контур</string>
+    <string name="widget_editor_ink">Цвет текста</string>
+    <string name="widget_editor_show">Показывать на виджете</string>
+    <string name="widget_editor_speed">Скорость подключения</string>
+    <string name="widget_editor_shortcuts">Кнопки быстрого переключения</string>
+    <string name="widget_editor_shortcut_names">На кнопках видны имена профилей, даже если имя основного профиля скрыто.</string>
+    <string name="widget_editor_saved_retry">Настройки сохранены, но виджет не обновился. Нажмите «Сохранить», чтобы повторить попытку.</string>
+</resources>

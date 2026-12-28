@@ -1,0 +1,34 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="widget_editor_title">Connection widget</string>
+    <string name="widget_editor_summary">Customize colors and details for each home screen widget</string>
+    <string name="widget_editor_add_first">Add the NekoBox connection widget to your home screen first.</string>
+    <string name="widget_editor_instance">Widget %1$d</string>
+    <string name="widget_editor_size">%1$d × %2$d dp</string>
+    <string name="widget_editor_save">Save</string>
+    <string name="widget_editor_save_failed">Couldn’t save the widget. Try again.</string>
+    <string name="widget_editor_reset">Reset to defaults</string>
+    <string name="widget_editor_preview">Preview · Smaller widgets show less.</string>
+    <string name="widget_editor_button_only">Button only</string>
+    <string name="widget_editor_no_names">No profile or group names are shown or read aloud.</string>
+    <string name="widget_editor_background">Background</string>
+    <string name="widget_editor_black">Pure black</string>
+    <string name="widget_editor_slate">Slate gray</string>
+    <string name="widget_editor_blue">Deep blue</string>
+    <string name="widget_editor_teal">Teal</string>
+    <string name="widget_editor_violet">Violet</string>
+    <string name="widget_editor_white">White</string>
+    <string name="widget_editor_theme">Follow theme</string>
+    <string name="widget_editor_transparent">Transparent</string>
+    <string name="widget_editor_hex">Hex color</string>
+    <string name="widget_editor_hex_error">Enter six hex digits, for example #23468A.</string>
+    <string name="widget_editor_opacity">Opacity</string>
+    <string name="widget_editor_percent">%1$d%%</string>
+    <string name="widget_editor_outline">Outline</string>
+    <string name="widget_editor_ink">Text color</string>
+    <string name="widget_editor_show">Show on widget</string>
+    <string name="widget_editor_speed">Connection speed</string>
+    <string name="widget_editor_shortcuts">Quick switch shortcuts</string>
+    <string name="widget_editor_shortcut_names">Shortcuts show profile names even when the main profile name is hidden.</string>
+    <string name="widget_editor_saved_retry">Saved, but the widget didn’t update. Tap Save to retry.</string>
+</resources>
