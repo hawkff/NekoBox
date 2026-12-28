@@ -9,6 +9,7 @@ import org.json.JSONObject
 import xyz.nekobyte.nekobox.Key
 import xyz.nekobyte.nekobox.R
 import xyz.nekobyte.nekobox.SingBoxOptions.Outbound
+import xyz.nekobyte.nekobox.SingBoxOptions.OutboundUTLSOptions
 import xyz.nekobyte.nekobox.SingBoxOptions.Outbound_VLESSOptions
 import xyz.nekobyte.nekobox.database.DataStore
 import xyz.nekobyte.nekobox.fmt.trojan.TrojanBean
@@ -82,6 +83,27 @@ internal fun StandardV2RayBean.buildProxyOutbound(
             nativeStream(vision, split)
         } catch (_: Exception) {
             return fallback(R.string.engine_transport)
+        }
+    }
+    // Xray's Vision reader and writer race during XUDP bursts. Keep Xray-only fingerprints on Xray.
+    if (policy == Key.ENGINE_AUTO && vision && stream != null) {
+        val settings = stream.getAsJsonObject(if (reality) "realitySettings" else "tlsSettings")
+        val fp = settings["fingerprint"].asString
+        if (fp in setOf("chrome", "firefox", "safari", "random")) {
+            val outbound = singBox() as Outbound_VLESSOptions
+            checkNotNull(outbound.tls).apply {
+                server_name = settings["serverName"]?.asString
+                certificate_sha256 = settings["pinnedPeerCertSha256"]?.asString?.split(',')
+                verify_certificate_by_name = settings["verifyPeerCertByName"]?.asString?.split(',')
+                utls = OutboundUTLSOptions().apply {
+                    enabled = true
+                    fingerprint = fp
+                }
+            }
+            outbound.flow = flow
+            outbound.packet_encoding = "xudp"
+            outbound._hack_config_map["strict_vision"] = true
+            return outbound
         }
     }
     return buildSingBoxOutboundStandardV2RayBean(this, nativeStream = stream != null).also { outbound ->
