@@ -52,6 +52,7 @@ type Outbound struct {
 	history *urltest.HistoryStorage
 	pause   pause.Manager
 	refresh chan struct{}
+	recheck chan adapter.Outbound
 
 	mu          sync.Mutex
 	ctx         context.Context
@@ -59,14 +60,12 @@ type Outbound struct {
 	cancelCheck context.CancelFunc
 	checked     bool
 	next        map[string]int
-	failed      map[path]time.Time
 }
-
-type path struct{ network, tag string }
 
 type member struct {
 	adapter.Outbound
 	uplink, downlink atomic.Int64
+	lastRecheck      time.Time
 }
 
 func NewOutbound(ctx context.Context, _ adapter.Router, logger log.ContextLogger, tag string, options Options) (adapter.Outbound, error) {
@@ -109,7 +108,7 @@ func NewOutbound(ctx context.Context, _ adapter.Router, logger log.ContextLogger
 		pause:   service.FromContext[pause.Manager](ctx),
 		refresh: make(chan struct{}, 1),
 		next:    make(map[string]int),
-		failed:  make(map[path]time.Time),
+		recheck: make(chan adapter.Outbound, 1),
 	}, nil
 }
 
@@ -175,7 +174,12 @@ func (s *Outbound) checkLoop() {
 	timer := time.NewTimer(interval)
 	defer timer.Stop()
 	for {
+		targets := members
+		full := true
 		select {
+		case m := <-s.recheck:
+			targets = []adapter.Outbound{m}
+			full = false
 		case <-s.ctx.Done():
 			return
 		case <-s.refresh:
@@ -189,15 +193,17 @@ func (s *Outbound) checkLoop() {
 		ctx, cancel := context.WithCancel(s.ctx)
 		s.cancelCheck = cancel
 		s.mu.Unlock()
-		group.URLTestOutbounds(ctx, s.manager, s.history, s.logger, members, s.options.URL, interval, true)
+		group.URLTestOutbounds(ctx, s.manager, s.history, s.logger, targets, s.options.URL, interval, true)
 		s.mu.Lock()
-		if ctx.Err() == nil {
+		if full && ctx.Err() == nil {
 			s.checked = true
 		}
 		s.cancelCheck = nil
 		s.mu.Unlock()
 		cancel()
-		timer.Reset(interval)
+		if full {
+			timer.Reset(interval)
+		}
 	}
 }
 
@@ -223,15 +229,14 @@ func (s *Outbound) QueryStats(tag, direction string) int64 {
 	}
 }
 
-func (s *Outbound) pick(network string, advance bool) (*member, path) {
+func (s *Outbound) pick(network string, advance bool) *member {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.ctx == nil || s.ctx.Err() != nil || network != N.NetworkTCP && network != N.NetworkUDP {
-		return nil, path{}
+		return nil
 	}
 	// Allow unmeasured members only until the first complete sweep.
 	var fallback, best *member
-	var fallbackPath, bestPath path
 	var delay uint16
 	for _, tier := range s.options.Tiers {
 		for i := range tier {
@@ -240,17 +245,14 @@ func (s *Outbound) pick(network string, advance bool) (*member, path) {
 			if !slices.Contains(member.Network(), network) {
 				continue
 			}
-			key := path{network, group.RealTag(member.Outbound, network)}
-			if key.tag == "" {
+			tag := group.RealTag(member.Outbound, network)
+			if tag == "" {
 				continue
 			}
-			history := s.history.LoadURLTestHistory(key.tag)
-			if failed, ok := s.failed[key]; ok && (history == nil || !history.Time.After(failed)) {
-				continue
-			}
+			history := s.history.LoadURLTestHistory(tag)
 			if history == nil {
 				if !s.checked && fallback == nil {
-					fallback, fallbackPath = member, key
+					fallback = member
 				}
 				continue
 			}
@@ -258,23 +260,23 @@ func (s *Outbound) pick(network string, advance bool) (*member, path) {
 				if advance {
 					s.next[network] = (index + 1) % len(tier)
 				}
-				return member, key
+				return member
 			}
 			if best == nil || history.Delay < delay {
-				best, bestPath, delay = member, key, history.Delay
+				best, delay = member, history.Delay
 			}
 		}
 		if best != nil {
-			return best, bestPath
+			return best
 		}
 	}
-	return fallback, fallbackPath
+	return fallback
 }
 
 // The router unwraps groups before dialing. As in Throne's auto-selector,
 // expose the member tag for inspection but choose the server at dial time.
 func (s *Outbound) Selected(network string) adapter.Outbound {
-	member, _ := s.pick(N.NetworkName(network), false)
+	member := s.pick(N.NetworkName(network), false)
 	if member == nil {
 		return nil
 	}
@@ -323,7 +325,7 @@ func open[T io.Closer](ctx context.Context, s *Outbound, network string, dial fu
 	if network != N.NetworkTCP && network != N.NetworkUDP {
 		return zero, N.ErrUnknownNetwork
 	}
-	member, key := s.pick(network, true)
+	member := s.pick(network, true)
 	if member == nil {
 		return zero, E.New("no available ", network, " outbound in ", s.Tag())
 	}
@@ -339,8 +341,16 @@ func open[T io.Closer](ctx context.Context, s *Outbound, network string, dial fu
 		return zero, canceled
 	}
 	if err != nil && !E.IsClosedOrCanceled(err) && !s.pause.IsPaused() {
+		// A refused destination says nothing about proxy health. Only an independent
+		// probe can retire the member. Coalesce failures without delaying full sweeps.
 		s.mu.Lock()
-		s.failed[key] = time.Now()
+		if s.checked && time.Since(member.lastRecheck) >= C.TCPTimeout {
+			select {
+			case s.recheck <- member.Outbound:
+				member.lastRecheck = time.Now()
+			default:
+			}
+		}
 		s.mu.Unlock()
 	}
 	return conn, err

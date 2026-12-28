@@ -16,6 +16,7 @@ import (
 	"github.com/sagernet/sing-box/adapter"
 	"github.com/sagernet/sing-box/adapter/outbound"
 	"github.com/sagernet/sing-box/common/urltest"
+	C "github.com/sagernet/sing-box/constant"
 	"github.com/sagernet/sing-box/log"
 	M "github.com/sagernet/sing/common/metadata"
 	N "github.com/sagernet/sing/common/network"
@@ -47,6 +48,9 @@ func (m *testMember) DialContext(ctx context.Context, _ string, destination M.So
 	}
 	if m.err != nil {
 		return nil, m.err
+	}
+	if destination.Fqdn == "refused.invalid" {
+		return nil, errors.New("destination refused")
 	}
 	if destination.Fqdn == "blocked.invalid" {
 		<-ctx.Done()
@@ -238,8 +242,12 @@ func TestAutoSelectorPrioritizesHealthPerNetwork(t *testing.T) {
 	if err != members["b"].err || members["a"].calls.Load() != 0 || members["c"].calls.Load() != 0 {
 		t.Fatal("failed dial was replayed")
 	}
-	if s.Selected("tcp").Tag() != "a" || s.Selected("udp").Tag() != "b" {
-		t.Fatal("failed TCP dial should only change TCP health")
+	if s.Selected("tcp").Tag() != "b" || s.Selected("udp").Tag() != "b" {
+		t.Fatal("one failed dial changed proxy health")
+	}
+	s.history.DeleteURLTestHistory("b")
+	if s.Selected("tcp").Tag() != "a" || s.Selected("udp").Tag() != "c" {
+		t.Fatal("failed probe should only leave compatible members")
 	}
 	s.history.DeleteURLTestHistory("a")
 	if s.Selected("tcp").Tag() != "c" {
@@ -249,6 +257,41 @@ func TestAutoSelectorPrioritizesHealthPerNetwork(t *testing.T) {
 	if s.Selected("tcp").Tag() != "b" {
 		t.Fatal("did not return to the recovered tier")
 	}
+}
+
+func TestAutoSelectorConfirmsFailureWithoutReplayingTraffic(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		s, scope, members := testSelector(t, false)
+		members["b"].offline.Store(true)
+		members["c"].offline.Store(true)
+		if err := s.Start(adapter.StartStateStarted, scope); err != nil {
+			t.Fatal(err)
+		}
+		synctest.Wait()
+		for range 2 {
+			if _, err := s.DialContext(t.Context(), "tcp", M.Socksaddr{Fqdn: "refused.invalid"}); err == nil {
+				t.Fatal("expected destination refusal")
+			}
+			synctest.Wait()
+		}
+		if members["a"].calls.Load() != 4 || members["b"].calls.Load() != 1 || members["c"].calls.Load() != 1 {
+			t.Fatal("expected two dials and just one extra probe of the selected member")
+		}
+		conn, err := s.DialContext(t.Context(), "tcp", M.Socksaddr{Fqdn: "data.invalid"})
+		if err != nil {
+			t.Fatalf("destination refusal disabled the only healthy proxy: %v", err)
+		}
+		conn.Close()
+		time.Sleep(C.TCPTimeout)
+		members["a"].offline.Store(true)
+		if _, err := s.DialContext(t.Context(), "tcp", M.Socksaddr{}); err == nil {
+			t.Fatal("expected proxy failure")
+		}
+		synctest.Wait()
+		if s.Selected("tcp") != nil {
+			t.Fatal("failed health probe did not retire the proxy")
+		}
+	})
 }
 
 func TestAutoSelectorProbesRecoverFromOutageAndPause(t *testing.T) {
