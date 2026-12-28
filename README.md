@@ -83,8 +83,10 @@ Choose **Settings > Connection > Proxy engine**. If you are connected, tap
 **Apply** to rebuild the running configuration.
 
 - **sing-box** is the default.
-- **Automatic** picks Xray for compatible Vision, REALITY, VLESS Encryption,
-  XHTTP and gRPC profiles. It uses sing-box otherwise.
+- **Automatic** uses sing-box for compatible Vision profiles, including
+  Vision with REALITY. A fingerprint that only Xray supports stays on
+  Xray. For other profiles, Automatic picks Xray for compatible REALITY,
+  VLESS Encryption, XHTTP and gRPC settings and sing-box otherwise.
 - **Prefer Xray** picks Xray for compatible VLESS, VMess and Trojan profiles.
   It keeps unsupported settings on sing-box.
 - **Xray only** refuses incompatible settings for those three protocols.
@@ -107,9 +109,15 @@ JSON overrides require sing-box. Some profiles, including mKCP, can use the
 Xray protocol over a sing-box transport. **Xray only** rejects that
 combination in a standard profile.
 
-Xray blocks UDP port 443 with the standard Vision flow. If your provider
-uses `xtls-rprx-vision-udp443`, select that flow in the profile editor or
-import the link again. Older versions dropped the suffix on import.
+When Automatic uses sing-box in place of Xray for Vision, it still requires
+TLS 1.3 and any ALPN you specified. Both paths block UDP port 443 with the
+standard Vision flow. If your provider uses `xtls-rprx-vision-udp443`, select
+that flow in the profile editor or import the link again. Older versions
+dropped the suffix on import.
+
+Xray v26.12.22 can still encounter a data race during bursts of Vision
+XUDP traffic. This affects Vision profiles that run on Xray, including
+native Xray JSON.
 
 ### Client profiles and Xray JSON
 
