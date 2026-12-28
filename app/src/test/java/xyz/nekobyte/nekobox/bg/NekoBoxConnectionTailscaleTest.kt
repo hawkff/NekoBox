@@ -129,6 +129,34 @@ class NekoBoxConnectionTailscaleTest {
     }
 
     @Test
+    fun onlyTheLastUnbindForgetsTheObservedLocalTunnel() {
+        ConfigBuilderTestEnv.reset()
+        DataStore.serviceMode = Key.MODE_VPN
+        val context = object : ContextWrapper(RuntimeEnvironment.getApplication()) {
+            override fun bindService(intent: Intent, connection: ServiceConnection, flags: Int) = true
+            override fun unbindService(connection: ServiceConnection) = Unit
+        }
+        val first = NekoBoxConnection(NekoBoxConnection.CONNECTION_ID_MAIN_ACTIVITY_FOREGROUND)
+        val second = NekoBoxConnection(NekoBoxConnection.CONNECTION_ID_LOCAL_API)
+        try {
+            for (connection in listOf(first, second)) {
+                connection.connect(context, null)
+                connection.onServiceConnected(null, Service().apply { localProtection = true }.binder)
+            }
+            first.disconnect(context)
+            assertTrue(DnsSettings.protectingLocally)
+            first.disconnect(context)
+            assertTrue(DnsSettings.protectingLocally)
+            second.disconnect(context)
+            assertFalse(DnsSettings.protectingLocally)
+        } finally {
+            first.disconnect(context)
+            second.disconnect(context)
+            DataStore.serviceState = BaseService.State.Idle
+        }
+    }
+
+    @Test
     fun stateUpdatesWithoutUiCallbackStillRequireConnectedService() = runTest {
         ConfigBuilderTestEnv.reset()
         DataStore.serviceMode = Key.MODE_VPN

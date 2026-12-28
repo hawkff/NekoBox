@@ -812,7 +812,7 @@ class BaseService {
         fun stopRunner(restart: Boolean = false, msg: String? = null) = teardown(restart, msg)
 
         private fun teardown(restart: Boolean, msg: String? = null, target: DnsMode? = null) {
-            data.locationSpoofing?.stop()
+            data.locationSpoofing?.stopIfNeeded()
             DataStore.baseService = null
             DataStore.vpnService = null
 

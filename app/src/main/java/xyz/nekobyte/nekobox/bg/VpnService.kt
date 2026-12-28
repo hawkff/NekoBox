@@ -497,7 +497,7 @@ class VpnService :
         if ((data.dns.local || data.dns.filtered) && (data.state.canStop || data.restarting || data.stopGate.pendingRestart)) {
             stopRunner()
         }
-        data.locationSpoofing?.stop()
+        data.locationSpoofing?.stopIfNeeded()
         DataStore.vpnService = null
         conn?.close()
         conn = null

@@ -6,6 +6,7 @@ import android.os.Build
 import android.os.Process
 import xyz.nekobyte.nekobox.NekoBox
 import xyz.nekobyte.nekobox.bg.VpnService
+import xyz.nekobyte.nekobox.dns.DnsSettings
 import xyz.nekobyte.nekobox.fmt.StandaloneDnsConfig
 import java.io.IOException
 import java.net.InetAddress
@@ -30,6 +31,8 @@ internal fun vpnSource(addresses: List<InetAddress>, destination: InetAddress?, 
 internal class VpnSocketFactory(private val profileOnly: Boolean, private val network: () -> Network?) : SocketFactory() {
     private fun route(destination: InetAddress?): Pair<Network, InetAddress?> {
         val vpn = network() ?: throw IOException("VPN unavailable")
+        // Android can still report the old profile addresses just after the local tunnel takes over.
+        if (DnsSettings.local) throw IOException("Local tunnel")
         val connectivity = NekoBox.connectivity
         val capabilities = connectivity.getNetworkCapabilities(vpn)
         if (capabilities?.hasTransport(NetworkCapabilities.TRANSPORT_VPN) != true) throw IOException("Not a VPN")

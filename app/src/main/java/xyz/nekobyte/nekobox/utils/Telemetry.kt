@@ -209,7 +209,7 @@ object Telemetry : OnPreferenceDataStoreChangeListener {
 
     internal fun tunnelUp(): Boolean = runCatching {
         // A local VPN carries ordinary traffic directly, including queued uploads.
-        if (DnsSettings.selectedMode != DnsMode.PROFILE || DataStore.vpnService?.data?.dns?.local == true) return false
+        if (DnsSettings.local || DataStore.vpnService?.data?.dns?.local == true) return false
         val connectivity = app.getSystemService(ConnectivityManager::class.java)
         val network = connectivity.activeNetwork ?: return false
         if (connectivity.getNetworkCapabilities(network)?.hasTransport(NetworkCapabilities.TRANSPORT_VPN) != true) return false

@@ -47,6 +47,10 @@ class NekoBoxConnection(
 
         var restartingApp = false
 
+        // Several screens and the local API can follow the same VPN. Once the last one
+        // unbinds, a notification can change the tunnel without this process hearing about it.
+        private val protectionObservers = mutableSetOf<Any>()
+
         // How long a running service may take to answer. The answer arrives on the main thread.
         private const val SERVICE_ANSWER_MS = 1_500L
 
@@ -227,6 +231,14 @@ class NekoBoxConnection(
         }
     }
 
+    private val observer = Any()
+
+    private fun forgetProtection() {
+        synchronized(protectionObservers) {
+            if (protectionObservers.remove(observer) && protectionObservers.isEmpty()) DnsSettings.protectingLocally = false
+        }
+    }
+
     private fun updateState(service: INekoBoxService, state: BaseService.State, localProtection: Boolean) {
         if (boundMode == Key.MODE_VPN && service !is BaseService.Binder) DnsSettings.protectingLocally = localProtection
         DataStore.serviceState = state
@@ -249,7 +261,10 @@ class NekoBoxConnection(
             service.registerCallback(serviceCallback, connectionId)
             callbackRegistered = true
             tailscaleBinding = service to serviceCallback
-            updateState(service, BaseService.State.values()[service.state], service.localProtection)
+            if (mode == Key.MODE_VPN && service !is BaseService.Binder) {
+                synchronized(protectionObservers) { protectionObservers.add(observer) }
+            }
+            updateState(service, BaseService.State.values()[service.state], mode == Key.MODE_VPN && service.localProtection)
         } catch (e: RemoteException) {
             e.printStackTrace()
         }
@@ -261,7 +276,7 @@ class NekoBoxConnection(
         // so a connection that follows deaths rebinds as for a death notice; whichever of the two
         // notices comes first handles the death.
         val died = followsDeath && binder?.isBinderAlive == false
-        if (boundMode == Key.MODE_VPN) DnsSettings.protectingLocally = false
+        forgetProtection()
         tailscaleBinding = null
         epoch++
         unregisterCallback()
@@ -276,7 +291,7 @@ class NekoBoxConnection(
     private fun handleDeath(connectedEpoch: Long, deadBinder: IBinder?) {
         runOnMainDispatcher {
             if (epoch != connectedEpoch || binder !== deadBinder) return@runOnMainDispatcher
-            if (boundMode == Key.MODE_VPN) DnsSettings.protectingLocally = false
+            forgetProtection()
             tailscaleBinding = null
             epoch++
             service = null
@@ -309,6 +324,7 @@ class NekoBoxConnection(
     }
 
     fun disconnect(context: Context) {
+        forgetProtection()
         tailscaleBinding = null
         epoch++
         unregisterCallback()
