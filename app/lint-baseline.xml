@@ -81,22 +81,6 @@
     </issue>
 
     <issue
-        id="StringFormatCount"
-        message="Inconsistent number of arguments in formatting string `webdav_test_failed`; found both 1 here and 0 in values/strings.xml"
-        errorLine1="    &lt;string name=&quot;webdav_test_failed&quot;>连接失败: %s&lt;/string>"
-        errorLine2="    ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~">
-        <location
-            file="src/main/res/values-zh-rCN/strings.xml"
-            line="529"
-            column="5"/>
-        <location
-            file="src/main/res/values/strings.xml"
-            line="673"
-            column="5"
-            message="Conflicting number of arguments (0) here"/>
-    </issue>
-
-    <issue
         id="PermissionNamingConvention"
         message="`${applicationId}.SERVICE does not follow recommended naming convention`"
         errorLine1="        android:name=&quot;${applicationId}.SERVICE&quot;"

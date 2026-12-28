@@ -1,0 +1,32 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="firewall_history">连接拦截历史记录</string>
+    <string name="firewall_history_save">保存已拦截的连接</string>
+    <string name="firewall_history_privacy">仅在本设备上加密存储应用、域名、地址和拦截原因。最多保留 5,000 条连接记录，保留时间为 24 小时。关闭此选项会删除所有记录。请应用防火墙更改以开始或停止记录。</string>
+    <string name="firewall_history_view">已拦截的连接</string>
+    <string name="firewall_history_search">应用、域名、地址、端口或原因</string>
+    <string name="firewall_history_count">已保存的连接数：%1$d</string>
+    <string name="firewall_history_empty">尚未保存符合条件的已拦截连接。</string>
+    <string name="firewall_history_connections">连接</string>
+    <string name="firewall_history_addresses">地址</string>
+    <string name="firewall_history_reasons">原因</string>
+    <string name="firewall_history_no_domain">无域名</string>
+    <string name="firewall_history_no_address">无地址</string>
+    <string name="firewall_history_confirm">要删除所有已保存的连接拦截记录吗？</string>
+    <string name="firewall_history_unavailable">加密历史记录不可用或更改失败。请检查设备存储空间后重试。拦截功能不依赖历史记录。</string>
+    <string name="firewall_reason_app">已拦截的应用</string>
+    <string name="firewall_reason_new">新应用</string>
+    <string name="firewall_reason_wifi">使用 Wi-Fi 时已拦截</string>
+    <string name="firewall_reason_mobile">使用移动数据时已拦截</string>
+    <string name="firewall_reason_isolate">已隔离的应用</string>
+    <string name="firewall_reason_lockdown">全面封锁</string>
+    <string name="firewall_reason_unknown">来源不明</string>
+    <string name="firewall_reason_locked">设备已锁定</string>
+    <string name="firewall_reason_background">应用在后台运行</string>
+    <string name="firewall_reason_dns">未查询 DNS</string>
+    <string name="firewall_reason_http">未加密的 HTTP</string>
+    <string name="firewall_reason_udp">已拦截 UDP</string>
+    <string name="firewall_reason_route">路由规则</string>
+    <string name="firewall_history_gap">本次会话的部分连接拦截记录可能缺失。请检查设备存储空间。防火墙仍在运行。</string>
+    <string name="firewall_history_card">防火墙在过去 24 小时内拦截的连接。</string>
+</resources>

@@ -195,7 +195,7 @@ class BaseService {
                     Libcore.resetAllConnections(true)
                     runOnMainDispatcher {
                         Util.collapseStatusBar(ctx)
-                        Toast.makeText(ctx, "Reset upstream connections done", Toast.LENGTH_SHORT)
+                        Toast.makeText(ctx, app.getString(R.string.connections_reset), Toast.LENGTH_SHORT)
                             .show()
                     }
                 }
@@ -800,11 +800,7 @@ class BaseService {
                 if (blocked) {
                     // startForegroundService demands a notification; a failure ahead of
                     // onStartConnect has not created one yet.
-                    val title = when (data.dns.mode) {
-                        DnsMode.DNS_ONLY -> getString(R.string.dns_service_blocking)
-                        DnsMode.FULL_LOCAL -> "${getString(R.string.kill_switch_blocking)} · ${data.dns.mode.localTitle()}"
-                        DnsMode.PROFILE -> getString(R.string.kill_switch_blocking)
-                    }
+                    val title = data.dns.mode.blockingTitle()
                     val notification = data.notification
                     if (notification == null) data.notification = createNotification(title) else notification.postNotificationTitle(title)
                     // Keep socket protection for the UI process so connection tests still leave

@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="dns_secondary">备用 DNS</string>
+    <string name="dns_secondary_hint">仅适用于本地模式。主解析器出错时，这个加密解析器能看到重试查询的域名。它的过滤规则可能不同。</string>
+    <string name="dns_secondary_disable">关闭备用 DNS</string>
+    <string name="dns_secondary_duplicate">请选择与“独立 DNS”不同的解析器。</string>
+</resources>

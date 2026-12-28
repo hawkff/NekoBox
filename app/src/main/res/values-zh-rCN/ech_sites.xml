@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="site_ech_title">检查网站是否支持 ECH</string>
+    <string name="site_ech_summary">查看网站是否在 DNS 中声明支持加密客户端问候（ECH）。</string>
+    <string name="site_ech_lookup">检查时会将主机名及其所有别名发送给 VPN 使用的 DNS 解析器，不会打开网站。</string>
+    <string name="site_ech_host">主机名（example.com）</string>
+    <string name="site_ech_limits">DNS 无法确认连接是否使用了 ECH。应用或浏览器与服务器都必须支持 ECH。仅 DNS 模式和过滤功能都无法强制应用使用 ECH。</string>
+    <string name="site_ech_connect">请连接到 NekoBox VPN 后再检查网站。</string>
+    <string name="site_ech_pending">请先应用更改，再进行检查。</string>
+    <string name="site_ech_custom">当前配置使用自定义设置。请切换到具有内置 DNS 路由的配置后再检查网站。</string>
+    <string name="site_ech_invalid">请输入公共主机名，不要包含协议前缀、端口或路径。</string>
+    <string name="site_ech_https">HTTPS 记录声明支持 ECH。DNS TTL：%1$d 秒。</string>
+    <string name="site_ech_svcb">只有 SVCB 记录声明支持 ECH，HTTPS 记录未声明。DNS TTL：%1$d 秒。</string>
+    <string name="site_ech_absent">HTTPS 和 SVCB 查询的响应均未声明支持 ECH。</string>
+    <string name="site_ech_empty">DNS 响应为空。请求可能已被过滤器拦截。</string>
+    <string name="site_ech_blocked">DNS 解析器已拦截或拒绝该请求。</string>
+    <string name="site_ech_disabled">DNS 记录将该服务标记为不可用。</string>
+    <string name="site_ech_missing">解析器找不到此主机名。请检查拼写和 DNS 规则。</string>
+    <string name="site_ech_malformed">DNS 中的 ECH 配置无效或不受支持。</string>
+    <string name="site_ech_failed">无法获取可用的 DNS 响应。请检查连接后重试。</string>
+</resources>

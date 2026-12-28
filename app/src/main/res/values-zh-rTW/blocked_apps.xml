@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="blocked_apps">已封鎖的應用程式</string>
+    <string name="blocked_apps_summary">VPN 連線期間，禁止應用程式存取網際網路和區域網路。</string>
+    <string name="blocked_apps_scope">VPN 或完整本機通道連線期間，禁止勾選的應用程式存取網際網路和區域網路。這項設定優先於分應用程式代理和路由規則。</string>
+    <string name="blocked_apps_limits">共用同一個 UID 的應用程式會一併遭到封鎖。Android 無法識別的連線不受影響。</string>
+    <string name="blocked_apps_discovery">已開啟「略過區域網路」。即使是已封鎖的應用程式，也能使用區域網路探索功能和連結本機位址。</string>
+    <string name="blocked_apps_inactive">在這個模式下不會生效。請在 VPN 模式下使用設定檔，或使用完整本機通道。</string>
+    <string name="blocked_apps_clear">要從封鎖清單中移除所有應用程式嗎？路由規則仍會生效。</string>
+    <string name="route_answer_app_blocked">已遭「設定」中的「已封鎖的應用程式」規則封鎖。</string>
+</resources>

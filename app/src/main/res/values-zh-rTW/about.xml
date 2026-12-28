@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="about_edition">Android 版 · %s</string>
+    <string name="about_line">採用 sing-box 核心，一個用戶端就能支援所有代理通訊協定。</string>
+    <string name="about_core">核心</string>
+    <string name="about_plugins">外掛程式</string>
+    <string name="about_background_allowed">已允許在背景執行</string>
+    <string name="about_background_restricted">背景執行受限。為了節省電力，Android 可能會中斷 NekoBox 的連線。</string>
+    <string name="about_background_allow">允許在背景執行</string>
+    <string name="background_use_prompt_title">要允許在背景執行嗎？</string>
+    <string name="background_use_prompt_message">為了節省電力，Android 可能會中斷 NekoBox 的連線。</string>
+    <string name="background_use_prompt_allow">允許</string>
+    <string name="background_use_prompt_later">暫時不要</string>
+    <string name="dont_show_again">不再顯示</string>
+    <string name="about_check_updates">檢查更新</string>
+    <string name="about_releases">已發布的版本</string>
+    <string name="about_report_bug">回報問題</string>
+    <string name="about_request_feature">建議新功能</string>
+    <string name="about_opens_browser">%s，會在瀏覽器中開啟</string>
+</resources>

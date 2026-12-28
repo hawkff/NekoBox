@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="profile_check_speed">測速</string>
+    <string name="profile_check_services">檢查服務</string>
+    <string name="profile_check_start">開始測試</string>
+    <string name="profile_check_budget">要透過此設定檔使用 Cloudflare Speed Test 下載 4 MiB 並上傳 1 MiB 的資料嗎？測試會透過同一設定檔使用 Cloudflare DNS over HTTPS。網路傳輸會額外消耗流量，可能產生數據傳輸費用。</string>
+    <string name="profile_check_targets">要透過此設定檔使用 Cloudflare 檢查出口所在國家，並連線至 Google、GitHub 和 OpenAI 嗎？檢查會透過同一設定檔使用 Cloudflare DNS over HTTPS。各項服務都能看到出口 IP 位址。</string>
+    <string name="profile_check_busy">VPN 或其他測試正在使用此設定檔的工作階段。請等工作階段結束後再試一次。</string>
+    <string name="profile_check_failed">無法測試此設定檔。請檢查設定後再試一次。</string>
+    <string name="profile_check_unknown">未知</string>
+    <string name="profile_check_mbps">%1$.2f Mbps</string>
+    <string name="profile_check_timing">計算平均速度時會計入建立連線所需的時間。傳輸未完成時會顯示「未知」。</string>
+    <string name="profile_check_region">出口所在國家（Cloudflare）：%1$s</string>
+    <string name="profile_check_region_denied">不支援此地區（HTTP 403）</string>
+    <string name="profile_check_reachable">可存取（HTTP %1$d）</string>
+    <string name="profile_check_denied">存取遭拒（HTTP %1$d）</string>
+    <string name="profile_check_auth">需要驗證身分（HTTP %1$d）</string>
+    <string name="profile_check_limited">要求過多（HTTP %1$d）</string>
+    <string name="profile_check_portal">可能是網路登入頁面（HTTP %1$d）</string>
+    <string name="profile_check_other">回應異常（HTTP %1$d）</string>
+    <string name="profile_check_scope">這些檢查只會顯示服務的回應情形，無法判斷能否使用某個帳號或存取特定內容。</string>
+</resources>

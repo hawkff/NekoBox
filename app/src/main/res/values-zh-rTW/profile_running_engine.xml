@@ -1,0 +1,4 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="profile_running_engine">目前設定檔實際使用的代理核心：\n%1$s</string>
+</resources>

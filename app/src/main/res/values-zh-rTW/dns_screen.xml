@@ -1,0 +1,37 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="dns_screen_mode">DNS 模式</string>
+    <string name="dns_screen_mode_options">設定檔、僅 DNS 或完整本機通道</string>
+    <string name="dns_screen_filter">DNS 過濾</string>
+    <string name="dns_screen_filter_options">封鎖廣告、管理清單、個人規則、依應用程式設定規則、豁免項目、CNAME 和涵蓋範圍</string>
+    <string name="dns_screen_history">DNS 活動與歷史記錄</string>
+    <string name="dns_screen_history_options">查詢次數與本機記錄</string>
+    <string name="dns_screen_resolvers">解析器</string>
+    <string name="dns_screen_standalone">獨立 DNS</string>
+    <string name="dns_screen_standalone_hint">兩種本機模式使用的加密 DNS，不經過代理。</string>
+    <string name="dns_screen_remote_hint">設定檔預設使用的 DNS。查詢會經過所選代理。</string>
+    <string name="dns_screen_direct_hint">設定檔中不經過代理的 DNS 查詢，包括伺服器網域查詢。</string>
+    <string name="dns_screen_advanced">設定檔的進階 DNS 設定</string>
+    <string name="dns_screen_system">系統 DNS · 查詢不經過代理。</string>
+    <string name="dns_screen_choose">選擇解析器</string>
+    <string name="dns_screen_search">搜尋解析器</string>
+    <string name="dns_screen_general">一般服務供應商</string>
+    <string name="dns_screen_control_d">Control D</string>
+    <string name="dns_screen_community">由 Control D 代管的社群清單</string>
+    <string name="dns_screen_no_results">找不到符合條件的服務供應商。請嘗試搜尋名稱或位址。</string>
+    <string name="dns_screen_custom">自訂解析器</string>
+    <string name="dns_screen_use_provider">要使用 %1$s 嗎？</string>
+    <string name="dns_screen_use">使用</string>
+    <string name="dns_screen_hosted">解析器能看到傳送給它的網域，也可能封鎖這些網域。本機例外規則無法覆寫解析器的過濾規則。不會安裝任何清單。</string>
+    <string name="dns_screen_connect_ip">連線至 %1$s</string>
+    <string name="dns_screen_first_only">只會變更第一台伺服器，其他行維持不變。</string>
+    <string name="dns_screen_servers">DNS 伺服器</string>
+    <string name="dns_screen_servers_hint">每行填入一台伺服器，只使用第一台。支援 https://、tls://、quic://、h3://、tcp://、udp://、host[:port] 或 local。使用 TCP、UDP 或未加通訊協定前置詞的主機位址時，查詢不會加密。local 使用系統解析器，不經過代理。</string>
+    <string name="dns_screen_missing">請至少輸入一台伺服器的位址。</string>
+    <string name="dns_screen_invalid_line">請檢查第 %1$d 行的位址和連接埠。</string>
+    <string name="dns_screen_url">加密 DNS 位址</string>
+    <string name="dns_screen_url_hint">DNS over HTTPS 使用 https://，DNS over TLS 使用 tls://，也可輸入以 sdns:// 開頭的 DNSCrypt 印記。</string>
+    <string name="dns_screen_bootstrap">引導 IP 位址</string>
+    <string name="dns_screen_bootstrap_hint">輸入此解析器的一個 IPv4 或 IPv6 位址。請向服務供應商確認該位址。</string>
+    <string name="dns_screen_invalid_endpoint">請檢查加密 DNS 位址和引導 IP 位址。</string>
+</resources>

@@ -638,7 +638,7 @@
     </string-array>
 
     <string-array name="snell_obfs_modes_entry">
-        <item>None</item>
+        <item>@string/value_none</item>
         <item>HTTP</item>
         <item>TLS</item>
     </string-array>
@@ -650,7 +650,7 @@
     </string-array>
 
     <string-array name="snell_network_entry">
-        <item>Auto</item>
+        <item>@string/auto</item>
         <item>TCP</item>
         <item>UDP</item>
     </string-array>

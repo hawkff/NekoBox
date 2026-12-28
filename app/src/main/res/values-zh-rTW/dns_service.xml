@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="dns_service_only">僅 DNS · 流量直連</string>
+    <string name="dns_service_full">完整本機通道 · 流量直連</string>
+    <string name="dns_service_profile">VPN + DNS 過濾 · %1$s</string>
+    <string name="dns_service_direct">已過濾 DNS。您的 IP 位址並未隱藏。</string>
+    <string name="dns_service_invalid">無法啟動 DNS 過濾。請檢查模式、加密解析器和 VPN 保護設定。</string>
+    <string name="dns_service_blocking">僅 DNS · 正在等候重試。已封鎖 DNS 查詢，其他流量直連。</string>
+</resources>

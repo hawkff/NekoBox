@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="dns_ech_title">DNS 解析器的 ECH</string>
+    <string name="dns_ech_summary">已關閉。開啟後可在 TLS 交握時隱藏解析器名稱。</string>
+    <string name="dns_ech_hint">加密用戶端問候（ECH）可隱藏解析器名稱，但不會隱藏其 IP 位址。請使用服務供應商提供的 IP 位址和 ECH 設定。如果 ECH 失敗，NekoBox 不會略過 ECH 再次連線至該解析器。每份清單只會使用第一部伺服器。</string>
+    <string name="dns_ech_required">必須使用 ECH：%1$s</string>
+    <string name="dns_ech_unsupported">請先選擇有主機名稱的 DoH 或 DoT 伺服器。</string>
+    <string name="dns_ech_config">ECH 設定</string>
+    <string name="dns_ech_format">請貼上服務供應商提供的 Base64 資料或 ECH CONFIGS PEM 區塊。</string>
+    <string name="dns_ech_disable">關閉 ECH</string>
+    <string name="dns_ech_rebind">%1$s 無法使用已儲存的 ECH 設定。連線前，請在「DNS」中更新此解析器的 ECH 設定或關閉其 ECH。</string>
+    <string name="dns_ech_change">變更此解析器後，使用它的連線會遭到封鎖，直到您在「DNS」中更新 ECH 設定或關閉 ECH。</string>
+    <string name="dns_ech_fallback">如果「獨立 DNS」要求使用 ECH，請一併為「備用 DNS」設定 ECH，或關閉「備用 DNS」。</string>
+    <string name="dns_ech_save_failed">無法儲存 ECH 設定。請重新開啟編輯器，檢查所選的解析器。</string>
+</resources>

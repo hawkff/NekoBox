@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="dns_dnscrypt_address">DNSCrypt 印记。连接到 %1$s，端口为 %2$d。</string>
+    <string name="dns_dnscrypt_invalid">这不是包含 IP 地址的有效 DNSCrypt 印记。</string>
+    <string name="dns_odoh_relay">Oblivious DoH 中继（可选）</string>
+    <string name="dns_odoh_relay_hint">请输入 https:// 中继地址。中继和解析器应由不同的服务商运营。留空则使用普通的 DNS over HTTPS。</string>
+    <string name="dns_odoh_relay_bootstrap">中继 IP 地址</string>
+    <string name="dns_odoh_disclosure">中继能看到您的 IP 地址，但看不到查询内容。解析器能读取中继转发的查询。NekoBox 下载解析器的公钥时，解析器也能看到您的 IP 地址。</string>
+    <string name="dns_captive_title">网络认证页面登录</string>
+    <string name="dns_captive_summary">在本地模式下，当 Android 检测到登录页面时，暂时使用当前网络提供的 DNS，之后切回加密解析器。</string>
+    <string name="dns_captive_disclosure">等待登录 Wi-Fi 网络期间，应用查询的域名会以明文发送到该网络的 DNS 服务器。过滤仍然生效。Android 验证网络后会恢复使用加密 DNS。需要 Android 10 或更高版本。</string>
+    <string name="dns_captive_allow">允许</string>
+    <string name="dns_captive_active">网络认证：登录完成前，查询的域名会发送到当前网络的 DNS 服务器。</string>
+</resources>

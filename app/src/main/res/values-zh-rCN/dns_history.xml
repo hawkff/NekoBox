@@ -1,0 +1,42 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="dns_history_activity">DNS 活动</string>
+    <string name="dns_history_counts">共 %2$,d 次查询，已拦截 %1$,d 次</string>
+    <string name="dns_history_session">当前或上一次过滤会话的统计数据，不含域名。</string>
+    <string name="dns_history_dropped">已跳过的历史记录：%1$d 条</string>
+    <string name="dns_history_save">保存 DNS 历史记录</string>
+    <string name="dns_history_privacy">仅在此设备上加密保存域名、别名、应用、过滤结果和失败原因。最多保留 5,000 条查询记录，最长保留 24 小时。关闭此选项会删除所有记录。</string>
+    <string name="dns_history_retention">历史记录保留时间</string>
+    <string name="dns_history_hour">1 小时</string>
+    <string name="dns_history_six_hours">6 小时</string>
+    <string name="dns_history_day">24 小时</string>
+    <string name="dns_history_view">已保存的查询</string>
+    <string name="dns_history_empty">尚未保存符合条件的查询。</string>
+    <string name="dns_history_all">全部</string>
+    <string name="dns_history_blocks">@string/dns_history_blocked</string>
+    <string name="dns_history_errors">错误</string>
+    <string name="dns_history_queries">查询</string>
+    <string name="dns_history_apps">应用</string>
+    <string name="dns_history_domains">域名</string>
+    <string name="dns_history_off">以上为当前或上一次会话的统计数据。开启“保存 DNS 历史记录”后，即可查看后续查询的域名和应用。</string>
+    <string name="dns_history_no_rule">未匹配任何拦截规则。</string>
+    <string name="dns_history_primary">首选 DNS</string>
+    <string name="dns_history_profile">配置中的 DNS</string>
+    <string name="dns_history_timeout">DNS 查询超时。请检查连接后重试。如果仍然超时，请测试 DNS 解析器或改用其他解析器。</string>
+    <string name="dns_history_servfail">DNS 解析器返回了 SERVFAIL。请稍后重试。如果只有此域名查询失败，请与其他 DNS 解析器的结果进行比较。</string>
+    <string name="dns_history_certificate">DNS 证书验证失败。请检查设备时间和 DNS 设置中的服务器名称。</string>
+    <string name="dns_history_aliases">响应中的别名超过上限（16 个）。请检查此域名的 CNAME 链。</string>
+    <string name="dns_history_rewrite">过滤器已阻止无效或陷入循环的重写。请检查 DNS 列表中的 CNAME 规则。</string>
+    <string name="dns_history_exchange">DNS 查询失败。请检查服务器地址、网络以及到 DNS 解析器的路由。</string>
+    <string name="dns_history_unspecified">此记录没有失败详情。请重新查询并查看是否有新记录。</string>
+    <string name="dns_history_blocked">已拦截</string>
+    <string name="dns_history_allowed">过滤器已允许</string>
+    <string name="dns_history_unknown">未知应用</string>
+    <string name="dns_history_clear">清除历史记录</string>
+    <string name="dns_history_stop">关闭并清除</string>
+    <string name="dns_history_confirm">要删除所有已保存的查询吗？会话统计数据将保留。</string>
+    <string name="dns_history_unavailable">加密历史记录不可用或更改失败。请检查设备存储空间后重试。过滤功能不依赖历史记录。</string>
+    <string name="dns_history_error">DNS 查询失败</string>
+    <string name="dns_history_blocked_queries">已拦截的查询</string>
+    <string name="dns_history_none">尚未过滤任何查询。</string>
+</resources>

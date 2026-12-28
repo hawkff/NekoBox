@@ -43,6 +43,8 @@ class AppUpdatesTest {
         assertTrue(isNewerVersion("2.0.7", "2.0.6"))
         assertTrue(isNewerVersion("2.1", "2.0.6"))
         assertTrue(isNewerVersion("2.0.10", "2.0.9"))
+        assertTrue(isNewerVersion("2.1.5.1", "2.1.5"))
+        assertFalse(isNewerVersion("2.1.5.1", "2.1.6"))
         assertTrue(isNewerVersion("v3.0.0", "2.0.6"))
         assertFalse(isNewerVersion("2.0.6", "2.0.6"))
         assertFalse(isNewerVersion("2.0.6.0", "2.0.6"))

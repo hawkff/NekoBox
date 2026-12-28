@@ -1551,14 +1551,15 @@ open class ConfigurationFragment @JvmOverloads constructor(
             )
         }
         val standard = getString(R.string.standard)
+        val universal = getString(R.string.sn_link)
         val share = buildList<Pair<String?, List<Pair<RowAction, String>>>> {
             // Rows with ⋮ keep Favorite there; a one-column card shows buttons instead, so its Share menu holds it.
             val buttons = page.layout == GroupLayout.CARDS && !proxies && !select
             if (buttons && !page.isFavorites) add(null to listOf(RowAction.Favorite to favorite))
             if (buttons && checks.isNotEmpty()) add(null to checks)
             if (profile.haveLink()) {
-                add(getString(R.string.share_qr_nfc) to listOfNotNull((RowAction.StandardQr to standard).takeIf { profile.haveStandardLink() }, RowAction.UniversalQr to "SN Link"))
-                add(getString(R.string.action_export_clipboard) to listOfNotNull((RowAction.StandardCopy to standard).takeIf { profile.haveStandardLink() }, RowAction.UniversalCopy to "SN Link"))
+                add(getString(R.string.share_qr_nfc) to listOfNotNull((RowAction.StandardQr to standard).takeIf { profile.haveStandardLink() }, RowAction.UniversalQr to universal))
+                add(getString(R.string.action_export_clipboard) to listOfNotNull((RowAction.StandardCopy to standard).takeIf { profile.haveStandardLink() }, RowAction.UniversalCopy to universal))
             }
             // No config can be made of it, or none is exported (Tailcat's would carry the device key). A picker copies:
             // rebuilt by Android, it puts a new list in place of the one that asked, so a file picker's answer would find

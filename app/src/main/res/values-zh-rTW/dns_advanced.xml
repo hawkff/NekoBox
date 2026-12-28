@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="dns_record_type">記錄類型</string>
+    <string name="dns_check_app">應用程式</string>
+    <string name="dns_global">僅限全域規則</string>
+    <string name="dns_app_rules">個別應用程式規則</string>
+    <string name="dns_app_rules_hint">已設定規則的應用程式：%1$d 個。這些規則優先於個人規則和清單。豁免的應用程式會略過所有篩選。</string>
+    <string name="dns_app_uid_hint">共用同一 UID 的應用程式會共用規則。同一網域的規則衝突時，優先封鎖。無法識別來源應用程式的查詢會套用全域規則。</string>
+    <string name="dns_app_unavailable">無法使用 · 編輯已儲存的規則</string>
+    <string name="dns_app_allow">已依應用程式規則允許</string>
+    <string name="dns_app_deny">已依應用程式規則封鎖</string>
+    <string name="dns_reserved">本機網域或 hosts 指定的對應</string>
+    <string name="dns_matched_rule">符合的規則：%1$s</string>
+    <string name="dns_history_search">網域、應用程式、規則或記錄類型</string>
+    <string name="dns_list_degraded">部分清單無法使用或已過期。請檢查「其他清單」。</string>
+    <string name="dns_revoke_exception">撤銷例外並返回設定檔</string>
+</resources>

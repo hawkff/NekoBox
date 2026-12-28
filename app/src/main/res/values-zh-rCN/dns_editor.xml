@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="dns_editor_app">应用：%1$s</string>
+    <string name="dns_editor_allow">允许</string>
+    <string name="dns_editor_block">拦截</string>
+    <string name="dns_editor_help">个人规则的工作原理</string>
+    <string name="dns_editor_problem">%1$s · %2$s</string>
+    <string name="dns_editor_collision">第 %1$d 行：“允许”标签页中也有这条规则。请只在一个标签页中保留此规则。</string>
+    <string name="dns_editor_changed">规则已在其他地方更改。请复制要保留的修改，然后重新打开编辑器。</string>
+    <string name="dns_editor_save_failed">无法保存规则。您的修改仍在，请重试。</string>
+    <string name="dns_editor_wildcard">插入子域名通配符</string>
+    <string name="dns_editor_dot">插入英文句点</string>
+    <string name="dns_editor_hyphen">插入连字符</string>
+    <string name="dns_editor_underscore">插入下划线</string>
+</resources>

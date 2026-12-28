@@ -28,8 +28,8 @@ class SnellSettingsActivity : ProfileEditorActivity<SnellBean>(R.xml.snell_prefe
 
     // Versions 1 and 2 carry no UDP; version 4 has no TLS obfuscation.
     override fun choices(key: String, values: Map<String, String>) = when {
-        key == "network" && values.version() <= 2 -> listOf("Auto" to "", "TCP" to "tcp")
-        key == "obfsMode" && values.version() >= 4 -> listOf("None" to "", "HTTP" to "http")
+        key == "network" && values.version() <= 2 -> listOf(getString(R.string.auto) to "", "TCP" to "tcp")
+        key == "obfsMode" && values.version() >= 4 -> listOf(getString(R.string.value_none) to "", "HTTP" to "http")
         else -> null
     }
 

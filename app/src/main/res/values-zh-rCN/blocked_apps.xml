@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="blocked_apps">已拦截的应用</string>
+    <string name="blocked_apps_summary">VPN 连接期间，禁止应用访问互联网和局域网。</string>
+    <string name="blocked_apps_scope">VPN 或完整本地隧道连接期间，禁止勾选的应用访问互联网和局域网。此设置优先于分应用代理和路由规则。</string>
+    <string name="blocked_apps_limits">共用同一 UID 的应用会被一并拦截。Android 无法识别的连接不受影响。</string>
+    <string name="blocked_apps_discovery">已开启“绕过局域网”。即使是已拦截的应用，也能使用本地发现功能和链路本地地址。</string>
+    <string name="blocked_apps_inactive">此模式下不生效。请在 VPN 模式下使用配置，或使用完整本地隧道。</string>
+    <string name="blocked_apps_clear">要从拦截列表中移除所有应用吗？路由规则仍会生效。</string>
+    <string name="route_answer_app_blocked">已被“设置”中的“已拦截的应用”规则拦截。</string>
+</resources>

@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="nebula_enabled">连接到 Nebula</string>
+    <string name="nebula_enabled_summary">与所选配置同时连接</string>
+    <string name="nebula_config">配置</string>
+    <string name="nebula_config_none">请导入内嵌 CA、证书和密钥的 config.yml</string>
+    <string name="nebula_config_summary">%1$s · %2$s · 有效期至 %3$s</string>
+    <string name="nebula_config_expired">%1$s · %2$s · 已于 %3$s 过期</string>
+    <string name="nebula_networks">通过 Nebula 访问的网络</string>
+    <string name="nebula_config_unusable">无法使用此配置</string>
+    <string name="nebula_config_too_big">文件过大，无法用作 Nebula 配置</string>
+</resources>

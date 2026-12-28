@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="dns_secondary">備用 DNS</string>
+    <string name="dns_secondary_hint">僅適用於本機模式。主要解析器發生錯誤時，這個加密解析器能看到重新查詢的網域。其過濾規則可能有所不同。</string>
+    <string name="dns_secondary_disable">關閉備用 DNS</string>
+    <string name="dns_secondary_duplicate">請選擇與「獨立 DNS」不同的解析器。</string>
+</resources>

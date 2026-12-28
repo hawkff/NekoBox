@@ -1,0 +1,36 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="dns_coverage_title">DNS 过滤范围</string>
+    <string name="dns_coverage_summary">检查 Android 是否将 DNS 请求发送给过滤器，并查看哪些应用可以绕过过滤器。</string>
+    <string name="dns_coverage_stopped">已断开连接。请开启过滤并连接后再检查。</string>
+    <string name="dns_coverage_unknown">无法验证正在运行的过滤器。请重新连接后再试。</string>
+    <string name="dns_coverage_off">VPN 已连接。DNS 过滤器未运行。</string>
+    <string name="dns_coverage_running">VPN 已连接。DNS 过滤器正在运行。</string>
+    <string name="dns_coverage_custom">当前使用的是完整的自定义配置，DNS 由此配置控制，而非内置过滤器。</string>
+    <string name="dns_coverage_old">检查系统 DNS 路径需要 Android 10 或更高版本。</string>
+    <string name="dns_coverage_unavailable">无法检查。Android 必须使用本地 VPN 的 DNS 解析器，且必须关闭私人 DNS。</string>
+    <string name="dns_coverage_scope">由 NekoBox 请求 Android 解析一个随机的 .invalid 域名。此操作仅检查本应用的 DNS 路径，不检查拦截规则或其他应用。</string>
+    <string name="dns_coverage_captured">过滤器已响应本应用的测试请求。</string>
+    <string name="dns_coverage_missed">未能确认收到过滤器的响应。请求可能已失败或绕过了过滤器。请重新连接后再试。</string>
+    <string name="dns_coverage_private_unsupported">此 Android 版本不支持系统级私人 DNS。</string>
+    <string name="dns_coverage_private_inactive">据 Android 报告，当前网络未使用私人 DNS。</string>
+    <string name="dns_coverage_private_unknown">私人 DNS 状态未知。加密请求可能绕过过滤器。</string>
+    <string name="dns_coverage_bypass">使用自带加密 DNS 或代理（包括系统 HTTP 代理）的应用可以绕过本地 DNS。DNS 无法拦截直接通过 IP 地址建立的连接，也无法区分同一主机上的广告和其他内容。</string>
+    <string name="dns_coverage_saved">已保存的设置</string>
+    <string name="dns_coverage_alias">已开启别名检查（CNAME），会检查真实 DNS 响应中的别名，不会发起额外查询。</string>
+    <string name="dns_coverage_no_alias">已关闭别名检查（CNAME）。仅检查请求的域名。</string>
+    <string name="dns_coverage_real">使用真实 DNS 响应</string>
+    <string name="dns_coverage_confirm">要关闭 FakeDNS 吗？</string>
+    <string name="dns_coverage_warning">配置将请求真实地址，不再向应用提供虚拟地址。这可能会影响域名路由，也可能改变发送到 DNS 解析器的域名。要过滤别名，还需保持“检查别名 (CNAME)”开启。点按“应用”或下次连接时生效。</string>
+    <string name="dns_coverage_disable">关闭</string>
+    <string name="dns_coverage_only">“仅 DNS”模式会忽略配置中的应用列表。只有系统 DNS 流量会通过隧道，其他流量直接访问网络。</string>
+    <string name="dns_coverage_full">完整本地模式会忽略配置中的应用列表，截获端口 53 上的 DNS 流量。其他流量直接访问网络。</string>
+    <string name="dns_coverage_no_split">分应用代理已关闭。此设置不会排除任何应用。</string>
+    <string name="dns_coverage_excluded">以下应用会绕过 VPN 及其 DNS 过滤器：</string>
+    <string name="dns_coverage_included">未使用 VPN 的应用会绕过其 DNS 过滤器。只有 NekoBox 和以下应用使用 VPN：</string>
+    <string name="dns_resolver_check">加密 DNS 解析器</string>
+    <string name="dns_resolver_check_hint">向一个正在运行的 DNS 解析器查询 DNS 根服务器。查询会跳过缓存，也不会改用其他提供商重试。</string>
+    <string name="dns_resolver_test">测试 %1$s</string>
+    <string name="dns_resolver_ok">%1$s 返回了加密响应。</string>
+    <string name="dns_resolver_failure">%1$s 未返回预期响应。请检查地址、引导 IP 和网络。</string>
+</resources>

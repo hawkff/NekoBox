@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="client_endpoint_invalid">请检查服务器、凭据和 TLS 设置。请只使用一个客户端，不要启用系统模式或设置绕行（detour）。</string>
+    <string name="client_endpoint_first">VPN 隧道必须是代理链的第一跳。</string>
+</resources>

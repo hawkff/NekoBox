@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="help_to_improve">帮助改进应用</string>
+    <string name="help_to_improve_summary">发送匿名崩溃和连接报告</string>
+    <string name="help_to_improve_prompt_title">帮助改进 NekoBox？</string>
+    <string name="help_to_improve_prompt_message">NekoBox 可以向 PostHog 和 Sentry 发送匿名报告，内容包括应用和 Android 版本、应用打开情况、连接结果（协议和失败类型）、启动耗时、订阅导入数量和崩溃报告。绝不会发送服务器信息、配置名称、凭据、流量或日志。仅在 VPN 已连接时发送报告。官方版本通过开发者的服务器转发报告，因此这些服务看到的是该服务器的地址，而不是您的地址。您可以在“设置”&gt;“高级”中更改此选项。</string>
+    <string name="help_to_improve_prompt_allow">发送报告</string>
+    <string name="help_to_improve_prompt_deny">不发送</string>
+</resources>

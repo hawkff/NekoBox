@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="config_kind">設定檔類型</string>
+    <string name="sing_box_config">sing-box 設定</string>
+    <string name="sing_box_outbound">sing-box 輸出連線</string>
+    <string-array name="config_kinds">
+        <item>完整的 sing-box 設定</item>
+        <item>單一 sing-box 出站或端點（JSON）</item>
+        <item>@string/native_xray_title</item>
+    </string-array>
+    <string name="protocol_template">從範例開始</string>
+    <string name="protocol_template_summary">選擇通訊協定，然後替換範例中的伺服器和驗證資訊。</string>
+    <string name="protocol_template_openvpn">OpenVPN 用戶端</string>
+    <string name="protocol_template_xray_exclusions">貼上前請移除 Xray 的「dns」和「routing」區段。</string>
+</resources>

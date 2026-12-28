@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="proxy_engine_inherit">使用應用程式設定</string>
+    <string name="grpc_authority">gRPC 主機與連接埠（authority）</string>
+    <string name="grpc_multi_mode">gRPC 多路模式</string>
+    <string name="grpc_engine_hint">自訂 authority 或啟用多路模式需要 Xray。</string>
+</resources>

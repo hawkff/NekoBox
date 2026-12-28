@@ -1,0 +1,4 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="local_rule_set_https">規則 %1$s：完整本機通道僅透過 HTTPS 下載規則集。請將規則集位址改為以 https:// 開頭的網址，或停用此規則。</string>
+</resources>

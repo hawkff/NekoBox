@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="site_ech_title">檢查網站是否支援 ECH</string>
+    <string name="site_ech_summary">查看網站是否在 DNS 中宣告支援加密用戶端問候（ECH）。</string>
+    <string name="site_ech_lookup">檢查時會將主機名稱及其所有別名傳送給 VPN 使用的 DNS 解析器，不會開啟網站。</string>
+    <string name="site_ech_host">主機名稱（example.com）</string>
+    <string name="site_ech_limits">DNS 無法確認連線是否使用了 ECH。應用程式或瀏覽器與伺服器都必須支援 ECH。僅 DNS 模式和篩選功能都無法強制應用程式使用 ECH。</string>
+    <string name="site_ech_connect">請連上 NekoBox VPN 後再檢查網站。</string>
+    <string name="site_ech_pending">請先套用變更，再進行檢查。</string>
+    <string name="site_ech_custom">目前的設定檔使用自訂設定。請切換至內建 DNS 路由的設定檔後再檢查網站。</string>
+    <string name="site_ech_invalid">請輸入公開的主機名稱，不要包含通訊協定前綴、連接埠或路徑。</string>
+    <string name="site_ech_https">HTTPS 記錄宣告支援 ECH。DNS TTL：%1$d 秒。</string>
+    <string name="site_ech_svcb">只有 SVCB 記錄宣告支援 ECH，HTTPS 記錄未宣告。DNS TTL：%1$d 秒。</string>
+    <string name="site_ech_absent">HTTPS 和 SVCB 查詢的回應都未宣告支援 ECH。</string>
+    <string name="site_ech_empty">DNS 回應為空白。要求可能已遭篩選器封鎖。</string>
+    <string name="site_ech_blocked">DNS 解析器已封鎖或拒絕這項要求。</string>
+    <string name="site_ech_disabled">DNS 記錄將這項服務標示為無法使用。</string>
+    <string name="site_ech_missing">解析器找不到此主機名稱。請檢查拼字和 DNS 規則。</string>
+    <string name="site_ech_malformed">DNS 中的 ECH 設定無效或不受支援。</string>
+    <string name="site_ech_failed">無法取得可用的 DNS 回應。請檢查連線後再試一次。</string>
+</resources>

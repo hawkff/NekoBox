@@ -1,0 +1,35 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string-array name="xhttp_mode_entry">
+        <item>@string/auto</item>
+        <item>分包上传（packet-up）</item>
+        <item>流式上传（stream-up）</item>
+        <item>单流（stream-one）</item>
+    </string-array>
+    <string-array name="notification_entry">
+        <item>@string/disable</item>
+        <item>500 毫秒</item>
+        <item>1 秒</item>
+        <item>3 秒</item>
+        <item>10 秒</item>
+    </string-array>
+    <string-array name="tun_implementation">
+        <item>gVisor</item>
+        <item>系统</item>
+        <item>混合</item>
+    </string-array>
+    <string-array name="packet_encoding_entry">
+        <item>@string/value_none</item>
+        <item>数据包（Packet）</item>
+        <item>XUDP</item>
+    </string-array>
+    <string-array name="kcp_headers_entry">
+        <item>@string/value_none</item>
+        <item>SRTP</item>
+        <item>uTP</item>
+        <item>微信视频</item>
+        <item>DTLS</item>
+        <item>WireGuard</item>
+        <item>DNS</item>
+    </string-array>
+</resources>

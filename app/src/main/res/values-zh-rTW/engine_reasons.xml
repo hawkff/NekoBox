@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="engine_grpc_required">此 gRPC 服務需要 Xray。請選擇「自動」、「優先使用 Xray」或「僅使用 Xray」。</string>
+    <string name="engine_grpc_conflict">此 gRPC 服務需要 Xray。%1$s</string>
+    <string name="engine_custom">自訂 JSON 會變更產生的設定。</string>
+    <string name="engine_mux">此設定檔使用 sing-box 多工傳輸。</string>
+    <string name="engine_account">缺少帳號 ID 或密碼。</string>
+    <string name="engine_packetaddr">Xray 不支援 packetaddr。</string>
+    <string name="engine_encryption">Xray 無法使用此 VLESS 加密設定。</string>
+    <string name="engine_vmess">Xray 必須使用 VMess AEAD 和支援的加密演算法。</string>
+    <string name="engine_vision">Vision 必須使用 TCP，並啟用 TLS 或 REALITY。</string>
+    <string name="engine_tls">TLS 設定與 REALITY 衝突。</string>
+    <string name="engine_transport">所選的傳輸或 TLS 選項需要 sing-box。</string>
+    <string name="engine_bridge">Xray（使用 sing-box 傳輸）</string>
+    <string name="engine_fallback">sing-box：%1$s</string>
+    <string name="engine_hop">第 %1$d 跳：%2$s</string>
+</resources>

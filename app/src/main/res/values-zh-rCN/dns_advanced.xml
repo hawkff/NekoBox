@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="dns_record_type">记录类型</string>
+    <string name="dns_check_app">应用</string>
+    <string name="dns_global">仅全局规则</string>
+    <string name="dns_app_rules">分应用规则</string>
+    <string name="dns_app_rules_hint">已设置规则的应用：%1$d 个。这些规则优先于个人规则和列表。豁免应用会跳过所有过滤。</string>
+    <string name="dns_app_uid_hint">共用同一 UID 的应用共用规则。同一域名的规则冲突时，优先拦截。无法识别来源应用的查询使用全局规则。</string>
+    <string name="dns_app_unavailable">不可用 · 编辑已保存的规则</string>
+    <string name="dns_app_allow">已按应用规则允许</string>
+    <string name="dns_app_deny">已按应用规则拦截</string>
+    <string name="dns_reserved">本地域名或 hosts 指定的映射</string>
+    <string name="dns_matched_rule">匹配的规则：%1$s</string>
+    <string name="dns_history_search">域名、应用、规则或记录类型</string>
+    <string name="dns_list_degraded">部分列表不可用或已过期。请检查“附加列表”。</string>
+    <string name="dns_revoke_exception">撤销例外并返回配置</string>
+</resources>
