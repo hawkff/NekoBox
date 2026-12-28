@@ -1,12 +1,20 @@
 package xyz.nekobyte.nekobox.bg.proto
 
 import android.os.SystemClock
+import com.google.gson.JsonParser
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.withContext
 import libcore.Libcore
+import libcore.ProfileCheckResult
 import xyz.nekobyte.nekobox.BuildConfig
 import xyz.nekobyte.nekobox.R
+import xyz.nekobyte.nekobox.database.DataStore
+import xyz.nekobyte.nekobox.database.ProfileDatabase
+import xyz.nekobyte.nekobox.database.ProfileTestResult
 import xyz.nekobyte.nekobox.database.ProxyEntity
 import xyz.nekobyte.nekobox.fmt.ConfigBuildResult
 import xyz.nekobyte.nekobox.fmt.buildConfig
@@ -65,10 +73,51 @@ class ProbeFailure(message: String, val timedOut: Boolean, val duringVpnChange: 
 /** A connection test timed out on a WireGuard or AmneziaWG server that completed no handshake. */
 class NoHandshakeException(timeoutMs: Int, cause: Throwable) : ConnectionTestFailure("no_handshake", app.getString(R.string.connection_test_no_handshake, timeoutMs), cause)
 
+private val unsupportedCheckTypes = setOf("direct", "block", "selector", "urltest", "auto-selector")
+
+internal fun ProxyEntity.canCheckProfile(): Boolean {
+    if (!canBuild() || !isSelectable() || !requireBean().customConfigJson.isNullOrBlank()) return false
+    val bean = configBean ?: return true
+    if (bean.type != 1) return false
+    val type = runCatching { JsonParser.parseString(bean.config).asJsonObject.get("type").asString }.getOrNull()
+    return !type.isNullOrBlank() && type !in unsupportedCheckTypes
+}
+
+// A full config's tag is only a display name. Require a verified, single entry to the profile's actual path.
+internal fun ConfigBuildResult.profileCheckTag(id: Long): String? {
+    val path = paths[id] ?: return null
+    if (path.defaultRoute || path.fingerprint == null || tailcatSidecars.isNotEmpty()) return null
+    val tag = profileTagMap[id]?.takeIf { it.isNotBlank() && it == path.tags.firstOrNull() } ?: return null
+    // A custom URL-test hop can issue requests of its own as soon as the core starts.
+    for (entry in JsonParser.parseString(config).asJsonObject.getAsJsonArray("outbounds")) {
+        val hop = entry.asJsonObject
+        if (hop["tag"].asString in path.tags && hop["type"].asString in unsupportedCheckTypes) return null
+    }
+    return tag
+}
+
+internal suspend fun checkProfile(profile: ProxyEntity, speed: Boolean): ProfileCheckResult = withContext(Dispatchers.IO) {
+    // Build on a fresh copy: the builder can change a plugin's address to its loopback listener.
+    val current = checkNotNull(ProfileDatabase.proxyDao.getById(profile.id))
+    check(current.canCheckProfile() && ProfileTestResult(profile).matches(current))
+    val prepared = ProfileTestResult(current).prepareUrlTest()
+    val tag = checkNotNull(prepared.profileCheckTag(current.id))
+    val instance = TestInstance(current, preparedConfig = prepared)
+    instance.runProbe {
+        instance.awaitEndpoints()
+        // Register cancellation before the blocking JNI call. runProbe still joins it before releasing any leases.
+        suspendCancellableCoroutine { continuation ->
+            val check = Libcore.prepareProfileCheck()
+            continuation.invokeOnCancellation { check.cancel() }
+            continuation.resumeWith(runCatching { check.run(instance.box, tag, speed) })
+        }
+    }
+}
+
 class TestInstance(
     profile: ProxyEntity,
-    val link: String,
-    private val timeout: Int,
+    val link: String = DataStore.connectionTestURL,
+    private val timeout: Int = DataStore.connectionTestTimeout,
     private val preparedConfig: ConfigBuildResult? = null,
     // A page to read through the profile once the test passes, such as one that reports the caller's address.
     private val answerUrl: String? = null,
@@ -84,11 +133,15 @@ class TestInstance(
     var answer: String? = null
         private set
 
-    suspend fun doTest(): Int = runProbe {
+    internal suspend fun awaitEndpoints() {
         for (endpoint in config.tailscaleEndpoints.values) {
             awaitTailscaleReady(box, endpoint.tag, endpoint.waitForExitNode)
         }
         currentCoroutineContext().ensureActive()
+    }
+
+    suspend fun doTest(): Int = runProbe {
+        awaitEndpoints()
         val changing = vpnChanging()
         val outcome = Libcore.urlTestOutcome(box, link, timeout)
         if (outcome.error.isNotEmpty()) {

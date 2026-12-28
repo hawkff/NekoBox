@@ -1,0 +1,21 @@
+<resources>
+    <string name="profile_check_speed">Тест скорости</string>
+    <string name="profile_check_services">Проверить сервисы</string>
+    <string name="profile_check_start">Начать тест</string>
+    <string name="profile_check_budget">Скачать 4 МиБ и отправить 1 МиБ тестовых данных через этот профиль с помощью Cloudflare Speed Test? DNS-запросы к Cloudflare тоже пойдут через этот профиль по HTTPS. Служебный трафик увеличит общий объём. Оператор может взимать плату за трафик.</string>
+    <string name="profile_check_targets">Узнать страну выхода у Cloudflare и отправить запросы в Google, GitHub и OpenAI через этот профиль? DNS-запросы к Cloudflare тоже пойдут через этот профиль по HTTPS. Каждый сервис увидит выходной IP-адрес.</string>
+    <string name="profile_check_busy">VPN или другой тест уже использует сеанс этого профиля. Повторите попытку после его завершения.</string>
+    <string name="profile_check_failed">Не удалось проверить профиль. Проверьте его настройки и повторите попытку.</string>
+    <string name="profile_check_unknown">Нет данных</string>
+    <string name="profile_check_mbps">%1$.2f Мбит/с</string>
+    <string name="profile_check_timing">Средняя скорость с учётом времени подключения. Если передача не завершилась, скорость не указана.</string>
+    <string name="profile_check_region">Страна выхода (Cloudflare): %1$s</string>
+    <string name="profile_check_region_denied">Регион не поддерживается (HTTP 403)</string>
+    <string name="profile_check_reachable">Доступен (HTTP %1$d)</string>
+    <string name="profile_check_denied">В доступе отказано (HTTP %1$d)</string>
+    <string name="profile_check_auth">Требуется авторизация (HTTP %1$d)</string>
+    <string name="profile_check_limited">Слишком много запросов (HTTP %1$d)</string>
+    <string name="profile_check_portal">Возможно, требуется вход в сеть (HTTP %1$d)</string>
+    <string name="profile_check_other">Неожиданный ответ (HTTP %1$d)</string>
+    <string name="profile_check_scope">Ответы сервисов не гарантируют доступ к аккаунту или определённому контенту.</string>
+</resources>

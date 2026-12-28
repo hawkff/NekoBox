@@ -99,7 +99,7 @@ sealed interface ProfileEvent {
 }
 
 /** What a row's buttons, ⋮ and Share menus offer. */
-enum class RowAction { Connect, Favorite, Edit, UseAsExit, Share, Delete, StandardQr, UniversalQr, StandardCopy, UniversalCopy, ConfigCopy, ConfigFile }
+enum class RowAction { Connect, Favorite, Edit, UseAsExit, SpeedTest, CheckServices, Share, Delete, StandardQr, UniversalQr, StandardCopy, UniversalCopy, ConfigCopy, ConfigFile }
 
 /**
  * A row's menus as they open: ⋮ ([more], with the entries [disabled] greyed) and Share, whose entries stand under the
@@ -402,7 +402,7 @@ private fun ProfileCard(
                     // A button a profile lacks keeps its slot, so the buttons line up down the list.
                     if (!select) {
                         RowButton(R.drawable.ic_edit, R.string.edit, row.canEdit, !row.running) { onEvent(ProfileEvent.Action(row.id, RowAction.Edit)) }
-                        ShareButton(row, menuOf, onEvent)
+                        ShareButton(row.id, row.canShare, menuOf, onEvent)
                         RowButton(R.drawable.ic_delete, R.string.delete, true, !row.running) { onEvent(ProfileEvent.Action(row.id, RowAction.Delete)) }
                     }
                 } else {
@@ -468,11 +468,14 @@ private fun RowButton(icon: Int, description: Int, shown: Boolean, enabled: Bool
     IconButton(onClick, enabled = enabled) { Icon(painterResource(icon), stringResource(description)) }
 }
 
-// The one-column card's Share button and its menu.
+// Chains have no share link, but the one-column card's Share menu also holds profile checks.
 @Composable
-private fun ShareButton(row: ProfileRow, menuOf: (Long) -> RowMenu?, onEvent: (ProfileEvent) -> Unit) {
-    if (!row.canShare) return Spacer(Modifier.size(48.dp))
-    MenuButton(row.id, R.drawable.ic_share, R.string.share, Modifier, true, menuOf, onEvent)
+internal fun ShareButton(id: Long, canShare: Boolean, menuOf: (Long) -> RowMenu?, onEvent: (ProfileEvent) -> Unit) {
+    if (canShare) {
+        MenuButton(id, R.drawable.ic_share, R.string.share, Modifier, true, menuOf, onEvent)
+    } else {
+        MenuButton(id, R.drawable.ic_more_vert, R.string.more_options, Modifier.testTag(PROFILE_MORE), true, menuOf, onEvent)
+    }
 }
 
 // ⋮ and its menu; Share in it opens the Share menu in its place.
