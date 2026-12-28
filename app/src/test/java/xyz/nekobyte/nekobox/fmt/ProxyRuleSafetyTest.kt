@@ -127,6 +127,11 @@ class ProxyRuleSafetyTest {
             """{"type":"not-a-proxy"}""",
             """{"type":"dns"}""",
             """{"type":"tailscale"}""",
+            """{"type":"xray"}""",
+            """{"type":"xray-vless"}""",
+            """{"type":"xray-vmess"}""",
+            """{"type":"xray-trojan"}""",
+            """{"type":"xray-xdrive"}""",
             """{"tag":{}}""",
             """{"server_port":"443"}""",
             """{"server_port":443.5}""",
@@ -155,8 +160,8 @@ class ProxyRuleSafetyTest {
             .substringBefore("func nekoboxAndroidEndpointRegistry()")
         val types = Regex("(\\w+)\\.RegisterOutbound\\(registry\\)").findAll(registry)
             .map { it.groupValues[1] }.filterNot { it == "protocolDns" }
-            // Tailcat profiles build their own outbound; a custom outbound of that type is refused.
-            .filterNot { it == "tailcat" }
+            // These packages register internal types constructed from validated profile settings.
+            .filterNot { it == "tailcat" || it == "xray" }
             .map { if (it == "snellprotocol") "snell" else it }.toSet() + setOf("selector", "urltest")
         assertTrue(types.containsAll(listOf("socks", "shadowsocksr", "juicity", "amneziawg")))
         for (type in types) {

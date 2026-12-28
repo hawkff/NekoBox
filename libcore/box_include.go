@@ -48,6 +48,7 @@ import (
 	"libcore/protocol/tailcat"
 	"libcore/protocol/trusttunnel"
 	"libcore/protocol/warpmasque"
+	"libcore/protocol/xray"
 
 	_ "github.com/sagernet/sing-box/experimental/clashapi"
 	_ "github.com/sagernet/sing-box/transport/v2rayquic"
@@ -97,6 +98,8 @@ func nekoboxAndroidOutboundRegistry() *outbound.Registry {
 	juicity.RegisterOutbound(registry)
 	tailcat.RegisterOutbound(registry)
 	trusttunnel.RegisterOutbound(registry)
+	xray.RegisterOutbound(registry)
+	xray.RegisterXDrive(registry)
 
 	wireguard.RegisterOutbound(registry)
 	amneziawg.RegisterOutbound(registry)
