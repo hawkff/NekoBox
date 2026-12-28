@@ -163,6 +163,26 @@ func TestNativeTransportSocketIsolation(t *testing.T) {
 	}
 }
 
+func TestNativeTransportDefaultRawTLS(t *testing.T) {
+	server := httptest.NewTLSServer(nil)
+	defer server.Close()
+	addr := M.SocksaddrFromNet(server.Listener.Addr()).Unwrap()
+	target := option.ServerOptions{Server: addr.AddrString(), ServerPort: addr.Port}
+	// The pinned Xray dialer selects Chrome uTLS even when fingerprint is omitted.
+	stream := `{"network":"raw","security":"tls","tlsSettings":{"serverName":"example.com","pinnedPeerCertSha256":"` + xtls.GenerateCertHashHex(server.Certificate()) + `"}}`
+	for _, vision := range []bool{false, true} {
+		tr, err := newNativeTransport(t.Context(), target, option.DialerOptions{}, []byte(stream), vision)
+		peerCheck(t, err)
+		defer tr.Close()
+		conn, err := tr.Dial(t.Context(), xnet.Destination{})
+		peerCheck(t, err)
+		defer conn.Close()
+		if _, ok := conn.(*xtls.UConn); !ok {
+			t.Fatalf("default raw TLS (vision=%t): got %T", vision, conn)
+		}
+	}
+}
+
 func TestNativeTransportVisionTLS(t *testing.T) {
 	server := httptest.NewTLSServer(nil)
 	defer server.Close()
