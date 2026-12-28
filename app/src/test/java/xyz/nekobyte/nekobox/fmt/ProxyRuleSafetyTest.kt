@@ -132,6 +132,7 @@ class ProxyRuleSafetyTest {
             """{"type":"xray-vmess"}""",
             """{"type":"xray-trojan"}""",
             """{"type":"xray-xdrive"}""",
+            """{"type":"auto-selector"}""",
             """{"tag":{}}""",
             """{"server_port":"443"}""",
             """{"server_port":443.5}""",
@@ -161,7 +162,7 @@ class ProxyRuleSafetyTest {
         val types = Regex("(\\w+)\\.RegisterOutbound\\(registry\\)").findAll(registry)
             .map { it.groupValues[1] }.filterNot { it == "protocolDns" }
             // These packages register internal types constructed from validated profile settings.
-            .filterNot { it == "tailcat" || it == "xray" }
+            .filterNot { it == "tailcat" || it == "xray" || it == "autoselect" }
             .map { if (it == "snellprotocol") "snell" else it }.toSet() + setOf("selector", "urltest")
         assertTrue(types.containsAll(listOf("socks", "shadowsocksr", "juicity", "amneziawg")))
         for (type in types) {

@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="selection_after_save">Save the group, then edit it to add backups, limit server countries or balance connections.</string>
+    <string name="selection_backups">Backup groups</string>
+    <string name="selection_backups_sum">Try this group first. If no server responds, try the backups in order.</string>
+    <string name="selection_no_groups">Create another group to use as a backup.</string>
+    <string name="selection_missing">Missing group</string>
+    <string name="selection_add_group">Add backup group</string>
+    <string name="selection_move_up">Move %s up</string>
+    <string name="selection_remove">Remove %s from backups</string>
+    <string name="selection_countries">Allowed server countries</string>
+    <string name="selection_any_country">All countries, including unknown locations</string>
+    <string name="selection_add_country">Add country</string>
+    <string name="selection_countries_sum">Only servers with a fixed IP in a selected country qualify, including in backups. Offline GeoIP checks the server, not the exit. Hostnames, unknown locations, chains and custom configurations are excluded.</string>
+    <string name="selection_balance">Balance connections</string>
+    <string name="selection_balance_warning">New connections can use different exit IPs. Some sites may sign you out.</string>
+    <string name="selection_balanced_sum">Spread new connections across responding servers in the first available group. Manual selection is off.</string>
+    <string name="selection_no_servers">No eligible servers. Check the allowed countries and backup groups in the group settings.</string>
+    <string name="selection_custom_config">Custom configuration can override the server country filter. Remove it or turn off the filter.</string>
+</resources>

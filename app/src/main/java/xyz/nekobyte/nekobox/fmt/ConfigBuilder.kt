@@ -344,6 +344,7 @@ class ConfigBuildResult(
     val wireGuardIdentities: WireGuardIdentities = WireGuardIdentities.NONE,
     // Profile id -> its path as built, for every profile the config runs on its own tag; none in a full custom config.
     val paths: Map<Long, PathSnapshot> = emptyMap(),
+    val advancedSelection: Boolean = false,
 ) {
     data class IndexEntity(var chain: LinkedHashMap<Int, ProxyEntity>)
 
@@ -624,9 +625,14 @@ fun buildConfig(
     }
     // Every way of selecting a profile ends here; a test of the profile alone still builds it.
     require(forTest || proxy.isSelectable()) { NekoBox.application.getString(R.string.tailcat_not_selectable) }
+    val lookupCache = BuildLookupCache()
+    val group = lookupCache.group(proxy.groupId)
+    val buildSelector = !forTest && group?.isSelector == true && !forExport
+    val policy = if (buildSelector) SelectionPolicy.load(group) else null
     if (proxy.type == TYPE_CONFIG) {
         val bean = proxy.requireBean() as ConfigBean
         if (bean.type == 0) {
+            require(policy?.filtered != true) { NekoBox.application.getString(R.string.selection_custom_config) }
             // What the app cannot read it refuses rather than forward unchecked; the core would refuse it too.
             val tree = requireNotNull(runCatching { JsonParser.parseString(bean.config) }.getOrNull()) { "Custom configuration is not valid JSON" }
             requireNoTailcatOutside(BuildConfig.DEBUG, tree)
@@ -656,6 +662,9 @@ fun buildConfig(
         }
     }
 
+    val globalCustomConfig = DataStore.globalCustomConfig
+    val profileCustomConfig = proxy.requireBean().customConfigJson!!
+    val customRoot = globalCustomConfig.isNotBlank() || profileCustomConfig.isNotBlank()
     val trafficMap = HashMap<String, List<ProxyEntity>>()
     val tagMap = HashMap<Long, String>()
     val globalOutbounds = HashMap<Long, String>()
@@ -666,8 +675,6 @@ fun buildConfig(
     val joinNebula = !forTest && !forExport && DataStore.nebulaEnabled && DataStore.nebulaConfig.isNotBlank()
     val readableNames = mutableSetOf(TAG_DIRECT, TAG_BYPASS, TAG_BLOCK, TAG_MIXED, TAG_PROXY)
     if (joinNebula) readableNames += TAG_NEBULA
-    val lookupCache = BuildLookupCache()
-    val group = lookupCache.group(proxy.groupId)
 
     fun readableTag(name_: String, changes: ChainBuildChanges): String {
         var name = name_
@@ -700,11 +707,12 @@ fun buildConfig(
         } else {
             ProfileDatabase.proxyDao.getEntities(
                 extraRules.mapNotNull { rule ->
-                    rule.outbound.takeIf { it > 0 && it != proxy.id && it !in tailcatById }
+                    // An explicit rule can target a profile excluded from an automatic pool, including the starting one.
+                    rule.outbound.takeIf { it > 0 && (it != proxy.id || policy != null) && it !in tailcatById }
                 }.toHashSet().toList(),
             ).associateBy { it.id }
         }
-    val buildSelector = !forTest && group?.isSelector == true && !forExport
+    require(policy?.filtered != true || !customRoot) { NekoBox.application.getString(R.string.selection_custom_config) }
     // A Tailscale node has one saved identity, so one config can run one instance of a profile.
     // Every selector member would get its own copy of a Tailscale landing proxy (each with a
     // different detour).
@@ -1437,8 +1445,16 @@ fun buildConfig(
         // build outbounds
         if (buildSelector) {
             // A Tailcat profile is no group's choice: it serves its own apps beside whatever the group picks.
-            val list = ProfileDatabase.proxyDao.getByGroup(group.id).filter { it.canBuild() && it.isSelectable() }
-            list.forEach { member ->
+            val tiers = policy?.tiers(group, lookupCache::group) ?: listOf(ProfileDatabase.proxyDao.getByGroup(group.id).filter { it.canBuild() && it.isSelectable() })
+            if (policy != null) {
+                for (tier in tiers) {
+                    val source = tier.firstOrNull()?.let { lookupCache.group(it.groupId) } ?: continue
+                    require(source.landingProxy.let(lookupCache::proxy)?.requireBean() !is TailscaleBean) {
+                        NekoBox.application.getString(R.string.tailscale_selector_landing)
+                    }
+                }
+            }
+            tiers.flatten().forEach { member ->
                 val tag = buildChainOrSkip(member.id, member, true) ?: return@forEach
                 val holder = tagHolders.put(tag, member)
                 tagMap[member.id] = when {
@@ -1454,7 +1470,18 @@ fun buildConfig(
             val memberTags = tagMap.values.toList()
             outbounds.add(
                 0,
-                if (group.autoSelect) {
+                if (policy != null) {
+                    require(memberTags.isNotEmpty()) { NekoBox.application.getString(R.string.selection_no_servers) }
+                    val priority = tiers.map { tier -> tier.mapNotNull { tagMap[it.id] } }.filter { it.isNotEmpty() }
+                    Outbound_URLTestOptions().apply {
+                        type = "auto-selector"
+                        tag = TAG_PROXY
+                        url = DataStore.connectionTestURL
+                        this.outbounds = priority.flatten()
+                        _hack_config_map["tiers"] = priority
+                        _hack_config_map["balance"] = policy.balance
+                    }
+                } else if (group.autoSelect) {
                     // sing-box urltest does the health checks, failover and recovery; its defaults
                     // (3 min probe interval, 50 ms tolerance, 30 min idle timeout) already limit
                     // probing and stop the group flapping between near-equal members.
@@ -2060,8 +2087,8 @@ fun buildConfig(
         val configTree = SingBoxOptions.toJsonTree(it)
         val built = configTree.asJsonObject.deepCopy()
         // Merged into the finished tree: on the root option it would shift arrays before their items' own settings apply.
-        if (!forTest) Util.mergeJsonElement(configTree, DataStore.globalCustomConfig)
-        Util.mergeJsonElement(configTree, proxy.requireBean().customConfigJson!!)
+        if (!forTest) Util.mergeJsonElement(configTree, globalCustomConfig)
+        Util.mergeJsonElement(configTree, profileCustomConfig)
         // The outbounds buildTailcat made, by their tags: a custom outbound of that type is no profile's.
         val tailcatOutbounds = built.getAsJsonArray("outbounds").map { it.asJsonObject }.filter { it["type"]?.asString == "tailcat" && it["tag"]?.asString in tailcatTags.values }
         if (tailcatProfiles.isNotEmpty()) {
@@ -2102,6 +2129,7 @@ fun buildConfig(
                 emptyList()
             },
             tailcatUids = tailcatUids,
+            advancedSelection = policy != null,
             wireGuardIdentities = identities,
             paths = ConfigIndex(configTree.asJsonObject, built, hopCustomFields).let { index -> pathParts.mapValues { (id, parts) -> parts.snapshot(identities, index, tagMap[id], pluginHops, forTest && id == proxy.id) } },
         )

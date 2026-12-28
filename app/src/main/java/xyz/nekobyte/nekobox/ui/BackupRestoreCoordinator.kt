@@ -18,6 +18,7 @@ import xyz.nekobyte.nekobox.database.RuleEntity
 import xyz.nekobyte.nekobox.database.preference.KeyValuePair
 import xyz.nekobyte.nekobox.database.preference.PublicDatabase
 import xyz.nekobyte.nekobox.fmt.ArchivedBean
+import xyz.nekobyte.nekobox.fmt.SelectionPolicy
 import xyz.nekobyte.nekobox.fmt.storedTailcatProfiles
 import xyz.nekobyte.nekobox.fmt.tailcat.TailcatBean
 import xyz.nekobyte.nekobox.fmt.tailcat.TailcatIngest
@@ -224,7 +225,12 @@ internal object DatabaseBackupRestoreOperations : BackupRestoreOperations {
         ProfileDatabase.proxyDao.reset()
         ProfileDatabase.proxyDao.insert(profiles)
         ProfileDatabase.groupDao.reset()
-        ProfileDatabase.groupDao.insert(groups)
+        val generation = UUID.randomUUID().toString()
+        ProfileDatabase.groupDao.insert(
+            groups.map { group ->
+                group.copy(selectionPolicy = (SelectionPolicy.stored(group) ?: SelectionPolicy()).encoded(generation))
+            },
+        )
         return orphans
     }
 }
@@ -243,12 +249,7 @@ internal suspend fun backupDocument(profiles: Boolean, rules: Boolean, settings:
         if (rules) ruleList = ProfileDatabase.rulesDao.allRules()
     }
     val list = if (profiles) profilesForBackup(readOthers) else emptyList<ProxyEntity>().also { readOthers() }
-    return JSONObject().apply {
-        put("version", BackupFormatV2.versionFor(list))
-        if (profiles) {
-            put("profiles", BackupFormatV2.encodeProfiles(list))
-            put("groups", BackupFormatV2.encodeGroups(groups))
-        }
+    return profileDocument(list, groups.takeIf { profiles }).apply {
         if (rules) put("rules", BackupFormatV2.encodeRules(ruleList))
         if (settingsSection != null) put("settings", BackupFormatV2.encodeSettings(settingsSection))
     }
@@ -280,10 +281,17 @@ internal fun dropUnreadableSettings(document: JSONObject): Int {
     return dropped
 }
 
+private fun profileDocument(profiles: List<ProxyEntity>, groups: List<ProxyGroup>?) = JSONObject().apply {
+    val encoded = BackupFormatV2.encodeGroups(groups.orEmpty())
+    put("version", BackupFormatV2.versionFor(profiles, encoded))
+    if (groups != null) {
+        put("profiles", BackupFormatV2.encodeProfiles(profiles))
+        put("groups", encoded)
+    }
+}
+
 /** A backup document of all sections, as the copy made before a restore holds them. */
-internal fun backupDocumentOf(profiles: List<ProxyEntity>, groups: List<ProxyGroup>, rules: List<RuleEntity>, settings: List<KeyValuePair>): JSONObject = JSONObject().put("version", BackupFormatV2.versionFor(profiles))
-    .put("profiles", BackupFormatV2.encodeProfiles(profiles))
-    .put("groups", BackupFormatV2.encodeGroups(groups))
+internal fun backupDocumentOf(profiles: List<ProxyEntity>, groups: List<ProxyGroup>, rules: List<RuleEntity>, settings: List<KeyValuePair>): JSONObject = profileDocument(profiles, groups)
     .put("rules", BackupFormatV2.encodeRules(rules))
     .put("settings", BackupFormatV2.encodeSettings(settings))
 
@@ -357,46 +365,27 @@ internal suspend fun decodeBackup(content: JSONObject, profile: Boolean, rule: B
 /** The selected sections of [content], decoded and checked as data; [decodeBackup] checks the Tailcat profiles too. */
 internal fun decodeSections(content: JSONObject, profile: Boolean, rule: Boolean, setting: Boolean): DecodedBackup {
     // Validate-then-commit: decode every selected section before the first destructive write.
-    val version = restorableVersion(content)
-
+    val legacy = restorableVersion(content) == 1
     val importConfigs = profile && content.has("profiles")
-    val profiles = if (importConfigs) {
-        when (version) {
-            BackupFormatV2.VERSION, BackupFormatV2.TAILCAT_VERSION -> BackupFormatV2.decodeProfiles(content.getJSONArray("profiles"))
-            else -> decodeArray(content.getJSONArray("profiles")) { ProxyEntity.CREATOR.createFromParcel(it) }
-        }
-    } else {
-        null
+    val profiles = when {
+        !importConfigs -> null
+        legacy -> decodeArray(content.getJSONArray("profiles")) { ProxyEntity.CREATOR.createFromParcel(it) }
+        else -> BackupFormatV2.decodeProfiles(content.getJSONArray("profiles"))
     }
-    val groups = if (importConfigs) {
-        when (version) {
-            BackupFormatV2.VERSION, BackupFormatV2.TAILCAT_VERSION -> BackupFormatV2.decodeGroups(content.getJSONArray("groups"))
-            else -> decodeArray(content.getJSONArray("groups")) { ProxyGroup.CREATOR.createFromParcel(it) }
-        }
-    } else {
-        null
+    val groups = when {
+        !importConfigs -> null
+        legacy -> decodeArray(content.getJSONArray("groups")) { ProxyGroup.CREATOR.createFromParcel(it) }
+        else -> BackupFormatV2.decodeGroups(content.getJSONArray("groups"))
     }
-    val rules = if (rule && content.has("rules")) {
-        when (version) {
-            BackupFormatV2.VERSION, BackupFormatV2.TAILCAT_VERSION -> BackupFormatV2.decodeRules(content.getJSONArray("rules"))
-            else -> decodeArray(content.getJSONArray("rules")) { parcelableCreator<RuleEntity>().createFromParcel(it) }
-        }
-    } else {
-        null
+    val rules = when {
+        !rule || !content.has("rules") -> null
+        legacy -> decodeArray(content.getJSONArray("rules")) { parcelableCreator<RuleEntity>().createFromParcel(it) }
+        else -> BackupFormatV2.decodeRules(content.getJSONArray("rules"))
     }
-    val settings = if (setting && content.has("settings")) {
-        // Local plugin signer approvals are never accepted from imported material.
-        BackupFormatV2.sanitizeSettings(
-            when (version) {
-                BackupFormatV2.VERSION, BackupFormatV2.TAILCAT_VERSION -> BackupFormatV2.decodeSettings(content.getJSONArray("settings"))
-
-                else -> decodeArray(content.getJSONArray("settings")) {
-                    KeyValuePair.CREATOR.createFromParcel(it)
-                }
-            },
-        )
-    } else {
-        null
+    val settings = when {
+        !setting || !content.has("settings") -> null
+        legacy -> BackupFormatV2.sanitizeSettings(decodeArray(content.getJSONArray("settings")) { KeyValuePair.CREATOR.createFromParcel(it) })
+        else -> BackupFormatV2.decodeSettings(content.getJSONArray("settings"))
     }
 
     // A restore keeps the backup's ids. A repeated id, or a missing one the database would generate, could fail on

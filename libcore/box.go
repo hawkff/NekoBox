@@ -15,6 +15,8 @@ import (
 	"strings"
 	"sync"
 
+	"libcore/protocol/autoselect"
+
 	"github.com/sagernet/sing-box/adapter"
 	"github.com/sagernet/sing-box/adapter/certificate"
 	"github.com/sagernet/sing-box/boxapi"
@@ -87,6 +89,7 @@ type BoxInstance struct {
 	dnsFilter    *dnsFilter
 	firewall     *firewall
 	selector     *group.Selector
+	automatic    *autoselect.Outbound
 	pauseManager pause.Manager
 	// The outbounds and endpoints as configured, for ResolveServer to find a connection's resolver.
 	outbounds []option.Outbound
@@ -214,9 +217,8 @@ func NewVpnBoxInstance(config string, localTransport LocalDNSTransport, policyJS
 
 	// selector
 	if proxy, ok := b.Outbound().Outbound("proxy"); ok {
-		if selector, ok := proxy.(*group.Selector); ok {
-			b.selector = selector
-		}
+		b.selector, _ = proxy.(*group.Selector)
+		b.automatic, _ = proxy.(*autoselect.Outbound)
 	}
 
 	return b, nil
@@ -366,7 +368,11 @@ func (b *BoxInstance) QueryStats(tag, direct string) int64 {
 	if b.v2api == nil {
 		return 0
 	}
-	return b.v2api.QueryStats(fmt.Sprintf("outbound>>>%s>>>traffic>>>%s", tag, direct))
+	total := b.v2api.QueryStats(fmt.Sprintf("outbound>>>%s>>>traffic>>>%s", tag, direct))
+	if b.automatic != nil {
+		total += b.automatic.QueryStats(tag, direct)
+	}
+	return total
 }
 
 // HoldPort keeps the socket this core listens with on port, the app's local port, open until the

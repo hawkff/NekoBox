@@ -1,0 +1,81 @@
+package xyz.nekobyte.nekobox.fmt
+
+import android.app.Application
+import org.json.JSONObject
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertThrows
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+import xyz.nekobyte.nekobox.database.ProfileDatabase
+import xyz.nekobyte.nekobox.database.ProxyEntity
+import xyz.nekobyte.nekobox.database.ProxyGroup
+import xyz.nekobyte.nekobox.database.RuleEntity
+import xyz.nekobyte.nekobox.fmt.socks.SOCKSBean
+import xyz.nekobyte.nekobox.ktx.applyDefaultValues
+import xyz.nekobyte.nekobox.proxy.config.ConfigBean
+import xyz.nekobyte.nekobox.ui.ServerCountries
+import java.io.File
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [35], application = Application::class)
+class AdvancedProfilesTest {
+    @Before
+    fun prepare() = ConfigBuilderTestEnv.reset()
+
+    @Test
+    fun priorityAndBalanceApplyOnlyToTheRunningGroup() = ConfigBuilderTestEnv.io {
+        val primary = ProfileDatabase.groupDao.createGroup(ProxyGroup(name = "Primary", isSelector = true, autoSelect = true))
+        val backup = ProfileDatabase.groupDao.createGroup(ProxyGroup(name = "Backup"))
+        fun socks(group: Long, address: String) = ProxyEntity(groupId = group).putBean(
+            SOCKSBean().applyDefaultValues().apply {
+                serverAddress = address
+                serverPort = 1080
+                name = "proxy"
+            },
+        ).also { it.id = ProfileDatabase.proxyDao.addProxy(it) }
+        val a = socks(primary, "192.0.2.1")
+        val b = socks(backup, "192.0.2.2")
+        fun configure(policy: SelectionPolicy) {
+            val group = ProfileDatabase.groupDao.getById(primary)!!
+            ProfileDatabase.groupDao.updateGroup(group.copy(selectionPolicy = policy.encoded()))
+        }
+        configure(SelectionPolicy(backups = listOf(backup), balance = true))
+        val config = buildConfig(a)
+        val selector = JSONObject(config.config).getJSONArray("outbounds").getJSONObject(0)
+        assertTrue(config.advancedSelection && config.autoSelect)
+        assertEquals("auto-selector", selector.getString("type"))
+        assertTrue(selector.getBoolean("balance"))
+        assertEquals(config.profileTagMap[a.id], selector.getJSONArray("tiers").getJSONArray(0).getString(0))
+        assertEquals(config.profileTagMap[b.id], selector.getJSONArray("tiers").getJSONArray(1).getString(0))
+        assertFalse(buildConfig(a, forTest = true).advancedSelection)
+        assertFalse(buildConfig(a, forExport = true).advancedSelection)
+        File("build/generated-core-configs/selector").apply { mkdirs() }.resolve("priority.json").writeText(config.config)
+        val lookup = ServerCountries.lookup
+        try {
+            configure(SelectionPolicy(backups = listOf(backup), countries = setOf("DE")))
+            ServerCountries.lookup = { "US\nDE" }
+            assertEquals(setOf(b.id), buildConfig(a).profileTagMap.keys)
+            ConfigBuilderTestEnv.rules(RuleEntity(outbound = a.id, domains = "full:explicit.example"))
+            val explicit = buildConfig(a)
+            val root = JSONObject(explicit.config)
+            val members = root.getJSONArray("outbounds").getJSONObject(0).getJSONArray("outbounds")
+            assertEquals(1, members.length())
+            assertEquals(explicit.profileTagMap.getValue(b.id), members.getString(0))
+            val rules = root.getJSONObject("route").getJSONArray("rules")
+            val rule = (0 until rules.length()).map(rules::getJSONObject).single { "explicit.example" in it.toString() }
+            assertEquals(explicit.profileTagMap.getValue(a.id), rule.getString("outbound"))
+            ServerCountries.lookup = { "US\nUS" }
+            assertThrows(IllegalArgumentException::class.java) { buildConfig(a) }
+            val full = ProxyEntity(groupId = primary).putBean(ConfigBean().applyDefaultValues().apply { this.config = "{}" })
+            assertThrows(IllegalArgumentException::class.java) { buildConfig(full) }
+        } finally {
+            ServerCountries.lookup = lookup
+        }
+        Unit
+    }
+}

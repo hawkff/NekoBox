@@ -43,7 +43,7 @@ class BackupEnvelopeTest {
 
     @Test
     fun aDocumentComesBackWithThePasswordAndEachExportHasItsOwnSaltAndNonce() {
-        for (version in listOf(BackupFormatV2.VERSION, BackupFormatV2.TAILCAT_VERSION)) {
+        for (version in listOf(BackupFormatV2.VERSION, BackupFormatV2.TAILCAT_VERSION, BackupFormatV2.POLICY_VERSION)) {
             val first = seal(document(version))
             val second = seal(document(version))
             assertEquals(document(version).toString(), BackupEnvelope.decrypt(reparse(first), kdf("correct horse")).toString())
@@ -115,8 +115,8 @@ class BackupEnvelopeTest {
     }
 
     @Test
-    fun theInnerDocumentHasToBeAnExplicitVersionTwoOrThree() {
-        for (inner in listOf(JSONObject().put("rules", JSONArray()), document(1), document(4), document(5), JSONObject().put("version", "2"))) {
+    fun theInnerDocumentNeedsASupportedExplicitVersion() {
+        for (inner in listOf(JSONObject().put("rules", JSONArray()), document(1), document(4), document(6), JSONObject().put("version", "2"))) {
             assertThrows(inner.toString(), InvalidBackupEnvelopeException::class.java) { BackupEnvelope.decrypt(reparse(seal(inner)), kdf("correct horse")) }
         }
     }

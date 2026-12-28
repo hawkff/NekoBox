@@ -978,6 +978,7 @@ object RawUpdater : GroupUpdater() {
         proxyGroup.order = updatedGroup.order
         proxyGroup.isSelector = updatedGroup.isSelector
         proxyGroup.autoSelect = updatedGroup.autoSelect
+        proxyGroup.selectionPolicy = updatedGroup.selectionPolicy
         proxyGroup.frontProxy = updatedGroup.frontProxy
         proxyGroup.landingProxy = updatedGroup.landingProxy
         subscription.subscriptionUserinfo = updatedSubscription.subscriptionUserinfo

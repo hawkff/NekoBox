@@ -13,6 +13,7 @@ import xyz.nekobyte.nekobox.firewall.FIREWALL_POLICY
 import xyz.nekobyte.nekobox.firewall.FirewallHistory
 import xyz.nekobyte.nekobox.fmt.ArchivedBean
 import xyz.nekobyte.nekobox.fmt.KryoConverters
+import xyz.nekobyte.nekobox.fmt.SelectionPolicy
 import xyz.nekobyte.nekobox.fmt.tailcat.TailcatBean
 import xyz.nekobyte.nekobox.utils.Theme
 import java.util.Base64
@@ -23,13 +24,20 @@ internal object BackupFormatV2 {
     /**
      * A backup that holds an active Tailcat profile: VERSION's format under a version that apps without Tailcat refuse
      * before they restore anything. They would keep the profile, its device key and apps included, as an archive
-     * whose link a later version shares whole. Every other backup keeps VERSION and stays restorable there.
+     * whose link a later version shares whole.
      */
     const val TAILCAT_VERSION = 3
 
-    fun versionFor(profiles: List<ProxyEntity>) = if (profiles.any { it.requireBean() is TailcatBean }) TAILCAT_VERSION else VERSION
+    // Older readers drop country restrictions. Version 4 is the encrypted envelope.
+    const val POLICY_VERSION = 5
 
-    fun readable(version: Int) = version == VERSION || version == TAILCAT_VERSION
+    fun versionFor(profiles: List<ProxyEntity>, groups: JSONArray = JSONArray()) = when {
+        (0 until groups.length()).any { groups.getJSONObject(it).has("selectionPolicy") } -> POLICY_VERSION
+        profiles.any { it.requireBean() is TailcatBean } -> TAILCAT_VERSION
+        else -> VERSION
+    }
+
+    fun readable(version: Int) = version == VERSION || version == TAILCAT_VERSION || version == POLICY_VERSION
 
     // What this device approved, measured or did: plugin signers, the addresses server names resolved to, where proxies left
     // from, what was picked lately and the reminders for the available release.
@@ -56,10 +64,14 @@ internal object BackupFormatV2 {
     fun decodeProfiles(array: JSONArray): List<ProxyEntity> = array.mapObjects(::decodeProfile)
 
     fun encodeGroups(groups: List<ProxyGroup>): JSONArray = JSONArray().apply {
-        groups.forEach { put(encodeGroup(it)) }
+        val ids = groups.mapTo(hashSetOf()) { it.id }
+        groups.forEach { put(encodeGroup(it, ids)) }
     }
 
-    fun decodeGroups(array: JSONArray): List<ProxyGroup> = array.mapObjects(::decodeGroup)
+    fun decodeGroups(array: JSONArray): List<ProxyGroup> {
+        val ids = (0 until array.length()).mapTo(hashSetOf()) { array.getJSONObject(it).getLong("id") }
+        return array.mapObjects { decodeGroup(it, ids) }
+    }
 
     fun encodeRules(rules: List<RuleEntity>): JSONArray = JSONArray().apply {
         rules.forEach { put(encodeRule(it)) }
@@ -125,7 +137,7 @@ internal object BackupFormatV2 {
         putByteArray(decodeBytes(json.getString("bean")), archived)
     }
 
-    fun encodeGroup(group: ProxyGroup): JSONObject = JSONObject().apply {
+    fun encodeGroup(group: ProxyGroup, ids: Set<Long>? = null): JSONObject = JSONObject().apply {
         put("id", group.id)
         put("userOrder", group.userOrder)
         put("ungrouped", group.ungrouped)
@@ -134,12 +146,17 @@ internal object BackupFormatV2 {
         put("order", group.order)
         put("isSelector", group.isSelector)
         put("autoSelect", group.autoSelect)
+        // Never export the local restore stamp or a deleted backup ID another device might allocate.
+        SelectionPolicy.stored(group)?.let { policy ->
+            val kept = if (ids == null) policy else policy.copy(backups = policy.backups.filter { it in ids })
+            if (kept != SelectionPolicy()) put("selectionPolicy", kept.json())
+        }
         put("frontProxy", group.frontProxy)
         put("landingProxy", group.landingProxy)
         putNullable("subscription", group.subscription?.let { encodeBytes(KryoConverters.serialize(it)) })
     }
 
-    fun decodeGroup(json: JSONObject): ProxyGroup = ProxyGroup(
+    fun decodeGroup(json: JSONObject, ids: Set<Long>? = null): ProxyGroup = ProxyGroup(
         id = json.getLong("id"),
         userOrder = json.getLong("userOrder"),
         ungrouped = json.getBoolean("ungrouped"),
@@ -151,6 +168,13 @@ internal object BackupFormatV2 {
         order = json.getInt("order"),
         isSelector = json.optBoolean("isSelector", false),
         autoSelect = json.optBoolean("autoSelect", false),
+        selectionPolicy = if (json.has("selectionPolicy")) {
+            val policy = SelectionPolicy.decode(json.getJSONObject("selectionPolicy"))
+            require(policy.backups.all { it != json.getLong("id") && (ids == null || it in ids) })
+            policy.encoded()
+        } else {
+            null
+        },
         frontProxy = json.optLong("frontProxy", -1L),
         landingProxy = json.optLong("landingProxy", -1L),
     )
