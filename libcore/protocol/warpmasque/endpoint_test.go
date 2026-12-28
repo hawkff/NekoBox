@@ -18,12 +18,14 @@ import (
 	"sync/atomic"
 	"syscall"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/sagernet/quic-go"
 	"github.com/sagernet/quic-go/http3"
 	"github.com/sagernet/sing-box/adapter"
 	"github.com/sagernet/sing-box/adapter/endpoint"
+	C "github.com/sagernet/sing-box/constant"
 	"github.com/sagernet/sing-box/log"
 	"github.com/sagernet/sing-box/option"
 	"github.com/sagernet/sing-tun"
@@ -231,6 +233,25 @@ func TestClientTLSPeerVerification(t *testing.T) {
 	if err != nil || std.InsecureSkipVerify || std.ServerName != "warp.example" {
 		t.Fatal("normal PKI verification must remain enabled without a pin")
 	}
+}
+
+func TestWaitReadyFollowsReconnectWithinOriginalDeadline(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		e := &Endpoint{ctx: t.Context(), ready: make(chan struct{})}
+		e.once.Do(func() {}) // Drive the attempt transitions here instead of dialing.
+		result := make(chan error, 1)
+		start := time.Now()
+		go func() { result <- e.waitReady(t.Context()) }()
+		synctest.Wait()
+		time.Sleep(C.TCPTimeout / 2)
+		e.mu.Lock()
+		close(e.ready)
+		e.ready = make(chan struct{})
+		e.mu.Unlock()
+		if err := <-result; !errors.Is(err, context.DeadlineExceeded) || time.Since(start) != C.TCPTimeout {
+			t.Fatalf("reconnect wait: %v after %v", err, time.Since(start))
+		}
+	})
 }
 
 func TestAddressedToTunnel(t *testing.T) {

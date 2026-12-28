@@ -184,34 +184,34 @@ func (e *Endpoint) loop() {
 }
 
 func (e *Endpoint) waitReady(ctx context.Context) error {
-	if e.ctx == nil || e.ctx.Err() != nil {
-		return net.ErrClosed
-	}
-	if err := ctx.Err(); err != nil {
-		return err
-	}
-	e.startLoop()
-	e.mu.Lock()
-	if e.conn != nil {
-		e.mu.Unlock()
-		return nil
-	}
-	ready := e.ready
-	e.mu.Unlock()
-	select {
-	case <-ready:
-		e.mu.Lock()
-		defer e.mu.Unlock()
-		if e.conn == nil && e.dialErr == nil {
+	var timeout <-chan time.Time
+	for {
+		if e.ctx == nil || e.ctx.Err() != nil {
 			return net.ErrClosed
 		}
-		return e.dialErr
-	case <-ctx.Done():
-		return ctx.Err()
-	case <-e.ctx.Done():
-		return net.ErrClosed
-	case <-time.After(C.TCPTimeout):
-		return context.DeadlineExceeded
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		e.startLoop()
+		e.mu.Lock()
+		ready, connected, err := e.ready, e.conn != nil, e.dialErr
+		e.mu.Unlock()
+		if connected || err != nil {
+			return err
+		}
+		if timeout == nil {
+			timeout = time.After(C.TCPTimeout)
+		}
+		select {
+		case <-ready:
+			// A reconnect may already have replaced this attempt. Keep the original deadline.
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-e.ctx.Done():
+			return net.ErrClosed
+		case <-timeout:
+			return context.DeadlineExceeded
+		}
 	}
 }
 
