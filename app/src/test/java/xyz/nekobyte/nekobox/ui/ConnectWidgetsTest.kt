@@ -143,7 +143,7 @@ class ConnectWidgetsTest {
     @Test
     fun aRestoredWidgetWithoutItsSettingsKeepsNamesPrivate() = runBlocking {
         val restored = place()
-        WidgetStyles.remap(intArrayOf(1234), intArrayOf(restored))
+        WidgetStyles.remap(WidgetIdChange(intArrayOf(1234), intArrayOf(restored)))
         assertTrue(WidgetStyles.read(restored).orbOnly)
         assertFalse(WidgetStyles.read(place()).orbOnly)
     }
@@ -160,6 +160,31 @@ class ConnectWidgetsTest {
         assertFalse(view.findViewById<View>(R.id.widget_orb).contentDescription.toString().contains("Tokyo 004"))
         assertTrue(WidgetStyles.save(id, WidgetStyle()))
         assertEquals("Tokyo 004", text(id, R.id.widget_profile))
+    }
+
+    @Test
+    fun retryCompletesOnlyTheMatchingCommittedRestore() = runBlocking {
+        val source = place()
+        val destination = place()
+        val style = WidgetStyle(opacity = 63, showGroup = false)
+        assertTrue(WidgetStyles.save(source, style))
+        assertTrue(WidgetStyles.save(destination, WidgetStyle()))
+        val host = AppWidgetManager.getInstance(context)
+        val change = WidgetIdChange(intArrayOf(source), intArrayOf(destination))
+        WidgetStyles.beginRestore(host, change)
+        ConnectWidgets.redraw(context)
+        assertTrue(WidgetStyles.read(destination).orbOnly)
+        // The process stops after the database transaction but before notifying the host.
+        WidgetStyles.remap(change)
+        DataStore.configurationStore.refreshSuspend()
+        ConnectWidgets.redraw(context)
+        assertFalse(WidgetStyles.pendingRestore(host.getAppWidgetOptions(destination)))
+        assertEquals(style, WidgetStyles.read(destination))
+        assertEquals("Tokyo 004", text(destination, R.id.widget_profile))
+        assertEquals("", text(destination, R.id.widget_group))
+        WidgetStyles.beginRestore(host, WidgetIdChange(intArrayOf(1234), intArrayOf(destination)))
+        ConnectWidgets.redraw(context)
+        assertTrue(WidgetStyles.read(destination).orbOnly)
     }
 
     @Test

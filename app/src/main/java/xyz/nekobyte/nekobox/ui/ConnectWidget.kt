@@ -79,21 +79,21 @@ class ConnectWidget : AppWidgetProvider() {
     }
 
     // AppWidgetProvider calls onUpdate immediately after onRestored, in the same broadcast.
-    private var restoredFrom: IntArray? = null
+    private var restore: WidgetIdChange? = null
 
     override fun onRestored(context: Context, oldWidgetIds: IntArray, newWidgetIds: IntArray) {
-        val manager = AppWidgetManager.getInstance(context)
-        for (id in newWidgetIds) WidgetStyles.markRestored(manager, id, false)
-        restoredFrom = oldWidgetIds
+        val change = WidgetIdChange(oldWidgetIds, newWidgetIds)
+        WidgetStyles.beginRestore(AppWidgetManager.getInstance(context), change)
+        restore = change
     }
 
     override fun onUpdate(context: Context, appWidgetManager: AppWidgetManager, appWidgetIds: IntArray) {
-        ConnectWidgets.refresh(context, goAsync(), restoredFrom, appWidgetIds)
-        restoredFrom = null
+        ConnectWidgets.refresh(context, goAsync(), restore)
+        restore = null
     }
 
     override fun onDeleted(context: Context, appWidgetIds: IntArray) {
-        ConnectWidgets.refresh(context, goAsync(), appWidgetIds)
+        ConnectWidgets.refresh(context, goAsync(), WidgetIdChange(appWidgetIds))
     }
 
     // A new size can take another layout.
@@ -357,21 +357,15 @@ internal object ConnectWidgets : OnPreferenceDataStoreChangeListener {
 
     /** Draws every widget again, off the main thread; [pending] finishes once that is done. */
     @OptIn(DelicateCoroutinesApi::class)
-    fun refresh(context: Context, pending: BroadcastReceiver.PendingResult? = null, oldIds: IntArray? = null, newIds: IntArray? = null): Job {
+    fun refresh(context: Context, pending: BroadcastReceiver.PendingResult? = null, change: WidgetIdChange? = null): Job {
         val app = context.applicationContext
         val request = requested.incrementAndGet()
         return GlobalScope.launch(Dispatchers.Default) {
             try {
                 rendering.withLock {
                     // Drawings coalesce, but a deletion or restore must always commit.
-                    if (oldIds == null && drawnUpTo >= request) return@withLock
-                    if (oldIds != null) {
-                        WidgetStyles.remap(oldIds, newIds)
-                        if (newIds != null) {
-                            val manager = AppWidgetManager.getInstance(app)
-                            for (id in newIds) WidgetStyles.markRestored(manager, id, true)
-                        }
-                    }
+                    if (change == null && drawnUpTo >= request) return@withLock
+                    if (change != null) WidgetStyles.remap(change)
                     val upTo = requested.get()
                     render(app)
                     drawnUpTo = upTo
@@ -380,7 +374,7 @@ internal object ConnectWidgets : OnPreferenceDataStoreChangeListener {
                 throw e
             } catch (e: Exception) {
                 Logs.w("widget", e)
-                if (oldIds != null && newIds != null) retryRedraw(app)
+                if (change?.new != null) retryRedraw(app)
             } finally {
                 pending?.finish()
             }
@@ -408,7 +402,7 @@ internal object ConnectWidgets : OnPreferenceDataStoreChangeListener {
         val app = hostContext
         val manager = AppWidgetManager.getInstance(app)
         try {
-            if (WidgetStyles.pendingRestore(manager.getAppWidgetOptions(id))) WidgetStyles.markRestored(manager, id, true)
+            if (WidgetStyles.pendingRestore(manager.getAppWidgetOptions(id))) WidgetStyles.markRestored(manager, id)
             render(app, id)
             true
         } catch (e: CancellationException) {
@@ -680,7 +674,8 @@ internal object ConnectWidgets : OnPreferenceDataStoreChangeListener {
         val localProtection = answer?.localProtection == true
         val runningId = answer?.runningProfileId?.takeIf { !localProtection && state.started && it > 0L }
         val mode = DnsSettings.selectedMode
-        val styles = WidgetStyles.read(ids)
+        val stored = WidgetStyles.stored
+        val styles = WidgetStyles.read(ids, stored)
         val panels = styles.values.filterNot { it.orbOnly }
         val selected = if (mode == DnsMode.PROFILE && panels.any { it.showProfile || it.showGroup || it.showShortcuts }) {
             runningId?.let { ProfileDatabase.proxyDao.getById(it) } ?: ProfileDatabase.proxyDao.getById(DataStore.selectedProxy)
@@ -723,7 +718,10 @@ internal object ConnectWidgets : OnPreferenceDataStoreChangeListener {
         for ((id, style) in styles) {
             if (target != null && target != id) continue
             val options = manager.getAppWidgetOptions(id)
-            if (style.orbOnly || WidgetStyles.pendingRestore(options)) {
+            val pending = WidgetStyles.pendingRestore(options)
+            val transferred = pending && WidgetStyles.transferred(id, options, stored)
+            if (transferred) WidgetStyles.markRestored(manager, id)
+            if (style.orbOnly || (pending && !transferred)) {
                 manager.updateAppWidget(id, content.views(WidgetSpec(orbOnly = true), style))
                 continue
             }

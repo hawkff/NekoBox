@@ -11,6 +11,7 @@ import kotlinx.coroutines.withContext
 import org.json.JSONException
 import org.json.JSONObject
 import xyz.nekobyte.nekobox.database.DataStore
+import java.util.UUID
 
 internal enum class WidgetInk { AUTO, LIGHT, DARK }
 
@@ -40,6 +41,10 @@ internal data class WidgetStyle(
     }
 }
 
+internal class WidgetIdChange(val old: IntArray, val new: IntArray? = null) {
+    val transfer = if (new == null) null else UUID.randomUUID().toString()
+}
+
 internal object WidgetStyles {
     const val KEY = "widgetStyles"
     val stored get() = DataStore.configurationStore.getString(KEY)
@@ -61,13 +66,30 @@ internal object WidgetStyles {
 
     fun pendingRestore(options: Bundle) = !options.getBoolean(RESTORED, true)
 
-    fun markRestored(manager: AppWidgetManager, id: Int, complete: Boolean) {
-        manager.updateAppWidgetOptions(id, Bundle().apply { putBoolean(RESTORED, complete) })
+    private const val TRANSFER = "widgetStyleTransfer"
+
+    fun beginRestore(manager: AppWidgetManager, change: WidgetIdChange) {
+        val options = Bundle().apply {
+            putBoolean(RESTORED, false)
+            putString(TRANSFER, change.transfer)
+        }
+        for (id in checkNotNull(change.new)) manager.updateAppWidgetOptions(id, options)
+    }
+
+    fun markRestored(manager: AppWidgetManager, id: Int) {
+        manager.updateAppWidgetOptions(id, Bundle().apply { putBoolean(RESTORED, true) })
+    }
+
+    // Only the row committed by this transfer can finish it. A reused ID can already have a style.
+    fun transferred(id: Int, options: Bundle, raw: String?): Boolean {
+        val expected = options.getString(TRANSFER) ?: return false
+        return raw?.let(::parse)?.optJSONObject(id.toString())?.optString(TRANSFER) == expected
     }
 
     fun read(id: Int): WidgetStyle {
         val options = AppWidgetManager.getInstance(ConnectWidgets.hostContext).getAppWidgetOptions(id)
-        return if (pendingRestore(options)) privateFallback else read(intArrayOf(id)).getValue(id)
+        val raw = stored
+        return if (pendingRestore(options) && !transferred(id, options, raw)) privateFallback else read(intArrayOf(id), raw).getValue(id)
     }
 
     fun read(ids: IntArray, raw: String? = stored): Map<Int, WidgetStyle> {
@@ -114,14 +136,19 @@ internal object WidgetStyles {
     }
 
     // Android can move one widget onto another's old id. Remove all the sources before writing any destinations.
-    suspend fun remap(old: IntArray, new: IntArray?) {
+    suspend fun remap(change: WidgetIdChange) {
+        val old = change.old
+        val new = change.new
         require(new == null || old.size == new.size)
         DataStore.configurationStore.updateStringDurable(KEY) { raw ->
             val styles = if (raw == null) JSONObject() else parse(raw) ?: return@updateStringDurable null
             val moved = old.map { styles.remove(it.toString()) }
             if (new == null && moved.all { it == null }) return@updateStringDurable null
             // Android can restore a widget without the device-only settings that hid its labels.
-            new?.forEachIndexed { index, id -> styles.put(id.toString(), moved[index] ?: privateFallback.encode()) }
+            new?.forEachIndexed { index, id ->
+                val row = moved[index] as? JSONObject ?: privateFallback.encode()
+                styles.put(id.toString(), row.put(TRANSFER, change.transfer))
+            }
             styles.toString()
         }
     }
