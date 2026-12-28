@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -112,6 +113,26 @@ func newWireGuardTestBox(t *testing.T, outboundType string, keepalive int) (inst
 	}
 	t.Cleanup(func() { instance.Close() })
 	return instance, ctx, clientPrivate, serverAddress, serverPublic
+}
+
+// A remote rule set can need the selected outbound before the TUN opens.
+func TestWireGuardIPPeerReadyForBootstrap(t *testing.T) {
+	for _, kind := range []string{"wireguard", "amneziawg"} {
+		t.Run(kind, func(t *testing.T) {
+			instance, _, _, _, _ := newWireGuardTestBox(t, kind, 0)
+			if err := instance.PreStart(); err != nil {
+				t.Fatal(err)
+			}
+			outbound, ok := instance.Outbound().Outbound("wg")
+			if !ok {
+				t.Fatal("missing WireGuard outbound")
+			}
+			state, err := outbound.(wireGuardStatusSource).PeerStatus()
+			if err != nil || len(state) != 1 {
+				t.Fatalf("IP peer unavailable during bootstrap: %v", err)
+			}
+		})
+	}
 }
 
 func TestWireGuardStatusReportsAppliedPeerSettings(t *testing.T) {
@@ -273,7 +294,8 @@ func TestPlatformInstanceStartKeepsTheNetworkAwake(t *testing.T) {
 // timestamp, and the answer to the first goes to the closed socket.
 func TestPlatformInstanceWireGuardHandshakes(t *testing.T) {
 	previous := intfBox
-	intfBox = socketProtectionPlatform{}
+	var protected atomic.Int32
+	intfBox = recordingProtectPlatform{protected: &protected}
 	t.Cleanup(func() { intfBox = previous })
 	for _, outboundType := range []string{"wireguard", "amneziawg"} {
 		t.Run(outboundType, func(t *testing.T) {
@@ -281,8 +303,10 @@ func TestPlatformInstanceWireGuardHandshakes(t *testing.T) {
 			serverAddress, serverPublic := startWireGuardTestServer(t, clientPublic)
 			relay := startWireGuardTestRelay(t, serverAddress)
 			server := M.ParseSocksaddr(relay.conn.LocalAddr().String())
+			before := protected.Load()
 			instance, err := NewSingBoxInstance(fmt.Sprintf(`{
   "log": {"disabled": true},
+  "route": {"auto_detect_interface": true},
   "outbounds": [{
     "type": %q, "tag": "wg", "local_address": ["10.78.0.2/32"], "private_key": %q,
     "peers": [{"server": %q, "server_port": %d, "public_key": %q, "allowed_ips": ["10.78.0.0/24"], "persistent_keepalive_interval": 1}]
@@ -308,6 +332,9 @@ func TestPlatformInstanceWireGuardHandshakes(t *testing.T) {
 					t.Fatal(err)
 				}
 				if len(status.Peers) == 1 && status.Peers[0].LastHandshake != 0 {
+					if protected.Load() == before {
+						t.Fatal("handshake socket was not protected")
+					}
 					if sockets := relay.clientSockets(); sockets != 1 {
 						t.Fatalf("handshakes from %d client sockets", sockets)
 					}
