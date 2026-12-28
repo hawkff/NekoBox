@@ -1277,7 +1277,7 @@
     <string name="proxy_engine">Ядро прокси</string>
     <string name="proxy_engine_sing_box_summary">Использовать sing-box, если в профиле не выбрано другое ядро.</string>
     <string name="proxy_engine_automatic">Автоматически</string>
-    <string name="proxy_engine_automatic_summary">Использовать Xray для совместимых профилей с Vision, REALITY, шифрованием VLESS, XHTTP и gRPC. Для остальных — sing-box.</string>
+    <string name="proxy_engine_automatic_summary">Для Vision использовать sing-box, если отпечаток не требует Xray. Для остальных совместимых профилей с REALITY, шифрованием VLESS, XHTTP и gRPC использовать Xray.</string>
     <string name="proxy_engine_xray">Предпочитать Xray</string>
     <string name="proxy_engine_xray_summary">Использовать Xray для совместимых профилей VLESS, VMess и Trojan. Если настройки не поддерживаются, использовать sing-box.</string>
     <string name="proxy_engine_xray_only">Только Xray</string>

@@ -1337,7 +1337,7 @@
     <string name="proxy_engine">Proxy engine</string>
     <string name="proxy_engine_sing_box_summary">Use sing-box unless the profile specifies another engine.</string>
     <string name="proxy_engine_automatic">Automatic</string>
-    <string name="proxy_engine_automatic_summary">Use Xray for compatible Vision, REALITY, VLESS Encryption, XHTTP and gRPC profiles. Use sing-box otherwise.</string>
+    <string name="proxy_engine_automatic_summary">Use sing-box for Vision unless the fingerprint requires Xray. Use Xray for other compatible REALITY, VLESS Encryption, XHTTP and gRPC profiles.</string>
     <string name="proxy_engine_xray">Prefer Xray</string>
     <string name="proxy_engine_xray_summary">Use Xray for compatible VLESS, VMess and Trojan profiles. Use sing-box for unsupported settings.</string>
     <string name="proxy_engine_xray_only">Xray only</string>

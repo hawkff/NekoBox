@@ -23,12 +23,16 @@ import xyz.nekobyte.nekobox.fmt.v2ray.VMessBean
 @RunWith(AndroidJUnit4::class)
 class XrayLiveDeviceTest {
     @Test(timeout = 40_000)
-    fun xrayVisionReality() = probe(preferXray = true)
+    fun xrayVisionReality() = probe(Key.ENGINE_XRAY_ONLY)
 
     @Test(timeout = 40_000)
-    fun singBoxVisionReality() = probe(preferXray = false)
+    fun singBoxVisionReality() = probe(Key.ENGINE_SING_BOX)
 
-    private fun probe(preferXray: Boolean) {
+    @Test(timeout = 40_000)
+    fun automaticVisionReality() = probe(Key.ENGINE_AUTO)
+
+    private fun probe(engine: String) {
+        val preferXray = engine == Key.ENGINE_XRAY_ONLY
         val args = InstrumentationRegistry.getArguments()
         assumeTrue(args.getString("liveReality") == "true")
         val port = requireNotNull(args.getString("realityPort")).toInt()
@@ -60,7 +64,7 @@ class XrayLiveDeviceTest {
                     withTimeout(10_000) { while (connection.service == null) delay(50) }
                 }
                 check(connection.service?.stoppedWithoutTunnel() == true)
-                val config = buildConfig(profile, forTest = true, engine = if (preferXray) Key.ENGINE_XRAY_ONLY else Key.ENGINE_SING_BOX)
+                val config = buildConfig(profile, forTest = true, engine = engine)
                 val root = JSONObject(config.config)
                 val tag = root.getJSONObject("route").getString("final")
                 val outbounds = root.getJSONArray("outbounds")
@@ -68,6 +72,7 @@ class XrayLiveDeviceTest {
                 assertEquals(if (preferXray) "xray-vless" else "vless", outbound.getString("type"))
                 check(outbound.getString("server") == LOCALHOST && outbound.getInt("server_port") == port && !outbound.has("detour"))
                 assertEquals("xtls-rprx-vision", outbound.getString("flow"))
+                assertEquals(engine == Key.ENGINE_AUTO, outbound.optBoolean("strict_vision"))
                 if (preferXray) {
                     assertEquals("reality", outbound.getJSONObject("xray_stream").getString("security"))
                 } else {

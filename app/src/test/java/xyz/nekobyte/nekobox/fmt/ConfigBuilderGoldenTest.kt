@@ -219,6 +219,58 @@ class ConfigBuilderGoldenTest {
     }
 
     @Test
+    fun automaticVisionKeepsXudpPolicyAndTlsSettingsPerHop() {
+        DataStore.proxyEngine = Key.ENGINE_AUTO
+        val group = addGroup()
+        fun vision(edit: VMessBean.() -> Unit = {}) = addV2Ray(group) {
+            encryption = "xtls-rprx-vision"
+            edit()
+        }
+        val standard = vision {
+            sni = "bücher.example"
+            pinnedPeerCertSha256 = "0f".repeat(32)
+            verifyPeerCertByName = "bücher.example"
+            tlsFragment = true
+        }
+        val allowed = vision {
+            encryption = "xtls-rprx-vision-udp443"
+            realityPubKey = "yAnz5TF-lXXJte14tji3zlMNq-hd2rYUIgJBgB3fBmk"
+            utlsFingerprint = "firefox"
+        }
+        for (probe in listOf(false, true)) {
+            val result = build(standard, forTest = probe)
+            val client = outbound(JSONObject(result.config), "vless")
+            assertEquals("xtls-rprx-vision", client.getString("flow"))
+            assertTrue(client.getBoolean("strict_vision"))
+            assertEquals("xudp", client.getString("packet_encoding"))
+            val tls = client.getJSONObject("tls")
+            assertTrue(tls.getBoolean("fragment"))
+            assertEquals("chrome", tls.getJSONObject("utls").getString("fingerprint"))
+            assertEquals("0f".repeat(32), tls.getJSONArray("certificate_sha256").getString(0))
+            assertEquals("xn--bcher-kva.example", tls.getString("server_name"))
+            assertEquals("xn--bcher-kva.example", tls.getJSONArray("verify_certificate_by_name").getString(0))
+            val open = outbound(JSONObject(build(allowed, forTest = probe).config), "vless")
+            assertTrue(open.getBoolean("strict_vision"))
+            assertEquals("xtls-rprx-vision-udp443", open.getString("flow"))
+            assertEquals("xudp", open.getString("packet_encoding"))
+            assertTrue(open.getJSONObject("tls").getJSONObject("reality").getBoolean("enabled"))
+            assertEquals("firefox", open.getJSONObject("tls").getJSONObject("utls").getString("fingerprint"))
+            if (probe) File("build/generated-core-configs/xray").apply { mkdirs() }.resolve("automatic-vision.json").writeText(result.config)
+        }
+        assertEquals("sing-box", build(standard).engineSummaries[standard.id])
+        assertFalse(outbound(JSONObject(build(standard, forExport = true).config), "vless").has("strict_vision"))
+        val special = vision { utlsFingerprint = "hellochrome_155" }
+        assertEquals("Xray", build(special).engineSummaries[special.id])
+        for (policy in listOf(Key.ENGINE_XRAY, Key.ENGINE_XRAY_ONLY)) {
+            val explicit = vision { proxyEngine = policy }
+            val mixed = addChain(group, "mixed-$policy", standard.id, explicit.id)
+            val result = build(mixed)
+            assertTrue(outbound(JSONObject(result.config), "vless").getBoolean("strict_vision"))
+            assertFalse(outbound(JSONObject(result.config), "xray-vless").has("strict_vision"))
+        }
+    }
+
+    @Test
     fun xray_visionRequiresVerifiedTcpTlsOrReality() {
         DataStore.proxyEngine = Key.ENGINE_XRAY
         val group = addGroup()
