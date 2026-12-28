@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="dns_protection_keep">Оставлять DNS и брандмауэр включёнными после отключения</string>
+    <string name="dns_protection_hint">Когда вы отключаетесь от сервера, NekoBox переходит в режим локального туннеля для фильтрации DNS и применения правил брандмауэра.</string>
+    <string name="dns_protection_active">Локальная защита · Трафик напрямую</string>
+    <string name="dns_protection_stop">Остановить защиту</string>
+    <string name="dns_protection_disconnect">Отключиться от сервера</string>
+    <string name="dns_protection_save_failed">Не удалось сохранить настройки локальной защиты. Повторите попытку.</string>
+</resources>

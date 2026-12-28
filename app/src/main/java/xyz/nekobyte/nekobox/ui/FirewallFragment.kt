@@ -99,7 +99,7 @@ private fun FirewallControls(
     val context = LocalContext.current
     val store = DataStore.configurationStore
     val vpn by remember { store.flow(Key.SERVICE_MODE) { DataStore.serviceMode } }.collectAsState(DataStore.serviceMode)
-    val dns by remember { store.flow(DnsSettings.MODE) { DnsSettings.mode } }.collectAsState(DnsSettings.mode)
+    val dns by DnsSettings.modes.collectAsState(DnsSettings.mode)
     var permission by remember { mutableStateOf(false) }
     var disclose by remember { mutableStateOf(false) }
     LifecycleResumeEffect(Unit) {

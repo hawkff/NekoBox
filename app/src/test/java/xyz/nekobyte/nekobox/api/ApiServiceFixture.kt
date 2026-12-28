@@ -27,6 +27,8 @@ internal class ApiServiceFixture(base: Context, state: () -> BaseService.State =
 
             "getState" -> state().ordinal
 
+            "getLocalProtection" -> false
+
             "getLatestSpeed" -> latestSpeed
 
             "registerCallback" -> {

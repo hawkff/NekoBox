@@ -3,6 +3,7 @@ package xyz.nekobyte.nekobox.bg
 import android.app.Application
 import android.content.ComponentName
 import android.content.Intent
+import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -130,6 +131,59 @@ class DnsSessionTest {
             data.state = BaseService.State.Stopped
             controller.destroy()
         }
+    }
+
+    @Test
+    fun automaticProtectionRequiresAProfileVpnAndAnEncryptedResolver() = runBlocking {
+        assertTrue(runCatching { DnsSettings.setKeepProtection(true) }.isFailure)
+        DnsSettings.selectMode(DnsMode.PROFILE, false)
+        DataStore.serviceMode = Key.MODE_PROXY
+        assertTrue(runCatching { DnsSettings.setKeepProtection(true) }.isFailure)
+        DataStore.serviceMode = Key.MODE_VPN
+        DnsSettings.endpoint = null
+        assertTrue(runCatching { DnsSettings.setKeepProtection(true) }.isFailure)
+        assertFalse(DnsSettings.keepProtection)
+    }
+
+    @Test
+    fun automaticProtectionDoesNotChangeTheSavedModeOrPermitColdLocalStarts() {
+        DataStore.configurationStore.putString(DnsSettings.MODE, DnsMode.PROFILE.name)
+        assertFalse(DnsSettings.keepProtection)
+        assertTrue(DnsSettings.KEEP_PROTECTION in DnsSettings.deviceOnly)
+        runBlocking { DnsSettings.setKeepProtection(true) }
+        val controller = Robolectric.buildService(VpnService::class.java).create()
+        val service = controller.get()
+        try {
+            val localStart = Intent().putExtra(EXTRA_DNS_MODE, DnsMode.FULL_LOCAL.name).putExtra(Action.EXTRA_AUTOMATED, false)
+            assertTrue(service.refusesStart(localStart))
+            assertTrue(service.refusesStart(Intent(ACTION_RESUME_PROFILE)))
+            assertFalse(service.refusesStart(Intent()))
+
+            service.data.dns.mode = DnsMode.FULL_LOCAL
+            service.data.restarting = true
+            DnsSettings.protectingLocally = true
+            val restart = Intent(localStart).putExtra(EXTRA_DNS_RESTART, service.data.stopGate.captureGeneration())
+            assertFalse(service.refusesStart(restart))
+            assertTrue(service.refusesStart(localStart))
+            assertTrue(service.refusesStart(Intent()))
+            assertEquals(DnsMode.FULL_LOCAL, DnsSettings.mode)
+            assertEquals(DnsMode.PROFILE, DnsSettings.selectedMode)
+            assertFalse(DnsSettings.enabled)
+            assertTrue(service.data.binder.localProtection)
+            NekoBox.startLocalService(DnsMode.FULL_LOCAL)
+            assertNull(shadowOf(app).nextStartedService)
+            NekoBox.toggleService()
+            assertEquals(ACTION_RESUME_PROFILE, shadowOf(app).broadcastIntents.last().action)
+            NekoBox.stopService()
+            assertEquals(Action.CLOSE, shadowOf(app).broadcastIntents.last().action)
+        } finally {
+            service.data.restarting = false
+            DnsSettings.protectingLocally = false
+            controller.destroy()
+        }
+        assertEquals(DnsMode.PROFILE, DnsSettings.mode)
+        NekoBox.toggleService()
+        assertEquals(ACTION_DISCONNECT_SERVER, shadowOf(app).broadcastIntents.last().action)
     }
 
     @Test

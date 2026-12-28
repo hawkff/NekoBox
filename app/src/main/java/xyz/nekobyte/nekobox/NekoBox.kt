@@ -16,6 +16,7 @@ import android.os.PersistableBundle
 import android.os.PowerManager
 import android.os.StrictMode
 import android.os.UserManager
+import android.widget.Toast
 import androidx.core.content.ContextCompat
 import androidx.core.content.getSystemService
 import androidx.profileinstaller.ProfileInstaller
@@ -26,6 +27,8 @@ import kotlinx.coroutines.DEBUG_PROPERTY_VALUE_ON
 import kotlinx.coroutines.delay
 import libcore.Libcore
 import xyz.nekobyte.nekobox.Key
+import xyz.nekobyte.nekobox.bg.ACTION_DISCONNECT_SERVER
+import xyz.nekobyte.nekobox.bg.ACTION_RESUME_PROFILE
 import xyz.nekobyte.nekobox.bg.AppUpdates
 import xyz.nekobyte.nekobox.bg.AutoBackupWorker
 import xyz.nekobyte.nekobox.bg.EXTRA_DNS_MODE
@@ -377,7 +380,7 @@ class NekoBox :
 
         // A permission result belongs to the mode that requested it, not to the current selection.
         internal fun startLocalService(mode: DnsMode) {
-            if (mode == DnsMode.PROFILE || DnsSettings.mode != mode || DataStore.serviceMode != Key.MODE_VPN) return
+            if (mode == DnsMode.PROFILE || DnsSettings.selectedMode != mode || DataStore.serviceMode != Key.MODE_VPN) return
             ContextCompat.startForegroundService(
                 application,
                 Intent(application, xyz.nekobyte.nekobox.bg.VpnService::class.java)
@@ -400,6 +403,27 @@ class NekoBox :
         // A Tailcat profile was deleted or its settings changed (ProfileManager.revokingTailcatChanges): a running VPN
         // reloads; a stopped service has no receiver.
         fun tailcatChanged() = application.sendBroadcast(Intent(Action.TAILCAT_CHANGED).setPackage(application.packageName))
+
+        // Only a deliberate server disconnect can switch to direct traffic. CLOSE always means stop.
+        internal fun toggleService(protectingLocally: Boolean = DnsSettings.protectingLocally) {
+            when {
+                protectingLocally -> application.sendBroadcast(Intent(ACTION_RESUME_PROFILE).setPackage(application.packageName))
+                DnsSettings.selectedMode != DnsMode.PROFILE || DataStore.serviceMode != Key.MODE_VPN -> stopService()
+                else -> application.sendBroadcast(Intent(ACTION_DISCONNECT_SERVER).setPackage(application.packageName))
+            }
+        }
+
+        // A later pick can land during teardown. The new start reads the selection, never an old tap's ID.
+        internal fun resumeSelectedProfile() {
+            runOnDefaultDispatcher {
+                try {
+                    DataStore.configurationStore.awaitWrites()
+                    toggleService(protectingLocally = true)
+                } catch (_: Exception) {
+                    runOnMainDispatcher { Toast.makeText(application, R.string.profile_empty, Toast.LENGTH_LONG).show() }
+                }
+            }
+        }
 
         fun stopService(byUser: Boolean = true) = application.sendBroadcast(
             Intent(Action.CLOSE).setPackage(application.packageName).putExtra(Action.EXTRA_AUTOMATED, !byUser),

@@ -37,7 +37,7 @@ internal fun BlockedAppsPage(padding: PaddingValues) {
     val store = DataStore.configurationStore
     LaunchedEffect(selection) { store.flow(Key.BLOCKED_APPS) { DataStore.blockedApps }.collect(selection::show) }
     val service by remember { store.flow(Key.SERVICE_MODE) { DataStore.serviceMode } }.collectAsState(DataStore.serviceMode)
-    val dns by remember { store.flow(DnsSettings.MODE) { DnsSettings.mode } }.collectAsState(DnsSettings.mode)
+    val dns by DnsSettings.modes.collectAsState(DnsSettings.mode)
     val bypassLan by remember { store.flow(Key.BYPASS_LAN) { DataStore.bypassLan } }.collectAsState(DataStore.bypassLan)
     var clear by remember { mutableStateOf(false) }
     AppPicker(selection, appsOnly = true, contentPadding = padding, include = { BlockedApps.eligible(it.uid, ownUid) }) {

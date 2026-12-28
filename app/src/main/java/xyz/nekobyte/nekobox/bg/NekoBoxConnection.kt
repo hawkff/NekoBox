@@ -16,6 +16,7 @@ import xyz.nekobyte.nekobox.aidl.INekoBoxServiceCallback
 import xyz.nekobyte.nekobox.aidl.SpeedDisplayData
 import xyz.nekobyte.nekobox.aidl.TrafficData
 import xyz.nekobyte.nekobox.database.DataStore
+import xyz.nekobyte.nekobox.dns.DnsSettings
 import xyz.nekobyte.nekobox.ktx.runOnMainDispatcher
 
 class NekoBoxConnection(
@@ -151,8 +152,12 @@ class NekoBoxConnection(
             if (state < 0) return // skip private
             val s = BaseService.State.values()[state]
             runOnMainDispatcher {
-                if (epoch != callbackEpoch || service == null) return@runOnMainDispatcher
-                DataStore.serviceState = s
+                if (epoch != callbackEpoch) return@runOnMainDispatcher
+                try {
+                    updateState(service ?: return@runOnMainDispatcher, s)
+                } catch (_: RemoteException) {
+                    return@runOnMainDispatcher
+                }
                 callback?.stateChanged(s, profileName, msg)
             }
         }
@@ -226,6 +231,11 @@ class NekoBoxConnection(
         }
     }
 
+    private fun updateState(service: INekoBoxService, state: BaseService.State) {
+        if (boundMode == Key.MODE_VPN && service !is BaseService.Binder) DnsSettings.protectingLocally = service.localProtection
+        DataStore.serviceState = state
+    }
+
     override fun onServiceConnected(name: ComponentName?, binder: IBinder) {
         val mode = boundMode ?: return
         if (name != null && name.className != serviceClassForMode(mode).name) return
@@ -243,7 +253,7 @@ class NekoBoxConnection(
             service.registerCallback(serviceCallback, connectionId)
             callbackRegistered = true
             tailscaleBinding = service to serviceCallback
-            DataStore.serviceState = BaseService.State.values()[service.state]
+            updateState(service, BaseService.State.values()[service.state])
         } catch (e: RemoteException) {
             e.printStackTrace()
         }
@@ -255,6 +265,7 @@ class NekoBoxConnection(
         // so a connection that follows deaths rebinds as for a death notice; whichever of the two
         // notices comes first handles the death.
         val died = followsDeath && binder?.isBinderAlive == false
+        if (boundMode == Key.MODE_VPN) DnsSettings.protectingLocally = false
         tailscaleBinding = null
         epoch++
         unregisterCallback()
@@ -269,6 +280,7 @@ class NekoBoxConnection(
     private fun handleDeath(connectedEpoch: Long, deadBinder: IBinder?) {
         runOnMainDispatcher {
             if (epoch != connectedEpoch || binder !== deadBinder) return@runOnMainDispatcher
+            if (boundMode == Key.MODE_VPN) DnsSettings.protectingLocally = false
             tailscaleBinding = null
             epoch++
             service = null

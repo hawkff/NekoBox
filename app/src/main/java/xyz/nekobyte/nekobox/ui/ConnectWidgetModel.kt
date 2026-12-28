@@ -81,7 +81,7 @@ internal fun widgetChipProfiles(order: List<Long>, profiles: List<ProxyEntity>):
 internal fun widgetSpeedLine(tx: String, rx: String) = "▲ $tx   ▼ $rx"
 
 /** What a tap on the widget does. */
-internal enum class WidgetAction { STOP, START, SWITCH, SELECT_AND_START, SELECT, OPEN_APP, REDRAW, NONE }
+internal enum class WidgetAction { TOGGLE, RESUME, START, SWITCH, SELECT_AND_START, SELECT, OPEN_APP, REDRAW, NONE }
 
 /** The state a tap's [action] says its drawing showed: null unless it is ConnectWidgetActivity.ACTION_TAP and a state's name. */
 internal fun widgetDrawnState(action: String?): BaseService.State? = action?.takeIf { it.startsWith(ConnectWidgetActivity.ACTION_TAP) }?.removePrefix(ConnectWidgetActivity.ACTION_TAP)
@@ -93,16 +93,16 @@ internal fun widgetDrawnState(action: String?): BaseService.State? = action?.tak
  * on it could do the opposite of what was meant (start a connection the widget showed as running). An unknown [live]
  * state is not stale: [widgetAction] opens the app. Idle shows as off.
  */
-internal fun widgetTapStale(drawn: BaseService.State?, live: BaseService.State?): Boolean {
+internal fun widgetTapStale(drawn: BaseService.State?, live: BaseService.State?, drawnProtection: Boolean = false, localProtection: Boolean = false): Boolean {
     fun shown(state: BaseService.State?) = if (state == BaseService.State.Idle) BaseService.State.Stopped else state
-    return live != null && shown(drawn) != shown(live)
+    return live != null && (shown(drawn) != shown(live) || drawnProtection != localProtection)
 }
 
 /**
  * What a tap acts on: the service's [state], null when a service was started but did not answer in time, and the
  * profile it runs (-1 none or unknown).
  */
-internal class TapState(val state: BaseService.State?, val runningProfileId: Long = -1L)
+internal class TapState(val state: BaseService.State?, val runningProfileId: Long = -1L, val localProtection: Boolean = false)
 
 /**
  * The state for a tap: Stopped when no service was [started], the first answer of those that were, and unknown when
@@ -110,7 +110,7 @@ internal class TapState(val state: BaseService.State?, val runningProfileId: Lon
  */
 internal suspend fun tapState(started: List<ComponentName>, ask: suspend (ComponentName) -> ConnectWidgets.ServiceAnswer?): TapState {
     if (started.isEmpty()) return TapState(BaseService.State.Stopped)
-    for (service in started) ask(service)?.takeIf { it.state != null }?.let { return TapState(it.state, it.runningProfileId) }
+    for (service in started) ask(service)?.takeIf { it.state != null }?.let { return TapState(it.state, it.runningProfileId, it.localProtection) }
     return TapState(null)
 }
 
@@ -130,11 +130,17 @@ internal fun widgetAction(
     activeId: Long,
     selectedUsable: Boolean,
     autoSelecting: Boolean,
+    localProtection: Boolean = false,
 ): WidgetAction {
     if (state == null) return WidgetAction.OPEN_APP
+    if (localProtection) {
+        if (!state.canStop) return WidgetAction.NONE
+        val usable = if (chipId < 0L) selectedUsable else chipUsable && !autoSelecting
+        return if (usable) WidgetAction.RESUME else WidgetAction.OPEN_APP
+    }
     if (chipId < 0L) {
         return when {
-            state.canStop -> WidgetAction.STOP
+            state.canStop -> WidgetAction.TOGGLE
             state == BaseService.State.Stopping -> WidgetAction.NONE
             selectedUsable -> WidgetAction.START
             else -> WidgetAction.OPEN_APP

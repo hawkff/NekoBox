@@ -27,6 +27,7 @@ import kotlinx.coroutines.withContext
 import xyz.nekobyte.nekobox.Key
 import xyz.nekobyte.nekobox.R
 import xyz.nekobyte.nekobox.database.DataStore
+import xyz.nekobyte.nekobox.dns.DnsMode
 import xyz.nekobyte.nekobox.dns.DnsSettings
 import xyz.nekobyte.nekobox.dns.DnsSources
 import xyz.nekobyte.nekobox.ui.AppPickerActivity
@@ -47,7 +48,8 @@ private enum class Panel { LISTS, APPS, CHECK }
 internal fun DnsFilterControls(highlighted: Boolean) {
     val context = LocalContext.current
     val vpn = stored(Key.SERVICE_MODE) { DataStore.serviceMode } == Key.MODE_VPN
-    val local = stored(DnsSettings.MODE) { DnsSettings.local }
+    val mode by DnsSettings.modes.collectAsState(DnsSettings.mode)
+    val local = mode != DnsMode.PROFILE
     val enabled = stored(DnsSettings.ENABLED) { DnsSettings.enabled }
     val builtin = stored(DnsSettings.BUILTIN) { DnsSettings.builtin }
     val sources = stored(DnsSettings.SOURCES) {

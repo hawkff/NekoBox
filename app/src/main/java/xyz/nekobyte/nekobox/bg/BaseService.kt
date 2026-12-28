@@ -8,6 +8,7 @@ import android.content.IntentFilter
 import android.net.Network
 import android.os.*
 import android.widget.Toast
+import androidx.core.content.ContextCompat
 import kotlinx.coroutines.*
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -162,6 +163,8 @@ class BaseService {
                         intent.getLongExtra(Action.EXTRA_PROFILE_ID, -1L),
                     )
                 }
+
+                ACTION_DISCONNECT_SERVER, ACTION_RESUME_PROFILE -> service.switchProtection(intent)
 
                 Action.TAILCAT_CHANGED -> if (!dns.local && reloadsForTailcatChange(service is VpnService, state)) service.reload()
 
@@ -491,6 +494,7 @@ class BaseService {
             return if (Looper.getMainLooper().isCurrentThread) read() else runBlocking(Dispatchers.Main.immediate) { read() }
         }
 
+        override fun getLocalProtection() = data?.dns?.local == true && DnsSettings.protectingLocally
         override fun getDnsListRevision() = data?.dns?.listRevision
         override fun getDnsListDegraded() = data?.dns?.degraded == true
         override fun getFirewallHistoryFailed() = data?.firewallHistoryFailed == true
@@ -709,12 +713,55 @@ class BaseService {
             }
         }
 
-        fun startRunner() {
+        // Only explicit user actions enter or leave automatic protection. Neither a reload, a
+        // failed start nor a stop for maintenance may turn a profile into a direct connection.
+        fun switchProtection(intent: Intent) {
+            val resume = intent.action == ACTION_RESUME_PROFILE
+            if (!data.state.canStop || data.revoked || data.dns.local != resume) return
+            if (resume && (!DnsSettings.protectingLocally || this !is VpnService)) return
+            val generation = data.stopGate.captureGeneration()
+            runOnDefaultDispatcher {
+                val id = try {
+                    DataStore.configurationStore.refreshSuspend()
+                    if (resume) {
+                        ProfileDatabase.proxyDao.getById(DataStore.selectedProxy)?.takeIf { it.isSelectable() && it.canBuild() }?.id
+                    } else {
+                        null
+                    }
+                } catch (_: Exception) {
+                    onMainDispatcher { Toast.makeText(app, R.string.dns_service_invalid, Toast.LENGTH_LONG).show() }
+                    return@runOnDefaultDispatcher
+                }
+                onMainDispatcher {
+                    if (data.stopGate.isStale(generation) || !data.state.canStop || data.revoked) return@onMainDispatcher
+                    if (resume) {
+                        if (id == null) {
+                            Toast.makeText(app, R.string.profile_empty, Toast.LENGTH_LONG).show()
+                        } else {
+                            teardown(restart = true, target = DnsMode.PROFILE)
+                        }
+                        return@onMainDispatcher
+                    }
+                    val protect = this@Interface is VpnService && DnsSettings.keepProtection
+                    if (protect && (DnsSettings.selectedMode != DnsMode.PROFILE || !permitsMode(DnsMode.FULL_LOCAL, false))) {
+                        Toast.makeText(app, R.string.dns_service_invalid, Toast.LENGTH_LONG).show()
+                        return@onMainDispatcher
+                    }
+                    NetworkAutomation.onUserStop(app)
+                    if (protect) teardown(restart = true, target = DnsMode.FULL_LOCAL) else stopRunner()
+                }
+            }
+        }
+
+        fun startRunner(resume: Boolean = false) {
             this as Context
             val intent = Intent(this, javaClass)
             if (data.dns.local) {
                 check(data.restarting)
                 intent.putExtra(EXTRA_DNS_MODE, data.dns.mode.name)
+                intent.putExtra(EXTRA_DNS_RESTART, data.stopGate.captureGeneration())
+            } else if (resume) {
+                intent.action = ACTION_RESUME_PROFILE
                 intent.putExtra(EXTRA_DNS_RESTART, data.stopGate.captureGeneration())
             }
             if (Build.VERSION.SDK_INT >= 26) {
@@ -741,7 +788,9 @@ class BaseService {
             }
         }
 
-        fun stopRunner(restart: Boolean = false, msg: String? = null) {
+        fun stopRunner(restart: Boolean = false, msg: String? = null) = teardown(restart, msg)
+
+        private fun teardown(restart: Boolean, msg: String? = null, target: DnsMode? = null) {
             data.locationSpoofing?.stop()
             DataStore.baseService = null
             DataStore.vpnService = null
@@ -751,8 +800,8 @@ class BaseService {
             // A DNS-only restart can hold just the virtual resolvers, never a full traffic block.
             val hold = this is VpnService && !data.revoked && when (data.dns.mode) {
                 DnsMode.DNS_ONLY -> (restart || msg != null) && acceptsMode(DnsMode.DNS_ONLY)
-                DnsMode.FULL_LOCAL -> (restart && conn != null) || (DataStore.killSwitch && (restart || msg != null))
-                DnsMode.PROFILE -> DataStore.killSwitch && (restart || msg != null)
+                DnsMode.FULL_LOCAL -> (restart && conn != null) || ((DataStore.killSwitch || DnsSettings.protectingLocally) && (restart || msg != null))
+                DnsMode.PROFILE -> target == DnsMode.FULL_LOCAL || (DataStore.killSwitch && (restart || msg != null))
             }
             // A teardown already in progress merges this request (explicit stop cancels a
             // pending restart and releases the hold, so that teardown ends stopped rather than
@@ -787,7 +836,7 @@ class BaseService {
                 val blocked = mayBlock && data.stopGate.holdTun
                 if (!blocked) {
                     val data = data
-                    if (data.closeReceiverRegistered && !(data.dns.local && data.stopGate.pendingRestart)) {
+                    if (data.closeReceiverRegistered && !((data.dns.local || target != null) && data.stopGate.pendingRestart)) {
                         unregisterReceiver(data.receiver)
                         data.closeReceiverRegistered = false
                     }
@@ -817,16 +866,23 @@ class BaseService {
                 // cleared it. Read before the state change, which tells network automation whether
                 // this stop is only the gap before a restart.
                 data.restarting = data.stopGate.consumeRestart()
-                // change the state
-                data.changeState(State.Stopped, msg)
                 // The core is gone: identities of profiles deleted while it ran can go now.
                 if (!data.dns.local) runOnDefaultDispatcher { pruneTailscaleState() }
+                if (this@Interface is VpnService) {
+                    if (!data.restarting) {
+                        DnsSettings.protectingLocally = false
+                    } else if (target != null) {
+                        data.dns.mode = target
+                        DnsSettings.protectingLocally = target == DnsMode.FULL_LOCAL
+                    }
+                }
+                data.changeState(State.Stopped, msg)
                 // stop the service if nothing has bound to it.
                 if (data.restarting) {
                     try {
-                        startRunner()
+                        startRunner(resume = target == DnsMode.PROFILE)
                     } catch (e: IllegalStateException) {
-                        if (!data.dns.local) throw e
+                        if (!data.dns.local && target == null) throw e
                         data.restarting = false
                         stopRunner(false, getString(R.string.dns_service_invalid))
                     }
@@ -933,7 +989,7 @@ class BaseService {
         fun refusesStart(intent: Intent?): Boolean {
             val mode = intent.requestedDnsMode()
             if (data.state == State.Stopped) {
-                if (data.restarting && data.dns.local &&
+                if (data.restarting && (data.dns.local || intent?.action == ACTION_RESUME_PROFILE) &&
                     (mode != data.dns.mode || intent == null || data.stopGate.isStale(intent.getLongExtra(EXTRA_DNS_RESTART, -1L)))
                 ) {
                     return true
@@ -944,7 +1000,7 @@ class BaseService {
                     DataStore.configurationStore.refreshBlocking()
                     !selectingDnsMode && mode != null && acceptsMode(mode) && when {
                         data.restarting -> data.dns.mode == mode && !data.revoked
-                        mode == DnsMode.PROFILE -> true
+                        mode == DnsMode.PROFILE -> intent?.action != ACTION_RESUME_PROFILE
                         else -> intent != null && !intent.hasExtra(EXTRA_DNS_RESTART) && !intent.getBooleanExtra(Action.EXTRA_AUTOMATED, true)
                     }
                 }.getOrDefault(false)
@@ -994,9 +1050,12 @@ class BaseService {
             this as Context
             // This start ends the gap of a restart, if there was one.
             data.restarting = false
-            // Only NekoBox.startService marks a manual start: a start without the mark, such as a
-            // restart, is not manual.
-            if (!data.dns.local) NetworkAutomation.onServiceStart(byUser = intent?.getBooleanExtra(Action.EXTRA_AUTOMATED, true) == false)
+            // Resuming a server ends the automation pause, unlike a settings reload or a retry.
+            if (!data.dns.local) {
+                val resumed = intent?.action == ACTION_RESUME_PROFILE
+                if (resumed) NetworkAutomation.onUserStart(this)
+                NetworkAutomation.onServiceStart(byUser = resumed || intent?.getBooleanExtra(Action.EXTRA_AUTOMATED, true) == false)
+            }
 
             data.ownedSince = data.startSaw
             data.changeState(State.Connecting)
@@ -1033,7 +1092,9 @@ class BaseService {
                         ipcProfileId == 0L -> selectProfile(0L)
                         ipcProfileId > 0L && namedProfile(ipcProfileId, ProfileDatabase.proxyDao.getById(ipcProfileId)) == NamedProfile.SELECT -> selectProfile(ipcProfileId)
                     }
-                    val proxy = ProfileDatabase.proxyDao.getById(DataStore.selectedProxy)?.let {
+                    val proxy = ProfileDatabase.proxyDao.getById(DataStore.selectedProxy)?.takeIf {
+                        intent?.action != ACTION_RESUME_PROFILE || (it.isSelectable() && it.canBuild())
+                    }?.let {
                         ProxyInstance(it, this@Interface)
                     }
                     onMainDispatcher {
@@ -1072,6 +1133,8 @@ class BaseService {
                 addAction(Action.RELOAD)
                 addAction(Intent.ACTION_SHUTDOWN)
                 addAction(Action.CLOSE)
+                addAction(ACTION_DISCONNECT_SERVER)
+                addAction(ACTION_RESUME_PROFILE)
                 addAction(PowerManager.ACTION_DEVICE_IDLE_MODE_CHANGED)
                 addAction(Action.RESET_UPSTREAM_CONNECTIONS)
                 addAction(Action.CLEAR_TRAFFIC)
@@ -1079,22 +1142,7 @@ class BaseService {
                 addAction(NetworkAutomationService.ACTION_RECHECK)
                 addAction(Action.TAILCAT_CHANGED)
             }
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                registerReceiver(
-                    data.receiver,
-                    filter,
-                    "$packageName.SERVICE",
-                    null,
-                    Context.RECEIVER_EXPORTED,
-                )
-            } else {
-                registerReceiver(
-                    data.receiver,
-                    filter,
-                    "$packageName.SERVICE",
-                    null,
-                )
-            }
+            ContextCompat.registerReceiver(this, data.receiver, filter, "$packageName.SERVICE", null, ContextCompat.RECEIVER_NOT_EXPORTED)
             data.closeReceiverRegistered = true
         }
 

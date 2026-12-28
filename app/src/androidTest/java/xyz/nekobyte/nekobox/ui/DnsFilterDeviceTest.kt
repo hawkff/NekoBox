@@ -22,6 +22,7 @@ import xyz.nekobyte.nekobox.NekoBox
 import xyz.nekobyte.nekobox.R
 import xyz.nekobyte.nekobox.aidl.INekoBoxService
 import xyz.nekobyte.nekobox.bg.BaseService
+import xyz.nekobyte.nekobox.bg.NetworkAutomation
 import xyz.nekobyte.nekobox.bg.VpnService
 import xyz.nekobyte.nekobox.database.DataStore
 import xyz.nekobyte.nekobox.database.GroupManager
@@ -34,9 +35,15 @@ import xyz.nekobyte.nekobox.dns.DnsMode
 import xyz.nekobyte.nekobox.dns.DnsRulePair
 import xyz.nekobyte.nekobox.dns.DnsSettings
 import xyz.nekobyte.nekobox.dns.DnsSources
+import xyz.nekobyte.nekobox.dns.SourceFailure
 import xyz.nekobyte.nekobox.dns.checkDnsCoverage
 import xyz.nekobyte.nekobox.dns.checkSiteEch
 import xyz.nekobyte.nekobox.dns.dnsCoveragePath
+import xyz.nekobyte.nekobox.dns.fetchDnsList
+import xyz.nekobyte.nekobox.firewall.FIREWALL_POLICY
+import xyz.nekobyte.nekobox.firewall.FirewallHistory
+import xyz.nekobyte.nekobox.firewall.FirewallPolicy
+import xyz.nekobyte.nekobox.firewall.FirewallSwitch
 import xyz.nekobyte.nekobox.fmt.StandaloneDnsConfig
 import xyz.nekobyte.nekobox.fmt.socks.SOCKSBean
 import xyz.nekobyte.nekobox.utils.Telemetry
@@ -207,6 +214,120 @@ class DnsFilterDeviceTest {
                 DataStore.enableDnsRouting = routing
                 DnsSettings.enabled = false
                 DnsSettings.deny = ""
+                DataStore.configurationStore.awaitWrites()
+            }
+            shell("appops set ${context.packageName} ACTIVATE_VPN default")
+        }
+    }
+
+    @Test
+    fun disconnectKeepsLocalProtectionUntilReconnectOrStop() {
+        assumeTrue(Build.MODEL.startsWith("sdk_gphone") && Build.VERSION.SDK_INT >= 29)
+        assumeTrue(DataStore.selectedProxy == 0L && DnsSettings.mode == DnsMode.PROFILE && !DnsSettings.enabled && !DnsSettings.keepProtection)
+        assumeTrue(DnsSettings.endpoint == null && DnsSettings.deny.isEmpty() && DnsSettings.apps.isBlank())
+        val ask = DataStore.askForBackgroundUse
+        val mode = DataStore.serviceMode
+        val current = DataStore.currentProfile
+        val kill = DataStore.killSwitch
+        val store = DataStore.configurationStore
+        assumeTrue(store.getString(FIREWALL_POLICY) == null && !FirewallHistory.enabled)
+        if (Build.VERSION.SDK_INT >= 33) instrumentation.uiAutomation.grantRuntimePermission(context.packageName, Manifest.permission.POST_NOTIFICATIONS)
+        val group = runBlocking(Dispatchers.IO) { GroupManager.createGroup(ProxyGroup(name = "Local protection")).id }
+        try {
+            shell("appops set ${context.packageName} ACTIVATE_VPN allow")
+            val profiles = runBlocking(Dispatchers.IO) {
+                listOf(9, 10).map { port ->
+                    ProfileManager.createProfile(
+                        group,
+                        SOCKSBean().apply {
+                            name = "Offline $port"
+                            serverAddress = "127.0.0.1"
+                            serverPort = port
+                        },
+                    ).id
+                }
+            }
+            DataStore.askForBackgroundUse = false
+            DataStore.serviceMode = Key.MODE_VPN
+            DataStore.killSwitch = false
+            DataStore.selectedProxy = profiles.first()
+            DnsSettings.endpoint = DnsEndpoint("https://resolver.example/dns-query", "192.0.2.20")
+            DnsSettings.deny = "blocked.example"
+            runBlocking { DnsSettings.setKeepProtection(true) }
+            DnsSettings.enabled = true
+            store.putString(FIREWALL_POLICY, FirewallPolicy(setOf(FirewallSwitch.UDP)).encode())
+            runBlocking {
+                FirewallHistory.setEnabled(true)
+                store.awaitWrites()
+            }
+            ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+                await("service binding") { DataStore.serviceState == BaseService.State.Stopped }
+                lateinit var binder: INekoBoxService
+                scenario.onActivity { binder = requireNotNull(it.connection.service) }
+                fun toggle() = scenario.onActivity { it.connectOrStop() }
+                toggle()
+                await("filtered profile") { DataStore.serviceState.connected && binder.runningProfileId == profiles.first() }
+                await("VPN as the default network") { runBlocking { NetworkAutomation.ownVpnCarriesThisApp() } }
+                val vpn = checkNotNull(NekoBox.connectivity.activeNetwork)
+                assertBlocked(udp(VpnService.PRIVATE_VLAN4_ROUTER))
+                fun local() {
+                    toggle()
+                    await("automatic local tunnel") { DataStore.serviceState.connected && DnsSettings.protectingLocally && binder.localProtection }
+                    assertEquals(-1L, binder.runningProfileId)
+                    assertEquals(DnsMode.PROFILE, DnsSettings.selectedMode)
+                    assertFalse(Telemetry.tunnelUp())
+                    assertBlocked(udp(StandaloneDnsConfig.SERVER4))
+                    assertEquals(vpn, NekoBox.connectivity.activeNetwork)
+                }
+                local()
+                assertEquals(profiles.first(), DataStore.selectedProxy)
+                val stale = runBlocking {
+                    runCatching { fetchDnsList("https://rules.invalid/list", context.cacheDir, null, null, vpn, 100, profileOnly = true) }.exceptionOrNull()
+                }
+                assertEquals(R.string.dns_download_connect, (stale as? SourceFailure)?.resource)
+                DatagramSocket().use { socket ->
+                    socket.send(DatagramPacket(byteArrayOf(1), 1, InetAddress.getByName("192.0.2.44"), 5012))
+                }
+                await("local firewall denial") {
+                    runBlocking { FirewallHistory.entries(null)?.entries?.any { it.reason == "udp" && it.ip == "192.0.2.44" && it.port == 5012 } == true }
+                }
+                scenario.recreate()
+                await("rebound to the local tunnel") { DataStore.serviceState.connected }
+                scenario.onActivity { binder = requireNotNull(it.connection.service) }
+                assertTrue(DnsSettings.protectingLocally)
+                toggle()
+                await("same profile") { DataStore.serviceState.connected && !DnsSettings.protectingLocally && binder.runningProfileId == profiles.first() }
+                assertBlocked(udp(VpnService.PRIVATE_VLAN4_ROUTER))
+                local()
+                DnsSettings.enabled = false
+                runBlocking { DataStore.configurationStore.awaitWrites() }
+                DataStore.selectedProxy = profiles.last()
+                NekoBox.resumeSelectedProfile()
+                await("other profile") { DataStore.serviceState.connected && !DnsSettings.protectingLocally && binder.runningProfileId == profiles.last() }
+                assertEquals(null, binder.dnsListRevision)
+                assertEquals(vpn, NekoBox.connectivity.activeNetwork)
+                local()
+                assertFalse(DnsSettings.enabled)
+                NekoBox.stopService()
+                await("explicit stop") { DataStore.serviceState == BaseService.State.Stopped && binder.stoppedWithoutTunnel() }
+                assertFalse(DnsSettings.protectingLocally)
+                assertTrue(DnsSettings.keepProtection)
+            }
+        } finally {
+            NekoBox.stopService()
+            runBlocking(Dispatchers.IO) {
+                if (FirewallHistory.enabled) FirewallHistory.setEnabled(false)
+                store.putString(FIREWALL_POLICY, null)
+                GroupManager.deleteGroup(group)
+                DataStore.currentProfile = current
+                DataStore.selectedProxy = 0L
+                DataStore.killSwitch = kill
+                DataStore.serviceMode = mode
+                DataStore.askForBackgroundUse = ask
+                DnsSettings.enabled = false
+                DnsSettings.setKeepProtection(false)
+                DnsSettings.deny = ""
+                DnsSettings.endpoint = null
                 DataStore.configurationStore.awaitWrites()
             }
             shell("appops set ${context.packageName} ACTIVATE_VPN default")

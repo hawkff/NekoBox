@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="dns_protection_keep">Keep DNS and firewall on after disconnect</string>
+    <string name="dns_protection_hint">When you disconnect from a server, NekoBox switches to a full local tunnel for DNS filtering and firewall rules.</string>
+    <string name="dns_protection_active">Local protection · Direct traffic</string>
+    <string name="dns_protection_stop">Stop protection</string>
+    <string name="dns_protection_disconnect">Disconnect server</string>
+    <string name="dns_protection_save_failed">Could not save local protection settings. Try again.</string>
+</resources>

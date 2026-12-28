@@ -114,8 +114,8 @@ class ConnectWidgetModelTest {
 
     @Test
     fun theOrbConnectsAndDisconnects() {
-        assertEquals(WidgetAction.STOP, orb(State.Connected))
-        assertEquals(WidgetAction.STOP, orb(State.Connecting))
+        assertEquals(WidgetAction.TOGGLE, orb(State.Connected))
+        assertEquals(WidgetAction.TOGGLE, orb(State.Connecting))
         assertEquals(WidgetAction.START, orb(State.Stopped))
         // A service on its way out answers Idle: a tap starts once it is gone, as from off.
         assertEquals(WidgetAction.START, orb(State.Idle))
@@ -125,6 +125,24 @@ class ConnectWidgetModelTest {
     }
 
     private fun chip(state: State, id: Long = 2L, usable: Boolean = true, autoSelecting: Boolean = false) = widgetAction(state, id, usable, 1L, true, autoSelecting)
+
+    @Test
+    fun automaticProtectionResumesTheServerForTheOrbOrAnyUsableChip() {
+        fun action(id: Long, usable: Boolean = true, selected: Boolean = true) = widgetAction(State.Connected, id, usable, 1L, selected, false, localProtection = true)
+        assertEquals(WidgetAction.RESUME, action(-1L))
+        assertEquals(WidgetAction.RESUME, action(1L))
+        assertEquals(WidgetAction.RESUME, action(2L, selected = false))
+        assertEquals(WidgetAction.OPEN_APP, action(-1L, selected = false))
+        assertEquals(WidgetAction.OPEN_APP, action(2L, usable = false))
+        assertEquals(WidgetAction.NONE, widgetAction(State.Stopping, 2L, true, 1L, true, false, localProtection = true))
+    }
+
+    @Test
+    fun switchingBetweenTwoConnectedTunnelsInvalidatesTheOldTap() {
+        assertTrue(widgetTapStale(State.Connected, State.Connected, drawnProtection = false, localProtection = true))
+        assertTrue(widgetTapStale(State.Connected, State.Connected, drawnProtection = true, localProtection = false))
+        assertFalse(widgetTapStale(State.Connected, State.Connected, drawnProtection = true, localProtection = true))
+    }
 
     @Test
     fun aChipSwitchesARunningConnection_orSelectsAndConnects() {

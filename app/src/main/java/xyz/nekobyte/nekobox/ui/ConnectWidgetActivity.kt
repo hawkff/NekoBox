@@ -28,6 +28,7 @@ import xyz.nekobyte.nekobox.dns.DnsSettings
 class ConnectWidgetActivity : ComponentActivity() {
     companion object {
         const val EXTRA_PROFILE = "xyz.nekobyte.nekobox.EXTRA_WIDGET_PROFILE"
+        const val PROTECTION_SCHEME = "protection"
 
         // Followed by the name of the BaseService.State the tapped drawing showed.
         const val ACTION_TAP = "xyz.nekobyte.nekobox.WIDGET_TAP."
@@ -37,18 +38,20 @@ class ConnectWidgetActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         val chipId = intent.getLongExtra(EXTRA_PROFILE, -1L)
         val drawn = widgetDrawnState(intent.action)
+        val drawnProtection = intent.data?.scheme == PROTECTION_SCHEME
         val mode = if (intent.data?.scheme == "dns") DnsMode.entries.singleOrNull { it.name == intent.data?.schemeSpecificPart } else DnsMode.PROFILE
         lifecycleScope.launch {
             val action = withContext(Dispatchers.Default) {
+                if (runCatching { DataStore.configurationStore.refreshSuspend() }.isFailure) return@withContext WidgetAction.OPEN_APP
                 val tap = tapState(NekoBoxConnection.startedServices()) { ConnectWidgets.ask(applicationContext, it) }
                 val state = tap.state
-                if (mode != DnsSettings.mode || widgetTapStale(drawn, state)) {
+                if (mode != DnsSettings.selectedMode || widgetTapStale(drawn, state, drawnProtection, tap.localProtection)) {
                     ConnectWidgets.refresh(applicationContext).join()
                     return@withContext WidgetAction.REDRAW
                 }
                 if (mode != DnsMode.PROFILE) {
                     return@withContext when {
-                        state?.canStop == true -> WidgetAction.STOP
+                        state?.canStop == true -> WidgetAction.TOGGLE
                         state == BaseService.State.Stopped && NetworkAutomation.unattendedStartBlocked() == null -> WidgetAction.START
                         else -> WidgetAction.OPEN_APP
                     }
@@ -67,10 +70,11 @@ class ConnectWidgetActivity : ComponentActivity() {
                     // picked it; this process's selection can be older.
                     activeId = activeId,
                     selectedUsable = ProfileDatabase.proxyDao.getById(selectedId)?.let { it.canBuild() && it.isSelectable() } == true,
-                    autoSelecting = chip != null && state?.canStop == true &&
+                    autoSelecting = chip != null && state?.canStop == true && !tap.localProtection &&
                         runningGroupSelectsAutomatically(chip.groupId, tap.runningProfileId.takeIf { it > 0L } ?: DataStore.currentProfile),
+                    localProtection = tap.localProtection,
                 )
-                if (chip != null && action in setOf(WidgetAction.SWITCH, WidgetAction.SELECT_AND_START, WidgetAction.SELECT)) {
+                if (chip != null && action in setOf(WidgetAction.RESUME, WidgetAction.SWITCH, WidgetAction.SELECT_AND_START, WidgetAction.SELECT)) {
                     // As a pick in the app's lists: it leads its list's Recent, and the lists show the new selection.
                     val previous = DataStore.selectedProxy
                     DataStore.selectedProxy = chip.id
@@ -81,7 +85,8 @@ class ConnectWidgetActivity : ComponentActivity() {
                 action
             }
             when (action) {
-                WidgetAction.STOP -> NekoBox.stopService()
+                WidgetAction.TOGGLE -> NekoBox.toggleService(protectingLocally = false)
+                WidgetAction.RESUME -> NekoBox.resumeSelectedProfile()
                 WidgetAction.START, WidgetAction.SELECT_AND_START -> if (mode == DnsMode.PROFILE) start() else mode?.let(NekoBox::startLocalService)
                 WidgetAction.SWITCH -> NekoBox.reloadService(chipId)
                 WidgetAction.OPEN_APP -> startActivity(Intent(this@ConnectWidgetActivity, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))

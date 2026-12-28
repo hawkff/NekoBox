@@ -30,6 +30,7 @@ import androidx.compose.material3.rememberTooltipState
 import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -76,10 +77,12 @@ import androidx.lifecycle.withStarted
 import com.google.android.material.elevation.ElevationOverlayProvider
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import xyz.nekobyte.nekobox.Key
 import xyz.nekobyte.nekobox.R
 import xyz.nekobyte.nekobox.bg.BaseService
 import xyz.nekobyte.nekobox.bg.localTitle
 import xyz.nekobyte.nekobox.database.DataStore
+import xyz.nekobyte.nekobox.dns.DnsMode
 import xyz.nekobyte.nekobox.dns.DnsSettings
 import xyz.nekobyte.nekobox.ktx.Logs
 import xyz.nekobyte.nekobox.ktx.getColorAttr
@@ -134,6 +137,7 @@ class BottomRoomState(private val activity: MainActivity) {
     internal var status by mutableStateOf(AnnotatedString(""))
         private set
     private var testing = false
+    private var filtering = false
 
     // As placed, in the window: the stats bar's top and how far it is slid away, the connect button's top and whether
     // it shows.
@@ -154,6 +158,7 @@ class BottomRoomState(private val activity: MainActivity) {
     var onPlaced: () -> Unit = {}
 
     internal var orb: OrbView? = null
+    internal val orbState get() = if (state.canStop && DnsSettings.protectingLocally) BaseService.State.Stopped else state
 
     fun showStats() {
         statsDismissed = false
@@ -167,21 +172,14 @@ class BottomRoomState(private val activity: MainActivity) {
         this.state = state
         orbScroll.reset()
         orb?.showing = orbShown
-        orb?.show(state, animate, failure)
+        orb?.show(orbState, animate, failure)
         fun whenStarted(what: () -> Unit) = activity.lifecycleScope.launch {
             delay(100L)
             activity.withStarted { if (this@BottomRoomState.state == state) what() }
         }
         if (state == BaseService.State.Connected) {
-            whenStarted {
-                if (statsAllowed) showStats()
-                // "Connected," in green; the "tap to check connection" hint in detail color.
-                status = if (DnsSettings.local) {
-                    oneTone(DnsSettings.mode.localTitle(), R.attr.statusConnectedColor)
-                } else {
-                    twoTone(activity.getText(R.string.vpn_connected), ',', R.attr.statusConnectedColor, R.attr.statusDetailColor)
-                }
-            }
+            refreshConnectedStatus(filtered = false)
+            whenStarted { if (statsAllowed) showStats() }
         } else {
             whenStarted { hideStats() }
             updateSpeed(0, 0)
@@ -203,6 +201,25 @@ class BottomRoomState(private val activity: MainActivity) {
         }
     }
 
+    internal fun refreshConnectedStatus(filtered: Boolean = filtering) {
+        if (!state.connected) return
+        filtering = filtered
+        val mode = DnsSettings.mode
+        val title = when {
+            mode != DnsMode.PROFILE -> mode.localTitle()
+
+            // The service formats the running profile's title, including DNS filtering only when applied.
+            filtered -> runCatching { activity.connection.service?.profileName }.getOrNull()
+
+            else -> null
+        }
+        status = if (title != null) {
+            oneTone(title, R.attr.statusConnectedColor)
+        } else {
+            twoTone(activity.getText(R.string.vpn_connected), ',', R.attr.statusConnectedColor, R.attr.statusDetailColor)
+        }
+    }
+
     // The arrows are for the eye; a screen reader says what each number is.
     fun updateSpeed(txRate: Long, rxRate: Long) {
         val up = activity.getString(R.string.speed, Formatter.formatFileSize(activity, txRate))
@@ -215,7 +232,7 @@ class BottomRoomState(private val activity: MainActivity) {
 
     /** Checks the connection, once at a time, and shows the result as the status. */
     fun testConnection() {
-        if (testing) return
+        if (testing || !state.connected || DnsSettings.local) return
         testing = true
         status = oneTone(activity.getText(R.string.connection_test_testing), R.attr.statusTestingColor)
         runOnDefaultDispatcher {
@@ -223,6 +240,7 @@ class BottomRoomState(private val activity: MainActivity) {
                 val elapsed = activity.urlTest()
                 onMainDispatcher {
                     testing = false
+                    if (!state.connected || DnsSettings.local) return@onMainDispatcher
                     val text = activity.getString(if (DataStore.connectionTestURL.startsWith("https://")) R.string.connection_test_available else R.string.connection_test_available_http, elapsed)
                     // "Success:" in green; the handshake detail in detail color.
                     status = twoTone(text, ':', R.attr.statusConnectedColor, R.attr.statusDetailColor)
@@ -231,6 +249,7 @@ class BottomRoomState(private val activity: MainActivity) {
                 Logs.w(e.toString())
                 onMainDispatcher {
                     testing = false
+                    if (!state.connected || DnsSettings.local) return@onMainDispatcher
                     status = oneTone(activity.getText(R.string.connection_test_testing), R.attr.statusTestingColor)
                     activity.snackbar(activity.getString(R.string.connection_test_error, e.readableMessage)).show()
                 }
@@ -328,7 +347,8 @@ internal fun shownDockTop(bottom: Float, statsTop: Float, statsSlide: Float, orb
 
 @Composable
 private fun StatsBar(room: BottomRoomState, glass: GlassHost?, export: GlassExport?, nav: Dp, cradle: () -> Float, modifier: Modifier) {
-    val connected = room.state == BaseService.State.Connected && !DnsSettings.local
+    val mode by DnsSettings.modes.collectAsState(DnsSettings.mode)
+    val connected = room.state.connected && mode == DnsMode.PROFILE
     val inset = CAPSULE_INSET
     val check = stringResource(R.string.connection_check)
     val interaction = remember { MutableInteractionSource() }
@@ -389,8 +409,15 @@ private fun Orb(room: BottomRoomState, glass: GlassHost?, over: GlassExport?, sc
     val interaction = remember { MutableInteractionSource() }
     val press by interaction.pressSwell()
     val state = room.state
-    val enabled = state.canStop || state == BaseService.State.Stopped
-    val description = stringResource(if (state.canStop) R.string.stop else R.string.connect)
+    val protectingLocally by DnsSettings.protectionState.collectAsState()
+    val keepProtection by remember { DataStore.configurationStore.flow(DnsSettings.KEEP_PROTECTION) { DnsSettings.keepProtection } }.collectAsState(DnsSettings.keepProtection)
+    val enabled = state.canStop || (state == BaseService.State.Stopped && !protectingLocally)
+    val actionLabel = when {
+        !state.canStop || protectingLocally -> R.string.connect
+        keepProtection && !DnsSettings.local && DataStore.serviceMode == Key.MODE_VPN -> R.string.dns_protection_disconnect
+        else -> R.string.stop
+    }
+    val description = stringResource(actionLabel)
     // Hidden, it keeps its place but takes no action and no focus: nothing reaches a button that is not there.
     val shown = room.orbShown
     val plate = if (glass != null) {
@@ -426,7 +453,7 @@ private fun Orb(room: BottomRoomState, glass: GlassHost?, over: GlassExport?, sc
                     .clip(CircleShape),
             ) {
                 AndroidView(
-                    { OrbView(it).also { orb -> orb.show(room.state, false) }.also { room.orb = it } },
+                    { OrbView(it).also { orb -> orb.show(room.orbState, false) }.also { room.orb = it } },
                     Modifier.matchParentSize(),
                     update = { it.showing = room.orbShown },
                     onRelease = { if (room.orb === it) room.orb = null },

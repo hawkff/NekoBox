@@ -33,21 +33,23 @@ internal suspend fun scheduledDnsNetwork(): Network? {
     } else if (!DnsSettings.enabled) {
         return null
     }
-    return ownScheduledVpn()
+    return ownScheduledVpn(allowLocal = true)
 }
 
 /** The connected VPN of a profile, for a scheduled download. A local DNS mode's VPN sends traffic out directly. */
 internal suspend fun scheduledVpn(): Network? = if (DnsSettings.local) null else ownScheduledVpn()
 
 // A cold worker has no cached service state. Ask the running VPN without starting one, then pin this fetch to it.
-private suspend fun ownScheduledVpn(): Network? {
+private suspend fun ownScheduledVpn(allowLocal: Boolean = false): Network? {
     if (DataStore.serviceMode != Key.MODE_VPN) return null
     val connectivity = NekoBox.connectivity
     val vpn = connectivity.activeNetwork ?: return null
     val underlying = NekoBox.underlyingNetwork ?: return null
     if (!permitsListUpdate(connectivity.getNetworkCapabilities(vpn), connectivity.getNetworkCapabilities(underlying))) return null
     val service = NekoBoxConnection.startedServices().firstOrNull { it.className == VpnService::class.java.name } ?: return null
-    val connected = NekoBoxConnection.ask(app, service) { !it.revoked && it.state == BaseService.State.Connected.ordinal }
+    val connected = NekoBoxConnection.ask(app, service) {
+        !it.revoked && (allowLocal || it.runningProfileId > 0L) && it.state == BaseService.State.Connected.ordinal
+    }
     if (connected != true || !NetworkAutomation.ownVpnCarriesThisApp()) return null
     return vpn.takeIf { it == connectivity.activeNetwork && underlying == NekoBox.underlyingNetwork }
 }

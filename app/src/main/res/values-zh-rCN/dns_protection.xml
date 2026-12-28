@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="dns_protection_keep">断开连接后保持 DNS 和防火墙开启</string>
+    <string name="dns_protection_hint">断开与服务器的连接后，NekoBox 会切换到完整本地隧道，过滤 DNS 请求并应用防火墙规则。</string>
+    <string name="dns_protection_active">本地保护 · 流量直连</string>
+    <string name="dns_protection_stop">停止保护</string>
+    <string name="dns_protection_disconnect">断开与服务器的连接</string>
+    <string name="dns_protection_save_failed">无法保存本地保护设置。请重试。</string>
+</resources>

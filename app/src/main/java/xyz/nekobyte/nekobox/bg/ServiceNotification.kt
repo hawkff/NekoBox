@@ -25,6 +25,7 @@ import xyz.nekobyte.nekobox.aidl.SpeedDisplayData
 import xyz.nekobyte.nekobox.database.DataStore
 import xyz.nekobyte.nekobox.database.ProfileDatabase
 import xyz.nekobyte.nekobox.database.ProxyEntity
+import xyz.nekobyte.nekobox.dns.DnsSettings
 import xyz.nekobyte.nekobox.ktx.Logs
 import xyz.nekobyte.nekobox.ktx.app
 import xyz.nekobyte.nekobox.ktx.getColorAttr
@@ -212,18 +213,22 @@ class ServiceNotification(
         useBuilder {
             it.clearActions()
 
-            val closeAction = NotificationCompat.Action.Builder(
+            fun action(label: Int, action: String) = NotificationCompat.Action.Builder(
                 0,
-                app.getText(R.string.stop),
-                PendingIntent.getBroadcast(
-                    service,
-                    0,
-                    Intent(Action.CLOSE).setPackage(service.packageName),
-                    flags,
-                ),
+                app.getText(label),
+                PendingIntent.getBroadcast(service, 0, Intent(action).setPackage(service.packageName), flags),
             ).setShowsUserInterface(false).build()
-            it.addAction(closeAction)
-            if (service.data.dns.local) return@useBuilder
+
+            if (service.data.dns.local) {
+                if (DnsSettings.protectingLocally) {
+                    it.addAction(action(R.string.connect, ACTION_RESUME_PROFILE))
+                    it.addAction(action(R.string.dns_protection_stop, Action.CLOSE))
+                } else {
+                    it.addAction(action(R.string.stop, Action.CLOSE))
+                }
+                return@useBuilder
+            }
+            it.addAction(if (service is VpnService) action(R.string.dns_protection_disconnect, ACTION_DISCONNECT_SERVER) else action(R.string.stop, Action.CLOSE))
 
             val switchAction = NotificationCompat.Action.Builder(
                 0,

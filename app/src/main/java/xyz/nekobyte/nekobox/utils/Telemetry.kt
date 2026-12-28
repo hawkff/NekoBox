@@ -35,6 +35,7 @@ import xyz.nekobyte.nekobox.database.preference.PublicDatabase
 import xyz.nekobyte.nekobox.database.preference.RoomPreferenceDataStore
 import xyz.nekobyte.nekobox.dns.DnsMode
 import xyz.nekobyte.nekobox.dns.DnsSettings
+import xyz.nekobyte.nekobox.fmt.StandaloneDnsConfig
 import xyz.nekobyte.nekobox.fmt.v2ray.StandardV2RayBean
 import xyz.nekobyte.nekobox.group.ImportFormat
 import xyz.nekobyte.nekobox.group.ImportPreview
@@ -209,6 +210,8 @@ object Telemetry : OnPreferenceDataStoreChangeListener {
         val connectivity = app.getSystemService(ConnectivityManager::class.java)
         val network = connectivity.activeNetwork ?: return false
         if (connectivity.getNetworkCapabilities(network)?.hasTransport(NetworkCapabilities.TRANSPORT_VPN) != true) return false
+        // A cold UI process has no service callback yet. Both local tunnels have this dedicated address.
+        if (connectivity.getLinkProperties(network)?.linkAddresses?.any { it.address.hostAddress == StandaloneDnsConfig.CLIENT4 } != false) return false
         // The network callback can beat Room's invalidation from the service process.
         val mode = PublicDatabase.kvPairDao[DnsSettings.MODE]?.string
         (mode == null || mode == DnsMode.PROFILE.name) && network == connectivity.activeNetwork

@@ -409,9 +409,10 @@ open class ConfigurationFragment @JvmOverloads constructor(
 
     private fun syncProfileState() {
         val selectedProfile = selectedItem?.id ?: DataStore.selectedProxy
-        val currentProfile = if (DnsSettings.local) 0L else DataStore.currentProfile
+        val local = DnsSettings.local
+        val currentProfile = if (local) 0L else DataStore.currentProfile
         val serviceStarted = DataStore.serviceState.started
-        val connecting = DataStore.serviceState == BaseService.State.Connecting
+        val connecting = !local && DataStore.serviceState == BaseService.State.Connecting
         if (
             selectedProfileSnapshot == selectedProfile &&
             currentProfileSnapshot == currentProfile &&
@@ -449,7 +450,7 @@ open class ConfigurationFragment @JvmOverloads constructor(
      * Whether the service is connecting to [profileId] right now: it starts the selected profile, and names it
      * current once up. A picker's selection is its own choice, so a picker shows no connection.
      */
-    override fun isConnectingProfile(profileId: Long) = !select && !DnsSettings.local && connectingSnapshot && selectedProfileSnapshot == profileId
+    override fun isConnectingProfile(profileId: Long) = !select && connectingSnapshot && selectedProfileSnapshot == profileId
 
     /** The page of the tab on screen, once composed. */
     internal fun currentPage(): ProfilePage? = openTab()?.let { pages[it.id] }
@@ -580,7 +581,7 @@ open class ConfigurationFragment @JvmOverloads constructor(
     @Composable
     override fun Screen(bottomRoom: Dp) {
         val searching = search.query != null
-        val dnsMode by remember { DataStore.configurationStore.flow(DnsSettings.MODE) { DnsSettings.mode } }.collectAsState(DnsSettings.mode)
+        val dnsMode by DnsSettings.modes.collectAsState(DnsSettings.mode)
         val local = dnsMode != DnsMode.PROFILE && !select
         ScreenBackHandler(searching) { closeSearch() }
         val pager = rememberPagerState(tabs.indexOfFirst { it.id == openGroupId }.coerceAtLeast(0)) { tabs.size }
@@ -1617,10 +1618,11 @@ open class ConfigurationFragment @JvmOverloads constructor(
     // Selects the profile, and connects with [connect]; one that can't be the selected profile (Tailcat) is never written.
     private fun selectProfile(profileId: Long, connect: Boolean = false) {
         val profile = profileById(profileId) ?: return
-        if (DnsSettings.local) return snackbar(R.string.dns_mode_return).show()
+        if (DnsSettings.selectedMode != DnsMode.PROFILE) return snackbar(R.string.dns_mode_return).show()
         if (!profile.isSelectable()) return snackbar(R.string.tailcat_not_selectable).show()
+        val resume = DnsSettings.protectingLocally
         runOnDefaultDispatcher {
-            if (DataStore.serviceState.canStop && runningGroupSelectsAutomatically(profile.groupId)) {
+            if (DataStore.serviceState.canStop && !DnsSettings.local && runningGroupSelectsAutomatically(profile.groupId)) {
                 onMainDispatcher { if (isAdded) snackbar(R.string.auto_select_active).show() }
                 return@runOnDefaultDispatcher
             }
@@ -1638,15 +1640,16 @@ open class ConfigurationFragment @JvmOverloads constructor(
             val announced = listOf(profile.displayName(), profile.displayAddress()).filter { it.isNotBlank() }.distinct().joinToString(", ")
             if (update) onMainDispatcher { if (isAdded) selectedAnnouncement = getString(R.string.profile_selected, announced) }
 
-            if (connect && !DataStore.serviceState.started) {
-                if (update) ProfileManager.postUpdate(lastSelected, noTraffic = true)
+            if (update) ProfileManager.postUpdate(lastSelected, noTraffic = true)
+            if (resume) {
+                if (DataStore.serviceState.canStop) NekoBox.resumeSelectedProfile()
+            } else if (connect && !DataStore.serviceState.started) {
                 onMainDispatcher { (activity as? MainActivity)?.startConnecting() }
             } else if (update) {
-                ProfileManager.postUpdate(lastSelected, noTraffic = true)
                 if (DataStore.serviceState.canStop) reload.send()
             } else if (!connect && NekoBox.isTv) {
                 if (DataStore.serviceState.started) {
-                    NekoBox.stopService()
+                    NekoBox.toggleService()
                 } else {
                     NekoBox.startService()
                 }
