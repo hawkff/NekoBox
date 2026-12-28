@@ -532,11 +532,17 @@ private fun MenuButton(id: Long, icon: Int, description: Int, modifier: Modifier
 internal class EngineSummaryReader(private val lookup: (Long) -> String?) {
     private val busy = AtomicBoolean()
 
+    // A summary belongs to one running configuration. A late reply can serve the next open, never shift this one.
+    @Volatile
+    private var last: Pair<Long, String>? = null
+
     suspend fun read(id: Long): String? {
+        last?.let { if (it.first == id) return it.second }
         if (!busy.compareAndSet(false, true)) return null
         val reply = CompletableDeferred<String?>()
         Dispatchers.IO.asExecutor().execute {
             val summary = runCatching { lookup(id) }.getOrNull()
+            if (summary != null) last = id to summary
             busy.set(false)
             reply.complete(summary)
         }
@@ -548,11 +554,15 @@ internal class EngineSummaryReader(private val lookup: (Long) -> String?) {
 internal fun ProfileMenu(id: Long, open: Boolean, reader: EngineSummaryReader?, close: () -> Unit, content: @Composable () -> Unit) {
     // Resolve only the opened menu, before laying out its actions so Remove never shifts under a finger.
     var summary by remember(id, reader) { mutableStateOf<String?>(null) }
-    if (open && reader != null && summary == null) {
-        LaunchedEffect(id, reader) {
-            summary = reader.read(id).orEmpty()
+    if (open && reader != null) {
+        var loaded by remember(id, reader) { mutableStateOf(false) }
+        if (!loaded) {
+            LaunchedEffect(id, reader) {
+                summary = reader.read(id)
+                loaded = true
+            }
+            return
         }
-        return
     }
     DropdownMenu(open, close) {
         summary?.takeIf { it.isNotBlank() }?.let {

@@ -64,6 +64,36 @@ class ProfileMenuTest {
     }
 
     @Test
+    fun aLateSummaryWaitsForTheNextOpenAndDoesNotNeedAnotherLookup() {
+        val open = mutableStateOf(true)
+        val release = CountDownLatch(1)
+        val returned = CountDownLatch(1)
+        val calls = CopyOnWriteArrayList<Long>()
+        val reader = EngineSummaryReader { id ->
+            calls.add(id)
+            release.await(10, TimeUnit.SECONDS)
+            returned.countDown()
+            "slow"
+        }
+        try {
+            compose.setContent {
+                ProfileMenu(7L, open.value, reader, {}) { Text("Edit") }
+            }
+            await("Edit")
+            assertEquals(1L, returned.count)
+        } finally {
+            release.countDown()
+        }
+        compose.waitUntil(5_000) { returned.count == 0L }
+        compose.onNodeWithText(label("slow")).assertDoesNotExist()
+        compose.runOnIdle { open.value = false }
+        compose.waitForIdle()
+        compose.runOnIdle { open.value = true }
+        await(label("slow"))
+        assertEquals(listOf(7L), calls)
+    }
+
+    @Test
     fun onlyTheOpenMenuReadsItsPathAndDropsItOnRestartAndDisconnect() {
         val open = mutableStateOf(false)
         val calls = CopyOnWriteArrayList<Long>()
