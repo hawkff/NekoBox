@@ -73,7 +73,15 @@ class ProbeFailure(message: String, val timedOut: Boolean, val duringVpnChange: 
 /** A connection test timed out on a WireGuard or AmneziaWG server that completed no handshake. */
 class NoHandshakeException(timeoutMs: Int, cause: Throwable) : ConnectionTestFailure("no_handshake", app.getString(R.string.connection_test_no_handshake, timeoutMs), cause)
 
-internal fun ProxyEntity.canCheckProfile() = canBuild() && isSelectable() && configBean?.type != 0 && requireBean().customConfigJson.isNullOrBlank()
+private val unsupportedCheckTypes = setOf("direct", "block", "selector", "urltest", "auto-selector")
+
+internal fun ProxyEntity.canCheckProfile(): Boolean {
+    if (!canBuild() || !isSelectable() || !requireBean().customConfigJson.isNullOrBlank()) return false
+    val bean = configBean ?: return true
+    if (bean.type != 1) return false
+    val type = runCatching { JsonParser.parseString(bean.config).asJsonObject.get("type").asString }.getOrNull()
+    return !type.isNullOrBlank() && type !in unsupportedCheckTypes
+}
 
 // A full config's tag is only a display name. Require a verified, single entry to the profile's actual path.
 internal fun ConfigBuildResult.profileCheckTag(id: Long): String? {
@@ -83,7 +91,7 @@ internal fun ConfigBuildResult.profileCheckTag(id: Long): String? {
     // A custom URL-test hop can issue requests of its own as soon as the core starts.
     for (entry in JsonParser.parseString(config).asJsonObject.getAsJsonArray("outbounds")) {
         val hop = entry.asJsonObject
-        if (hop["tag"].asString in path.tags && hop["type"].asString in setOf("direct", "block", "selector", "urltest", "auto-selector")) return null
+        if (hop["tag"].asString in path.tags && hop["type"].asString in unsupportedCheckTypes) return null
     }
     return tag
 }

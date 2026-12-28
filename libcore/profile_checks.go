@@ -217,7 +217,6 @@ func runProfileCheck(ctx context.Context, client *http.Client, speed bool) *Prof
 	defer client.CloseIdleConnections()
 	client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
 	if speed {
-		client.Timeout = 20 * time.Second
 		return &ProfileCheckResult{
 			DownloadMbps: profileTransfer(ctx, client, false),
 			UploadMbps:   profileTransfer(ctx, client, true),
@@ -279,6 +278,9 @@ func profileTransfer(ctx context.Context, client *http.Client, upload bool) floa
 	if ctx.Err() != nil {
 		return 0
 	}
+	// Keep the same deadline through the write callback, even if response headers arrive first.
+	ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
+	defer cancel()
 	method, link := http.MethodGet, profileSpeedURL+"/__down?bytes="+strconv.Itoa(profileDownloadBytes)
 	var body io.Reader
 	var sent chan bool
@@ -314,7 +316,7 @@ func profileTransfer(ctx context.Context, client *http.Client, upload bool) floa
 			if !ok {
 				return 0
 			}
-		default:
+		case <-ctx.Done():
 			return 0
 		}
 		bytes = profileUploadBytes

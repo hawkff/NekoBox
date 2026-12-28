@@ -85,6 +85,11 @@ class ProfileChecksTest {
         )
         val config = ConfigBuilderTestEnv.io { ProfileTestResult(profile).prepareUrlTest() }
         assertNull(config.profileCheckTag(profile.id))
+        assertFalse(profile.canCheckProfile())
+        for (type in listOf("selector", "auto-selector", "direct", "block", "socks")) {
+            profile.configBean!!.config = """{"type":"$type"}"""
+            assertEquals(type, type == "socks", profile.canCheckProfile())
+        }
     }
 
     @Test

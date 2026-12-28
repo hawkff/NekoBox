@@ -11,6 +11,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/miekg/dns"
@@ -243,6 +244,8 @@ func TestProfileCheckSpeedRequiresCompleteTransfers(t *testing.T) {
 						t.Fatalf("upload: %d bytes, %v", n, err)
 					}
 					httptrace.ContextClientTrace(req.Context()).WroteRequest(httptrace.WroteRequestInfo{})
+				} else {
+					httptrace.ContextClientTrace(req.Context()).WroteRequest(httptrace.WroteRequestInfo{Err: io.ErrShortWrite})
 				}
 				return profileReply(200, ""), nil
 			default:
@@ -255,6 +258,31 @@ func TestProfileCheckSpeedRequiresCompleteTransfers(t *testing.T) {
 			t.Fatalf("complete %t: %d downloads, %d uploads, %+v", complete, downloads, uploads, got)
 		}
 	}
+}
+
+func TestProfileCheckWaitsForUploadAfterEarlyResponse(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		for _, complete := range []bool{true, false} {
+			client := &http.Client{Transport: profileFixture(func(req *http.Request) (*http.Response, error) {
+				defer req.Body.Close()
+				if complete {
+					if n, err := io.Copy(io.Discard, req.Body); err != nil || n != profileUploadBytes {
+						t.Fatal("incomplete upload")
+					}
+					trace := httptrace.ContextClientTrace(req.Context())
+					time.AfterFunc(time.Millisecond, func() { trace.WroteRequest(httptrace.WroteRequestInfo{}) })
+				}
+				return profileReply(200, ""), nil
+			})}
+			start := time.Now()
+			if got := profileTransfer(t.Context(), client, true); (got > 0) != complete {
+				t.Fatalf("complete %t: got %f Mbps", complete, got)
+			}
+			if !complete && time.Since(start) != 20*time.Second {
+				t.Fatal("missing write callback did not honor the transfer deadline")
+			}
+		}
+	})
 }
 
 func TestProfileCheckCancellationStopsRemainingRequests(t *testing.T) {
