@@ -18,6 +18,7 @@
 - [Disclaimer](#disclaimer)
 - [Download](#download)
 - [Protocols](#protocols)
+  - [Proxy engine](#proxy-engine)
   - [Tailscale](#tailscale)
   - [Nebula](#nebula)
   - [Tailcat](#tailcat)
@@ -56,7 +57,9 @@ Once installed, the app checks GitHub for a newer release once a day, through th
 | WireGuard | WireGuard, AmneziaWG, Tailscale |
 | Your own computer | Tailcat, for the apps you pick |
 | Bundled clients | NaïveProxy, Mieru |
-| Custom | A sing-box outbound or a complete sing-box configuration, in a Custom Config profile |
+| VPN clients | OpenVPN, OpenConnect, IKEv2 and SSTP |
+| HTTP tunnels | TrustTunnel, MASQUE CONNECT-IP and WARP MASQUE |
+| Custom | sing-box configs, outbounds and endpoints, or an Xray outbound |
 
 The profile editors offer these transport and security options:
 
@@ -73,6 +76,112 @@ The profile editors offer these transport and security options:
 The V2Ray transports are TCP, mKCP, WebSocket, HTTP/2, QUIC, gRPC, HTTPUpgrade and XHTTP. ECH is Encrypted Client Hello. Hysteria 2 obfuscation uses Salamander or Gecko.
 
 NekoBox discontinued support for Hysteria 1. It keeps your saved Hysteria 1 profiles, including those from subscriptions, so you can export them.
+
+### Proxy engine
+
+Choose **Settings > Connection > Proxy engine**. If you are connected, tap
+**Apply** to rebuild the running configuration.
+
+- **sing-box** is the default.
+- **Automatic** picks Xray for compatible Vision, REALITY, VLESS Encryption,
+  XHTTP and gRPC profiles. It uses sing-box otherwise.
+- **Prefer Xray** picks Xray for compatible VLESS, VMess and Trojan profiles.
+  It keeps unsupported settings on sing-box.
+- **Xray only** refuses incompatible settings for those three protocols.
+  Other protocols, including WireGuard and OpenVPN, still use sing-box.
+
+In the profile editor, choose **Proxy engine** to override the app setting
+for one profile, including a hop in a chain. **Use app setting** removes
+the override. The choice survives a subscription update. Shared links
+carry the server settings, not your engine preference.
+
+Open a profile's menu while connected to see the engine in the running
+configuration and the reason for any fallback. A connection failure never
+triggers a retry on another engine. Sing-box handles the Android VPN, DNS,
+firewall, kill switch and routing with every choice.
+
+Xray supports native TCP, WebSocket, HTTPUpgrade, gRPC and XHTTP, including
+HTTP/3. Custom gRPC paths, authority and multi mode require Xray. Legacy
+standalone QUIC, sing-box multiplexing, packetaddr, legacy VMess and custom
+JSON overrides require sing-box. Some profiles, including mKCP, can use the
+Xray protocol over a sing-box transport. **Xray only** rejects that
+combination in a standard profile.
+
+Xray blocks UDP port 443 with the standard Vision flow. If your provider
+uses `xtls-rprx-vision-udp443`, select that flow in the profile editor or
+import the link again. Older versions dropped the suffix on import.
+
+### Client profiles and Xray JSON
+
+On Home, tap **+ > Manual settings > Custom config > Start from an example**.
+Choose a protocol and replace the example server and credentials. Use the
+JSON editor, not an OpenVPN `.ovpn` file. Keep certificates and keys inline.
+
+- OpenVPN requires a CA certificate or a pinned peer fingerprint. OpenConnect
+  supports Fortinet, F5 and Pulse. Other modes can request host scans or
+  device information and are unavailable.
+- IKEv2 and SSTP use a username and password. SSTP requires verified TLS.
+- TrustTunnel uses HTTP/2 or HTTP/3. Standard MASQUE CONNECT-IP requires
+  HTTP/3. WARP MASQUE needs an existing registration, including the tunnel
+  addresses and keys. These examples do not register an account.
+
+VPN endpoints run inside NekoBox. Use them alone or as the first hop in a
+chain. They cannot install routes on Android or accept incoming connections.
+
+**Xray outbound JSON** takes one VLESS, VMess or Trojan outbound. This
+profile uses Xray even when the default is sing-box. Paste the outbound
+itself or an `outbounds` array with one entry inside a JSON object. The
+editor rejects unsupported settings, including separate DNS, routing and
+inbound sections. XDRIVE requires encrypted VLESS and a dedicated Google
+Drive folder or HTTPS S3 location. Its credentials travel with the profile,
+so keep exports private.
+
+Use `settings.multiplex` in a VLESS or VMess outbound for native Xray
+multiplexing. Set `maxInnerConns` for TCP or `xudpMaxInnerConns` for UDP.
+Vision only accepts an XUDP pool. `xudpProxyUDP443` accepts `reject`,
+`allow` or `skip`. `skip` sends UDP/443 through the proxy without pooling.
+XDRIVE requires pooling. The older `mux.enabled: true` format is rejected.
+
+### XHTTP and FinalMask
+
+For native HTTP/3, use `network: "xhttp"`, TLS and `alpn: ["h3"]`. The
+importer also accepts `alpn: "h3"`. Leave the TLS fingerprint unset.
+A list containing only `h2` requires sing-box because Xray can still
+negotiate HTTP/1.1.
+
+To download through a different endpoint, set `downloadSettings` in
+`xhttpSettings` or its `extra` object. Give the download its own `address`,
+`port`, `network: "xhttp"` and security settings. Both endpoints must use
+verified TLS or REALITY. Either can use HTTP/3 with TLS. Use `packet-up`,
+`stream-up` or `auto`. The two endpoints must reach the same XHTTP session.
+They follow the same proxy chain and use the app's DNS rules.
+
+Each endpoint accepts one matching FinalMask:
+
+- TCP: `fragment` or a fixed `header-custom` exchange. Vision accepts
+  fragmentation only.
+- HTTP/3: `salamander` or `header-custom` in prefix mode. Salamander
+  requires a password of 4 to 128 printable ASCII characters. For Gecko,
+  add `packetSize` to the Salamander settings. Use an integer or a range
+  from 512 to 1400, such as `1200` or `"512-1200"`.
+
+Set one fixed header per direction. Use printable ASCII (`str`), pairs of
+hex digits (`hex`) or standard padded Base64 (`base64`). Each header must
+decode to 1 to 64 bytes. Match the peer's settings. Use an Xray JSON
+outbound for these headers. NekoBox rejects scripts, hooks, file paths and
+socket overrides.
+
+Fragmentation allows up to 4,096 parts and five seconds of total delay per
+write. If you omit `maxSplit` or set it to zero, NekoBox checks the write
+size before sending the first part.
+
+Some Xray Trojan servers reject a valid request if the first read contains
+only part of the authentication line. This can cause an early EOF on XHTTP.
+The fix belongs on the server. NekoBox does not retry the connection.
+
+Native XHTTP accepts custom session IDs, padding, headers and XMUX.
+Leave `cMaxReuseTimes` unset or zero. Header and cookie uploads default
+to 6 KiB per POST, with limits of 48 KiB and 128 chunks per POST.
 
 ### Encrypted Client Hello
 
@@ -285,6 +394,25 @@ A domain or app rule can also send matching DNS queries through the rule's proxy
 
 A Proxy Chain profile connects through several profiles in order. Add exit proxy, in the ⋮ menu on Home, builds a chain from the selected profile to an exit profile you pick, then selects it and reconnects. In a group, Automatic selection uses the member with the lowest test latency and switches if that member fails or a faster one recovers.
 
+### Automatic selection
+
+Edit a saved group under **Groups > More options**. Turn on **Use selector**
+and **Automatic selection**. The first group with responding servers wins.
+Under **Backup groups**, choose which groups to try next, in order.
+
+**Allowed server countries** uses the offline GeoIP database to check fixed
+server addresses, not exit locations. A filter excludes hostnames, chains,
+custom configurations and unknown locations. If nothing qualifies, NekoBox
+refuses to start rather than ignoring the filter.
+
+**Balance connections** spreads new connections across responding servers
+in the highest-priority available group. Existing connections stay on their
+original server. Sites that see your IP change may sign you out.
+
+Backups with advanced group settings use version 5. Native Xray profiles,
+engine overrides, custom gRPC settings and the **Xray only** default
+require version 6. Older apps refuse backups they cannot read safely.
+
 ### Routing profiles
 
 A routing profile saves your routing rules, DNS settings and split tunneling settings under one name. Manage them in Routing > Routing profiles. Each profile says whether switching to it restores only its rules or also its DNS, split tunneling and routing options; the app asks before replacing your settings. You can export a profile to a file, or to the clipboard as an `sn://routing/` link that carries the export JSON in Base64.
@@ -317,6 +445,14 @@ Share connection, in the ⋮ menu on Home, lets other devices use your connectio
 The ⋮ menu on Home tests profiles by URL test, TCP ping or ICMP ping. A URL test checks that the server reaches the internet. Under Tools > Network, the connection check shows what your connection reveals: its public addresses, the DNS servers that resolve your lookups, where IPv6 and UDP leave, and whether the address is on public VPN, datacenter or Tor lists. NAT behavior tests how your NAT maps and filters UDP, using a STUN server.
 
 On the Backup screen, in the drawer, you can save profiles, routing rules and settings to a file or to WebDAV, and restore them. Backups contain your server credentials, so they are encrypted with a password you enter each time, unless you choose Export unencrypted. A forgotten password cannot be recovered. Automatic backups, off by default, put an encrypted backup into a folder you choose after changes and keep the newest ones.
+
+On a profile's menu, **Speed test** measures download and upload through
+that profile. It uses 4 MiB down and 1 MiB up, plus network overhead. Setup
+time counts toward the result. **Check services** shows the exit country
+reported by Cloudflare and the responses from Google, GitHub and OpenAI.
+Both checks use Cloudflare DNS over HTTPS through the selected profile.
+Each service sees the exit IP. A response does not prove that a specific
+account or title is available.
 
 ## Home screen
 
