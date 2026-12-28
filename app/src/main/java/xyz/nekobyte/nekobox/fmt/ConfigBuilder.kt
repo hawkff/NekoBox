@@ -207,7 +207,7 @@ private val UNFRAGMENTED_TLS_TYPES = setOf("hysteria", "hysteria2", "tuic", "jui
 private val coreOutboundTypes = setOf(
     "direct", "block", "selector", "urltest", "socks", "http", "shadowsocks", "shadowsocksr",
     "vmess", "trojan", "tor", "ssh", "shadowtls", "vless", "anytls", "snell",
-    "tuic", "hysteria2", "juicity", "wireguard", "amneziawg",
+    "tuic", "hysteria2", "juicity", "wireguard", "amneziawg", "trusttunnel",
 )
 
 /**

@@ -1,11 +1,13 @@
 package xyz.nekobyte.nekobox.fmt
 
 import android.app.Application
+import android.content.ComponentName
 import android.content.Context
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
 import org.robolectric.RuntimeEnvironment
+import org.robolectric.Shadows.shadowOf
 import xyz.nekobyte.nekobox.IPv6Mode
 import xyz.nekobyte.nekobox.Key
 import xyz.nekobyte.nekobox.NekoBox
@@ -19,6 +21,9 @@ internal object ConfigBuilderTestEnv {
     private var installed = false
 
     fun reset(dnsHosts: String = "") {
+        // Draining the main looper for notices must not bind Room to Robolectric's null service.
+        val app = RuntimeEnvironment.getApplication()
+        shadowOf(app).declareComponentUnbindable(ComponentName(app, "androidx.room.MultiInstanceInvalidationService"))
         installApplication()
         runBlocking {
             withContext(Dispatchers.IO) {
