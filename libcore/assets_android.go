@@ -3,12 +3,12 @@
 package libcore
 
 import (
+	"bufio"
 	"fmt"
 	"io"
 	"log"
 	"os"
 	"path/filepath"
-	"strconv"
 
 	"github.com/sagernet/gomobile/asset"
 	"github.com/sagernet/sing-box/option"
@@ -23,7 +23,7 @@ func bundledAdRules() ([]option.HeadlessRule, error) {
 	}
 	defer os.RemoveAll(dir)
 	path := filepath.Join(dir, geositeDat)
-	if err = extractArchive(apkAssetPrefixSingBox+geositeDat+".xz", path, Unxz); err != nil {
+	if err = extractArchive(apkAssetPrefixSingBox+geositeDat+".xz", path); err != nil {
 		return nil, err
 	}
 	g := new(geosite)
@@ -53,54 +53,13 @@ func extractAssetName(name string, useOfficialAssets bool) error {
 	if name == geoipDat {
 		version = geoipVersion
 	}
-	dir := externalAssetsPath
-	dstName := dir + name
-
 	b, err := readAsset(apkAssetPrefixSingBox + version)
 	if err != nil {
 		return fmt.Errorf("read version in assets: %v", err)
 	}
-	assetVersion := string(b)
-
-	var doExtract bool
-
-	if _, err := os.Stat(dstName); err != nil {
-		// assetFileMissing
-		doExtract = true
-	} else if useOfficialAssets {
-		// official source upgrade
-		b, err := os.ReadFile(dir + version)
-		if err != nil {
-			// versionFileMissing
-			doExtract = true
-		} else {
-			localVersion := string(b)
-			if localVersion == "Custom" {
-				doExtract = false
-			} else {
-				av, err := strconv.ParseUint(assetVersion, 10, 64)
-				if err != nil {
-					doExtract = assetVersion != localVersion
-				} else {
-					lv, err := strconv.ParseUint(localVersion, 10, 64)
-					doExtract = err != nil || av > lv
-				}
-			}
-		}
-	} else {
-		//unofficial sources are not upgraded
-	}
-
-	if !doExtract {
-		return nil
-	}
-
-	if err := extractArchive(apkAssetPrefixSingBox+name+".xz", dstName, Unxz); err != nil {
-		return err
-	}
-	// Record the version only once the asset is in place, so a failed
-	// extraction is retried on the next start instead of being masked.
-	return os.WriteFile(dir+version, []byte(assetVersion), 0o644)
+	return installBundledAsset(externalAssetsPath+name, externalAssetsPath+version, string(b), useOfficialAssets, func(path string) error {
+		return extractArchive(apkAssetPrefixSingBox+name+".xz", path)
+	})
 }
 
 func readAsset(name string) ([]byte, error) {
@@ -112,34 +71,20 @@ func readAsset(name string) ([]byte, error) {
 	return io.ReadAll(f)
 }
 
-// extractArchive copies an APK asset to a temp file next to dst and unpacks it
-// with unpack, which is responsible for replacing dst atomically.
-func extractArchive(assetName, dst string, unpack func(archive, dst string) error) error {
-	tmp := dst + filepath.Ext(assetName)
-	defer os.Remove(tmp)
-	if err := extractAsset(assetName, tmp); err != nil {
-		return err
-	}
-	return unpack(tmp, dst)
-}
-
-func extractAsset(name, path string) error {
+// Both callers supply a private staging path, never the installed database.
+func extractArchive(name, path string) error {
 	i, err := asset.Open(name)
 	if err != nil {
 		return err
 	}
 	defer i.Close()
-	o, err := os.Create(path)
+	o, err := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
 	if err != nil {
 		return err
 	}
-	_, err = io.Copy(o, i)
+	err = unpackXZ(o, bufio.NewReader(i))
 	if closeErr := o.Close(); err == nil {
 		err = closeErr
 	}
-	if err != nil {
-		return err
-	}
-	log.Println("Extract >>", path)
-	return nil
+	return err
 }

@@ -265,9 +265,9 @@ class AssetsActivity : ThemedActivity() {
 
                     // Copy into a temp file first, then atomically replace the
                     // target so a failed copy can't leave a partial/corrupt .db.
-                    val tmpFile = File(outFile.parentFile, "$fileName.tmp")
-                    require(tmpFile.canonicalPath.startsWith(baseCanonical)) { "unsafe path" }
+                    val tmpFile = File.createTempFile("rule-set-", ".tmp", outFile.parentFile)
                     try {
+                        require(tmpFile.canonicalPath.startsWith(baseCanonical)) { "unsafe path" }
                         contentResolver.openInputStream(file)?.use(tmpFile.outputStream())
                             ?: error("Unable to open the selected file")
 
