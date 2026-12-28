@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="selection_after_save">Сохраните группу и откройте её снова, чтобы добавить резервные группы, выбрать страны серверов или включить балансировку.</string>
+    <string name="selection_backups">Резервные группы</string>
+    <string name="selection_backups_sum">Сначала проверяется эта группа. Если ни один сервер не отвечает, резервные группы проверяются по порядку.</string>
+    <string name="selection_no_groups">Создайте ещё одну группу, чтобы использовать её как резервную.</string>
+    <string name="selection_missing">Группа не найдена</string>
+    <string name="selection_add_group">Добавить резервную группу</string>
+    <string name="selection_move_up">Переместить «%s» выше</string>
+    <string name="selection_remove">Убрать «%s» из резервных групп</string>
+    <string name="selection_countries">Разрешённые страны серверов</string>
+    <string name="selection_any_country">Все страны, включая неизвестные местоположения</string>
+    <string name="selection_add_country">Добавить страну</string>
+    <string name="selection_countries_sum">Во всех группах, включая резервные, подходят только серверы с заданным IP в выбранных странах. Локальная база GeoIP определяет страну сервера, а не выхода. Доменные имена, неизвестные местоположения, цепочки и свои конфигурации исключены.</string>
+    <string name="selection_balance">Балансировка соединений</string>
+    <string name="selection_balance_warning">У новых соединений могут быть разные выходные IP-адреса. На некоторых сайтах придётся войти заново.</string>
+    <string name="selection_balanced_sum">Новые соединения распределяются между доступными серверами первой рабочей группы. Ручной выбор отключён.</string>
+    <string name="selection_no_servers">Нет подходящих серверов. Проверьте разрешённые страны и резервные группы в настройках группы.</string>
+    <string name="selection_custom_config">Своя конфигурация может обойти фильтр стран серверов. Удалите её или отключите фильтр.</string>
+</resources>

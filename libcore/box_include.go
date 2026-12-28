@@ -41,6 +41,7 @@ import (
 	"github.com/sagernet/sing-box/protocol/vmess"
 	"github.com/sagernet/sing-box/protocol/wireguard"
 
+	"libcore/protocol/autoselect"
 	"libcore/protocol/ikev2"
 	"libcore/protocol/juicity"
 	"libcore/protocol/masque"
@@ -79,6 +80,7 @@ func nekoboxAndroidOutboundRegistry() *outbound.Registry {
 
 	group.RegisterSelector(registry)
 	group.RegisterURLTest(registry)
+	autoselect.RegisterOutbound(registry)
 
 	socks.RegisterOutbound(registry)
 	http.RegisterOutbound(registry)

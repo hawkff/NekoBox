@@ -259,7 +259,7 @@ internal class AppApi(
             DataStore.approvePluginSigner(identity)
             JSONObject().put("approved", true)
         }
-        command("backup.export", "Export the existing version-2 backup format, without local API credentials", "includeSecrets") {
+        command("backup.export", "Export a backup without local API credentials", "includeSecrets") {
             it.secrets()
             backupDocument(profiles = true, rules = true, settings = true)
         }
@@ -928,7 +928,7 @@ internal class AppApi(
     // A version restore reads, as restore checks it: an Int, so 4294967298 is not 2 truncated.
     private fun requireBackupVersion(content: JSONObject) {
         requireApi(!BackupEnvelope.isEnvelope(content), "Encrypted backup: restore it in the app")
-        requireApi(content.opt("version").let { it is Int && BackupFormatV2.readable(it) }, "Only version-2 and version-3 backups are supported")
+        requireApi(content.opt("version").let { it is Int && BackupFormatV2.readable(it) }, "Only backup versions 2, 3 and 5 are supported")
     }
 
     private inline fun <T> webdavCall(block: () -> T): T = try {

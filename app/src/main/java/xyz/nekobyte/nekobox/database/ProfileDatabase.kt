@@ -15,7 +15,7 @@ import xyz.nekobyte.nekobox.fmt.KryoConverters
 
 @Database(
     entities = [ProxyGroup::class, ProxyEntity::class, RuleEntity::class],
-    version = 18,
+    version = 19,
     autoMigrations = [
         AutoMigration(from = 3, to = 4),
         AutoMigration(from = 4, to = 5),
@@ -37,6 +37,8 @@ import xyz.nekobyte.nekobox.fmt.KryoConverters
         AutoMigration(from = 16, to = 17),
         // v18: additive proxy_entities.tailcatBean column (nullable BLOB).
         AutoMigration(from = 17, to = 18),
+        // v19: optional automatic selection policy, stored with its group.
+        AutoMigration(from = 18, to = 19),
     ],
 )
 @TypeConverters(KryoConverters::class)

@@ -28,9 +28,12 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
@@ -60,6 +63,7 @@ import xyz.nekobyte.nekobox.database.ProfileDatabase
 import xyz.nekobyte.nekobox.database.ProfileManager
 import xyz.nekobyte.nekobox.database.ProxyGroup
 import xyz.nekobyte.nekobox.database.SubscriptionBean
+import xyz.nekobyte.nekobox.fmt.SelectionPolicy
 import xyz.nekobyte.nekobox.fmt.internal.chainHopRefusal
 import xyz.nekobyte.nekobox.group.GroupUpdater
 import xyz.nekobyte.nekobox.group.SubscriptionFormat
@@ -73,6 +77,8 @@ import xyz.nekobyte.nekobox.ktx.readableMessage
 import xyz.nekobyte.nekobox.ktx.runOnDefaultDispatcher
 import xyz.nekobyte.nekobox.ktx.showAllowingStateLoss
 import xyz.nekobyte.nekobox.ui.compose.BarButton
+import xyz.nekobyte.nekobox.ui.compose.ChoiceDialog
+import xyz.nekobyte.nekobox.ui.compose.ChoiceRow
 import xyz.nekobyte.nekobox.ui.compose.DETAILS_IN
 import xyz.nekobyte.nekobox.ui.compose.DETAILS_OUT
 import xyz.nekobyte.nekobox.ui.compose.EditorChips
@@ -85,6 +91,8 @@ import xyz.nekobyte.nekobox.ui.compose.EditorSwitch
 import xyz.nekobyte.nekobox.ui.compose.HighlightCard
 import xyz.nekobyte.nekobox.ui.compose.MoreOptions
 import xyz.nekobyte.nekobox.ui.compose.NekoTheme
+import java.text.Collator
+import java.util.Locale
 import java.util.UUID
 
 /**
@@ -93,12 +101,14 @@ import java.util.UUID
  * valid minutes typed or picked, which are stored while automatic updates are off.
  */
 @Parcelize
-data class GroupDraft(
+internal data class GroupDraft(
     val name: String,
     val type: Int,
     val order: Int,
     val isSelector: Boolean,
     val autoSelect: Boolean,
+    val policy: SelectionPolicy = SelectionPolicy(),
+    val generation: String? = null,
     val frontProxy: Long,
     val landingProxy: Long,
     val link: String,
@@ -148,7 +158,9 @@ data class GroupDraft(
             if (now != was && now != mine) conflict = true
             return mine
         }
-        val selection = take { isSelector to (isSelector && autoSelect) }
+        // Even an identical group ID can name a different group after a restore.
+        if (stored.generation != original.generation) return null
+        val selection = take { Triple(isSelector, isSelector && autoSelect, policy) }
         val schedule = take { interval to validInterval }
         val merged = GroupDraft(
             name = take { name },
@@ -157,6 +169,8 @@ data class GroupDraft(
             // One setting: automatic selection counts only while the selector is on.
             isSelector = selection.first,
             autoSelect = selection.second,
+            policy = selection.third,
+            generation = stored.generation,
             frontProxy = take { frontProxy },
             landingProxy = take { landingProxy },
             link = take { link },
@@ -193,6 +207,7 @@ data class GroupDraft(
         isSelector = draft.isSelector
         // The switch is only disabled, not cleared, when the selector is turned off.
         autoSelect = draft.isSelector && draft.autoSelect
+        selectionPolicy = draft.policy.encoded(draft.generation)
         frontProxy = draft.frontProxy
         landingProxy = draft.landingProxy
         if (!draft.subscription) return@apply
@@ -234,6 +249,8 @@ data class GroupDraft(
                 order = group.order,
                 isSelector = group.isSelector,
                 autoSelect = group.autoSelect,
+                policy = SelectionPolicy.stored(group) ?: SelectionPolicy(),
+                generation = SelectionPolicy.generation(group),
                 frontProxy = group.frontProxy.takeIf { it >= 0 } ?: -1L,
                 landingProxy = group.landingProxy.takeIf { it >= 0 } ?: -1L,
                 link = subscription.link.orEmpty(),
@@ -529,11 +546,88 @@ class GroupSettingsActivity : ThemedActivity() {
             // Turning the selector off clears automatic selection, so the disabled switch shows what will be saved.
             EditorSwitch(stringResource(R.string.use_selector), draft.isSelector, { on -> edit { copy(isSelector = on, autoSelect = autoSelect && on) } })
             EditorSwitch(stringResource(R.string.auto_select), draft.autoSelect, { on -> edit { copy(autoSelect = on) } }, enabled = draft.isSelector)
-            EditorNote(stringResource(R.string.auto_select_sum))
+            EditorNote(stringResource(if (draft.autoSelect && draft.policy.balance) R.string.selection_balanced_sum else R.string.auto_select_sum))
+            AnimatedVisibility(draft.isSelector && draft.autoSelect, enter = DETAILS_IN, exit = DETAILS_OUT) {
+                if (editingId == 0L) EditorNote(stringResource(R.string.selection_after_save)) else Column { AutomaticOptions(draft.policy) }
+            }
             Chain(R.string.group_editor_first, draft.frontProxy, front = true)
             Chain(R.string.group_editor_last, draft.landingProxy, front = false)
             AnimatedVisibility(draft.subscription, enter = DETAILS_IN, exit = DETAILS_OUT) { Column { SubscriptionDetails(draft) } }
         }
+    }
+
+    @Composable
+    private fun AutomaticOptions(policy: SelectionPolicy) {
+        fun change(updated: SelectionPolicy) = edit { copy(policy = updated) }
+        val groups by produceState<Map<Long, ChoiceRow>?>(null) {
+            value = withContext(Dispatchers.IO) {
+                val counts = ProfileDatabase.proxyDao.countsByGroup()
+                ProfileDatabase.groupDao.allGroups().filter { it.id != editingId && SelectionPolicy.eligible(it) }.associate { group ->
+                    val count = counts[group.id]?.toInt() ?: 0
+                    group.id to ChoiceRow(group.displayName(), resources.getQuantityString(R.plurals.group_profiles, count, count))
+                }
+            }
+        }
+        EditorSection(stringResource(R.string.selection_backups))
+        EditorNote(stringResource(R.string.selection_backups_sum))
+        groups?.let { choices ->
+            val backups = policy.backups
+            backups.forEachIndexed { index, id ->
+                val name = choices[id]?.name ?: stringResource(R.string.selection_missing)
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Text("${index + 1}. $name", Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge)
+                    if (index > 0) {
+                        IconButton({ change(policy.copy(backups = backups.toMutableList().apply { add(index - 1, removeAt(index)) })) }) {
+                            Icon(painterResource(R.drawable.ic_expand_more), stringResource(R.string.selection_move_up, name), Modifier.rotate(180f))
+                        }
+                    }
+                    IconButton({ change(policy.copy(backups = backups - id)) }) {
+                        Icon(painterResource(R.drawable.ic_close), stringResource(R.string.selection_remove, name))
+                    }
+                }
+            }
+            val available = choices.filterKeys { it !in backups }.toList()
+            var picking by rememberSaveable { mutableStateOf(false) }
+            if (available.isNotEmpty()) {
+                val title = stringResource(R.string.selection_add_group)
+                TextButton({ picking = true }) { Text(title) }
+                if (picking) {
+                    ChoiceDialog(title, available.map { it.second }, -1, { picking = false }) { index ->
+                        change(policy.copy(backups = backups + available[index].first))
+                    }
+                }
+            } else if (backups.isEmpty()) {
+                EditorNote(stringResource(R.string.selection_no_groups))
+            }
+        }
+
+        EditorSection(stringResource(R.string.selection_countries))
+        val locale = LocalConfiguration.current.locales[0]
+        fun label(code: String) = "${Locale.Builder().setRegion(code).build().getDisplayCountry(locale)} ($code)"
+        val selected = policy.countries.toList()
+        if (selected.isEmpty()) {
+            EditorNote(stringResource(R.string.selection_any_country))
+        } else {
+            EditorChips(selected.map(::label), { true }, { change(policy.copy(countries = policy.countries - selected[it])) })
+            EditorNote(stringResource(R.string.selection_countries_sum))
+        }
+        var adding by rememberSaveable { mutableStateOf(false) }
+        val addCountry = stringResource(R.string.selection_add_country)
+        TextButton({ adding = true }, enabled = selected.size < SelectionPolicy.countryCodes.size) { Text(addCountry) }
+        if (adding) {
+            val options by produceState<List<Pair<String, ChoiceRow>>>(emptyList(), locale) {
+                value = withContext(Dispatchers.Default) {
+                    val order = Collator.getInstance(locale)
+                    SelectionPolicy.countryCodes.filterNot { it in policy.countries }.map { it to ChoiceRow(label(it)) }
+                        .sortedWith { a, b -> order.compare(a.second.name, b.second.name) }
+                }
+            }
+            ChoiceDialog(addCountry, options.map { it.second }, -1, { adding = false }) { index ->
+                change(policy.copy(countries = policy.countries + options[index].first))
+            }
+        }
+        EditorSwitch(stringResource(R.string.selection_balance), policy.balance, { change(policy.copy(balance = it)) })
+        EditorNote(stringResource(R.string.selection_balance_warning))
     }
 
     // What the provider reported at the last update, for a stored subscription.
@@ -738,25 +832,21 @@ class GroupSettingsActivity : ThemedActivity() {
                     GroupUpdater.startUpdate(newGroup, true)
                 }
             } else if (draft != original) {
-                var conflict = false
                 var modeChanged = false
                 // Only what was changed here is written, over the group as stored now, read and written in one
                 // transaction; a setting also changed elsewhere, to another value, stops the save, which says so.
-                GroupManager.updateGroup(editingId) { entity ->
-                    val changes = draft.onto(GroupDraft.of(entity), original)
-                    if (changes == null) {
-                        conflict = true
-                        return@updateGroup null
-                    }
+                val written = GroupManager.updateGroup(editingId) { entity ->
+                    val current = GroupDraft.of(entity)
+                    val changes = draft.onto(current, original) ?: return@updateGroup null
                     val keepUserInfo = entity.type == GroupType.SUBSCRIPTION && changes.subscription && entity.subscription?.link == changes.link
                     if (!keepUserInfo) entity.subscription?.subscriptionUserinfo = ""
                     val previousMode = Triple(entity.isSelector, entity.autoSelect, entity.frontProxy to entity.landingProxy)
                     // An empty name left as it was stays empty, as the default group's.
                     changes.applyTo(entity, defaultName.takeIf { draft.name != original.name })
-                    modeChanged = previousMode != Triple(entity.isSelector, entity.autoSelect, entity.frontProxy to entity.landingProxy)
+                    modeChanged = changes.policy != current.policy || previousMode != Triple(entity.isSelector, entity.autoSelect, entity.frontProxy to entity.landingProxy)
                     entity
                 }
-                if (conflict) {
+                if (written == null) {
                     onMainDispatcher {
                         saving = false
                         if (!isDestroyed) snackbar(R.string.group_editor_conflict).show()
@@ -771,9 +861,12 @@ class GroupSettingsActivity : ThemedActivity() {
         }
     }
 
-    // The running profile is in the group [groupId], or an enabled routing rule's.
+    // The running profile, one of its backup groups, or a profile an enabled routing rule uses.
     private fun runningConfigUses(groupId: Long): Boolean {
-        if (ProfileDatabase.proxyDao.getById(DataStore.currentProfile)?.groupId == groupId) return true
+        val running = ProfileDatabase.proxyDao.getById(DataStore.currentProfile)?.groupId
+        if (running == groupId) return true
+        val policy = running?.let { ProfileDatabase.groupDao.getById(it) }?.let { SelectionPolicy.load(it) }
+        if (groupId in policy?.backups.orEmpty()) return true
         val outbounds = ProfileDatabase.rulesDao.enabledRules().map { it.outbound }.filter { it > 0 }
         return ProfileDatabase.proxyDao.getEntities(outbounds).any { it.groupId == groupId }
     }
@@ -794,25 +887,25 @@ class GroupSettingsActivity : ThemedActivity() {
     }
 
     @Parcelize
-    data class GroupIdArg(val groupId: Long) : Parcelable
+    data class GroupIdArg(val groupId: Long, val generation: String) : Parcelable
     class DeleteConfirmationDialogFragment : AlertDialogFragment<GroupIdArg>() {
         override fun AlertDialog.Builder.prepare() {
             setTitle(R.string.delete_group_prompt)
-            setPositiveButton(R.string.yes) { _, _ -> (requireActivity() as GroupSettingsActivity).delete(arg.groupId) }
+            setPositiveButton(R.string.yes) { _, _ -> (requireActivity() as GroupSettingsActivity).delete(arg) }
             setNegativeButton(R.string.no, null)
         }
     }
 
     private fun confirmDelete() {
         DeleteConfirmationDialogFragment().apply {
-            arg(GroupIdArg(editingId))
+            arg(GroupIdArg(editingId, original.generation.orEmpty()))
         }.show(supportFragmentManager, null)
     }
 
     // Refused while a Tailscale node in the group runs: nothing is deleted and the editor stays, saying why.
-    private fun delete(groupId: Long) = runOnDefaultDispatcher {
+    private fun delete(group: GroupIdArg) = runOnDefaultDispatcher {
         val refusal = try {
-            GroupManager.deleteGroup(groupId)
+            GroupManager.deleteGroup(group.groupId, group.generation)
             null
         } catch (e: Exception) {
             Logs.w(e)

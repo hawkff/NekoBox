@@ -1,9 +1,12 @@
 package xyz.nekobyte.nekobox.database
 
 import xyz.nekobyte.nekobox.GroupType
+import xyz.nekobyte.nekobox.R
 import xyz.nekobyte.nekobox.bg.SubscriptionUpdater
+import xyz.nekobyte.nekobox.fmt.SelectionPolicy
 import xyz.nekobyte.nekobox.fmt.tailscale.acquireTailscaleState
 import xyz.nekobyte.nekobox.fmt.tailscale.pruneTailscaleState
+import xyz.nekobyte.nekobox.ktx.app
 import xyz.nekobyte.nekobox.ktx.applyDefaultValues
 import java.util.concurrent.Callable
 import java.util.concurrent.CopyOnWriteArrayList
@@ -86,10 +89,10 @@ object GroupManager {
     }
 
     suspend fun updateGroup(group: ProxyGroup) {
-        ProfileDatabase.groupDao.updateGroup(group)
-        iterator { groupUpdated(group) }
-        if (group.type == GroupType.SUBSCRIPTION) {
-            SubscriptionUpdater.reconfigureUpdater()
+        // Only the editor changes the policy, via the transactional overload. A proxy picker or
+        // API request can still hold the group as it was before that save.
+        updateGroup(group.id) { stored ->
+            group.takeIf { SelectionPolicy.generation(it) == SelectionPolicy.generation(stored) }?.apply { selectionPolicy = stored.selectionPolicy }
         }
     }
 
@@ -109,14 +112,18 @@ object GroupManager {
         return group
     }
 
-    suspend fun deleteGroup(groupId: Long) = deleteGroup(groupId) { SubscriptionUpdater.reconfigureUpdater() }
+    suspend fun deleteGroup(groupId: Long, expectedGeneration: String? = null) = deleteGroup(groupId, expectedGeneration) { SubscriptionUpdater.reconfigureUpdater() }
 
-    internal suspend fun deleteGroup(groupId: Long, reconfigureUpdater: suspend () -> Unit) {
+    internal suspend fun deleteGroup(groupId: Long, expectedGeneration: String? = null, reconfigureUpdater: suspend () -> Unit) {
         val selected = DataStore.selectedProxy
         val clearSelected =
             selected != 0L && ProfileDatabase.proxyDao.getById(selected)?.groupId == groupId
         ProfileManager.revokingTailcatChanges {
             underNodeLeases(longArrayOf(groupId)) {
+                if (expectedGeneration != null) {
+                    val stored = ProfileDatabase.groupDao.getById(groupId)
+                    check(stored != null && SelectionPolicy.generation(stored).orEmpty() == expectedGeneration) { app.getString(R.string.group_editor_conflict) }
+                }
                 ProfileDatabase.proxyDao.deleteByGroup(groupId)
                 ProfileDatabase.groupDao.deleteById(groupId)
             }

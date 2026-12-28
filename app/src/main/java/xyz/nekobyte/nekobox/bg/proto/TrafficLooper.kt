@@ -46,7 +46,11 @@ internal inline fun <T> trafficDatabaseWork(work: () -> T): T? = try {
 }
 
 /** The outbound tags whose traffic the core counts in a config: the selected path, direct, and each profile's own. */
-internal fun statsTags(config: ConfigBuildResult) = setOf(TAG_PROXY, TAG_BYPASS) + config.trafficMap.keys
+internal fun statsTags(config: ConfigBuildResult) = if (config.advancedSelection) {
+    config.profileTagMap.values.toSet() + TAG_BYPASS
+} else {
+    setOf(TAG_PROXY, TAG_BYPASS) + config.trafficMap.keys
+}
 
 class TrafficLooper(
     val data: BaseService.Data,
@@ -197,7 +201,10 @@ class TrafficLooper(
             tagMap[tag] = item
             Logs.d("traffic count $tag to $id")
         }
-        if (config.selectorGroupId >= 0L) {
+        if (config.advancedSelection) {
+            // Several exits can carry traffic at once. The core counts each member, not the group tag.
+            config.profileTagMap.forEach { (id, tag) -> count(id, tag, ignore = false) }
+        } else if (config.selectorGroupId >= 0L) {
             // In a group that picks its server only the picked profile counts, under the group's own tag. Each
             // profile the config can pick has one item, known by the tag the config gave that profile alone; the
             // hops of a path share tags and have none.
@@ -273,7 +280,8 @@ class TrafficLooper(
                         begin(proxy.config)
                         trafficUpdater = TrafficUpdater(idMap.values.toList(), proxy.box::queryStats)
                     }
-                    if (proxy.config.selectorGroupId >= 0L) followGroupSelection(proxy)
+                    // Selecting a backup as the saved profile would discard the original group's policy on restart.
+                    if (proxy.config.selectorGroupId >= 0L && !proxy.config.advancedSelection) followGroupSelection(proxy)
                     trafficUpdater
                 } ?: return@withLock null
 

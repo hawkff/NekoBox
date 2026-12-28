@@ -198,6 +198,36 @@ class ProfileDatabaseMigrationTest {
     }
 
     @Test
+    fun migrate18To19_preservesGroupsAndLeavesSelectionPolicyUnset() {
+        val subscription = KryoConverters.serialize(
+            SubscriptionBean().apply {
+                initializeDefaultValues()
+                link = "https://subscription.example/profiles"
+            },
+        )
+        helper.createDatabase(TEST_DB, 18).use { db ->
+            db.execSQL(
+                "INSERT INTO proxy_groups (id, userOrder, ungrouped, name, type, `order`, isSelector, frontProxy, landingProxy, autoSelect, subscription) " +
+                    "VALUES (4, 1, 1, NULL, 0, 0, 0, -1, -1, 0, NULL), (9, 2, 0, 'Work', 1, 2, 1, 6, 8, 1, ?)",
+                arrayOf<Any>(subscription),
+            )
+        }
+        helper.runMigrationsAndValidate(TEST_DB, 19, true).use { db ->
+            db.query("SELECT id, userOrder, ungrouped, type, `order`, isSelector, frontProxy, landingProxy, autoSelect, name, subscription, selectionPolicy FROM proxy_groups ORDER BY id").use { cursor ->
+                assertEquals(2, cursor.count)
+                assertTrue(cursor.moveToFirst())
+                assertEquals(listOf(4L, 1L, 1L, 0L, 0L, 0L, -1L, -1L, 0L), (0..8).map { cursor.getLong(it) })
+                assertTrue(cursor.isNull(9) && cursor.isNull(10) && cursor.isNull(11))
+                assertTrue(cursor.moveToNext())
+                assertEquals(listOf(9L, 2L, 0L, 1L, 2L, 1L, 6L, 8L, 1L), (0..8).map { cursor.getLong(it) })
+                assertEquals("Work", cursor.getString(9))
+                assertArrayEquals(subscription, cursor.getBlob(10))
+                assertTrue(cursor.isNull(11))
+            }
+        }
+    }
+
+    @Test
     fun migrate17To18_keepsAnArchiveStoredUnderTailcatsTypeId() {
         // Before schema 18, type 29 was unknown: the app could keep such a row only as archive bytes.
         val payload = byteArrayOf(9, 0, -1, 42, 7)

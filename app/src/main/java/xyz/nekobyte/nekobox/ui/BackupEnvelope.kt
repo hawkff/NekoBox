@@ -23,7 +23,7 @@ internal class InvalidBackupEnvelopeException(reason: String) : IOException("Not
 }
 
 /**
- * Version 4: an encrypted backup. The UTF-8 of an unchanged version 2 or 3 document, encrypted with AES-256-GCM under a key
+ * Version 4: an encrypted backup. The UTF-8 of an unchanged backup document, encrypted with AES-256-GCM under a key
  * scrypt derives from a password (libcore `BackupKey`, one fixed cost), the header as associated data. Apps that read only
  * versions 1 to 3 refuse it before they restore anything.
  */
@@ -76,7 +76,7 @@ internal object BackupEnvelope {
 
     /**
      * Checks every field of [envelope] (keys, the one KDF and cipher, canonical field encodings and lengths), then derives
-     * the key from the salt through [deriveKey] and decrypts. Returns the inner document, an explicit version 2 or 3.
+     * the key from the salt through [deriveKey] and decrypts. Returns the inner document only for supported versions.
      */
     fun decrypt(envelope: JSONObject, deriveKey: (salt: ByteArray) -> ByteArray): JSONObject {
         val header = Header(envelope)
