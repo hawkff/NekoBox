@@ -1,7 +1,10 @@
 package xyz.nekobyte.nekobox.ui
 
+import android.annotation.SuppressLint
+import android.appwidget.AppWidgetManager
 import android.graphics.Color
 import android.os.Build
+import android.os.Bundle
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.withContext
@@ -51,7 +54,21 @@ internal object WidgetStyles {
     // Unconfigured widgets keep an existing opt-in to wallpaper colors.
     val defaultStyle get() = if (Build.VERSION.SDK_INT >= 31 && DataStore.widgetMaterialYou) WidgetStyle(background = null) else WidgetStyle()
 
-    fun read(id: Int) = read(intArrayOf(id)).getValue(id)
+    // The launcher keeps options even when the provider process dies between restore and remap.
+    // Before Android 11 the same key works as an ordinary widget option.
+    @SuppressLint("InlinedApi")
+    private const val RESTORED = AppWidgetManager.OPTION_APPWIDGET_RESTORE_COMPLETED
+
+    fun pendingRestore(options: Bundle) = !options.getBoolean(RESTORED, true)
+
+    fun markRestored(manager: AppWidgetManager, id: Int, complete: Boolean) {
+        manager.updateAppWidgetOptions(id, Bundle().apply { putBoolean(RESTORED, complete) })
+    }
+
+    fun read(id: Int): WidgetStyle {
+        val options = AppWidgetManager.getInstance(ConnectWidgets.hostContext).getAppWidgetOptions(id)
+        return if (pendingRestore(options)) privateFallback else read(intArrayOf(id)).getValue(id)
+    }
 
     fun read(ids: IntArray, raw: String? = stored): Map<Int, WidgetStyle> {
         val default = defaultStyle
@@ -93,7 +110,7 @@ internal object WidgetStyles {
             styles.put(id.toString(), style.encode()).toString()
         }
         check(saved)
-        ConnectWidgets.refreshAfterSave()
+        ConnectWidgets.refreshAfterSave(id)
     }
 
     // Android can move one widget onto another's old id. Remove all the sources before writing any destinations.

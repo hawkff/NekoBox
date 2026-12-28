@@ -5,7 +5,6 @@ import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.os.Bundle
-import android.widget.Toast
 import androidx.activity.addCallback
 import androidx.activity.viewModels
 import androidx.compose.runtime.LaunchedEffect
@@ -74,11 +73,12 @@ class WidgetEditorActivity : ThemedActivity() {
                 }
                 LaunchedEffect(model.state) {
                     when (model.state) {
-                        WidgetSaveState.SAVED, WidgetSaveState.RETRYING -> {
-                            if (model.state == WidgetSaveState.RETRYING) Toast.makeText(this@WidgetEditorActivity, R.string.widget_editor_saved_retry, Toast.LENGTH_LONG).show()
+                        WidgetSaveState.SAVED -> {
                             setResult(RESULT_OK, result)
                             finish()
                         }
+
+                        WidgetSaveState.RETRYING -> snackbar(R.string.widget_editor_saved_retry).show()
 
                         WidgetSaveState.FAILED -> snackbar(R.string.widget_editor_save_failed).show()
 
@@ -98,7 +98,7 @@ internal class WidgetEditorModel : ViewModel() {
     val draft get() = checkNotNull(current)
     var state by mutableStateOf(WidgetSaveState.EDITING)
         private set
-    val saving get() = state != WidgetSaveState.EDITING && state != WidgetSaveState.FAILED
+    val saving get() = state == WidgetSaveState.SAVING || state == WidgetSaveState.SAVED
 
     fun open(id: Int) {
         if (current == null) current = WidgetDraft(WidgetStyles.read(id))

@@ -30,9 +30,12 @@ import androidx.core.graphics.ColorUtils
 import androidx.core.graphics.createBitmap
 import androidx.work.CoroutineWorker
 import androidx.work.ExistingPeriodicWorkPolicy
+import androidx.work.ExistingWorkPolicy
+import androidx.work.OneTimeWorkRequest
 import androidx.work.PeriodicWorkRequest
 import androidx.work.WorkManager
 import androidx.work.WorkerParameters
+import androidx.work.await
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.DelicateCoroutinesApi
 import kotlinx.coroutines.Dispatchers
@@ -79,6 +82,8 @@ class ConnectWidget : AppWidgetProvider() {
     private var restoredFrom: IntArray? = null
 
     override fun onRestored(context: Context, oldWidgetIds: IntArray, newWidgetIds: IntArray) {
+        val manager = AppWidgetManager.getInstance(context)
+        for (id in newWidgetIds) WidgetStyles.markRestored(manager, id, false)
         restoredFrom = oldWidgetIds
     }
 
@@ -104,9 +109,14 @@ class ConnectWidget : AppWidgetProvider() {
 
 /** Draws the widgets again while they show the service running, in case its process ended unseen. */
 class ConnectWidgetCheck(context: Context, params: WorkerParameters) : CoroutineWorker(context, params) {
-    override suspend fun doWork(): Result {
-        ConnectWidgets.refresh(applicationContext).join()
-        return Result.success()
+    override suspend fun doWork(): Result = try {
+        ConnectWidgets.redraw(applicationContext)
+        Result.success()
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        Logs.w("widget redraw", e)
+        Result.retry()
     }
 }
 
@@ -355,7 +365,13 @@ internal object ConnectWidgets : OnPreferenceDataStoreChangeListener {
                 rendering.withLock {
                     // Drawings coalesce, but a deletion or restore must always commit.
                     if (oldIds == null && drawnUpTo >= request) return@withLock
-                    if (oldIds != null) WidgetStyles.remap(oldIds, newIds)
+                    if (oldIds != null) {
+                        WidgetStyles.remap(oldIds, newIds)
+                        if (newIds != null) {
+                            val manager = AppWidgetManager.getInstance(app)
+                            for (id in newIds) WidgetStyles.markRestored(manager, id, true)
+                        }
+                    }
                     val upTo = requested.get()
                     render(app)
                     drawnUpTo = upTo
@@ -364,6 +380,7 @@ internal object ConnectWidgets : OnPreferenceDataStoreChangeListener {
                 throw e
             } catch (e: Exception) {
                 Logs.w("widget", e)
+                if (oldIds != null && newIds != null) retryRedraw(app)
             } finally {
                 pending?.finish()
             }
@@ -372,16 +389,43 @@ internal object ConnectWidgets : OnPreferenceDataStoreChangeListener {
 
     internal val hostContext get() = shownIn ?: NekoBox.application.applicationContext
 
-    // A redraw can fail after the edit has committed. Report that separately and schedule one retry.
-    suspend fun refreshAfterSave() = withContext(Dispatchers.Default) {
+    suspend fun redraw(app: Context) = withContext(Dispatchers.IO) { rendering.withLock { render(app) } }
+
+    private suspend fun retryRedraw(app: Context) {
         try {
-            rendering.withLock { render(hostContext) }
+            val request = OneTimeWorkRequest.Builder(ConnectWidgetCheck::class.java).build()
+            WorkManager.getInstance(app).enqueueUniqueWork("widget-redraw", ExistingWorkPolicy.APPEND_OR_REPLACE, request).await()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Logs.w("widget retry", e)
+            refresh(app)
+        }
+    }
+
+    // Configuration owns the first drawing. Never finish placement after a failed publication.
+    suspend fun refreshAfterSave(id: Int) = rendering.withLock {
+        val app = hostContext
+        val manager = AppWidgetManager.getInstance(app)
+        try {
+            if (WidgetStyles.pendingRestore(manager.getAppWidgetOptions(id))) WidgetStyles.markRestored(manager, id, true)
+            render(app, id)
             true
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
             Logs.w("widget redraw", e)
-            refresh(hostContext)
+            // Replace any earlier personal labels with a plain shortcut while a durable retry is pending.
+            runCatching {
+                val safe = RemoteViews(app.packageName, R.layout.widget_orb_only).apply {
+                    setImageViewResource(R.id.widget_orb_day, R.drawable.widget_preview_orb)
+                    setImageViewResource(R.id.widget_orb_night, R.drawable.widget_preview_orb)
+                    setContentDescription(R.id.widget_orb, app.getString(R.string.app_name))
+                    setOnClickPendingIntent(R.id.widget_orb, NekoBox.configureIntent(app))
+                }
+                manager.updateAppWidget(id, safe)
+            }.onFailure { Logs.w("widget fallback", it) }
+            retryRedraw(app)
             false
         }
     }
@@ -598,9 +642,10 @@ internal object ConnectWidgets : OnPreferenceDataStoreChangeListener {
 
     private class Chip(val id: Long, val name: String)
 
-    private suspend fun render(app: Context) {
+    private suspend fun render(app: Context, target: Int? = null) {
         val manager = AppWidgetManager.getInstance(app)
         val ids = widgetIds(app)
+        check(target == null || target in ids)
         editedProfiles.clear()
         if (ids.isEmpty()) {
             watch(app, null)
@@ -676,11 +721,12 @@ internal object ConnectWidgets : OnPreferenceDataStoreChangeListener {
         // onConfigurationChanged, in the service's process too).
         val sideways = app.resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
         for ((id, style) in styles) {
-            if (style.orbOnly) {
+            if (target != null && target != id) continue
+            val options = manager.getAppWidgetOptions(id)
+            if (style.orbOnly || WidgetStyles.pendingRestore(options)) {
                 manager.updateAppWidget(id, content.views(WidgetSpec(orbOnly = true), style))
                 continue
             }
-            val options = manager.getAppWidgetOptions(id)
             val sizes = if (Build.VERSION.SDK_INT >= 31) {
                 @Suppress("DEPRECATION") // getParcelableArrayList(String, Class) arrived in Android 13.
                 options.getParcelableArrayList<SizeF>(AppWidgetManager.OPTION_APPWIDGET_SIZES).orEmpty().map { it.width to it.height }

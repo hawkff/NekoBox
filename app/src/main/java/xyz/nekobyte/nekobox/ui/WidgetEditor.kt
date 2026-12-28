@@ -60,6 +60,7 @@ import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.core.view.isEmpty
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.conflate
@@ -230,7 +231,7 @@ private fun WidgetPreview(style: WidgetStyle) {
                     factory = { FrameLayout(context) },
                     modifier = Modifier.fillMaxSize(),
                     update = { host ->
-                        if (host.childCount == 0) {
+                        if (host.isEmpty()) {
                             val sample = views.apply(context, host)
                             sample.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
                             host.addView(sample)

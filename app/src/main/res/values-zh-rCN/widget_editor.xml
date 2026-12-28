@@ -30,5 +30,5 @@
     <string name="widget_editor_speed">连接速度</string>
     <string name="widget_editor_shortcuts">快速切换按钮</string>
     <string name="widget_editor_shortcut_names">即使隐藏了主配置名称，快速切换按钮仍会显示配置名称。</string>
-    <string name="widget_editor_saved_retry">已保存。正在重试更新桌面小部件。</string>
+    <string name="widget_editor_saved_retry">设置已保存，但小部件未更新。请点按“保存”重试。</string>
 </resources>

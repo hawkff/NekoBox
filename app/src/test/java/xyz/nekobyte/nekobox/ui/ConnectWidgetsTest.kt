@@ -22,6 +22,7 @@ import kotlinx.coroutines.withTimeoutOrNull
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -148,6 +149,20 @@ class ConnectWidgetsTest {
     }
 
     @Test
+    fun interruptedRestoreDoesNotRevealLabelsOnTheNextRedraw() = runBlocking {
+        val id = place()
+        // Stop after Android's restore callback, before the separate remap job can run.
+        ConnectWidget().onRestored(context, intArrayOf(1234), intArrayOf(id))
+        ConnectWidgets.redraw(context)
+        assertTrue(WidgetStyles.read(id).orbOnly)
+        val view = manager.getViewFor(id)
+        assertNull(view.findViewById<View>(R.id.widget_profile))
+        assertFalse(view.findViewById<View>(R.id.widget_orb).contentDescription.toString().contains("Tokyo 004"))
+        assertTrue(WidgetStyles.save(id, WidgetStyle()))
+        assertEquals("Tokyo 004", text(id, R.id.widget_profile))
+    }
+
+    @Test
     fun saveReportsARedrawFailureAfterCommitting() {
         val id = place()
         val widgetIds = ConnectWidgets.widgetIds
@@ -158,6 +173,9 @@ class ConnectWidgetsTest {
             drawn()
             runBlocking { DataStore.configurationStore.refreshSuspend() }
             assertEquals(style, WidgetStyles.read(id))
+            val safe = manager.getViewFor(id)
+            assertNull(safe.findViewById<View>(R.id.widget_profile))
+            assertEquals(context.getString(R.string.app_name), safe.findViewById<View>(R.id.widget_orb).contentDescription)
         } finally {
             ConnectWidgets.widgetIds = widgetIds
         }

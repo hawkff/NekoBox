@@ -16,6 +16,7 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextReplacement
+import androidx.lifecycle.ViewModelProvider
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import org.junit.After
@@ -109,6 +110,33 @@ class WidgetEditorActivityTest {
         assertEquals(Activity.RESULT_CANCELED, shadowOf(editor).resultCode)
         assertEquals(before, WidgetStyles.stored)
         assertEquals(rendered, ConnectWidgets.lastRender)
+    }
+
+    @Test
+    fun aFailedInitialDrawingKeepsTheEditorOpenForRetry() {
+        val id = place()
+        open(id)
+        val ids = ConnectWidgets.widgetIds
+        try {
+            ConnectWidgets.widgetIds = { error("host unavailable") }
+            save.performClick()
+            val model = ViewModelProvider(editor)[WidgetEditorModel::class.java]
+            await("redraw failure") {
+                compose.waitForIdle()
+                model.state == WidgetSaveState.RETRYING
+            }
+            assertFalse(editor.isFinishing)
+            assertEquals(Activity.RESULT_CANCELED, shadowOf(editor).resultCode)
+        } finally {
+            ConnectWidgets.widgetIds = ids
+        }
+        save.assertIsEnabled().performClick()
+        await("initial drawing") {
+            compose.waitForIdle()
+            editor.isFinishing
+        }
+        assertEquals(Activity.RESULT_OK, shadowOf(editor).resultCode)
+        assertTrue(host.getViewFor(id).findViewById<View>(R.id.widget_orb).hasOnClickListeners())
     }
 
     @Test
