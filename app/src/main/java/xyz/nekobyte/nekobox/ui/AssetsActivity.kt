@@ -51,7 +51,6 @@ import xyz.nekobyte.nekobox.bg.RuleSetUpdates
 import xyz.nekobyte.nekobox.database.DataStore
 import xyz.nekobyte.nekobox.ktx.Logs
 import xyz.nekobyte.nekobox.ktx.alert
-import xyz.nekobyte.nekobox.ktx.app
 import xyz.nekobyte.nekobox.ktx.onMainDispatcher
 import xyz.nekobyte.nekobox.ktx.readableMessage
 import xyz.nekobyte.nekobox.ktx.runOnDefaultDispatcher
@@ -269,7 +268,7 @@ class AssetsActivity : ThemedActivity() {
                     try {
                         require(tmpFile.canonicalPath.startsWith(baseCanonical)) { "unsafe path" }
                         contentResolver.openInputStream(file)?.use(tmpFile.outputStream())
-                            ?: error("Unable to open the selected file")
+                            ?: error(getString(R.string.rule_set_open_failed))
 
                         RuleSetUpdates.place(outFile, tmpFile, RuleSetUpdates.IMPORTED)
                     } finally {
@@ -309,13 +308,17 @@ class AssetsActivity : ThemedActivity() {
 
     private fun localVersion(file: File): String {
         val versionFile = RuleSetUpdates.versionFile(file)
-        if (!file.isFile) return "<unknown>"
-        if (!versionFile.isFile) return "Unknown-" + DateFormat.getDateFormat(app).format(Date(file.lastModified()))
+        val unknown = getString(R.string.rule_set_version_unknown)
+        if (!file.isFile) return unknown
+        if (!versionFile.isFile) return "$unknown · " + DateFormat.getDateFormat(this).format(Date(file.lastModified()))
         return try {
-            versionFile.readText().trim()
+            when (val version = versionFile.readText().trim()) {
+                RuleSetUpdates.IMPORTED -> getString(R.string.custom_rules_provider)
+                else -> version
+            }
         } catch (e: Throwable) {
             Logs.w(e)
-            "<unknown>"
+            unknown
         }
     }
 

@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="selection_after_save">保存分组后，再次编辑即可添加备用分组、限制服务器所在国家或均衡分配连接。</string>
+    <string name="selection_backups">备用分组</string>
+    <string name="selection_backups_sum">先尝试此分组。如果没有服务器响应，再依次尝试备用分组。</string>
+    <string name="selection_no_groups">请先创建另一个分组作为备用分组。</string>
+    <string name="selection_missing">分组不存在</string>
+    <string name="selection_add_group">添加备用分组</string>
+    <string name="selection_move_up">上移“%s”</string>
+    <string name="selection_remove">从备用分组中移除“%s”</string>
+    <string name="selection_countries">允许的服务器所在国家</string>
+    <string name="selection_any_country">所有国家，包括位置未知的服务器</string>
+    <string name="selection_add_country">添加国家</string>
+    <string name="selection_countries_sum">仅使用固定 IP 位于所选国家的服务器，备用分组也不例外。离线 GeoIP 检查的是服务器位置，而非出口位置。使用主机名或位置未知的服务器、代理链和自定义配置均不参与选择。</string>
+    <string name="selection_balance">均衡分配连接</string>
+    <string name="selection_balance_warning">新连接可能使用不同的出口 IP。部分网站可能会让您退出登录。</string>
+    <string name="selection_balanced_sum">将新连接分配给首个可用分组中有响应的服务器。手动选择已关闭。</string>
+    <string name="selection_no_servers">没有符合条件的服务器。请检查分组设置中允许的国家和备用分组。</string>
+    <string name="selection_custom_config">自定义配置可能会覆盖服务器国家筛选条件。请移除自定义配置或关闭筛选。</string>
+</resources>

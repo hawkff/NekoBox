@@ -1,0 +1,42 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="dns_sources_https">請輸入清單的 HTTPS 網址，請勿包含使用者名稱、密碼或片段識別碼。</string>
+    <string name="dns_sources_limit">最多可使用 12 份 DNS 清單，每次下載或匯入不得超過 24 MiB，合計不得超過 48 MiB，已停用的清單也計入上限。</string>
+    <string name="dns_sources_depleted">清單為空或規則數量減少了超過一半，未套用這份清單。</string>
+    <string name="dns_sources_failed">無法讀取、驗證或儲存 DNS 清單。請檢查來源和可用儲存空間。</string>
+    <string name="dns_sources_require_signature">要求提供 Ed25519 簽章</string>
+    <string name="dns_sources_pin_hint">請從可信任的來源取得 32 位元組的公開金鑰。NekoBox 會在原路徑結尾加上 .sig，並保留查詢參數（list.txt → list.txt.sig）。該檔案必須包含 64 位元組的原始簽章，且簽章必須與本次下載的清單內容完全相符。</string>
+    <string name="dns_sources_key">公開金鑰（Base64）</string>
+    <string name="dns_sources_bad_key">請輸入以標準 Base64 編碼的 32 位元組 Ed25519 公開金鑰，並保留結尾的 =。</string>
+    <string name="dns_sources_signature_failed">無法取得或驗證簽章。請檢查公開金鑰和 .sig 檔案。未套用這份清單。</string>
+    <string name="dns_sources_pin_value">上次驗證使用的 Ed25519 公開金鑰：%1$s</string>
+    <string name="dns_sources_pinned">已固定 Ed25519 公開金鑰</string>
+    <string name="dns_sources_local">本機檔案，不檢查簽章</string>
+    <string name="dns_sources_https_only">僅使用 HTTPS，不檢查簽章</string>
+    <string name="dns_sources_status">%1$s · %2$s</string>
+    <string name="dns_sources_checking">正在檢查副本…</string>
+    <string name="dns_sources_current">目前的副本</string>
+    <string name="dns_sources_last_good">上次可用的副本</string>
+    <string name="dns_sources_previous">只有上一份副本可用</string>
+    <string name="dns_sources_missing">沒有可用的副本</string>
+    <string name="dns_sources_signature_error">更新失敗：缺少簽章或簽章無效。</string>
+    <string name="dns_sources_update_error">更新失敗。請檢查連線後再試一次。</string>
+    <string name="dns_sources_last_success">上次成功更新</string>
+    <string name="dns_sources_success_date">上次成功更新：%1$s</string>
+    <string name="dns_sources_advanced_syntax">NekoBox 支援部分 AdGuard DNS 規則，包括規則運算式和 $denyallow。如要使用 $dnsrewrite，請開啟已儲存清單的詳細資料頁面，允許 DNS 改寫。每份新清單預設都會關閉 DNS 改寫。</string>
+    <string name="dns_sources_rewrite_count">DNS 改寫規則：%1$d</string>
+    <string name="dns_sources_rewrites_allowed">已允許 DNS 改寫</string>
+    <string name="dns_sources_allow_rewrites">允許 DNS 改寫</string>
+    <string name="dns_sources_rewrite_update">請先更新這份清單，再允許 DNS 改寫。</string>
+    <string name="dns_sources_rewrite_reimport">如要允許 DNS 改寫，請將檔案重新匯入為新清單。</string>
+    <string name="dns_sources_rewrite_confirm">要允許 DNS 改寫嗎？</string>
+    <string name="dns_sources_rewrite_file">匯入的檔案「%1$s」中的規則可以取代 DNS 解析結果，並將連線重新導向其他伺服器。請僅在信任此檔案時允許這項操作。</string>
+    <string name="dns_sources_rewrite_online">為「%1$s」從 %2$s 下載的規則可以取代 DNS 解析結果，並將連線重新導向其他伺服器。這項權限也適用於該發布者日後提供的更新。請僅在信任該發布者時允許這項操作。</string>
+    <string name="dns_sources_ignored">忽略規則的原因</string>
+    <string name="dns_sources_reason_exception">不支援的例外規則：%1$d。部分已允許的網站可能會遭到封鎖。</string>
+    <string name="dns_sources_reason_syntax">不支援的語法：%1$d</string>
+    <string name="dns_sources_reason_modifier">不支援的修飾詞：%1$d</string>
+    <string name="dns_sources_reason_length">過長的行：%1$d</string>
+    <string name="dns_sources_reason_disabled">已停用的規則：%1$d</string>
+    <string name="dns_sources_reason_pattern">不支援的比對模式或超出限制的規則：%1$d</string>
+</resources>

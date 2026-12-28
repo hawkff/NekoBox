@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="launcher_icon">應用程式圖示</string>
+    <string name="launcher_icon_classic">經典</string>
+    <string name="launcher_icon_black">黑色</string>
+    <string name="launcher_icon_no_plate">無底板</string>
+    <string name="launcher_icon_no_plate_sum">如果主畫面支援透明背景，就只顯示圖案</string>
+    <string name="launcher_icon_change_title">要變更應用程式圖示嗎？</string>
+    <string name="launcher_icon_change_message">變更圖示時，部分主畫面會移除應用程式圖示和已釘選的捷徑。您可以從應用程式清單重新加入。</string>
+    <string name="launcher_icon_change">變更圖示</string>
+    <string name="launcher_icon_change_failed">Android 未能變更圖示。應用程式會在下次啟動時完成變更。</string>
+</resources>

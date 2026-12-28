@@ -1,0 +1,36 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="dns_coverage_title">DNS 篩選範圍</string>
+    <string name="dns_coverage_summary">檢查 Android 是否將 DNS 要求傳送至篩選器，並查看哪些應用程式可以略過篩選器。</string>
+    <string name="dns_coverage_stopped">已中斷連線。請開啟篩選並連線後再檢查。</string>
+    <string name="dns_coverage_unknown">無法驗證執行中的篩選器。請重新連線後再試一次。</string>
+    <string name="dns_coverage_off">VPN 已連線。DNS 篩選器未執行。</string>
+    <string name="dns_coverage_running">VPN 已連線。DNS 篩選器執行中。</string>
+    <string name="dns_coverage_custom">此設定檔使用完整的自訂設定，DNS 由該設定控制，而非內建篩選器。</string>
+    <string name="dns_coverage_old">檢查系統 DNS 路徑需要 Android 10 以上版本。</string>
+    <string name="dns_coverage_unavailable">無法檢查。Android 必須使用本機 VPN 的 DNS 解析器，且必須關閉私人 DNS。</string>
+    <string name="dns_coverage_scope">由 NekoBox 要求 Android 解析一個隨機的 .invalid 網域。這只會檢查本應用程式的 DNS 路徑，不會檢查封鎖規則或其他應用程式。</string>
+    <string name="dns_coverage_captured">篩選器已回應本應用程式的測試要求。</string>
+    <string name="dns_coverage_missed">無法確認是否收到篩選器的回應。要求可能失敗或略過了篩選器。請重新連線後再試一次。</string>
+    <string name="dns_coverage_private_unsupported">此 Android 版本不支援系統層級的私人 DNS。</string>
+    <string name="dns_coverage_private_inactive">根據 Android 回報，目前的網路未使用私人 DNS。</string>
+    <string name="dns_coverage_private_unknown">私人 DNS 狀態不明。加密要求可能會略過篩選器。</string>
+    <string name="dns_coverage_bypass">使用自有加密 DNS 或代理（包括系統 HTTP 代理）的應用程式可以略過本機 DNS。DNS 無法封鎖直接透過 IP 位址建立的連線，也無法區分同一主機上的廣告和其他內容。</string>
+    <string name="dns_coverage_saved">已儲存的設定</string>
+    <string name="dns_coverage_alias">已開啟別名檢查（CNAME），會檢查實際 DNS 回應中的別名，不會額外查詢。</string>
+    <string name="dns_coverage_no_alias">已關閉別名檢查（CNAME）。只檢查要求解析的網域。</string>
+    <string name="dns_coverage_real">使用實際 DNS 回應</string>
+    <string name="dns_coverage_confirm">要關閉 FakeDNS 嗎？</string>
+    <string name="dns_coverage_warning">設定檔會要求取得真實位址，不再提供虛擬位址給應用程式。這可能會影響網域路由，也可能改變傳送至 DNS 解析器的網域。如要篩選別名，還須保持「檢查別名 (CNAME)」開啟。輕觸「套用」或下次連線時生效。</string>
+    <string name="dns_coverage_disable">關閉</string>
+    <string name="dns_coverage_only">「僅 DNS」模式會忽略設定檔中的應用程式清單。只有系統 DNS 流量會通過通道，其他流量直接連上網路。</string>
+    <string name="dns_coverage_full">完整本機模式會忽略設定檔中的應用程式清單，攔截連接埠 53 上的 DNS 流量。其他流量直接連上網路。</string>
+    <string name="dns_coverage_no_split">分應用程式代理已關閉。此設定不會排除任何應用程式。</string>
+    <string name="dns_coverage_excluded">下列應用程式會略過 VPN 及其 DNS 篩選器：</string>
+    <string name="dns_coverage_included">未使用 VPN 的應用程式會略過其 DNS 篩選器。只有 NekoBox 和下列應用程式使用 VPN：</string>
+    <string name="dns_resolver_check">加密 DNS 解析器</string>
+    <string name="dns_resolver_check_hint">向一個執行中的 DNS 解析器查詢 DNS 根伺服器。查詢會略過快取，也不會改用其他供應商重試。</string>
+    <string name="dns_resolver_test">測試 %1$s</string>
+    <string name="dns_resolver_ok">%1$s 傳回了加密回應。</string>
+    <string name="dns_resolver_failure">%1$s 未傳回預期的回應。請檢查位址、引導 IP 和網路。</string>
+</resources>

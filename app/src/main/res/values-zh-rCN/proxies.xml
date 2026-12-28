@@ -1,0 +1,47 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="menu_proxies">代理</string>
+    <string name="proxies_empty">您的代理会显示在这里。</string>
+    <string name="proxies_paste">粘贴代理</string>
+    <string name="proxies_paste_formats">每行一个代理，格式为 host:port:user:password、user:password@host:port、host:port，或以 socks5:// 或 http:// 开头的链接。</string>
+    <string name="proxies_paste_field">代理</string>
+    <string name="proxies_plain_kind">非链接行的代理类型</string>
+    <string name="proxies_list_name">列表名称</string>
+    <string name="proxies_default_list">我的代理</string>
+    <string name="proxies_new_socks">新建 SOCKS5 代理</string>
+    <string name="proxies_new_http">新建 HTTP 代理</string>
+    <string name="proxies_new_list">新建列表</string>
+    <string name="proxies_check">检测代理</string>
+    <string name="proxies_rename_list">重命名列表</string>
+    <string name="proxies_delete_list">删除列表</string>
+    <string name="proxies_mullvad">Mullvad 代理…</string>
+    <string name="proxies_mullvad_title">Mullvad 代理</string>
+    <string name="proxies_mullvad_all">所有国家</string>
+    <string name="proxies_mullvad_loading">正在获取 Mullvad 服务器列表…</string>
+    <string name="proxies_answered">%1$d/%2$d</string>
+    <string name="proxies_answered_spoken">有 %1$d 个代理响应，共 %2$d 个</string>
+    <string name="proxies_fastest_spoken">最快 %d 毫秒</string>
+    <string name="proxies_holds_selected">包含已选中的代理</string>
+    <string name="proxies_mullvad_tunnel">这些代理只能在 Mullvad 的 WireGuard 隧道内使用</string>
+    <plurals name="proxies_found">
+        <item quantity="other">%d 个代理</item>
+    </plurals>
+    <plurals name="proxies_added">
+        <item quantity="other">已将 %1$d 个代理添加到“%2$s”</item>
+    </plurals>
+    <plurals name="proxies_skipped">
+        <item quantity="other">已跳过 %d 行</item>
+    </plurals>
+    <string name="proxies_connect_through">选择前置代理…</string>
+    <string name="proxies_connect_directly">直连</string>
+    <string name="proxies_now_through">“%1$s”现通过“%2$s”连接</string>
+    <string name="proxies_now_direct">“%s”现已改为直连</string>
+    <string name="proxies_through_own_list">列表不能通过自身包含的代理连接</string>
+    <string name="proxies_connect">连接</string>
+    <string name="proxies_use_as_exit">用作分组出口…</string>
+    <string name="proxies_exit_title">选择以“%s”为出口的分组</string>
+    <string name="proxies_exit_now">当前使用此出口，点击即可停用。</string>
+    <string name="proxies_exit_set">“%1$s”中的服务器现以“%2$s”为出口</string>
+    <string name="proxies_exit_cleared">“%s”中的服务器现已直接出站</string>
+    <string name="proxies_exit">出口：%s</string>
+</resources>

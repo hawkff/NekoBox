@@ -1,0 +1,4 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="ech_config_invalid">請輸入有效的 ECH 設定清單，格式為 Base64 或 ECH CONFIGS PEM。</string>
+</resources>

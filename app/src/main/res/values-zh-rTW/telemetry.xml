@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="help_to_improve">協助改善應用程式</string>
+    <string name="help_to_improve_summary">傳送匿名當機和連線報告</string>
+    <string name="help_to_improve_prompt_title">要協助改善 NekoBox 嗎？</string>
+    <string name="help_to_improve_prompt_message">NekoBox 可以向 PostHog 和 Sentry 傳送匿名報告，內容包括應用程式和 Android 版本、應用程式開啟情形、連線結果（通訊協定和失敗類型）、啟動所需時間、訂閱匯入數量和當機報告。絕不會傳送伺服器資訊、設定檔名稱、驗證資訊、流量或記錄。只有在 VPN 已連線時才會傳送報告。官方版本會透過開發人員的伺服器轉送報告，因此這些服務看到的是該伺服器的位址，而不是您的位址。您可以在「設定」&gt;「進階」中變更這個選項。</string>
+    <string name="help_to_improve_prompt_allow">傳送報告</string>
+    <string name="help_to_improve_prompt_deny">不傳送</string>
+</resources>

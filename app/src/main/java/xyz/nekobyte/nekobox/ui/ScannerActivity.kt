@@ -347,7 +347,7 @@ class ScannerActivity : ThemedActivity() {
             contentResolver.openInputStream(uri)?.use {
                 android.graphics.BitmapFactory.decodeStream(it, null, opts)
             }
-            ) ?: error("Cannot decode image")
+            ) ?: error(getString(R.string.scan_image_failed))
     }
 
     /**
@@ -432,8 +432,9 @@ class ScannerActivity : ThemedActivity() {
         cameraProvider?.unbindAll()
         if (::cameraExecutor.isInitialized) cameraExecutor.shutdown()
         barcodeScanner.close()
-        if (importedN.get() > 0) {
-            val text = getString(R.string.action_import_msg) + "\n" + importedN.get() + " profile(s)"
+        val count = importedN.get()
+        if (count > 0) {
+            val text = getString(R.string.action_import_msg) + "\n" + resources.getQuantityString(R.plurals.group_profiles, count, count)
             Toast.makeText(app, text, Toast.LENGTH_LONG).show()
         }
     }

@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="local_api_title">本地 API</string>
+    <string name="local_api_summary">允许本机脚本通过 HTTP 控制 NekoBox</string>
+    <string name="local_api_disable">停用 API</string>
+    <string name="local_api_token">令牌</string>
+    <string name="local_api_copy_token">复制令牌</string>
+    <string name="local_api_token_copied">已复制 API 令牌</string>
+    <string name="local_api_rotate">更换令牌</string>
+    <string name="local_api_rotate_warning">已连接的客户端需要改用新令牌。已受理的操作仍可能执行完毕。</string>
+    <string name="local_api_notification">已启用本地应用控制</string>
+    <string name="local_api_start_failed">无法启动本地 API。请检查配置是否正确、端口是否可用。</string>
+    <string name="local_api_listening">正在监听 127.0.0.1:%1$d</string>
+    <string name="local_api_token_label">NekoBox API 令牌</string>
+    <string name="local_api_copy_token_summary">1 分钟后从剪贴板清除</string>
+    <string name="local_api_rotate_summary">脚本需要改用新令牌</string>
+    <string name="local_api_notes_title">其他应用能看到什么</string>
+    <string name="local_api_notes">本机上的其他应用能检测到 API 已开启，但需要令牌才能使用。持有令牌即可访问您的代理密码和设置，请勿泄露令牌。每次开启 API 时，都会生成新令牌并分配新端口。</string>
+</resources>

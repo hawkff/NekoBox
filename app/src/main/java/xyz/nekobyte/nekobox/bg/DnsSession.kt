@@ -36,6 +36,12 @@ internal fun Intent?.requestedDnsMode(): DnsMode? {
     return DnsMode.entries.singleOrNull { it != DnsMode.PROFILE && it.name == getStringExtra(EXTRA_DNS_MODE) }
 }
 
+internal fun DnsMode.blockingTitle() = when (this) {
+    DnsMode.DNS_ONLY -> app.getString(R.string.dns_service_blocking)
+    DnsMode.FULL_LOCAL -> "${app.getString(R.string.kill_switch_blocking)} · ${localTitle()}"
+    DnsMode.PROFILE -> app.getString(R.string.kill_switch_blocking)
+}
+
 internal fun DnsMode.localTitle() = app.getString(
     when (this) {
         DnsMode.DNS_ONLY -> R.string.dns_service_only

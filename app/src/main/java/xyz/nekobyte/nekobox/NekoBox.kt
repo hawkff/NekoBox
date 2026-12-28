@@ -7,9 +7,11 @@ import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.content.res.Configuration
+import android.content.res.Resources
 import android.net.ConnectivityManager
 import android.net.Network
 import android.os.Build
+import android.os.LocaleList
 import android.os.PersistableBundle
 import android.os.PowerManager
 import android.os.StrictMode
@@ -43,6 +45,7 @@ import xyz.nekobyte.nekobox.ktx.Logs
 import xyz.nekobyte.nekobox.ktx.isOss
 import xyz.nekobyte.nekobox.ktx.isPreview
 import xyz.nekobyte.nekobox.ktx.runOnDefaultDispatcher
+import xyz.nekobyte.nekobox.ktx.runOnMainDispatcher
 import xyz.nekobyte.nekobox.net.LocalResolverImpl
 import xyz.nekobyte.nekobox.ui.ConnectWidgets
 import xyz.nekobyte.nekobox.ui.LauncherIcon
@@ -77,6 +80,23 @@ class NekoBox :
         application = this
     }
 
+    // Before Android 13 AppCompat localizes activities, not application or service strings.
+    @Volatile private var languageResources: Resources? = null
+
+    override fun getResources(): Resources = languageResources ?: super.getResources()
+
+    internal fun useLanguage(locales: LocaleList) {
+        if (Build.VERSION.SDK_INT >= 33) return
+        if ((languageResources?.configuration?.locales ?: LocaleList.getEmptyLocaleList()) == locales) return
+        languageResources = if (locales.isEmpty) null else baseContext.createConfigurationContext(Configuration().apply { setLocales(locales) }).resources
+        updateNotificationChannels()
+        refreshNotificationLanguage()
+    }
+
+    private fun refreshNotificationLanguage() {
+        if (isBgProcess) (DataStore.baseService ?: DataStore.vpnService)?.data?.notification?.refreshLanguage()
+    }
+
     private val nativeInterface = NativeInterface()
 
     val externalAssets: File by lazy { getExternalFilesDir(null) ?: filesDir }
@@ -90,7 +110,6 @@ class NekoBox :
         Thread.setDefaultUncaughtExceptionHandler(CrashHandler)
 
         if (isMainProcess || isBgProcess) {
-            updateNotificationChannels()
             externalAssets.mkdirs()
             Seq.setContext(this)
             // The app's own Go requests wait for the roots read below, which stays off the main thread.
@@ -120,6 +139,15 @@ class NekoBox :
                 join()
             }
             primeError[0]?.let { Logs.w("configurationStore prime failed", it) }
+            if (Build.VERSION.SDK_INT < 33 && primeError[0] == null) {
+                useLanguage(AppLocale.localeList(DataStore.appLanguage))
+                if (isBgProcess) {
+                    runOnMainDispatcher {
+                        DataStore.configurationStore.flow(Key.APP_LANGUAGE) { DataStore.appLanguage }.collect { useLanguage(AppLocale.localeList(it)) }
+                    }
+                }
+            }
+            if (languageResources == null) updateNotificationChannels()
             if (primeError[0] == null) Telemetry.initialize(isMainProcess)
             Libcore.initCore(
                 process,
@@ -205,6 +233,7 @@ class NekoBox :
     override fun onConfigurationChanged(newConfig: Configuration) {
         super.onConfigurationChanged(newConfig)
         updateNotificationChannels()
+        refreshNotificationLanguage()
         // The night mode and the wallpaper's colors reach the widgets' colors through here, and the orientation the layout
         // of widgets showing the live speed; the service's process, running while they do, asks for that too.
         if (isMainProcess) {

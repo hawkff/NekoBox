@@ -122,7 +122,7 @@ data class ProxyEntity(
 
         const val TYPE_CHAIN = 8
 
-        val chainName by lazy { app.getString(R.string.proxy_chain) }
+        val chainName get() = app.getString(R.string.proxy_chain)
 
         @JvmField
         val CREATOR = object : CREATOR<ProxyEntity>() {

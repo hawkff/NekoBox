@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="hysteria1_unsupported">Hysteria 1（不再支持）</string>
+    <string name="hysteria1_retired">已不再支持 Hysteria 1。您仍可导出已保存的配置。请向服务提供商索取 Hysteria 2 配置。</string>
+    <string name="subscription_kept_hysteria1">已保留 %d 个不再支持的 Hysteria 1 配置，供导出使用。</string>
+</resources>

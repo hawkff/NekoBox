@@ -1,0 +1,42 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="dns_history_activity">DNS 活動</string>
+    <string name="dns_history_counts">共 %2$,d 次查詢，已封鎖 %1$,d 次</string>
+    <string name="dns_history_session">目前或上一次篩選工作階段的統計資料，不含網域名稱。</string>
+    <string name="dns_history_dropped">已略過的歷史記錄：%1$d 筆</string>
+    <string name="dns_history_save">儲存 DNS 歷史記錄</string>
+    <string name="dns_history_privacy">只在這部裝置上加密儲存網域、別名、應用程式、篩選結果和失敗原因。最多保留 5,000 筆查詢記錄，最長保留 24 小時。關閉此選項會刪除所有記錄。</string>
+    <string name="dns_history_retention">歷史記錄保留時間</string>
+    <string name="dns_history_hour">1 小時</string>
+    <string name="dns_history_six_hours">6 小時</string>
+    <string name="dns_history_day">24 小時</string>
+    <string name="dns_history_view">已儲存的查詢</string>
+    <string name="dns_history_empty">尚未儲存符合條件的查詢。</string>
+    <string name="dns_history_all">全部</string>
+    <string name="dns_history_blocks">@string/dns_history_blocked</string>
+    <string name="dns_history_errors">錯誤</string>
+    <string name="dns_history_queries">查詢</string>
+    <string name="dns_history_apps">應用程式</string>
+    <string name="dns_history_domains">網域</string>
+    <string name="dns_history_off">以上是目前或上一次工作階段的統計資料。開啟「儲存 DNS 歷史記錄」後，即可查看後續查詢的網域和應用程式。</string>
+    <string name="dns_history_no_rule">未符合任何封鎖規則。</string>
+    <string name="dns_history_primary">主要 DNS</string>
+    <string name="dns_history_profile">設定檔中的 DNS</string>
+    <string name="dns_history_timeout">DNS 查詢逾時。請檢查連線後再試一次。如果仍然逾時，請測試 DNS 解析器或改用其他解析器。</string>
+    <string name="dns_history_servfail">DNS 解析器傳回 SERVFAIL。請稍後再試。如果只有此網域查詢失敗，請與其他 DNS 解析器的結果比較。</string>
+    <string name="dns_history_certificate">DNS 憑證驗證失敗。請檢查裝置時間和 DNS 設定中的伺服器名稱。</string>
+    <string name="dns_history_aliases">回應中的別名超過上限（16 個）。請檢查此網域的 CNAME 鏈。</string>
+    <string name="dns_history_rewrite">篩選器已阻止無效或陷入迴圈的改寫。請檢查 DNS 清單中的 CNAME 規則。</string>
+    <string name="dns_history_exchange">DNS 查詢失敗。請檢查伺服器位址、網路和通往 DNS 解析器的路由。</string>
+    <string name="dns_history_unspecified">這筆記錄沒有失敗的詳細資訊。請重新查詢並查看是否有新記錄。</string>
+    <string name="dns_history_blocked">已封鎖</string>
+    <string name="dns_history_allowed">篩選器已允許</string>
+    <string name="dns_history_unknown">未知的應用程式</string>
+    <string name="dns_history_clear">清除歷史記錄</string>
+    <string name="dns_history_stop">關閉並清除</string>
+    <string name="dns_history_confirm">要刪除所有已儲存的查詢嗎？工作階段的統計資料會保留。</string>
+    <string name="dns_history_unavailable">加密的歷史記錄無法使用，或變更失敗。請檢查裝置儲存空間後再試一次。篩選功能不需要歷史記錄也能運作。</string>
+    <string name="dns_history_error">DNS 查詢失敗</string>
+    <string name="dns_history_blocked_queries">已封鎖的查詢</string>
+    <string name="dns_history_none">尚未篩選任何查詢。</string>
+</resources>

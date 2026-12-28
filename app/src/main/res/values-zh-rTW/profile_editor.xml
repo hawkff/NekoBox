@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="profile_editor_sentence">%1$s 伺服器：%2$s</string>
+    <string name="profile_editor_port_invalid">請輸入 1 到 65535 之間的連接埠號碼</string>
+    <string name="profile_editor_number_invalid">請輸入整數</string>
+    <string name="profile_editor_not_kept">應用程式關閉後未保留此內容，請重新輸入</string>
+    <string name="profile_editor_conflict">此設定檔已在其他地方變更，請關閉後重新開啟再編輯</string>
+    <string name="profile_editor_custom_not_kept">應用程式關閉後未保留%s，請在選單中重新設定</string>
+    <string name="profile_editor_replaced">此設定檔已由其他設定檔取代</string>
+    <string name="chain_hop_replace">取代</string>
+    <string name="chain_hop_remove">從代理鏈移除</string>
+    <string name="chain_hops">代理鏈節點</string>
+    <string name="tailscale_amnezia_wg_unreadable">這些 AmneziaWG 設定與 tailscale awg get 輸出的 JSON 格式不符</string>
+</resources>

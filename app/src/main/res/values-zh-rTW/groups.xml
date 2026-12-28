@@ -1,0 +1,84 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="group_new_title">新增群組</string>
+    <string name="group_new_subscription">訂閱連結</string>
+    <string name="group_new_scan">掃描訂閱 QR Code</string>
+    <string name="group_new_empty">新增群組，存放自己的設定檔</string>
+    <string name="group_traffic_of">已使用 %1$s，共 %2$s</string>
+    <string name="group_traffic_used">已使用 %s</string>
+    <string name="group_ends">%s 到期</string>
+    <string name="group_ended">已於 %s 到期</string>
+    <string name="group_updated_ago">%s更新</string>
+    <string name="group_not_updated">尚未更新</string>
+    <string name="group_updated_now">剛剛更新</string>
+    <string name="group_days_short">%d 天</string>
+    <plurals name="group_days_left">
+        <item quantity="other">剩餘 %d 天</item>
+    </plurals>
+    <string name="group_action_edit">編輯</string>
+    <string name="group_show_details">顯示詳細資料</string>
+    <string name="group_hide_details">隱藏詳細資料</string>
+    <string name="group_expanded">已展開</string>
+    <string name="group_collapsed">已收合</string>
+    <string name="group_share_link">複製訂閱連結</string>
+    <string name="group_share_qr">顯示訂閱 QR Code</string>
+    <string name="subscription_share">分享訂閱</string>
+    <string name="subscription_qr_warning">任何人只要掃描這個 QR Code，就能使用您的訂閱。</string>
+    <string name="subscription_qr_description">訂閱「%s」的連結 QR Code</string>
+    <string name="subscription_qr_copy">複製連結</string>
+    <string name="subscription_link_copied">已複製訂閱連結。</string>
+    <string name="group_copy_profiles">複製設定檔</string>
+    <string name="group_save_profiles">將設定檔儲存至檔案</string>
+    <string name="group_clear">移除所有設定檔</string>
+    <string name="group_delete">刪除群組</string>
+    <string name="group_select">選取</string>
+    <string name="group_deselect">取消選取</string>
+    <plurals name="group_selected">
+        <item quantity="other">已選取 %d 個</item>
+    </plurals>
+    <plurals name="group_remove">
+        <item quantity="other">要移除 %d 個群組嗎？</item>
+    </plurals>
+    <string name="group_editor_new">新增群組</string>
+    <string name="group_editor_edit">編輯群組</string>
+    <string name="group_editor_kind">群組內容</string>
+    <string name="group_editor_kind_subscription">訂閱</string>
+    <string name="group_editor_kind_own">自己的設定檔</string>
+    <string name="group_default_name">我的群組</string>
+    <string name="group_editor_name_help">留空則使用「我的群組」</string>
+    <string name="group_editor_link">訂閱連結</string>
+    <string name="group_editor_link_help">服務供應商提供的位址</string>
+    <string name="group_editor_wait_update">請等更新完成後再儲存</string>
+    <string name="group_editor_conflict">這個群組已在其他地方變更。請關閉後重新開啟再編輯</string>
+    <string name="group_wait_update">請等候更新完成</string>
+    <string name="group_editor_link_missing">請輸入訂閱連結</string>
+    <string name="group_editor_link_line">連結中含有換行字元</string>
+    <string name="group_editor_auto_update">自動更新</string>
+    <string name="group_editor_interval">更新間隔（分鐘）</string>
+    <string name="group_editor_interval_help">至少 15 分鐘</string>
+    <string name="group_editor_interval_invalid">請輸入至少 15 分鐘的更新間隔</string>
+    <string name="group_editor_profiles">群組內的設定檔</string>
+    <string name="group_editor_order_listed">依清單順序</string>
+    <string name="group_editor_order_name">依名稱</string>
+    <string name="group_editor_order_latency">依延遲</string>
+    <string name="group_editor_first">前置代理（最先連線）</string>
+    <string name="group_editor_last">落地代理（最終出口）</string>
+    <string name="group_editor_none">無</string>
+    <string name="group_editor_clear">清除%s</string>
+    <string name="group_editor_subscription">訂閱詳細資料</string>
+    <string name="group_editor_sentence_subscription">來自 %1$s 的訂閱 · %2$s</string>
+    <string name="group_editor_sentence_file">來自檔案的訂閱 · %s</string>
+    <string name="group_editor_sentence_new">訂閱 · 請貼上訂閱連結</string>
+    <string name="group_editor_sentence_own">自己的設定檔</string>
+    <string name="group_editor_updates_every">每 %s 更新一次</string>
+    <string name="group_editor_updates_manual">手動更新</string>
+    <plurals name="group_days">
+        <item quantity="other">%d 天</item>
+    </plurals>
+    <plurals name="group_hours">
+        <item quantity="other">%d 小時</item>
+    </plurals>
+    <plurals name="group_minutes">
+        <item quantity="other">%d 分鐘</item>
+    </plurals>
+</resources>

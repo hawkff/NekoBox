@@ -1,0 +1,4 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="plugin_contract_required">請安裝適用於此版本 NekoBox 的外掛程式。不支援使用舊版介面的外掛程式。</string>
+</resources>

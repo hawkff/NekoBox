@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="launcher_icon">应用图标</string>
+    <string name="launcher_icon_classic">经典</string>
+    <string name="launcher_icon_black">黑色</string>
+    <string name="launcher_icon_no_plate">无底板</string>
+    <string name="launcher_icon_no_plate_sum">如果桌面支持透明背景，则只显示图案</string>
+    <string name="launcher_icon_change_title">更换应用图标？</string>
+    <string name="launcher_icon_change_message">更换图标时，部分桌面会移除应用图标及其固定的快捷方式。您可以从应用列表中重新添加。</string>
+    <string name="launcher_icon_change">更换图标</string>
+    <string name="launcher_icon_change_failed">Android 未能更换图标。应用将在下次启动时完成更换。</string>
+</resources>

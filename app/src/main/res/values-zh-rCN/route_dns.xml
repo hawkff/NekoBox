@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="route_dns_title">规则 DNS</string>
+    <string name="route_dns_through_outbound">通过此代理发送 DNS 请求</string>
+    <string name="route_dns_summary">默认关闭。通过此规则选定的代理发送匹配的 DNS 请求，失败时不回退。适用于应用和域名规则，即使关闭 DNS 路由也会生效。全局模式会忽略此规则。自行使用加密 DNS 的应用仍会使用自己的解析器。</string>
+    <string name="route_dns_server">自定义 DNS 解析器</string>
+    <string name="route_dns_server_hint">可选。留空时，将通过此代理使用“设置”中的远程 DNS 解析器。请输入一个 DNS 地址或 URL。解析器的主机名仍使用常规引导 DNS 解析。应用规则需要 VPN 模式，且 Android 必须能识别发出 DNS 请求的应用。</string>
+    <string name="route_dns_error">无法启用规则 DNS</string>
+    <string name="route_dns_match_error">请使用不含 IP 地址、端口、网络、协议、来源、自定义 JSON 或 IP 规则集的应用规则或域名规则。DNS 请求不包含这些连接信息。</string>
+    <string name="route_dns_proxy_error">如需通过代理发送 DNS 请求，请将出站方式设为“代理”或“选择配置”。</string>
+    <string name="route_dns_server_error">请输入一个受支持的远程 DNS 地址或 URL。本地 DNS 无法通过代理使用。</string>
+    <string name="route_apps_unavailable">规则“%1$s”未生效：所选应用均未安装或无法访问。请检查此规则选择的应用。</string>
+    <string name="route_proxy_invalid">配置“%1$s”包含无效的出站设置。</string>
+    <string name="route_proxy_unavailable">规则“%1$s”：代理或 DNS 设置不可用或无效。已拦截匹配的流量。请修复配置或编辑规则。</string>
+</resources>

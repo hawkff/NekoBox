@@ -1,0 +1,35 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="subscription_format">訂閱格式</string>
+    <string name="subscription_format_default">NekoBox 預設（優先使用 Clash/Mihomo）</string>
+    <string name="subscription_format_auto">自動：找出可用的格式並沿用</string>
+    <string name="subscription_format_links">分享連結 / Base64</string>
+    <string name="subscription_format_singbox">sing-box 出站項目</string>
+    <string name="subscription_format_summary">服務供應商會根據 User-Agent 選擇格式。自動模式會繼續要求提供目前設定檔所用的格式，只有在該格式失效時才會嘗試其他格式。如果訂閱中還沒有設定檔，初次取得時會針對每種格式向同一個連結各發送一次要求，最多三次，然後沿用本應用程式能匯入最多設定檔的格式。如果更換格式或 User-Agent 後有已儲存的設定檔無法配對，必須經過您同意才會取代這些設定檔。設定自訂 User-Agent 後，會改用它發送要求，不再指定格式。服務供應商也可能忽略要求中指定的格式。不會匯入 DNS 設定和代理群組。服務供應商的路由規則會匯入為路由設定檔，只有切換到該設定檔後才會生效。</string>
+    <string name="subscription_import_failed">已匯入 %1$d 個設定檔。無法匯入 %2$d 個項目（%3$s）。</string>
+    <string name="subscription_import_reasons">原因：%s。</string>
+    <string name="subscription_import_unknown_entry">無法辨識</string>
+    <string name="subscription_import_dropped">本應用程式未使用的內容：%s。</string>
+    <string name="subscription_kept_referenced">有 %d 個設定檔已不在服務供應商的清單中，但因已選取或供規則、代理鏈或群組使用，仍予以保留。</string>
+    <string name="subscription_kept_partial">由於部分項目無法匯入，已保留服務供應商不再列出的 %d 個設定檔。</string>
+    <string name="subscription_served_by_backup">主要連結無法使用，本次更新來自備用連結。</string>
+    <string name="subscription_routing_off_ignored">服務供應商要求關閉路由。路由設定未變更。</string>
+    <string name="subscription_routing_rejected">無法讀取服務供應商傳來的路由設定檔。</string>
+    <string name="subscription_routing_rules_not_imported">未匯入訂閱中的路由規則：%s。</string>
+    <string name="subscription_representation_raw">sing-box 出站項目</string>
+    <string name="subscription_representation_native">分享連結或 Clash/Mihomo 節點</string>
+    <string name="subscription_representation_question">服務供應商現改用「%2$s」格式提供設定檔，涉及 %1$d 個設定檔。套用這次更新會刪除這些設定檔並新增設定檔，原有的流量記錄和自訂設定不會保留。已選取或供規則、代理鏈或群組使用的設定檔會保留。要套用這次更新嗎？</string>
+    <string name="subscription_representation_kept">服務供應商現改用「%2$s」格式提供設定檔，涉及 %1$d 個設定檔。已保留目前的設定檔。請手動更新這個群組，選擇是否取代這些設定檔。</string>
+    <string name="subscription_request_changed_question">這次更新使用的格式、User-Agent 或來源與取得已儲存設定檔時不同。有 %1$d 個已儲存的設定檔與這次更新的節點不符。套用更新會刪除這些設定檔並新增設定檔，原有的流量記錄和自訂設定不會保留。已選取或供規則、代理鏈或群組使用的設定檔會保留。要套用這次更新嗎？</string>
+    <string name="subscription_request_changed_kept">這次更新使用的格式、User-Agent 或來源與取得已儲存設定檔時不同。有 %1$d 個已儲存的設定檔與這次更新的節點不符。已保留目前的設定檔。請手動更新這個群組，選擇是否取代這些設定檔。</string>
+    <string name="subscription_peer_layout_question">這次更新會將 WireGuard 對等節點合併到較少的設定檔中。套用更新會刪除 %1$d 個不相符的設定檔及其流量記錄和自訂設定。已選取或供規則、代理鏈或群組使用的設定檔會保留。要套用這次更新嗎？</string>
+    <string name="subscription_peer_layout_kept">這次更新會將 WireGuard 對等節點合併到較少的設定檔中。已保留 %1$d 個不相符的設定檔。請手動更新這個群組，選擇是否取代這些設定檔。</string>
+    <string name="subscription_no_compatible_format">訂閱中沒有相容的設定檔。請向服務供應商索取分享連結、Clash/Mihomo 節點或 sing-box 出站項目。已保留現有設定檔。</string>
+    <string name="subscription_backup_links">備用連結</string>
+    <string name="subscription_backup_links_invalid">最多可輸入 %d 個 https 網址，每行一個。</string>
+    <string name="subscription_offered_link">服務供應商建議使用新連結</string>
+    <string name="subscription_offered_backup_link">服務供應商建議使用備用連結</string>
+    <string name="subscription_offer_message">要使用 %1$s 嗎？更新時會將此訂閱的驗證資訊傳送給 %2$s。如果已開啟傳送裝置 ID 的選項，還會一併傳送裝置 ID。儲存群組後生效。</string>
+    <string name="subscription_offer_accept">使用連結</string>
+    <string name="routing_profile_not_applied">已匯入路由設定檔「%1$s」，但未匯入以下內容：%2$s。DNS 和其他設定維持不變，該路由設定檔未啟用。</string>
+</resources>

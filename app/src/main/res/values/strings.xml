@@ -115,7 +115,7 @@
     <string name="settings_search_hint">Search settings</string>
     <string name="settings_search_no_results">No matching settings</string>
     <string name="cag_ws">WebSocket settings</string>
-    <string name="ws_max_early_data" translatable="false">Max early data</string>
+    <string name="ws_max_early_data">Max early data</string>
     <string name="speed_interval">Speed update interval</string>
     <string name="show_direct_speed">Show direct speed</string>
     <string name="show_direct_speed_sum">Also show the speed of direct traffic in the notification</string>
@@ -217,6 +217,8 @@
     <string name="route_rules_provider">Site and IP list provider</string>
     <string name="route_rules_official">Official</string>
     <string name="route_asset_status">Local version: %s</string>
+    <string name="rule_set_version_unknown">Unknown</string>
+    <string name="rule_set_open_failed">Could not open the selected file</string>
     <string name="route_asset_no_update">No update</string>
     <string name="route_asset_updated">Updated</string>
     <string name="route_not_asset">Not a rule set file: expected .db, not %s</string>
@@ -353,6 +355,7 @@
     <string name="scan_torch_turn_on">Turn flashlight on</string>
     <string name="scan_torch_turn_off">Turn flashlight off</string>
     <string name="scan_no_qr_found">No QR code found in the selected image</string>
+    <string name="scan_image_failed">Could not read the selected image</string>
     <string name="action_export_msg">Successfully export!</string>
     <string name="action_export_err">Failed to export.</string>
     <string name="action_import_msg">Successfully import!</string>
@@ -520,6 +523,7 @@
     <string name="disable">Disable</string>
     <string name="auto">Auto</string>
     <string name="standard">Standard</string>
+    <string name="sn_link">SN Link</string>
     <string name="available" translatable="false">%dms</string>
     <string name="unavailable">Unavailable</string>
     <string name="always_show_address">Always show address</string>
@@ -963,6 +967,7 @@
     <string name="protocol_version">Protocol version</string>
     <string name="show_group_in_notification">Show group name in notification</string>
     <string name="reset_connections">Reset connections</string>
+    <string name="connections_reset">Connections reset</string>
     <string name="remove_duplicate">Remove duplicates</string>
     <string name="tls_camouflage_settings">TLS camouflage settings</string>
     <string name="test_concurrency">Test concurrency</string>

@@ -1,0 +1,4 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="profile_running_engine">当前配置实际使用的代理内核：\n%1$s</string>
+</resources>

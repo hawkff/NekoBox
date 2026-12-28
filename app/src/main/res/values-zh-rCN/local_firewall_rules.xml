@@ -1,0 +1,4 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="local_rule_set_https">规则 %1$s：完整本地隧道仅通过 HTTPS 下载规则集。请将规则集地址改为以 https:// 开头的网址，或禁用此规则。</string>
+</resources>

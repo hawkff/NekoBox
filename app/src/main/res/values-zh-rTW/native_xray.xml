@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="native_xray_title">Xray 出站 JSON</string>
+    <string name="native_xray_summary">請貼上一組 VLESS（含 XDRIVE）、VMess 或 Trojan 出站設定。NekoBox 使用 sing-box 處理 VPN、DNS、防火牆和路由。</string>
+    <string name="native_xray_invalid">Xray 設定無效或不受支援。請只提供一組 VLESS、VMess 或 Trojan 出站設定，不要使用完整設定檔。</string>
+</resources>

@@ -1,5 +1,7 @@
 <resources>
     <string name="config_kind">Тип конфигурации</string>
+    <string name="sing_box_config">Конфигурация sing-box</string>
+    <string name="sing_box_outbound">Исходящее подключение sing-box</string>
     <string-array name="config_kinds">
         <item>Полная конфигурация sing-box</item>
         <item>Одно исходящее подключение или конечная точка sing-box (JSON)</item>

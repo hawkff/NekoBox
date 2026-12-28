@@ -1,0 +1,47 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="menu_proxies">代理</string>
+    <string name="proxies_empty">您的代理會顯示在這裡。</string>
+    <string name="proxies_paste">貼上代理</string>
+    <string name="proxies_paste_formats">每行一個代理，格式為 host:port:user:password、user:password@host:port、host:port，或以 socks5:// 或 http:// 開頭的連結。</string>
+    <string name="proxies_paste_field">代理</string>
+    <string name="proxies_plain_kind">非連結行的代理類型</string>
+    <string name="proxies_list_name">清單名稱</string>
+    <string name="proxies_default_list">我的代理</string>
+    <string name="proxies_new_socks">新增 SOCKS5 代理</string>
+    <string name="proxies_new_http">新增 HTTP 代理</string>
+    <string name="proxies_new_list">新增清單</string>
+    <string name="proxies_check">檢測代理</string>
+    <string name="proxies_rename_list">重新命名清單</string>
+    <string name="proxies_delete_list">刪除清單</string>
+    <string name="proxies_mullvad">Mullvad 代理…</string>
+    <string name="proxies_mullvad_title">Mullvad 代理</string>
+    <string name="proxies_mullvad_all">所有國家</string>
+    <string name="proxies_mullvad_loading">正在取得 Mullvad 伺服器清單…</string>
+    <string name="proxies_answered">%1$d/%2$d</string>
+    <string name="proxies_answered_spoken">有 %1$d 個代理回應，共 %2$d 個</string>
+    <string name="proxies_fastest_spoken">最快 %d 毫秒</string>
+    <string name="proxies_holds_selected">包含已選取的代理</string>
+    <string name="proxies_mullvad_tunnel">這些代理只能在 Mullvad 的 WireGuard 通道內使用</string>
+    <plurals name="proxies_found">
+        <item quantity="other">%d 個代理</item>
+    </plurals>
+    <plurals name="proxies_added">
+        <item quantity="other">已將 %1$d 個代理加入「%2$s」</item>
+    </plurals>
+    <plurals name="proxies_skipped">
+        <item quantity="other">已略過 %d 行</item>
+    </plurals>
+    <string name="proxies_connect_through">選擇前置代理…</string>
+    <string name="proxies_connect_directly">直連</string>
+    <string name="proxies_now_through">「%1$s」現在透過「%2$s」連線</string>
+    <string name="proxies_now_direct">「%s」現已改為直連</string>
+    <string name="proxies_through_own_list">清單不能透過清單內的代理連線</string>
+    <string name="proxies_connect">連線</string>
+    <string name="proxies_use_as_exit">設為群組出口…</string>
+    <string name="proxies_exit_title">選取以「%s」為出口的群組</string>
+    <string name="proxies_exit_now">目前使用這個出口，輕觸即可停用。</string>
+    <string name="proxies_exit_set">「%1$s」中的伺服器現在以「%2$s」為出口</string>
+    <string name="proxies_exit_cleared">「%s」中的伺服器現已直接對外連線</string>
+    <string name="proxies_exit">出口：%s</string>
+</resources>

@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="tailcat_vpn_off">VPN 已關閉</string>
+    <string name="tailcat_no_problem">未回報問題</string>
+    <string name="tailcat_exit_node_on">出口節點已開啟</string>
+    <string name="tailcat_exit_node_off">出口節點已關閉</string>
+    <string name="tailcat_copy_address">複製位址</string>
+    <string name="tailcat_address_copied">已複製位址。</string>
+    <string name="tailcat_none_found">找不到 Tailcat 位址。</string>
+    <string name="tailcat_empty">尚無 Tailcat 設定檔</string>
+    <string name="tailcat_guide">設定 Tailcat</string>
+    <string name="tailcat_remove_confirm">要移除「%s」嗎？</string>
+    <string name="tailcat_changed_target">此設定檔已變更，未分享或移除任何內容。</string>
+    <string name="tailcat_key_copy">複製公開金鑰</string>
+</resources>

@@ -1,0 +1,47 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="dns_preset_unfiltered">不過濾</string>
+    <string name="dns_preset_malware">惡意軟體防護</string>
+    <string name="dns_preset_ads">廣告與追蹤</string>
+    <string name="dns_preset_social">社群網路</string>
+    <string name="dns_preset_family">家庭模式</string>
+    <string name="dns_preset_advanced">進階</string>
+    <string name="dns_preset_plain">不過濾任何內容</string>
+    <string name="dns_preset_threats">封鎖惡意網站和網路釣魚網站</string>
+    <string name="dns_preset_ads_hint">封鎖廣告、追蹤器和惡意軟體</string>
+    <string name="dns_preset_social_hint">封鎖熱門社群網路</string>
+    <string name="dns_preset_family_hint">封鎖成人內容、廣告、追蹤器、惡意軟體，以及酒精和毒品相關內容</string>
+    <string name="dns_preset_advanced_hint">為部分受限網域提供其他解析結果</string>
+    <string name="dns_preset_oisd">封鎖廣告和威脅，盡量減少對網站正常運作的影響</string>
+    <string name="dns_preset_oisd_basic">清單較小，主要封鎖應用程式內和網頁上的廣告</string>
+    <string name="dns_preset_unified">合併針對廣告軟體和惡意軟體的 hosts 清單</string>
+    <string name="dns_preset_light">輕度封鎖，相容性更佳</string>
+    <string name="dns_preset_strict">嚴格過濾。部分應用程式可能無法正常運作。</string>
+    <string name="dns_preset_normal">封鎖強度適中，適合日常使用</string>
+    <string name="dns_preset_pro">更全面地封鎖廣告和追蹤器</string>
+    <string name="dns_preset_ultimate">封鎖強度最高。部分網站將無法正常運作。</string>
+    <string name="dns_preset_adguard">AdGuard 用於封鎖廣告和追蹤器的 DNS 清單</string>
+    <string name="dns_mode_profile">所選設定檔</string>
+    <string name="dns_mode_profile_hint">使用現有的 VPN 或代理。您可以在下方啟用本機 DNS 過濾。</string>
+    <string name="dns_mode_only">僅 DNS</string>
+    <string name="dns_mode_only_hint">過濾系統 DNS，其他流量仍透過目前的網路直連。</string>
+    <string name="dns_mode_full">完整本機通道</string>
+    <string name="dns_mode_full_hint">在本機處理 IPv4 和 IPv6 流量，並攔截連接埠 53 上的 DNS 要求。耗電量較高。</string>
+    <string name="dns_mode_stop_first">請先中斷連線，再切換模式。</string>
+    <string name="dns_mode_resolver_required">請先在「獨立 DNS」下選擇加密解析器。</string>
+    <string name="dns_mode_unprotected">僅 DNS。您的 IP 位址會公開。VPN 斷線保護不會生效。</string>
+    <string name="dns_mode_use_full">使用完整本機模式</string>
+    <string name="dns_mode_use_only">僅使用 DNS</string>
+    <string name="dns_mode_direct_warning">本機模式會佔用 Android 的 VPN 通道，但不會連線至遠端伺服器。流量會直接連上網際網路，您的 IP 位址會公開。設定檔中的路由、分應用程式代理和網路自動化均不會生效。</string>
+    <string name="dns_mode_needs_vpn">使用本機模式前，請先在「設定 &gt; 連線 &gt; 服務模式」中選擇「VPN」。</string>
+    <string name="dns_mode_lockdown">Android 已封鎖非 VPN 流量，或無法確認是否已啟用這項保護。請改用完整本機通道。</string>
+    <string name="dns_mode_kill_switch">已啟用斷線保護。只有完整本機通道能在啟動或重新連線時封鎖其他流量。</string>
+    <string name="dns_mode_exception">進階：僅使用 DNS，不提供全流量保護</string>
+    <string name="dns_mode_return">如要使用伺服器，請在 DNS 中切換至「所選設定檔」。</string>
+    <string name="dns_mode_replace_vpn">啟動本機過濾可能會中斷其他 VPN 連線。要在不連線至遠端伺服器的情況下繼續嗎？</string>
+    <string name="dns_mode_service_locked">變更服務模式前，請先在 DNS 中選擇「所選設定檔」。</string>
+    <string name="dns_download_connect">下載清單前，請先連上 VPN 或本機 DNS。</string>
+    <string name="dns_mode_choose">選擇解析器</string>
+    <string name="dns_private_notice">已啟用 Android 的私人 DNS。加密查詢可能會略過本機過濾。</string>
+    <string name="dns_mode_protection_locked">啟用斷線保護前，請先從「僅 DNS」切換至「完整本機通道」或「所選設定檔」。</string>
+</resources>

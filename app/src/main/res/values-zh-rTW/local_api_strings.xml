@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="local_api_title">本機 API</string>
+    <string name="local_api_summary">允許這支手機上的指令碼透過 HTTP 控制 NekoBox</string>
+    <string name="local_api_disable">停用 API</string>
+    <string name="local_api_token">權杖</string>
+    <string name="local_api_copy_token">複製權杖</string>
+    <string name="local_api_token_copied">已複製 API 權杖</string>
+    <string name="local_api_rotate">更換權杖</string>
+    <string name="local_api_rotate_warning">已連線的用戶端必須改用新權杖。已受理的操作仍可能執行完畢。</string>
+    <string name="local_api_notification">已啟用本機應用程式控制</string>
+    <string name="local_api_start_failed">無法啟動本機 API。請檢查設定是否正確、連接埠是否可用。</string>
+    <string name="local_api_listening">正在監聽 127.0.0.1:%1$d</string>
+    <string name="local_api_token_label">NekoBox API 權杖</string>
+    <string name="local_api_copy_token_summary">1 分鐘後從剪貼簿清除</string>
+    <string name="local_api_rotate_summary">指令碼必須改用新權杖</string>
+    <string name="local_api_notes_title">其他應用程式能看到什麼</string>
+    <string name="local_api_notes">這支手機上的其他應用程式能偵測到 API 已開啟，但必須有權杖才能使用。持有權杖就能存取您的代理密碼和設定，請勿外洩權杖。每次開啟 API 時，都會產生新權杖並分配新的連接埠。</string>
+</resources>

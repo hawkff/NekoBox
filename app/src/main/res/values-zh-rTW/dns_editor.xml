@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="dns_editor_app">應用程式：%1$s</string>
+    <string name="dns_editor_allow">允許</string>
+    <string name="dns_editor_block">封鎖</string>
+    <string name="dns_editor_help">個人規則的運作方式</string>
+    <string name="dns_editor_problem">%1$s · %2$s</string>
+    <string name="dns_editor_collision">第 %1$d 行：「允許」分頁中也有這條規則。請只在一個分頁中保留這條規則。</string>
+    <string name="dns_editor_changed">規則已在其他地方變更。請複製要保留的修改內容，再重新開啟編輯器。</string>
+    <string name="dns_editor_save_failed">無法儲存規則。修改內容仍在，請再試一次。</string>
+    <string name="dns_editor_wildcard">插入子網域萬用字元</string>
+    <string name="dns_editor_dot">插入半形句點</string>
+    <string name="dns_editor_hyphen">插入連字號</string>
+    <string name="dns_editor_underscore">插入底線</string>
+</resources>

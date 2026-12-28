@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="ech_extra_summary">在 TLS 交握時加密伺服器名稱。如果伺服器無法使用 ECH，連線就會失敗。</string>
+    <string name="ech_extra_hint">留空即可透過 DNS 查詢 ECH，或貼上 base64 或 ECH CONFIGS PEM 格式的伺服器設定。</string>
+    <string name="ech_extra_name">請在 SNI 欄位輸入網域名稱，或使用網域名稱做為伺服器位址。</string>
+    <string name="ech_extra_reality">ECH 和 Reality 無法同時使用。請清除 Reality 金鑰和短 ID，或關閉 ECH。</string>
+    <string name="ech_extra_sni">ECH 需要 SNI。請關閉「停用 SNI」或關閉 ECH。</string>
+    <string name="ech_extra_tuic_version">ECH 需要 TUIC 5。請為此設定檔關閉 ECH。</string>
+</resources>

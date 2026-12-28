@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="xray_mask_unsupported">NekoBox 不支持此类型的 Xray FinalMask。</string>
+    <string name="xray_mask_incompatible">此 Xray FinalMask 与所选传输方式或流控模式不兼容。</string>
+    <string name="xray_mask_unsafe">Xray FinalMask 不能使用脚本、钩子或文件。</string>
+    <string name="xray_mask_header_type">每个 FinalMask 标头须使用可打印的 ASCII 字符（str）、成对的十六进制数字（hex）或带填充的标准 Base64（base64）。</string>
+    <string name="xray_mask_header_structure">FinalMask 在每个方向上都需要一个固定标头。UDP 仅支持前缀模式。</string>
+    <string name="xray_mask_header_size">每个 FinalMask 标头解码后的长度须为 1 至 64 字节。</string>
+    <string name="xray_mask_settings">Xray FinalMask 设置无效。请检查各项设置，确保每个连接只使用一个伪装。</string>
+    <string name="xray_mask_budget">使用 FinalMask 分片时，每次写入最多可分为 4096 片，总延迟不得超过 5 秒。</string>
+    <string name="xray_mask_link">请将此 FinalMask 作为 Xray JSON 出站配置导入。分享链接无法保留这些设置。</string>
+</resources>

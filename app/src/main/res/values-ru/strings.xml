@@ -346,6 +346,7 @@
 <string name="remote_dns">Удаленный DNS</string>
 <string name="remove_duplicate">Удалить дубликаты</string>
 <string name="reset_connections">Сбросить соединения</string>
+<string name="connections_reset">Соединения сброшены</string>
 <string name="reset_settings">Восстановить настройки по умолчанию</string>
 <string name="reset_settings_message">Восстановить настройки по умолчанию, такие данные, как узлы и группы, будут сохранены. Для полной очистки данных, очистите данные приложения непосредственно в системных настройках.</string>
 <string name="resolve_destination">Определить адрес назначения</string>
@@ -353,6 +354,8 @@
 <string name="route_add">Добавить правило</string>
 <string name="route_asset_no_update">Обновлений нет</string>
 <string name="route_asset_status">Локальная версия: %s</string>
+<string name="rule_set_version_unknown">Неизвестно</string>
+<string name="rule_set_open_failed">Не удалось открыть выбранный файл</string>
 <string name="route_asset_updated">Обновлено</string>
 <string name="route_assets">Наборы правил</string>
 <string name="route_assets_summary">Списки сайтов и адресов на устройстве</string>
@@ -430,6 +433,7 @@
 <string name="ssh_private_key_passphrase">Парольная фраза закрытого ключа</string>
 <string name="ssh_public_key">Открытый ключ</string>
 <string name="standard">Стандарт</string>
+<string name="sn_link">Ссылка SN</string>
 <string name="stop">Остановить</string>
 <string name="stopping">Выключение…</string>
 <string name="stun_test">Поведение NAT</string>
@@ -678,6 +682,7 @@
     <string name="scan_torch_turn_on">Включить фонарик</string>
     <string name="scan_torch_turn_off">Выключить фонарик</string>
     <string name="scan_no_qr_found">На выбранном изображении нет QR-кода</string>
+    <string name="scan_image_failed">Не удалось прочитать выбранное изображение</string>
     <plurals name="removed">
         <item quantity="one">Удалён %d элемент</item>
         <item quantity="few">Удалено %d элемента</item>

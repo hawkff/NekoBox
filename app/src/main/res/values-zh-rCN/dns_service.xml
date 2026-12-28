@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="dns_service_only">仅 DNS · 流量直连</string>
+    <string name="dns_service_full">完整本地隧道 · 流量直连</string>
+    <string name="dns_service_profile">VPN + DNS 过滤 · %1$s</string>
+    <string name="dns_service_direct">已过滤 DNS。您的 IP 地址未隐藏。</string>
+    <string name="dns_service_invalid">无法启动 DNS 过滤。请检查模式、加密解析器和 VPN 保护设置。</string>
+    <string name="dns_service_blocking">仅 DNS · 正在等待重试。已拦截 DNS 查询，其他流量直连。</string>
+</resources>

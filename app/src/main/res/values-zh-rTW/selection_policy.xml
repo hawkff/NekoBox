@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="selection_after_save">儲存群組後，再次編輯即可新增備用群組、限制伺服器所在國家或平均分配連線。</string>
+    <string name="selection_backups">備用群組</string>
+    <string name="selection_backups_sum">先嘗試這個群組。如果沒有伺服器回應，再依序嘗試備用群組。</string>
+    <string name="selection_no_groups">請先建立另一個群組作為備用群組。</string>
+    <string name="selection_missing">找不到群組</string>
+    <string name="selection_add_group">新增備用群組</string>
+    <string name="selection_move_up">將「%s」上移</string>
+    <string name="selection_remove">從備用群組中移除「%s」</string>
+    <string name="selection_countries">允許的伺服器所在國家</string>
+    <string name="selection_any_country">所有國家，包括位置不明的伺服器</string>
+    <string name="selection_add_country">新增國家</string>
+    <string name="selection_countries_sum">僅使用固定 IP 位於所選國家的伺服器，備用群組也不例外。離線 GeoIP 檢查的是伺服器位置，而非出口位置。使用主機名稱或位置不明的伺服器、代理鏈和自訂設定都不會納入選擇。</string>
+    <string name="selection_balance">平均分配連線</string>
+    <string name="selection_balance_warning">新連線可能會使用不同的出口 IP。部分網站可能會將您登出。</string>
+    <string name="selection_balanced_sum">將新連線分配給第一個可用群組中有回應的伺服器。手動選擇已關閉。</string>
+    <string name="selection_no_servers">沒有符合條件的伺服器。請檢查群組設定中允許的國家和備用群組。</string>
+    <string name="selection_custom_config">自訂設定可能會覆寫伺服器國家篩選條件。請移除自訂設定或關閉篩選。</string>
+</resources>

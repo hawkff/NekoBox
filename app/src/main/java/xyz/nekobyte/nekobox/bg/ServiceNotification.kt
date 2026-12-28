@@ -96,49 +96,15 @@ class ServiceNotification(
     suspend fun postNotificationSpeedUpdate(stats: SpeedDisplayData) {
         if (stats == postedSpeed) return
         useBuilder {
-            if (showDirectSpeed) {
-                val speedDetail = (service as Context).getString(
-                    R.string.speed_detail,
-                    service.getString(
-                        R.string.speed,
-                        Formatter.formatFileSize(service, stats.txRateProxy),
-                    ),
-                    service.getString(
-                        R.string.speed,
-                        Formatter.formatFileSize(service, stats.rxRateProxy),
-                    ),
-                    service.getString(
-                        R.string.speed,
-                        Formatter.formatFileSize(service, stats.txRateDirect),
-                    ),
-                    service.getString(
-                        R.string.speed,
-                        Formatter.formatFileSize(service, stats.rxRateDirect),
-                    ),
-                )
-                speedText = speedDetail
+            fun size(bytes: Long) = Formatter.formatFileSize(app, bytes)
+            fun speed(bytes: Long) = app.getString(R.string.speed, size(bytes))
+            speedText = if (showDirectSpeed) {
+                app.getString(R.string.speed_detail, speed(stats.txRateProxy), speed(stats.rxRateProxy), speed(stats.txRateDirect), speed(stats.rxRateDirect))
             } else {
-                val speedSimple = (service as Context).getString(
-                    R.string.traffic,
-                    service.getString(
-                        R.string.speed,
-                        Formatter.formatFileSize(service, stats.txRateProxy),
-                    ),
-                    service.getString(
-                        R.string.speed,
-                        Formatter.formatFileSize(service, stats.rxRateProxy),
-                    ),
-                )
-                speedText = speedSimple
+                app.getString(R.string.traffic, speed(stats.txRateProxy), speed(stats.rxRateProxy))
             }
             applyText(it)
-            it.setSubText(
-                service.getString(
-                    R.string.traffic,
-                    Formatter.formatFileSize(service, stats.txTotal),
-                    Formatter.formatFileSize(service, stats.rxTotal),
-                ),
-            )
+            it.setSubText(app.getString(R.string.traffic, size(stats.txTotal), size(stats.rxTotal)))
         }
         if (update()) postedSpeed = stats
     }
@@ -191,7 +157,7 @@ class ServiceNotification(
 
     private val builder = NotificationCompat.Builder(service as Context, channel)
         .setWhen(0)
-        .setTicker(service.getString(R.string.forward_success))
+        .setTicker(app.getString(R.string.forward_success))
         .setContentTitle(title)
         .setOnlyAlertOnce(true)
         .setContentIntent(NekoBox.configureIntent(service))
@@ -228,6 +194,16 @@ class ServiceNotification(
         }
     }
 
+    internal fun refreshLanguage() = runOnMainDispatcher {
+        updateActions()
+        val data = service.data
+        when {
+            data.state.connected -> postNotificationTitle(data.binder.profileName)
+            data.stopGate.holdTun && data.state == BaseService.State.Connecting && data.proxy == null -> postNotificationTitle(data.dns.mode.blockingTitle())
+            else -> update()
+        }
+    }
+
     private suspend fun updateActions() {
         service as Context
         useBuilder {
@@ -235,7 +211,7 @@ class ServiceNotification(
 
             val closeAction = NotificationCompat.Action.Builder(
                 0,
-                service.getText(R.string.stop),
+                app.getText(R.string.stop),
                 PendingIntent.getBroadcast(
                     service,
                     0,
@@ -248,7 +224,7 @@ class ServiceNotification(
 
             val switchAction = NotificationCompat.Action.Builder(
                 0,
-                service.getString(R.string.action_switch),
+                app.getString(R.string.action_switch),
                 PendingIntent.getActivity(
                     service,
                     0,
@@ -260,7 +236,7 @@ class ServiceNotification(
 
             val resetUpstreamAction = NotificationCompat.Action.Builder(
                 0,
-                service.getString(R.string.reset_connections),
+                app.getString(R.string.reset_connections),
                 PendingIntent.getBroadcast(
                     service,
                     0,

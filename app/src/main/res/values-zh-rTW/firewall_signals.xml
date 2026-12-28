@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="firewall_accessibility_label">NekoBox 防火牆應用程式偵測</string>
+    <string name="firewall_accessibility_description">Android 要求先授予視窗存取權，防火牆才能辨識可見的應用程式，包括分割畫面和子母畫面中的應用程式。NekoBox 只在開啟背景封鎖時檢查各應用程式視窗所屬的套件名稱，不會讀取文字、執行操作，也不會儲存或傳送視窗清單。</string>
+</resources>

@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="about_edition">Android 版 · %s</string>
+    <string name="about_line">基于 sing-box 内核，一个客户端支持所有代理协议。</string>
+    <string name="about_core">内核</string>
+    <string name="about_plugins">插件</string>
+    <string name="about_background_allowed">已允许在后台运行</string>
+    <string name="about_background_restricted">后台运行受限。为节省电量，Android 可能会中断 NekoBox 的连接。</string>
+    <string name="about_background_allow">允许在后台运行</string>
+    <string name="background_use_prompt_title">允许在后台运行？</string>
+    <string name="background_use_prompt_message">为节省电量，Android 可能会中断 NekoBox 的连接。</string>
+    <string name="background_use_prompt_allow">允许</string>
+    <string name="background_use_prompt_later">暂时不要</string>
+    <string name="dont_show_again">不再显示</string>
+    <string name="about_check_updates">检查更新</string>
+    <string name="about_releases">发布版本</string>
+    <string name="about_report_bug">报告问题</string>
+    <string name="about_request_feature">建议新功能</string>
+    <string name="about_opens_browser">%s，在浏览器中打开</string>
+</resources>

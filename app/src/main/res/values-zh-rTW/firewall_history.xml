@@ -1,0 +1,32 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="firewall_history">連線封鎖記錄</string>
+    <string name="firewall_history_save">儲存已封鎖的連線</string>
+    <string name="firewall_history_privacy">僅在這部裝置上加密儲存應用程式、網域、位址和封鎖原因。最多保留 5,000 筆連線記錄，保留時間為 24 小時。關閉此選項會刪除所有記錄。請套用防火牆變更以開始或停止記錄。</string>
+    <string name="firewall_history_view">已封鎖的連線</string>
+    <string name="firewall_history_search">應用程式、網域、位址、連接埠或原因</string>
+    <string name="firewall_history_count">已儲存的連線數：%1$d</string>
+    <string name="firewall_history_empty">尚未儲存符合條件的已封鎖連線。</string>
+    <string name="firewall_history_connections">連線</string>
+    <string name="firewall_history_addresses">位址</string>
+    <string name="firewall_history_reasons">原因</string>
+    <string name="firewall_history_no_domain">無網域</string>
+    <string name="firewall_history_no_address">無位址</string>
+    <string name="firewall_history_confirm">要刪除所有已儲存的連線封鎖記錄嗎？</string>
+    <string name="firewall_history_unavailable">無法使用加密的歷史記錄，或變更失敗。請檢查裝置儲存空間後再試一次。封鎖功能不受歷史記錄影響。</string>
+    <string name="firewall_reason_app">已封鎖的應用程式</string>
+    <string name="firewall_reason_new">新應用程式</string>
+    <string name="firewall_reason_wifi">使用 Wi-Fi 時已封鎖</string>
+    <string name="firewall_reason_mobile">使用行動數據時已封鎖</string>
+    <string name="firewall_reason_isolate">已隔離的應用程式</string>
+    <string name="firewall_reason_lockdown">全面封鎖</string>
+    <string name="firewall_reason_unknown">來源不明</string>
+    <string name="firewall_reason_locked">裝置已鎖定</string>
+    <string name="firewall_reason_background">應用程式在背景執行</string>
+    <string name="firewall_reason_dns">未查詢 DNS</string>
+    <string name="firewall_reason_http">未加密的 HTTP</string>
+    <string name="firewall_reason_udp">已封鎖 UDP</string>
+    <string name="firewall_reason_route">路由規則</string>
+    <string name="firewall_history_gap">本次工作階段的部分連線封鎖記錄可能遺失。請檢查裝置儲存空間。防火牆仍在運作。</string>
+    <string name="firewall_history_card">防火牆在過去 24 小時內封鎖的連線。</string>
+</resources>

@@ -1,5 +1,7 @@
 <resources>
     <string name="config_kind">Configuration type</string>
+    <string name="sing_box_config">sing-box config</string>
+    <string name="sing_box_outbound">sing-box outbound</string>
     <string-array name="config_kinds">
         <item>Full sing-box configuration</item>
         <item>One sing-box outbound or endpoint (JSON)</item>

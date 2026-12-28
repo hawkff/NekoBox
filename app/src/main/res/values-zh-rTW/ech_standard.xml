@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="standard_ech_summary">在 TLS 交握時加密代理伺服器名稱。如果無法使用 ECH，連線就會失敗。</string>
+    <string name="standard_ech_hint">留空即可自動透過 DNS 查詢，或貼上伺服器的 base64 或 PEM 格式設定。對於 Xray 連結，NekoBox 會使用已設定的 DNS 解析器，絕不會使用連結中的 URL。若 + 前有名稱，查詢時會改用該名稱。</string>
+    <string name="standard_ech_tls">請選擇 TLS 或關閉 ECH。</string>
+    <string name="standard_ech_reality">ECH 和 Reality 無法同時使用。請移除 Reality 公開金鑰或關閉 ECH。</string>
+    <string name="standard_ech_sni">ECH 需要 SNI。請使用網域名稱做為伺服器位址，或在 SNI 欄位輸入網域名稱。</string>
+    <string name="standard_ech_url_invalid">請使用 HTTPS URL，或依序輸入網域名稱、+ 和 HTTPS URL。</string>
+    <string name="standard_ech_quic_utls">如要在 QUIC 或 HTTP/3 中使用 ECH，請清除 uTLS 指紋。</string>
+    <string name="standard_ech_download">如要使用 ECH，請移除 XHTTP 中的獨立下載設定。</string>
+</resources>
