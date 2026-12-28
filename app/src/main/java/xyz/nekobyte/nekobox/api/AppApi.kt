@@ -22,6 +22,7 @@ import xyz.nekobyte.nekobox.database.*
 import xyz.nekobyte.nekobox.dns.DnsSettings
 import xyz.nekobyte.nekobox.fmt.AbstractBean
 import xyz.nekobyte.nekobox.fmt.KryoConverters
+import xyz.nekobyte.nekobox.fmt.NativeXray
 import xyz.nekobyte.nekobox.fmt.hysteria.isHysteria1
 import xyz.nekobyte.nekobox.fmt.internal.ChainBean
 import xyz.nekobyte.nekobox.fmt.internal.isUsableChainHop
@@ -30,10 +31,12 @@ import xyz.nekobyte.nekobox.fmt.tailcat.TailcatIngest
 import xyz.nekobyte.nekobox.fmt.validateDnsRouting
 import xyz.nekobyte.nekobox.fmt.wireguard.checkWireGuardLimits
 import xyz.nekobyte.nekobox.group.GroupUpdater
+import xyz.nekobyte.nekobox.group.ImportReport
 import xyz.nekobyte.nekobox.ktx.MAX_BACKUP_BYTES
 import xyz.nekobyte.nekobox.ktx.parseProxies
 import xyz.nekobyte.nekobox.ktx.readTextBounded
 import xyz.nekobyte.nekobox.ktx.readableMessage
+import xyz.nekobyte.nekobox.proxy.config.ConfigBean
 import xyz.nekobyte.nekobox.ui.BackupArchiveFormat
 import xyz.nekobyte.nekobox.ui.BackupEnvelope
 import xyz.nekobyte.nekobox.ui.BackupFormatV2
@@ -473,7 +476,9 @@ internal class AppApi(
         command("profiles.import", "Parse share links and import their profiles as one batch", "groupId text") {
             val target = group(it.positiveId("groupId"))
             requireApi(target.type == GroupType.BASIC, "Import into a basic group")
-            val beans = parseProxies(it.text("text"))
+            val report = ImportReport()
+            val beans = parseProxies(it.text("text"), report)
+            if (beans.isEmpty()) report.reasons.firstOrNull()?.let { reject("invalid_parameters", it) }
             requireApi(beans.isNotEmpty() && beans.size <= 1000, "Import must contain 1..1000 profiles")
             beans.forEach { bean -> validateBean(bean) }
             try {
@@ -482,7 +487,9 @@ internal class AppApi(
                 group(target.id)
                 reject("conflict", "Group changed; nothing was imported")
             }
-            JSONObject().put("created", beans.size).put("groupId", target.id)
+            JSONObject().put("created", beans.size).put("groupId", target.id).apply {
+                if (report.reasons.isNotEmpty()) put("reasons", JSONArray(report.reasons))
+            }
         }
         command("profiles.export", "Export a profile share link or generated configuration", "id includeSecrets", "format") {
             it.secrets()
@@ -928,7 +935,7 @@ internal class AppApi(
     // A version restore reads, as restore checks it: an Int, so 4294967298 is not 2 truncated.
     private fun requireBackupVersion(content: JSONObject) {
         requireApi(!BackupEnvelope.isEnvelope(content), "Encrypted backup: restore it in the app")
-        requireApi(content.opt("version").let { it is Int && BackupFormatV2.readable(it) }, "Only backup versions 2, 3 and 5 are supported")
+        requireApi(content.opt("version").let { it is Int && BackupFormatV2.readable(it) }, "Only backup versions 2, 3, 5 and 6 are supported")
     }
 
     private inline fun <T> webdavCall(block: () -> T): T = try {
@@ -972,6 +979,7 @@ internal class AppApi(
         runCatching { bean.checkWireGuardLimits() }.exceptionOrNull()?.let { reject("invalid_parameters", it.readableMessage) }
         // What needs no sidecar; storing the profile runs the rest of the Tailcat checks.
         if (bean is TailcatBean) ingesting { TailcatIngest.checkSyntax(bean) }
+        if (bean is ConfigBean && bean.type == 2) NativeXray.problem(bean.config.orEmpty())?.let { reject("invalid_parameters", it) }
         // Exercise the persisted format before accepting a bean, without starting a core.
         KryoConverters.serialize(bean)
     }

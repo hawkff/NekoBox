@@ -49,9 +49,12 @@ abstract class StandardV2RaySettingsActivity : ProfileEditorActivity<StandardV2R
             textField("encryption", StandardV2RayBean::encryption),
             textField("vlessEncryption", StandardV2RayBean::vlessEncryption),
             numberField("packetEncoding", StandardV2RayBean::packetEncoding),
+            textField(Key.PROXY_ENGINE, StandardV2RayBean::proxyEngine),
             textField("type", StandardV2RayBean::type),
             textField("host", StandardV2RayBean::host),
             textField("path", StandardV2RayBean::path),
+            textField("grpcAuthority", StandardV2RayBean::grpcAuthority),
+            switchField("grpcMultiMode", StandardV2RayBean::grpcMultiMode),
             textField("headerType", StandardV2RayBean::headerType),
             numberField("kcpCwndMultiplier", StandardV2RayBean::kcpCwndMultiplier),
             textField("mKcpSeed", StandardV2RayBean::mKcpSeed, secret = true),
@@ -98,7 +101,7 @@ abstract class StandardV2RaySettingsActivity : ProfileEditorActivity<StandardV2R
     override fun shows(key: String, values: Map<String, String>): Boolean {
         val network = values["type"]
         return when (key) {
-            "type" -> kind != Kind.HTTP
+            Key.PROXY_ENGINE, "type" -> kind != Kind.HTTP
 
             "encryption", "packetEncoding" -> kind == Kind.VMESS || kind == Kind.VLESS
 
@@ -110,6 +113,8 @@ abstract class StandardV2RaySettingsActivity : ProfileEditorActivity<StandardV2R
             "host" -> network in setOf("http", "ws", "httpupgrade", "xhttp")
 
             "path" -> network in setOf("http", "ws", "grpc", "httpupgrade", "xhttp")
+
+            "grpcAuthority", "grpcMultiMode" -> kind != Kind.HTTP && network == "grpc"
 
             "headerType", "kcpCwndMultiplier", "mKcpSeed", "kcpMtu", "kcpTti", "kcpLegacy" -> network == "kcp"
 
@@ -170,10 +175,12 @@ abstract class StandardV2RaySettingsActivity : ProfileEditorActivity<StandardV2R
         }
     }
 
-    // VLESS's flow in place of VMess's encryption.
-    override fun choices(key: String, values: Map<String, String>) = if (key == "encryption" && kind == Kind.VLESS) {
-        resources.getStringArray(R.array.xtls_flow_value).map { it to it }
-    } else {
-        null
+    override fun choices(key: String, values: Map<String, String>) = when {
+        key == Key.PROXY_ENGINE -> listOf(getString(R.string.proxy_engine_inherit) to "") +
+            resources.getStringArray(R.array.proxy_engines).zip(resources.getStringArray(R.array.proxy_engine_values))
+
+        key == "encryption" && kind == Kind.VLESS -> resources.getStringArray(R.array.xtls_flow_value).map { it to it }
+
+        else -> null
     }
 }

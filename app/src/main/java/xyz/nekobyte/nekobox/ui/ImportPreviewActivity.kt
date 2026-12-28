@@ -150,7 +150,7 @@ class ImportPreviewActivity : ThemedActivity() {
                     ),
                 )
             }
-            if (preview.reasons.isNotEmpty()) append('\n').append(context.getString(R.string.subscription_import_reasons, preview.reasons.joinToString(", ")))
+            if (preview.reasons.isNotEmpty()) append('\n').append(context.getString(R.string.subscription_import_reasons, preview.reasonText))
             if (preview.behaviorDiffers) {
                 val sections = preview.dropped.joinToString(", ") { context.getString(it.title) }
                 append("\n\n").append(context.getString(R.string.import_preview_dropped, sections))

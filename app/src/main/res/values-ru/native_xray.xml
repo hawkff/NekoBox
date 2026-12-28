@@ -1,0 +1,5 @@
+<resources>
+    <string name="native_xray_title">Исходящее подключение Xray в JSON</string>
+    <string name="native_xray_summary">Вставьте одно исходящее подключение VLESS (в том числе с XDRIVE), VMess или Trojan. За VPN, DNS, брандмауэр и маршрутизацию отвечает sing-box.</string>
+    <string name="native_xray_invalid">Настройки Xray неверны или не поддерживаются. Вставьте одно исходящее подключение VLESS, VMess или Trojan вместо полной конфигурации.</string>
+</resources>

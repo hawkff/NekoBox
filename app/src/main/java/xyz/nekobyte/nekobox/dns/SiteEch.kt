@@ -62,7 +62,7 @@ internal suspend fun checkSiteEch(host: String, service: INekoBoxService?): Site
         val profileId = service.runningProfileId
         if (!DnsSettings.local) {
             val profile = ProfileDatabase.proxyDao.getById(profileId) ?: return@withContext unavailable
-            val custom = profile.type == ProxyEntity.TYPE_CONFIG && profile.configBean?.type != 1
+            val custom = profile.type == ProxyEntity.TYPE_CONFIG && profile.configBean?.type !in 1..2
             if (custom || DataStore.globalCustomConfig.isNotBlank() || !profile.requireBean().customConfigJson.isNullOrBlank()) {
                 return@withContext SiteEchOutcome(R.string.site_ech_custom)
             }

@@ -94,6 +94,7 @@ import xyz.nekobyte.nekobox.fmt.KryoConverters
 import xyz.nekobyte.nekobox.fmt.PluginEntry
 import xyz.nekobyte.nekobox.group.GroupInterfaceAdapter
 import xyz.nekobyte.nekobox.group.GroupUpdater
+import xyz.nekobyte.nekobox.group.ImportReport
 import xyz.nekobyte.nekobox.ktx.Logs
 import xyz.nekobyte.nekobox.ktx.alert
 import xyz.nekobyte.nekobox.ktx.isPreview
@@ -461,7 +462,8 @@ class MainActivity :
     // otherwise.
     private suspend fun importProfile(uri: Uri, answered: () -> Unit, opened: () -> Unit) {
         val intent = try {
-            val profile = parseProxies(uri.toString()).getOrNull(0) ?: error(getString(R.string.no_proxies_found))
+            val report = ImportReport()
+            val profile = parseProxies(uri.toString(), report).firstOrNull() ?: error(report.reasons.firstOrNull() ?: getString(R.string.no_proxies_found))
             ImportPreviewActivity.intent(this, listOf(profile))
         } catch (e: Exception) {
             onMainDispatcher {
@@ -923,8 +925,15 @@ class MainActivity :
     /** DataStore.serviceState as it changes, for Compose screens. */
     val serviceStates get() = DataStore.serviceStates
 
+    // A new lookup for each connection, even if a restart reused the binder while a menu was open.
+    internal var runningEngineSummary by mutableStateOf<EngineSummaryReader?>(null)
+        private set
+
     private fun changeState(state: BaseService.State, msg: String? = null, animate: Boolean = false) {
         DataStore.serviceState = state
+        runningEngineSummary = connection.service?.takeIf { state.connected }?.let { service ->
+            EngineSummaryReader { id -> service.engineSummary(id) }
+        }
         refreshConfigurationProfileState()
 
         bottomRoom.changeState(state, animate, msg)

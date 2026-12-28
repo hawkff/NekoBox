@@ -1,0 +1,16 @@
+<resources>
+    <string name="engine_grpc_required">Для этой службы gRPC требуется Xray. Выберите «Автоматически», «Предпочитать Xray» или «Только Xray».</string>
+    <string name="engine_grpc_conflict">Для этой службы gRPC требуется Xray. %1$s</string>
+    <string name="engine_custom">Пользовательский JSON меняет конфигурацию.</string>
+    <string name="engine_mux">В профиле включено мультиплексирование sing-box.</string>
+    <string name="engine_account">Не указан идентификатор или пароль.</string>
+    <string name="engine_packetaddr">Xray не поддерживает packetaddr.</string>
+    <string name="engine_encryption">Xray не поддерживает эти параметры шифрования VLESS.</string>
+    <string name="engine_vmess">Для Xray нужны VMess AEAD и поддерживаемый шифр.</string>
+    <string name="engine_vision">Для Vision требуется TCP с TLS или REALITY.</string>
+    <string name="engine_tls">Параметры TLS несовместимы с REALITY.</string>
+    <string name="engine_transport">Для этих параметров транспорта или TLS нужен sing-box.</string>
+    <string name="engine_bridge">Xray с транспортом sing-box</string>
+    <string name="engine_fallback">sing-box: %1$s</string>
+    <string name="engine_hop">Узел %1$d: %2$s</string>
+</resources>

@@ -22,6 +22,7 @@ import org.robolectric.shadows.ShadowAppTask
 import xyz.nekobyte.nekobox.GroupLayout
 import xyz.nekobyte.nekobox.GroupType
 import xyz.nekobyte.nekobox.Key
+import xyz.nekobyte.nekobox.R
 import xyz.nekobyte.nekobox.bg.BaseService
 import xyz.nekobyte.nekobox.database.*
 import xyz.nekobyte.nekobox.fmt.ConfigBuilderTestEnv
@@ -235,6 +236,20 @@ class AppApiTest {
         error("invalid_parameters", "profiles.list", params("limit" to 1001))
         objectResult("profiles.import", params("groupId" to group, "text" to "socks5://192.0.2.2:1080#Imported"))
         assertEquals(3, objectResult("profiles.list", params("groupId" to group)).getInt("total"))
+    }
+
+    @Test
+    fun profileImportsExplainRefusedMasksWithoutEchoingTheLink() {
+        val target = group()
+        val mask = java.net.URLEncoder.encode("""{"tcp":[{"type":"fragment","settings":{"script":"private-value"}}]}""", "UTF-8")
+        val link = "trojan://private-value@192.0.2.1:443?security=tls&fm=$mask"
+        val expected = RuntimeEnvironment.getApplication().getString(R.string.xray_mask_unsafe)
+        val failed = response("profiles.import", params("groupId" to target, "text" to link)).getJSONObject("error")
+        assertEquals("invalid_parameters", failed.getString("code"))
+        assertEquals(expected, failed.getString("message"))
+        val partial = objectResult("profiles.import", params("groupId" to target, "text" to "$link\nsocks5://192.0.2.2:1080"))
+        assertEquals(1, partial.getInt("created"))
+        assertEquals(expected, partial.getJSONArray("reasons").getString(0))
     }
 
     @Test
@@ -614,12 +629,12 @@ class AppApiTest {
         error("confirmation_required", "backup.restore", params("content" to content, "profiles" to true, "rules" to false, "settings" to false, "confirm" to false))
         error("invalid_parameters", "backup.restore", params("content" to params("version" to 2), "profiles" to true, "rules" to false, "settings" to false, "confirm" to true))
         // Reject other versions, including a non-integer that truncates to 2.
-        for (version in listOf<Any>(4294967298L, 1, 4, 2.5, "2")) {
+        for (version in listOf<Any>(4294967298L, 1, 4, 7, 2.5, "2")) {
             val unreadable = JSONObject(content.toString()).put("version", version)
             error("invalid_parameters", "backup.inspect", params("content" to unreadable))
             error("invalid_parameters", "backup.restore", params("content" to unreadable, "profiles" to true, "rules" to false, "settings" to false, "confirm" to true))
         }
-        for (version in listOf(3, 5)) {
+        for (version in listOf(3, 5, 6)) {
             assertEquals(1, objectResult("backup.inspect", params("content" to JSONObject(content.toString()).put("version", version))).getInt("profiles"))
         }
         assertEquals(1, objectResult("profiles.list").getInt("total"))

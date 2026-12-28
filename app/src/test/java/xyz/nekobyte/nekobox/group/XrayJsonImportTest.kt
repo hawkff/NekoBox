@@ -12,14 +12,20 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import xyz.nekobyte.nekobox.R
 import xyz.nekobyte.nekobox.fmt.AbstractBean
 import xyz.nekobyte.nekobox.fmt.KryoConverters
 import xyz.nekobyte.nekobox.fmt.http.HttpBean
 import xyz.nekobyte.nekobox.fmt.hysteria.HysteriaBean
+import xyz.nekobyte.nekobox.fmt.outboundJson
 import xyz.nekobyte.nekobox.fmt.socks.SOCKSBean
 import xyz.nekobyte.nekobox.fmt.v2ray.VMessBean
+import xyz.nekobyte.nekobox.fmt.v2ray.parseV2Ray
+import xyz.nekobyte.nekobox.fmt.v2ray.toUriVMessVLESSTrojan
 import xyz.nekobyte.nekobox.fmt.wireguard.WireGuardBean
+import xyz.nekobyte.nekobox.ktx.app
 import xyz.nekobyte.nekobox.ktx.applyDefaultValues
+import xyz.nekobyte.nekobox.proxy.config.ConfigBean
 import xyz.nekobyte.nekobox.support.MuteLogs
 
 /** Xray JSON subscriptions, as 3x-ui and other Xray panels serve them. */
@@ -140,6 +146,100 @@ class XrayJsonImportTest {
     }
 
     @Test
+    fun customGrpcModeAndAuthoritySurvivePanelAndShareLinks() = runTest {
+        val grpc = JSONObject().put("serviceName", "/api/Stream").put("authority", "cdn.example:8443").put("multiMode", true)
+        val node = RawUpdater.parseImport(config(vless(JSONObject().put("network", "grpc").put("grpcSettings", grpc))))!!.proxies.single() as VMessBean
+        for (profile in listOf(node, parseV2Ray(node.applyDefaultValues().toUriVMessVLESSTrojan(false)))) {
+            assertEquals("cdn.example:8443", profile.grpcAuthority)
+            assertEquals("/api/Stream", profile.path)
+            assertEquals(true, profile.grpcMultiMode)
+        }
+    }
+
+    @Test
+    fun panelGrpcKeepsNativeOptionsAndRejectsMalformedSettings() = runTest {
+        val stream = JSONObject().put("network", "grpc")
+        val proxy = vless(stream).put("settings", JSONObject().put("address", "node.example").put("port", 443).put("id", UUID))
+        val grpc = JSONObject().put("serviceName", "echo").put("user_agent", "example").put("idle_timeout", 30)
+        stream.put("grpcSettings", grpc)
+        val profile = RawUpdater.parseImport(config(proxy))!!.proxies.single() as ConfigBean
+        val options = JSONObject(profile.outboundJson()).getJSONObject("xray_stream").getJSONObject("grpcSettings")
+        assertEquals("echo", options.get("serviceName"))
+        assertEquals("example", options.get("user_agent"))
+        assertEquals(30, options.get("idle_timeout"))
+        for (invalid in listOf(
+            "echo",
+            JSONObject().put("serviceName", 1),
+            JSONObject().put("authority", true),
+            JSONObject().put("multiMode", "true"),
+            JSONObject().put("idle_timeout", "30"),
+            JSONObject().put("unknown", true),
+        )) {
+            stream.put("grpcSettings", invalid)
+            assertNull(invalid.toString(), RawUpdater.parseImport(config(proxy)))
+        }
+    }
+
+    @Test
+    fun panelMultiplexKeepsTheUdpPolicyAndRefusesUnsupportedSettings() = runTest {
+        val mux = JSONObject().put("maxInnerConns", 4).put("xudpProxyUDP443", "reject")
+        val proxy = vless().put("settings", JSONObject().put("address", "192.0.2.1").put("port", 443).put("id", UUID).put("multiplex", mux))
+        val profile = RawUpdater.parseImport(config(proxy))!!.proxies.single() as ConfigBean
+        assertEquals(2, profile.type)
+        assertEquals("reject", JSONObject(profile.outboundJson()).getJSONObject("xray_multiplex").getString("xudpProxyUDP443"))
+        mux.put("unknown", true)
+        assertNull(RawUpdater.parseImport(config(proxy)))
+    }
+
+    @Test
+    fun splitAndMaskedPanelOutboundsUseTheValidatedNativePath() = runTest {
+        val account = JSONObject().put("address", "up.example").put("port", 443).put("id", UUID).put("encryption", "none")
+        val downstream = JSONObject("""{"address":"down.example","port":8443,"network":"xhttp","security":"tls","tlsSettings":{"alpn":["h3"]}}""")
+        val stream = JSONObject("""{"network":"xhttp","security":"tls","xhttpSettings":{"mode":"packet-up"}}""")
+        stream.getJSONObject("xhttpSettings").put("downloadSettings", downstream)
+        val profile = RawUpdater.parseImport(config(vless(stream).put("settings", account)))!!.proxies.single() as ConfigBean
+        val parsed = JSONObject(profile.outboundJson()).getJSONObject("xray_stream").getJSONObject("xhttpSettings")
+        assertEquals("down.example", parsed.getJSONObject("downloadSettings").getString("address"))
+        downstream.put("sockopt", JSONObject().put("dialerProxy", "direct"))
+        assertNull(RawUpdater.parseImport(config(vless(stream).put("settings", account))))
+
+        val masked = JSONObject("""{"network":"xhttp","security":"tls","tlsSettings":{"alpn":["h3"]},"finalmask":{"udp":[{"type":"salamander","settings":{"password":"example"}}]}}""")
+        val maskedProfile = RawUpdater.parseImport(config(vless(masked).put("settings", account)))!!.proxies.single() as ConfigBean
+        assertTrue(JSONObject(maskedProfile.outboundJson()).getJSONObject("xray_stream").getJSONObject("finalmask").has("udp"))
+    }
+
+    @Test
+    fun h2OnlySplitsKeepTheSingBoxPathAndXhttpFragmentSettingsStayNative() = runTest {
+        val account = JSONObject().put("address", "up.example").put("port", 443).put("id", UUID).put("encryption", "none")
+        val down = JSONObject("""{"address":"down.example","port":443,"network":"xhttp","security":"tls","tlsSettings":{"alpn":["h2"]}}""")
+        val stream = JSONObject("""{"network":"xhttp","security":"tls","xhttpSettings":{"mode":"packet-up"}}""")
+        stream.getJSONObject("xhttpSettings").put("downloadSettings", down)
+        val node = RawUpdater.parseImport(config(vless(stream).put("settings", account)))!!.proxies.single() as VMessBean
+        val tls = JSONObject(node.xhttpExtra!!).getJSONObject("download").getJSONObject("tls")
+        assertEquals("h2", tls.getJSONArray("alpn").getString(0))
+        down.getJSONObject("tlsSettings").put("allowInsecure", true)
+        assertNull(RawUpdater.parseImport(config(vless(stream).put("settings", account))))
+        stream.getJSONObject("xhttpSettings").remove("downloadSettings")
+        for (key in listOf("finalmask", "finalMask")) {
+            stream.put(key, JSONObject("""{"tcp":[{"type":"fragment","settings":{"packets":"2-3","length":"20-32"}}]}"""))
+            val profile = RawUpdater.parseImport(config(vless(stream).put("settings", account)))!!.proxies.single() as ConfigBean
+            val mask = JSONObject(profile.outboundJson()).getJSONObject("xray_stream").getJSONObject("finalmask")
+            assertEquals("2-3", mask.getJSONArray("tcp").getJSONObject(0).getJSONObject("settings").getString("packets"))
+            stream.remove(key)
+        }
+    }
+
+    @Test
+    fun v2flyGrpcTlsKeepsItsTransportAndAuthority() {
+        val bean = parseV2Ray("vmess://grpc+tls:$UUID-0@192.0.2.1:443/?serviceName=echo&authority=cdn.example&mode=multi")
+        assertEquals("grpc", bean.type)
+        assertEquals("tls", bean.security)
+        assertEquals("echo", bean.path)
+        assertEquals("cdn.example", bean.grpcAuthority)
+        assertEquals(true, bean.grpcMultiMode)
+    }
+
+    @Test
     fun settingsTheCoreCannotApplyRefuseTheNode() = runTest {
         val reality = JSONObject().put("network", "tcp").put("security", "reality").put(
             "realitySettings",
@@ -148,7 +248,7 @@ class XrayJsonImportTest {
         )
         val refused = listOf(
             vless(JSONObject(reality.toString()).apply { getJSONObject("realitySettings").put("mldsa65Verify", "verify") }),
-            vless(JSONObject().put("network", "grpc").put("security", "none").put("grpcSettings", JSONObject().put("serviceName", "s").put("authority", "cdn.example"))),
+            vless(JSONObject().put("network", "grpc").put("security", "none").put("grpcSettings", JSONObject().put("serviceName", "s").put("authority", "user@cdn.example"))),
             vless(JSONObject().put("network", "tcp").put("security", "tls").put("tlsSettings", JSONObject().put("pinnedPeerCertSha256", "abc"))),
             vless(JSONObject().put("network", "ws").put("security", "none").put("finalmask", JSONObject().put("tcp", JSONArray()))),
             vless(JSONObject().put("network", "tcp").put("security", "none").put("sockopt", JSONObject().put("dialerProxy", "other"))),
@@ -200,7 +300,7 @@ class XrayJsonImportTest {
         // A node that does not import reports no dropped fragmentation.
         val unsupported = vless(
             JSONObject().put("network", "grpc").put("security", "none").put("sockopt", JSONObject().put("dialerProxy", "fragment"))
-                .put("grpcSettings", JSONObject().put("serviceName", "s").put("authority", "cdn.example")),
+                .put("grpcSettings", JSONObject().put("serviceName", "s").put("authority", "cdn.example/path")),
         )
         val failed = RawUpdater.parseImport(config(unsupported, fragment, vless()))!!
         assertTrue(ImportPreview.of(failed).dropped.isEmpty())
@@ -270,6 +370,32 @@ class XrayJsonImportTest {
         val mask = java.net.URLEncoder.encode(JSONObject().put("tcp", JSONArray().put(fragment)).toString(), "UTF-8")
         val link = RawUpdater.parseImport("vless://$UUID@192.0.2.1:443?type=tcp&security=none&fm=$mask#plain")!!
         assertEquals(listOf(ImportPreview.Section.FRAGMENT), ImportPreview.of(link).dropped)
+    }
+
+    @Test
+    fun maskErrorsSurviveEmptyAndPartialImportsWithoutSourceValues() = runTest {
+        val unsafe = JSONObject("""{"tcp":[{"type":"fragment","settings":{"length":1,"packets":"tlshello","script":"private-value"}}]}""")
+        val why = app.getString(R.string.xray_mask_unsafe)
+        val link = "trojan://private-value@192.0.2.1:443?security=tls&fm=" + java.net.URLEncoder.encode(unsafe.toString(), "UTF-8")
+        val stream = JSONObject().put("network", "tcp").put("security", "tls").put("finalmask", unsafe)
+        val invalid = vless(stream)
+        for (text in listOf(link, invalid.toString(), config(invalid))) {
+            val report = ImportReport()
+            assertNull(RawUpdater.parseImport(text, report = report))
+            assertEquals(listOf(why), report.reasons.toList())
+            assertEquals(1, report.failed.size)
+        }
+        val mixed = RawUpdater.parseImport(config(invalid, vless()))!!
+        assertEquals(1, mixed.proxies.size)
+        val preview = ImportPreview.of(mixed)
+        assertEquals(listOf(why), preview.reasons)
+        assertEquals(why.removeSuffix("."), preview.reasonText)
+        val settings = unsafe.getJSONArray("tcp").getJSONObject(0).getJSONObject("settings")
+        settings.remove("script")
+        settings.put("maxSplit", 4097)
+        val report = ImportReport()
+        assertNull(RawUpdater.parseImport(config(invalid), report = report))
+        assertEquals(listOf(app.getString(R.string.xray_mask_budget)), report.reasons.toList())
     }
 
     @Test

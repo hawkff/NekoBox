@@ -1,0 +1,12 @@
+<resources>
+    <string name="config_kind">Тип конфигурации</string>
+    <string-array name="config_kinds">
+        <item>Полная конфигурация sing-box</item>
+        <item>Одно исходящее подключение или конечная точка sing-box (JSON)</item>
+        <item>@string/native_xray_title</item>
+    </string-array>
+    <string name="protocol_template">Начать с примера</string>
+    <string name="protocol_template_summary">Выберите протокол и замените адрес сервера и данные для входа на свои.</string>
+    <string name="protocol_template_openvpn">Клиент OpenVPN</string>
+    <string name="protocol_template_xray_exclusions">Перед вставкой удалите разделы «dns» и «routing» из конфигурации Xray.</string>
+</resources>

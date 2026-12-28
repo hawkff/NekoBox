@@ -40,6 +40,7 @@ import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.android.controller.ActivityController
 import org.robolectric.annotation.Config
+import xyz.nekobyte.nekobox.Key
 import xyz.nekobyte.nekobox.R
 import xyz.nekobyte.nekobox.database.DataStore
 import xyz.nekobyte.nekobox.database.ProfileDatabase
@@ -226,6 +227,7 @@ class ProfileEditorsTest {
         Case("VMess", VMessSettingsActivity::class.java) {
             VMessBean().apply {
                 server("VMess", 10086)
+                proxyEngine = Key.ENGINE_SING_BOX
                 uuid = "b831381d-6324-4d53-ad4f-8cda48b30811"
                 alterId = 4
                 encryption = "aes-128-gcm"
@@ -251,6 +253,7 @@ class ProfileEditorsTest {
         Case("VLESS", VMessSettingsActivity::class.java) {
             VMessBean().apply {
                 server("VLESS", 443)
+                proxyEngine = Key.ENGINE_AUTO
                 alterId = -1
                 uuid = "2d7f4f4a-0d9e-4d0d-bb2f-1a2b3c4d5e6f"
                 encryption = "xtls-rprx-vision"
@@ -271,6 +274,7 @@ class ProfileEditorsTest {
         Case("Trojan", TrojanSettingsActivity::class.java) {
             TrojanBean().apply {
                 server("Trojan", 8443)
+                proxyEngine = Key.ENGINE_XRAY
                 password = "trojan-secret"
                 type = "kcp"
                 mKcpSeed = "kcp-seed"
@@ -323,6 +327,25 @@ class ProfileEditorsTest {
             renamed.name = stored.name
             assertArrayEquals(case.name, before, KryoConverters.serialize(renamed))
         }
+    }
+
+    @Test
+    fun engineCanFollowTheAppAgainAndIsNotOfferedForHttp() {
+        open(HttpSettingsActivity::class.java, store(HttpBean().apply { initializeDefaultValues() }))
+        compose.onNode(hasTestTag(Key.PROXY_ENGINE)).assertDoesNotExist()
+
+        val id = store(cases.first { it.name == "Trojan" }.bean())
+        val editor = open(TrojanSettingsActivity::class.java, id)
+        compose.onNode(hasTestTag(Key.PROXY_ENGINE) and hasText(app.getString(R.string.proxy_engine_xray))).assertExists()
+        compose.onNode(hasTestTag("grpcAuthority")).assertDoesNotExist()
+        compose.onNode(hasTestTag("grpcMultiMode")).assertDoesNotExist()
+        pick(R.string.proxy_engine, app.getString(R.string.proxy_engine_inherit))
+        save()
+        await("the engine reset") { editor.isFinishing }
+        val saved = bean(id) as TrojanBean
+        assertEquals("", saved.proxyEngine)
+        assertEquals("trojan-secret", saved.password)
+        assertEquals(true, saved.kcpLegacy)
     }
 
     // A port the core cannot dial says so under the field and keeps the profile from being saved.

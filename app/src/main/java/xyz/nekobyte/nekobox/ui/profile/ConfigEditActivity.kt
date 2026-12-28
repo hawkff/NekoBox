@@ -57,6 +57,8 @@ import org.json.JSONObject
 import xyz.nekobyte.nekobox.Key
 import xyz.nekobyte.nekobox.R
 import xyz.nekobyte.nekobox.database.DataStore
+import xyz.nekobyte.nekobox.fmt.NativeXray
+import xyz.nekobyte.nekobox.group.UnsupportedEntryException
 import xyz.nekobyte.nekobox.ktx.readableMessage
 import xyz.nekobyte.nekobox.ktx.toStringPretty
 import xyz.nekobyte.nekobox.ui.AlertDialogFragment
@@ -304,16 +306,13 @@ class ConfigEditActivity : ThemedActivity() {
     fun formatText(): String? {
         if (draft.rules != null) return null
         val editor = editor ?: return null
-        try {
-            val txt = editor.text.toString()
-            if (txt.isBlank()) {
-                return ""
-            }
-            return JSONObject(txt).toStringPretty()
+        val nativeXray = intent.getBooleanExtra(EXTRA_NATIVE_XRAY, false)
+        return try {
+            formatDraft(editor.text.toString(), nativeXray)
         } catch (e: Exception) {
             MaterialAlertDialogBuilder(this).setTitle(R.string.error_title)
-                .setMessage(e.readableMessage).show()
-            return null
+                .setMessage(if (nativeXray && e !is UnsupportedEntryException) getString(R.string.native_xray_invalid) else e.readableMessage).show()
+            null
         }
     }
 
@@ -336,6 +335,15 @@ class ConfigEditActivity : ThemedActivity() {
     }
 
     companion object {
+        internal const val EXTRA_NATIVE_XRAY = "nativeXray"
+
+        internal fun formatDraft(text: String, nativeXray: Boolean): String {
+            if (text.isBlank()) return ""
+            // JSONObject would silently drop duplicate keys and trailing input before the profile could reject them.
+            if (nativeXray) NativeXray.convert(text)
+            return JSONObject(text).toStringPretty()
+        }
+
         private const val DRAFT_STORE = "draftStore"
         private const val ACTION_DNS_RULES = "xyz.nekobyte.nekobox.EDIT_DNS_RULES"
         private const val DNS_PACKAGE = "dnsPackage"

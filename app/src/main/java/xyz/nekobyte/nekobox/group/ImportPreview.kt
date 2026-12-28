@@ -90,6 +90,9 @@ data class ImportPreview(
 
     val acceptedCount get() = accepted.values.sum()
 
+    // The surrounding sentence supplies its own period.
+    val reasonText get() = reasons.joinToString(", ") { it.removeSuffix(".") }
+
     /** Source entries that describe nodes but did not import. */
     val unparsedCount get() = skipped[Reason.UNPARSED] ?: 0
 

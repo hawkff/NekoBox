@@ -122,6 +122,8 @@ class RawUpdaterTransactionTest {
     @Test
     fun rejectedResponses_preserveEveryDatabaseColumnAndInMemoryMetadata() = runTest {
         withContext(Dispatchers.IO) {
+            val refused = """{"protocol":"trojan","streamSettings":{"finalMask":{"tcp":[{"type":"noise","script":"private-value"}]}}}"""
+            assertEquals(app.getString(R.string.xray_mask_unsafe), assertRejected(refused).message)
             val inputs = listOf(
                 "", " \n\t", "{}", "[]", "{\"outbounds\":[]}",
                 "{\"method\":[]}", "[{\"method\":[]}]", "{\"method\":\"aes-128-gcm\"}",

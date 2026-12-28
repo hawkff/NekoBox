@@ -78,9 +78,8 @@ import xyz.nekobyte.nekobox.utils.UI_CRASH_FILE
 import java.io.File
 
 /**
- * The value [item] shows: the stored one, or while the store has none, the one the app reads then. A glass style no
- * picker offers draws as the default (Glass.setStyle), so its picker shows the default; the stored value is left
- * alone, as it may come from a newer version that offers it.
+ * The value [item] shows: the stored one, or while the store has none, the one the app reads then. Unknown glass styles
+ * and proxy engines use the default. Keep the stored value, as it may come from a newer version that offers it.
  */
 internal fun settingValue(item: SettingItem): Any? {
     val store = DataStore.configurationStore
@@ -98,7 +97,7 @@ internal fun settingValue(item: SettingItem): Any? {
         }
 
         SettingKind.CHOICE -> store.getString(key, item.default.orEmpty()).let { value ->
-            if (key in GLASS_STYLES && value !in item.values) item.default.orEmpty() else value
+            if (key in DEFAULT_ON_UNKNOWN_CHOICE && value !in item.values) item.default.orEmpty() else value
         }
 
         SettingKind.MTU, SettingKind.URL_TEST, SettingKind.CONFIG -> store.getString(key, item.default.orEmpty())
@@ -107,11 +106,11 @@ internal fun settingValue(item: SettingItem): Any? {
     }
 }
 
-private val GLASS_STYLES = setOf(Key.GLASS_OPACITY, Key.GLASS_BLUR)
+private val DEFAULT_ON_UNKNOWN_CHOICE = setOf(Key.GLASS_OPACITY, Key.GLASS_BLUR, Key.PROXY_ENGINE)
 
 // A change of these reaches the running service once the user applies it.
 private val RELOADS = setOf(
-    Key.TUN_IMPLEMENTATION, Key.MTU, Key.ACQUIRE_WAKE_LOCK, Key.WEBRTC_LEAK_PROTECTION, Key.GPS_COORDINATES, Key.GPS_LOOKUP_URL,
+    Key.PROXY_ENGINE, Key.TUN_IMPLEMENTATION, Key.MTU, Key.ACQUIRE_WAKE_LOCK, Key.WEBRTC_LEAK_PROTECTION, Key.GPS_COORDINATES, Key.GPS_LOOKUP_URL,
     Key.BYPASS_LAN, Key.BYPASS_LAN_IN_CORE, Key.TRAFFIC_SNIFFING, Key.RESOLVE_DESTINATION, Key.IPV6_MODE,
     Key.REMOTE_DNS, Key.DIRECT_DNS, Key.ENABLE_DNS_ROUTING, Key.ENABLE_FAKEDNS, Key.DNS_HOSTS,
     "domain_strategy_for_remote", "domain_strategy_for_direct", "domain_strategy_for_server",

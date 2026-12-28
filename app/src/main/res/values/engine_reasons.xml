@@ -1,0 +1,16 @@
+<resources>
+    <string name="engine_grpc_required">This gRPC service needs Xray. Select Automatic, Prefer Xray or Xray only.</string>
+    <string name="engine_grpc_conflict">This gRPC service needs Xray. %1$s</string>
+    <string name="engine_custom">Custom JSON changes the generated configuration.</string>
+    <string name="engine_mux">The profile uses sing-box multiplexing.</string>
+    <string name="engine_account">The account ID or password is missing.</string>
+    <string name="engine_packetaddr">Xray does not support packetaddr.</string>
+    <string name="engine_encryption">Xray cannot use this VLESS encryption setting.</string>
+    <string name="engine_vmess">Xray requires VMess AEAD and a supported cipher.</string>
+    <string name="engine_vision">Vision requires TCP with TLS or REALITY.</string>
+    <string name="engine_tls">The TLS settings conflict with REALITY.</string>
+    <string name="engine_transport">The transport or TLS options require sing-box.</string>
+    <string name="engine_bridge">Xray with sing-box transport</string>
+    <string name="engine_fallback">sing-box: %1$s</string>
+    <string name="engine_hop">Hop %1$d: %2$s</string>
+</resources>

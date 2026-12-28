@@ -12,6 +12,7 @@ import xyz.nekobyte.nekobox.R
 import xyz.nekobyte.nekobox.SingBoxOptions.*
 import xyz.nekobyte.nekobox.database.DataStore
 import xyz.nekobyte.nekobox.fmt.AbstractBean
+import xyz.nekobyte.nekobox.fmt.NativeXray
 import xyz.nekobyte.nekobox.fmt.canonicalEchConfig
 import xyz.nekobyte.nekobox.fmt.echLinkValue
 import xyz.nekobyte.nekobox.fmt.http.HttpBean
@@ -56,6 +57,7 @@ data class VmessQRCode(
     var ech: String = "",
     var mode: String? = null,
     var extra: JsonElement? = null,
+    var authority: String? = null,
     var fm: String? = null,
     var pcs: String? = null,
     var vcn: String? = null,
@@ -213,9 +215,15 @@ internal fun requireSupportedLinkOptions(link: String) {
         if (fragments && name != "fm") continue
         // mKCP's own packet masks are the one Finalmask part the transport carries; TCP fragment masks
         // become the profile's TLS fragmentation.
-        if (name == "fm" && if (kcp) parseKcpFinalMask(value) != null else fragments && isFragmentFinalMask(value)) continue
-        throw UnsupportedEntryException("unsupported $name")
+        if (name != "fm") throw UnsupportedEntryException("unsupported $name")
+        if (!fragments) throw UnsupportedEntryException(app.getString(R.string.xray_mask_incompatible))
+        requireLinkMask(value, kcp)
     }
+}
+
+private fun requireLinkMask(value: String, kcp: Boolean) {
+    if (!kcp) return NativeXray.validateFragmentLink(value)
+    if (parseKcpFinalMask(value) == null) throw UnsupportedEntryException(app.getString(R.string.xray_mask_incompatible))
 }
 
 /** The mKCP settings an Xray Finalmask holds: a seed or the legacy checksum, and a packet header. */
@@ -236,7 +244,7 @@ private val KCP_MASK_HEADERS = mapOf(
  * mask, order or DNS query name, which the core cannot reproduce.
  */
 internal fun parseKcpFinalMask(fm: String): KcpMasks? {
-    val json = runCatching { JSONObject(fm) }.getOrNull() ?: return null
+    val json = NativeXray.parseMask(fm)
     if (json.keys().asSequence().any { it != "udp" }) return null
     val masks = json.optJSONArray("udp") ?: return null
     var seed = ""
@@ -244,8 +252,9 @@ internal fun parseKcpFinalMask(fm: String): KcpMasks? {
     var legacy = false
     for (index in 0 until masks.length()) {
         val mask = masks.optJSONObject(index) ?: return null
-        if (mask.optString("type") != "mkcp-legacy") return null
-        val settings = mask.optJSONObject("settings") ?: JSONObject()
+        if (mask.optString("type") != "mkcp-legacy" || mask.keys().asSequence().any { it != "type" && it != "settings" }) return null
+        val settings = if (mask.has("settings")) mask.optJSONObject("settings") ?: return null else JSONObject()
+        if (settings.keys().asSequence().any { (it != "header" && it != "value") || settings.get(it) !is String }) return null
         val name = settings.optString("header")
         val value = settings.optString("value")
         if (name.isEmpty()) {
@@ -300,8 +309,12 @@ internal fun isFragmentFinalMask(fm: String): Boolean {
  */
 internal fun StandardV2RayBean.fragmentFinalMask(): String? {
     if (tlsFragment != true || security != "tls") return null
+    return tlsFragmentMask().toString()
+}
+
+internal fun tlsFragmentMask(): JSONObject {
     val settings = JSONObject().put("packets", "tlshello").put("length", "100-200").put("delay", "10-20")
-    return JSONObject().put("tcp", JSONArray().put(JSONObject().put("type", "fragment").put("settings", settings))).toString()
+    return JSONObject().put("tcp", JSONArray().put(JSONObject().put("type", "fragment").put("settings", settings)))
 }
 
 // A TCP fragment mask splits the ClientHello, which the profile does itself; without TLS there is none.
@@ -312,7 +325,7 @@ private fun StandardV2RayBean.applyFragmentMask(fm: String?) {
 private fun StandardV2RayBean.applyKcpFinalMask(fm: String?) {
     if (fm.isNullOrBlank()) return
     // As in 3x-ui, the masks win over the separate seed and headerType fields.
-    val masks = parseKcpFinalMask(fm) ?: error("unsupported fm")
+    val masks = parseKcpFinalMask(fm) ?: throw UnsupportedEntryException(app.getString(R.string.xray_mask_incompatible))
     mKcpSeed = masks.seed
     headerType = masks.headerType.ifEmpty { "none" }
     kcpLegacy = masks.legacy
@@ -378,7 +391,6 @@ private fun parseV2RayForms(link: String): StandardV2RayBean {
         bean.name = url.fragment
 
         var protocol = url.username
-        bean.type = protocol
         bean.alterId = url.password.substringAfterLast('-').toInt()
         bean.uuid = url.password.substringBeforeLast('-')
 
@@ -393,6 +405,7 @@ private fun parseV2RayForms(link: String): StandardV2RayBean {
             }
         }
 
+        bean.type = protocol
         when (protocol) {
 //            "tcp" -> {
 //                url.queryParameter("type")?.let { type ->
@@ -422,11 +435,7 @@ private fun parseV2RayForms(link: String): StandardV2RayBean {
                 }
             }
 
-            "grpc" -> {
-                url.queryParameter("serviceName")?.let {
-                    bean.path = it
-                }
-            }
+            "grpc" -> bean.applyGrpc(url)
 
             "httpupgrade" -> {
                 url.queryParameter("path")?.let {
@@ -460,6 +469,23 @@ private fun parseV2RayForms(link: String): StandardV2RayBean {
     }
 
     return bean
+}
+
+private fun StandardV2RayBean.applyGrpc(url: HttpUrl) {
+    path = url.queryParameter("serviceName") ?: path
+    applyGrpcOptions(url.queryParameter("authority"), url.queryParameter("mode"))
+}
+
+private fun StandardV2RayBean.applyGrpcOptions(authority: String?, mode: String?) {
+    if (!authority.isNullOrEmpty()) {
+        if (!NativeXray.validAuthority(authority)) throw UnsupportedEntryException("invalid gRPC authority")
+        grpcAuthority = authority
+    }
+    grpcMultiMode = when (mode) {
+        null, "", "gun", "none" -> false
+        "multi" -> true
+        else -> throw UnsupportedEntryException("unsupported gRPC mode")
+    }
 }
 
 // https://github.com/XTLS/Xray-core/issues/91
@@ -575,11 +601,7 @@ fun StandardV2RayBean.parseDuckSoft(url: HttpUrl) {
             }
         }
 
-        "grpc" -> {
-            url.queryParameter("serviceName")?.let {
-                path = it
-            }
-        }
+        "grpc" -> applyGrpc(url)
 
         "httpupgrade" -> {
             url.queryParameter("host")?.let {
@@ -622,7 +644,7 @@ fun StandardV2RayBean.parseDuckSoft(url: HttpUrl) {
 
     url.queryParameter("flow")?.let {
         if (isVLESS) {
-            encryption = it.removeSuffix("-udp443")
+            encryption = it
         }
     }
 
@@ -705,9 +727,7 @@ fun parseV2RayN(link: String): VMessBean {
     val options = runCatching { JSONObject(result) }.getOrNull()
     fun option(name: String) = options?.takeUnless { it.isNull(name) }?.opt(name)?.toString()
     val fm = option("fm")
-    if (!fm.isNullOrBlank() && !(if (options?.optString("net") == "kcp") parseKcpFinalMask(fm) != null else isFragmentFinalMask(fm))) {
-        throw UnsupportedEntryException("unsupported fm")
-    }
+    if (!fm.isNullOrBlank()) requireLinkMask(fm, options?.optString("net") == "kcp")
     val vmessQRCode = Gson().fromJson(result, VmessQRCode::class.java)
 
     // Although VmessQRCode fields are non null, looks like Gson may still create null fields
@@ -747,6 +767,7 @@ fun parseV2RayN(link: String): VMessBean {
     }
     bean.host = vmessQRCode.host
     bean.path = vmessQRCode.path
+    if (bean.type == "grpc") bean.applyGrpcOptions(vmessQRCode.authority, vmessQRCode.mode ?: vmessQRCode.type.takeIf { it == "multi" })
     val headerType = vmessQRCode.type
 
     when (bean.type) {
@@ -837,6 +858,10 @@ fun VMessBean.toV2rayN(): String {
                 val converted = XhttpExtraConverter.singBoxToXray(bean.xhttpExtra!!)
                 extra = runCatching { JsonParser.parseString(converted) }.getOrElse { com.google.gson.JsonPrimitive(converted) }
             }
+        }
+        if (net == "grpc") {
+            authority = bean.grpcAuthority?.ifBlank { null }
+            if (bean.grpcMultiMode == true) mode = "multi"
         }
         host = bean.host!!
         path = bean.path!!
@@ -964,6 +989,8 @@ fun StandardV2RayBean.toUriVMessVLESSTrojan(isTrojan: Boolean): String {
             if (path!!.isNotBlank()) {
                 builder.setQueryParameter("serviceName", path)
             }
+            if (!grpcAuthority.isNullOrBlank()) builder.setQueryParameter("authority", grpcAuthority)
+            if (grpcMultiMode == true) builder.setQueryParameter("mode", "multi")
         }
     }
 
@@ -1181,7 +1208,7 @@ fun buildSingBoxOutboundTLS(bean: StandardV2RayBean): OutboundTLSOptions? {
     }
 }
 
-fun buildSingBoxOutboundStandardV2RayBean(bean: StandardV2RayBean): Outbound {
+fun buildSingBoxOutboundStandardV2RayBean(bean: StandardV2RayBean, nativeStream: Boolean = false): Outbound {
     when (bean) {
         is HttpBean -> {
             return Outbound_HTTPOptions().apply {
@@ -1202,7 +1229,8 @@ fun buildSingBoxOutboundStandardV2RayBean(bean: StandardV2RayBean): Outbound {
                     server_port = bean.serverPort
                     uuid = bean.uuid
                     if (bean.encryption!!.isNotBlank() && bean.encryption != "auto") {
-                        flow = bean.encryption
+                        // Only Xray understands Vision's UDP/443 suffix.
+                        flow = bean.encryption?.removeSuffix("-udp443")
                     }
                     if (bean.vlessEncryption!!.isNotBlank() && bean.vlessEncryption != "none") {
                         encryption = bean.vlessEncryption
@@ -1212,8 +1240,10 @@ fun buildSingBoxOutboundStandardV2RayBean(bean: StandardV2RayBean): Outbound {
                         1 -> packet_encoding = "packetaddr"
                         2 -> packet_encoding = "xudp"
                     }
-                    tls = buildSingBoxOutboundTLS(bean)
-                    transport = buildSingBoxOutboundStreamSettings(bean)
+                    if (!nativeStream) {
+                        tls = buildSingBoxOutboundTLS(bean)
+                        transport = buildSingBoxOutboundStreamSettings(bean)
+                    }
                 }
             }
             return Outbound_VMessOptions().apply {
@@ -1228,8 +1258,10 @@ fun buildSingBoxOutboundStandardV2RayBean(bean: StandardV2RayBean): Outbound {
                     1 -> packet_encoding = "packetaddr"
                     2 -> packet_encoding = "xudp"
                 }
-                tls = buildSingBoxOutboundTLS(bean)
-                transport = buildSingBoxOutboundStreamSettings(bean)
+                if (!nativeStream) {
+                    tls = buildSingBoxOutboundTLS(bean)
+                    transport = buildSingBoxOutboundStreamSettings(bean)
+                }
             }
         }
 
@@ -1239,8 +1271,10 @@ fun buildSingBoxOutboundStandardV2RayBean(bean: StandardV2RayBean): Outbound {
                 server = bean.serverAddress
                 server_port = bean.serverPort
                 password = bean.password
-                tls = buildSingBoxOutboundTLS(bean)
-                transport = buildSingBoxOutboundStreamSettings(bean)
+                if (!nativeStream) {
+                    tls = buildSingBoxOutboundTLS(bean)
+                    transport = buildSingBoxOutboundStreamSettings(bean)
+                }
             }
         }
 

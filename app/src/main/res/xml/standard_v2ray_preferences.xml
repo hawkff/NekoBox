@@ -57,6 +57,11 @@
             app:title="@string/packet_encoding"
             app:useSimpleSummaryProvider="true" />
         <ChoicePreference
+            app:icon="@drawable/ic_tune"
+            app:key="proxyEngine"
+            app:title="@string/proxy_engine"
+            app:useSimpleSummaryProvider="true" />
+        <ChoicePreference
             app:entries="@array/networks_entry"
             app:entryValues="@array/networks_value"
             app:icon="@drawable/ic_swap_horiz"
@@ -73,6 +78,15 @@
             app:key="path"
             app:title="@string/http_path"
             app:useSimpleSummaryProvider="true" />
+        <EditTextPreference
+            app:icon="@drawable/ic_domain"
+            app:key="grpcAuthority"
+            app:title="@string/grpc_authority"
+            app:useSimpleSummaryProvider="true" />
+        <SwitchPreference
+            app:key="grpcMultiMode"
+            app:summary="@string/grpc_engine_hint"
+            app:title="@string/grpc_multi_mode" />
         <ChoicePreference
             app:defaultValue="none"
             app:entries="@array/kcp_headers_entry"

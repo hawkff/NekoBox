@@ -14,7 +14,10 @@ import xyz.nekobyte.nekobox.firewall.FirewallHistory
 import xyz.nekobyte.nekobox.fmt.ArchivedBean
 import xyz.nekobyte.nekobox.fmt.KryoConverters
 import xyz.nekobyte.nekobox.fmt.SelectionPolicy
+import xyz.nekobyte.nekobox.fmt.nativeGrpc
 import xyz.nekobyte.nekobox.fmt.tailcat.TailcatBean
+import xyz.nekobyte.nekobox.fmt.v2ray.StandardV2RayBean
+import xyz.nekobyte.nekobox.proxy.config.ConfigBean
 import xyz.nekobyte.nekobox.utils.Theme
 import java.util.Base64
 
@@ -28,16 +31,25 @@ internal object BackupFormatV2 {
      */
     const val TAILCAT_VERSION = 3
 
-    // Older readers drop country restrictions. Version 4 is the encrypted envelope.
+    // Version 4 is the encrypted envelope. Version 5 knows group policies but not v14 profile fields.
     const val POLICY_VERSION = 5
+    const val ENGINE_VERSION = 6
 
-    fun versionFor(profiles: List<ProxyEntity>, groups: JSONArray = JSONArray()) = when {
-        (0 until groups.length()).any { groups.getJSONObject(it).has("selectionPolicy") } -> POLICY_VERSION
-        profiles.any { it.requireBean() is TailcatBean } -> TAILCAT_VERSION
-        else -> VERSION
+    fun versionFor(profiles: List<ProxyEntity>, groups: JSONArray = JSONArray(), settings: List<KeyValuePair> = emptyList()): Int {
+        if (settings.any { it.key == Key.PROXY_ENGINE && it.string == Key.ENGINE_XRAY_ONLY }) return ENGINE_VERSION
+        var version = VERSION
+        for (profile in profiles) {
+            when (val bean = profile.requireBean()) {
+                is StandardV2RayBean -> if (!bean.proxyEngine.isNullOrEmpty() || bean.nativeGrpc) return ENGINE_VERSION
+                is ConfigBean -> if (bean.type == 2) return ENGINE_VERSION
+                is TailcatBean -> version = TAILCAT_VERSION
+            }
+        }
+        if ((0 until groups.length()).any { groups.getJSONObject(it).has("selectionPolicy") }) return POLICY_VERSION
+        return version
     }
 
-    fun readable(version: Int) = version == VERSION || version == TAILCAT_VERSION || version == POLICY_VERSION
+    fun readable(version: Int) = version == VERSION || version == TAILCAT_VERSION || version == POLICY_VERSION || version == ENGINE_VERSION
 
     // What this device approved, measured or did: plugin signers, the addresses server names resolved to, where proxies left
     // from, what was picked lately and the reminders for the available release.

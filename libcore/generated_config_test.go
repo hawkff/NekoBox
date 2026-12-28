@@ -67,6 +67,9 @@ func TestGeneratedApplicationConfigs(t *testing.T) {
 			}
 			ctx := box.Context(context.Background(), nekoboxAndroidInboundRegistry(), nekoboxAndroidOutboundRegistry(), nekoboxAndroidEndpointRegistry(), nekoboxAndroidDNSTransportRegistry(nil), nekoboxAndroidServiceRegistry(), certificate.NewRegistry())
 			ctx = service.ContextWithDefaultRegistry(ctx)
+			if filepath.Base(filepath.Dir(path)) == "custom" {
+				ctx = service.ContextWith[adapter.PlatformInterface](ctx, newBoxPlatformInterfaceWrapper())
+			}
 			var options option.Options
 			if err := options.UnmarshalJSONContext(ctx, content); err != nil {
 				t.Fatal(err)

@@ -11,12 +11,14 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import xyz.nekobyte.nekobox.Key
 import xyz.nekobyte.nekobox.database.ProxyEntity
 import xyz.nekobyte.nekobox.fmt.AbstractBean
 import xyz.nekobyte.nekobox.fmt.KryoConverters
 import xyz.nekobyte.nekobox.fmt.http.HttpBean
 import xyz.nekobyte.nekobox.fmt.hysteria.HysteriaBean
 import xyz.nekobyte.nekobox.fmt.socks.SOCKSBean
+import xyz.nekobyte.nekobox.fmt.trojan.TrojanBean
 import xyz.nekobyte.nekobox.fmt.v2ray.VMessBean
 import xyz.nekobyte.nekobox.fmt.wireguard.WireGuardBean
 import xyz.nekobyte.nekobox.ktx.applyDefaultValues
@@ -185,6 +187,68 @@ class RawUpdaterReconcileTest {
         assertEquals(3L, RawUpdater.matchExistingProfiles(listOf(entity), listOf(outbound("Edge | 4 GB"))).getValue("Edge | 4 GB").id)
     }
 
+    private fun nativeXray(text: String) = ConfigBean().applyDefaultValues().apply {
+        type = 2
+        name = "Edge"
+        config = text
+    }
+
+    @Test
+    fun nativeXrayRemarkFallback_keepsMovesButNotNewCredentialsAtANewEndpoint() {
+        val endpoint = """"address":"old.example","port":443"""
+        val outbounds = listOf(
+            """{"protocol":"vless","settings":{$endpoint,"id":"secret","multiplex":{"maxInnerConns":4}}}""",
+            """{"protocol":"vmess","settings":{"vnext":[{$endpoint,"users":[{"id":"secret"}]}]}}""",
+            """{"protocol":"trojan","settings":{"servers":[{$endpoint,"password":"secret"}]}}""",
+        )
+        for (text in outbounds) {
+            val profile = stored(nativeXray("""{"remarks":"old","outbounds":[$text]}"""), 7L)
+            fun match(next: String) = RawUpdater.matchExistingProfiles(listOf(profile), listOf(nativeXray(next)))["Edge"]?.id
+            val renamed = nativeXray(text).apply { name = "Renamed" }
+            assertEquals(7L, RawUpdater.matchExistingProfiles(listOf(profile), listOf(renamed))["Renamed"]?.id)
+            val moved = text.replace("old.example", "new.example")
+            assertEquals(7L, match(moved))
+            assertEquals(7L, match("""{"outbounds":[${text.replace("443", "8443")}]}"""))
+            assertEquals(7L, match(text.replace("secret", "rotated")))
+            assertNull(match(moved.replace("secret", "other")))
+            assertNull(match(text.replace("443", "8443").replace("secret", "other")))
+        }
+    }
+
+    @Test
+    fun nativeXrayMove_distinguishesExplicitAndInferredRealityServerNames() {
+        fun profile(address: String, serverName: String) = nativeXray(
+            """{"protocol":"vless","settings":{"address":"$address","port":443,"id":"secret"},
+                "streamSettings":{"security":"reality","realitySettings":{"publicKey":"${"A".repeat(43)}","serverName":"$serverName"}}}""",
+        )
+        val stored = listOf(profile("old.example", ""))
+        assertEquals(mapOf("Edge" to 0), RawUpdater.matchBeans(stored, listOf(profile("new.example", ""))))
+        assertTrue(RawUpdater.matchBeans(stored, listOf(profile("new.example", "new.example"))).isEmpty())
+    }
+
+    @Test
+    fun nativeXrayMove_keepsTheSplitDownloadEndpointAndTransportInTheKey() {
+        val text = """{"protocol":"vless","settings":{"address":"up.example","port":443,"id":"secret"},
+            "streamSettings":{"network":"xhttp","security":"tls","xhttpSettings":{"path":"/upload",
+            "downloadSettings":{"address":"down.example","port":8443,"network":"xhttp","security":"tls"}}}}"""
+        val moved = text.replace("up.example", "new.example")
+        fun match(next: String) = RawUpdater.matchBeans(listOf(nativeXray(text)), listOf(nativeXray(next)))
+        assertEquals(mapOf("Edge" to 0), match(moved))
+        assertTrue(match(moved.replace("down.example", "other.example")).isEmpty())
+        assertTrue(match(moved.replace("8443", "9443")).isEmpty())
+        assertTrue(match(moved.replace("/upload", "/other")).isEmpty())
+        assertTrue(match(text.replace("vless", "vmess")).isEmpty())
+    }
+
+    @Test
+    fun malformedNativeXrayConfigs_neverShareAnEmptyKeyOrEndpoint() {
+        val text = """{"protocol":"vless","settings":{"address":"edge.example","port":443,"id":"secret"}}"""
+        val malformed = nativeXray("""{"outbounds":[$text,$text]}""")
+        for (next in listOf(malformed, nativeXray("$text trailing"), nativeXray(text))) {
+            assertTrue(RawUpdater.matchBeans(listOf(malformed), listOf(next)).isEmpty())
+        }
+    }
+
     @Test
     fun remarkFallback_neverCrossesAProtocolThatSharesTheClass() {
         fun vmess(vless: Boolean, uuid: String = "00000000-0000-4000-8000-000000000001") = VMessBean().apply {
@@ -218,6 +282,35 @@ class RawUpdaterReconcileTest {
         assertNull(RawUpdater.matchExistingProfiles(listOf(stored(outbound("vmess"), 3L)), listOf(outbound("vless")))["Raw"])
         assertEquals("sing-box vless", RawUpdater.protocolKey(outbound("vless")))
         assertEquals("VLESS", RawUpdater.protocolKey(vmess(true)))
+    }
+
+    @Test
+    fun engineFollowsTheRenamedConnectionWhileGrpcSettingsFollowTheProvider() {
+        val profiles = listOf(VMessBean(), VMessBean().apply { alterId = -1 }, TrojanBean())
+        val engines = listOf(Key.ENGINE_AUTO, Key.ENGINE_XRAY_ONLY, Key.ENGINE_SING_BOX)
+        profiles.forEachIndexed { index, bean ->
+            bean.name = "Old $index"
+            bean.type = "grpc"
+            bean.grpcAuthority = "old.example"
+            bean.proxyEngine = engines[index]
+            bean.initializeDefaultValues()
+        }
+        val incoming = profiles.mapIndexed { index, bean -> bean.forSharing().apply { name = "New $index" } }.reversed()
+        val matched = RawUpdater.matchBeans(profiles, incoming)
+        for (next in incoming) {
+            val index = matched.getValue(next.displayName())
+            assertEquals("New $index", next.name)
+            assertTrue(RawUpdater.refreshBean(profiles[index], next))
+            assertEquals(engines[index], next.proxyEngine)
+            val updated = next.forSharing().apply {
+                grpcAuthority = "new.example"
+                grpcMultiMode = true
+            }
+            assertTrue(RawUpdater.refreshBean(next, updated))
+            assertEquals(engines[index], updated.proxyEngine)
+            assertEquals("new.example", updated.grpcAuthority)
+            assertTrue(updated.grpcMultiMode!!)
+        }
     }
 
     @Test

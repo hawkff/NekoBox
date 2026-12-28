@@ -1,0 +1,3 @@
+<resources>
+    <string name="profile_running_engine">Engine in the running configuration:\n%1$s</string>
+</resources>

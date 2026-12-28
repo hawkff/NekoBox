@@ -1,0 +1,4 @@
+<resources>
+    <string name="client_endpoint_invalid">Проверьте сервер, учётные данные и параметры TLS. Укажите один клиент без системного режима и detour.</string>
+    <string name="client_endpoint_first">VPN-туннель должен быть первым звеном цепочки.</string>
+</resources>

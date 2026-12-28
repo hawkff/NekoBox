@@ -249,7 +249,7 @@ internal suspend fun backupDocument(profiles: Boolean, rules: Boolean, settings:
         if (rules) ruleList = ProfileDatabase.rulesDao.allRules()
     }
     val list = if (profiles) profilesForBackup(readOthers) else emptyList<ProxyEntity>().also { readOthers() }
-    return profileDocument(list, groups.takeIf { profiles }).apply {
+    return profileDocument(list, groups.takeIf { profiles }, settingsSection.orEmpty()).apply {
         if (rules) put("rules", BackupFormatV2.encodeRules(ruleList))
         if (settingsSection != null) put("settings", BackupFormatV2.encodeSettings(settingsSection))
     }
@@ -281,9 +281,9 @@ internal fun dropUnreadableSettings(document: JSONObject): Int {
     return dropped
 }
 
-private fun profileDocument(profiles: List<ProxyEntity>, groups: List<ProxyGroup>?) = JSONObject().apply {
+private fun profileDocument(profiles: List<ProxyEntity>, groups: List<ProxyGroup>?, settings: List<KeyValuePair>) = JSONObject().apply {
     val encoded = BackupFormatV2.encodeGroups(groups.orEmpty())
-    put("version", BackupFormatV2.versionFor(profiles, encoded))
+    put("version", BackupFormatV2.versionFor(profiles, encoded, settings))
     if (groups != null) {
         put("profiles", BackupFormatV2.encodeProfiles(profiles))
         put("groups", encoded)
@@ -291,7 +291,7 @@ private fun profileDocument(profiles: List<ProxyEntity>, groups: List<ProxyGroup
 }
 
 /** A backup document of all sections, as the copy made before a restore holds them. */
-internal fun backupDocumentOf(profiles: List<ProxyEntity>, groups: List<ProxyGroup>, rules: List<RuleEntity>, settings: List<KeyValuePair>): JSONObject = profileDocument(profiles, groups)
+internal fun backupDocumentOf(profiles: List<ProxyEntity>, groups: List<ProxyGroup>, rules: List<RuleEntity>, settings: List<KeyValuePair>): JSONObject = profileDocument(profiles, groups, settings)
     .put("rules", BackupFormatV2.encodeRules(rules))
     .put("settings", BackupFormatV2.encodeSettings(settings))
 

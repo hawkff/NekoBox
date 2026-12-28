@@ -67,6 +67,11 @@ object Key {
     const val SERVICE_MODE = "serviceMode"
     const val MODE_VPN = "vpn"
     const val MODE_PROXY = "proxy"
+    const val PROXY_ENGINE = "proxyEngine"
+    const val ENGINE_SING_BOX = "sing-box"
+    const val ENGINE_AUTO = "auto"
+    const val ENGINE_XRAY = "xray"
+    const val ENGINE_XRAY_ONLY = "xray-only"
 
     const val GLOBAL_CUSTOM_CONFIG = "globalCustomConfig"
 

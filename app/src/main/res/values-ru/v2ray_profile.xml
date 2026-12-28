@@ -1,0 +1,6 @@
+<resources>
+    <string name="proxy_engine_inherit">Как в настройках приложения</string>
+    <string name="grpc_authority">Заголовок :authority для gRPC</string>
+    <string name="grpc_multi_mode">Режим multi для gRPC</string>
+    <string name="grpc_engine_hint">Для своего заголовка :authority или режима multi нужен Xray.</string>
+</resources>

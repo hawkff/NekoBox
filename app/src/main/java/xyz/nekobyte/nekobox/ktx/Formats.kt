@@ -8,6 +8,7 @@ import org.json.JSONException
 import org.json.JSONObject
 import xyz.nekobyte.nekobox.database.RoutingProfiles
 import xyz.nekobyte.nekobox.fmt.AbstractBean
+import xyz.nekobyte.nekobox.fmt.NativeXray
 import xyz.nekobyte.nekobox.fmt.Serializable
 import xyz.nekobyte.nekobox.fmt.http.parseHttp
 import xyz.nekobyte.nekobox.fmt.hysteria.isHysteria1
@@ -32,6 +33,7 @@ import xyz.nekobyte.nekobox.group.ImportReport
 import xyz.nekobyte.nekobox.group.RawUpdater
 import xyz.nekobyte.nekobox.group.UnsupportedEntryException
 import xyz.nekobyte.nekobox.proxy.anytls.parseAnytls
+import xyz.nekobyte.nekobox.proxy.config.ConfigBean
 import xyz.nekobyte.nekobox.utils.JavaUtil.gson
 import xyz.nekobyte.nekobox.utils.Util
 
@@ -200,7 +202,7 @@ suspend fun parseProxies(text: String, report: ImportReport? = null): List<Abstr
         val refusal = runCatching { requireSupportedLinkOptions(this) }.exceptionOrNull() ?: return null
         val scheme = substringBefore("://").lowercase()
         if ((scheme == "http" || scheme == "https") && runCatching { parseHttp(this) }.isFailure) return null
-        return refusal.message.orEmpty()
+        return (refusal as? UnsupportedEntryException)?.message.orEmpty()
     }
     // Keep a rejected link's query intact without discarding neighboring links.
     val links = linksByLine.flatMap { line ->
@@ -237,6 +239,7 @@ suspend fun parseProxies(text: String, report: ImportReport? = null): List<Abstr
             Logs.d("Trying universal parser")
             runCatching {
                 val bean = parseUniversal(this)
+                if (bean is ConfigBean && bean.type == 2) NativeXray.convert(bean.config.orEmpty())
                 if (bean.isHysteria1()) {
                     pass.failed += "hysteria"
                     return
@@ -244,6 +247,7 @@ suspend fun parseProxies(text: String, report: ImportReport? = null): List<Abstr
                 entities.add(bean)
             }.onFailure {
                 Logs.w("Universal parser rejected input")
+                (it as? UnsupportedEntryException)?.message?.let(pass.reasons::add)
             }
         } else if (startsWith("socks://") || startsWith("socks4://") || startsWith("socks4a://") || startsWith(
                 "socks5://",

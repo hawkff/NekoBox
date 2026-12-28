@@ -3,7 +3,9 @@ package xyz.nekobyte.nekobox.group
 import okhttp3.HttpUrl
 import org.json.JSONArray
 import org.json.JSONObject
+import xyz.nekobyte.nekobox.R
 import xyz.nekobyte.nekobox.fmt.AbstractBean
+import xyz.nekobyte.nekobox.fmt.NativeXray
 import xyz.nekobyte.nekobox.fmt.http.HttpBean
 import xyz.nekobyte.nekobox.fmt.hysteria.parseHysteria2
 import xyz.nekobyte.nekobox.fmt.shadowsocks.parseShadowsocks
@@ -13,7 +15,9 @@ import xyz.nekobyte.nekobox.fmt.v2ray.StandardV2RayBean
 import xyz.nekobyte.nekobox.fmt.v2ray.applyEchParam
 import xyz.nekobyte.nekobox.fmt.v2ray.parseV2Ray
 import xyz.nekobyte.nekobox.fmt.wireguard.WireGuardBean
+import xyz.nekobyte.nekobox.ktx.app
 import xyz.nekobyte.nekobox.ktx.linkBuilder
+import xyz.nekobyte.nekobox.proxy.config.ConfigBean
 import xyz.nekobyte.nekobox.utils.Util
 
 /**
@@ -32,8 +36,25 @@ internal object XrayOutbound {
         requireSupported(outbound.optJSONObject("proxySettings") == null) { "unsupported proxySettings" }
         val settings = outbound.optJSONObject("settings") ?: JSONObject()
         val streamSettings = outbound.optJSONObject("streamSettings") ?: JSONObject()
-        // Finalmask can fragment the ClientHello too, as Remnawave writes it; the profile does that itself below.
-        val stream = streamSettings.withoutFragmentMasks() ?: streamSettings
+        // Keep separate endpoints and masks intact instead of flattening them into one share link.
+        val native = outbound.optString("protocol") in setOf("vless", "vmess", "trojan")
+        if (native && (settings.has("multiplex") || streamSettings.requiresNativeStream())) {
+            requireSupported(streamSettings.optString("network") != "xdrive" && streamSettings.optString("method") != "xdrive") { "use a dedicated XDRIVE profile" }
+            val text = outbound.toString()
+            NativeXray.convert(text)
+            return ConfigBean().apply {
+                this.name = name
+                type = 2
+                config = text
+            }
+        }
+        if (!native && (streamSettings.has("finalMask") || streamSettings.has("finalmask"))) {
+            requireSupported(outbound.optString("protocol") == "hysteria" && !streamSettings.has("finalMask")) { app.getString(R.string.xray_mask_incompatible) }
+            val mask = streamSettings.optJSONObject("finalmask") ?: refuse(app.getString(R.string.xray_mask_settings))
+            NativeXray.parseMask(mask.toString())
+        }
+        // A regular profile can split a ClientHello itself, but cannot preserve other fragment modes.
+        val stream = if (native) streamSettings.withoutFragmentMasks() ?: streamSettings else streamSettings
         val freedom = stream.optJSONObject("sockopt")?.optString("dialerProxy")?.takeIf { it.isNotEmpty() }?.let { tag ->
             // 3x-ui can send the connection through a local freedom outbound that fragments the TLS
             // ClientHello or adds UDP noise. Another proxy in front would be a chain, which this
@@ -74,6 +95,37 @@ internal object XrayOutbound {
             }
             if ((freedom?.optJSONArray("noises")?.length() ?: 0) > 0) report.dropped += ImportPreview.Section.NOISE
         }
+    }
+
+    private fun JSONObject.requiresNativeStream(): Boolean {
+        if (has("method") || has("finalMask") || !optJSONObject("realitySettings")?.optString("mldsa65Verify").isNullOrEmpty()) return true
+        if (has("grpcSettings") && optString("network") == "grpc") {
+            val grpc = optJSONObject("grpcSettings") ?: refuse("invalid gRPC settings")
+            for (key in grpc.keys()) {
+                when (key) {
+                    "serviceName", "authority" -> requireSupported(grpc.get(key) is String) { "invalid gRPC $key" }
+                    "multiMode" -> requireSupported(grpc.get(key) is Boolean) { "invalid gRPC mode" }
+                    else -> return true
+                }
+            }
+        }
+        val mask = optJSONObject("finalmask")
+        if (has("finalmask")) {
+            if (mask == null) return true
+            if (optString("network") !in setOf("kcp", "mkcp")) {
+                val entry = mask.optJSONArray("tcp")?.optJSONObject(0)
+                if (entry?.optString("type") != "fragment" || entry.optJSONObject("settings")?.optString("packets")?.equals("tlshello", true) != true) return true
+            }
+        }
+        val xhttp = optJSONObject("xhttpSettings") ?: optJSONObject("splithttpSettings") ?: return false
+        if (mask != null) return true
+        val extra = xhttp.optJSONObject("extra") ?: xhttp
+        if (!extra.has("downloadSettings")) return false
+        val down = extra.getJSONObject("downloadSettings")
+        fun onlyH2(leg: JSONObject) = leg.optJSONObject("tlsSettings")?.strings("alpn") == listOf("h2")
+        if (!onlyH2(this) && !onlyH2(down)) return true
+        NativeXray.validateH2Split(this)
+        return false
     }
 
     private fun parseProtocol(outbound: JSONObject, settings: JSONObject, stream: JSONObject, name: String): AbstractBean = when (val protocol = outbound.getString("protocol")) {
@@ -199,9 +251,9 @@ internal object XrayOutbound {
 
             "grpc" -> {
                 val grpc = stream.optJSONObject("grpcSettings") ?: JSONObject()
-                // The core sends no :authority of its own, and a CDN may route by it.
-                requireSupported(grpc.optString("authority").isEmpty()) { "unsupported gRPC authority" }
                 link.param("serviceName", grpc.optString("serviceName"))
+                link.param("authority", grpc.optString("authority"))
+                if (grpc.optBoolean("multiMode")) link.param("mode", "multi")
             }
 
             "xhttp" -> {
@@ -300,7 +352,7 @@ internal object XrayOutbound {
         if (tls.optBoolean("allowInsecure")) link.param("insecure", "1")
         var hopInterval: Int? = null
         val masks = stream.optJSONObject("finalmask")
-        requireSupported(masks == null || masks.keys().asSequence().all { it == "udp" || it == "quicParams" }) { "unsupported finalmask" }
+        requireSupported(masks == null || masks.keys().asSequence().all { it == "udp" || it == "quicParams" }) { app.getString(R.string.xray_mask_unsupported) }
         val quic = masks?.optJSONObject("quicParams") ?: JSONObject()
         // Brutal sends at brutalUp unless another congestion control is chosen; the receive rate is advertised either way.
         val upMbps = bandwidthMbps(quic.optString("brutalUp")).takeIf { quic.optString("congestion").lowercase() in BRUTAL }
@@ -332,7 +384,7 @@ internal object XrayOutbound {
                     hopInterval = maskSettings.optString("interval").substringBefore('-').trim().toIntOrNull()
                 }
 
-                else -> refuse("unsupported finalmask")
+                else -> refuse(app.getString(R.string.xray_mask_unsupported))
             }
         }
         return parseHysteria2(link.fragment(name).build().link("hysteria2")).apply {
@@ -367,13 +419,11 @@ internal object XrayOutbound {
 
     /** This stream without its Finalmask TCP masks when every one of them is a fragment mask, else null. */
     private fun JSONObject.withoutFragmentMasks(): JSONObject? {
+        if (optString("network") in setOf("kcp", "mkcp")) return null
         val tcp = optJSONObject("finalmask")?.optJSONArray("tcp") ?: return null
-        if (tcp.length() == 0 || (0 until tcp.length()).any { tcp.optJSONObject(it)?.optString("type") != "fragment" }) return null
-        return JSONObject(toString()).apply {
-            val masks = getJSONObject("finalmask")
-            masks.remove("tcp")
-            if (masks.length() == 0) remove("finalmask")
-        }
+        if (tcp.optJSONObject(0)?.optString("type") != "fragment") return null
+        NativeXray.validateFragmentLink(getJSONObject("finalmask").toString())
+        return JSONObject(toString()).apply { remove("finalmask") }
     }
 
     /** WireGuard as the wg-quick config of the same tunnel. */

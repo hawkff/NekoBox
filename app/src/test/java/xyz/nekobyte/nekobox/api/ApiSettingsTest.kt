@@ -27,7 +27,7 @@ class ApiSettingsTest {
             "glassOpacity" to "string", "glassBlur" to "string", "launcherIcon" to "string", "widgetMaterialYou" to "boolean",
             "appLanguage" to "string", "showBottomBar" to "boolean", "alwaysShowAddress" to "boolean",
             "confirmProfileDelete" to "boolean", "hideFromRecentApps" to "boolean",
-            "isAutoConnect" to "boolean", "serviceMode" to "string", "tunImplementation" to "string", "mtu" to "string",
+            "isAutoConnect" to "boolean", "serviceMode" to "string", "proxyEngine" to "string", "tunImplementation" to "string", "mtu" to "string",
             "meteredNetwork" to "boolean", "acquireWakeLock" to "boolean", "networkChangeResetConnections" to "boolean",
             "wakeResetConnections" to "boolean", "networkAutomation" to "boolean",
             "killSwitch" to "boolean", "webrtcLeakProtection" to "boolean", "gpsSpoofing" to "boolean",

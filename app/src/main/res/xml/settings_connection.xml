@@ -11,6 +11,16 @@
         app:key="serviceMode"
         app:title="@string/service_mode"
         app:useSimpleSummaryProvider="true" />
+    <ChoicePreference
+        app:defaultValue="sing-box"
+        app:entries="@array/proxy_engines"
+        app:entrySummaries="@array/proxy_engine_summaries"
+        app:entryValues="@array/proxy_engine_values"
+        app:icon="@drawable/ic_hub"
+        app:key="proxyEngine"
+        app:summary="@string/proxy_engine_xray_summary"
+        app:title="@string/proxy_engine"
+        app:useSimpleSummaryProvider="true" />
     <PreferenceCategory app:title="@string/connection_automatic">
         <SwitchPreference
             app:defaultValue="false"

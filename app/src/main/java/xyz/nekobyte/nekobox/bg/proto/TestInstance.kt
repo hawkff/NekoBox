@@ -78,7 +78,7 @@ private val unsupportedCheckTypes = setOf("direct", "block", "selector", "urltes
 internal fun ProxyEntity.canCheckProfile(): Boolean {
     if (!canBuild() || !isSelectable() || !requireBean().customConfigJson.isNullOrBlank()) return false
     val bean = configBean ?: return true
-    if (bean.type != 1) return false
+    if (bean.type != 1) return bean.type == 2
     val type = runCatching { JsonParser.parseString(bean.config).asJsonObject.get("type").asString }.getOrNull()
     return !type.isNullOrBlank() && type !in unsupportedCheckTypes
 }

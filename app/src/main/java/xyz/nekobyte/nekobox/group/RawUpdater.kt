@@ -4,6 +4,8 @@ import android.annotation.SuppressLint
 import android.os.Build
 import androidx.annotation.VisibleForTesting
 import androidx.core.net.toUri
+import com.google.gson.JsonObject
+import com.google.gson.JsonParser
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
@@ -31,6 +33,7 @@ import xyz.nekobyte.nekobox.fmt.canonicalEchConfig
 import xyz.nekobyte.nekobox.fmt.http.HttpBean
 import xyz.nekobyte.nekobox.fmt.hysteria.HysteriaBean
 import xyz.nekobyte.nekobox.fmt.hysteria.parseHysteria2Json
+import xyz.nekobyte.nekobox.fmt.outboundJson
 import xyz.nekobyte.nekobox.fmt.shadowsocks.ShadowsocksBean
 import xyz.nekobyte.nekobox.fmt.shadowsocks.parseShadowsocks
 import xyz.nekobyte.nekobox.fmt.shadowsocksr.ShadowsocksRBean
@@ -161,11 +164,21 @@ object RawUpdater : GroupUpdater() {
         // Copies of both sides take their local settings from one incoming bean of the class, so
         // only provider settings are compared. Stored beans are not modified.
         val references = incoming.associateBy { it.javaClass }
-        fun key(bean: AbstractBean, withEndpoint: Boolean = true) = connectionKey(bean, references[bean.javaClass], withEndpoint)
+        // Validate each distinct native config once, including failures, across both matching passes.
+        val xray = HashMap<String, XrayConnection?>()
+        fun xrayKey(bean: ConfigBean): XrayConnection? {
+            val text = bean.config ?: return null
+            if (text !in xray) xray[text] = xrayConnection(bean)
+            return xray[text]
+        }
+        fun key(bean: AbstractBean): Any? = if (bean is ConfigBean && bean.type == 2) xrayKey(bean) else connectionKey(bean, references[bean.javaClass])
+        fun settingsKey(bean: AbstractBean) = connectionKey(bean, references[bean.javaClass], withEndpoint = false)
+
         val matched = HashMap<String, Int>()
         val used = HashSet<Int>()
         val storedByKey = stored.indices.groupBy { key(stored[it]) }
         for ((key, beans) in incoming.groupBy { key(it) }) {
+            if (key == null) continue
             val index = storedByKey[key]?.singleOrNull() ?: continue
             val bean = beans.singleOrNull() ?: continue
             matched[bean.displayName()] = index
@@ -176,12 +189,38 @@ object RawUpdater : GroupUpdater() {
             val bean = beans.singleOrNull() ?: continue
             val index = storedByName[name]?.singleOrNull() ?: continue
             val storedBean = stored[index]
-            if (storedBean.javaClass != bean.javaClass || protocolKey(storedBean) != protocolKey(bean)) continue
-            if (endpoint(storedBean) == endpoint(bean) || key(storedBean, withEndpoint = false) == key(bean, withEndpoint = false)) {
+            if (storedBean.javaClass != bean.javaClass) continue
+            if (bean is ConfigBean && storedBean is ConfigBean && (bean.type == 2 || storedBean.type == 2)) {
+                if (storedBean.type != bean.type) continue
+                val old = xrayKey(storedBean) ?: continue
+                val next = xrayKey(bean) ?: continue
+                if (old.protocol == next.protocol && (old.endpoint == next.endpoint || old.settings == next.settings)) matched[name] = index
+                continue
+            }
+            if (protocolKey(storedBean) != protocolKey(bean)) continue
+            if (endpoint(storedBean) == endpoint(bean) || settingsKey(storedBean) == settingsKey(bean)) {
                 matched[name] = index
             }
         }
         return matched
+    }
+
+    private data class XrayConnection(val protocol: String, val endpoint: Pair<String, Int>, val settings: JsonObject)
+
+    private fun xrayConnection(bean: ConfigBean): XrayConnection? = try {
+        // Conversion flattens only the primary server. Keep credentials and the entire XHTTP download leg.
+        val settings = JsonParser.parseString(bean.outboundJson()).asJsonObject
+        val endpoint = settings.remove("server").asString to settings.remove("server_port").asInt
+        // REALITY defaults an omitted server name to the primary address. An explicit name stays part of the key.
+        val reality = settings.getAsJsonObject("xray_stream")?.getAsJsonObject("realitySettings")
+        if (reality != null && reality["serverName"].asString == endpoint.first) {
+            val root = JSONObject(bean.config!!)
+            val outbound = root.optJSONArray("outbounds")?.getJSONObject(0) ?: root
+            if (outbound.getJSONObject("streamSettings").getJSONObject("realitySettings").optString("serverName").isEmpty()) reality.remove("serverName")
+        }
+        XrayConnection(settings.remove("type").asString, endpoint, settings)
+    } catch (_: Exception) {
+        null
     }
 
     /**
@@ -189,6 +228,8 @@ object RawUpdater : GroupUpdater() {
      * Hysteria 1 and 2, and a sing-box outbound is told apart by its type.
      */
     internal fun protocolKey(bean: AbstractBean): String = when {
+        bean is ConfigBean && bean.type == 2 -> bean.displayType()
+
         bean is ConfigBean -> {
             val type = if (bean.type == 1) runCatching { JSONObject(bean.config!!).optString("type") }.getOrDefault("") else ""
             "sing-box " + type.ifEmpty { "config" }
@@ -234,7 +275,7 @@ object RawUpdater : GroupUpdater() {
     )
 
     private fun endpoint(bean: AbstractBean): String = when (bean) {
-        is ConfigBean -> runCatching { JSONObject(bean.config!!).let { it.optString("server") + ":" + it.optString("server_port") } }.getOrDefault("")
+        is ConfigBean -> runCatching { JSONObject(bean.outboundJson()).let { it.optString("server") + ":" + it.optString("server_port") } }.getOrDefault("")
 
         // Every Tailcat profile shows server.tailcat; the address names its computer.
         is TailcatBean -> bean.address.orEmpty()
@@ -356,7 +397,7 @@ object RawUpdater : GroupUpdater() {
     )
 
     /** A response that arrived but holds no profiles this app can import. */
-    private class UnusableResponseException : IllegalStateException(app.getString(R.string.subscription_no_compatible_format))
+    private class UnusableResponseException(val reason: String? = null) : IllegalStateException(reason ?: app.getString(R.string.subscription_no_compatible_format))
 
     /**
      * Fetches [urls] in order until one yields importable profiles. Each URL gets the first
@@ -435,7 +476,9 @@ object RawUpdater : GroupUpdater() {
                         null
                     }
                     if (parsed == null) {
-                        if (failure == null) failure = UnusableResponseException()
+                        if (failure == null || (failure is UnusableResponseException && failure.reason == null)) {
+                            failure = UnusableResponseException(report.reasons.firstOrNull())
+                        }
                         if (refused == null) refused = report
                         continue
                     }
@@ -545,7 +588,7 @@ object RawUpdater : GroupUpdater() {
             }
             result ?: run {
                 reportOutcome(report.format, ImportPreview.of(ParsedContent(emptyList(), report)))
-                error(app.getString(R.string.no_proxies_found_in_subscription))
+                error(report.reasons.firstOrNull() ?: app.getString(R.string.no_proxies_found_in_subscription))
             }
         }
         // Tailcat nodes are checked as any stored Tailcat profile is; a refused one is an entry that did not import, with
@@ -770,7 +813,7 @@ object RawUpdater : GroupUpdater() {
 
         val failedEntries = preview.failed.groupingBy { it ?: app.getString(R.string.subscription_import_unknown_entry) }
             .eachCount().entries.joinToString(", ") { "${it.key} ${it.value}" }
-        val reasons = preview.reasons.takeIf { it.isNotEmpty() }?.let { " " + app.getString(R.string.subscription_import_reasons, it.joinToString(", ")) }.orEmpty()
+        val reasons = preview.reasonText.takeIf { it.isNotEmpty() }?.let { " " + app.getString(R.string.subscription_import_reasons, it) }.orEmpty()
         // Each refreshed Tailcat node is merged with the row it refreshes and checked now, outside the transaction; the
         // commit writes it only onto that same row state. The provider's own version is kept for a merge again.
         val tailcatProvided = HashMap<Long, TailcatBean>()
@@ -1102,7 +1145,7 @@ object RawUpdater : GroupUpdater() {
     suspend fun parseRaw(text: String, fileName: String = ""): List<AbstractBean>? = parseRawContent(readSubscriptionContent(text).body, fileName)
 
     /** [parseRaw] with what the parse could not use; null when the source holds no importable node. */
-    suspend fun parseImport(text: String, fileName: String = ""): ParsedContent? = parseContent(readSubscriptionContent(text).body, fileName)
+    suspend fun parseImport(text: String, fileName: String = "", report: ImportReport = ImportReport()): ParsedContent? = parseContent(readSubscriptionContent(text).body, fileName, report)
 
     /** Parses [body] into [report], which keeps what was refused when nothing is importable. */
     internal suspend fun parseContent(body: String, fileName: String = "", report: ImportReport = ImportReport()): ParsedContent? {
@@ -1372,7 +1415,7 @@ object RawUpdater : GroupUpdater() {
                                         "flow" -> if (bean is VMessBean && bean.isVLESS) {
                                             (opt.value as? String)?.let {
                                                 if (it.contains("xtls-rprx-vision")) {
-                                                    bean.encryption = "xtls-rprx-vision"
+                                                    bean.encryption = if (it == "xtls-rprx-vision-udp443") it else "xtls-rprx-vision"
                                                 }
                                             }
                                         }

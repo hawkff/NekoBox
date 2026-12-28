@@ -284,6 +284,18 @@ class PanelShareLinkTest {
     }
 
     @Test
+    fun grpcLink_rejectsEmptyAndOutOfRangeAuthorityPorts() {
+        fun parse(authority: String) = parseV2Ray("vless://$UUID@node.example:443?type=grpc&authority=${encode(authority)}")
+        for (host in listOf("cdn.example", "[2001:db8::1]")) {
+            assertEquals(host, parse(host).grpcAuthority)
+            assertEquals("$host:443", parse("$host:443").grpcAuthority)
+            for (port in listOf("", "0", "65536")) {
+                assertThrows(UnsupportedEntryException::class.java) { parse("$host:$port") }
+            }
+        }
+    }
+
+    @Test
     fun vmessLink_collectsFlattenedXhttpExtra() {
         val json = JSONObject()
             .put("v", "2").put("ps", "xhttp").put("add", "node.example").put("port", 443).put("id", UUID)

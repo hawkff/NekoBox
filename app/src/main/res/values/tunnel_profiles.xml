@@ -1,0 +1,4 @@
+<resources>
+    <string name="client_endpoint_invalid">Check the server, credentials and TLS settings. Use a single client without system mode or a detour.</string>
+    <string name="client_endpoint_first">A VPN tunnel must be the first hop in a chain.</string>
+</resources>

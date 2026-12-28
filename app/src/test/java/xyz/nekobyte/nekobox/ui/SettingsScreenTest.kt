@@ -303,6 +303,36 @@ class SettingsScreenTest {
         }
     }
 
+    @Test
+    fun proxyEngineDefaultsToSingBoxAndOffersApplyWhenChanged() {
+        DataStore.serviceState = BaseService.State.Connected
+        ServiceReload.reset()
+        try {
+            settings(R.string.settings_connection)
+            assertEquals(Key.ENGINE_SING_BOX, DataStore.proxyEngine)
+            val radio = SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.RadioButton)
+            val labels = app.resources.getStringArray(R.array.proxy_engines)
+            val values = listOf(Key.ENGINE_SING_BOX, Key.ENGINE_AUTO, Key.ENGINE_XRAY, Key.ENGINE_XRAY_ONLY)
+            assertEquals(values.size, labels.size)
+            inView(hasText(app.getString(R.string.proxy_engine)) and hasText("sing-box")).performClick()
+            compose.onNode(hasText("sing-box") and radio).assertIsSelected()
+            for (index in listOf(1, 2, 3, 0)) {
+                compose.onNode(hasText(labels[index]) and radio).performClick()
+                compose.waitForIdle()
+                assertEquals(values[index], DataStore.proxyEngine)
+                assertTrue(ServiceReload.pending.value)
+                val entry = row(R.string.proxy_engine).assert(hasText(labels[index]))
+                if (index != 0) entry.performClick()
+            }
+            DataStore.configurationStore.putString(Key.PROXY_ENGINE, "unknown")
+            compose.waitForIdle()
+            row(R.string.proxy_engine).assert(hasText("sing-box"))
+        } finally {
+            DataStore.serviceState = BaseService.State.Stopped
+            ServiceReload.reset()
+        }
+    }
+
     /** With no service mode stored, the checked VPN row is what is in effect: picking it saves nothing and stops nothing. */
     @Test
     fun pickingTheChoiceInEffectChangesNothing() {
