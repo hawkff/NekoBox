@@ -135,6 +135,7 @@ import xyz.nekobyte.nekobox.bg.BaseService
 import xyz.nekobyte.nekobox.bg.localTitle
 import xyz.nekobyte.nekobox.bg.proto.LeaseBusyException
 import xyz.nekobyte.nekobox.bg.proto.UrlTest
+import xyz.nekobyte.nekobox.bg.proto.canCheckProfile
 import xyz.nekobyte.nekobox.database.DataStore
 import xyz.nekobyte.nekobox.database.GroupManager
 import xyz.nekobyte.nekobox.database.ProfileDatabase
@@ -1413,6 +1414,8 @@ open class ConfigurationFragment @JvmOverloads constructor(
         when (val shown = dialog) {
             null -> Unit
 
+            is HomeDialog.CheckProfile -> ProfileChecksDialog(shown.profile, shown.speed, close)
+
             is HomeDialog.Choice -> ChoiceDialog(shown.title, shown.rows, shown.checked, close, shown.onPick)
 
             is HomeDialog.Confirm -> ConfirmDialog(shown.title, shown.message, shown.confirm, close, shown.onConfirm)
@@ -1493,6 +1496,7 @@ open class ConfigurationFragment @JvmOverloads constructor(
                 RowAction.Favorite -> toggleFavorite(event.id)
                 RowAction.Edit -> openSettings(event.id)
                 RowAction.UseAsExit -> useAsExit(event.id)
+                RowAction.SpeedTest, RowAction.CheckServices -> profileById(event.id)?.let { dialog = HomeDialog.CheckProfile(it, event.action == RowAction.SpeedTest) }
                 RowAction.Delete -> requestRemove(event.id)
                 RowAction.Share -> Unit
                 else -> share(event.id, event.action)
@@ -1511,6 +1515,14 @@ open class ConfigurationFragment @JvmOverloads constructor(
         val profile = page.profileById(profileId) ?: return null
         val running = isRunningProfile(profileId)
         val favorite = getString(if (profileId in DataStore.favoriteSet) R.string.favorite_remove else R.string.favorite_add)
+        val checks = if (select || !profile.canCheckProfile()) {
+            emptyList()
+        } else {
+            listOf(
+                RowAction.SpeedTest to getString(R.string.profile_check_speed),
+                RowAction.CheckServices to getString(R.string.profile_check_services),
+            )
+        }
         val more = when {
             // A picker picks: favorites are made on Home and the Proxies screen. It opens no editor either: the screen that
             // asked for a profile is often an editor itself, and every editor keeps its fields in one shared store.
@@ -1522,6 +1534,7 @@ open class ConfigurationFragment @JvmOverloads constructor(
                 (RowAction.Favorite to favorite).takeIf { !page.isFavorites },
                 (RowAction.Edit to getString(R.string.edit)).takeIf { profile.haveSettings() },
                 RowAction.UseAsExit to getString(R.string.proxies_use_as_exit),
+            ) + checks + listOf(
                 RowAction.Share to getString(R.string.share),
                 null to "",
                 RowAction.Delete to getString(R.string.delete),
@@ -1530,6 +1543,7 @@ open class ConfigurationFragment @JvmOverloads constructor(
             else -> listOfNotNull(
                 (RowAction.Favorite to favorite).takeIf { !page.isFavorites },
                 (RowAction.Edit to getString(R.string.edit)).takeIf { profile.haveSettings() },
+            ) + checks + listOf(
                 RowAction.Share to getString(R.string.share),
                 RowAction.Delete to getString(R.string.delete),
             )
@@ -1539,6 +1553,7 @@ open class ConfigurationFragment @JvmOverloads constructor(
             // Rows with ⋮ keep Favorite there; a one-column card shows buttons instead, so its Share menu holds it.
             val buttons = page.layout == GroupLayout.CARDS && !proxies && !select
             if (buttons && !page.isFavorites) add(null to listOf(RowAction.Favorite to favorite))
+            if (buttons && checks.isNotEmpty()) add(null to checks)
             if (profile.haveLink()) {
                 add(getString(R.string.share_qr_nfc) to listOfNotNull((RowAction.StandardQr to standard).takeIf { profile.haveStandardLink() }, RowAction.UniversalQr to "SN Link"))
                 add(getString(R.string.action_export_clipboard) to listOfNotNull((RowAction.StandardCopy to standard).takeIf { profile.haveStandardLink() }, RowAction.UniversalCopy to "SN Link"))
@@ -2506,6 +2521,7 @@ open class ConfigurationFragment @JvmOverloads constructor(
 
 /** What Home's dialogs ask: each kind with what it needs to answer. */
 private sealed interface HomeDialog {
+    class CheckProfile(val profile: ProxyEntity, val speed: Boolean) : HomeDialog
     class Choice(val title: String, val rows: List<ChoiceRow>, val checked: Int, val onPick: (Int) -> Unit) : HomeDialog
     class Confirm(val title: String?, val message: String, val confirm: String, val onConfirm: () -> Unit) : HomeDialog
     class Message(val text: String) : HomeDialog

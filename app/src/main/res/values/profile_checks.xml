@@ -1,0 +1,21 @@
+<resources>
+    <string name="profile_check_speed">Speed test</string>
+    <string name="profile_check_services">Check services</string>
+    <string name="profile_check_start">Start test</string>
+    <string name="profile_check_budget">Download 4 MiB and upload 1 MiB through this profile using Cloudflare Speed Test? The test uses Cloudflare DNS over HTTPS through the same profile. Network overhead adds to the total. Data charges may apply.</string>
+    <string name="profile_check_targets">Check the exit country with Cloudflare and contact Google, GitHub and OpenAI through this profile? The checks use Cloudflare DNS over HTTPS through the same profile. Each service will see the exit IP address.</string>
+    <string name="profile_check_busy">The VPN or another test is using this profile’s session. Try again when it ends.</string>
+    <string name="profile_check_failed">Could not test this profile. Check its settings and try again.</string>
+    <string name="profile_check_unknown">Unknown</string>
+    <string name="profile_check_mbps">%1$.2f Mbps</string>
+    <string name="profile_check_timing">Average speed including connection setup. Incomplete transfers show as unknown.</string>
+    <string name="profile_check_region">Exit country (Cloudflare): %1$s</string>
+    <string name="profile_check_region_denied">Region not supported (HTTP 403)</string>
+    <string name="profile_check_reachable">Reachable (HTTP %1$d)</string>
+    <string name="profile_check_denied">Access denied (HTTP %1$d)</string>
+    <string name="profile_check_auth">Authentication required (HTTP %1$d)</string>
+    <string name="profile_check_limited">Too many requests (HTTP %1$d)</string>
+    <string name="profile_check_portal">Possible network sign-in page (HTTP %1$d)</string>
+    <string name="profile_check_other">Unexpected response (HTTP %1$d)</string>
+    <string name="profile_check_scope">These checks show how the services responded, not whether an account or specific content is available.</string>
+</resources>
