@@ -203,7 +203,6 @@ fun HighlightCard(
 private fun breath(): State<Float>? {
     val context = LocalContext.current
     val lifecycle by LocalLifecycleOwner.current.lifecycle.currentStateAsState()
-    if (lifecycle != Lifecycle.State.RESUMED) return null
     var enabled by remember(context) { mutableStateOf(context.animationsOn()) }
     DisposableEffect(context) {
         val observer = AnimationScaleObserver(context) { enabled = it }
@@ -211,6 +210,7 @@ private fun breath(): State<Float>? {
         onDispose { observer.detach() }
     }
     if (!enabled) return remember { mutableFloatStateOf(FAINT) }
+    if (lifecycle != Lifecycle.State.RESUMED) return null
     val breath = rememberInfiniteTransition(label = "breath")
     return breath.animateFloat(1f, FAINT, infiniteRepeatable(tween(BREATH), RepeatMode.Reverse), label = "strength")
 }
