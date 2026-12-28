@@ -629,12 +629,12 @@ class AppApiTest {
         error("confirmation_required", "backup.restore", params("content" to content, "profiles" to true, "rules" to false, "settings" to false, "confirm" to false))
         error("invalid_parameters", "backup.restore", params("content" to params("version" to 2), "profiles" to true, "rules" to false, "settings" to false, "confirm" to true))
         // Reject other versions, including a non-integer that truncates to 2.
-        for (version in listOf<Any>(4294967298L, 1, 4, 2.5, "2")) {
+        for (version in listOf<Any>(4294967298L, 1, 4, 7, 2.5, "2")) {
             val unreadable = JSONObject(content.toString()).put("version", version)
             error("invalid_parameters", "backup.inspect", params("content" to unreadable))
             error("invalid_parameters", "backup.restore", params("content" to unreadable, "profiles" to true, "rules" to false, "settings" to false, "confirm" to true))
         }
-        for (version in listOf(3, 5)) {
+        for (version in listOf(3, 5, 6)) {
             assertEquals(1, objectResult("backup.inspect", params("content" to JSONObject(content.toString()).put("version", version))).getInt("profiles"))
         }
         assertEquals(1, objectResult("profiles.list").getInt("total"))

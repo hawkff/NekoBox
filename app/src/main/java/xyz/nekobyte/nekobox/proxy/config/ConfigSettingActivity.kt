@@ -46,7 +46,7 @@ class ConfigSettingActivity : ProfileEditorActivity<ConfigBean>(R.xml.config_pre
     override fun beanProblem(bean: ConfigBean): String? {
         val text = bean.config.orEmpty()
         when (bean.type) {
-            1 -> if (!validTunnelProfile(text)) return getString(R.string.client_endpoint_invalid)
+            1 -> if (!validTunnelProfile(text, bean.customOutboundJson)) return getString(R.string.client_endpoint_invalid)
             2 -> return NativeXray.problem(text)
         }
         return null

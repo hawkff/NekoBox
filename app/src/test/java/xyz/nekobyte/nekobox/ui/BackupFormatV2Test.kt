@@ -3,6 +3,7 @@ package xyz.nekobyte.nekobox.ui
 import org.json.JSONArray
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertThrows
 import org.junit.Test
@@ -20,6 +21,8 @@ import xyz.nekobyte.nekobox.fmt.ArchivedBean
 import xyz.nekobyte.nekobox.fmt.KryoConverters
 import xyz.nekobyte.nekobox.fmt.socks.SOCKSBean
 import xyz.nekobyte.nekobox.fmt.trojan.TrojanBean
+import xyz.nekobyte.nekobox.proxy.config.ConfigBean
+import xyz.nekobyte.nekobox.proxy.config.ProtocolTemplate
 import xyz.nekobyte.nekobox.utils.Theme
 import java.nio.ByteBuffer
 import java.util.Base64
@@ -268,13 +271,37 @@ class BackupFormatV2Test {
         val profile = ProxyEntity(id = 1, groupId = 1).putBean(bean)
         fun document(engine: String) = backupDocumentOf(listOf(profile), listOf(ProxyGroup(id = 1)), emptyList(), listOf(KeyValuePair(Key.PROXY_ENGINE).put(engine)))
         assertEquals(2, document(Key.ENGINE_XRAY).getInt("version"))
-        assertEquals(5, document(Key.ENGINE_XRAY_ONLY).getInt("version"))
+        val previousVersions = setOf(1, 2, 3, 5)
+        val strict = backupDocumentOf(emptyList(), emptyList(), emptyList(), listOf(KeyValuePair(Key.PROXY_ENGINE).put(Key.ENGINE_XRAY_ONLY)))
+        assertEquals(6, strict.getInt("version"))
+        assertFalse(strict.getInt("version") in previousVersions)
         bean.proxyEngine = Key.ENGINE_AUTO
-        val content = document(Key.ENGINE_SING_BOX)
-        assertEquals(5, content.getInt("version"))
-        val restored = decodeSections(content, true, false, false).profiles!!.single().requireBean() as TrojanBean
-        assertEquals(Key.ENGINE_AUTO, restored.proxyEngine)
+        for (engine in listOf(Key.ENGINE_SING_BOX, Key.ENGINE_XRAY_ONLY)) {
+            val content = document(engine)
+            assertEquals(6, content.getInt("version"))
+            assertFalse(content.getInt("version") in previousVersions)
+            val restored = decodeSections(content, true, false, false).profiles!!.single().requireBean() as TrojanBean
+            assertEquals(Key.ENGINE_AUTO, restored.proxyEngine)
+            assertEquals(bean.password, restored.password)
+        }
+
+        bean.proxyEngine = ""
+        bean.type = "grpc"
+        bean.grpcAuthority = "cdn.example"
+        val grpc = document(Key.ENGINE_SING_BOX)
+        assertEquals(6, grpc.getInt("version"))
+        val restored = decodeSections(grpc, true, false, false).profiles!!.single().requireBean() as TrojanBean
+        assertEquals(bean.grpcAuthority, restored.grpcAuthority)
         assertEquals(bean.password, restored.password)
+
+        profile.putBean(
+            ConfigBean().apply {
+                initializeDefaultValues()
+                type = 2
+                config = ProtocolTemplate.XRAY_VLESS.json
+            },
+        )
+        assertEquals(6, document(Key.ENGINE_SING_BOX).getInt("version"))
     }
 
     @Test

@@ -80,9 +80,11 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.asExecutor
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import xyz.nekobyte.nekobox.GroupLayout
 import xyz.nekobyte.nekobox.R
 import xyz.nekobyte.nekobox.ktx.getColorAttr
@@ -93,6 +95,7 @@ import xyz.nekobyte.nekobox.ui.compose.HighlightCard
 import xyz.nekobyte.nekobox.ui.compose.foldMotion
 import xyz.nekobyte.nekobox.ui.compose.lifted
 import xyz.nekobyte.nekobox.ui.compose.rememberGridReorder
+import java.util.concurrent.atomic.AtomicBoolean
 
 /** What a profile's row asks its screen to do, by profile id: a row's place can hold another by then. */
 sealed interface ProfileEvent {
@@ -525,13 +528,29 @@ private fun MenuButton(id: Long, icon: Int, description: Int, modifier: Modifier
     }
 }
 
+// Binder can outlast the menu. Share one slot per connection and time out only the wait for the reply.
+internal class EngineSummaryReader(private val lookup: (Long) -> String?) {
+    private val busy = AtomicBoolean()
+
+    suspend fun read(id: Long): String? {
+        if (!busy.compareAndSet(false, true)) return null
+        val reply = CompletableDeferred<String?>()
+        Dispatchers.IO.asExecutor().execute {
+            val summary = runCatching { lookup(id) }.getOrNull()
+            busy.set(false)
+            reply.complete(summary)
+        }
+        return withTimeoutOrNull(200) { reply.await() }
+    }
+}
+
 @Composable
-internal fun ProfileMenu(id: Long, open: Boolean, readEngine: ((Long) -> String?)?, close: () -> Unit, content: @Composable () -> Unit) {
+internal fun ProfileMenu(id: Long, open: Boolean, reader: EngineSummaryReader?, close: () -> Unit, content: @Composable () -> Unit) {
     // Resolve only the opened menu, before laying out its actions so Remove never shifts under a finger.
-    var summary by remember(id, readEngine) { mutableStateOf<String?>(null) }
-    if (open && readEngine != null && summary == null) {
-        LaunchedEffect(id, readEngine) {
-            summary = withContext(Dispatchers.IO) { runCatching { readEngine(id) }.getOrNull().orEmpty() }
+    var summary by remember(id, reader) { mutableStateOf<String?>(null) }
+    if (open && reader != null && summary == null) {
+        LaunchedEffect(id, reader) {
+            summary = reader.read(id).orEmpty()
         }
         return
     }

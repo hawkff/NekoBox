@@ -144,6 +144,16 @@ class NativeXrayTest {
     }
 
     @Test
+    fun grpc_authorityAllowsAnOmittedPortButNotAnEmptyOne() {
+        fun node(authority: String) = vless(""""network":"grpc","grpcSettings":{"authority":"$authority"}""")
+        for (host in listOf("cdn.example", "192.0.2.1", "[2001:db8::1]")) {
+            converted(node(host))
+            converted(node("$host:65535"))
+            rejected(node("$host:"))
+        }
+    }
+
+    @Test
     fun flatVless_keepsVisionUdp443AndReality() {
         val result = converted(
             vless(

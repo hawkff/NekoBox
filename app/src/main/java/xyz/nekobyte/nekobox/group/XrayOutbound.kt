@@ -99,6 +99,16 @@ internal object XrayOutbound {
 
     private fun JSONObject.requiresNativeStream(): Boolean {
         if (has("method") || has("finalMask") || !optJSONObject("realitySettings")?.optString("mldsa65Verify").isNullOrEmpty()) return true
+        if (has("grpcSettings") && optString("network") == "grpc") {
+            val grpc = optJSONObject("grpcSettings") ?: refuse("invalid gRPC settings")
+            for (key in grpc.keys()) {
+                when (key) {
+                    "serviceName", "authority" -> requireSupported(grpc.get(key) is String) { "invalid gRPC $key" }
+                    "multiMode" -> requireSupported(grpc.get(key) is Boolean) { "invalid gRPC mode" }
+                    else -> return true
+                }
+            }
+        }
         val mask = optJSONObject("finalmask")
         if (has("finalmask")) {
             if (mask == null) return true
@@ -241,7 +251,6 @@ internal object XrayOutbound {
 
             "grpc" -> {
                 val grpc = stream.optJSONObject("grpcSettings") ?: JSONObject()
-                requireSupported(!grpc.has("multiMode") || grpc.get("multiMode") is Boolean) { "invalid gRPC mode" }
                 link.param("serviceName", grpc.optString("serviceName"))
                 link.param("authority", grpc.optString("authority"))
                 if (grpc.optBoolean("multiMode")) link.param("mode", "multi")

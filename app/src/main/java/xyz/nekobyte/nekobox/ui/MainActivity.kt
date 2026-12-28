@@ -926,13 +926,13 @@ class MainActivity :
     val serviceStates get() = DataStore.serviceStates
 
     // A new lookup for each connection, even if a restart reused the binder while a menu was open.
-    internal var runningEngineSummary by mutableStateOf<((Long) -> String?)?>(null)
+    internal var runningEngineSummary by mutableStateOf<EngineSummaryReader?>(null)
         private set
 
     private fun changeState(state: BaseService.State, msg: String? = null, animate: Boolean = false) {
         DataStore.serviceState = state
         runningEngineSummary = connection.service?.takeIf { state.connected }?.let { service ->
-            { id: Long -> service.engineSummary(id) }
+            EngineSummaryReader { id -> service.engineSummary(id) }
         }
         refreshConfigurationProfileState()
 

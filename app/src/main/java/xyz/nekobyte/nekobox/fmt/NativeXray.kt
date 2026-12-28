@@ -493,7 +493,7 @@ internal object NativeXray {
             val value = options.get(key)
             when (key) {
                 "serviceName" -> require(value is String && !value.endsWith('/'))
-                "authority" -> validateAuthority(value as String)
+                "authority" -> require(validAuthority(value as String))
                 "user_agent" -> require(value is String)
                 "multiMode", "permit_without_stream" -> require(value is Boolean)
                 "idle_timeout", "health_check_timeout", "initial_windows_size" -> require(value is Int && value >= 0)
@@ -502,10 +502,12 @@ internal object NativeXray {
         }
     }
 
-    private fun validateAuthority(value: String) {
-        if (value.isEmpty()) return
-        val uri = URI("https://$value")
-        require(uri.rawAuthority == value && uri.host != null && uri.rawUserInfo == null && (uri.port == -1 || uri.port in 1..65535))
+    fun validAuthority(value: String): Boolean {
+        if (value.isEmpty()) return true
+        // URI reports -1 for both an omitted port and an empty port.
+        if (value.endsWith(':')) return false
+        val uri = runCatching { URI("https://$value") }.getOrNull() ?: return false
+        return uri.rawAuthority == value && uri.host != null && uri.rawUserInfo == null && (uri.port == -1 || uri.port in 1..65535)
     }
 
     private fun JSONObject.validHeaders(allowHost: Boolean) {
@@ -528,7 +530,7 @@ internal object NativeXray {
         for (key in options.keys()) {
             val value = options.get(key)
             when (key) {
-                "host" -> validateAuthority(value as String)
+                "host" -> require(validAuthority(value as String))
 
                 "path" -> {
                     require(value is String && "&ed=" !in value)
@@ -552,7 +554,7 @@ internal object NativeXray {
         val path = options.takeString("path").ifEmpty { "/" }
         require("://" !in path.substringBefore('?'))
         val authority = options.takeString("host")
-        validateAuthority(authority)
+        require(validAuthority(authority))
         val extra = if (options.has("extra")) options.takeObject("extra").also { options.done() } else options
         val downstream = extra.remove("downloadSettings") as JSONObject?
         if (download || downstream != null) {

@@ -478,10 +478,7 @@ private fun StandardV2RayBean.applyGrpc(url: HttpUrl) {
 
 private fun StandardV2RayBean.applyGrpcOptions(authority: String?, mode: String?) {
     if (!authority.isNullOrEmpty()) {
-        val uri = runCatching { URI("https://$authority") }.getOrNull()
-        if (uri == null || uri.rawAuthority != authority || uri.host == null || uri.rawUserInfo != null || (uri.port != -1 && uri.port !in 1..65535)) {
-            throw UnsupportedEntryException("invalid gRPC authority")
-        }
+        if (!NativeXray.validAuthority(authority)) throw UnsupportedEntryException("invalid gRPC authority")
         grpcAuthority = authority
     }
     grpcMultiMode = when (mode) {

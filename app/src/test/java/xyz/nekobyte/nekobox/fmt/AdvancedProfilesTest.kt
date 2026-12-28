@@ -58,6 +58,45 @@ class AdvancedProfilesTest {
     }
 
     @Test
+    fun trustTunnelMergesOverridesWithoutReplacingTheChainDetour() = ConfigBuilderTestEnv.io {
+        val node = profile(ProtocolTemplate.TRUSTTUNNEL)
+        val bean = node.configBean!!
+        bean.config = JSONObject(bean.config!!).put("detour", "").toString()
+        bean.customOutboundJson = """{"server_port":8443,"detour":"","tls":{"+alpn":["h2"]}}"""
+        val single = JSONObject(buildConfig(node).config).getJSONArray("outbounds").getJSONObject(0)
+        assertEquals(8443, single.getInt("server_port"))
+        assertTrue(single.getJSONObject("tls").getBoolean("enabled"))
+        assertEquals("h2", single.getJSONObject("tls").getJSONArray("alpn").getString(0))
+        assertFalse(single.has("detour"))
+
+        val front = ProfileDatabase.proxyDao.addProxy(profile(ProtocolTemplate.MASQUE))
+        node.groupId = ProfileDatabase.groupDao.createGroup(ProxyGroup(frontProxy = front))
+        bean.customOutboundJson = """{"detour":""}"""
+        val chain = JSONObject(buildConfig(node).config)
+        assertEquals(chain.getJSONArray("endpoints").getJSONObject(0).getString("tag"), chain.getJSONArray("outbounds").getJSONObject(0).getString("detour"))
+    }
+
+    @Test
+    fun customOutboundCannotBypassTunnelValidation() = ConfigBuilderTestEnv.io {
+        val node = profile(ProtocolTemplate.TRUSTTUNNEL)
+        for (patch in listOf(
+            """{"type":"direct"}""", """{"Type":"direct"}""", """{"detour":"direct"}""", """{"Detour":"direct"}""",
+            """{"bind_interface":"wlan0"}""", """{"routing_mark":1}""", """{"protect_path":"private"}""",
+            """{"tls":{"insecure":true}}""", """{"tls":{"enabled":false}}""", """{"tls":{"client_key_path":"private"}}""",
+            """{"tls":{"ech":{"config_path":"private"}}}""", """{"password":""}""", """{"server_port":"8443"}""", "[]",
+        )) {
+            node.configBean!!.customOutboundJson = patch
+            assertThrows(patch, IllegalArgumentException::class.java) { buildConfig(node) }
+        }
+        val endpoint = profile(ProtocolTemplate.MASQUE)
+        endpoint.configBean!!.customOutboundJson = """{"server_port":8443}"""
+        assertThrows(IllegalArgumentException::class.java) { buildConfig(endpoint) }
+        val other = ProxyEntity().putBean(SOCKSBean().applyDefaultValues().apply { customOutboundJson = ProtocolTemplate.TRUSTTUNNEL.json })
+        assertThrows(IllegalArgumentException::class.java) { buildConfig(other) }
+        Unit
+    }
+
+    @Test
     fun rejectsUnsafeTunnelSettingsAndMixedXrayPolicies() {
         for (example in ProtocolTemplate.entries.filter { it.kind == 1 }) {
             val raw = JSONObject(example.json)

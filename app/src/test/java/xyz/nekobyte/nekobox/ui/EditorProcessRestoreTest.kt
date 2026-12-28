@@ -204,10 +204,17 @@ class EditorProcessRestoreTest {
         activity.onBackPressedDispatcher.onBackPressed()
         shadowOf(Looper.getMainLooper()).idle()
         assertEquals(app.getString(R.string.unsaved_changes_prompt), shadowOf(ShadowDialog.getLatestDialog() as AlertDialog).title)
-        // The pick comes back and is checked off the main thread; the editor goes before the check ends.
-        activity.activityResultRegistry.dispatchResult(request, Activity.RESULT_OK, Intent().putExtra(ProfileSelectActivity.EXTRA_PROFILE_ID, exit))
+        // Hold the database connection so the background hop check cannot finish before state is saved.
         val saved = Bundle()
-        first.saveInstanceState(saved).pause().stop().destroy()
+        val database = ProfileDatabase.instance.openHelper.writableDatabase
+        database.beginTransaction()
+        try {
+            activity.activityResultRegistry.dispatchResult(request, Activity.RESULT_OK, Intent().putExtra(ProfileSelectActivity.EXTRA_PROFILE_ID, exit))
+            first.saveInstanceState(saved)
+        } finally {
+            database.endTransaction()
+        }
+        first.pause().stop().destroy()
         val state = newProcess(saved)
         assertEquals(exit, state.getLong("pickFirst"))
 

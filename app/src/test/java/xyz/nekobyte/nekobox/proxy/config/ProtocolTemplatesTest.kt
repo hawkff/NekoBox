@@ -69,6 +69,49 @@ class ProtocolTemplatesTest {
     }
 
     @Test
+    fun trustTunnelAllowsEmptyDefaultsAndChecksTheMergedOutbound() {
+        val editor = Robolectric.buildActivity(ConfigSettingActivity::class.java).get()
+        val bean = ConfigBean().applyDefaultValues().apply {
+            type = 1
+            val json = JSONObject(ProtocolTemplate.TRUSTTUNNEL.json).put("detour", "").put("bind_interface", "").put("protect_path", "").put("netns", "")
+            json.getJSONObject("tls").put("certificate_path", "").put("client_certificate_path", "").put("client_key_path", "").put("ech", JSONObject().put("config_path", ""))
+            config = json.toString()
+            customOutboundJson = """{"server_port":8443,"tls":{"insecure":false}}"""
+        }
+        assertNull(editor.beanProblem(bean))
+        for (patch in listOf(
+            """{"detour":" "}""",
+            """{"bind_interface":false}""",
+            """{"inet4_bind_address":"192.0.2.1"}""",
+            """{"network_type":["wifi"]}""",
+            """{"tls":{"insecure":"false"}}""",
+            """{"tls":{"enabled":"true"}}""",
+            """{"tls":{"certificate_path":[]}}""",
+            """{"type":"socks"}""",
+        )) {
+            bean.customOutboundJson = patch
+            assertEquals(patch, app.getString(R.string.client_endpoint_invalid), editor.beanProblem(bean))
+        }
+    }
+
+    @Test
+    fun masqueAcceptsOnlyHttp3ConnectIpAndItsTypedDefaults() {
+        val editor = Robolectric.buildActivity(ConfigSettingActivity::class.java).get()
+        val bean = ConfigBean().applyDefaultValues().apply { type = 1 }
+        val raw = JSONObject(ProtocolTemplate.MASQUE.json)
+        raw.remove("version")
+        raw.remove("protocol")
+        bean.config = raw.toString()
+        assertNull(editor.beanProblem(bean))
+        bean.config = raw.put("version", 0).put("protocol", "").toString()
+        assertNull(editor.beanProblem(bean))
+        for ((key, value) in listOf("version" to "0", "version" to "3", "version" to 3.5, "version" to 2, "protocol" to false, "protocol" to "connect-udp", "protocol" to JSONObject.NULL)) {
+            bean.config = JSONObject(ProtocolTemplate.MASQUE.json).put(key, value).toString()
+            assertEquals("$key: $value", app.getString(R.string.client_endpoint_invalid), editor.beanProblem(bean))
+        }
+    }
+
+    @Test
     fun pickerSetsTheKindAndOnlyAppearsForAnEmptyDraft() {
         val intent = Intent(app, ConfigSettingActivity::class.java).putExtra(ProfileEditorActivity.EXTRA_GROUP_ID, 1L)
         val controller = Robolectric.buildActivity(ConfigSettingActivity::class.java, intent).setup()

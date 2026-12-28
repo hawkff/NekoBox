@@ -157,6 +157,30 @@ class XrayJsonImportTest {
     }
 
     @Test
+    fun panelGrpcKeepsNativeOptionsAndRejectsMalformedSettings() = runTest {
+        val stream = JSONObject().put("network", "grpc")
+        val proxy = vless(stream).put("settings", JSONObject().put("address", "node.example").put("port", 443).put("id", UUID))
+        val grpc = JSONObject().put("serviceName", "echo").put("user_agent", "example").put("idle_timeout", 30)
+        stream.put("grpcSettings", grpc)
+        val profile = RawUpdater.parseImport(config(proxy))!!.proxies.single() as ConfigBean
+        val options = JSONObject(profile.outboundJson()).getJSONObject("xray_stream").getJSONObject("grpcSettings")
+        assertEquals("echo", options.get("serviceName"))
+        assertEquals("example", options.get("user_agent"))
+        assertEquals(30, options.get("idle_timeout"))
+        for (invalid in listOf(
+            "echo",
+            JSONObject().put("serviceName", 1),
+            JSONObject().put("authority", true),
+            JSONObject().put("multiMode", "true"),
+            JSONObject().put("idle_timeout", "30"),
+            JSONObject().put("unknown", true),
+        )) {
+            stream.put("grpcSettings", invalid)
+            assertNull(invalid.toString(), RawUpdater.parseImport(config(proxy)))
+        }
+    }
+
+    @Test
     fun panelMultiplexKeepsTheUdpPolicyAndRefusesUnsupportedSettings() = runTest {
         val mux = JSONObject().put("maxInnerConns", 4).put("xudpProxyUDP443", "reject")
         val proxy = vless().put("settings", JSONObject().put("address", "192.0.2.1").put("port", 443).put("id", UUID).put("multiplex", mux))

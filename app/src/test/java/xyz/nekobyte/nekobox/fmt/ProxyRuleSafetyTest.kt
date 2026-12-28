@@ -134,6 +134,7 @@ class ProxyRuleSafetyTest {
             """{"type":"xray-trojan"}""",
             """{"type":"xray-xdrive"}""",
             """{"type":"auto-selector"}""",
+            """{"type":"trusttunnel"}""",
             """{"tag":{}}""",
             """{"server_port":"443"}""",
             """{"server_port":443.5}""",

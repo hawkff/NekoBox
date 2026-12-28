@@ -1231,7 +1231,7 @@ fun buildConfig(
 
                     _hack_config_map["tag"] = tagOut
 
-                    _hack_custom_config = bean.customOutboundJson
+                    if (_hack_custom_config == null) _hack_custom_config = bean.customOutboundJson
                     val ownJson = listOfNotNull((bean as? ConfigBean)?.config, bean.customOutboundJson).filter { it.isNotBlank() }
                     if (ownJson.isNotEmpty()) {
                         // A name outside ASCII may fold to any field: it counts as one that cannot be read.
@@ -1298,6 +1298,7 @@ fun buildConfig(
                 val json = SingBoxOptions.toJsonTree(outbound)
                 fun stringField(key: String) = json[key]?.takeIf { it.isJsonPrimitive && it.asJsonPrimitive.isString }?.asString
                 val port = json["server_port"]
+                val type = stringField("type")
                 val hop = profileList[index].requireBean()
                 val types = when {
                     hop is ConfigBean && hop.type == 2 -> nativeXrayTypes
@@ -1306,7 +1307,8 @@ fun buildConfig(
                     else -> coreOutboundTypes
                 }
                 require(
-                    stringField("type") in types &&
+                    type in types &&
+                        (type != "trusttunnel" || (outbound is CustomSingBoxOption && outbound.getBasicMap()["type"] == type)) &&
                         stringField("tag") == outbound._hack_config_map["tag"] &&
                         (!json.has("server") || !stringField("server").isNullOrBlank()) &&
                         (
@@ -1317,8 +1319,8 @@ fun buildConfig(
                             ),
                 ) { NekoBox.application.getString(R.string.route_proxy_invalid, entity.displayName()) }
                 val server = if (hop is ConfigBean) stringField("server") ?: hop.serverAddress else hop.serverAddress
-                val host = if (stringField("type") == "openconnect" && server != null) openConnectHost(server) else server
-                val nativeDownload = if (stringField("type") in nativeXrayTypes) (json["xray_stream"] as? JsonObject)?.xhttpDownload() else null
+                val host = if (type == "openconnect" && server != null) openConnectHost(server) else server
+                val nativeDownload = if (type in nativeXrayTypes) (json["xray_stream"] as? JsonObject)?.xhttpDownload() else null
                 val transport = json["transport"] as? JsonObject
                 val download = nativeDownload?.get("address") ?: (transport?.get("download") as? JsonObject)?.get("server")
                 val downloadHost = (download as? JsonPrimitive)?.takeIf { it.isString }?.asString

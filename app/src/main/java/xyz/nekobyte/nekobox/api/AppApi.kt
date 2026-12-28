@@ -935,7 +935,7 @@ internal class AppApi(
     // A version restore reads, as restore checks it: an Int, so 4294967298 is not 2 truncated.
     private fun requireBackupVersion(content: JSONObject) {
         requireApi(!BackupEnvelope.isEnvelope(content), "Encrypted backup: restore it in the app")
-        requireApi(content.opt("version").let { it is Int && BackupFormatV2.readable(it) }, "Only backup versions 2, 3 and 5 are supported")
+        requireApi(content.opt("version").let { it is Int && BackupFormatV2.readable(it) }, "Only backup versions 2, 3, 5 and 6 are supported")
     }
 
     private inline fun <T> webdavCall(block: () -> T): T = try {

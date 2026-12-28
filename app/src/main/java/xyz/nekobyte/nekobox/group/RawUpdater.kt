@@ -4,6 +4,8 @@ import android.annotation.SuppressLint
 import android.os.Build
 import androidx.annotation.VisibleForTesting
 import androidx.core.net.toUri
+import com.google.gson.JsonObject
+import com.google.gson.JsonParser
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
@@ -162,11 +164,21 @@ object RawUpdater : GroupUpdater() {
         // Copies of both sides take their local settings from one incoming bean of the class, so
         // only provider settings are compared. Stored beans are not modified.
         val references = incoming.associateBy { it.javaClass }
-        fun key(bean: AbstractBean, withEndpoint: Boolean = true) = connectionKey(bean, references[bean.javaClass], withEndpoint)
+        // Validate each distinct native config once, including failures, across both matching passes.
+        val xray = HashMap<String, XrayConnection?>()
+        fun xrayKey(bean: ConfigBean): XrayConnection? {
+            val text = bean.config ?: return null
+            if (text !in xray) xray[text] = xrayConnection(bean)
+            return xray[text]
+        }
+        fun key(bean: AbstractBean): Any? = if (bean is ConfigBean && bean.type == 2) xrayKey(bean) else connectionKey(bean, references[bean.javaClass])
+        fun settingsKey(bean: AbstractBean) = connectionKey(bean, references[bean.javaClass], withEndpoint = false)
+
         val matched = HashMap<String, Int>()
         val used = HashSet<Int>()
         val storedByKey = stored.indices.groupBy { key(stored[it]) }
         for ((key, beans) in incoming.groupBy { key(it) }) {
+            if (key == null) continue
             val index = storedByKey[key]?.singleOrNull() ?: continue
             val bean = beans.singleOrNull() ?: continue
             matched[bean.displayName()] = index
@@ -177,12 +189,38 @@ object RawUpdater : GroupUpdater() {
             val bean = beans.singleOrNull() ?: continue
             val index = storedByName[name]?.singleOrNull() ?: continue
             val storedBean = stored[index]
-            if (storedBean.javaClass != bean.javaClass || protocolKey(storedBean) != protocolKey(bean)) continue
-            if (endpoint(storedBean) == endpoint(bean) || key(storedBean, withEndpoint = false) == key(bean, withEndpoint = false)) {
+            if (storedBean.javaClass != bean.javaClass) continue
+            if (bean is ConfigBean && storedBean is ConfigBean && (bean.type == 2 || storedBean.type == 2)) {
+                if (storedBean.type != bean.type) continue
+                val old = xrayKey(storedBean) ?: continue
+                val next = xrayKey(bean) ?: continue
+                if (old.protocol == next.protocol && (old.endpoint == next.endpoint || old.settings == next.settings)) matched[name] = index
+                continue
+            }
+            if (protocolKey(storedBean) != protocolKey(bean)) continue
+            if (endpoint(storedBean) == endpoint(bean) || settingsKey(storedBean) == settingsKey(bean)) {
                 matched[name] = index
             }
         }
         return matched
+    }
+
+    private data class XrayConnection(val protocol: String, val endpoint: Pair<String, Int>, val settings: JsonObject)
+
+    private fun xrayConnection(bean: ConfigBean): XrayConnection? = try {
+        // Conversion flattens only the primary server. Keep credentials and the entire XHTTP download leg.
+        val settings = JsonParser.parseString(bean.outboundJson()).asJsonObject
+        val endpoint = settings.remove("server").asString to settings.remove("server_port").asInt
+        // REALITY defaults an omitted server name to the primary address. An explicit name stays part of the key.
+        val reality = settings.getAsJsonObject("xray_stream")?.getAsJsonObject("realitySettings")
+        if (reality != null && reality["serverName"].asString == endpoint.first) {
+            val root = JSONObject(bean.config!!)
+            val outbound = root.optJSONArray("outbounds")?.getJSONObject(0) ?: root
+            if (outbound.getJSONObject("streamSettings").getJSONObject("realitySettings").optString("serverName").isEmpty()) reality.remove("serverName")
+        }
+        XrayConnection(settings.remove("type").asString, endpoint, settings)
+    } catch (_: Exception) {
+        null
     }
 
     /**

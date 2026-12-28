@@ -183,14 +183,14 @@ navigation never opens a browser.
 `assets.import` takes a basename ending in `.db` and base64 content up to 1,500,000 decoded bytes. `assets.download` accepts an HTTPS URL and required SHA-256 checksum, with a 256 MiB download limit. Both replace files atomically, after validation. Replacing an existing rule set requires confirmation. The bundled `geoip.db` and `geosite.db` cannot be deleted through this API.
 
 `backup.inspect` validates backup sections without writing. It and
-`backup.restore` accept versions 2, 3 and 5 as integers. Exports use version
-5 for advanced selection policies, profile engine overrides, custom gRPC
-settings or the Xray-only default. Other exports use version 3 for Tailcat
-profiles and version 2 otherwise. Older apps refuse backups with
-settings they cannot enforce. Version 4 is the encrypted envelope. Restore
-it in the app: the API takes no passwords and returns
-`invalid_parameters` for encrypted backups. API exports and uploads are
-unencrypted and require `includeSecrets`.
+`backup.restore` accept versions 2, 3, 5 and 6 as integers. Exports use
+version 6 for native Xray profiles, engine overrides, custom gRPC settings
+or the Xray-only default. Otherwise they use version 5 for advanced group
+policies, version 3 for Tailcat profiles and version 2 for everything else.
+Older apps refuse backups with settings they cannot enforce. Version 4 is
+the encrypted envelope. Restore it in the app: the API takes no passwords
+and returns `invalid_parameters` for encrypted backups. API exports and
+uploads are unencrypted and require `includeSecrets`.
 
 `backup.restore` checks every Tailcat profile as an import does and derives its
 public key again. It requires explicit `profiles`, `rules` and `settings`

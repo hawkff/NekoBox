@@ -13,6 +13,7 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import xyz.nekobyte.nekobox.fmt.KryoConverters
+import xyz.nekobyte.nekobox.fmt.trojan.TrojanBean
 
 /**
  * Instrumented test proving the ProfileDatabase 8 -> 9 migration PRESERVES user data
@@ -223,6 +224,37 @@ class ProfileDatabaseMigrationTest {
                 assertEquals("Work", cursor.getString(9))
                 assertArrayEquals(subscription, cursor.getBlob(10))
                 assertTrue(cursor.isNull(11))
+            }
+        }
+    }
+
+    @Test
+    fun migrate19To20_guardsNewProfileFieldsWithoutRewritingCredentials() {
+        val bean = TrojanBean().apply {
+            initializeDefaultValues()
+            password = "example-password"
+        }
+        val payload = KryoConverters.serialize(bean)
+        val policy = """{"backups":[],"countries":["DE"],"balance":false}"""
+        helper.createDatabase(TEST_DB, 19).use { db ->
+            db.execSQL(
+                "INSERT INTO proxy_groups (id, userOrder, ungrouped, type, `order`, isSelector, frontProxy, landingProxy, autoSelect, selectionPolicy) " +
+                    "VALUES (9, 1, 0, 0, 0, 1, -1, -1, 1, ?)",
+                arrayOf<Any>(policy),
+            )
+            db.execSQL(
+                "INSERT INTO proxy_entities (id, groupId, type, userOrder, tx, rx, status, ping, uuid, trojanBean) " +
+                    "VALUES (4, 9, ?, 1, 0, 0, 0, 0, 'test-uuid-19to20', ?)",
+                arrayOf<Any>(ProxyEntity.TYPE_TROJAN, payload),
+            )
+        }
+        helper.runMigrationsAndValidate(TEST_DB, 20, true).use { db ->
+            assertEquals(20, db.version)
+            db.query("SELECT trojanBean, selectionPolicy FROM proxy_entities p JOIN proxy_groups g ON p.groupId = g.id WHERE p.id = 4").use { cursor ->
+                assertTrue(cursor.moveToFirst())
+                assertArrayEquals(payload, cursor.getBlob(0))
+                assertEquals(bean.password, KryoConverters.trojanDeserialize(cursor.getBlob(0))!!.password)
+                assertEquals(policy, cursor.getString(1))
             }
         }
     }
