@@ -1,5 +1,6 @@
 <resources>
     <string name="engine_grpc_required">This gRPC service needs Xray. Select Automatic, Prefer Xray or Xray only.</string>
+    <string name="engine_grpc_conflict">This gRPC service needs Xray. %1$s</string>
     <string name="engine_custom">Custom JSON changes the generated configuration.</string>
     <string name="engine_mux">The profile uses sing-box multiplexing.</string>
     <string name="engine_account">The account ID or password is missing.</string>

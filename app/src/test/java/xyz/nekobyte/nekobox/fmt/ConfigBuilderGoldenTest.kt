@@ -310,6 +310,20 @@ class ConfigBuilderGoldenTest {
     }
 
     @Test
+    fun nativeGrpcReportsWhyTheChosenEngineCannotRun() {
+        val grpc = addV2Ray(addGroup()) {
+            type = "grpc"
+            grpcAuthority = "cdn.example"
+        }
+        DataStore.globalCustomConfig = """{"log":{"level":"info"}}"""
+        for (policy in listOf(Key.ENGINE_AUTO, Key.ENGINE_XRAY)) {
+            DataStore.proxyEngine = policy
+            val error = assertThrows(IllegalArgumentException::class.java) { build(grpc) }
+            assertEquals(app.getString(R.string.engine_grpc_conflict, app.getString(R.string.engine_custom)), error.message)
+        }
+    }
+
+    @Test
     fun nativeStreamsPreserveGrpcXhttpAndVlessEncryption() {
         val group = addGroup()
         val directory = File("build/generated-core-configs/xray").apply { mkdirs() }

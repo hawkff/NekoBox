@@ -52,6 +52,7 @@ internal fun StandardV2RayBean.buildProxyOutbound(
     }
     fun fallback(reason: Int): Outbound {
         require(policy != Key.ENGINE_XRAY_ONLY) { app.getString(R.string.xray_required, displayName(), app.getString(reason)) }
+        require(!nativeGrpc) { app.getString(R.string.engine_grpc_conflict, app.getString(reason)) }
         onFallback(reason)
         return singBox()
     }

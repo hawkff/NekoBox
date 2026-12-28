@@ -456,10 +456,9 @@ internal object NativeXray {
 
     private fun tls(options: JSONObject, vision: Boolean, network: String, legacyH2: Boolean): JSONObject {
         require((options.remove("allowInsecure") ?: false) == false)
-        val alpnArray = options.optJSONArray("alpn")
         val alpn = options.takeStrings("alpn")
         val http3 = network == "xhttp" && "h3" in alpn
-        if (http3) require(alpnArray?.length() == 1)
+        if (http3) require(alpn.size == 1)
         // The native XHTTP dialer can negotiate HTTP/1.1 despite an h2-only list.
         require(legacyH2 || network != "xhttp" || alpn != listOf("h2"))
         val standardTls = network == "kcp" || http3

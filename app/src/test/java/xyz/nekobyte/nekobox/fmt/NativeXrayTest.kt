@@ -116,8 +116,11 @@ class NativeXrayTest {
         assertFalse(native.has("fingerprint"))
         assertEquals(pin, native.getString("pinnedPeerCertSha256"))
         assertEquals("verify.example", native.getString("verifyPeerCertByName"))
-        rejected(vless(h3.replace("[\"h3\"]", "\"h3\"")))
-        for (input in listOf(kcp, h3)) rejected(vless(input.replace("{", """{"fingerprint":"chrome",""")))
+        val scalar = h3.replace("[\"h3\"]", "\"h3\"")
+        assertEquals(result.toString(), converted(vless(scalar)).toString())
+        rejected(vless(h3.replace("[\"h3\"]", "\"h3,h2\"")))
+        rejected(vless(h3.replace("[\"h3\"]", "\"h3,h3\"")))
+        for (input in listOf(kcp, h3, scalar)) rejected(vless(input.replace("{", """{"fingerprint":"chrome",""")))
         for (alpn in listOf(""""h3","h2"""", """"h2","h3"""", """"h2"""")) rejected(vless(h3.replace("\"h3\"", alpn)))
     }
 
@@ -371,6 +374,8 @@ class NativeXrayTest {
         assertEquals("chrome", tcpTls.getString("fingerprint"))
         assertFalse(tcpTls.has("alpn") || tcpTls.has("pinnedPeerCertSha256"))
         val stream = converted(vless(h3Download)).getJSONObject("xray_stream")
+        val scalarDownload = h3Download.replace("[\"h3\"]", "\"h3\"")
+        assertEquals(stream.toString(), converted(vless(scalarDownload)).getJSONObject("xray_stream").toString())
         assertEquals("node.example", stream.getJSONObject("realitySettings").getString("serverName"))
         val down = stream.getJSONObject("xhttpSettings").getJSONObject("downloadSettings")
         assertEquals("xhttp", down.getString("network"))
