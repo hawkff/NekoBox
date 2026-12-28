@@ -2,8 +2,6 @@ package xyz.nekobyte.nekobox.ui
 
 import android.content.Context
 import android.text.format.Formatter
-import android.view.animation.DecelerateInterpolator
-import android.view.animation.OvershootInterpolator
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.animateFloatAsState
@@ -11,7 +9,6 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.WindowInsets
@@ -43,7 +40,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithContent
-import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
@@ -95,6 +91,7 @@ import xyz.nekobyte.nekobox.ui.compose.GlassExport
 import xyz.nekobyte.nekobox.ui.compose.GlassHost
 import xyz.nekobyte.nekobox.ui.compose.glassBand
 import xyz.nekobyte.nekobox.ui.compose.glassPane
+import xyz.nekobyte.nekobox.ui.compose.pressSwell
 import xyz.nekobyte.nekobox.ui.compose.rememberGlassExport
 import xyz.nekobyte.nekobox.widget.OrbView
 import xyz.nekobyte.nekobox.widget.glass.Glass
@@ -173,7 +170,7 @@ class BottomRoomState(private val activity: MainActivity) {
         orb?.show(state, animate, failure)
         fun whenStarted(what: () -> Unit) = activity.lifecycleScope.launch {
             delay(100L)
-            activity.withStarted { what() }
+            activity.withStarted { if (this@BottomRoomState.state == state) what() }
         }
         if (state == BaseService.State.Connected) {
             whenStarted {
@@ -390,13 +387,7 @@ private fun StatsBarContent(room: BottomRoomState, glass: GlassHost?, export: Gl
 private fun Orb(room: BottomRoomState, glass: GlassHost?, over: GlassExport?, scale: () -> Float, onConnect: () -> Unit) {
     val context = LocalContext.current
     val interaction = remember { MutableInteractionSource() }
-    val pressed by interaction.collectIsPressedAsState()
-    // In: a quick swell that overshoots like a drop; out: an easy settle, as the glass buttons press.
-    val press by animateFloatAsState(
-        if (pressed) 1f else 0f,
-        if (pressed) tween(240, easing = { OVERSHOOT.getInterpolation(it) }) else tween(360, easing = { DECELERATE.getInterpolation(it) }),
-        label = "press",
-    )
+    val press by interaction.pressSwell()
     val state = room.state
     val enabled = state.canStop || state == BaseService.State.Stopped
     val description = stringResource(if (state.canStop) R.string.stop else R.string.connect)
@@ -407,7 +398,10 @@ private fun Orb(room: BottomRoomState, glass: GlassHost?, over: GlassExport?, sc
     } else {
         // A raised button, higher while pressed, as the View button was.
         val fill = remember(context) { Color(context.getColorAttr(com.google.android.material.R.attr.colorSurfaceContainerHigh)) }
-        Modifier.shadow(6.dp + 6.dp * press.coerceIn(0f, 1f), CircleShape).background(fill, CircleShape)
+        Modifier.graphicsLayer {
+            shape = CircleShape
+            shadowElevation = 6.dp.toPx() * (1f + press.coerceIn(0f, 1f))
+        }.background(fill, CircleShape)
     }
     val action = if (shown) {
         Modifier
@@ -515,8 +509,6 @@ private val EMPHASIZED = CubicBezierEasing(0.2f, 0f, 0f, 1f)
 private val EASE_OUT = CubicBezierEasing(0.16f, 1f, 0.3f, 1f)
 private const val STATUS_FROM = 0.25f
 private const val STATUS_FADE = 180
-private val OVERSHOOT = OvershootInterpolator(2.5f)
-private val DECELERATE = DecelerateInterpolator(1.5f)
 
 /** Test tags of the connect button and the stats bar. */
 const val ORB = "orb"

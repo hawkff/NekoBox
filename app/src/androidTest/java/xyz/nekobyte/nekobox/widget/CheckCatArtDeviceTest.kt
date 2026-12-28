@@ -59,6 +59,29 @@ class CheckCatArtDeviceTest {
     }
 
     @Test
+    fun aQuickCheckClearsTheBlinkBeforeShowingTheResult() {
+        InstrumentationRegistry.getInstrumentation().runOnMainSync {
+            // Without a window the cat holds still, as it does with animations off.
+            val cat = CheckCat(context).apply { layout(0, 0, 240, 120) }
+            fun frame(): IntArray {
+                bitmap.eraseColor(Color.TRANSPARENT)
+                cat.draw(canvas)
+                bitmap.getPixels(pixels, 0, bitmap.width, 0, 0, bitmap.width, bitmap.height)
+                return pixels.copyOf()
+            }
+            cat.pose = Pose.CONTENT
+            val content = frame()
+            cat.pose = Pose.WAITING
+            val waiting = frame()
+            cat.performClick()
+            assertFalse(waiting.contentEquals(frame()))
+            cat.pose = Pose.RUNNING
+            cat.pose = Pose.CONTENT
+            assertArrayEquals(content, frame())
+        }
+    }
+
+    @Test
     fun reducedMotionTapOnlyChangesTheEyesAndTheHopSettles() {
         for (pose in listOf(Pose.ALERT, Pose.WAITING, Pose.CONTENT)) {
             draw(pose, 0.18f)

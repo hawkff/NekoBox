@@ -39,12 +39,16 @@ class CheckCat @JvmOverloads constructor(context: Context, attrs: AttributeSet? 
                 invalidate()
                 return
             }
-            // A quick cross-fade, so the cat does not jump between poses.
-            animate().alpha(0f).setDuration(90).setInterpolator(EaseIn).withEndAction {
-                drawn = value
-                invalidate()
-                animate().alpha(1f).setDuration(160).setInterpolator(EaseOut).start()
-            }.start()
+            // If the check reversed before the fade-out finished, bring the same pose back.
+            if (drawn == value) {
+                fadeIn()
+            } else {
+                animate().alpha(0f).setDuration(90).setInterpolator(EaseIn).withEndAction {
+                    drawn = value
+                    invalidate()
+                    fadeIn()
+                }.start()
+            }
         }
 
     /** Whether any of the cat is in view: a page that scrolls it away still counts it as shown. */
@@ -57,6 +61,14 @@ class CheckCat @JvmOverloads constructor(context: Context, attrs: AttributeSet? 
 
     // The pose on screen, which follows [pose] after the cross-fade.
     private var drawn = Pose.WAITING
+        set(value) {
+            if (field != value) resetTap()
+            field = value
+        }
+
+    private fun fadeIn() {
+        animate().alpha(1f).setDuration(160).setInterpolator(EaseOut).start()
+    }
 
     private val art = CheckCatArt(context)
 
@@ -72,9 +84,13 @@ class CheckCat @JvmOverloads constructor(context: Context, attrs: AttributeSet? 
     // When the last hop began, on the clock's time; with animations off a tap only blinks.
     private var hopStart = Float.NaN
     private var blinking = false
+    private val endBlink = Runnable {
+        blinking = false
+        invalidate()
+    }
     private val clock = TimeAnimator().apply {
-        setTimeListener { _, total, _ ->
-            time = total / 1000f
+        setTimeListener { _, _, delta ->
+            time += animationScale.elapsedSeconds(delta)
             invalidate()
         }
     }
@@ -89,10 +105,7 @@ class CheckCat @JvmOverloads constructor(context: Context, attrs: AttributeSet? 
             } else {
                 blinking = true
                 invalidate()
-                postDelayed({
-                    blinking = false
-                    invalidate()
-                }, (BLINK * 1000).toLong())
+                postDelayed(endBlink, (BLINK * 1000).toLong())
             }
         }
     }
@@ -100,6 +113,7 @@ class CheckCat @JvmOverloads constructor(context: Context, attrs: AttributeSet? 
     override fun onAttachedToWindow() {
         super.onAttachedToWindow()
         animationScale.attach()
+        motion = context.animationsOn()
         updateClock()
     }
 
@@ -128,16 +142,24 @@ class CheckCat @JvmOverloads constructor(context: Context, attrs: AttributeSet? 
         val run = motion && isAttachedToWindow && isShown && showing && windowVisibility == VISIBLE
         if (run && !clock.isStarted) {
             clock.start()
-        } else if (!run && clock.isStarted) {
+        } else if (!run && (clock.isStarted || blinking)) {
             stopClock()
         }
     }
 
-    // The clock starts again from zero, where a hop from before would play once more.
+    private fun resetTap() {
+        hopStart = Float.NaN
+        if (blinking) {
+            removeCallbacks(endBlink)
+            blinking = false
+            invalidate()
+        }
+    }
+
+    // Resume the same stride or breath, but never replay a tap from before the cat went away.
     private fun stopClock() {
         clock.cancel()
-        time = 0f
-        hopStart = Float.NaN
+        resetTap()
         animate().cancel()
         drawn = pose
         alpha = 1f

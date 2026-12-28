@@ -23,13 +23,25 @@ fun Context.animationsOn(): Boolean = if (Build.VERSION.SDK_INT >= 26) {
     Settings.Global.getFloat(contentResolver, Settings.Global.ANIMATOR_DURATION_SCALE, 1f) != 0f
 }
 
-// TimeAnimator keeps ticking when the system stops duration-based animations.
+// TimeAnimator supplies real milliseconds, even when duration-based animations slow down or stop.
 internal class AnimationScaleObserver(context: Context, private val changed: (Boolean) -> Unit) : ContentObserver(Handler(Looper.getMainLooper())) {
     private val resolver = context.contentResolver
+    private var scale = 1f
 
-    fun attach() = resolver.registerContentObserver(Settings.Global.getUriFor(Settings.Global.ANIMATOR_DURATION_SCALE), false, this)
+    // Scale only the new frame, never time already played at a different speed.
+    fun elapsedSeconds(deltaMillis: Long) = if (scale > 0f) deltaMillis / (1000f * scale) else 0f
+
+    fun attach() {
+        resolver.registerContentObserver(Settings.Global.getUriFor(Settings.Global.ANIMATOR_DURATION_SCALE), false, this)
+        scale = readScale()
+    }
 
     fun detach() = resolver.unregisterContentObserver(this)
 
-    override fun onChange(selfChange: Boolean) = changed(Settings.Global.getFloat(resolver, Settings.Global.ANIMATOR_DURATION_SCALE, 1f) != 0f)
+    override fun onChange(selfChange: Boolean) {
+        scale = readScale()
+        changed(scale > 0f)
+    }
+
+    private fun readScale() = Settings.Global.getFloat(resolver, Settings.Global.ANIMATOR_DURATION_SCALE, 1f)
 }

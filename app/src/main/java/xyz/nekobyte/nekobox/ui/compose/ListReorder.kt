@@ -19,6 +19,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
@@ -47,6 +48,7 @@ import androidx.lifecycle.compose.currentStateAsState
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
+import xyz.nekobyte.nekobox.ktx.AnimationScaleObserver
 import xyz.nekobyte.nekobox.ktx.animationsOn
 import kotlin.math.ceil
 
@@ -201,7 +203,13 @@ fun HighlightCard(
 private fun breath(): State<Float>? {
     val context = LocalContext.current
     val lifecycle by LocalLifecycleOwner.current.lifecycle.currentStateAsState()
-    if (!remember(context) { context.animationsOn() }) return remember { mutableFloatStateOf(FAINT) }
+    var enabled by remember(context) { mutableStateOf(context.animationsOn()) }
+    DisposableEffect(context) {
+        val observer = AnimationScaleObserver(context) { enabled = it }
+        observer.attach()
+        onDispose { observer.detach() }
+    }
+    if (!enabled) return remember { mutableFloatStateOf(FAINT) }
     if (lifecycle != Lifecycle.State.RESUMED) return null
     val breath = rememberInfiniteTransition(label = "breath")
     return breath.animateFloat(1f, FAINT, infiniteRepeatable(tween(BREATH), RepeatMode.Reverse), label = "strength")

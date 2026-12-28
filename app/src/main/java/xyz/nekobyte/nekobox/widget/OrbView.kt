@@ -16,17 +16,18 @@ import xyz.nekobyte.nekobox.ktx.getColorAttr
  * button around it is the shell's (BottomRoom); this view draws and gives feedback on live changes.
  */
 class OrbView(context: Context) : View(context) {
-    private val orb = OrbRing(this, ::showLight).apply {
-        offColor = context.getColorAttr(android.R.attr.textColorSecondary)
-        dark = ColorUtils.calculateLuminance(context.getColorAttr(android.R.attr.textColorPrimary)) > 0.5
-    }
-
     private val feedback = ConnectionFeedback()
     private var light: OrbLight? = null
     private var motion = context.animationsOn()
     private val animationScale = AnimationScaleObserver(context) {
         motion = it
         updateMotion()
+    }
+
+    private val orb = OrbRing(this, animationScale, ::showLight).apply {
+        offColor = context.getColorAttr(android.R.attr.textColorSecondary)
+        dark = ColorUtils.calculateLuminance(context.getColorAttr(android.R.attr.textColorPrimary)) > 0.5
+        pause() // Compose binds the initial state before attaching the view.
     }
 
     /** Whether the button shows: the orb moves only then, in a window on screen. */
@@ -72,7 +73,7 @@ class OrbView(context: Context) : View(context) {
     // The orb moves only while the button is on screen: other screens and a scrolling list hide it, and the app in
     // the background hides its window.
     private fun updateMotion() {
-        if (motion && isAttachedToWindow && windowVisibility == VISIBLE && showing) {
+        if (motion && isAttachedToWindow && visible) {
             orb.resume()
         } else {
             orb.pause()
@@ -88,8 +89,8 @@ class OrbView(context: Context) : View(context) {
         updateMotion()
     }
 
-    override fun onWindowVisibilityChanged(visibility: Int) {
-        super.onWindowVisibilityChanged(visibility)
+    override fun onVisibilityAggregated(isVisible: Boolean) {
+        super.onVisibilityAggregated(isVisible)
         updateMotion()
     }
 

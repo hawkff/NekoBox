@@ -52,6 +52,7 @@ import xyz.nekobyte.nekobox.ktx.animationsOn
 import xyz.nekobyte.nekobox.ktx.onDefaultDispatcher
 import xyz.nekobyte.nekobox.ktx.readableMessage
 import java.nio.charset.StandardCharsets
+import kotlin.math.ceil
 import kotlin.math.min
 
 /** A subscription's link as it shares: the provider's own http(s) address, which any client imports. */
@@ -164,6 +165,14 @@ class GlitchText @JvmOverloads constructor(context: Context, attrs: AttributeSet
             invalidate()
         }
 
+    internal val openingSplit = split * 5
+
+    init {
+        // Wrap-content clips the outside letters of both copies without room for the widest split.
+        val inset = ceil(openingSplit).toInt()
+        setPadding(inset, paddingTop, inset, paddingBottom)
+    }
+
     override fun onDraw(canvas: Canvas) {
         val text = layout
         if (text != null && split != 0f) {
@@ -255,6 +264,7 @@ class SubscriptionQrDialog() : DialogFragment() {
     private var link: String? = null
     private var binding: LayoutSubscriptionQrBinding? = null
     private var shown = false
+    private var opening: AnimatorSet? = null
 
     override fun onCreateView(inflater: LayoutInflater, container: ViewGroup?, savedInstanceState: Bundle?): View? {
         val name = requireArguments().getString(KEY_NAME).orEmpty()
@@ -323,8 +333,8 @@ class SubscriptionQrDialog() : DialogFragment() {
         card.scaleX = 0.4f
         card.scaleY = line
         card.alpha = 0f
-        binding.name.split = settled * 5
-        AnimatorSet().apply {
+        binding.name.split = binding.name.openingSplit
+        opening = AnimatorSet().apply {
             playTogether(
                 ObjectAnimator.ofFloat(card, View.ALPHA, 0f, 1f).setDuration(60),
                 ObjectAnimator.ofFloat(card, View.SCALE_X, 0.4f, 1f).setDuration(110).apply { interpolator = EaseOut },
@@ -333,7 +343,7 @@ class SubscriptionQrDialog() : DialogFragment() {
                     duration = 240
                     interpolator = PathInterpolator(0.4f, 0f, 0.2f, 1f)
                 },
-                ValueAnimator.ofFloat(settled * 5, settled).apply {
+                ValueAnimator.ofFloat(binding.name.openingSplit, settled).apply {
                     startDelay = 200
                     duration = 420
                     interpolator = EaseOut
@@ -342,6 +352,12 @@ class SubscriptionQrDialog() : DialogFragment() {
             )
             start()
         }
+    }
+
+    override fun onStop() {
+        opening?.end()
+        opening = null
+        super.onStop()
     }
 
     override fun onDestroyView() {

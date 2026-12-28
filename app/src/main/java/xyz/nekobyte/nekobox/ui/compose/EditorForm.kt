@@ -224,7 +224,7 @@ fun EditorChips(labels: List<String>, checked: (Int) -> Boolean, onClick: (Int) 
 @Composable
 fun MoreOptions(open: Boolean, onToggle: (Boolean) -> Unit, more: String, fewer: String, content: @Composable ColumnScope.() -> Unit) {
     TextButton({ onToggle(!open) }, Modifier.padding(top = 8.dp).testTag(EDITOR_MORE)) {
-        Icon(painterResource(if (open) R.drawable.ic_expand_less else R.drawable.ic_expand_more), null, Modifier.size(18.dp))
+        FoldChevron(open, Modifier.size(18.dp))
         Spacer(Modifier.width(8.dp))
         Text(if (open) fewer else more)
     }

@@ -189,17 +189,23 @@ fun CheckButton(running: Boolean, label: String, @DrawableRes icon: Int, onClick
             contentAlignment = Alignment.Center,
         ) {
             CompositionLocalProvider(LocalContentColor provides MaterialTheme.colorScheme.onPrimary) {
-                // The ring once the capsule is round, the label once it is a capsule again.
-                if (running && round == 1f) {
-                    CircularProgressIndicator(Modifier.size(24.dp), LocalContentColor.current, 3.dp)
-                } else if (!running) {
-                    // Measure the incoming row at its final width, but don't place it until the capsule is open.
+                // Use the same progress as the shape so a fast result reverses the fade without a flash.
+                if (round > 0f) {
+                    CircularProgressIndicator(Modifier.size(24.dp).graphicsLayer { alpha = round }, LocalContentColor.current, 3.dp)
+                }
+                if (!running) {
+                    // Keep the label at its final line breaks while the capsule opens around it.
                     val reveal = if (round == 0f) {
                         Modifier
                     } else {
                         Modifier.clearAndSetSemantics {}.layout { measurable, constraints ->
                             val row = measurable.measure(constraints.copy(maxWidth = capsule.roundToPx()))
-                            layout(constraints.maxWidth, lerp(row.height.toDp(), HEIGHT, round).roundToPx()) {}
+                            val height = lerp(row.height.toDp(), HEIGHT, round).roundToPx()
+                            layout(constraints.maxWidth, height) {
+                                if (round < 0.25f) {
+                                    row.placeWithLayer((constraints.maxWidth - row.width) / 2, (height - row.height) / 2) { alpha = 1f - 4f * round }
+                                }
+                            }
                         }
                     }
                     Row(

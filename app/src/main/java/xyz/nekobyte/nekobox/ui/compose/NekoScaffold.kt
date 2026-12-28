@@ -40,6 +40,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.staticCompositionLocalOf
@@ -168,18 +169,17 @@ private fun TopBar(
 @Composable
 fun BarButton(icon: Int, description: String, onClick: () -> Unit, color: Color = LocalContentColor.current, glass: GlassHost? = null) {
     val interaction = remember { MutableInteractionSource() }
-    val pressed by interaction.collectIsPressedAsState()
-    // In: a quick swell that overshoots like a drop; out: an easy settle.
-    val press by animateFloatAsState(
-        if (pressed) 1f else 0f,
-        if (pressed) tween(240, easing = { OVERSHOOT.getInterpolation(it) }) else tween(360, easing = { DECELERATE.getInterpolation(it) }),
-        label = "press",
-    )
+    val pane = if (glass != null) {
+        val press by interaction.pressSwell()
+        Modifier.glassPane(glass, CircleShape) { press }
+    } else {
+        Modifier
+    }
     Box(
         Modifier.size(56.dp, 48.dp).clickable(interaction, ripple(bounded = false, radius = 24.dp), role = Role.Button, onClick = onClick),
         contentAlignment = Alignment.Center,
     ) {
-        Box(Modifier.size(48.dp).then(if (glass != null) Modifier.glassPane(glass, CircleShape) { press } else Modifier), contentAlignment = Alignment.Center) {
+        Box(Modifier.size(48.dp).then(pane), contentAlignment = Alignment.Center) {
             Icon(painterResource(icon), description, tint = color)
         }
     }
@@ -204,6 +204,17 @@ private fun Context.actionBarSize(): Int {
 
 // The slot of the content under the glass bar.
 private const val SCREEN_PAGE = "page"
+
+// The glass buttons and connect orb swell under a finger, then settle more slowly.
+@Composable
+internal fun MutableInteractionSource.pressSwell(): State<Float> {
+    val pressed by collectIsPressedAsState()
+    return animateFloatAsState(
+        if (pressed) 1f else 0f,
+        if (pressed) tween(240, easing = { OVERSHOOT.getInterpolation(it) }) else tween(360, easing = { DECELERATE.getInterpolation(it) }),
+        label = "press",
+    )
+}
 
 private val OVERSHOOT = OvershootInterpolator(2.5f)
 private val DECELERATE = DecelerateInterpolator(1.5f)

@@ -16,6 +16,7 @@ import androidx.core.graphics.withRotation
 import androidx.core.graphics.withScale
 import androidx.core.graphics.withTranslation
 import xyz.nekobyte.nekobox.bg.BaseService
+import xyz.nekobyte.nekobox.ktx.AnimationScaleObserver
 import xyz.nekobyte.nekobox.ktx.EaseOut
 import xyz.nekobyte.nekobox.ktx.animationsOn
 import java.util.Random
@@ -32,7 +33,7 @@ import kotlin.math.sin
  * never comes up goes back the same way, without the burst. Everything moves only while the button shows and
  * animations are on; without animations each state shows at once.
  */
-internal class OrbRing(private val view: View, private val onLight: (Float) -> Unit = {}) {
+internal class OrbRing(private val view: View, private val animationScale: AnimationScaleObserver? = null, private val onLight: (Float) -> Unit = {}) {
     private class Mark(radius: Float, angle: Float, val star: Boolean, val weight: Float, val pace: Float, val phase: Float) {
         val x = cos(angle) * radius
         val y = sin(angle) * radius
@@ -266,8 +267,9 @@ internal class OrbRing(private val view: View, private val onLight: (Float) -> U
     }
 
     private fun tick(delta: Long) {
-        spin = (spin + levels[SPEED] * live * 360f * delta / 1000f) % 360f
-        seconds += live * delta / 1000f
+        val elapsed = live * (animationScale?.elapsedSeconds(delta) ?: delta / 1000f)
+        spin = (spin + levels[SPEED] * 360f * elapsed) % 360f
+        seconds += elapsed
         sinceDraw += delta
         // Settled, the slow turn and the twinkle need no more than 30 frames a second.
         val settled = change?.isRunning != true && flare?.isRunning != true
@@ -283,7 +285,7 @@ internal class OrbRing(private val view: View, private val onLight: (Float) -> U
         get() = when {
             clock == null -> 0f
             state == BaseService.State.Connecting -> levels[SPEED]
-            burst < 0f && inversion > 0f -> levels[SPEED] * (1f - inversion)
+            burst < 0f && flare?.isRunning == true -> levels[SPEED] * (1f - inversion)
             else -> 0f
         }
 
@@ -316,7 +318,8 @@ internal class OrbRing(private val view: View, private val onLight: (Float) -> U
             trail.alpha = (tail * 235).toInt()
             canvas.withTranslation(cx, cy) {
                 withRotation(spin) {
-                    val orbit = radius - trail.strokeWidth / 2
+                    // Leave room for the whole head inside the button's circular clip.
+                    val orbit = radius - trail.strokeWidth
                     drawCircle(0f, 0f, orbit, trail)
                     fill.color = ColorUtils.setAlphaComponent(ringColor, (tail * 255).toInt())
                     drawCircle(orbit, 0f, trail.strokeWidth, fill)
@@ -325,7 +328,7 @@ internal class OrbRing(private val view: View, private val onLight: (Float) -> U
         }
         val rim = levels[RIM]
         if (rim > 0f) {
-            stroke.strokeWidth = radius * RIM_WIDTH
+            stroke.strokeWidth = (radius * RIM_WIDTH).coerceAtLeast(1f)
             stroke.color = ColorUtils.setAlphaComponent(ringColor, (RIM_ALPHA * rim * 255).toInt())
             canvas.drawCircle(cx, cy, radius - stroke.strokeWidth / 2, stroke)
         }
