@@ -147,24 +147,22 @@ class VpnService :
         val client = if (data.dns.local) StandaloneDnsConfig.CLIENT4 else PRIVATE_VLAN4_CLIENT
         val resolver = if (data.dns.local) StandaloneDnsConfig.SERVER4 else PRIVATE_VLAN4_ROUTER
         val manager = NekoBox.connectivity
-        checkNotNull(
-            withTimeoutOrNull(3_000) {
-                var retry = 10L
-                while (true) {
-                    check(!data.revoked)
-                    val network = manager.activeNetwork
-                    val link = manager.getLinkProperties(network)
-                    if (link != null && link.linkAddresses.any { it.address.hostAddress == client } &&
-                        link.dnsServers.any { it.hostAddress == resolver } &&
-                        manager.getNetworkCapabilities(network)?.hasTransport(NetworkCapabilities.TRANSPORT_VPN) == true
-                    ) {
-                        break
-                    }
-                    delay(retry)
-                    retry = (retry * 2).coerceAtMost(200L)
+        withTimeoutOrNull(3_000) {
+            var retry = 10L
+            while (true) {
+                val network = manager.activeNetwork
+                val link = manager.getLinkProperties(network)
+                if (link != null && link.linkAddresses.any { it.address.hostAddress == client } &&
+                    link.dnsServers.any { it.hostAddress == resolver } &&
+                    manager.getNetworkCapabilities(network)?.hasTransport(NetworkCapabilities.TRANSPORT_VPN) == true &&
+                    network == manager.activeNetwork && !data.revoked
+                ) {
+                    break
                 }
-            },
-        )
+                delay(retry)
+                retry = (retry * 2).coerceAtMost(200L)
+            }
+        } != null
     }
 
     override var wakeLock: PowerManager.WakeLock? = null
@@ -500,7 +498,8 @@ class VpnService :
         if (conn != null) setUnderlyingNetworks(physical?.let { arrayOf(it) } ?: emptyArray())
         // The resolver pools TLS connections. Rebuild them and their cache even on a handoff
         // that keeps the same interface name. No sockets can be opened while offline.
-        if (previous != null && data.state == BaseService.State.Connected) reload()
+        // The resolver is already running while Android finishes the VPN handoff.
+        if (previous != null && data.state.canStop && data.dns.localBox != null) reload()
     }
 
     fun updateUnderlyingNetwork(builder: Builder? = null) {

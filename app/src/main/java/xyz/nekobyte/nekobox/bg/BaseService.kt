@@ -167,7 +167,7 @@ class BaseService {
                 ACTION_DISCONNECT_SERVER, ACTION_RESUME_PROFILE -> service.switchProtection(intent)
 
                 // A notification tap can arrive after the server has reconnected.
-                ACTION_STOP_PROTECTION -> if (binder.localProtection) service.stopRunner()
+                ACTION_STOP_PROTECTION -> if (state.canStop && binder.localProtection) service.stopRunner()
 
                 Action.TAILCAT_CHANGED -> if (!dns.local && reloadsForTailcatChange(service is VpnService, state)) service.reload()
 
@@ -240,6 +240,22 @@ class BaseService {
         // Main thread. null: no handoff, -1: Connect, positive: the latest explicit pick.
         var resumeTarget: Long? = null
 
+        // A retry no longer has the original resume intent, but still needs the new VPN routes.
+        internal var awaitingVpnHandoff = false
+            private set
+
+        internal fun finishVpnStop(target: DnsMode?) {
+            if (!restarting) {
+                resumeTarget = null
+                awaitingVpnHandoff = false
+                DnsSettings.protectingLocally = false
+            } else if (target != null) {
+                dns.mode = target
+                awaitingVpnHandoff = true
+                DnsSettings.protectingLocally = target == DnsMode.FULL_LOCAL
+            }
+        }
+
         // Held, one at a time, by whoever counts traffic, stores the totals of profiles or clears them: a round of
         // the TrafficLooper, its last store, the one at shutdown and a clear. So a total is never stored from what
         // was counted before a clear.
@@ -283,6 +299,7 @@ class BaseService {
             }
             if (s == State.Connecting || s == State.Stopping) TailscaleSessionController.stopAllAdmission()
             state = s
+            if (s == State.Connected) awaitingVpnHandoff = false
             if (s == State.Connected || s == State.Stopped) TailscaleSessionController.resumeAllAdmission()
             DataStore.serviceState = s
             binder.stateChanged(s, msg)
@@ -893,15 +910,7 @@ class BaseService {
                 data.restarting = data.stopGate.consumeRestart()
                 // The core is gone: identities of profiles deleted while it ran can go now.
                 if (!data.dns.local) runOnDefaultDispatcher { pruneTailscaleState() }
-                if (this@Interface is VpnService) {
-                    if (!data.restarting) {
-                        data.resumeTarget = null
-                        DnsSettings.protectingLocally = false
-                    } else if (target != null) {
-                        data.dns.mode = target
-                        DnsSettings.protectingLocally = target == DnsMode.FULL_LOCAL
-                    }
-                }
+                if (this@Interface is VpnService) data.finishVpnStop(target)
                 data.changeState(State.Stopped, msg)
                 // stop the service if nothing has bound to it.
                 if (data.restarting) {
@@ -1132,7 +1141,7 @@ class BaseService {
                         // onStartConnect returns it), not from inside onStartConnect, so a
                         // racing stopRunner() never sees this outer setup coroutine as the
                         // tracked job once the inner connect job exists.
-                        data.connectingJob = onStartConnect(proxy, attempt, resuming = resumeTarget != null)
+                        data.connectingJob = onStartConnect(proxy, attempt)
                     }
                 } catch (e: CancellationException) {
                     throw e
@@ -1177,7 +1186,7 @@ class BaseService {
             data.closeReceiverRegistered = true
         }
 
-        private fun onStartConnect(proxy: ProxyInstance?, attempt: ConnectionAttempt, resuming: Boolean = false): Job? {
+        private fun onStartConnect(proxy: ProxyInstance?, attempt: ConnectionAttempt): Job? {
             this as Context
             val data = data
             if (proxy == null && !data.dns.local) { // gracefully shutdown: https://stackoverflow.com/q/47337857/2245107
@@ -1223,7 +1232,11 @@ class BaseService {
                         }
                     }
                     startProcesses()
-                    if (this@Interface is VpnService && (resuming || DnsSettings.protectingLocally)) awaitVpnHandoff()
+                    if (this@Interface is VpnService && (data.awaitingVpnHandoff || DnsSettings.protectingLocally) && !awaitVpnHandoff()) {
+                        if (proxy != null) attempt.complete(ConnectionOutcome.START_ERROR)
+                        stopRunner(false, getString(R.string.dns_protection_handoff_timeout))
+                        return@runOnMainDispatcher
+                    }
                     data.stopGate.holdTun = false
                     data.retryDelayMs = KILL_SWITCH_RETRY_INITIAL_MS
                     data.changeState(State.Connected)

@@ -5,6 +5,7 @@
     <string name="dns_protection_confirm">When you disconnect from a server, NekoBox uses a full local tunnel for DNS and firewall rules. This does not turn on Android’s Always-on VPN.</string>
     <string name="dns_protection_running_hint">This switch affects the next disconnect. Stop the local VPN to use another VPN app.</string>
     <string name="dns_protection_active">Local VPN · Direct traffic</string>
+    <string name="dns_protection_handoff_timeout">Android took too long to switch the VPN address and DNS server.</string>
     <string name="dns_protection_blocking">Local VPN · Traffic blocked while retrying</string>
     <string name="dns_protection_stop">Stop local VPN</string>
     <string name="dns_protection_stop_tap">Tap to stop the local VPN</string>

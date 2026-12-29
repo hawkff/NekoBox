@@ -5,6 +5,7 @@
     <string name="dns_protection_confirm">中斷伺服器連線後，NekoBox 會透過完整本機通道過濾 DNS 並套用防火牆規則。這不會開啟 Android 的「一律開啟 VPN」。</string>
     <string name="dns_protection_running_hint">此開關會在下次中斷伺服器連線時生效。若要使用其他 VPN 應用程式，請停止本機 VPN。</string>
     <string name="dns_protection_active">本機 VPN · 流量直連</string>
+    <string name="dns_protection_handoff_timeout">Android 切換 VPN 位址和 DNS 伺服器逾時。</string>
     <string name="dns_protection_blocking">本機 VPN · 等待重試，已封鎖流量</string>
     <string name="dns_protection_stop">停止本機 VPN</string>
     <string name="dns_protection_stop_tap">輕觸即可停止本機 VPN</string>

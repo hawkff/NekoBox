@@ -160,6 +160,10 @@ class DnsSessionTest {
             data.state = BaseService.State.Stopping
             data.resumeTarget = 1L
             data.stopGate.onStopRequested(restart = true, hold = true, alreadyStopping = false)
+            DnsSettings.protectingLocally = true
+            data.receiver.onReceive(app, Intent(ACTION_STOP_PROTECTION))
+            assertTrue(data.stopGate.pendingRestart)
+            assertTrue(data.stopGate.holdTun)
             fun pick(id: Long) = data.receiver.onReceive(app, Intent(ACTION_RESUME_PROFILE).putExtra(Action.EXTRA_PROFILE_ID, id))
             pick(2L)
             assertEquals(2L, data.resumeTarget)
@@ -172,6 +176,7 @@ class DnsSessionTest {
             pick(4L)
             assertEquals(3L, data.resumeTarget)
         } finally {
+            DnsSettings.protectingLocally = false
             data.restarting = false
             controller.destroy()
         }
@@ -228,6 +233,26 @@ class DnsSessionTest {
         assertEquals(DnsMode.PROFILE, DnsSettings.mode)
         NekoBox.toggleService()
         assertEquals(ACTION_DISCONNECT_SERVER, shadowOf(app).broadcastIntents.last().action)
+    }
+
+    @Test
+    fun resumeVerificationSurvivesAStopForRetryButNotAnExplicitStop() {
+        val controller = Robolectric.buildService(VpnService::class.java).create()
+        val data = controller.get().data
+        try {
+            data.restarting = true
+            data.finishVpnStop(DnsMode.PROFILE)
+            assertTrue(data.awaitingVpnHandoff)
+            // A timeout with the tunnel held retries without a new target.
+            data.finishVpnStop(null)
+            assertTrue(data.awaitingVpnHandoff)
+            data.restarting = false
+            data.finishVpnStop(null)
+            assertFalse(data.awaitingVpnHandoff)
+        } finally {
+            data.restarting = false
+            controller.destroy()
+        }
     }
 
     @Test
