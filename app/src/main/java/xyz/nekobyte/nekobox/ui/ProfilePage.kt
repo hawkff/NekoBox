@@ -49,8 +49,13 @@ private const val ALL_KEY = " all"
 /** The profile a row shows: a Recent row's, or the row's own. */
 internal fun profileOf(rowKey: Long) = if (rowKey >= RECENT_ROW) rowKey - RECENT_ROW else rowKey
 
-// A row scrolls to the top of the list; the first of a section takes its header along.
-private fun withHeader(rows: List<PageRow>, index: Int) = if (index > 0 && rows[index - 1] is HeaderRow) index - 1 else index
+// Take the header along with the first card, including Countries above its first child.
+private fun withHeader(rows: List<PageRow>, index: Int): Int {
+    val header = rows.getOrNull(index - 1) as? HeaderRow ?: return index
+    if (!header.tree && header.sectionKey != (rows[index] as? ProfileRow)?.sectionKey) return index
+    val parent = rows.getOrNull(index - 2) as? HeaderRow
+    return if (!header.tree && header.level > 0 && parent?.sectionKey == ProfileSections.COUNTRIES) index - 2 else index - 1
+}
 
 /** What a page of profiles asks of the screen it is on: Home, the Proxies screen or a picker. */
 interface PageHost {
@@ -78,9 +83,8 @@ sealed interface PageRow {
 }
 
 /**
- * A header in the list: a section of profiles whose names differ by a number, or a country ([level] 0) or city (1) of
- * Mullvad's list ([tree]), which also says how many of its proxies [answered] a check (-1 before one) and the [best]
- * latency, and whether it [holdsSelected] the selected proxy.
+ * A list header. Nested exit countries and Mullvad cities have [level] 1. Mullvad's list ([tree])
+ * also reports how many proxies [answered] a check (-1 before one) and the [best] latency.
  */
 @Immutable
 data class HeaderRow(
@@ -186,6 +190,10 @@ internal class ProfilePage(
     private var nextHeaderId = SECTION_ID_BASE
     private val places = HashMap<String, MullvadRelays.Place?>()
 
+    // Folding, picking and updating traffic need not parse every name again.
+    private var sectionNames = emptyList<String>()
+    private var sections = emptyList<ProfileSections.Section>()
+
     // Mullvad's list sorted into its tree, and the ids, names and checks it was sorted from.
     private var tree: RelayTree.Tree? = null
     private var treeKey = emptyList<Any>()
@@ -222,6 +230,9 @@ internal class ProfilePage(
     }
 
     private fun foldKey(sectionKey: String) = "${group.id}\t${sectionKey.replace('\n', ' ')}"
+
+    // Keep country markers outside the space of trimmed profile names, including "+ country:de".
+    private fun openFoldKey(key: String) = foldKey(if (key.startsWith(ProfileSections.COUNTRY_PREFIX)) "$key+" else "+$key")
 
     /** Brings [profileId] into view, opening its section; after the load when it has not loaded yet. */
     fun scrollToProfile(profileId: Long) {
@@ -305,35 +316,13 @@ internal class ProfilePage(
         // Until the first full read there is nothing whole to show.
         if (!loaded) return
         val tree = showsTree()
-        val sections = if (!tree && showsSections()) ProfileSections.of(masterIds.map { masterProfiles.getValue(it).displayName() }) else emptyList()
         val headers = HashMap<Long, HeaderRow>()
         val sectionOf = HashMap<Long, String>()
         val labels = HashMap<Long, String>()
-        val ids: List<Long> = when {
+        val ids = when {
             tree -> treeIds(headers, labels)
-
-            sections.isEmpty() -> masterIds.toList()
-
-            else -> {
-                val folds = DataStore.foldedSections
-                buildList {
-                    for (section in sections) {
-                        val headerId = headerId(section.key)
-                        val members = section.members.map(masterIds::get)
-                        var folded = foldKey(section.key) in folds
-                        // A jump to a profile opens its section, also when the jump came before the list loaded.
-                        if (folded && pendingScrollId in members) {
-                            DataStore.updateFoldedSections { it - foldKey(section.key) }
-                            folded = false
-                        }
-                        members.forEach { sectionOf[it] = section.key }
-                        val title = section.title ?: app.getString(if (section.allFlags) R.string.profile_section_countries else R.string.profile_section_other)
-                        headers[headerId] = HeaderRow(headerId, section.key, title, members.size, folded)
-                        add(headerId)
-                        if (!folded) addAll(members)
-                    }
-                }
-            }
+            showsSections() -> sectionIds(headers, sectionOf)
+            else -> masterIds.toList()
         }
         val listed = withRecent(ids, tree, headers, sectionOf, labels)
         val draggable = canDrag()
@@ -347,6 +336,7 @@ internal class ProfilePage(
                 cells.associate { listed[it] to 0 },
                 2,
                 cells,
+                sections = sectionOf,
                 hasCountryRow = { key -> masterProfiles[profileOf(key)]?.let { rowCountry(it) != null } == true },
             ) { key -> masterProfiles[profileOf(key)]?.let(::hasMiddleRow) == true }
         } else {
@@ -365,6 +355,77 @@ internal class ProfilePage(
             pendingScrollId = 0L
             scrollRequest = ScrollRequest(withHeader(built, target), animate = true)
         }
+    }
+
+    private fun sectionFolds(): Set<String> {
+        val folds = DataStore.foldedSections
+        val old = foldKey(ProfileSections.REST)
+        if (old !in folds) return folds
+        val key = ProfileSections.legacyFold(sectionNames, sections) ?: return folds
+        DataStore.updateFoldedSections { if (old in it) it - old + foldKey(key) else it }
+        return DataStore.foldedSections
+    }
+
+    private fun sectionIds(headers: MutableMap<Long, HeaderRow>, sectionOf: MutableMap<Long, String>): List<Long> {
+        val names = masterIds.map { masterProfiles.getValue(it).displayName() }
+        if (names != sectionNames) {
+            sections = ProfileSections.of(names)
+            sectionNames = names
+        }
+        if (sections.isEmpty()) return masterIds.toList()
+        val folds = sectionFolds()
+        val jump = if (pendingScrollId == 0L) -1 else masterIds.indexOf(pendingScrollId)
+        val selected = host.selectedItemId ?: host.selectedProfile()
+        return buildList {
+            fun profiles(indexes: List<Int>, key: String) {
+                for (index in indexes) {
+                    val id = masterIds[index]
+                    sectionOf[id] = key
+                    add(id)
+                }
+            }
+            for (section in sections) {
+                val key = section.key
+                val id = headerId(key)
+                val title = section.title ?: app.getString(if (section.allFlags) R.string.profile_section_countries else R.string.profile_section_other)
+                var folded = foldKey(key) in folds
+                if (folded && jump in section.members) {
+                    DataStore.updateFoldedSections { it - foldKey(key) }
+                    folded = false
+                }
+                headers[id] = HeaderRow(id, key, title, section.members.size, folded)
+                add(id)
+                if (folded) continue
+                if (!section.allFlags) {
+                    profiles(section.members, key)
+                    continue
+                }
+                for ((code, exits) in section.countries) {
+                    if (exits.size == 1) {
+                        profiles(exits, key)
+                        continue
+                    }
+                    val country = ProfileSections.COUNTRY_PREFIX + code
+                    val holds = exits.any { masterIds[it] == selected }
+                    var open = isOpen(country, holds, folds)
+                    if (!open && jump in exits) {
+                        DataStore.updateFoldedSections { it - foldKey(country) + openFoldKey(country) }
+                        open = true
+                    }
+                    val child = headerId(country)
+                    val label = ProfileWords.countryLabel(code)
+                    headers[child] = HeaderRow(child, country, label, exits.size, !open, level = 1, spoken = label.substringAfter(' '), holdsSelected = holds)
+                    add(child)
+                    if (open) profiles(exits, country)
+                }
+            }
+        }
+    }
+
+    private fun isOpen(key: String, byDefault: Boolean, folds: Set<String>) = when {
+        openFoldKey(key) in folds -> true
+        foldKey(key) in folds -> false
+        else -> byDefault
     }
 
     /** [ids] after the list's Recent fold, when it has one: its header, then its rows unless folded. */
@@ -421,7 +482,7 @@ internal class ProfilePage(
         // A jump to a proxy opens its country and city for good, or Other for one added by hand.
         masterProfiles[pendingScrollId]?.let { target ->
             val opened = placeOf(target)?.let { listOf(it.country, "${it.country}-${it.city}") } ?: listOf(RelayTree.REST)
-            DataStore.updateFoldedSections { folds -> folds - opened.map(::foldKey).toSet() + opened.map { foldKey("+$it") } }
+            DataStore.updateFoldedSections { folds -> folds - opened.map(::foldKey).toSet() + opened.map(::openFoldKey) }
         }
         val folds = DataStore.foldedSections
         val selected = masterIds.firstOrNull { it == host.selectedProfile() } ?: 0L
@@ -446,13 +507,7 @@ internal class ProfilePage(
                 treeKey = key
             }
         }
-        val entries = RelayTree.show(sorted) { key, byDefault ->
-            when {
-                foldKey("+$key") in folds -> true
-                foldKey(key) in folds -> false
-                else -> byDefault
-            }
-        }
+        val entries = RelayTree.show(sorted) { key, byDefault -> isOpen(key, byDefault, folds) }
         return entries.map { entry ->
             when (entry) {
                 is RelayTree.Header -> headerId(entry.key).also { id ->
@@ -471,9 +526,9 @@ internal class ProfilePage(
     fun toggleSection(header: HeaderRow) {
         val key = foldKey(header.sectionKey)
         DataStore.updateFoldedSections { folds ->
-            if (header.tree) {
-                // A header of the tree keeps the user's choice either way, as its default differs.
-                val opened = foldKey("+${header.sectionKey}")
+            if (header.tree || header.level > 0) {
+                // A country containing the selection opens by default. Keep explicit choices either way.
+                val opened = openFoldKey(header.sectionKey)
                 folds - key - opened + if (header.folded) opened else key
             } else if (key in folds) {
                 folds - key

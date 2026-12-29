@@ -126,6 +126,16 @@ class ProfileListStateTest {
     }
 
     @Test
+    fun anOddLastExitDoesNotShareItsGridRowWithTheNextCountry() {
+        val ids = listOf(-100L, -101L, 1L, 2L, 3L, 4L, 5L)
+        val sections = mapOf(1L to "de", 2L to "de", 3L to "de", 4L to "", 5L to "")
+        val starts = runStarts(ids, sections)
+        assertEquals(2..3, profileRowRange(ids, 3, 2, starts))
+        assertEquals(4..4, profileRowRange(ids, 4, 2, starts))
+        assertEquals(5..6, profileRowRange(ids, 5, 2, starts))
+    }
+
+    @Test
     fun countryRow_isKeptOnlyBesideACardThatShowsOne() {
         // 1 and 2 share a row where only 2 has a country; 3 and 4 share one where neither has.
         val countries = setOf(2L)

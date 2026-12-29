@@ -64,6 +64,7 @@ class ProxiesScreenDeviceTest {
     private var savedFavorites: String? = null
     private var savedPicks: String? = null
     private var savedRecentsOn = true
+    private var savedSections: Boolean? = null
     private val savedLayouts = HashMap<String, String?>()
 
     @Before
@@ -80,6 +81,7 @@ class ProxiesScreenDeviceTest {
         savedFavorites = DataStore.configurationStore.getString(Key.FAVORITE_PROFILES)
         savedPicks = DataStore.configurationStore.getString(Key.RECENT_PICKS)
         savedRecentsOn = DataStore.recentsOn
+        savedSections = DataStore.configurationStore.getBoolean(Key.PROFILE_SECTIONS)
         groups += group(serversName, GroupType.BASIC, "192.0.2.10")
         groups += group(listName, GroupType.PROXIES, "198.51.100.7", "198.51.100.8")
         // A checked proxy shows the address it leaves from.
@@ -116,9 +118,11 @@ class ProxiesScreenDeviceTest {
         DataStore.configurationStore.putString(Key.FOLDED_SECTIONS, savedFolds.orEmpty())
         DataStore.selectedProxy = savedSelected
         DataStore.recentsOn = savedRecentsOn
+        DataStore.configurationStore.putBoolean(Key.PROFILE_SECTIONS, savedSections)
         DataStore.configurationStore.putString(Key.FAVORITE_PROFILES, savedFavorites.orEmpty())
         DataStore.configurationStore.putString(Key.RECENT_PICKS, savedPicks.orEmpty())
         for ((key, value) in savedLayouts) if (value == null) DataStore.configurationStore.remove(key) else DataStore.configurationStore.putString(key, value)
+        runBlocking { DataStore.configurationStore.awaitWrites() }
     }
 
     /**
@@ -219,6 +223,84 @@ class ProxiesScreenDeviceTest {
     private fun card(name: String) = hasTestTag(PROFILE_ROW) and hasText(name)
 
     private fun header(title: String) = hasTestTag(PROFILE_SECTION) and hasContentDescription("$title, ", substring = true)
+
+    @Test
+    fun homeNestsMultipleExitsAndAJumpOpensBothFolds() {
+        val list = group("Country exits", GroupType.BASIC)
+        groups += list
+        val bypassTitle = "🇩🇪 | Bypass"
+        val bypass = (1..3).map { "$bypassTitle № $it" }
+        val exits = listOf("🇩🇪 Berlin 1", "🇯🇵 Tokyo", "🇩🇪 Berlin 2", "🇩🇪 Berlin 3") + bypass + "Office"
+        val ids = exits.mapIndexed { index, label ->
+            ProfileDatabase.proxyDao.addProxy(
+                ProxyEntity(groupId = list, userOrder = index.toLong()).putBean(
+                    SOCKSBean().applyDefaultValues().apply {
+                        name = label
+                        serverAddress = "192.0.2.${index + 1}"
+                        serverPort = 1080
+                    },
+                ),
+            )
+        }
+        DataStore.groupLayoutMode = GroupLayout.TWO_COLUMNS
+        DataStore.selectedGroup = list
+        DataStore.selectedProxy = ids[1]
+        DataStore.recentsOn = false
+        DataStore.profileSections = true
+        val unrelated = "$list\t+ country:de"
+        DataStore.updateFoldedSections { it + "$list\t" + unrelated }
+        ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+            settle()
+            lateinit var home: ConfigurationFragment
+            scenario.onActivity {
+                home = it.currentScreen() as ConfigurationFragment
+                assertTrue(home.showGroup(list))
+            }
+            settle()
+            val countries = context.getString(R.string.profile_section_countries)
+            val germany = ProfileWords.countryLabel("de")
+            val child = header(germany.substringAfter(' '))
+            val other = context.getString(R.string.profile_section_other)
+            assertEquals(listOf(countries, germany, bypassTitle, other), titles(home))
+            assertEquals(listOf(4, 3, 3, 1), rows(home).filterIsInstance<HeaderRow>().map { it.count })
+            assertEquals(listOf(exits[1]) + bypass, names(home))
+            assertFalse("$list\t" in DataStore.foldedSections)
+            scenario.onActivity {
+                val page = home.currentPage()!!
+                page.scrollToProfile(ids[1])
+                assertEquals(page.indexOf(ids[1]), page.scrollRequest!!.index)
+            }
+            compose.onShownNode(hasTestTag(PROFILE_LIST)).performScrollToNode(child)
+            compose.onNode(child).performClick()
+            compose.waitForIdle()
+            val opened = listOf(exits[0], exits[2], exits[3], exits[1]) + bypass
+            assertEquals(opened, names(home))
+            val cards = rows(home).filterIsInstance<ProfileRow>()
+            assertEquals(cards.first().sectionKey, cards[2].sectionKey)
+            assertFalse(cards.first().sectionKey == cards[3].sectionKey)
+            fun top(name: String) = compose.onNode(card(name)).fetchSemanticsNode().boundsInWindow.top
+            assertTrue(top(exits[1]) > top(exits[3]))
+            compose.onNode(child).performClick()
+            compose.waitForIdle()
+            compose.onShownNode(hasTestTag(PROFILE_LIST)).performScrollToNode(header(countries))
+            compose.onNode(header(countries)).performClick()
+            compose.waitForIdle()
+            assertEquals(listOf(countries, bypassTitle, other), titles(home))
+            assertEquals(bypass, names(home))
+            scenario.onActivity { home.currentPage()!!.scrollToProfile(ids[2]) }
+            compose.waitForIdle()
+            assertEquals(opened, names(home))
+            assertTrue(unrelated in DataStore.foldedSections)
+            scenario.onActivity { home.currentPage()!!.rebuild() }
+            assertEquals(opened, names(home))
+            scenario.onActivity {
+                DataStore.profileSections = false
+                home.currentPage()!!.rebuild()
+            }
+            assertEquals(exits, names(home))
+            assertTrue(titles(home).isEmpty())
+        }
+    }
 
     /**
      * A pick leads its list under Recent, and stays in its place below too; a star brings Favorites to the Proxies

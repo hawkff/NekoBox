@@ -155,7 +155,12 @@ internal fun ProfileList(
             itemsIndexed(
                 rows,
                 key = { _, row -> row.key },
-                span = { _, row -> GridItemSpan(if (row is HeaderRow || (row as ProfileRow).line) maxLineSpan else 1) },
+                span = { index, row ->
+                    // An odd last exit must not share a row with a different country.
+                    val next = rows.getOrNull(index + 1)
+                    val unpaired = twoColumns && maxCurrentLineSpan == maxLineSpan && row is ProfileRow && next is ProfileRow && row.sectionKey != next.sectionKey
+                    GridItemSpan(if (row is HeaderRow || (row as ProfileRow).line || unpaired) maxLineSpan else 1)
+                },
                 contentType = { _, row -> if (row is HeaderRow) HEADER else CARD },
             ) { index, row ->
                 val arrival = remember { FOLD_FADE_IN.takeIf { filled } }
@@ -298,7 +303,7 @@ private fun SectionHeader(row: HeaderRow, proxies: Boolean, modifier: Modifier, 
     val state = stringResource(if (row.folded) R.string.group_collapsed else R.string.group_expanded)
     val label = stringResource(if (row.folded) R.string.section_expand else R.string.section_collapse)
     // A country or a city is a row of its own, not a heading over cards: list type, even padding, set in by level.
-    val padding = if (row.tree) {
+    val padding = if (row.tree || row.level > 0) {
         Modifier.padding(start = 12.dp + 16.dp * row.level, top = 12.dp, end = 12.dp, bottom = 12.dp)
     } else {
         Modifier.padding(start = 12.dp, top = 16.dp, end = 12.dp, bottom = 4.dp)
@@ -308,6 +313,7 @@ private fun SectionHeader(row: HeaderRow, proxies: Boolean, modifier: Modifier, 
             .clickable(onClickLabel = label, onClick = onToggle)
             .semantics(mergeDescendants = true) {
                 heading()
+                if (row.level > 0 && !row.tree) selected = row.holdsSelected
                 contentDescription = spoken
                 stateDescription = state
             }
@@ -315,9 +321,9 @@ private fun SectionHeader(row: HeaderRow, proxies: Boolean, modifier: Modifier, 
         verticalAlignment = Alignment.CenterVertically,
     ) {
         val style = when {
-            !row.tree -> MaterialTheme.typography.labelLarge
-            row.level == 0 -> MaterialTheme.typography.titleMedium
-            else -> MaterialTheme.typography.bodyLarge
+            row.level > 0 -> MaterialTheme.typography.bodyLarge
+            row.tree -> MaterialTheme.typography.titleMedium
+            else -> MaterialTheme.typography.labelLarge
         }
         Text(row.title, Modifier.weight(1f).clearAndSetSemantics {}, if (row.holdsSelected) colors.primary else Color.Unspecified, style = style)
         if (row.tree && row.answered > 0) {
@@ -362,8 +368,9 @@ private fun ProfileCard(
         StatusTone.AVAILABLE -> attrColor(R.attr.testAvailableColor)
         StatusTone.FAILED -> attrColor(R.attr.testFailColor)
     }
-    // A line sits under its city, or one level less deep under Recent.
+    // Keep both columns at full width. Single-column cards tuck under their country.
     val indent = when {
+        layout != GroupLayout.TWO_COLUMNS && row.sectionKey?.startsWith(ProfileSections.COUNTRY_PREFIX) == true -> 16.dp
         !row.line -> 0.dp
         row.recent -> 16.dp
         else -> 32.dp

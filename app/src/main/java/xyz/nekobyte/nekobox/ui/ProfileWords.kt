@@ -58,7 +58,11 @@ object ProfileWords {
     /** The country of [address] with its flag, in the device's language; null while it is unknown. */
     fun countryOf(address: String): String? {
         val code = ServerCountries.cached(address)?.takeIf { it.length == 2 } ?: return null
-        return countryNames.getOrPut(Locale.getDefault() to code) { flag(code) + " " + Locale.Builder().setRegion(code).build().displayCountry }
+        return countryLabel(code)
+    }
+
+    internal fun countryLabel(code: String) = countryNames.getOrPut(Locale.getDefault() to code) {
+        flag(code) + " " + Locale.Builder().setRegion(code).build().displayCountry
     }
 
     // Rows ask on every bind; a country's name is looked up once per language.
