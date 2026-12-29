@@ -231,6 +231,9 @@ internal class ProfilePage(
 
     private fun foldKey(sectionKey: String) = "${group.id}\t${sectionKey.replace('\n', ' ')}"
 
+    // Keep country markers outside the space of trimmed profile names, including "+ country:de".
+    private fun openFoldKey(key: String) = foldKey(if (key.startsWith(ProfileSections.COUNTRY_PREFIX)) "$key+" else "+$key")
+
     /** Brings [profileId] into view, opening its section; after the load when it has not loaded yet. */
     fun scrollToProfile(profileId: Long) {
         val index = rows.indexOfFirst { it is ProfileRow && it.id == profileId }
@@ -358,10 +361,8 @@ internal class ProfilePage(
         val folds = DataStore.foldedSections
         val old = foldKey(ProfileSections.REST)
         if (old !in folds) return folds
-        // An unflagged remainder made the old heading Other, even if it also held countries.
-        val section = sections.firstOrNull { it.key == ProfileSections.OTHER }
-            ?: sections.firstOrNull { it.allFlags } ?: return folds
-        DataStore.updateFoldedSections { if (old in it) it - old + foldKey(section.key) else it }
+        val key = ProfileSections.legacyFold(sectionNames, sections) ?: return folds
+        DataStore.updateFoldedSections { if (old in it) it - old + foldKey(key) else it }
         return DataStore.foldedSections
     }
 
@@ -408,7 +409,7 @@ internal class ProfilePage(
                     val holds = exits.any { masterIds[it] == selected }
                     var open = isOpen(country, holds, folds)
                     if (!open && jump in exits) {
-                        DataStore.updateFoldedSections { it - foldKey(country) + foldKey("+$country") }
+                        DataStore.updateFoldedSections { it - foldKey(country) + openFoldKey(country) }
                         open = true
                     }
                     val child = headerId(country)
@@ -422,7 +423,7 @@ internal class ProfilePage(
     }
 
     private fun isOpen(key: String, byDefault: Boolean, folds: Set<String>) = when {
-        foldKey("+$key") in folds -> true
+        openFoldKey(key) in folds -> true
         foldKey(key) in folds -> false
         else -> byDefault
     }
@@ -481,7 +482,7 @@ internal class ProfilePage(
         // A jump to a proxy opens its country and city for good, or Other for one added by hand.
         masterProfiles[pendingScrollId]?.let { target ->
             val opened = placeOf(target)?.let { listOf(it.country, "${it.country}-${it.city}") } ?: listOf(RelayTree.REST)
-            DataStore.updateFoldedSections { folds -> folds - opened.map(::foldKey).toSet() + opened.map { foldKey("+$it") } }
+            DataStore.updateFoldedSections { folds -> folds - opened.map(::foldKey).toSet() + opened.map(::openFoldKey) }
         }
         val folds = DataStore.foldedSections
         val selected = masterIds.firstOrNull { it == host.selectedProfile() } ?: 0L
@@ -527,7 +528,7 @@ internal class ProfilePage(
         DataStore.updateFoldedSections { folds ->
             if (header.tree || header.level > 0) {
                 // A country containing the selection opens by default. Keep explicit choices either way.
-                val opened = foldKey("+${header.sectionKey}")
+                val opened = openFoldKey(header.sectionKey)
                 folds - key - opened + if (header.folded) opened else key
             } else if (key in folds) {
                 folds - key

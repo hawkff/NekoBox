@@ -24,17 +24,25 @@ internal object ProfileSections {
 
     private val SPACE = Regex("\\s+")
 
+    private fun leadingFlag(name: String) = ProfileWords.nameFlag(name.trimStart().take(4))
+
+    // A lone flagged Bypass entry now goes in Other, but it used to count as a country.
+    fun legacyFold(names: List<String>, sections: List<Section>): String? {
+        val other = sections.firstOrNull { it.key == OTHER }
+        if (other != null && other.members.any { leadingFlag(names[it]) == null }) return OTHER
+        return sections.firstOrNull { it.allFlags }?.key ?: other?.key
+    }
+
     /** The sections in the order their first profiles appear, or none when the names share nothing. */
     fun of(names: List<String>): List<Section> {
         val countries = linkedMapOf<String, MutableList<Int>>()
         val stems = names.mapIndexed { index, name ->
-            val text = name.trimStart()
-            val flag = ProfileWords.nameFlag(text.take(4))
-            if (flag != null && !BYPASS.containsMatchIn(text.drop(4))) {
+            val flag = leadingFlag(name)
+            if (flag != null && !BYPASS.containsMatchIn(name.trimStart().drop(4))) {
                 countries.getOrPut(flag) { mutableListOf() } += index
                 null
             } else {
-                stem(text)
+                stem(name)
             }
         }
         val nested = countries.values.any { it.size > 1 }

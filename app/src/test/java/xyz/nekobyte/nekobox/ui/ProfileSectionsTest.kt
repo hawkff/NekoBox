@@ -83,8 +83,17 @@ class ProfileSectionsTest {
         val names = listOf("Pool 1", "Pool 2", "Pool 3", "Office", "🇩🇪 Berlin")
         val other = ProfileSections.of(names).last()
         val split = ProfileSections.of(names + "🇩🇪 Munich")
+        assertEquals(other.key, ProfileSections.legacyFold(names, ProfileSections.of(names)))
         assertEquals(other.key, split.single { 3 in it.members }.key)
         assertFalse(other.key == split.single { it.allFlags }.key)
+    }
+
+    @Test
+    fun aLoneFlaggedBypassDoesNotTakeTheOldCountriesFold() {
+        val names = listOf("Pool 1", "Pool 2", "Pool 3", "🇩🇪 Berlin", "🇩🇪 Munich", "🇸🇴 Bypass № 1")
+        val sections = ProfileSections.of(names)
+        assertEquals(ProfileSections.OTHER, sections.last().key)
+        assertEquals(ProfileSections.COUNTRIES, ProfileSections.legacyFold(names, sections))
     }
 
     @Test

@@ -247,7 +247,8 @@ class ProxiesScreenDeviceTest {
         DataStore.selectedProxy = ids[1]
         DataStore.recentsOn = false
         DataStore.profileSections = true
-        DataStore.updateFoldedSections { it + "$list\t" }
+        val unrelated = "$list\t+ country:de"
+        DataStore.updateFoldedSections { it + "$list\t" + unrelated }
         ActivityScenario.launch(MainActivity::class.java).use { scenario ->
             settle()
             lateinit var home: ConfigurationFragment
@@ -281,6 +282,7 @@ class ProxiesScreenDeviceTest {
             assertTrue(top(exits[1]) > top(exits[3]))
             compose.onNode(child).performClick()
             compose.waitForIdle()
+            compose.onShownNode(hasTestTag(PROFILE_LIST)).performScrollToNode(header(countries))
             compose.onNode(header(countries)).performClick()
             compose.waitForIdle()
             assertEquals(listOf(countries, bypassTitle, other), titles(home))
@@ -288,6 +290,7 @@ class ProxiesScreenDeviceTest {
             scenario.onActivity { home.currentPage()!!.scrollToProfile(ids[2]) }
             compose.waitForIdle()
             assertEquals(opened, names(home))
+            assertTrue(unrelated in DataStore.foldedSections)
             scenario.onActivity { home.currentPage()!!.rebuild() }
             assertEquals(opened, names(home))
             scenario.onActivity {
