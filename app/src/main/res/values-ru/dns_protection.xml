@@ -1,9 +1,16 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="dns_protection_keep">Оставлять DNS и брандмауэр включёнными после отключения</string>
-    <string name="dns_protection_hint">Когда вы отключаетесь от сервера, NekoBox переходит в режим локального туннеля для фильтрации DNS и применения правил брандмауэра.</string>
-    <string name="dns_protection_active">Локальная защита · Трафик напрямую</string>
-    <string name="dns_protection_stop">Остановить защиту</string>
+    <string name="dns_protection_keep">Оставлять DNS и брандмауэр включёнными после отключения от сервера</string>
+    <string name="dns_protection_hint">Для локальной фильтрации NekoBox продолжит занимать единственный VPN-слот Android. Трафик пойдёт напрямую, и сайты увидят ваш IP.</string>
+    <string name="dns_protection_confirm">При отключении от сервера NekoBox создаст локальный туннель для фильтрации DNS и применения правил брандмауэра. Это не включает функцию Android «Постоянная VPN».</string>
+    <string name="dns_protection_running_hint">Переключатель действует со следующего отключения. Чтобы использовать другое VPN-приложение, остановите локальный VPN.</string>
+    <string name="dns_protection_active">Локальный VPN · Трафик напрямую</string>
+    <string name="dns_protection_handoff_timeout">Android не успел сменить адрес VPN и DNS-сервер.</string>
+    <string name="dns_protection_blocking">Локальный VPN · До повторной попытки трафик заблокирован</string>
+    <string name="dns_protection_stop">Остановить локальный VPN</string>
+    <string name="dns_protection_stop_tap">Нажмите, чтобы остановить локальный VPN</string>
+    <string name="dns_protection_stop_hint">Фильтрация DNS и правила брандмауэра перестанут действовать. Настройка для следующего отключения от сервера не изменится.</string>
+    <string name="dns_protection_connect">Подключиться к серверу</string>
     <string name="dns_protection_disconnect">Отключиться от сервера</string>
     <string name="dns_protection_save_failed">Не удалось сохранить настройки локальной защиты. Повторите попытку.</string>
 </resources>

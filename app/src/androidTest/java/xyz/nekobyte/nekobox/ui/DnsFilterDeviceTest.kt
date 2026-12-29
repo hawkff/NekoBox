@@ -4,6 +4,12 @@ import android.Manifest
 import android.os.Build
 import android.os.ParcelFileDescriptor
 import android.os.SystemClock
+import androidx.compose.ui.test.assert
+import androidx.compose.ui.test.hasClickAction
+import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.junit4.v2.createEmptyComposeRule
+import androidx.compose.ui.test.performClick
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
@@ -15,6 +21,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Assume.assumeTrue
+import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import xyz.nekobyte.nekobox.Key
@@ -61,6 +68,9 @@ import javax.net.ssl.HttpsURLConnection
 /** Offline by default. Pass -e dnsOnline true on a disposable emulator to exercise DNS over HTTPS and direct traffic. */
 @RunWith(AndroidJUnit4::class)
 class DnsFilterDeviceTest {
+    @get:Rule
+    val compose = createEmptyComposeRule()
+
     private val instrumentation = InstrumentationRegistry.getInstrumentation()
     private val context = instrumentation.targetContext
     private val online = InstrumentationRegistry.getArguments().getString("dnsOnline") == "true"
@@ -266,6 +276,7 @@ class DnsFilterDeviceTest {
                 lateinit var binder: INekoBoxService
                 scenario.onActivity { binder = requireNotNull(it.connection.service) }
                 fun toggle() = scenario.onActivity { it.connectOrStop() }
+                assertTrue(binder.stoppedWithoutTunnel())
                 toggle()
                 await("filtered profile") { DataStore.serviceState.connected && binder.runningProfileId == profiles.first() }
                 await("VPN as the default network") { runBlocking { NetworkAutomation.ownVpnCarriesThisApp() } }
@@ -280,8 +291,11 @@ class DnsFilterDeviceTest {
                     assertEquals(DnsMode.PROFILE, DnsSettings.selectedMode)
                     assertFalse(Telemetry.tunnelUp())
                     assertTrue(runCatching { guarded.checkedNetwork() }.isFailure)
-                    assertBlocked(udp(StandaloneDnsConfig.SERVER4))
                     assertEquals(vpn, NekoBox.connectivity.activeNetwork)
+                    val link = checkNotNull(NekoBox.connectivity.getLinkProperties(vpn))
+                    assertTrue(link.linkAddresses.any { it.address.hostAddress == StandaloneDnsConfig.CLIENT4 })
+                    assertTrue(link.dnsServers.any { it.hostAddress == StandaloneDnsConfig.SERVER4 })
+                    assertBlocked(udp(StandaloneDnsConfig.SERVER4))
                 }
                 local()
                 assertEquals(profiles.first(), DataStore.selectedProxy)
@@ -299,8 +313,18 @@ class DnsFilterDeviceTest {
                 await("rebound to the local tunnel") { DataStore.serviceState.connected }
                 scenario.onActivity { binder = requireNotNull(it.connection.service) }
                 assertTrue(DnsSettings.protectingLocally)
+                scenario.onActivity { it.show(Destination.Dns) }
+                val picker = hasTestTag("dns_mode_picker")
+                compose.waitUntil(5_000) { compose.onAllNodes(picker).fetchSemanticsNodes().isNotEmpty() }
+                compose.onNode(picker).assert(hasText(context.getString(R.string.dns_mode_full)))
+                    .assert(hasText(context.getString(R.string.dns_service_direct))).assert(!hasClickAction())
+                compose.onNode(hasTestTag("dns_keep_protection")).assert(hasText(context.getString(R.string.dns_protection_running_hint)))
+                scenario.onActivity { it.show(Destination.Home) }
                 toggle()
                 await("same profile") { DataStore.serviceState.connected && !DnsSettings.protectingLocally && binder.runningProfileId == profiles.first() }
+                val resumed = checkNotNull(NekoBox.connectivity.getLinkProperties(vpn))
+                assertTrue(resumed.linkAddresses.any { it.address.hostAddress == VpnService.PRIVATE_VLAN4_CLIENT })
+                assertTrue(resumed.dnsServers.any { it.hostAddress == VpnService.PRIVATE_VLAN4_ROUTER })
                 assertBlocked(udp(VpnService.PRIVATE_VLAN4_ROUTER))
                 local()
                 DnsSettings.enabled = false
@@ -316,8 +340,13 @@ class DnsFilterDeviceTest {
                 await("late pick") { DataStore.serviceState.connected && binder.runningProfileId == profiles.first() }
                 local()
                 assertFalse(DnsSettings.enabled)
-                NekoBox.stopService()
+                val stop = hasTestTag(STATS) and hasClickAction()
+                compose.waitUntil(5_000) { compose.onAllNodes(stop).fetchSemanticsNodes().isNotEmpty() }
+                compose.onNode(stop).assert(hasText(context.getString(R.string.dns_protection_active))).performClick()
+                compose.onNode(hasText(context.getString(R.string.dns_protection_stop_hint))).assertExists()
+                compose.onNode(hasText(context.getString(R.string.stop)) and hasClickAction()).performClick()
                 await("explicit stop") { DataStore.serviceState == BaseService.State.Stopped && binder.stoppedWithoutTunnel() }
+                await("VPN slot released") { NekoBox.connectivity.getNetworkCapabilities(vpn) == null }
                 assertFalse(DnsSettings.protectingLocally)
                 assertTrue(DnsSettings.keepProtection)
             }

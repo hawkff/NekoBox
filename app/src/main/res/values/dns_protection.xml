@@ -1,9 +1,16 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="dns_protection_keep">Keep DNS and firewall on after disconnect</string>
-    <string name="dns_protection_hint">When you disconnect from a server, NekoBox switches to a full local tunnel for DNS filtering and firewall rules.</string>
-    <string name="dns_protection_active">Local protection · Direct traffic</string>
-    <string name="dns_protection_stop">Stop protection</string>
+    <string name="dns_protection_keep">Keep DNS and firewall on after server disconnect</string>
+    <string name="dns_protection_hint">NekoBox keeps Android’s VPN slot for local filtering. Traffic goes directly to the internet, so sites see your IP.</string>
+    <string name="dns_protection_confirm">When you disconnect from a server, NekoBox uses a full local tunnel for DNS and firewall rules. This does not turn on Android’s Always-on VPN.</string>
+    <string name="dns_protection_running_hint">This switch affects the next disconnect. Stop the local VPN to use another VPN app.</string>
+    <string name="dns_protection_active">Local VPN · Direct traffic</string>
+    <string name="dns_protection_handoff_timeout">Android took too long to switch the VPN address and DNS server.</string>
+    <string name="dns_protection_blocking">Local VPN · Traffic blocked while retrying</string>
+    <string name="dns_protection_stop">Stop local VPN</string>
+    <string name="dns_protection_stop_tap">Tap to stop the local VPN</string>
+    <string name="dns_protection_stop_hint">NekoBox will stop filtering DNS and applying firewall rules. This won’t change what happens the next time you disconnect from a server.</string>
+    <string name="dns_protection_connect">Connect to server</string>
     <string name="dns_protection_disconnect">Disconnect server</string>
     <string name="dns_protection_save_failed">Could not save local protection settings. Try again.</string>
 </resources>

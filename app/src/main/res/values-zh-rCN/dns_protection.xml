@@ -1,9 +1,16 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="dns_protection_keep">断开连接后保持 DNS 和防火墙开启</string>
-    <string name="dns_protection_hint">断开与服务器的连接后，NekoBox 会切换到完整本地隧道，过滤 DNS 请求并应用防火墙规则。</string>
-    <string name="dns_protection_active">本地保护 · 流量直连</string>
-    <string name="dns_protection_stop">停止保护</string>
+    <string name="dns_protection_keep">断开服务器后保持 DNS 和防火墙开启</string>
+    <string name="dns_protection_hint">NekoBox 会继续占用 Android 的 VPN 通道进行本地过滤。流量直连互联网，网站能看到您的 IP 地址。</string>
+    <string name="dns_protection_confirm">断开服务器后，NekoBox 会通过完整本地隧道过滤 DNS 并应用防火墙规则。此设置不会开启 Android 的“始终开启 VPN”。</string>
+    <string name="dns_protection_running_hint">此开关在下次断开服务器时生效。如需使用其他 VPN 应用，请停止本地 VPN。</string>
+    <string name="dns_protection_active">本地 VPN · 流量直连</string>
+    <string name="dns_protection_handoff_timeout">Android 切换 VPN 地址和 DNS 服务器超时。</string>
+    <string name="dns_protection_blocking">本地 VPN · 等待重试，已阻止流量</string>
+    <string name="dns_protection_stop">停止本地 VPN</string>
+    <string name="dns_protection_stop_tap">点按即可停止本地 VPN</string>
+    <string name="dns_protection_stop_hint">NekoBox 将停止过滤 DNS 和应用防火墙规则。下次断开服务器时的设置不会改变。</string>
+    <string name="dns_protection_connect">连接服务器</string>
     <string name="dns_protection_disconnect">断开与服务器的连接</string>
     <string name="dns_protection_save_failed">无法保存本地保护设置。请重试。</string>
 </resources>

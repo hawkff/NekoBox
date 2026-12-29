@@ -28,6 +28,7 @@ import xyz.nekobyte.nekobox.utils.DefaultNetworkListener
 import java.io.Closeable
 
 internal const val ACTION_DISCONNECT_SERVER = "xyz.nekobyte.nekobox.DISCONNECT_SERVER"
+internal const val ACTION_STOP_PROTECTION = "xyz.nekobyte.nekobox.STOP_PROTECTION"
 internal const val ACTION_RESUME_PROFILE = "xyz.nekobyte.nekobox.RESUME_PROFILE"
 internal const val EXTRA_DNS_MODE = "xyz.nekobyte.nekobox.EXTRA_DNS_MODE"
 internal const val EXTRA_DNS_RESTART = "xyz.nekobyte.nekobox.EXTRA_DNS_RESTART"
@@ -40,7 +41,7 @@ internal fun Intent?.requestedDnsMode(): DnsMode? {
 
 internal fun DnsMode.blockingTitle() = when (this) {
     DnsMode.DNS_ONLY -> app.getString(R.string.dns_service_blocking)
-    DnsMode.FULL_LOCAL -> "${app.getString(R.string.kill_switch_blocking)} · ${localTitle()}"
+    DnsMode.FULL_LOCAL -> app.getString(R.string.dns_protection_blocking)
     DnsMode.PROFILE -> app.getString(R.string.kill_switch_blocking)
 }
 

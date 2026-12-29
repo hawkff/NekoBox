@@ -1,9 +1,16 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="dns_protection_keep">中斷連線後保持 DNS 和防火牆開啟</string>
-    <string name="dns_protection_hint">中斷與伺服器的連線後，NekoBox 會切換至完整本機通道，過濾 DNS 查詢並套用防火牆規則。</string>
-    <string name="dns_protection_active">本機保護 · 流量直連</string>
-    <string name="dns_protection_stop">停止保護</string>
+    <string name="dns_protection_keep">中斷伺服器連線後保持 DNS 和防火牆開啟</string>
+    <string name="dns_protection_hint">NekoBox 會繼續使用 Android 的 VPN 通道進行本機過濾。流量直接連上網際網路，網站能看到您的 IP 位址。</string>
+    <string name="dns_protection_confirm">中斷伺服器連線後，NekoBox 會透過完整本機通道過濾 DNS 並套用防火牆規則。這不會開啟 Android 的「一律開啟 VPN」。</string>
+    <string name="dns_protection_running_hint">此開關會在下次中斷伺服器連線時生效。若要使用其他 VPN 應用程式，請停止本機 VPN。</string>
+    <string name="dns_protection_active">本機 VPN · 流量直連</string>
+    <string name="dns_protection_handoff_timeout">Android 切換 VPN 位址和 DNS 伺服器逾時。</string>
+    <string name="dns_protection_blocking">本機 VPN · 等待重試，已封鎖流量</string>
+    <string name="dns_protection_stop">停止本機 VPN</string>
+    <string name="dns_protection_stop_tap">輕觸即可停止本機 VPN</string>
+    <string name="dns_protection_stop_hint">NekoBox 將停止過濾 DNS 和套用防火牆規則。下次中斷伺服器連線時的設定不會改變。</string>
+    <string name="dns_protection_connect">連線至伺服器</string>
     <string name="dns_protection_disconnect">中斷與伺服器的連線</string>
     <string name="dns_protection_save_failed">無法儲存本機保護設定。請重試。</string>
 </resources>

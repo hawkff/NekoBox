@@ -78,6 +78,7 @@ import com.google.android.material.elevation.ElevationOverlayProvider
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import xyz.nekobyte.nekobox.Key
+import xyz.nekobyte.nekobox.NekoBox
 import xyz.nekobyte.nekobox.R
 import xyz.nekobyte.nekobox.bg.BaseService
 import xyz.nekobyte.nekobox.bg.localTitle
@@ -90,6 +91,7 @@ import xyz.nekobyte.nekobox.ktx.onMainDispatcher
 import xyz.nekobyte.nekobox.ktx.readableMessage
 import xyz.nekobyte.nekobox.ktx.resolveStyle
 import xyz.nekobyte.nekobox.ktx.runOnDefaultDispatcher
+import xyz.nekobyte.nekobox.ui.compose.ConfirmDialog
 import xyz.nekobyte.nekobox.ui.compose.GlassExport
 import xyz.nekobyte.nekobox.ui.compose.GlassHost
 import xyz.nekobyte.nekobox.ui.compose.glassBand
@@ -347,24 +349,36 @@ internal fun shownDockTop(bottom: Float, statsTop: Float, statsSlide: Float, orb
 
 @Composable
 private fun StatsBar(room: BottomRoomState, glass: GlassHost?, export: GlassExport?, nav: Dp, cradle: () -> Float, modifier: Modifier) {
-    val mode by DnsSettings.modes.collectAsState(DnsSettings.mode)
-    val connected = room.state.connected && mode == DnsMode.PROFILE
+    val mode by remember { DataStore.configurationStore.flow(DnsSettings.MODE) { DnsSettings.selectedMode } }.collectAsState(DnsSettings.selectedMode)
+    val protecting by DnsSettings.protectionState.collectAsState()
+    val localVpn = room.state.connected && protecting
     val inset = CAPSULE_INSET
-    val check = stringResource(R.string.connection_check)
     val interaction = remember { MutableInteractionSource() }
-    // The whole bar takes the touch, as the View bar did: connected, a tap checks the connection; otherwise it does nothing.
     val tap = when {
         room.statsHidden -> Modifier.clearAndSetSemantics {}
-        connected -> Modifier.clickable(interaction, indication = null, onClickLabel = check) { room.testConnection() }
+
+        localVpn -> {
+            var confirm by remember { mutableStateOf(false) }
+            val stop = stringResource(R.string.dns_protection_stop)
+            if (confirm) {
+                ConfirmDialog(stop, stringResource(R.string.dns_protection_stop_hint), stringResource(R.string.stop), { confirm = false }) {
+                    NekoBox.stopLocalProtection()
+                }
+            }
+            Modifier.clickable(interaction, indication = null, onClickLabel = stop) { confirm = true }
+        }
+
+        room.state.connected && mode == DnsMode.PROFILE -> Modifier.clickable(interaction, indication = null, onClickLabel = stringResource(R.string.connection_check)) { room.testConnection() }
+
         else -> Modifier
     }
     Tooltip(room.status.text, modifier, enabled = !room.statsHidden) {
-        StatsBarContent(room, glass, export, nav, cradle, inset, Modifier.fillMaxWidth().then(tap).testTag(STATS))
+        StatsBarContent(room, glass, export, nav, cradle, inset, localVpn, Modifier.fillMaxWidth().then(tap).testTag(STATS))
     }
 }
 
 @Composable
-private fun StatsBarContent(room: BottomRoomState, glass: GlassHost?, export: GlassExport?, nav: Dp, cradle: () -> Float, inset: Dp, modifier: Modifier) {
+private fun StatsBarContent(room: BottomRoomState, glass: GlassHost?, export: GlassExport?, nav: Dp, cradle: () -> Float, inset: Dp, localVpn: Boolean, modifier: Modifier) {
     val context = LocalContext.current
     Box(modifier) {
         if (glass != null) {
@@ -377,11 +391,14 @@ private fun StatsBarContent(room: BottomRoomState, glass: GlassHost?, export: Gl
         }
         // With glass the words keep clear of the capsule's round ends.
         val side = BAR_PADDING + if (glass != null) inset * 2 else 0.dp
-        Column(Modifier.padding(bottom = nav).heightIn(min = BAR_HEIGHT).padding(start = side, end = side, top = 16.dp, bottom = 16.dp)) {
+        val top = if (localVpn) ORB_SIZE - RISE + CRADLE_MARGIN else 16.dp
+        Column(Modifier.padding(bottom = nav).heightIn(min = BAR_HEIGHT).padding(start = side, end = side, top = top, bottom = 16.dp)) {
             val speed = remember(context) { Color(context.getColorAttr(R.attr.speedTextColor)) }
             val line = TextStyle(fontSize = 14.sp, color = speed, platformStyle = PlatformTextStyle(includeFontPadding = true))
-            Text(room.tx, Modifier.semantics { contentDescription = room.txDescription }, style = line, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            Text(room.rx, Modifier.semantics { contentDescription = room.rxDescription }, style = line, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            if (!localVpn) {
+                Text(room.tx, Modifier.semantics { contentDescription = room.txDescription }, style = line, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(room.rx, Modifier.semantics { contentDescription = room.rxDescription }, style = line, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
             // A new status, such as a test result, fades in; the words are right from the first frame.
             val fade = remember { Animatable(1f) }
             val words = room.status.text
@@ -396,9 +413,10 @@ private fun StatsBarContent(room: BottomRoomState, glass: GlassHost?, export: Gl
                 room.status,
                 Modifier.graphicsLayer { alpha = fade.value }.semantics { liveRegion = LiveRegionMode.Polite },
                 style = TextStyle(fontSize = 16.sp, platformStyle = PlatformTextStyle(includeFontPadding = true)),
-                maxLines = 1,
+                maxLines = if (localVpn) 2 else 1,
                 overflow = TextOverflow.Ellipsis,
             )
+            if (localVpn) Text(stringResource(R.string.dns_protection_stop_tap), style = line)
         }
     }
 }
@@ -413,7 +431,8 @@ private fun Orb(room: BottomRoomState, glass: GlassHost?, over: GlassExport?, sc
     val keepProtection by remember { DataStore.configurationStore.flow(DnsSettings.KEEP_PROTECTION) { DnsSettings.keepProtection } }.collectAsState(DnsSettings.keepProtection)
     val enabled = state.canStop || (state == BaseService.State.Stopped && !protectingLocally)
     val actionLabel = when {
-        !state.canStop || protectingLocally -> R.string.connect
+        protectingLocally -> R.string.dns_protection_connect
+        !state.canStop -> R.string.connect
         keepProtection && !DnsSettings.local && DataStore.serviceMode == Key.MODE_VPN -> R.string.dns_protection_disconnect
         else -> R.string.stop
     }
