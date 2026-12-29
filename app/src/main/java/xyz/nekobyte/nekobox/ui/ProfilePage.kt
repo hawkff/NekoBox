@@ -52,8 +52,9 @@ internal fun profileOf(rowKey: Long) = if (rowKey >= RECENT_ROW) rowKey - RECENT
 // Take the header along with the first card, including Countries above its first child.
 private fun withHeader(rows: List<PageRow>, index: Int): Int {
     val header = rows.getOrNull(index - 1) as? HeaderRow ?: return index
+    if (!header.tree && header.sectionKey != (rows[index] as? ProfileRow)?.sectionKey) return index
     val parent = rows.getOrNull(index - 2) as? HeaderRow
-    return if (!header.tree && header.level > 0 && parent?.sectionKey == ProfileSections.REST) index - 2 else index - 1
+    return if (!header.tree && header.level > 0 && parent?.sectionKey == ProfileSections.COUNTRIES) index - 2 else index - 1
 }
 
 /** What a page of profiles asks of the screen it is on: Home, the Proxies screen or a picker. */
@@ -353,6 +354,17 @@ internal class ProfilePage(
         }
     }
 
+    private fun sectionFolds(): Set<String> {
+        val folds = DataStore.foldedSections
+        val old = foldKey(ProfileSections.REST)
+        if (old !in folds) return folds
+        // An unflagged remainder made the old heading Other, even if it also held countries.
+        val section = sections.firstOrNull { it.key == ProfileSections.OTHER }
+            ?: sections.firstOrNull { it.allFlags } ?: return folds
+        DataStore.updateFoldedSections { if (old in it) it - old + foldKey(section.key) else it }
+        return DataStore.foldedSections
+    }
+
     private fun sectionIds(headers: MutableMap<Long, HeaderRow>, sectionOf: MutableMap<Long, String>): List<Long> {
         val names = masterIds.map { masterProfiles.getValue(it).displayName() }
         if (names != sectionNames) {
@@ -360,7 +372,7 @@ internal class ProfilePage(
             sectionNames = names
         }
         if (sections.isEmpty()) return masterIds.toList()
-        val folds = DataStore.foldedSections
+        val folds = sectionFolds()
         val jump = if (pendingScrollId == 0L) -1 else masterIds.indexOf(pendingScrollId)
         val selected = host.selectedItemId ?: host.selectedProfile()
         return buildList {

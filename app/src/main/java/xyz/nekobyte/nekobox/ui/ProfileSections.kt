@@ -7,12 +7,13 @@ internal object ProfileSections {
         val allFlags get() = countries.isNotEmpty()
     }
 
-    // Keep the existing Countries fold when exits acquire their own headers.
+    // Older lists shared one key for Countries and Other.
     const val REST = ""
 
     // Trimmed profile names cannot collide with these keys.
+    const val COUNTRIES = " countries"
     const val COUNTRY_PREFIX = " country:"
-    private const val OTHER = " other"
+    const val OTHER = " other"
     private const val MIN_SIZE = 3
 
     // Some subscriptions use a flag as a badge for a numbered bypass pool.
@@ -52,7 +53,7 @@ internal object ProfileSections {
         if (!nested && members.size < 2) return emptyList()
         return members.map { (key, indexes) ->
             when {
-                key == REST && indexes.all { stems[it] == null } -> Section(key, null, indexes, countries)
+                key == REST && indexes.all { stems[it] == null } -> Section(COUNTRIES, null, indexes, countries)
                 key == REST || key == OTHER -> Section(OTHER, null, indexes)
                 else -> Section(key, title(indexes.map(names::get), key), indexes)
             }

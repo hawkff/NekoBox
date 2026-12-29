@@ -27,7 +27,7 @@ class ProfileSectionsTest {
         assertEquals(listOf("Auto select ( best )", null, "🇸🇴 Bypass"), sections.map { it.title })
         assertEquals(listOf(listOf(0, 1, 2), listOf(3, 4, 5, 6), listOf(7, 8, 9, 10)), sections.map { it.members })
         assertTrue(sections[1].allFlags)
-        assertEquals(ProfileSections.REST, sections[1].key)
+        assertEquals(ProfileSections.COUNTRIES, sections[1].key)
     }
 
     @Test

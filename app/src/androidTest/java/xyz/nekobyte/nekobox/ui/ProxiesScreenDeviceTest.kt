@@ -230,7 +230,7 @@ class ProxiesScreenDeviceTest {
         groups += list
         val bypassTitle = "🇩🇪 | Bypass"
         val bypass = (1..3).map { "$bypassTitle № $it" }
-        val exits = listOf("🇩🇪 Berlin 1", "🇯🇵 Tokyo", "🇩🇪 Berlin 2", "🇩🇪 Berlin 3") + bypass
+        val exits = listOf("🇩🇪 Berlin 1", "🇯🇵 Tokyo", "🇩🇪 Berlin 2", "🇩🇪 Berlin 3") + bypass + "Office"
         val ids = exits.mapIndexed { index, label ->
             ProfileDatabase.proxyDao.addProxy(
                 ProxyEntity(groupId = list, userOrder = index.toLong()).putBean(
@@ -247,6 +247,7 @@ class ProxiesScreenDeviceTest {
         DataStore.selectedProxy = ids[1]
         DataStore.recentsOn = false
         DataStore.profileSections = true
+        DataStore.updateFoldedSections { it + "$list\t" }
         ActivityScenario.launch(MainActivity::class.java).use { scenario ->
             settle()
             lateinit var home: ConfigurationFragment
@@ -258,9 +259,17 @@ class ProxiesScreenDeviceTest {
             val countries = context.getString(R.string.profile_section_countries)
             val germany = ProfileWords.countryLabel("de")
             val child = header(germany.substringAfter(' '))
-            assertEquals(listOf(countries, germany, bypassTitle), titles(home))
-            assertEquals(listOf(4, 3, 3), rows(home).filterIsInstance<HeaderRow>().map { it.count })
+            val other = context.getString(R.string.profile_section_other)
+            assertEquals(listOf(countries, germany, bypassTitle, other), titles(home))
+            assertEquals(listOf(4, 3, 3, 1), rows(home).filterIsInstance<HeaderRow>().map { it.count })
             assertEquals(listOf(exits[1]) + bypass, names(home))
+            assertFalse("$list\t" in DataStore.foldedSections)
+            scenario.onActivity {
+                val page = home.currentPage()!!
+                page.scrollToProfile(ids[1])
+                assertEquals(page.indexOf(ids[1]), page.scrollRequest!!.index)
+            }
+            compose.onShownNode(hasTestTag(PROFILE_LIST)).performScrollToNode(child)
             compose.onNode(child).performClick()
             compose.waitForIdle()
             val opened = listOf(exits[0], exits[2], exits[3], exits[1]) + bypass
@@ -274,7 +283,7 @@ class ProxiesScreenDeviceTest {
             compose.waitForIdle()
             compose.onNode(header(countries)).performClick()
             compose.waitForIdle()
-            assertEquals(listOf(countries, bypassTitle), titles(home))
+            assertEquals(listOf(countries, bypassTitle, other), titles(home))
             assertEquals(bypass, names(home))
             scenario.onActivity { home.currentPage()!!.scrollToProfile(ids[2]) }
             compose.waitForIdle()
