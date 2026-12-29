@@ -236,19 +236,28 @@ class DnsSessionTest {
     }
 
     @Test
-    fun resumeVerificationSurvivesAStopForRetryButNotAnExplicitStop() {
+    fun resumeRetriesKeepTheExplicitPickUntilAnotherPickOrAnExplicitStop() {
         val controller = Robolectric.buildService(VpnService::class.java).create()
         val data = controller.get().data
         try {
             data.restarting = true
+            data.resumeTarget = 52L
             data.finishVpnStop(DnsMode.PROFILE)
-            assertTrue(data.awaitingVpnHandoff)
-            // A timeout with the tunnel held retries without a new target.
+            assertEquals(52L, data.takeResumeTarget())
+            assertNull(data.resumeTarget)
+            // A timeout with the tunnel held retries without a new intent or saved selection.
             data.finishVpnStop(null)
-            assertTrue(data.awaitingVpnHandoff)
+            assertEquals(52L, data.takeResumeTarget())
+            assertEquals(47L, DataStore.selectedProxy)
+            data.retargetResume(53L)
+            data.finishVpnStop(null)
+            assertEquals(53L, data.takeResumeTarget())
+            data.retargetResume(0L)
+            assertEquals(0L, data.takeResumeTarget())
             data.restarting = false
             data.finishVpnStop(null)
-            assertFalse(data.awaitingVpnHandoff)
+            assertNull(data.takeResumeTarget())
+            assertEquals(47L, DataStore.selectedProxy)
         } finally {
             data.restarting = false
             controller.destroy()

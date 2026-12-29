@@ -240,18 +240,28 @@ class BaseService {
         // Main thread. null: no handoff, -1: Connect, positive: the latest explicit pick.
         var resumeTarget: Long? = null
 
-        // A retry no longer has the original resume intent, but still needs the new VPN routes.
-        internal var awaitingVpnHandoff = false
+        // A kill switch retry has no resume intent. Keep the pick until its routes are ready.
+        internal var resumingProfile: Long? = null
             private set
+
+        internal fun takeResumeTarget(): Long? {
+            resumeTarget?.let { resumingProfile = it }
+            resumeTarget = null
+            return resumingProfile
+        }
+
+        internal fun retargetResume(profileId: Long) {
+            if (resumingProfile != null) resumingProfile = profileId
+        }
 
         internal fun finishVpnStop(target: DnsMode?) {
             if (!restarting) {
                 resumeTarget = null
-                awaitingVpnHandoff = false
+                resumingProfile = null
                 DnsSettings.protectingLocally = false
             } else if (target != null) {
                 dns.mode = target
-                awaitingVpnHandoff = true
+                resumingProfile = null
                 DnsSettings.protectingLocally = target == DnsMode.FULL_LOCAL
             }
         }
@@ -299,7 +309,7 @@ class BaseService {
             }
             if (s == State.Connecting || s == State.Stopping) TailscaleSessionController.stopAllAdmission()
             state = s
-            if (s == State.Connected) awaitingVpnHandoff = false
+            if (s == State.Connected) resumingProfile = null
             if (s == State.Connected || s == State.Stopped) TailscaleSessionController.resumeAllAdmission()
             DataStore.serviceState = s
             binder.stateChanged(s, msg)
@@ -616,7 +626,8 @@ class BaseService {
                     // Apply the IPC-carried selection authoritatively: 0L means "no profile"
                     // (explicit empty selection), a positive id must resolve to a real profile;
                     // a negative/absent id leaves selectedProxy as the refreshed snapshot value.
-                    when (namedProfile(profileId, profileId.takeIf { it > 0L }?.let { ProfileDatabase.proxyDao.getById(it) })) {
+                    val named = namedProfile(profileId, profileId.takeIf { it > 0L }?.let { ProfileDatabase.proxyDao.getById(it) })
+                    when (named) {
                         // A switch to a profile that is never the selected one (Tailcat) leaves the service as it is.
                         NamedProfile.REFUSE -> return@runOnDefaultDispatcher
 
@@ -630,7 +641,7 @@ class BaseService {
                     // carries an id; a reload without one comes from a settings change, and the
                     // in-place select would leave DNS, rules and app routing as they were.
                     val selectorTag = if (profileId > 0L) resolveSelectorReloadTag() else null
-                    onMainDispatcher { reloadInner(reloadStopGeneration, selectorTag) }
+                    onMainDispatcher { reloadInner(reloadStopGeneration, selectorTag, profileId.takeIf { it == 0L || named == NamedProfile.SELECT }) }
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: Exception) {
@@ -660,11 +671,12 @@ class BaseService {
             if (DataStore.selectedProxy != profileId) DataStore.selectedProxy = profileId
         }
 
-        private fun reloadInner(reloadStopGeneration: Long, selectorTag: String?) {
+        private fun reloadInner(reloadStopGeneration: Long, selectorTag: String?, picked: Long? = null) {
             // A stop raced the async refresh: drop this stale reload so it can't restart a service
             // the user stopped. (A Connecting->Connected transition does NOT bump stopGeneration,
             // so an in-flight legitimate reload still applies.)
             if (data.stopGate.isStale(reloadStopGeneration)) return
+            if (picked != null) data.retargetResume(picked)
             if (!data.dns.local && DataStore.selectedProxy == 0L) {
                 stopRunner(false, (this as Context).getString(R.string.profile_empty))
                 return
@@ -1082,8 +1094,7 @@ class BaseService {
             val ipcProfileId = intent?.getLongExtra(Action.EXTRA_PROFILE_ID, -1L) ?: -1L
             val mode = checkNotNull(intent.requestedDnsMode())
             data.dns.mode = mode
-            val resumeTarget = data.resumeTarget
-            data.resumeTarget = null
+            val resumeTarget = data.takeResumeTarget()
             val attempt = ConnectionAttempt()
             this as Context
             // This start ends the gap of a restart, if there was one.
@@ -1232,7 +1243,7 @@ class BaseService {
                         }
                     }
                     startProcesses()
-                    if (this@Interface is VpnService && (data.awaitingVpnHandoff || DnsSettings.protectingLocally) && !awaitVpnHandoff()) {
+                    if (this@Interface is VpnService && (data.resumingProfile != null || DnsSettings.protectingLocally) && !awaitVpnHandoff()) {
                         if (proxy != null) attempt.complete(ConnectionOutcome.START_ERROR)
                         stopRunner(false, getString(R.string.dns_protection_handoff_timeout))
                         return@runOnMainDispatcher
