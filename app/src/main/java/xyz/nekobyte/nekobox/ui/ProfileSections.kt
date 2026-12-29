@@ -26,11 +26,18 @@ internal object ProfileSections {
 
     private fun leadingFlag(name: String) = ProfileWords.nameFlag(name.trimStart().take(4))
 
-    // A lone flagged Bypass entry now goes in Other, but it used to count as a country.
+    private fun sharedStems(stems: List<String?>) = stems.filterNotNull().groupingBy { it }.eachCount().filter { (stem, count) -> stem.isNotEmpty() && count >= MIN_SIZE }.keys
+
     fun legacyFold(names: List<String>, sections: List<Section>): String? {
         val other = sections.firstOrNull { it.key == OTHER }
-        if (other != null && other.members.any { leadingFlag(names[it]) == null }) return OTHER
-        return sections.firstOrNull { it.allFlags }?.key ?: other?.key
+        val countries = sections.firstOrNull { it.allFlags }
+        if (other == null) return countries?.key
+        if (countries == null || other.members.any { leadingFlag(names[it]) == null }) return OTHER
+
+        // Numbered exits had their own heading. If none belonged to the old remainder, only Bypass did.
+        val stems = names.map(::stem)
+        val shared = sharedStems(stems)
+        return if (countries.members.any { stems[it] !in shared }) COUNTRIES else OTHER
     }
 
     /** The sections in the order their first profiles appear, or none when the names share nothing. */
@@ -46,7 +53,7 @@ internal object ProfileSections {
             }
         }
         val nested = countries.values.any { it.size > 1 }
-        val shared = stems.filterNotNull().groupingBy { it }.eachCount().filter { (stem, count) -> stem.isNotEmpty() && count >= MIN_SIZE }.keys
+        val shared = sharedStems(stems)
         if (!nested && shared.isEmpty()) return emptyList()
         val members = linkedMapOf<String, MutableList<Int>>()
         stems.forEachIndexed { index, stem ->

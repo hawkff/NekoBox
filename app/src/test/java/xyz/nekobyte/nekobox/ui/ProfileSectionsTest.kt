@@ -97,6 +97,14 @@ class ProfileSectionsTest {
     }
 
     @Test
+    fun aFoldForBypassAloneDoesNotHidePreviouslyNumberedExits() {
+        val names = listOf("🇩🇪 Germany 1", "🇩🇪 Germany 2", "🇩🇪 Germany 3", "🇸🇴 Bypass № 1")
+        assertEquals(ProfileSections.OTHER, ProfileSections.legacyFold(names, ProfileSections.of(names)))
+        val mixed = names + "🇯🇵 Tokyo"
+        assertEquals(ProfileSections.COUNTRIES, ProfileSections.legacyFold(mixed, ProfileSections.of(mixed)))
+    }
+
+    @Test
     fun namesThatShareNothingStayFlat() {
         assertTrue(ProfileSections.of(listOf("Germany", "France", "Japan")).isEmpty())
         // Two of a kind are not worth a fold, and a single section would only repeat the group.
