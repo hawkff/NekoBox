@@ -110,6 +110,7 @@ import androidx.lifecycle.withResumed
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.google.android.material.snackbar.Snackbar
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.DelicateCoroutinesApi
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -682,7 +683,11 @@ open class ConfigurationFragment @JvmOverloads constructor(
     // The title; a tap on it shows the selected profile, or the top of the list.
     @Composable
     private fun ScreenTitle() {
-        Box(Modifier.heightIn(min = 48.dp).clickable(onClickLabel = stringResource(R.string.show_selected_profile), onClick = ::onTitleTap), contentAlignment = Alignment.CenterStart) {
+        val scope = rememberCoroutineScope()
+        Box(
+            Modifier.heightIn(min = 48.dp).clickable(onClickLabel = stringResource(R.string.show_selected_profile)) { onTitleTap(scope) },
+            contentAlignment = Alignment.CenterStart,
+        ) {
             Text(stringResource(title), style = MaterialTheme.typography.titleLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
     }
@@ -917,15 +922,15 @@ open class ConfigurationFragment @JvmOverloads constructor(
 
     // The active profile sits in another group, or Favorites is open: its group opens. Else the list shows it, or goes
     // back to its top when it shows already.
-    private fun onTitleTap() {
+    private fun onTitleTap(scope: CoroutineScope) {
         val selected = selectedItem?.id ?: DataStore.selectedProxy
         val page = currentPage()
         val index = page?.indexOf(selected) ?: -1
         if (selected > 0L && (favoritesShown || index < 0)) return jumpToProfile(selected)
         val grid = openTab()?.let { grids[it.id] } ?: return
-        lifecycleScope.launch {
-            val visible = grid.layoutInfo.visibleItemsInfo.map { it.index }
-            if (index >= 0 && index !in visible) grid.animateScrollToItem(index) else grid.animateScrollToItem(0)
+        scope.launch {
+            val offscreen = index >= 0 && grid.layoutInfo.visibleItemsInfo.none { it.index == index }
+            grid.animateScrollToItem(if (offscreen) index else 0)
         }
     }
 

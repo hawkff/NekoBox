@@ -584,12 +584,7 @@ class ProfileRowsDeviceTest {
         return names
     }
 
-    // The connect button and the stats bar always show over Home, whatever the bottom bar setting: the list's last row
-    // scrolls above them.
-    @Test
-    fun homesLastRowScrollsAboveTheConnectButton() {
-        val dock = DataStore.showBottomBar
-        DataStore.showBottomBar = false
+    private fun fillList(): String {
         val last = "Row test last $run"
         (4..30).forEach { index ->
             ProfileDatabase.proxyDao.addProxy(
@@ -602,6 +597,36 @@ class ProfileRowsDeviceTest {
                 ),
             )
         }
+        return last
+    }
+
+    @Test
+    fun tappingTheHomeTitleScrollsToTheTopAndBackToTheSelectedProfile() {
+        val last = fillList()
+        val saved = DataStore.selectedProxy
+        try {
+            DataStore.selectedProxy = profile(last).id
+            ActivityScenario.launch(MainActivity::class.java).use {
+                val title = hasText(context.getString(R.string.menu_home)) and hasClickAction()
+                fun awaitVisible(name: String) = compose.waitUntil(20_000) { compose.countShown(card(name)) == 1 }
+                awaitVisible(last)
+                compose.onShownNode(title).performClick()
+                awaitVisible(names.first())
+                compose.onShownNode(title).performClick()
+                awaitVisible(last)
+            }
+        } finally {
+            DataStore.selectedProxy = saved
+        }
+    }
+
+    // The connect button and the stats bar always show over Home, whatever the bottom bar setting: the list's last row
+    // scrolls above them.
+    @Test
+    fun homesLastRowScrollsAboveTheConnectButton() {
+        val last = fillList()
+        val dock = DataStore.showBottomBar
+        DataStore.showBottomBar = false
         try {
             ActivityScenario.launch(MainActivity::class.java).use { scenario ->
                 settle()
