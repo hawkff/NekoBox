@@ -3,6 +3,7 @@ package xyz.nekobyte.nekobox.bg
 import android.app.Application
 import android.content.ComponentName
 import android.content.Intent
+import android.net.NetworkCapabilities
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -16,10 +17,13 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
+import org.robolectric.shadows.ShadowNetwork
+import org.robolectric.shadows.ShadowNetworkCapabilities
 import xyz.nekobyte.nekobox.Action
 import xyz.nekobyte.nekobox.BootReceiver
 import xyz.nekobyte.nekobox.Key
 import xyz.nekobyte.nekobox.NekoBox
+import xyz.nekobyte.nekobox.R
 import xyz.nekobyte.nekobox.database.DataStore
 import xyz.nekobyte.nekobox.dns.DnsEndpoint
 import xyz.nekobyte.nekobox.dns.DnsMode
@@ -224,6 +228,55 @@ class DnsSessionTest {
         assertEquals(DnsMode.PROFILE, DnsSettings.mode)
         NekoBox.toggleService()
         assertEquals(ACTION_DISCONNECT_SERVER, shadowOf(app).broadcastIntents.last().action)
+    }
+
+    @Test
+    fun aLateLocalStopCannotDisconnectAResumedServerOrAManualTunnel() {
+        val controller = Robolectric.buildService(VpnService::class.java).create()
+        val data = controller.get().data
+        try {
+            NekoBox.stopLocalProtection()
+            val stop = shadowOf(app).broadcastIntents.last()
+            assertEquals(ACTION_STOP_PROTECTION, stop.action)
+            data.state = BaseService.State.Connected
+            for (mode in DnsMode.entries) {
+                data.dns.mode = mode
+                data.receiver.onReceive(app, stop)
+                assertEquals(BaseService.State.Connected, data.state)
+            }
+        } finally {
+            data.state = BaseService.State.Stopped
+            controller.destroy()
+        }
+    }
+
+    @Test
+    fun blockedLocalTunnelDoesNotAdvertiseDirectTraffic() {
+        assertEquals(app.getString(R.string.dns_protection_blocking), DnsMode.FULL_LOCAL.blockingTitle())
+    }
+
+    @Test
+    fun localTunnelUsesDeliveredCapabilitiesAndRejectsVpnNetworks() {
+        val controller = Robolectric.buildService(VpnService::class.java).create()
+        val service = controller.get()
+        val network = ShadowNetwork.newInstance(41)
+        val physical = ShadowNetworkCapabilities.newInstance()
+        shadowOf(physical).addCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN)
+        val vpn = ShadowNetworkCapabilities.newInstance()
+        shadowOf(vpn).removeCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN)
+        try {
+            shadowOf(NekoBox.connectivity).setNetworkCapabilities(network, physical)
+            service.updateLocalNetwork(network, null)
+            assertEquals(network, service.localNetwork)
+            service.updateLocalNetwork(network, vpn)
+            assertNull(service.localNetwork)
+            service.updateLocalNetwork(network, physical)
+            assertEquals(network, service.localNetwork)
+            service.updateLocalNetwork(null, null)
+            assertNull(service.localNetwork)
+        } finally {
+            controller.destroy()
+        }
     }
 
     @Test

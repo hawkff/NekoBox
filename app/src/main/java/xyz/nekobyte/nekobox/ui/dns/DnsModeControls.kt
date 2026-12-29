@@ -14,6 +14,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -61,8 +62,8 @@ internal fun DnsModeControls(highlighted: Boolean, resolverPicker: @Composable (
     val mode by remember { store.flow(DnsSettings.MODE) { DnsSettings.selectedMode } }.collectAsState(DnsSettings.selectedMode)
     val protecting by DnsSettings.protectionState.collectAsState()
     val keepProtection by remember { store.flow(DnsSettings.KEEP_PROTECTION) { DnsSettings.keepProtection } }.collectAsState(DnsSettings.keepProtection)
-    val endpoint by remember { store.flow(DnsSettings.ENDPOINT) { DnsSettings.endpoint } }.collectAsState(DnsSettings.endpoint)
-    val secondary by remember { store.flow(DnsSettings.SECONDARY) { DnsSettings.secondary } }.collectAsState(DnsSettings.secondary)
+    val endpoint by remember { store.flow(DnsSettings.ENDPOINT) { DnsSettings.endpoint } }.collectAsState(remember { DnsSettings.endpoint })
+    val secondary by remember { store.flow(DnsSettings.SECONDARY) { DnsSettings.secondary } }.collectAsState(remember { DnsSettings.secondary })
     val vpn by remember { store.flow(Key.SERVICE_MODE) { DataStore.serviceMode == Key.MODE_VPN } }.collectAsState(DataStore.serviceMode == Key.MODE_VPN)
     val state by DataStore.serviceStates.collectAsState()
     val scope = rememberCoroutineScope()
@@ -73,7 +74,7 @@ internal fun DnsModeControls(highlighted: Boolean, resolverPicker: @Composable (
     var failure by remember { mutableStateOf(false) }
     val consent by remember { store.flow(DnsSettings.DNS_ONLY_CONSENT) { DnsSettings.dnsOnlyConsent } }.collectAsState(DnsSettings.dnsOnlyConsent)
     val local = mode != DnsMode.PROFILE
-    val ready = endpoint?.let(::validStandaloneEndpoint) == true
+    val ready = remember(endpoint) { endpoint?.let(::validStandaloneEndpoint) == true }
     val choices = listOf(
         ChoiceRow(stringResource(R.string.dns_mode_profile), stringResource(R.string.dns_mode_profile_hint)),
         ChoiceRow(stringResource(R.string.dns_mode_only), stringResource(R.string.dns_mode_only_hint)),
@@ -118,7 +119,7 @@ internal fun DnsModeControls(highlighted: Boolean, resolverPicker: @Composable (
     }
     var privateDns by remember { mutableStateOf(false) }
     if (main != null && Build.VERSION.SDK_INT >= 28) {
-        LifecycleResumeEffect(main, state) {
+        LifecycleResumeEffect(Unit) {
             val manager = main.getSystemService(ConnectivityManager::class.java)
             val callback = object : ConnectivityManager.NetworkCallback() {
                 override fun onLinkPropertiesChanged(network: Network, properties: LinkProperties) {
@@ -138,22 +139,33 @@ internal fun DnsModeControls(highlighted: Boolean, resolverPicker: @Composable (
     }
     val stopped = state == BaseService.State.Stopped && !protecting
     val profileVpn = !local && vpn
+    val showingLocalStatus = protecting && state.connected
     Column(Modifier.fillMaxWidth()) {
         SettingRow(
-            choices[mode.ordinal].name,
-            if (stopped) choices[mode.ordinal].summary else stringResource(R.string.dns_mode_stop_first),
+            if (protecting) stringResource(R.string.dns_mode_full) else choices[mode.ordinal].name,
+            when {
+                showingLocalStatus -> stringResource(R.string.dns_service_direct)
+                stopped -> choices[mode.ordinal].summary
+                else -> stringResource(R.string.dns_mode_stop_first)
+            },
             painterResource(R.drawable.ic_vpn_lock),
-            { choosing = true },
+            if (showingLocalStatus) null else ({ choosing = true }),
             Modifier.testTag("dns_mode_picker"),
-            enabled = stopped && !busy,
+            enabled = showingLocalStatus || (stopped && !busy),
             highlighted = highlighted,
             onClickLabel = stringResource(R.string.dns_screen_mode),
-        ) { androidx.compose.material3.Icon(painterResource(R.drawable.ic_arrow_drop_down), null) }
+        ) {
+            if (!showingLocalStatus) androidx.compose.material3.Icon(painterResource(R.drawable.ic_arrow_drop_down), null)
+        }
         if (profileVpn) {
             var confirming by rememberSaveable { mutableStateOf(false) }
             SwitchRow(
                 stringResource(R.string.dns_protection_keep),
-                stringResource(if (ready) R.string.dns_protection_hint else R.string.dns_mode_resolver_required),
+                when {
+                    protecting -> stringResource(R.string.dns_protection_running_hint)
+                    ready -> stringResource(R.string.dns_protection_hint)
+                    else -> stringResource(R.string.dns_protection_hint) + "\n" + stringResource(R.string.dns_mode_resolver_required)
+                },
                 painterResource(R.drawable.ic_security),
                 keepProtection,
                 { if (it) confirming = true else saveProtection(false) },
@@ -165,16 +177,15 @@ internal fun DnsModeControls(highlighted: Boolean, resolverPicker: @Composable (
             } else if (confirming) {
                 ConfirmDialog(
                     stringResource(R.string.dns_protection_keep),
-                    stringResource(R.string.dns_protection_hint) + "\n\n" + stringResource(R.string.dns_mode_direct_warning),
+                    stringResource(R.string.dns_protection_confirm) + "\n\n" + stringResource(R.string.dns_mode_direct_warning),
                     stringResource(R.string.enable),
                     { confirming = false },
                 ) { saveProtection(true) }
             }
         }
         if (protecting) {
-            if (state.connected) Text(stringResource(R.string.dns_protection_active), Modifier.padding(horizontal = 16.dp, vertical = 4.dp), style = MaterialTheme.typography.titleMedium)
-            Button(
-                onClick = { NekoBox.stopService() },
+            OutlinedButton(
+                onClick = { NekoBox.stopLocalProtection() },
                 modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp).testTag("dns_stop_protection"),
                 enabled = state.canStop,
             ) { Text(stringResource(R.string.dns_protection_stop)) }
@@ -199,7 +210,8 @@ internal fun DnsModeControls(highlighted: Boolean, resolverPicker: @Composable (
         }
         if (main != null && !DataStore.showBottomBar) {
             val action = when {
-                protecting || !state.canStop -> R.string.connect
+                protecting -> R.string.dns_protection_connect
+                !state.canStop -> R.string.connect
                 profileVpn && keepProtection -> R.string.dns_protection_disconnect
                 else -> R.string.stop
             }

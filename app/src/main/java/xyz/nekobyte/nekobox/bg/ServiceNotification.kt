@@ -221,8 +221,8 @@ class ServiceNotification(
 
             if (service.data.dns.local) {
                 if (DnsSettings.protectingLocally) {
-                    it.addAction(action(R.string.connect, ACTION_RESUME_PROFILE))
-                    it.addAction(action(R.string.dns_protection_stop, Action.CLOSE))
+                    it.addAction(action(R.string.dns_protection_connect, ACTION_RESUME_PROFILE))
+                    it.addAction(action(R.string.dns_protection_stop, ACTION_STOP_PROTECTION))
                 } else {
                     it.addAction(action(R.string.stop, Action.CLOSE))
                 }

@@ -28,6 +28,7 @@ import libcore.Libcore
 import xyz.nekobyte.nekobox.Key
 import xyz.nekobyte.nekobox.bg.ACTION_DISCONNECT_SERVER
 import xyz.nekobyte.nekobox.bg.ACTION_RESUME_PROFILE
+import xyz.nekobyte.nekobox.bg.ACTION_STOP_PROTECTION
 import xyz.nekobyte.nekobox.bg.AppUpdates
 import xyz.nekobyte.nekobox.bg.AutoBackupWorker
 import xyz.nekobyte.nekobox.bg.EXTRA_DNS_MODE
@@ -419,6 +420,8 @@ class NekoBox :
                 if (profileId > 0L) putExtra(Action.EXTRA_PROFILE_ID, profileId)
             },
         )
+
+        internal fun stopLocalProtection() = application.sendBroadcast(Intent(ACTION_STOP_PROTECTION).setPackage(application.packageName))
 
         fun stopService(byUser: Boolean = true) = application.sendBroadcast(
             Intent(Action.CLOSE).setPackage(application.packageName).putExtra(Action.EXTRA_AUTOMATED, !byUser),

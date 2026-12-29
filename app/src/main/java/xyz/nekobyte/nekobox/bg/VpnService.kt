@@ -16,7 +16,9 @@ import android.os.PowerManager
 import android.system.OsConstants
 import android.widget.Toast
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import libcore.Libcore
 import xyz.nekobyte.nekobox.*
 import xyz.nekobyte.nekobox.database.DataStore
@@ -137,6 +139,32 @@ class VpnService :
                     Logs.w("Firewall activity unavailable")
                 }.getOrNull()
         }
+    }
+
+    // Android can keep the VPN network ID but still report the previous tunnel's routes after establish().
+    // Treat a timeout as a failed start so normal teardown and kill switch rules still apply.
+    internal suspend fun awaitVpnHandoff() = withContext(Dispatchers.IO) {
+        val client = if (data.dns.local) StandaloneDnsConfig.CLIENT4 else PRIVATE_VLAN4_CLIENT
+        val resolver = if (data.dns.local) StandaloneDnsConfig.SERVER4 else PRIVATE_VLAN4_ROUTER
+        val manager = NekoBox.connectivity
+        checkNotNull(
+            withTimeoutOrNull(3_000) {
+                var retry = 10L
+                while (true) {
+                    check(!data.revoked)
+                    val network = manager.activeNetwork
+                    val link = manager.getLinkProperties(network)
+                    if (link != null && link.linkAddresses.any { it.address.hostAddress == client } &&
+                        link.dnsServers.any { it.hostAddress == resolver } &&
+                        manager.getNetworkCapabilities(network)?.hasTransport(NetworkCapabilities.TRANSPORT_VPN) == true
+                    ) {
+                        break
+                    }
+                    delay(retry)
+                    retry = (retry * 2).coerceAtMost(200L)
+                }
+            },
+        )
     }
 
     override var wakeLock: PowerManager.WakeLock? = null
@@ -461,9 +489,10 @@ class VpnService :
     @Volatile internal var localNetwork: Network? = null
         private set
 
-    internal fun updateLocalNetwork(network: Network?) {
+    internal fun updateLocalNetwork(network: Network?, capabilities: NetworkCapabilities?) {
         val physical = network?.takeIf {
-            NekoBox.connectivity.getNetworkCapabilities(it)?.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN) == true
+            // onAvailable can precede the first capabilities callback.
+            (capabilities ?: NekoBox.connectivity.getNetworkCapabilities(it))?.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN) == true
         }
         val previous = localNetwork
         if (previous == physical) return

@@ -166,6 +166,9 @@ class BaseService {
 
                 ACTION_DISCONNECT_SERVER, ACTION_RESUME_PROFILE -> service.switchProtection(intent)
 
+                // A notification tap can arrive after the server has reconnected.
+                ACTION_STOP_PROTECTION -> if (binder.localProtection) service.stopRunner()
+
                 Action.TAILCAT_CHANGED -> if (!dns.local && reloadsForTailcatChange(service is VpnService, state)) service.reload()
 
                 PowerManager.ACTION_DEVICE_IDLE_MODE_CHANGED -> {
@@ -957,19 +960,19 @@ class BaseService {
         suspend fun preInit() {
             // The network the VPN was told last. Android reports each signal change of the same one too.
             var told: Network? = null
-            DefaultNetworkListener.start(this) {
+            DefaultNetworkListener.startWithCapabilities(this) { network, capabilities ->
                 if (data.dns.local) {
-                    (this as VpnService).updateLocalNetwork(it)
-                    return@start
+                    (this as VpnService).updateLocalNetwork(network, capabilities)
+                    return@startWithCapabilities
                 }
-                NetworkAutomation.onNetwork(it)
-                val link = NekoBox.connectivity.getLinkProperties(it)
+                NetworkAutomation.onNetwork(network)
+                val link = NekoBox.connectivity.getLinkProperties(network)
                 if (link != null) {
-                    NekoBox.underlyingNetwork = it
+                    NekoBox.underlyingNetwork = network
                     val vpn = DataStore.vpnService
-                    if (vpn != null && told != it) {
+                    if (vpn != null && told != network) {
                         vpn.updateUnderlyingNetwork()
-                        told = it
+                        told = network
                     }
                     //
                     val oldName = upstreamInterfaceName
@@ -1129,7 +1132,7 @@ class BaseService {
                         // onStartConnect returns it), not from inside onStartConnect, so a
                         // racing stopRunner() never sees this outer setup coroutine as the
                         // tracked job once the inner connect job exists.
-                        data.connectingJob = onStartConnect(proxy, attempt)
+                        data.connectingJob = onStartConnect(proxy, attempt, resuming = resumeTarget != null)
                     }
                 } catch (e: CancellationException) {
                     throw e
@@ -1161,6 +1164,7 @@ class BaseService {
                 addAction(Intent.ACTION_SHUTDOWN)
                 addAction(Action.CLOSE)
                 addAction(ACTION_DISCONNECT_SERVER)
+                addAction(ACTION_STOP_PROTECTION)
                 addAction(ACTION_RESUME_PROFILE)
                 addAction(PowerManager.ACTION_DEVICE_IDLE_MODE_CHANGED)
                 addAction(Action.RESET_UPSTREAM_CONNECTIONS)
@@ -1173,7 +1177,7 @@ class BaseService {
             data.closeReceiverRegistered = true
         }
 
-        private fun onStartConnect(proxy: ProxyInstance?, attempt: ConnectionAttempt): Job? {
+        private fun onStartConnect(proxy: ProxyInstance?, attempt: ConnectionAttempt, resuming: Boolean = false): Job? {
             this as Context
             val data = data
             if (proxy == null && !data.dns.local) { // gracefully shutdown: https://stackoverflow.com/q/47337857/2245107
@@ -1192,7 +1196,7 @@ class BaseService {
                     // thread); calling genTitle() here would do a groupDao read on the main thread.
                     // A kill-switch hold left the previous notification alive; replace it.
                     data.notification?.destroy()
-                    data.notification = createNotification(proxy?.displayProfileName ?: data.dns.mode.localTitle())
+                    data.notification = createNotification(proxy?.displayProfileName ?: getString(R.string.connecting))
 
                     if (proxy != null) Executable.killAll() // clean up old processes
                     preInit()
@@ -1219,6 +1223,7 @@ class BaseService {
                         }
                     }
                     startProcesses()
+                    if (this@Interface is VpnService && (resuming || DnsSettings.protectingLocally)) awaitVpnHandoff()
                     data.stopGate.holdTun = false
                     data.retryDelayMs = KILL_SWITCH_RETRY_INITIAL_MS
                     data.changeState(State.Connected)
