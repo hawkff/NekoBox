@@ -8,13 +8,18 @@ internal data class ProfileRowStamp(
     val reserveCountryRow: Boolean = false,
 )
 
-/** Where each position's run of cards begins: after the last section header (a negative ID) before it. */
-internal fun runStarts(ids: List<Long>): IntArray {
+/** A run begins after a header or when the cards return from a nested country to Countries. */
+internal fun runStarts(ids: List<Long>, sections: Map<Long, String> = emptyMap()): IntArray {
     val starts = IntArray(ids.size)
     var start = 0
     for (index in ids.indices) {
-        if (ids[index] < 0) start = index + 1
-        starts[index] = if (ids[index] < 0) index else start
+        if (ids[index] < 0) {
+            start = index + 1
+            starts[index] = index
+        } else {
+            if (index > 0 && sections[ids[index - 1]] != sections[ids[index]]) start = index
+            starts[index] = start
+        }
     }
     return starts
 }
@@ -25,7 +30,7 @@ internal fun profileRowRange(ids: List<Long>, position: Int, spanCount: Int, sta
     if (ids[position] < 0) return position..position
     val start = position - (position - starts[position]) % spanCount
     var end = start
-    while (end + 1 < minOf(ids.size, start + spanCount) && ids[end + 1] >= 0) end++
+    while (end + 1 < minOf(ids.size, start + spanCount) && starts[end + 1] == starts[position]) end++
     return start..end
 }
 
@@ -34,11 +39,12 @@ internal fun buildProfileRowStamps(
     baseStamps: Map<Long, Int>,
     spanCount: Int,
     positions: Iterable<Int> = ids.indices,
+    sections: Map<Long, String> = emptyMap(),
     hasCountryRow: (Long) -> Boolean = { false },
     hasMiddleRow: (Long) -> Boolean,
 ): Map<Long, ProfileRowStamp> {
     val doubleColumn = spanCount > 1
-    val starts = if (doubleColumn) runStarts(ids) else IntArray(0)
+    val starts = if (doubleColumn) runStarts(ids, sections) else IntArray(0)
     return positions.associate { position ->
         val id = ids[position]
         val ownHasMiddleRow = hasMiddleRow(id)
